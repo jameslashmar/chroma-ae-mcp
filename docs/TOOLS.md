@@ -1,4 +1,4 @@
-# Tools (184)
+# Tools (187)
 
 Every tool the MCP serves, by group. Each tool's schema and description, as the agent sees them, live in `server/src/tools/`. The rules every write follows are in [SAFETY.md](SAFETY.md).
 
@@ -11,18 +11,18 @@ Every tool the MCP serves, by group. Each tool's schema and description, as the 
 
 Why core is the default (measured 2026-11-27): Claude Code 2.1.332 over HTTP sent all 136 full-list schemas with every request, about 143k tokens. The same one-line question cost $2.35 with the full list and $0.27 with core. The task bench (`qa/bench`) passed 15/15 on core.
 
-The counts in this file are for the tools themselves: the three meta-tools below are not in the 184.
+The counts in this file are for the tools themselves: the three meta-tools below are not in the 187.
 
-- **full** (on request: `X-Chroma-Toolset: full`): all 185 tools as 135 entries, because 19 [tool families](#tool-families) stand in for 69 of them; about 784,000 characters (807,000 before the families). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
+- **full** (on request: `X-Chroma-Toolset: full`): all 187 tools as 137 entries, because 19 [tool families](#tool-families) stand in for 69 of them; about 784,000 characters (807,000 before the families). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
 - **core** (the default): 34 everyday tools with shortened text, plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`. The list and the `instructions` that `initialize` returns (the safety text once, how to use the three tools, the group index) are held to 74,000 characters (about 18,500 tokens; measured 72,496 on 2026-11-27, down from 85,210) by a test. A large optional argument (`ae_set_text` style, paragraph, box, ranges and paragraphs; `ae_layer_ops` where; `ae_create_layer` light options and placement; `ae_multi_comp_apply` op; `ae_render_queue_edit` output modules; `ae_import_assets` interpret and rules) is listed as one line: every field with its type, optionality and enum values, and `ae_get_tool_schema` for the per-field text and bounds. Required arguments, `expect` and the edit payloads (`ae_batch_set` ops, effect params) stay whole, and the server checks every call against the full schema. We added it because it is **not confirmed** that Claude Desktop defers tool schemas the way Claude Code does, and 200,000 tokens of schemas per conversation is too much to risk.
 
 The shortened text keeps every property name, type, enum, `required` and nested structure; only descriptions shrink (the first clause; 28 of the 33 tools have a hand-written summary, and a few untyped values such as `ae_set_property.value`, `ae_batch_set` `ops[].value` and the effect `params[].value` keep up to 400-600 characters because their text is the only description of what they accept). Calls are always validated against the full schema.
 
 | Meta-tool | What it does |
 |---|---|
-| `ae_search_tools` | `query` (keywords over name, description and parameter names, ranked), `pattern` (a literal name fragment, case-insensitive; `^` anchors the start and `$` the end, e.g. `^ae_track`; it is not a regex), `group`, `limit` (default 8, max 20), `offset` (to page through a group or a long result; the reply gives `next_offset`), `detail` (`summary` or `schema`, the trimmed schema). An empty call lists the groups with counts. The whole reply is capped at 20,000 characters; when the cap cuts it the reply says so and gives `next_offset`. |
+| `ae_search_tools` | `query` (keywords over name, description and parameter names, ranked), `pattern` (a literal name fragment, case-insensitive; `^` anchors the start and `$` the end, e.g. `^ae_track`; it is not a regex), `group`, `limit` (default 8, max 20), `offset` (to page through a group or a long result; the reply gives `next_offset`), `detail` (`summary` or `schema`, the trimmed schema). An empty call lists the groups with counts. The whole reply is capped at 20,000 characters; when the cap cuts it the reply says so and gives `next_offset`. It also finds the actions of installed Chroma products (`gulp.scan_folder`, group `products`). |
 | `ae_get_tool_schema` | `name` or up to 5 `names`: the full description (with the safety text), the full input schema and the group. The first tool is always returned whole; once the reply passes 40,000 characters the remaining names are listed in `omitted` to ask for again. A name is at most 80 characters. |
-| `ae_invoke_tool` | `name`, `arguments`: runs any tool through exactly the path `tools/call` uses (same validation, handler, receipt, content and `isError`; the service log and the tools' own receipts and checkpoints see the inner tool's name). It refuses a meta-tool as the target; an unknown name returns the closest names. |
+| `ae_invoke_tool` | `name`, `arguments`: runs any tool through exactly the path `tools/call` uses (same validation, handler, receipt, content and `isError`; the service log and the tools' own receipts and checkpoints see the inner tool's name). It refuses a meta-tool as the target; an unknown name returns the closest names. A product action name (`gulp.scan_folder`) runs `ae_product_call` with `arguments: { args, expect?, idempotency_key?, timeout_ms? }`. |
 
 All three reject fields they do not know (put a tool's arguments under `arguments`). `ae_search_tools` and `ae_get_tool_schema` run in Node and never touch After Effects, so they answer while AE is busy, blocked by a popup or rendering. `ae_invoke_tool` hands the call to the real tool, which goes to AE like any call and is refused while AE renders.
 
@@ -84,6 +84,7 @@ Every tool belongs to exactly one group (`TOOL_GROUPS` in `server/src/toolsets.t
 | `review` | 8 (11) | Stills, contact sheets, annotated frames, motion review, brief and taste |
 | `safety` | 8 (11) | Quarantine, checkpoints, variants, session changes, project sessions |
 | `app` | 11 (14) | ExtendScript, dialogs, questions to the user, diagnostics, memory, panels, skills, viewer |
+| `products` | 2 | Chroma products in After Effects (Gulp, VoxMark): their actions and skills, in their own panels. Each installed product's actions are listed here too, as `<product>.<action>` |
 
 ## Motion guidance
 
@@ -155,6 +156,7 @@ Every tool belongs to exactly one group (`TOOL_GROUPS` in `server/src/toolsets.t
   - The next tool result carries `popups` (`pressed_for_you`, `answered_by_user`, `closed_in_after_effects`, `open`) with a `next` line for the agent. See `docs/SAFETY.md`. |
 | Diagnostics | `ae_diagnostics`: one file for triage with versions, what is in flight and for how long, queue, quarantine, settings, popups and the end of the log, token redacted. The panel's **Save diagnostics** button writes the same file. |
 | UI | `ae_list_panels`, `ae_open_panel`, `ae_ui_screenshot`, `ae_view` (hand work back to the user: open an item in the viewer, the Layer panel or Essential Graphics; park the playhead; select layers, properties, keyframes and project items; set zoom, exposure, channels, transparency grid, fast preview, guides and rulers. It never takes focus unless `open` or `focus` is given, and each reply returns `previous_state` for `restore`. UI state only: no undo step, no checkpoint.) |
+| Products | `ae_products { rescan?, ping?, product? }` lists installed Chroma products, their versions, actions, skills and each panel's state from a ping; it never touches the project. `ae_product_call { product, action, args?, expect?, idempotency_key?, timeout_ms? }` runs one action through the product's own panel with the write rails: `args` checked against the action's input schema, `expect` and an automatic checkpoint for writing actions, the write queue held for the whole action, a receipt of the project items and the returned comp, and outcomes `applied`, `no_op`, `not_applied` or `unknown` (quarantined). An action may take several undo steps, so the checkpoint is the way back. Each action is also `<product>.<action>` (`gulp.scan_folder`) for `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool { name: "gulp.scan_folder", arguments: { args, expect? } }`. See [PRODUCT-AUTOMATION.md](PRODUCT-AUTOMATION.md). |
 
 ## Native panels
 

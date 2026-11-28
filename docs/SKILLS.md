@@ -1,6 +1,6 @@
 # Skills over MCP
 
-The MCP serves five Agent Skills as MCP skills, using the official Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client that supports the extension lists them, loads them and reads their files. Claude Code does this (in public beta, on the setups listed below), so each skill shows up as a slash command.
+The MCP serves five Agent Skills as MCP skills, plus any installed Chroma product's own skills (see Product skills below), using the official Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client that supports the extension lists them, loads them and reads their files. Claude Code does this (in public beta, on the setups listed below), so each skill shows up as a slash command.
 
 This needs MCP revision 2026-07-28 or later. Clients on the older revisions do not see the skills (see below).
 
@@ -69,6 +69,19 @@ There are no sessions. The toolset still comes from the `X-Chroma-Toolset` heade
 **Offline.** The stdio relay passes 2026-07-28 requests to the panel with the headers it checks. While After Effects is closed it answers `server/discover`, the list calls, `skills/list`, `skills/get` and skill-file reads from its own caches in the data dir: `relay-skills-cache.json` (the skill entries and every file they list, fetched the first time the panel answers `skills/list`) and `relay-resources-modern-cache.json` (the 2026-07-28 `resources/list`), beside the caches it already kept. Offline answers carry `ttlMs` 0.
 
 **Questions and cancellation.** A 2026-07-28 client never gets elicitation requests, because that revision has no server-initiated requests. `ae_ask_user` and popups ask in the panel instead. Closing the connection cancels a 2026-07-28 `tools/call` at its next safe point. An eval already sent to After Effects always finishes.
+
+## Product skills
+
+An installed Chroma product (Gulp, then VoxMark) can ship its own skills. They are served next to the five above, under the same rule: MCP revision 2026-07-28 only, so older revisions do not get them.
+
+- A product's skills are `mcp/skills/<folder>/SKILL.md` in its extension folder. The folder name does not matter; the skill is served under its frontmatter name.
+- Each name starts with the product's skill prefix, the product name with `_` turned into `-`. Gulp's `gulp-import-shot` is shown in Claude Code as `/chroma-ae:gulp-import-shot`.
+- The frontmatter rules are the same as above. Only `.md` files are served: `SKILL.md` and anything under its folder, such as `references/*.md`.
+- Digests and sizes are computed when the files are read. They are read again when the product's manifest or skill files change, or with `ae_products { rescan: true }`.
+- Limits: 2 MiB per file, 512 files and 16 MiB per skill, and 100 skills per server including these five.
+- Answers that include product skills carry a shorter `ttlMs` (10000), because a product can change while After Effects runs.
+
+The full contract, including the manifest, is in [PRODUCT-AUTOMATION.md](PRODUCT-AUTOMATION.md).
 
 ## Adding or changing a skill
 

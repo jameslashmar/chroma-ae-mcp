@@ -611,6 +611,8 @@ export const AUTO_CHECKPOINT_TOOLS = [
   "ae_detect_cuts",
   "ae_fonts",
   "ae_validate_expressions",
+  // A product action with writes: true (tools/ext/products.ts); read actions take no checkpoint.
+  "ae_product_call",
 ];
 
 export const AeCheckpointRevertSchema = z.object({

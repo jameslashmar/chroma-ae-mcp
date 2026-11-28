@@ -7,7 +7,8 @@ export type BridgeErrorKind =
   | "unreachable"
   | "queued"
   | "evalscript_error"
-  | "guard";
+  | "guard"
+  | "product_error";
 
 /**
  * What a failed write did to the project:

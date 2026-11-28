@@ -454,8 +454,8 @@ var init_parseUtil = __esm({
     init_errors();
     init_en();
     makeIssue = (params) => {
-      const { data, path: path63, errorMaps, issueData } = params;
-      const fullPath = [...path63, ...issueData.path || []];
+      const { data, path: path64, errorMaps, issueData } = params;
+      const fullPath = [...path64, ...issueData.path || []];
       const fullIssue = {
         ...issueData,
         path: fullPath
@@ -763,11 +763,11 @@ var init_types = __esm({
     init_parseUtil();
     init_util();
     ParseInputLazyPath = class {
-      constructor(parent, value, path63, key) {
+      constructor(parent, value, path64, key) {
         this._cachedPath = [];
         this.parent = parent;
         this.data = value;
-        this._path = path63;
+        this._path = path64;
         this._key = key;
       }
       get path() {
@@ -4273,7 +4273,7 @@ function emptyRow(over) {
 }
 function within(fn, ms) {
   if (hungFsCalls >= HUNG_FS_LIMIT) return Promise.resolve({ done: false });
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     let p;
     try {
       p = Promise.resolve(fn());
@@ -4290,19 +4290,19 @@ function within(fn, ms) {
       abandoned = true;
       hungFsCalls++;
       p.then(settled, settled);
-      resolve7({ done: false });
+      resolve8({ done: false });
       return;
     }
     const timer = setTimeout(() => {
       abandoned = true;
       hungFsCalls++;
-      resolve7({ done: false });
+      resolve8({ done: false });
     }, ms);
     p.then(
       (value) => {
         clearTimeout(timer);
         settled();
-        resolve7({ done: true, value });
+        resolve8({ done: true, value });
       },
       (err) => {
         clearTimeout(timer);
@@ -4517,15 +4517,15 @@ async function checkSequences(inputs, io, opts = {}) {
   };
 }
 function rowsForInputs(list2, make) {
-  const byName = /* @__PURE__ */ new Map();
+  const byName2 = /* @__PURE__ */ new Map();
   for (const inp of list2) {
     const key = path.basename(inp.file);
-    let r = byName.get(key);
-    if (!r) byName.set(key, r = make(inp));
+    let r = byName2.get(key);
+    if (!r) byName2.set(key, r = make(inp));
     if (typeof inp.item_id === "number" && r.item_ids.length < MAX_ITEMS_PER_ROW && !r.item_ids.includes(inp.item_id)) r.item_ids.push(inp.item_id);
     if (inp.name && r.item_names.length < MAX_ITEMS_PER_ROW && !r.item_names.includes(inp.name)) r.item_names.push(inp.name);
   }
-  return [...byName.values()];
+  return [...byName2.values()];
 }
 var fs, path, FRAME_RE, MAX_DIGITS, isPaddedDigits, DEFAULT_MAX_RANGES, fold, MAX_ROWS, MAX_TEXT_CHARS, STAT_SAMPLE_HIGH, CLOCK_SKEW_S, MAX_ITEMS_PER_ROW, MAX_UNCHECKED_NAMED, CLOUD_SEGMENT, normDir, hungFsCalls, HUNG_FS_LIMIT, FS_PAUSED_NOTE, nodeSeqIo, seqscanDeps;
 var init_seqscan = __esm({
@@ -5068,22 +5068,22 @@ var init_jsx = __esm({
 // src/call-context.ts
 function requestFromClient(notify, method, params, timeoutMs) {
   const id = `chroma-srv-${++serverRequestSeq}`;
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     const timer = setTimeout(() => {
       waitingForClient.delete(id);
-      resolve7(null);
+      resolve8(null);
     }, timeoutMs);
     waitingForClient.set(id, (message) => {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve7(message);
+      resolve8(message);
     });
     try {
       notify({ jsonrpc: "2.0", id, method, params });
     } catch {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve7(null);
+      resolve8(null);
     }
   });
 }
@@ -5312,9 +5312,36 @@ var init_queue = __esm({
       waiting = [];
       maxWaitMs;
       guard = null;
+      extraGuards = [];
       /** The panel host sets it: a waiter is refused while a popup blocks AE (see ae-activity.describePopupBlock). */
       setWaitGuard(guard) {
         this.guard = guard;
+      }
+      /**
+       * Adds a wait guard next to the primary one (setWaitGuard keeps its own meaning). Every guard is asked
+       * in turn (the primary first, then these in the order they were added); the first refusal wins.
+       * Returns the function that removes this guard again.
+       */
+      addWaitGuard(guard) {
+        this.extraGuards.push(guard);
+        return () => {
+          const i = this.extraGuards.indexOf(guard);
+          if (i >= 0) this.extraGuards.splice(i, 1);
+        };
+      }
+      /** The first refusal of the guards in force now, or null. A guard that throws or rejects counts as "keep waiting". */
+      async askGuards(op) {
+        const all = this.guard ? [this.guard, ...this.extraGuards] : [...this.extraGuards];
+        for (const g of all) {
+          let refusal2 = null;
+          try {
+            refusal2 = await g(op);
+          } catch {
+            refusal2 = null;
+          }
+          if (refusal2) return refusal2;
+        }
+        return null;
       }
       constructor(opts = {}) {
         this.maxWaitMs = opts.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
@@ -5341,13 +5368,13 @@ var init_queue = __esm({
           return Promise.resolve(this.createLease(op, 0, null));
         }
         const behind = this.holder ?? this.waiting.find((w) => !w.done)?.op ?? "unknown";
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           const waiter = {
             op,
             enqueuedAt: Date.now(),
             behind,
             done: false,
-            resolve: resolve7,
+            resolve: resolve8,
             reject,
             cleanup: () => {
             }
@@ -5365,13 +5392,12 @@ var init_queue = __esm({
             clearTimeout(timer);
           };
           this.waiting.push(waiter);
-          const guard = this.guard;
-          if (guard) {
+          if (this.guard || this.extraGuards.length > 0) {
             let checking = false;
             const check = () => {
               if (waiter.done || checking) return;
               checking = true;
-              guard(op).catch(() => null).then((refusal2) => {
+              this.askGuards(op).then((refusal2) => {
                 checking = false;
                 if (!refusal2 || waiter.done) return;
                 waiter.done = true;
@@ -6640,8 +6666,8 @@ function writeSkill(root, meta, instructions, steps, overwrite) {
     throw new Error(`Bad skill name "${meta.name}": use lowercase letters, digits and dashes (not a Windows device name like con or nul).`);
   }
   const dir = path6.join(root, meta.name);
-  const exists = fs5.existsSync(path6.join(dir, "SKILL.md"));
-  if (exists && !overwrite) {
+  const exists2 = fs5.existsSync(path6.join(dir, "SKILL.md"));
+  if (exists2 && !overwrite) {
     throw new Error(`A skill named "${meta.name}" already exists in ${root}. Pass overwrite: true to replace it.`);
   }
   fs5.mkdirSync(dir, { recursive: true });
@@ -6655,7 +6681,7 @@ function writeSkill(root, meta, instructions, steps, overwrite) {
   });
   fs5.writeFileSync(path6.join(dir, "SKILL.md"), formatSkillMd(meta, instructions), "utf8");
   files.unshift("SKILL.md");
-  return { dir, replaced: exists, files };
+  return { dir, replaced: exists2, files };
 }
 function recordRunJsx(entry) {
   recorded.push(entry);
@@ -6713,11 +6739,11 @@ var init_read_back = __esm({
 });
 
 // src/win-exe.ts
-function powershellExe(env = process.env, exists = fs6.existsSync) {
+function powershellExe(env = process.env, exists2 = fs6.existsSync) {
   const root = env.SystemRoot || env.windir || "C:\\Windows";
   const full = path7.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   try {
-    if (exists(full)) return full;
+    if (exists2(full)) return full;
   } catch {
   }
   return "powershell.exe";
@@ -6970,7 +6996,7 @@ function makeScanCall(ctx, opId, toolName, timeoutMs) {
 function resolveRoots(s) {
   const o = s.opts;
   const project2 = s.project;
-  const byName = (name) => [...s.comps.values()].filter((c) => c.name === name);
+  const byName2 = (name) => [...s.comps.values()].filter((c) => c.name === name);
   let explicit = false;
   let ids = [];
   if (o.comp_ids && o.comp_ids.length > 0) {
@@ -6983,7 +7009,7 @@ function resolveRoots(s) {
   if (o.comp_names && o.comp_names.length > 0) {
     explicit = true;
     for (const name of o.comp_names) {
-      const matches = byName(name);
+      const matches = byName2(name);
       if (matches.length === 0) s.unresolved.push(`comp "${name}"`);
       else {
         ids.push(matches[0].id);
@@ -7613,9 +7639,9 @@ function namingFindings(s) {
       (n) => ({ severity: "note", code, message: `${n} more comps have layers that break the naming rules.`, count: n })
     );
   }
-  const byName = /* @__PURE__ */ new Map();
-  for (const c of s.comps.values()) byName.set(c.name, [...byName.get(c.name) ?? [], c]);
-  for (const [name, list2] of byName) {
+  const byName2 = /* @__PURE__ */ new Map();
+  for (const c of s.comps.values()) byName2.set(c.name, [...byName2.get(c.name) ?? [], c]);
+  for (const [name, list2] of byName2) {
     if (list2.length < 2) continue;
     if (s.duplicate_roots.includes(name)) continue;
     const involvesFinal = list2.some((c) => s.finals.has(c.id));
@@ -8106,24 +8132,24 @@ async function listSequenceInputs(call2, deadline = Number.POSITIVE_INFINITY) {
   }
   return { inputs, complete: false, reason: `Only the first ${ITEM_PAGES_MAX * ITEMS_PER_PAGE} project items were listed.` };
 }
-function slim(report, extraNotes, error) {
-  const rows = report.sequences.filter((r) => r.state in ROW_ORDER).map((r, i) => ({ r, i })).sort((a, b) => ROW_ORDER[a.r.state] - ROW_ORDER[b.r.state] || a.i - b.i).map((x) => x.r);
+function slim(report2, extraNotes, error) {
+  const rows = report2.sequences.filter((r) => r.state in ROW_ORDER).map((r, i) => ({ r, i })).sort((a, b) => ROW_ORDER[a.r.state] - ROW_ORDER[b.r.state] || a.i - b.i).map((x) => x.r);
   return {
     scope: "footage_used_by_any_comp",
     scope_note: SCOPE_NOTE,
-    checked: report.checked,
-    with_gaps: report.with_gaps,
-    writing: report.writing,
-    unreadable: report.unreadable,
-    sparse: report.sparse,
-    short: report.short,
-    unknown_age: report.unknown_age,
-    incomplete: report.incomplete || extraNotes.length > 0 || error !== void 0,
-    ...report.fs_paused ? { fs_paused: true } : {},
+    checked: report2.checked,
+    with_gaps: report2.with_gaps,
+    writing: report2.writing,
+    unreadable: report2.unreadable,
+    sparse: report2.sparse,
+    short: report2.short,
+    unknown_age: report2.unknown_age,
+    incomplete: report2.incomplete || extraNotes.length > 0 || error !== void 0,
+    ...report2.fs_paused ? { fs_paused: true } : {},
     sequences: rows.slice(0, RESULT_ROWS),
-    truncated: rows.length > RESULT_ROWS || report.truncated,
-    unchecked_count: report.unchecked_count,
-    notes: [...extraNotes, ...report.notes],
+    truncated: rows.length > RESULT_ROWS || report2.truncated,
+    unchecked_count: report2.unchecked_count,
+    notes: [...extraNotes, ...report2.notes],
     ...error ? { error } : {}
   };
 }
@@ -8145,8 +8171,8 @@ async function finishSequenceCheck(prep, o) {
   if (prep.error !== void 0) return slim(EMPTY_REPORT, prep.extraNotes, prep.error);
   const budget = o.budgetMs ?? PRE_RENDER_BUDGET_MS;
   const left = Math.max(1e3, budget - (Date.now() - prep.startedAt));
-  const report = await checkSequences(prep.inputs, seqscanDeps.io, { budgetMs: left, liveDirs: o.liveDirs ?? seqscanDeps.liveDirs() });
-  return slim(report, prep.extraNotes);
+  const report2 = await checkSequences(prep.inputs, seqscanDeps.io, { budgetMs: left, liveDirs: o.liveDirs ?? seqscanDeps.liveDirs() });
+  return slim(report2, prep.extraNotes);
 }
 async function sequenceReport(ctx, o) {
   return finishSequenceCheck(await prepareSequenceCheck(ctx, o), o);
@@ -8305,7 +8331,7 @@ function classifyResources(raw, opts = {}) {
   const otherMb = Math.max(0, ...heavy.filter((a) => !a.ae).map((a) => a.gpu_mb ?? 0));
   const aeHolds = gpu !== null && aeMb > 0 && aeMb >= otherMb && aeMb >= 0.5 * gpu.used_mb;
   const level = gpu ? gpu.level : "ok";
-  const report = {
+  const report2 = {
     supported: gpu !== null,
     sampled_at: new Date(now).toISOString(),
     gpu,
@@ -8315,8 +8341,8 @@ function classifyResources(raw, opts = {}) {
     ae_holds_most: aeHolds,
     ...raw.error ? { probe_error: raw.error.slice(0, 200) } : {}
   };
-  report.warnings = buildWarnings(report, "render");
-  return report;
+  report2.warnings = buildWarnings(report2, "render");
+  return report2;
 }
 function buildWarnings(r, purpose) {
   const out = [];
@@ -8345,9 +8371,9 @@ function buildWarnings(r, purpose) {
   }
   return out;
 }
-function resourceWarnings(report, purpose) {
+function resourceWarnings(report2, purpose) {
   try {
-    return buildWarnings(report, purpose);
+    return buildWarnings(report2, purpose);
   } catch {
     return [];
   }
@@ -8380,8 +8406,8 @@ function locateProbe() {
   return null;
 }
 function execText(file, args) {
-  return new Promise((resolve7) => {
-    (0, import_node_child_process.execFile)(file, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve7(typeof stdout === "string" ? stdout : ""));
+  return new Promise((resolve8) => {
+    (0, import_node_child_process.execFile)(file, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve8(typeof stdout === "string" ? stdout : ""));
   });
 }
 function parseProbeOutput(text) {
@@ -8432,26 +8458,26 @@ async function readResources() {
   if (cached && now - cached.at < CACHE_MS) return cached.report;
   if (inflight) return inflight;
   inflight = (async () => {
-    let report;
+    let report2;
     try {
       const platform = resourceDeps.platform();
-      if (platform !== "win32" && platform !== "darwin") report = EMPTY(resourceDeps.now());
+      if (platform !== "win32" && platform !== "darwin") report2 = EMPTY(resourceDeps.now());
       else {
         let timer;
         const raw = await Promise.race([
           resourceDeps.run(platform).catch(() => null),
-          new Promise((resolve7) => {
-            timer = setTimeout(() => resolve7(null), PROBE_TIMEOUT_MS + 500);
+          new Promise((resolve8) => {
+            timer = setTimeout(() => resolve8(null), PROBE_TIMEOUT_MS + 500);
           })
         ]);
         if (timer) clearTimeout(timer);
-        report = classifyResources(raw, { now: resourceDeps.now() });
+        report2 = classifyResources(raw, { now: resourceDeps.now() });
       }
     } catch {
-      report = EMPTY(resourceDeps.now());
+      report2 = EMPTY(resourceDeps.now());
     }
-    cached = { at: resourceDeps.now(), report };
-    return report;
+    cached = { at: resourceDeps.now(), report: report2 };
+    return report2;
   })().finally(() => {
     inflight = null;
   });
@@ -8535,7 +8561,7 @@ function waitForChange(opts) {
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1e3;
   const tickMs = opts.tickMs ?? WAIT_TICK_MS;
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     let timer = null;
     let unsubscribe = null;
     let done = false;
@@ -8548,7 +8574,7 @@ function waitForChange(opts) {
         unsubscribe?.();
       } catch {
       }
-      resolve7({ waited_ms: Math.max(0, Date.now() - started), changed });
+      resolve8({ waited_ms: Math.max(0, Date.now() - started), changed });
     };
     const arm = () => {
       if (done) return;
@@ -8662,7 +8688,7 @@ function defaultAerenderJobsFilePath() {
 }
 function resolveAerenderPath(options) {
   const platform = options?.platform ?? process.platform;
-  const exists = options?.existsSync ?? fs10.existsSync;
+  const exists2 = options?.existsSync ?? fs10.existsSync;
   const afterFxPath = options?.afterFxPath?.trim();
   let versionYear = null;
   if (options?.aeVersion) {
@@ -8682,14 +8708,14 @@ function resolveAerenderPath(options) {
         const appBundlePath = norm4.slice(0, appIdx + 4);
         const parentDir = path12.posix.dirname(appBundlePath);
         const candidate2 = path12.posix.join(parentDir, "aerender");
-        if (exists(candidate2)) {
+        if (exists2(candidate2)) {
           return candidate2;
         }
         return candidate2;
       }
       const dir = path12.posix.dirname(norm4);
       const candidate = path12.posix.join(dir, "aerender");
-      if (exists(candidate)) {
+      if (exists2(candidate)) {
         return candidate;
       }
     }
@@ -8697,7 +8723,7 @@ function resolveAerenderPath(options) {
     for (const yr of years2) {
       const appParent = `/Applications/Adobe After Effects ${yr}`;
       const candidate = `${appParent}/aerender`;
-      if (exists(candidate)) {
+      if (exists2(candidate)) {
         return candidate;
       }
     }
@@ -8707,14 +8733,14 @@ function resolveAerenderPath(options) {
     const norm4 = afterFxPath.replace(/\\/g, "/");
     const dir = norm4.toLowerCase().endsWith(".exe") ? path12.posix.dirname(norm4) : norm4.replace(/\/+$/, "");
     const candidate = `${dir}/aerender.exe`;
-    if (exists(candidate)) {
+    if (exists2(candidate)) {
       return candidate;
     }
     return candidate;
   }
   if (typeof process.execPath === "string" && process.execPath.length > 0) {
     const execDir = path12.dirname(process.execPath).replace(/\\/g, "/");
-    if (exists(`${execDir}/AfterFX.exe`) && exists(`${execDir}/aerender.exe`)) {
+    if (exists2(`${execDir}/AfterFX.exe`) && exists2(`${execDir}/aerender.exe`)) {
       return `${execDir}/aerender.exe`;
     }
   }
@@ -8722,7 +8748,7 @@ function resolveAerenderPath(options) {
   for (const yr of years) {
     const supportDir = `C:/Program Files/Adobe/Adobe After Effects ${yr}/Support Files`;
     const candidate = `${supportDir}/aerender.exe`;
-    if (exists(`${supportDir}/AfterFX.exe`) || exists(candidate)) {
+    if (exists2(`${supportDir}/AfterFX.exe`) || exists2(candidate)) {
       return candidate;
     }
   }
@@ -8994,10 +9020,10 @@ function selectWholeQueue(read3) {
   };
 }
 function execFileText(file, args, timeoutMs) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     const cp = childProcess.execFile(file, args, { windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) reject(err);
-      else resolve7(String(stdout));
+      else resolve8(String(stdout));
     });
     try {
       cp.stdin?.end();
@@ -12408,8 +12434,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path63, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path63, expected, actual, message });
+function expectThat(mismatches, ok, path64, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path64, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -13385,6 +13411,2460 @@ var init_assets2 = __esm({
         }
       }
     ];
+  }
+});
+
+// src/guidance/content.generated.ts
+var SKILL_TEXT, MCP_SKILLS, GUIDANCE_FILES, CAPTIONS_GUIDANCE_FILES;
+var init_content_generated = __esm({
+  "src/guidance/content.generated.ts"() {
+    "use strict";
+    SKILL_TEXT = {
+      "ae-extendscript": {
+        "SKILL.md": '---\nname: ae-extendscript\ndescription: "How to write ExtendScript that the chroma-ae MCP will accept and run safely in After Effects: code for ae_run_jsx and for saved skills run by ae_skill_run. Covers ES3 syntax limits (no let, const, arrow functions, template strings, class, for...of, chained ternaries; no native JSON), how the code is wrapped and what it returns, the mutates and expect parameters, undo groups, read-back after a write, stale frames from saveFrameToPng, app.executeCommand, timeouts, the safety lint (what it refuses and which tool to use instead) and when to use a dedicated tool instead. Load before calling ae_run_jsx or ae_skill_save, when a script is refused as not ES3 or by the safety lint, when ExtendScript misbehaves silently, or when asked to script After Effects, run JSX or automate something no dedicated tool covers."\nmetadata:\n  version: "1.0.0"\n---\n\n# ExtendScript for ae_run_jsx\n\n`ae_run_jsx` runs your code inside After Effects. Use it only when no dedicated tool does the job.\nThe same rules apply to the steps of a saved skill (`ae_skill_save`, `ae_skill_run`): they get the\nsame ES3 check and the same safety lint. Each step is also a function body. It sees `args` (the run\'s\narguments), `prev` (what the previous step returned) and `results`; all steps run in one evalScript,\nso a writing skill is one undo step. Write steps that take what varies from `args`.\n\n## Find a dedicated tool first\n\nA dedicated tool validates its input, takes a checkpoint, reads the result back and returns a\nreceipt. Your script gets the same checkpoint and receipt when `mutates: true`, but nothing checks\nwhat the code does.\n\n- The server lists 34 everyday tools by default (the core toolset) plus `ae_search_tools`,\n  `ae_get_tool_schema` and `ae_invoke_tool`. The rest (about 150 more) are reached through those.\n- `ae_search_tools { query }` finds the rest (keywords, or `pattern` for a name fragment such as\n  `^ae_track`). `ae_get_tool_schema { name }` gives the full schema. `ae_invoke_tool { name, arguments }`\n  runs any tool; put its arguments under `arguments`.\n- Search and schema calls never touch After Effects, so they answer even while AE is busy.\n- HTTP clients can ask for every tool in the list with the header `X-Chroma-Toolset: full`. The\n  stdio relay does the same with `CHROMA_AE_MCP_TOOLSET=full`. Core is the default for everyone.\n- Core tools you will want before reaching for a script: `ae_status`, `ae_get_project`, `ae_get_comp`,\n  `ae_comp_tree`, `ae_find_layers`, `ae_get_layer_props` (`meta: true` shows what a property accepts),\n  `ae_get_keyframes`, `ae_set_property`, `ae_batch_set`, `ae_set_text`, `ae_create_layer`,\n  `ae_create_comp`, `ae_layer_ops` (parent, reorder, duplicate, delete, trim, rename), `ae_add_effect`,\n  `ae_set_effect`, `ae_import_footage`, `ae_save`, `ae_snapshot_frame`.\n- Check `ae_skill_list` (reached through `ae_search_tools`) too: the user may already have a saved\n  skill for the job.\n\n## The tool\n\n`ae_run_jsx { code, mutates, label, expect? }`. It also takes `idempotency_key`, as every write tool does\n(a resend with the same key and arguments returns the first answer instead of running again).\n\n| Field | Rule |\n|---|---|\n| `code` | The body of a function. Write `return <value>` to send a result. Do not write `function () {}` around it. |\n| `mutates` | Required, no default. `true` if the script changes anything in the project. |\n| `label` | Required. Names the undo step in AE and the entry in the panel log. |\n| `expect` | Required when `mutates` is true: `{ project_path, comp_id? }`. Copy `project_path` exactly from `ae_status` (it has a marker in place of a path for a project never saved; pass that unchanged). If AE has something else open the call is refused with `kind: "guard"` and nothing runs. |\n\nThe server wraps `code` as `(function(){ <code> \\n})()` evaluated in the panel\'s scope, so a\n`return` works and line numbers in errors match your `code`. Variables you declare with `var` stay\ninside; an undeclared name becomes a global and leaks into the next call. Always declare with `var`.\n\n## Return values\n\nThere is no native `JSON` in ExtendScript, so do not call `JSON.stringify`. Return plain data and the\nhost converts it:\n\n- Numbers, strings, booleans, arrays and plain objects (`{ a: 1 }`) come back as they are.\n- An After Effects object (a layer, a property, a comp) comes back as a short tag such as\n  `[Layer "Title" #12]`, not its contents. Copy out the fields you need.\n- No `return`, or `return null`: the result is `{ returned: null, note: ... }`. That is not a failure.\n  Anything the script changed is applied. Read state back; do not run it again.\n- Output is bounded: lists at 500 entries (the result then says `truncated: true`), strings at 20,000\n  characters. Return less.\n- If you need a string of JSON, `__chromaAe.stringify(value)` exists in the host (it is the panel\'s\n  own serialiser). Prefer returning the object.\n- Read-only result: `{ op_id, result }`. Mutating result: `{ op_id, applied: true, result, checkpoint,\n  receipt, user_changed? }`. Keep the `op_id`: `ae_skill_save { from_op_ids }` can turn a script that\n  worked into a reusable skill (only if the user asks).\n\n## ES3 only\n\nExtendScript is ECMAScript 3. The server checks the syntax it can see before After Effects is called\nand refuses the call, with the line number, for `let`, `const`, `class`, arrow functions, template\nstrings, `for...of` and chained ternaries. Nothing runs. The other rules below are not checked: break\nthem and the script fails inside After Effects, or quietly does the wrong thing.\n\n- Use `var` and `function`. No `let`, `const`, `class`, arrow functions (`=>`), template strings\n  (backticks) or `for (x of y)`.\n- No `forEach`, `map`, `filter`, `reduce` or `Array.prototype.indexOf`. The host does not polyfill\n  them (`core.jsx` has none). Write a `for` loop with an index. (`String.prototype.indexOf` is ES3\n  and fine.)\n- **No chained ternaries.** `a ? b : c ? d : e` parses as `(a ? b : c) ? d : e`, so the logic is\n  silently wrong. The server refuses it. Use `if / else`.\n- Do not use ES3 reserved words (`default`, `delete`, `class`, `enum`, `export` and the like) as\n  variable names or unquoted object keys. Quote the key: `{ "default": 1 }`.\n- Precaution, not measured: keep the code ASCII (use `\\u00e9`-style escapes in strings).\n- `property(name)` returns `null` for a missing property rather than throwing. Test for `null`.\n- Do not hold a `Property` across `addProperty`, `remove()` or `moveTo`. References to siblings go\n  stale ("Object is invalid"). Look the property up again by index or match name after each of those.\n- Effect parameters: address by match name. Section headers share names with parameters, so\n  `property("Transform")` on an effect can return the header, not a value.\n- A 2D layer still has three-dimensional Position, Scale and Anchor Point. Setting Scale to\n  `[100, 75]` reads back as `[100, 75, 100]`. Compare only the dimensions you set.\n- Do not run long synchronous loops. They freeze After Effects\' UI. The default wait for one call is\n  120 seconds, and `ae_run_jsx` has no parameter to extend it.\n\n## Undo, read-back and receipts\n\n- **One undo group per call, opened and closed by the server** (`withUndo`). Do not call\n  `app.beginUndoGroup` or `app.endUndoGroup` yourself. A group begun in one call and ended in another\n  is discarded by AE. One Ctrl+Z in AE removes the whole call.\n- **Do not verify in the same script that wrote.** A read in the same evalScript as the write returns\n  stale cached values. With `mutates: true` the server reads before and after in separate calls and\n  returns `receipt` (what differs). For your own checks, make a second `ae_run_jsx` call with\n  `mutates: false`, or use `ae_get_layer_props`.\n- **Before a mutating call**, with automatic checkpoints on (the default, for project files up to\n  250 MB; `ae_auto_checkpoint` changes it), the server copies the saved `.aep` to\n  `<projectdir>/_mcp_checkpoints/` (the last save, not unsaved work:\n  `checkpoint.unsaved_changes_not_included` says so). `checkpoint` in the result says whether it was\n  made or skipped, and why.\n- A script that throws part-way has already run its earlier statements inside the undo group. A\n  mutating failure normally reports `outcome: "unknown"`; read the state, then decide. Do not resend.\n- Not everything has an undo step: saves, project open and close, renders and font replacement do not.\n\n## Things that do not work through CEP\n\n- `app.executeCommand` does nothing for most commands, silently. Use the DOM: `comp.duplicate()`,\n  `layer.duplicate()`, `layer.remove()`. (Window-menu commands were measured to toggle panels on\n  AE 26.0, but they toggle, so check the state first. Do not rely on it for anything else.)\n- `saveFrameToPng` writes asynchronously and can report success with a cached frame from an earlier\n  render. Do not call it in `ae_run_jsx` and read the file at once. Use `ae_snapshot_frame`: the server\n  waits for the PNG to be non-empty and stable, checks its modified time is newer than the request,\n  retries a stale one once with a +0.001 s nudge, and reports `stale_frame` if still stale. If you must\n  render in your own code, check the file is non-empty and newer than your request and retry once.\n- Custom-data effect parameters (such as Colorama\'s Output Cycle) cannot be read or set by script.\n\n## Never abort, never loop\n\n- Do not give up on a slow `ae_run_jsx` and send it again. The server never aborts an evalScript,\n  because that wedges the ExtendScript bridge until AE restarts. Calls queue and wait.\n- If the 120 s limit passes, the call returns `kind: "timeout"`. For a mutating call: `outcome:\n  "unknown"`, the op is quarantined, and every other write is refused until you inspect the state with\n  read tools and call `ae_acknowledge { op_id, note }`. The script may still be running in AE.\n- If AE is busy (a popup, someone else\'s script, a render) a call is refused at once with\n  `kind: "queued"` and `actual.busy`, before anything is sent. Read the popups with `ae_dialogs`,\n  call `ae_status` (it answers at once), and wait about 30 s. Do not retry in a loop.\n- Calls wait their turn in one queue (reads and writes alike) for up to 600 s, then are dropped with\n  `kind: "queued"`: nothing ran.\n\n## The safety lint\n\nBefore ES3 is checked, a static lint reads the code (with comments, strings and regex literals blanked,\nso `"alert"` in a string does not trigger it). A hit refuses the whole call, nothing runs, and the\nmessage names the line, the member and the tool to use instead.\n\n| Refused | Use instead |\n|---|---|\n| `system.callSystem`, `File.execute`, sockets, `.queueInAME` | nothing: no outside programs |\n| `$.evalFile`, `#include`, `//@include` | `ae_skill_run` (a saved skill\'s steps) |\n| `$.sleep` | nothing: it blocks the bridge |\n| `alert`, `confirm`, `prompt`, `Window.alert` / `confirm` / `prompt`, `File.openDialog`, `saveDialog`, `Folder.selectDialog`, `.openDlg`, `.saveDlg`, `.selectDlg`, `.saveWithDialog`, `.importFileWithDialog` | `ae_ask_user` (questions), `ae_import_footage` (import) |\n| `ScriptUI`, `new Window` | nothing: no windows inside After Effects |\n| `app.beginSuppressDialogs` | `ae_dialogs`. Popups are read and answered, never hidden. |\n| `app.quit`, `app.restart`, `app.scheduleTask`, `app.watchFolder`, `app.exitAfterLaunchAndEval`, `deletePref` | nothing |\n| `app.newProject`, `app.open`, `app.openFast`, `project.close` | `ae_project_session` |\n| `project.save()` (also via a variable holding `app.project`) | `ae_save` (`save_as: { path }` for another file) |\n| `renderQueue.render`, `pauseRendering`, `stopRendering`, `.onStatusChanged` | `ae_render_queue_render` or `ae_aerender_start` |\n| `app.purge` | `ae_memory_purge` |\n| `File` or `Folder` `remove`, `rename`, `copy`, `create`, `write`, `writeln`, or `open` for writing (also `item.file.remove()`) | nothing: tools write their own files |\n| Team Project methods | nothing |\n\n- With `mutates: false` it also refuses writes: `setValue`, `setValueAtTime`, `addProperty`, `addKey`,\n  `removeKey`, `remove`, `duplicate`, `moveTo`, `layers.add`, `items.add`, `addSolid`, `addText`,\n  `addComp`, `applyPreset`, `replaceSource`, `importFile` and similar. Set `mutates: true` and `expect`.\n- `File.open` with a literal `"r"` mode (or no argument) is allowed, for reading. A mode that is not a\n  string literal is refused because it cannot be checked.\n- **It is a guard rail, not a sandbox.** `eval()` of a built string, `obj["callSystem"]`, aliasing a\n  method (`var f = system.callSystem`) and files reached through a chain it cannot follow all get past\n  it. Do not try. You remain responsible for what the code does, and the user\'s rules (no outside\n  programs, no files written, no dialogs, no suppressed popups) apply whether or not the lint sees it.\n- Do not edit the code to dodge a refusal. If the lint names a tool, use the tool. If it says "nothing",\n  tell the user that this MCP does not do it.\n\n## Examples\n\nA read. It changes nothing, so `mutates` is false and `expect` is not needed.\n\n```\nae_run_jsx {\n  "label": "Count layers per comp",\n  "mutates": false,\n  "code": "var out = [];\\nfor (var i = 1; i <= app.project.numItems; i++) {\\n  var it = app.project.item(i);\\n  if (it instanceof CompItem) out.push({ id: it.id, name: it.name, layers: it.numLayers });\\n}\\nreturn out;"\n}\n```\n\nA guarded write. `project_path` comes from `ae_status`; `comp_id` makes the receipt cover that comp.\n\n```\nae_run_jsx {\n  "label": "Dim background layers to 40%",\n  "mutates": true,\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 7 },\n  "idempotency_key": "dim-bg-comp7-v1",\n  "code": "var comp = app.project.itemByID(7);\\nif (!comp || !(comp instanceof CompItem)) { throw new Error(\'comp 7 not found\'); }\\nvar changed = 0;\\nfor (var i = 1; i <= comp.numLayers; i++) {\\n  var layer = comp.layer(i);\\n  if (layer.name.indexOf(\'BG\') === 0) {\\n    layer.property(\'Transform\').property(\'Opacity\').setValue(40);\\n    changed++;\\n  }\\n}\\nreturn { changed: changed };"\n}\n```\n\nThen, in a separate call, read back what you care about (`ae_get_layer_props`, or a second\n`ae_run_jsx` with `mutates: false`). The `receipt` in the write result already lists what differs.\n\n## Checklist before sending\n\n1. Is there a dedicated tool? (`ae_search_tools`.)\n2. `var` and `function` only, loops not iterators, `if / else` not chained ternaries.\n3. `return` the data you need, as plain objects.\n4. `mutates: true` plus `expect` if anything changes; a `label` the user will recognise in Edit > Undo.\n5. No undo group, no dialog, no file, no save, no render call in the code.\n6. One short call. Verify in a second call. Never resend after a timeout or an `unknown` outcome.\n'
+      },
+      "ae-fonts": {
+        "SKILL.md": '---\nname: ae-fonts\ndescription: "Find, check and replace fonts in After Effects with the chroma-ae MCP (ae_fonts), and deal with the font warnings. Load for: missing font, font substitution, substituted font, replace font, swap a font project-wide, which fonts does this project use, is this font installed, does the font have the glyphs (Turkish, Cyrillic, Arabic), Unknown BIB Error, cannot access font, ATM Parse Error, CoolType, Adobe Fonts not syncing, duplicate or damaged fonts, a popup that blocks scripts after a font change, ae_busy with a font popup."\nmetadata:\n  version: "1.0.0"\n---\n\n# Fonts in After Effects\n\nEverything here is done with the `ae_fonts` tool, plus `ae_dialogs` and `ae_dialog_respond` for the\nfont warnings. Fonts are a project read first, a write last: find out what the project uses, check\nwhat is installed, then change.\n\n## Reaching the tools\n\n`ae_dialogs` and `ae_dialog_respond` are core tools: always listed. `ae_fonts` is **not** core. It sits\nin the `text` group, so on the default (core) toolset reach it through the three meta-tools:\n\n- `ae_search_tools { query: "fonts" }` (or `group: "text"`) to find it.\n- `ae_get_tool_schema { name: "ae_fonts" }` for the full schema and safety text. Read it before first use.\n- `ae_invoke_tool { name: "ae_fonts", arguments: { ... } }` to call it. Everything below goes under `arguments`.\n\nIf the full list is loaded (HTTP header `X-Chroma-Toolset: full`, or `CHROMA_AE_MCP_TOOLSET=full` for\nthe relay) call `ae_fonts` directly. `ae_search_tools` and `ae_get_tool_schema` never touch After\nEffects, so they work even while AE is blocked by a popup. `ae_invoke_tool` does not: it is refused\nwhile AE is rendering and answers "busy" while a popup holds AE.\n\nOther tools used here: core `ae_status`, `ae_get_project`, `ae_save`, `ae_set_text`, `ae_find_layers`;\nreached the same way as `ae_fonts`: `ae_auto_checkpoint`, `ae_checkpoint_revert` (group `safety`),\n`ae_brief` (group `review`), `ae_collect_relink` (group `delivery`).\n\n## ae_fonts actions\n\n`action` is one of `in_use` (the default), `search`, `check`, `replace`, `check_files`. All except a\nreal `replace` are read-only. Needs AE 24 or later (`app.fonts`); `replace` needs 24.5; glyph checks\nneed 25.1. On an older AE the result says so (`available: false` with a `reason`) instead of failing.\n\n### in_use: what the project uses\n\nParameters: `comp_id` (only that comp\'s text layers; default the whole project), `missing_only`\n(true: list only fonts known to be missing or substituted).\n\nResult: `fonts[]`, one per PostScript name, each with `font` (the PostScript name), `family`, `style`,\n`location`, `missing` (true, false, or null when AE could not say), `uses` and `layers[]` (comp_id,\ncomp, layer_index, layer, and `key` for a keyframe of animated source text). Also `missing[]`,\n`missing_known` (false when any font\'s state is unknown), `text_layers`, `partial`, `truncated` and\n`skipped_layers` (text layers that could not be fully read, each counted once).\n\nCheck `missing_known` before saying "no fonts are missing". With `missing_only`, fonts whose state is\nunknown are left out and counted in `unknown_state`, with a `note`: they may still be missing.\n\n### search: what is installed\n\nParameters: `query` (matches PostScript, family, style or full name, or their native names; case,\nspaces and dashes ignored), `family` (contains), `style` (contains, such as "bold"), `writing_script`\n(roman, cyrillic, greek, arabic, hebrew, japanese, chinese_simplified, ...), `variable_only`,\n`adobe_only`, `page` (from 1), `page_size` (default 25, at most 100).\n\nResult: `fonts[]` with names, location, Adobe Fonts flag and variable axes; `total_matches`,\n`has_more`, `scanned`, `scan_truncated`, `font_ids_session_only: true` (a `fontID` is valid for this\nAE session only; never store it). The server walks the whole font list in short steps, up to a\nminute. If `scan_truncated` is true a font that is not listed may still be installed: narrow the\nsearch, or confirm one name with `check`. Do not conclude "not installed" from a truncated scan.\n\n`writing_script` says what the font supports in general. Whether it has the letters of a given\nstring is a glyph question: use `check` with `text`.\n\n### check: does this font exist, is it substituted, does it cover this text\n\nParameters: `fonts` (required, 1 to 50; each a PostScript name string such as `"Arial-BoldMT"`, or\n`{ family, style }`), `text` (the real string to be shown, up to 20000 characters).\n\nResult: `checked[]` per font with `exists`, `is_substitute`, `duplicates`, `candidates` (near matches\nfor a font that does not exist), `other_fonts_with_same_dict` where AE gives it, `variable` axes for a\nvariable font and, with `text`, `glyphs` (`supported`, `missing` characters, `suggested_default`:\nAE\'s default font for the script of what is missing). Also `project_missing_or_substituted` (AE\'s own\nlist) and a `problems` count: fonts that do not exist, are substituted, or lack glyphs.\n\nAlways pass the real text when the font is for a language with special letters (for example a\nTurkish caption). A font can exist and still draw boxes for some characters.\n\n### replace: swap one font for another, project-wide\n\nParameters: `from` and `to` (both required; PostScript name or `{ family, style }`), `dry_run`\n(default **true**), `no_font_locking` (default false), `expect` (required when `dry_run` is false:\n`{ project_path, comp_id? }`, with `project_path` copied exactly from `ae_status`: the open .aep\'s\nabsolute path, or its marker for a project never saved).\n\n`from` may be a font that is missing: the project\'s own used-font list is searched for it, not the\ninstalled list. `to` must be installed and must not itself be substituted (`font_not_found` or\n`font_substituted` otherwise).\n\nDry run (the default) changes nothing. It returns `from_used`, `affected_layers`, `uses`, `layers`\n(where the old font is used), `glyphs` (layers whose text the new font cannot draw, with the missing\ncharacters) and `notes`. If `from_used` is false there is nothing to replace.\n\nReal run (`dry_run: false`, with `expect`):\n1. It is **not undoable**: Ctrl+Z does not restore it. The server makes a checkpoint first and\n   refuses (`error: "checkpoint_required"`) if none can be made, or if the project has unsaved\n   changes, because a checkpoint copies the saved .aep. Run `ae_save`, and turn automatic\n   checkpoints on with `ae_auto_checkpoint`, then try again.\n2. It calls AE\'s `Project.replaceFont`, then reads the project\'s used fonts back and compares: the\n   old font must be gone, the new one present and not substituted, and every place that used the old\n   font must now use the new one. A failed check comes back as a mismatch on the result.\n3. To undo, restore from the checkpoint with `ae_checkpoint_revert` (this loses edits made since).\n\n`no_font_locking: true` stops AE locking glyphs, so missing glyphs can no longer be detected; leave\nit off unless the user asks. In text with mixed fonts, only the ranges that used the old font change.\nThe check runs on the layer\'s whole text, so a mixed-font layer can list characters the replaced\nrange does not contain.\n\n### check_files: are the font files themselves sound\n\nNo parameters. The host lists every installed font with its file path; the server then checks each\nfile on disk (about 2 s for 800 fonts). Result: `fonts`, `files`, `adobe_fonts`, `problem_fonts`,\n`problem_counts`, `problems[]` (names, `location`, `problem`, `detail`; at most 200), `without_file`,\n`scan_truncated`, `seconds` and a `note` with the fix steps.\n\n`problem` is one of `no_location`, `missing` (file deleted, moved, or on a drive not connected),\n`not_a_file`, `empty` (0 bytes), `unreadable`, `not_a_font` (a .ttf, .otf, .ttc or .otc file whose\nfirst bytes are not a font header; not tested for Adobe Fonts files). Fonts with no file at all are\nlisted under `without_file` and are normal: named instances of a variable font and Windows bitmap\n.fon fonts. They are not problems.\n\n## Order of work\n\n1. `in_use` (add `comp_id` to narrow it). Note `missing`, `missing_known`, `skipped_layers`.\n2. `check` the fonts the brief or the user wants (`ae_brief` holds the brief\'s fonts), with `text`\n   when the copy has special characters.\n3. `search` for an installed stand-in when a font is missing: same family first, then by `style`,\n   then by `writing_script`. Use `adobe_only` to see which fonts are Adobe Fonts.\n4. `replace` with `dry_run` true. Read `affected_layers` and `glyphs`. Show the user a font that\n   lacks glyphs for their text before going on.\n5. `ae_save`, then `replace` with `dry_run: false` and `expect`.\n6. Read back in a separate call: `in_use` again (or `ae_find_layers` and a snapshot for a visual\n   check). Do not trust the write\'s own result as the only evidence.\n7. `check_files` only when the BIB warnings appear (below), or before a delivery on a new machine.\n\nSetting fonts on new text: `ae_set_text` (and caption tools) look the font up first on AE 24+ and\nrefuse an unknown or substituted font with near matches. Do not pass `allow_substitute: true` just to\nget past that refusal: it writes a name AE will then replace with a fallback.\n\n## How AE substitutes\n\nWhen a project asks for a font that is not installed, AE keeps the font\'s name in the text but draws\nwith a fallback. `in_use` shows it as `missing: true`. A substituted `from` font can still be\nreplaced, because `replace` finds it by what the project uses. Match fonts by PostScript name\n(`Arial-BoldMT`), not by display name: family and style names differ by language and foundry, and\n`{ family, style }` is matched with case, spaces and dashes ignored, which can match more than one\nfile. If `check` reports `duplicates` above 0, two installed fonts answer to the same name: say so to\nthe user before choosing.\n\n## Unknown BIB Error. cannot access font / ATM Parse Error\n\nAE can open a popup, "Unknown BIB Error. cannot access font", or an "ATM Parse Error". They come from\nCoolType, Adobe\'s font engine, and appear:\n- at the first full font load in a session (the first time something reads the whole font list,\n  for example a font search or a font scan), and\n- again after any font is installed, removed or changed while AE is open.\n\nThe popup **names no font**. Known causes, none of which this server can see directly:\n- the same font installed twice with different files (for example a per-user and a system copy);\n- a font Windows cannot tell from its siblings: same family, weight and italic flags;\n- a second copy of a font AE ships itself, such as Adobe Clean or Adobe Clean UX, installed by a\n  font manager;\n- damaged font files;\n- Adobe Fonts activated while Creative Cloud is not running.\n\n### What the server does with the popup\n\nThe popup blocks scripts: until it is answered, AE-touching tools wait, or fail with "After Effects\nis busy: a popup is open ..." and tell you to read `ae_dialogs`. The panel\'s watcher also reads new\npopups. A one-button OK popup raised by one of our own operations is pressed at once and reported on\nthe next tool result under `popups`; anything else is put to the user in the panel (and in the\nclient too, for a client on an older MCP revision that declared elicitation). Popups are never\nsuppressed.\n\nWhat you do:\n1. Do not retry in a loop. Call `ae_status` (it answers at once) and `ae_dialogs` (read-only).\n2. If the popup was caused by your own operation (`caused_by_op`), answer OK with\n   `ae_dialog_respond` using the handle from `ae_dialogs`. List it first; it is re-read before the\n   key is pressed. Otherwise ask the user.\n3. Tell the user what it said. It will come back, because the cause is still there.\n4. Run `ae_fonts` action `check_files`. If AE shows the warning again while it runs, it is caused by\n   that call (`caused_by_op` is set): the watcher usually presses OK itself; if it is still open,\n   answer OK with `ae_dialog_respond` as in step 2.\n\n### Diagnosis with what the tools can see\n\n`check_files` finds **file** problems: missing, empty, unreadable or non-font files. It cannot see\nduplicate installs, sibling fonts with identical family, weight and italic flags, a second copy of\nan Adobe-bundled font, damage inside an otherwise valid file, or Adobe Fonts sync state. So:\n- `problem_fonts` above 0: report each font by `postscript` and `location`, with its `problem` and\n  the fix in `note`.\n- `problem_fonts` 0: say that no file is broken (it does not clear the fonts), and move to what only\n  the person can check. `note` says so too. Use `search` with `family` and `check` (`duplicates`,\n  `other_fonts_with_same_dict`) to list candidates: two entries with the same family and style, or\n  `location` in two folders. Names starting "Adobe Clean" in a user font folder are suspect.\n- If `adobe_fonts` is above 0 and the warning appears at AE start, ask whether Creative Cloud was\n  running.\n\n### What needs the person\n\nYou cannot install or remove fonts, empty font caches, or restart AE; `ae_run_jsx` is linted against\nfile deletes and quitting. Ask the user to:\n- remove or reinstall the fonts you listed (Windows: Settings, Personalization, Fonts; macOS: Font\n  Book), and remove the duplicate or the second copy of an Adobe font;\n- for an Adobe Fonts font, switch it off and on again in the Creative Cloud app, with Creative Cloud\n  running;\n- with AE closed, delete Adobe\'s font cache files (`AdobeFnt*.lst`; Windows: AE 2026 keeps its own\n  under `%LOCALAPPDATA%\\Temp\\Adobe\\After Effects\\26.3\\Typesupport` (the folder is named after the\n  version), other Adobe apps use\n  `%LOCALAPPDATA%\\Adobe\\TypeSupport` and the CT Font Cache folders under `%APPDATA%\\Adobe`); AE\n  rebuilds them on start. A stale cache is the least likely cause: try it after the font fixes;\n- **restart AE** after any font change. Fonts changed while AE is open raise the warning again, and\n  AE\'s list may be stale. After the restart, read again with `in_use` and `check`.\n\nSave the project before asking for a restart (`ae_save`).\n\n## Rules of thumb\n\n- Never call a font "missing" from `search` alone, or from `in_use` while `missing_known` is false.\n- Never run a real `replace` without a dry run first, a saved project and a checkpoint.\n- Do not answer a popup you did not cause, or any popup whose OK talks of replacing, losing or\n  erasing, without the user. `ae_dialog_respond` refuses it without `allow_destructive` and a\n  `user_instruction`.\n- Tell the user which fonts changed, how many layers, and what the glyph check said.\n'
+      },
+      "ae-live-session": {
+        "SKILL.md": '---\nname: ae-live-session\ndescription: "How to work in After Effects through the chroma-ae MCP while a person is editing the same project live: inspect before writing, target guards (expect), checkpoints and undo, write outcomes (applied, no_op, not_applied, unknown) and the quarantine, idempotency keys, the single-writer queue and busy or Stop refusals, popups and the dialog rules (ae_dialogs, ae_dialog_respond), asking the user (ae_plan, ae_ask_user), long renders (render queue, aerender, render lock, the AE 26.3 render hang), and saving. Load at the start of any session that changes an open After Effects project, after a timeout, busy, queued, guard or Stop refusal, when a popup appears, before starting a render or saving, or when the user says they are working in After Effects at the same time."\nmetadata:\n  version: "1.0.0"\n---\n\n# Working in After Effects beside a person\n\nThe user is probably editing the same project while you work. They can move a layer, open a dialog\nor press Stop at any moment. The server is built for that: every write is guarded, checkpointed and\nread back. Your job is to keep its assumptions true: look first, change one thing at a time, say\nwhat you did, and stop when the state is not what you thought.\n\n## Which tools are close at hand\n\nCore tools (always in the list) include `ae_plan`, `ae_status`, `ae_get_project`, `ae_get_comp`,\n`ae_comp_tree`, `ae_get_layer_props`, `ae_find_layers`, `ae_get_keyframes`, `ae_set_property`,\n`ae_batch_set`, `ae_set_text`, `ae_create_layer`, `ae_create_comp`, `ae_layer_ops`,\n`ae_import_footage`, `ae_add_effect`, `ae_set_effect`, `ae_save`, `ae_snapshot_frame`, `ae_run_jsx`,\n`ae_dialogs`, `ae_dialog_respond`, `ae_skill_run`, `ae_render_queue_add`, `ae_render_queue_edit`,\n`ae_render_queue_status`, `ae_render_queue_render`, `ae_render_queue_render_status`,\n`ae_aerender_start`, `ae_aerender_status`, and the three meta-tools.\n\nNot in the core list, so reach them with `ae_search_tools { query }` or `{ pattern: "^ae_checkpoint" }`,\nthen `ae_invoke_tool { name, arguments }` (full schema from `ae_get_tool_schema { name }`):\n`ae_session_changes`, `ae_checkpoint_create`, `ae_checkpoint_list`, `ae_checkpoint_revert`,\n`ae_auto_checkpoint`, `ae_comp_fingerprint`, `ae_comp_diff`, `ae_recent_ops`, `ae_quarantine_status`,\n`ae_acknowledge`, `ae_ask_user`, `ae_project_session`, `ae_verify_render`. Clients on the full toolset\n(HTTP header `X-Chroma-Toolset: full`, or `CHROMA_AE_MCP_TOOLSET=full` for the relay) see all of them\nlisted; some appear there as one tool with an `action` field (`ae_checkpoint { action: "create" |\n"list" | "revert" }`). The old names still work.\n\n`ae_search_tools` and `ae_get_tool_schema` never touch After Effects, so they answer while it is busy.\n\n## 1. Inspect before you write\n\n1. Start a new task with `ae_plan { request, intent?, comp_id?, layers?, answers? }`. It reads the open\n   project once and returns what it took the request to mean, questions whose answers change the work,\n   a plan with a tool per step and hazards. Whether you ask the questions or use its stated defaults\n   follows the user\'s "Ask first" button in the panel; the result says which.\n2. `ae_status` gives the open project\'s path (a marker if never saved: copy it exactly), the dirty flag, the active\n   comp, selected layers and the quarantine list. `detail: true` adds the Project panel selection, the\n   time, selected properties and warnings. Selection can change between this read and your write, so\n   act on explicit ids and indexes, not on "the selected layer".\n3. Read what you will touch: `ae_comp_tree`, `ae_find_layers`, `ae_get_comp`, `ae_get_layer_props`\n   (`meta: true` for what a property accepts), `ae_get_keyframes`. Read tools change nothing, not even\n   time or selection.\n4. After your first write, `ae_session_changes` (or the `user_changed` line on each later write result)\n   tells you what the user changed since your last write: another project open, items added or\n   removed, layers added or edited, selection or work area changed, a restart. If it says anything\n   changed, re-read before writing. `rebase: true` moves its baseline to now. Before your first write\n   there is no baseline.\n5. Every write names its target: `expect: { project_path, comp_id? }`, copied from `ae_status`. If AE\n   has something else open, the write is refused with `kind: "guard"` and nothing changes. A guard\n   failure means stop and re-read, never retry with the same expectations.\n\n## 2. Checkpoints and undo\n\n- **Automatic.** Before each write the server copies the saved `.aep` to\n  `<projectdir>/_mcp_checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as\n  `checkpoint`. It is the last save. If the user has unsaved work, `checkpoint.unsaved_changes_not_included`\n  is true and the copy lacks it. Writes between two saves share one copy. Unsaved projects and files\n  over 250 MB are skipped (`ae_auto_checkpoint { enabled?, max_mb? }`; change it only if the user asks).\n- **Manual.** `ae_checkpoint_create { expect, label? }` before something large. `ae_checkpoint_list\n  { expect }` lists them.\n- **Receipts.** Each write returns a `receipt` read back in a separate call: what differs before and\n  after. A mismatch in it means the write did not do what you meant. `ae_comp_fingerprint { comp_id }`\n  (returns an `id`) then `ae_comp_diff { before_id }` show every changed property for a stretch of work.\n- **One undo step per call.** The user\'s Ctrl+Z (Cmd+Z on macOS) takes back a whole tool call. Saves,\n  project open and close, renders and font replacement have no undo step.\n- **Prefer the checkpoint to asking the user to press Ctrl+Z.** AE exposes no undo history, so\n  `ae_session_changes` can only say an undo step is "not_reachable" (provably gone) or "possibly_reachable".\n- `ae_checkpoint_revert { expect, checkpoint_path, discard_changes? }` opens the checkpoint file itself.\n  It refuses when the project has unsaved changes unless `discard_changes: true`: that throws the user\'s\n  work away, so ask first. Saving afterwards overwrites that checkpoint; make a new one if you need it.\n\n## 3. Write outcomes\n\nEvery write result has `ok` and, for writes, `outcome`:\n\n| `outcome` | Meaning | What you do |\n|---|---|---|\n| `applied` | It ran and was read back. | Check `receipt`. Tell the user in a line. |\n| `no_op` | It ran and changed nothing (already the way you asked). | Do not repeat it. |\n| `partial` | Part of a batch applied (`ae_batch_set`: earlier ops or chunks applied, a later one failed; see `done` and `failed_chunk`). | Do not rerun the whole batch. Re-read state and send only what is left. |\n| `not_applied` | Refused before anything changed: invalid arguments, a failed guard, quarantine, a busy or queued refusal. | Fix the cause (the message names it), then call again. |\n| `unknown` | The call timed out or failed after sending. Part of it may be in the project. | Never resend. Read state, then decide. |\n\n`next_steps` in a result is a list of what to do next (for `unknown`: read the state with `ae_comp_diff`\nor the read tools, one Ctrl+Z removes the call\'s undo group, the checkpoint holds the project as it\nwas). Follow it.\n\n**The quarantine.** A write that times out is quarantined and every other write is refused (`kind:\n"quarantined"`) until it is cleared. Reads still work. To clear it: `ae_status` (lists it), inspect the\nproject with read tools, then `ae_acknowledge { op_id, note }` where `note` says what you found. A write\nthat was in flight when AE or the panel service went down is quarantined the same way and shown by\n`ae_session_changes`. Nothing is retried automatically. `ae_recent_ops` lists the last 200 writes with\ntheir outcomes, so after a lost reply you can see whether one ran.\n\n## 4. Idempotency keys\n\nGive every write a fresh `idempotency_key` (a string up to 128 characters, such as `"dim-bg-comp7-v1"`).\nEvery tool that takes `expect` or checkpoints has it, ae_run_jsx and ae_skill_run included.\n\n- Same key, same arguments, same client and same project: the second call returns the first answer with\n  `idempotent_replay: true` and `first_called_at`, and does not run again. If the first is still running,\n  the second waits for it.\n- Same key with different arguments: refused with `code: "idempotency_key_reused"`, `outcome:\n  "not_applied"`. Use a new key for a new write.\n- A result that changed nothing (`not_applied`, a guard, queued or quarantine refusal, invalid\n  arguments) is not kept, so sending it again after fixing the cause runs it. Anything else is kept,\n  an `unknown` result included: resending it gets the same `unknown` back. That is deliberate.\n- Keys are scoped to the tool, the client and `expect.project_path`; at most 200 are kept, for one hour.\n- Name keys after what the write does. A reused name in another project is a new write.\n\n## 5. Busy, queued and Stop\n\n- **One writer.** The server runs one operation at a time, reads and writes alike, in order. A call\n  that waits more than 600 s is dropped with `kind: "queued"` and nothing ran. Wait for your own call\n  to finish before sending the next.\n- **Busy.** If a popup, someone else\'s script or a manual render has held AE for 15 s or more, calls\n  are refused at once with `kind: "queued"` and `actual.busy` (`cause`: `rendering`, `dialog_open`,\n  `script_running` or `unknown`; the popups; `next_steps`). Nothing was sent. Read the popups with\n  `ae_dialogs`, tell the user what holds AE, and call `ae_status` (it answers at once, with `busy`) after\n  about 30 s. Never retry in a loop.\n- **Timeouts.** A call waits 120 s for AE. On timeout the call is not cancelled: it may still be running\n  or may have finished. A timed-out write is `unknown` and quarantined (section 3). Later calls are\n  refused as busy until AE finishes it.\n- **Stop.** The panel has a Start/Stop button at the top. While the user has stopped it, every call is\n  refused before it reaches AE, with `kind: "queued"` and a message that starts "The user stopped the MCP\n  in After Effects". Calls waiting in the queue are refused too; the one already running finishes.\n  Tell the user in one line, stop calling tools, and wait until they say they have pressed Start. Do not\n  retry. Reads are refused as well, so verify state after Start, before any resend of a write.\n\n## 6. Popups\n\nAE shows modal popups (missing fonts, overwrite warnings, "file not found"). They block its scripting\nthread. Popups are never suppressed.\n\n- **The watcher.** The panel service watches for them. A popup raised by your own call with one OK-like\n  button is pressed at once, because your call would wait on it. Progress windows (Cancel or Stop only)\n  are left alone. Any other popup is put to the user in the panel ("After Effects asks", with a\n  screenshot and its buttons), and in the client too when the client takes questions (section 7).\n- **Reports.** What happened is added once to your next tool result as `popups`: `pressed_for_you`,\n  `answered_by_user`, `closed_in_after_effects` or `open` (with `handle`, `buttons`, and buttons marked\n  `only_in_after_effects` that the user must click). Tell the user in a line what each popup said and\n  what was pressed. For a missing font offer `ae_fonts` with `check_files`; for missing files,\n  `ae_collect_relink`.\n- **`ae_dialogs`** lists open popups (read-only): `handle`, `title`, `text`, `buttons`, `screenshot`,\n  `caused_by_op`, `kind` (`info`, `question`, `destructive`; advisory). Look at the screenshot when\n  unsure. Call it when a call timed out or came back busy.\n- **`ae_dialog_respond { handle, button, reason, check?, allow_destructive?, user_instruction? }`.**\n  `reason` is always required: say why you answer and why that button.\n  - `caused_by_op` null (the popup is not from your own running call): refused (`refused_not_caused_by_our_op`)\n    unless `user_instruction` quotes the user\'s words.\n  - A destructive button (Save, Don\'t Save, Replace, Delete, Overwrite, Discard, Remove, Revert) needs\n    both `allow_destructive: true` and a `user_instruction` quoting the user (`refused_destructive_button`).\n    OK or Yes on a popup whose text is about replacing, overwriting, deleting or losing something needs\n    the same (`refused_destructive_dialog`).\n  - On a popup AE paints itself, only Cancel, No or Close (sent as Escape) and the default OK, Yes or\n    Continue (sent as Enter) can be pressed. Other buttons return `button_not_default` or\n    `button_not_answerable`: ask the user to click them. `dialog_changed` and `dialog_gone` mean read again.\n  - If `closed` is false, nothing else is tried; ask the user.\n  - Every answer is logged. Tell the user what you dismissed and what it said.\n\n## 7. Asking the user\n\n- `ae_plan` says up front which choices are the user\'s. Ask when a choice changes the look, the timing\n  or the files (which variant, which easing, where to save), not for routine ones.\n- `ae_ask_user { question, options (2 to 8, each id and label), kind?, multi_select?, allow_other?,\n  context?, wait_seconds? }` asks in the Chroma AE MCP panel and waits (default 120 s, at most 600). Show\n  rather than describe: give each option an `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or\n  `kind: "ease"` with a `curve` per option. Results: `answered`, `dismissed`, or `waiting` with an\n  `ask_id`. For `waiting`, call again with `{ ask_id }` to keep waiting; the question stays in the panel.\n  If dismissed, go on with a sensible default and say which. Ask one thing at a time.\n- If the client declared the `elicitation` capability at `initialize` (MCP revisions up to 2025-06-18),\n  a plain single choice with no pictures is asked in the client\'s own prompt (`via: "elicitation"`).\n  A client on MCP 2026-07-28 is never asked in its own prompt (that revision has no server-to-client\n  requests), and ease curves, several answers and pictures are always asked in the panel. Do not\n  assume the user sees it in the chat: say in the chat that you have asked in the After Effects panel.\n\n## 8. Long renders\n\n- **Do not block on a render.** Both render tools return at once with a job id. Poll the status tool;\n  `wait_seconds` (0 to 30) waits for a change, so one call replaces several polls. The status tools never\n  touch AE.\n- **Prefer `ae_aerender_start`** (a separate background process; AE stays free). It needs a saved,\n  non-dirty project, so ask the user to save first. One aerender job runs at a time and a new one starts\n  at least 20 s after the last. Follow it with `ae_aerender_status { wait_seconds }`.\n- **`ae_render_queue_render`** is AE\'s own render. Tell the user first: AE is locked for the whole render,\n  the user cannot work in it and cannot reach Stop (measured). It is for when aerender cannot be used, or\n  for a project that is unsaved or has unsaved changes (it renders it as it is now); on a dirty project\n  ask the user to save first all the same, because the render cannot be stopped. Keep these renders short. While it runs, every tool that needs AE is refused\n  at once with `kind: "queued"`. `ae_render_queue_render_status`, `ae_dialogs`, `ae_dialog_respond` and\n  `ae_status` still answer. If the lock does not clear after AE stops rendering, restarting AE clears it,\n  or the user presses "Clear render lock" in the panel. Never ask the user to press Render themselves.\n  Media Encoder only with `engine: "media_encoder"` and `user_confirmed: true`, after asking.\n- **An existing output file** is refused unless `overwrite: true`. After Effects then asks to overwrite,\n  and answering OK is destructive: it needs the user\'s instruction.\n- **Check the output** with `ae_verify_render` on one real file or frame once the job ends.\n- **The AE 26.3 render hang** (`render_hang_env_light`). On AE 26.3, an Advanced 3D comp whose environment\n  light takes its image from a layer, with another 3D layer, never finishes rendering. `ae_snapshot_frame`\n  and the frame tools built on it refuse it before anything renders, and `ae_plan` lists it as a hazard.\n  Tell the user: to render a frame, clear that light\'s Source (Light Options) or switch the light off for\n  the check. The comp was not changed; do not change it for them. If a frame was never written\n  (`frame_not_written`), frame renders are refused (`frame_render_pending`) until it appears or AE is\n  restarted: tell the user to save (`ae_save`) and restart After Effects.\n\n## 9. Saving\n\nSave only when the user asks, or when a tool needs a saved project and you have asked them. A save\noverwrites their file, and it changes what the next checkpoint captures.\n\n- `ae_save { expect, backup?, save_as?, increment? }`. By default it first copies the file on disk to\n  `<projectdir>/_mcp_backups/<name>_<stamp>.aep`. `save_as: { path, overwrite? }` is the only way to\n  save an untitled project; it points the open project at the new file and leaves the old file and its\n  checkpoints where they were. `increment: true` saves as the next free `_vNNN` and never overwrites.\n- Never call `project.save()` in a script (the safety lint refuses it), and do not save to "make a\n  checkpoint". Use `ae_checkpoint_create`.\n\n## Short rules\n\n1. Look, then write. Name the target in `expect`.\n2. One write at a time; wait for it.\n3. Give every write an `idempotency_key`.\n4. On `unknown`, a timeout or a quarantine: read, never resend.\n5. On busy, queued or Stop: tell the user, wait, do not loop.\n6. On a popup: read it, tell the user what it said, answer only under the dialog rules.\n7. Tell the user what you changed in a line. Mention the checkpoint when it matters.\n'
+      },
+      "captions": {
+        "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
+        "SKILL.md": "---\nname: captions\ndescription: \"Make, check and ship captions and subtitles that meet a published standard: transcribe, chunk, time, break lines, style, QA and export. Use for captions, subtitles, SDH, closed captions, open captions, burn-in, SRT, VTT, WebVTT, TTML, IMSC, SCC, karaoke captions, word highlight, kinetic captions, social captions, TikTok / Reels / Shorts captions, transcript, transcribe, Whisper, ElevenLabs Scribe, reading speed, cps, line breaks, caption QA, safe zone, Netflix / BBC / DCMP / Ofcom standards, accessibility and WCAG, in After Effects (chroma-ae MCP), Premiere, Remotion, HyperFrames or any other tool. Trigger phrases: 'add captions', 'subtitle this', 'caption this reel', 'burn in subtitles', 'make an SRT', 'check these captions', 'too fast to read', 'TikTok captions', 'word by word captions', 'accessible captions'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Captions\n\nOne skill for turning speech into captions that people can read, from a transcript to a delivered\nfile. The rules are numbers from published guides, so a caption can be measured, not admired.\nWritten in Chroma's own words; sources and licences are in `NOTICE.md`.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Which limits apply; sources and links | `references/standards.md` |\n| Chunking, timing, gaps, line breaks, shot changes | `references/timing-and-breaks.md` |\n| Sound events, speakers, colours, music, contrast | `references/sdh-and-speakers.md` |\n| 9:16 reels, shorts, word highlight, platform zones | `references/social-and-platforms.md` |\n| Transcribing, Whisper and Scribe failure modes, clean-up | `references/asr.md` |\n| SRT, WebVTT, TTML/IMSC, SCC, sidecars, After Effects limits | `references/formats.md` |\n| Doing it with the chroma-ae MCP tools, Remotion, HyperFrames | `references/chroma-ae-workflow.md` |\n\nFor motion rules around captions (beats, keeping them out of the action), see\n`chroma-motion-director` (`references/sound-and-captions.md`). This skill owns the caption rules.\n\n## Pick the destination first\n\nNo target means no answer to \"are these captions OK?\". Ask, or state the default you used.\n\n| Destination | Standard | Notes |\n|---|---|---|\n| Netflix, streaming, most online video | Netflix English (adult) | the default when nothing is named |\n| Children's programmes | Netflix English (children's) | 17 cps instead of 20 |\n| UK broadcast and iPlayer-style delivery | BBC | words per minute, 37 characters broadcast |\n| US education, training, e-learning | DCMP Captioning Key | 32 characters, slower rates |\n| 9:16 social (TikTok, Reels, Shorts) | house social preset | short chunks, platform safe zones |\n| Legal or accessibility claim | WCAG 2.x plus the above | 1.2.2 (A) prerecorded, 1.2.4 (AA) live |\n\n## Key numbers\n\n| Rule | Netflix adult | Netflix kids | BBC | DCMP |\n|---|---|---|---|---|\n| Reading speed | 20 cps | 17 cps | 160-180 wpm (about 0.33 s a word) | 130-160 wpm by level |\n| Characters per line | 42 | 42 | 37 broadcast; online 68% of a 16:9 frame | 32 |\n| Lines | 2 | 2 | 2 | 2 |\n| Shortest caption | 20 frames at 24 fps (5/6 s) | same | not fixed | 40 frames |\n| Longest caption | 7 s | 7 s | not fixed | 6 s |\n| Gap between captions | 2 frames minimum | same | if a pause is left, 1 s or more (1.5 s better) | not fixed |\n\nFull table with links: `references/standards.md`.\n\nAlways:\n- Appear on speech onset (or a frame or two before); linger about 0.5 s after speech where space allows.\n- Two lines at most, bottom-heavy (the lower line longer) when both are needed.\n- Break at grammar, not at the character count (`references/timing-and-breaks.md`).\n- Colour is never the only cue for a speaker (colour-blind viewers, monochrome sets).\n- Text contrast 4.5:1 or better; a black box behind the text at 60% opacity or more (75% over busy footage).\n- Ship a plain sidecar (SRT or VTT) next to any burned-in version.\n- Review every name, number and brand word by eye. Speech-to-text gets them wrong with confidence.\n\n## The workflow\n\nSeven steps. In After Effects each maps to a chroma-ae tool (`references/chroma-ae-workflow.md`).\n\n1. **Destination and style.** Standard preset, caption kind (subtitle-style, phrase chunks, single\n   word), language, SDH or dialogue only.\n2. **Transcribe, or take the client's file.** Transcribing with Scribe sends the audio to a\n   third-party service: ask first. A supplied SRT or VTT skips this step.\n3. **Read the transcript.** Invented lines over silence or music, wrong language, lost\n   punctuation, names. Fix before chunking, not after (`references/asr.md`).\n4. **Plan against the standard, with cut times.** Chunk, break, time, merge, then list what\n   changed and what still violates. Give the planner the shot changes so it can respect them.\n5. **Review the plan.** Read the change list and every violation. A violation that retiming\n   cannot fix is a rewording decision for a human; never silently cut the speaker's words.\n6. **Write the captions** into the comp (layers, one layer, per word, or a template), inside the\n   platform safe zones, with a backing box if the footage is busy.\n7. **Check, export, look.** Read them back, lint against the standard again, export the sidecar,\n   then look at frames (first caption, a two-line caption, the fastest caption, a cut, the last\n   caption) at phone width. Say which checks were measured and which were only looked at.\n\n## Chunking modes\n\n| Mode | Shape | Use for | Avoid for |\n|---|---|---|---|\n| Subtitle-style | 1-2 lines, a full phrase, standard limits | dialogue, interviews, anything going to a platform or broadcaster | nothing; the safe default |\n| Phrase chunks | 2-4 words at a time, capped with `max_words` | punchy social edits, product films, explainers | fast speech with long sentences |\n| Single word | one word at a time | very short hooks and slogans (under about 8 words) | anything longer; fast speech |\n\nSingle-word display hurts comprehension: no word lands next to its neighbours, viewers who read\nahead lose the line, and fast speech flashes words for under 8 frames. Two to four words is the\nworking minimum for speech. Merge any word shorter than 8 frames into its neighbour. Keep numbers\nwith their units (\"40 per cent\", \"3 million\") and names together. Start a word highlight a frame\nor two early so it reads as in sync, not late.\n\n## Common mistakes\n\n- Using 42 characters per line for 9:16 social; a portrait phone line holds about 25 (`references/social-and-platforms.md`).\n- Burning in with no sidecar. Nobody can then fix a typo, translate, or search the text.\n- Trusting word timestamps to the frame; they drift 50-100 ms.\n- Ending a line on \"the\", \"of\", \"and\", \"to\", \"I\", or splitting a first name from its surname.\n- Captions over the platform UI (bottom 660-672 px, right-hand button column on 1080x1920).\n- Red and green speaker colours with no label.\n- Fitting the reading speed but ignoring the cut: a caption that straddles a shot change by two frames flashes.\n",
+        "references/asr.md": '# Speech to text\n\n## Which tool\n\n- `ae_transcribe` uses ElevenLabs Scribe. It uploads the audio to a third-party service. For\n  client audio, ask first, then pass `confirm_upload: true`.\n- Whisper (local, open) keeps audio on the machine. Choose it for confidential work.\n- A client-supplied SRT or VTT is better than either; use it and skip transcription.\n\n## Failure modes (read the transcript before using it)\n\n| Failure | Sign | Response |\n|---|---|---|\n| Invented text over silence or music (hallucination) | "Thank you.", "Thanks for watching", repeated lines, words starting inside a silent tail | drop words starting inside silence below about -35 dB for 0.6 s or more (`cleanup`) |\n| `.en` models translating non-English audio | English output for foreign speech | use a multilingual model and set the language |\n| Word timestamp drift | words 50-100 ms off the audio | nudge the whole track; do not trust the frame |\n| Word-level output loses punctuation and casing | a stream of lowercase words | restore from sentence-level output or a script, then chunk |\n| Music-note tokens | more than 20% of tokens are note symbols or `?` blocks | retry with a different or larger model, or take lyrics from the person |\n| Unspaced scripts (Chinese, Japanese) | a whole sentence as one word, wrong script | split into short phrases and spread the time by character count; check characters |\n| Names, numbers, brands | confident but wrong | always review by eye |\n| Speaker labels | missing or swapped | add by hand for SDH |\n\n## Clean-up options\n\n`ae_captions_plan` takes a `cleanup` option to drop non-word tokens, drop words inside trailing\nsilence, and merge fragments, and reports what it removed in the `CleanupReport`. It does not\ncheck spelling or meaning.\n\n## Review pass\n\nWatch it once with sound at normal speed with the captions on. Note: every proper name, every\nnumber, every place the caption disagrees with what was said, every caption on screen over music\nor silence. Fix the transcript, then plan.\n',
+        "references/chroma-ae-workflow.md": '# Doing it with the chroma-ae MCP tools\n\nTool names are exact. Read each tool\'s own description for its full input shape; this page\nsays when to use which.\n\n| Tool | Does |\n|---|---|\n| `ae_transcribe` | ElevenLabs Scribe word-level transcript of a comp\'s audio (rendered in the background) or an audio/video file. Uploads client audio to a third-party US service: ask first, then `confirm_upload: true`. Returns `transcript_path` and `offset` for the planner |\n| `ae_captions_plan` | chunks, breaks and times words against a standard; returns the plan, the `changes` and the `violations`. Writes nothing |\n| `ae_detect_cuts` | finds shot changes; `mode: "list"` returns the cut times for `cut_times` |\n| `ae_captions` | writes captions to the comp (guarded, one undo step) |\n| `ae_captions_read` | reads existing captions back: text, timing, extents against the safe area |\n| `ae_captions_qa` | lints an SRT/VTT file, a plan or the caption layers against a standard |\n| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default next to the project |\n| `ae_export_mogrt` | exports a template comp (from `ae_captions` `make_template`) as a .mogrt for Premiere |\n\n## ae_captions_plan options (ae_captions takes the same)\n\n| Option | Values and use |\n|---|---|\n| `standard` | `netflix_adult`, `netflix_kids`, `bbc`, `dcmp`, `social_9x16`: sets the limits and turns on fixing |\n| `fix` | default true with a standard: extend, then merge, then split; `false` only reports |\n| `min_gap_frames`, `close_gaps_under` | gap rules (default 2 frames; gaps under 0.5 s close to 2 frames) |\n| `cut_times` | shot changes from `ae_detect_cuts` (comp seconds); in/out times respect them |\n| `cleanup` | `drop_after_s`, `drop_music_tokens`, `min_word_s`, `remove_fillers`, `remove_stutters`, `glossary`, `case`, `strip_punctuation` |\n| `max_words` | cap on words per caption (phrase chunks) |\n| `single_word` | one word at a time (hooks only); short words merge, names and numbers stay whole |\n| `highlight_lead_frames` | how many frames early a word highlight starts (default 1) |\n| `speaker_style` | `color` (BBC order), `hyphen` (two speakers, one caption), `label` (`NAME: `); `speaker_names`, `speaker_colors` |\n| `accessibility` | never colour alone: adds a label at each speaker change when `speaker_style` is `color` |\n| `sdh` | `sound_events` (default on: `[laughter]` captions from ElevenLabs audio events), `lyric_ranges` (italic, music notes) |\n| `transcript.offset` | the `offset` that `ae_transcribe` returns |\n\n## ae_captions modes\n\n| `mode` | Result | Use for |\n|---|---|---|\n| `layers` | one text layer per caption | most work; easy to edit and animate per caption |\n| `single` | one text layer whose text changes over time | clean timeline, simple styles |\n| `words` | one layer per word, laid out as the caption; words build on as spoken | per-word animation |\n| `template` | one instance per caption of an Essential Graphics template comp, its fields (e.g. "Line 1", "Line 2") filled | brand-styled designs |\n\nOther options: `platform` (`reels_9_16` = safe on all three apps, the 9:16 default; `tiktok_9_16`,\n`instagram_reels_9_16`, `youtube_shorts_9_16`), `parent_to_null` (one null moves the whole set),\n`precompose`, `match: "time"` (update existing captions by time instead of by name), `highlight`\n(the current word), `look` (`pop`, `pill_slide`, `fill_sweep`, with `look_options`), `box` (the\nbacking box; 60% opacity or more), and `make_template` (a styled caption comp with Essential\nGraphics controllers, then `ae_save` and `ae_export_mogrt` for Premiere).\n\n## Recommended workflow\n\n1. `ae_transcribe` (after asking) or take the client\'s SRT.\n2. Read the transcript; fix the problems in `asr.md`.\n3. `ae_detect_cuts` with `mode: list` to get `cut_times`.\n4. `ae_captions_plan` with a standard, `cut_times`, `cleanup`, and the chunking options.\n5. Read the changes and the violations. Decide the rewordings a human has to make.\n6. `ae_captions` to write (layers, single, words or template), with the platform zone and box.\n7. `ae_captions_read` to confirm what is in the comp, then `ae_captions_qa` against the standard.\n8. `ae_captions_export` for the SRT or VTT sidecar.\n9. Look at frames: `ae_contact_sheet` or `ae_snapshot_frame` at the first caption, the busiest,\n   a cut, and the last. Check at phone width.\n\n## Other tools\n\n- Remotion: `@remotion/captions` defines a `Caption` type and parsers; `createTikTokStyleCaptions`\n  groups words into pages that switch on a time window (a combine-tokens-within-milliseconds\n  setting controls chunk size). See the [Remotion captions docs](https://www.remotion.dev/docs/captions)\n  and the `remotion-captions` skill. It does not enforce a broadcast standard; run the numbers\n  from this skill over its output.\n- HyperFrames ([heygen-com/hyperframes](https://github.com/heygen-com/hyperframes), Apache-2.0)\n  has a `transcribe` command that writes word timings (and `--to srt` or `--to vtt` sidecars) and a\n  caption-style registry. Its default model translates non-English speech to English; pass the\n  model and language explicitly (`asr.md`).\n',
+        "references/formats.md": "# File formats\n\nAlways ship a plain sidecar next to a burned-in version. It can be fixed, translated, searched\nand read by assistive tech. The burned-in file cannot.\n\n| Format | Use | Gotchas |\n|---|---|---|\n| SRT | the universal sidecar | see below |\n| WebVTT (.vtt) | web video, HTML5 `<track>` | see below |\n| TTML / IMSC | broadcast and streaming delivery | see below |\n| SCC (CEA-608) | US broadcast and legacy | see below |\n\n## SRT\n\n- Numbered cues, a timecode line, text, a blank line.\n- Timecode `00:00:01,000 --> 00:00:03,500`: a comma before the milliseconds.\n- UTF-8 (no byte-order mark if the player is picky).\n- No styling standard. `<i>` works in many players but is not part of the format; test the\n  target. Colours and positions do not travel.\n- Cue numbers must run in order, times must not go backwards.\n\n## WebVTT\n\n- First line `WEBVTT`, then a blank line.\n- Timecode with a period: `00:00:01.000 --> 00:00:03.500`; hours may be dropped.\n- Cue settings after the times: `line`, `position`, `align`, `size`.\n- `<v Name>` voice spans identify speakers; `<i>`, `<b>`, `<c.class>` allowed.\n- Style with `::cue` CSS. Support differs by player.\n- `NOTE` blocks are comments.\n\n## TTML and IMSC\n\n- XML. Regions use `tts:origin` and `tts:extent` in percent, so they scale with the frame.\n- `ttp:timeBase` (media, smpte); `ttp:frameRate` for frame timing; check the profile\n  (IMSC1 text or image) the receiver needs.\n- Styles are explicit in the file; BBC's guide gives the EBU-TT-D details for online delivery.\n- A schema-valid file can still be rejected by a platform's own checker.\n\n## SCC (CEA-608)\n\n- Frame-based timecode, usually 29.97 drop-frame (semicolon before frames).\n- 32 columns by 15 rows on screen; for pop-on captions, 2-4 lines are usable in practice.\n- Heavy character restrictions; no full Unicode. Treat it as a delivery conversion, not an\n  authoring format.\n\n## After Effects\n\nAfter Effects has no native SRT or VTT import. The chroma-ae MCP parses transcripts in Node\n(`ae_captions` takes cues; `ae_captions_read` gives them back) and builds text layers. A caption\nset in After Effects can be exported again as SRT, VTT or TTML with `ae_captions_export`. For\nPremiere, `ae_export_mogrt` makes a caption template; Premiere's own caption track takes\nSRT or VTT.\n",
+        "references/sdh-and-speakers.md": "# SDH, speakers and contrast\n\nSDH (subtitles for the deaf and hard of hearing) adds what the ear gets and the eye does not.\nPlain captions carry dialogue only. State which you are making.\n\n## Sound events\n\n- In square brackets, lower case: [door slams], [phone buzzing], [applause].\n- Only sounds that matter to the story or the mood. Not every footstep.\n- Put it on its own caption or its own line, timed to the sound.\n- Off-screen speech: the speaker's name in brackets before it, or a colour, plus position if\n  the format allows. Narrator: [Narrator] or the narrator colour.\n- Tone only where the words do not carry it: [sarcastically], [whispering].\n- Do not describe the picture.\n\n## Music\n\n- Song lyrics: italic, with a music note (a note symbol) at the start of each caption and at the\n  end of the last line of the lyric.\n- Instrumental that matters: [tense music] or [upbeat music playing].\n- Silence that matters: [silence]. Rare.\n\n## Speakers\n\n- Two people in one caption: a hyphen at the start of each line, one speaker per line.\n- A new speaker starts a new caption where it can, so the colour or label change is clear.\n- Name labels (\"MARCUS:\") on first appearance when the speaker is off-screen or unclear.\n\n### Speaker colours\n\nBBC's order for identifying speakers is white first, then yellow, cyan, green:\n\n| Order | Colour | Hex |\n|---|---|---|\n| 1 | white | #FFFFFF |\n| 2 | yellow | #FFFF00 |\n| 3 | cyan | #00FFFF |\n| 4 | green | #00FF00 |\n\nBy BBC convention a narrator takes yellow. Reuse a colour for the same person through the whole\npiece.\n\nColour must never be the only cue. About 1 man in 12 has a colour-vision deficiency, and many\nplayers and monochrome displays drop colour. Pair every colour with a label, a hyphen, or a\nposition. Chroma's `speaker_style` option in `ae_captions_plan` takes a colour, label or dash\nstyle; for accessibility work use a combination.\n\n## Contrast\n\nText against its background: 4.5:1 or better (WCAG 1.4.3; large text 3:1). Over moving footage,\nput a box behind the text rather than hoping the picture behaves.\n\nWhite text over a black box, WCAG contrast ratio by box opacity. Computed with the WCAG\nluminance formula for a pure white backdrop behind the box, which is the worst case (a bright\nsky or a white wall):\n\n| Box opacity | Contrast | Verdict |\n|---|---|---|\n| 50% | about 4.0:1 | fails 4.5:1 |\n| 60% | about 5.7:1 | passes |\n| 75% | about 10.4:1 | passes with margin |\n\nOver a mid-tone image (a mid-grey around sRGB 128), the same boxes score higher: 50% gives\nabout 10.4:1, so the table is a conservative guide. In practice, the box is not the only\nvariable: the picture changes under it. Use 60% as the floor and 75% for busy or bright\nfootage. A box also makes captions readable for viewers with low vision. Outline plus drop\nshadow with no box usually fails over bright areas.\n\nThe box covers the text block plus padding. Do not stretch it to full width: it hides picture.\n",
+        "references/social-and-platforms.md": "# Social and 9:16\n\nSocial captions are read on a phone, in a hurry, often with the sound off. They keep the\ntiming and break rules, with shorter lines and bigger text.\n\n## Defaults for 9:16\n\n- Phrase chunks of 2-4 words. Single words only for a short hook.\n- A portrait line holds about 25 characters at BBC's guide (37 in a 75% 16:9 frame is about 25 in\n  a 90% portrait frame). Do not use 42.\n- Large type: 60-80 px on a 1080 x 1920 frame at minimum; check at 360 px wide.\n- Two lines at most; one usually.\n- Put a box or heavy outline behind the text (contrast rules in `sdh-and-speakers.md`).\n- Highlight the current word with colour or scale of at most about 10%; start it a frame or two\n  early. Avoid bounce on every word: it tires the eye and fights the speaker's face.\n- Keep it off the speaker's mouth and eyes, and away from important graphics.\n\n## Platform UI zones (1080 x 1920), approximate\n\nThese are the areas the apps cover with their own buttons and text. They come from ad specs\nand third-party templates, not from the platforms' documentation; apps change their UI, so\nre-check once a year.\n\n| Platform | Top | Bottom | Left | Right |\n|---|---|---|---|---|\n| YouTube Shorts | 288 | 672 | 48 | 192 |\n| Instagram Reels | 269 | 672 | 65 | 65 |\n| TikTok | 240 | 660 | 120 | 120, widening to about 300 below y 840 |\n\nSafe on all three: x 120-888, y 288-1248. Place captions inside it, in the lower part (around\ny 900-1200) so they are clear of the face and the platform's description text.\n\n`ae_captions` has `platform` safe zones for these three and a `safe` option for the combined box.\n\n## Burned-in versus sidecar\n\n- Open (burned-in) captions are the only kind that survive every platform and download; use them\n  for social.\n- Upload a sidecar too (SRT or VTT) wherever the platform accepts one: it makes the post\n  searchable, translatable and correctable, and screen readers can use it.\n- Keep the clean, caption-free master. A burned-in file can never be corrected.\n\n## Speed\n\nSocial viewers read fast, but not that fast: stay near 17-20 cps for dialogue. For hook text,\nshorter is better than faster. Do not shorten a caption's time to make a beat; extend the\nspeech or cut words.\n",
+        "references/standards.md": "# Standards\n\nPick one standard per deliverable and say which. Numbers below are from the guides linked in the\nlast column; check the live page before a contractual delivery, as platforms revise them.\n\n| Standard | Reading speed | Line length | Lines | Duration | Gap | Source |\n|---|---|---|---|---|---|---|\n| Netflix English, adult | 20 cps | 42 characters | 2 | min 5/6 s (20 frames at 24 fps), max 7 s | 2 frames minimum | [style guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) |\n| Netflix English, children's | 17 cps | 42 | 2 | same | same | same |\n| BBC | 160-180 wpm, about 0.33 s a word | 37 broadcast (Teletext-derived); online 68% of a 16:9 frame | 2 | not fixed | if left, 1 s minimum, 1.5 s better | [BBC guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) |\n| DCMP Captioning Key | 130-160 wpm by level | 32 | 2 | min 40 frames, max 6 s | not fixed | [DCMP text](https://dcmp.org/learn/597-captioning-key---text), [rate](https://dcmp.org/learn/601-captioning-key---presentation-rate) |\n| Ofcom (UK broadcast) | no per-cue limits | - | - | sets access-service quotas and quality expectations | - | [Ofcom](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) |\n| WCAG 2.2 | no numbers | - | - | - | - | [1.2.2](https://www.w3.org/WAI/WCAG22/Understanding/captions-prerecorded.html), [1.2.4](https://www.w3.org/WAI/WCAG22/Understanding/captions-live.html), [1.4.3](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) |\n\nNotes:\n- BBC's 160-180 wpm is for live subtitles (raised from 130-150) and is the recommended speed for\n  prerecorded work too; the per-word time (0.33-0.375 s) and the 1 s gap are guidance. Report\n  them as warnings, not failures. The 37-character figure is the broadcast limit, reduced when\n  coloured text is used. Check the current page before quoting a limit to a client.\n- Netflix's timing guide also closes small gaps: where two captions are 3 to 11 frames apart at\n  24 fps, close the gap to 2 frames. Shot-change rules are in `timing-and-breaks.md`.\n- Characters per second (cps) counts every character in the caption, spaces included, divided by\n  the time on screen. Words per minute (wpm) counts words. 20 cps is roughly 200 wpm at 6 letters a\n  word, which is why Netflix is looser than the BBC.\n- DCMP's three levels (lower, middle, upper) set 130, 140 and 160 wpm.\n\n## WCAG in one paragraph\n\n1.2.2 Captions (Prerecorded), level A: synchronised captions for the audio in prerecorded video,\nexcept where the video is a clearly labelled media alternative for text. 1.2.4 Captions (Live),\nlevel AA: captions for live audio. 1.4.3 Contrast (Minimum), level AA: text at least 4.5:1 against\nits background (3:1 for large text); this applies to captions you style yourself. WCAG sets no\nreading speed. Use a broadcast or streaming standard for that.\n\n## Audio and caption sync\n\nITU-R BT.1359-1 gives the tolerances for audio against picture (as recalled from the\nRecommendation; confirm the figures before quoting them): detectable at about +45 ms when audio\nleads and -125 ms when audio lags, acceptable up to about +90 ms and -185 ms. Captions are\njudged against the speaker's lips by the same eyes, so a start within about 2 frames of speech\nonset is safe, and the 50-100 ms drift in word timestamps (`asr.md`) sits at the edge of\ndetectable. A caption that is early reads better than one that is late.\n",
+        "references/timing-and-breaks.md": '# Timing, breaks and shot changes\n\n## Order of operations\n\n1. Chunk the words into captions (by sentence, pause or word cap).\n2. Break each caption into lines.\n3. Set in and out times from the words, then apply the limits (cps, minimum, maximum).\n4. Fix gaps and shot changes last, since they move times by frames.\n\n## Chunking\n\n- Break at a sentence end, at a pause of 150 ms or more, or at the word cap, whichever comes first.\n- Subtitle-style: fill to the line limits (42 characters, 2 lines on Netflix). Phrase chunks: 2-4\n  words, set with `max_words`. Single word: only for a short hook.\n- Merge any word shorter than 8 frames into its neighbour so it does not flash.\n- Keep numbers with units, names together, and a title with its name ("Dr Patel").\n- Never time two words as one entry; per-word highlights need one entry per word.\n- Highlight a frame or two early (`highlight_lead_frames`): a highlight that lands on the word\n  looks late.\n\n## Timing\n\n- In: the speech onset, or up to 2 frames before. Never later than the first word.\n- Out: the end of speech plus a linger of about 0.5 s where space allows, but never over the\n  next caption\'s in-time minus the gap, and never past the speaker leaving the shot.\n- BBC: do not anticipate speech by more than 1.5 s or hang on for more than 1.5 s after it.\n- Minimum duration: 20 frames at 24 fps (Netflix), 40 frames (DCMP). A one-word caption still\n  gets the minimum.\n- Maximum: 7 s (Netflix), 6 s (DCMP). Split a long one at a clause boundary.\n- Reading speed: if a caption is over the limit, extend its out-time into the gap or linger\n  first, then pull its in-time earlier (by no more than about 0.5 s), then split or trim wording\n  last. Retime before rewording.\n- Frame maths at 24 fps: 1 frame = 41.7 ms, 2 frames = 83 ms, 12 frames = 0.5 s.\n\n## Gaps\n\n- Minimum gap between two captions: 2 frames (Netflix).\n- Gaps of 3-11 frames at 24 fps: close them to 2 frames, so the caption does not blink.\n- Gaps of 12 frames or more (0.5 s) are real pauses. BBC says if you leave a pause gap it should\n  be 1 s at least, better 1.5 s, since shorter gaps look jerky.\n- Never overlap two captions in time unless they carry different speakers and the format allows\n  simultaneous cues.\n\n## Shot changes\n\nCut times come from `ae_detect_cuts` (or the editor\'s edit list).\n\n| Case | Rule (Netflix) |\n|---|---|\n| In-time near a cut | on the cut frame, or at least 12 frames (0.5 s) away from it |\n| Out-time near a cut | 2 frames before the cut, or at least 0.5 s after it |\n| Caption spanning a cut | acceptable when the speech spans it; otherwise snap the out-time to 2 frames before |\n\nA caption that starts 3 frames after a cut, or ends 2 frames after one, flickers against the new\nshot. Snap to the cut or move well clear of it.\n\n## Line breaks\n\n- One line if it fits. Two lines only when needed or when the speaker switches.\n- Bottom-heavy: when both lines are used, make the lower line longer, so the top one does not\n  cover the picture more than needed. Pyramids are fine; inverted ones are not.\n- Break at the highest grammatical boundary available, in this order: after a sentence end or\n  strong punctuation; before a conjunction or relative pronoun; before a preposition phrase; between\n  subject and verb phrase only if nothing better.\n- Never end a line on: an article (a, an, the), a preposition (of, to, in, on, with), a\n  conjunction (and, but, or), an auxiliary (is, was, have, will), or a subject pronoun that\n  comes before its verb (I, he, she, we, they, you).\n- Never split a first name from its surname, a number from its unit, a phrasal verb ("give up")\n  or a hyphenated compound.\n- Do not break the caption in the middle of a quoted title or a name of a thing.\n- The planner scores candidate breaks with `breakPenalty` / `isWeakEnd`; a violation of the\n  weak-ending rule is reported, not hidden.\n- If a break cannot be made well within the character limit, re-chunk (shorter caption) before\n  breaking badly.\n'
+      },
+      "motion-director": {
+        "NOTICE.md": '# Sources and licences\n\nThis skill is Chroma\'s own synthesis, written in its own words. It adapts ideas and numbers from\nthe sources below; where they disagreed, the choice made is noted in the text (mostly by the\n"register" table in SKILL.md). No source text was copied verbatim. Researched 2026-11-05.\n\n| Source | Licence | Used for |\n|---|---|---|\n| [lottiefiles/motion-design-skill](https://github.com/lottiefiles/motion-design-skill) | MIT, (c) 2025 LottieFiles | duration and easing tables, archetypes, springs, Disney principles with numbers, stagger budgets, the 1/3 rules, ambient loops, severity tiers, symptom fixes |\n| [charlie947/motion-graphics-skills](https://github.com/charlie947/motion-graphics-skills) | MIT, (c) Charlie Hills | brand-first workflow, facts discipline, the 8 s move/hold/return loop, effect techniques, safe zones and hero sizes, banned defaults, one-change revisions, delivery specs |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes): hyperframes-animation, hyperframes-core, general-video, motion-graphics, and the later `skills/hyperframes/references` | Apache-2.0, (c) HeyGen | ease by role, motion budget, transitions as handoffs, velocity matching and recipes, beat grid, reading time, type floors, captions, audio levels, beat shares, pacing and staleness, review loop (measure then look, contact sheets, P0-P2 notes), the "looks generated" list |\n| [Sunwood-ai-labs/hyperframes-motion-reel-skill](https://github.com/Sunwood-ai-labs/hyperframes-motion-reel-skill) | MIT, (c) 2026 Sunwood AI Labs | beat-grid-first timing, contrast of pace, text as image, motion-blur limits, state as a function of time |\n| [geekjourneyx/hyperframes-motion-director](https://github.com/geekjourneyx/hyperframes-motion-director) | AGPL-3.0 | **ideas only, paraphrased, nothing copied**: brief then confirm, stills before motion, layout as rectangles, vertical title tiers, hook timing gates, primitives chosen by meaning, inspectable transition midpoints, rendered-frame evidence, learning rules from defects |\n\nCaption note: an earlier draft of `references/sound-and-captions.md` followed the HyperFrames\ncaptions references too closely. That section is now rewritten in Chroma\'s own words and kept to\nmotion points; the caption rules moved to the separate `captions` skill, whose `NOTICE.md`\ncredits the HyperFrames caption ideas (Apache-2.0, (c) HeyGen: Whisper failure modes, word\ngrouping by energy, clean-up of words over silence) along with the other sources.\n\nChanges from the sources: rewritten for any toolchain with After Effects as the main target\n(frame conversions, bezier to AE influence and speed, chroma-ae MCP tool mapping); conflicting\nadvice reconciled by register; web-, HTML- and GSAP-specific material removed.\n',
+        "SKILL.md": "---\nname: chroma-motion-director\ndescription: \"Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion (\\\"it feels robotic / cheap / like slides / too fast\\\") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Chroma motion director\n\nOne skill for directing motion, from a one-line brief to a delivered file. It merges eight\npublic skills (see `NOTICE.md`) and resolves where they disagree. The numbers are the point:\nevery rule below is meant to be measured, not admired.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Any new piece | this file, then `references/spec.md` |\n| Timing, easing, springs, ms to frames, AE ease values | `references/timing-and-easing.md` |\n| Groups, stagger, cameras, transitions between scenes | `references/choreography.md` |\n| Text sizes, reading time, safe zones, layout, colour | `references/type-and-layout.md` |\n| Structure, beat shares, pacing, scene recipes | `references/story-and-pacing.md` |\n| Music, voice, sound effects, levels, captions | `references/sound-and-captions.md` |\n| Checking a piece, writing notes, the \"looks generated\" list | `references/review.md` |\n\nFor anything made for Chroma, `chroma-brand-guidelines` sets the look (palette, type, voice);\nthis skill sets the motion. In After Effects, drive the work through the `chroma-ae` MCP tools\n(`ae_motion_review`, `ae_contact_sheet`, `ae_check_legibility`, `ae_set_keyframe_ease`,\n`ae_stagger`, `ae_loudness_check` and so on) rather than raw JSX.\n\n## The process\n\nSix gates. Do not skip one because the brief is short; shrink it instead.\n\n1. **Brief, then stop.** One sentence of intent (what the viewer should feel or know at the\n   end), the audience, the format (size, fps, length, platform), the single message, the arc,\n   and what must not happen. Ask at most one clarifying question; where something is unknown,\n   write `ASK ME` rather than guess (never guess a hex colour or a fact). Show the beat sheet and\n   wait for a yes before building.\n2. **Spec: adjectives into numbers.** Write the piece's `MOTION.md` from\n   `references/spec.md`: register, signature ease, a three-tier duration palette, stagger,\n   overshoot budget, colour roles, type sizes, safe zones, the banned list, and the beat table.\n   \"Premium\" means 350-600 ms, ease (0.4, 0, 0.2, 1), no overshoot; it does not mean \"nice\".\n   A project that already has a `MOTION.md` or brand file: read it first and follow it.\n3. **Stills before motion.** Build the end state of every beat as a still and check it: one\n   hero, readable at phone size, inside the safe zones, nothing touching an edge it shouldn't.\n   Animate *from and to* those stills. A frame that fails as a still will not be saved by motion.\n4. **Choreograph.** One primary motion idea per scene, at most one supporting motion, one\n   signature moment per film. Ease by role, stagger by importance, overlap the next element when\n   the last is 30-50 % done, hand scenes off without fading out. Drive cuts and hits from one\n   beat grid when there is music.\n5. **Review: measure, then look.** Run the measured checks first (`references/review.md`), then\n   contact sheets: each beat's start and middle, a strip across every cut (\u22120.2 s to +0.2 s), and\n   the beat frames at phone width (360 px). Notes are `t=4.2s \xB7 where \xB7 problem \u2192 exact change \xB7\n   what stays`, ranked P0/P1/P2. Report only what you actually saw; say so when there is nothing.\n6. **Deliver and verify the file.** Check the rendered file, not the preview: duration, fps,\n   size, codec, colour range, loudness, frame 0 (it is the thumbnail: never black, never a lone\n   logo). State what was measured and what was only looked at.\n\n**Revisions:** one change per note. Keep the motion, timing and approved parts exactly as they\nare, and say what changed. Build exactly what was asked; offer extras instead of adding them.\n\n## Pick a register first\n\nMost conflicts between the sources disappear once the register is fixed. Pick one per piece\n(a 90/10 mix at most) and write it in the spec.\n\n| Register | Use for | Durations | Overshoot | Stagger, total | Character |\n|---|---|---|---|---|---|\n| **UI micro** | product UI in a demo, buttons, toggles, cards | 80-450 ms | 0-5 % | 20-60 ms, under 400 ms | quick, functional, no bounce on UI |\n| **Brand film** (default) | launches, promos, reels, titles, stings | moves 300-800 ms, reveals 0.8-1.6 s | 0 % premium, 3-10 % energetic | 40-120 ms, about 500 ms | arrive slow, leave clean, still when landed |\n| **Energetic** | social hooks, sport, music-led cuts | 150-400 ms | 10-25 % on position or scale only | 30-60 ms | beat-driven, hard accents, contrast of pace |\n| **Handmade** | editorial, explainer, collage, Vox-like | on twos (hold each pose 2 frames at 24 fps) | none | per element, loose | stepped, tactile, never smooth corporate easing |\n\nChroma's own work defaults to **brand film, premium**: no overshoot, no glow, no bounce,\nlanded type dead still.\n\n## Core rules (the short version)\n\n**Easing**\n- Out for arrivals, in for exits, in-out for moves between positions and for camera. Linear only\n  for rotation, progress, timers and genuinely mechanical motion.\n- Use at least three different eases in a piece; no more than two tweens with the same ease and\n  duration in a scene. Everything on one ease at 0.5 s is the clearest sign of generated motion.\n- Arrivals take long-tailed ease-outs (expo or quart out). Exits are 40-50 % shorter than\n  entrances and ease in.\n- Springs: damping ratio 0.7-0.85 reads premium, 0.4-0.6 playful, under 0.3 cartoon. Position\n  and scale may overshoot; opacity, colour and numbers never do.\n\n**Choreography**\n- One hero per moment; at most a third of a group moves at once. Dim the others to 40-60 %.\n- Stagger by importance, not by layer order: letters 1 frame apart, words 60-120 ms, list items\n  40-80 ms, and keep a group's total stagger near 500 ms so it reads as one beat.\n- Nothing travels more than a third of the frame without an intermediate key or an arc.\n- After a group resolves, leave 100-200 ms of stillness; a landed title stays dead still.\n- First move 0.1-0.3 s in, never at frame 0 of a scene unless it is a cut-in.\n\n**Transitions**\n- Hand off, don't fade out then in: the outgoing and incoming motion happen together, with the\n  ease mirrored across the seam (in on the way out, out on the way in) and the fastest frames at\n  the cut. Match direction, axis and the sign of any scale change across the cut.\n- Three to five kinds of transition per film, each with a cause on screen. One primary for\n  60-70 % of seams. At most a third are hard cuts. Never crossfade between two different worlds.\n- Every transition has a midpoint frame worth looking at. A blank midpoint is a failure.\n\n**Type**\n- Readable text is at least 2.6 % of the frame's short side (28 px at 1080). Titles 4-9 % of\n  frame height; hero words can fill 60-90 % of the width.\n- Hold a line 0.5 s + 0.3 s per word; the last line at least 2 s; at most 6 words a line.\n- Text is still before it has to be read. Animate text with a device (mask, split, scan,\n  compress, assemble, path handoff), not opacity plus a 20 px slide on everything.\n\n**Pace**\n- The hook is readable by 0.8-1.2 s; frame 0 is never empty. Something new every 2-4 s.\n  Alternate dense and still beats; the slowest scene is about three times the fastest.\n- Over 3 s with nothing changing is a dead stretch. Any single treatment goes stale after about\n  6 s.\n\n**Sound**\n- Voice leads; music sits about 14 % under it and is carved around it, not just ducked. Social\n  mixes at \u221216 to \u221214 LUFS, peaks at \u22121 dBTP or lower. A hit's peak lands one frame after its\n  picture. Effects only for real on-screen causes.\n\n**Content**\n- Every name, date and number on screen comes from an approved list. Sample data carries a\n  visible \"illustrative data\" label.\n- Deletion test for every element: if removing it changes nothing, remove it.\n\n## Working in After Effects\n\n- Convert ms to frames at the comp's frame rate before keying (200 ms is 6 f at 30 fps, 4.8 f\n  at 24, so round to 5 and say so). Beat frames come from the beat index, never accumulated.\n- Cubic-bezier eases become AE keyframe influence and speed: the table is in\n  `references/timing-and-easing.md`. Apply them with `ae_set_keyframe_ease`; check them with\n  `ae_motion_review` (linear keys, abrupt starts and stops, overshoot, speed jumps).\n- Seed every random (`seedRandom(n, true)` in expressions) so any frame renders the same.\n- Use `ae_contact_sheet` for the sheets in step 5, `ae_check_legibility` and `ae_measure_text`\n  for type, `ae_loudness_check` for levels, `ae_check_delivery_file` on the render.\n",
+        "references/choreography.md": `# Choreography, cameras and transitions
+
+## Groups
+
+- **One hero per moment.** The hero leads, with the largest displacement. Everything else is
+  secondary or still; dim non-heroes to 40-60 % opacity when the hero needs the stage.
+- **Density:** with three or more elements, at most a third move at the same time. Two or three
+  moving things at once is the attention budget.
+- **Distance:** nothing travels more than a third of the frame without an intermediate key or an
+  arc.
+- **One origin direction** for a group. Counter-motion, when used, runs at 20-30 % of the main
+  speed.
+- **Shared trigger:** elements meant to start together start within 50 ms of each other.
+- **Overlap:** start the next element when the previous is 30-50 % done. Methodical work uses 0 %
+  overlap, brisk 25 %, fluid 50 %, rapid 75 %.
+- **Resolve:** 100-200 ms of stillness after the group lands, then the next idea.
+- **Containers first:** a shell opens before its content arrives; text waits until there is room.
+- **Shared elements travel:** a title that moves from one layout to another is the same layer
+  moving, never a duplicate fading in.
+- **Depth by speed:** foreground 1.0x, mid 0.5x, background 0.2x, far 0.1x. One vanishing point
+  for every layer.
+
+## Stagger
+
+| Kind | Delay | Total |
+|---|---|---|
+| Letters | 1 frame | |
+| Words | 60-120 ms | |
+| List items, cards, rows | 40-80 ms | |
+| Bars in a chart | 60-100 ms, fills 0.8-1.2 s | |
+| Micro (UI) | 20-40 ms | under 200 ms |
+| Standard | 50-100 ms | under 400 ms |
+| Dramatic | 100-200 ms | under 600 ms |
+
+- A group's total stagger stays near 500 ms so it reads as one beat; longer than that and it
+  reads as a list being read out.
+- Order by importance, not by layer order. Patterns: from the centre, from the edges, seeded
+  random. Same ease for the whole group; only the start times differ.
+- Path draws: stagger segments at 70-80 % of a segment's duration so the line reads as one stroke;
+  draw with linear for a pen-like trace.
+- Per-word kinetic type: the slide distance can decay per word (80, 60, 50, 25, 12 px), as if the
+  camera is settling.
+
+## Scene shape
+
+Build 0-30 %, breathe 30-70 % (one small thing alive), resolve 70-100 %. The breathe phase is
+where a hold must still show one sign of life (a progress creep, a light sweep, a slow drift on
+the background), never a title that keeps moving.
+
+**Loops** (stings, covers, GIFs): move 0-2.2 s, hold 2.2-6.6 s, return 6.6-8.0 s on an 8 s loop;
+the last frame equals frame 0 exactly, and the return eases back rather than snapping. For a GIF,
+rotate the loop so the first frame is the finished picture. For a short B-roll cut, keep only the
+active move (about 1.4 s) and hold the end.
+
+## Cameras
+
+- One camera, or one parent null, carries the move; the content never moves to fake a camera.
+- A camera move eases in-out (sine or quad). Phased moves (pull back, focus, push) step in scale,
+  with a very slow continuous drift so the frame is never dead still while the camera is "on".
+- Punch-in or Ken Burns: scale and position on a wrapper or precomp, never on the footage layer
+  itself. A still image on screen gets at least a 1.00 to 1.04 scale over its beat.
+- Rack focus: blur and dim the off-focus layers; the change runs with the push, in the same
+  window.
+- A late, slow push-in that starts after the viewer has read the frame looks generated. Push
+  while the eye is still arriving.
+
+## Transitions
+
+**Principle:** the outgoing and incoming motion happen at the same time and the motion is the
+handoff. Do not fade out, then fade in. Only the final scene has an exit of its own.
+
+- **Velocity match:** cut at the fastest frame. The exit eases in, the entry eases out, and the
+  speeds on either side of the cut agree within about 5 %. Direction, axis and the sign of any
+  scale change match across the cut (a push stays a push).
+- **One current:** pick the film's dominant seam direction and never run two consecutive seams in
+  opposite directions.
+- **Variety with a cause:** 3-5 kinds per film, each with something on screen that causes it.
+  One primary kind for 60-70 % of seams, one or two accents. At most a third of seams are hard
+  cuts. Never crossfade between two different worlds.
+- **Placement:** the opening transition is the most distinctive (0.4-0.6 s); between related
+  points use the primary (about 0.3 s); a topic change uses a different kind; the climax is the
+  boldest and fastest; the wind-down is gentle (0.5-0.7 s); the outro is the slowest and simplest
+  (0.6-1.0 s).
+
+| Energy | Duration | Ease | Blur crossfade |
+|---|---|---|---|
+| Calm | 0.5-0.8 s | sine in-out | 20-30 px over 0.8-1.2 s |
+| Medium | 0.3-0.5 s | quad or cubic | 8-15 px over 0.4-0.6 s |
+| High | 0.15-0.3 s | quart or expo | 3-6 px over 0.2-0.3 s |
+
+Presets: instant 0.15 s \xB7 snappy 0.2 s \xB7 smooth 0.4 s \xB7 dramatic 0.5 s \xB7 gentle 0.6 s \xB7 luxe
+0.7 s.
+
+**Recipes**
+- **Whip:** exit 400 px with 24 px blur over 0.3 s on cubic in; entry from the other side with the
+  blur clearing over 0.3 s. A short smear version is 0.13-0.3 s.
+- **Zoom-through:** exit scale 1.0 to 1.2 with 10 px blur (text) or 18-20 px (full frame) over
+  0.2 s, cubic in; entry scale 0.75 to 1.0 over 0.5 s, expo out. Through a button: track to it
+  over 0.6 s, then scale 8 % to 250 % over 0.35 s on a strong ease in.
+- **Object becomes the world:** the object grows over about 0.65 s while the surroundings blur
+  15 px.
+- **Morph:** one shape becomes the next meaning over about 0.2 s, cubic out, with a horizontal
+  blur from 12 px to 0. A shape changing is premium; two pictures crossfading is cheap. Leave a
+  faint ghost of the start state when it helps the read.
+- **Cut the curve:** partial travel of about 12 % of the frame (230 px at 1920), exit quart in
+  over 0.2-0.4 s, entry quart out.
+- **Colour flood:** about 0.4 s, sine or quad in-out.
+- **Dip cut:** darken the outgoing frame about 40 % for 3 frames, then hard cut.
+- **Iris from a click:** 0.15 s.
+- **Velocity-matched blur cut:** exit 0.33 s quad in with blur to 30 px; entry 1.0 s quad out from
+  30 px.
+- Blinds: calm 4 horizontal or 6 vertical; medium 6-8 or 8; high 12-16 or 16. Avoid visible
+  repeating patterns (tiles, grids, dot arrays) as transitions; organic noise is fine.
+
+**Feedback mapping:** "too fast" usually means slow the zooms and pans to about 0.7x, not
+everything. "Feels like slides" means enter the next scene through an object already on screen.
+
+## Motion primitives by meaning
+
+Choose the device by what the moment means, not from a menu of effects:
+
+| Meaning | Device |
+|---|---|
+| Disclosure, reveal | mask or matte reveal (not opacity) |
+| A route, a process, a connection | path draw |
+| One scene replacing another | clip or shape wipe with a real midpoint |
+| A list | stagger, with a hold after it |
+| A number | count up, then lock; the number is the largest thing on screen |
+| A change of state | morph, or the same element moving |
+| Emphasis | a highlight band swept on after the text lands, or one scale pulse to about 1.12 |
+
+Lines and connectors are anchored at both ends to something with a job, or replaced by a signal
+on the component itself (a dot, an edge highlight, a progress strip).
+`,
+        "references/review.md": "# Review: measure, then look\n\nTrust the numbers over your eye, then use your eye for what numbers can't see.\n\n## 1. Measure\n\nRun these before anyone watches it. Each has a fix.\n\n| Check | Fails when | In AE (chroma-ae) |\n|---|---|---|\n| Linear spatial keys | position, scale or rotation of a non-mechanical element moves at constant speed | `ae_motion_review` |\n| Abrupt start or stop | speed jumps from or to zero without an ease | `ae_motion_review` |\n| One ease everywhere | more than two tweens in a scene share the same ease and duration | `ae_get_keyframes` across layers |\n| Wrong direction | an entrance eases in, or an exit eases out | `ae_get_keyframes` |\n| Overshoot where it shouldn't | opacity, colour or a counting number overshoots | `ae_motion_review` |\n| Exit too long | an exit is not 40-50 % shorter than its entrance | keyframe spans |\n| Stagger | sibling start offsets outside the table, or the group spread far over 500 ms | `ae_stagger` plan / keyframe starts |\n| Density | more than a third of a group moving at once | keyframe overlap |\n| First move at 0 | a scene's first move starts on its first frame | keyframe starts |\n| Unread line | a text layer is on screen for less than 0.5 s + 0.3 s per word | text layer in/out and word count |\n| Text below the floor | text under 2.6 % of the short side at its smallest on-screen scale | `ae_check_legibility`, `ae_measure_text` |\n| Outside safe zones | text or logo outside title-safe or the platform's bands | `ae_check_legibility`, `ae_house_style_check` |\n| Overlap | text overlapping text or the subject | `ae_check_text_overlap` |\n| Dead stretch | over 3 s with nothing changing | per-frame change across the timeline |\n| First frame empty | frame 0 is black, empty or a lone logo | `ae_snapshot_frame` at 0 |\n| Silent film | over 15 s with no sound | `ae_audio_analyze` |\n| Loudness | outside \u221216 to \u221214 LUFS or peaks over \u22121 dBTP | `ae_loudness_check` |\n| Loop seam | the last frame of a loop differs from frame 0 | `ae_compare_frames` |\n| Nothing moves | the biggest change against frame 0 is near zero in a \"motion\" piece | `ae_compare_frames` |\n| Late or out of order | an element appears after its intended time, or before one it should follow | markers against layer in-points |\n| Facts | a name or number on screen isn't on the approved list | text layers against the list |\n| Delivery | duration, fps, size, codec, colour range or audio streams differ from the spec | `ae_check_delivery_file`, `ae_verify_render` |\n\n## 2. Look\n\nThree contact sheets:\n\n1. **Beats:** each scene just after it starts, at its middle, and at every beat or hit.\n2. **Seams:** a strip across every cut, from \u22120.2 s to +0.2 s. Look for a jump in position,\n   scale or colour at the seam, a speed mismatch, and a blank midpoint.\n3. **Phone:** the beat frames at 360 px wide, with the sound off.\n\nDescribe each beat frame as a stranger would, in one sentence. Ask: does it read as what it is?\nDoes the subject separate from the background? Is anything you'd have to explain? Would the\npictures alone tell the story? Then the screenshot test: a good motion piece loses meaning when\nreduced to stills; slides don't.\n\nUse the rendered file for this, not the preview: the two can differ. Pull the same frames from\nthe render and compare them.\n\n## 3. Write notes\n\nOne line each:\n\n```\nt=4.2s \xB7 headline \xB7 lands then keeps scaling \u2192 stop the scale key at 4.0s \xB7 keep the ease and timing\n```\n\nRank them **P0** (breaks the read), **P1** (weakens it), **P2** (polish). Don't score out of 10.\nReport only what you actually saw; if there is nothing, say so. If the film feels busy, remove a\nthird of the motion before adding anything.\n\nOptionally ask a fresh agent to critique from only the brief and the sheets, without seeing the\nbuild, then compare.\n\nEnd with a short delivery note: the calls made, what was measured and what was only looked at,\nthe weakest shot, and any warnings deliberately kept and why. Every \"pass\" names the frame and\ntime it was checked on.\n\n## 4. Learn\n\nEach defect found late gets a cause and a rule: add it to the project's `MOTION.md` banned list\nor to the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and\n`ae_taste_rules` keep these per project.\n\n## Looks generated\n\nThe tells. Any of these in a piece needs a reason.\n\n- Everything fades and slides up; every scene enters the same way; the same ease at 0.5 s on\n  everything.\n- Titles that keep drifting, breathing or scaling after they land; floating or pulsing loops on\n  titles or UI as fake life.\n- Bounce on UI; click rings; typewriter headlines (typing belongs inside an input box); glow and\n  bloom as decoration; gradients on text.\n- A dark void with small centred things; purple-to-blue backgrounds; glass cards; three cards in a\n  row; grids of KPI tiles; HUD corners; a logo docked in a corner.\n- Grey placeholder bars, stock icons, emoji, clip art, rockets and sparkles.\n- A late, slow push-in after the frame has been read.\n- Crossfades between unrelated worlds; a fade out then a fade in at every cut.\n- A pie chart, a legend, gridlines.\n\n## Symptoms to fixes\n\n| It feels | Try |\n|---|---|\n| Robotic | ease every spatial key, add arcs, offset starts by 50-150 ms |\n| Cheap or flat | a secondary layer, follow-through, 3-10 % overshoot on position or scale (not in premium) |\n| Too slow | shorten holds before shortening moves; check the duration tier for the register |\n| Too fast | slow the zooms and pans to about 0.7x, leave the rest |\n| Like slides | enter each scene through an object already on screen; vary the entrances |\n| Busy or distracting | one hero per moment; remove a third of the motion |\n| No personality | pick a register and a signature ease and use it for 80 % of moves |\n| Inconsistent | one duration palette, one entrance pattern, the same ease family per group |\n",
+        "references/sound-and-captions.md": "# Sound and captions\n\n## Voice\n\n- Narration runs 2.2-2.5 words a second. A scene of about 9 s carries about 19 words, 26 at most.\n  A 30-90 s piece is about 155 words or fewer.\n- Script first, then real timings: the recorded (or synthesised) voice's word timestamps set the\n  scene boundaries, not the written estimate. If the voice runs longer than the picture, trim the\n  script; never stretch the motion to fill.\n- Write numbers as they are spoken.\n\n## Music and effects\n\n- Voice leads. Music under voice sits at about 14 % volume and is **carved** (an EQ dip where the\n  voice lives, around 1-4 kHz), not just ducked. Drop the score entirely while the voice must be\n  heard clearly.\n- Music enters on its strongest bar and ends on a bar line with a short fade. Looping beds: 0.4 s\n  fade in, 1.5 s fade out. Anything over 15 s that tells a story gets a bed plus effects.\n- Effects only for real causes on screen: a click, a whoosh on a cut, a key tick, a pop, one\n  riser into the payoff. Each hit sits 3-6 dB above the bed. Rotate two or three takes of a\n  repeated sound.\n- Timing: a sound's peak lands one frame after its picture. A move that lands on a hit starts\n  40-190 ms early; a reaction starts 0-45 ms after it.\n- A bed whose energy is mostly under 150 Hz disappears on phone speakers.\n- A generated score is possible in code (low bed, a hit per shot, a lift at the end): kick as a\n  falling sine, hats as filtered noise, an impact as sub plus noise with a short decay.\n- Audio-reactive motion stays micro: text and logos pulse at most 5 % in scale, backgrounds\n  10-30 %. No equaliser bars, no strobing.\n- Never claim a beat analysis that did not happen; a hand-made beat map is fine if it says so.\n\n## Levels\n\n| Target | Value |\n|---|---|\n| Social and web mix | \u221216 to \u221214 LUFS integrated |\n| True peak | \u22121 dBTP or lower |\n| Speech level in a clean recording | roughly \u221226 to \u221216 dB |\n| Broadcast | the platform's spec (EBU R128 \u221223 LUFS, ATSC A/85 \u221224 LKFS) |\n\nEQ starting points: high-pass at 80 Hz for rumble; reduce mud at 250 Hz, \u22123 dB, Q 1.2; reduce\nboxiness at 400 Hz, \u22123 dB; clarity at 3 kHz, +2.5 dB; soften harshness at 3.2 kHz, \u22123 dB.\nSubtract before adding; the limiter goes last.\n\n## Captions\n\nThe caption rules (standards, reading speed, line breaks, speakers, file formats, tools) live in\nthe `captions` skill. This section covers only how captions meet the motion.\n\n- Time a caption to the speech, then check it against the beat grid: a caption change that lands\n  within a few frames of a cut or a hit looks planned; one that lands just off it looks like a\n  mistake. Move the caption, not the cut.\n- Keep captions out of the action: not over the speaker's mouth or eyes, the hero, or the\n  platform UI. Give them one fixed home so the eye learns where to look.\n- Caption motion is quiet. A fade or a short rise of 100-150 ms is enough; save big moves for\n  the hero. A word highlight starts a frame or two early.\n- One caption style per film: same font, size, colour roles and box. Change it only with the\n  scene, and on purpose.\n- Over footage with a busy background, use a backing box (60% black or more) before reaching for\n  blend modes.\n- Check captions in the silent pass: the film should work with the sound off.\n\n## Review with and without sound\n\nThree passes: **silent** (can the story be followed with the sound off, at phone size?),\n**audio** (do the hits land on their causes?), **frame** (is each hit frame readable as a\nstill?). Say which of these were measured and which were only judged by eye or ear; a loudness\nreading is a measurement, \"the mix sounds fine\" is not.\n",
+        "references/spec.md": "# The spec: MOTION.md\n\nEvery piece gets a `MOTION.md` beside its project (in AE projects, next to the `.aep`). It turns\nthe brief's adjectives into numbers, and it is what the review checks against. Read an existing\none before touching the piece; if the brand has one, copy it in and only add the piece's beats.\n\nFill every field. Where the answer is unknown, write `ASK ME`; never invent a colour or a fact.\n\n```markdown\n# MOTION.md: <piece name>\n\n## Goal\nOne sentence: what the viewer feels or knows at the end.\nAudience: ...   Platform: ...   Sound: on / off by default\n\n## Format\nSize: 1920x1080 | 1080x1920 | 1080x1350 | 1080x1080     Fps: 24 | 25 | 30 | 60\nLength: ... s    Music: ... BPM (or none)    Safe zones: see type-and-layout.md for the format\n\n## Register\nbrand film / premium     (UI micro | brand film | energetic | handmade; at most a 90/10 mix)\n\n## Motion language\nSignature ease: (0.4, 0, 0.2, 1)  for about 80 % of moves\nArrival ease: expo out    Exit ease: cubic in, 40-50 % shorter than entrances\nCamera ease: sine in-out\nDurations: short 300 ms / medium 500 ms / long 800 ms   (in frames: ... / ... / ...)\nStagger: words 80 ms, items 60 ms, group total about 500 ms\nOvershoot: 0 % (position and scale only, never opacity, colour or numbers)\nEntrance pattern: mask reveal from below\nTransitions: primary = <kind> for most seams; accents = <kind>, <kind>; hard cuts at most 1/3\nMotion blur: fast moves only\n\n## Look\nColours (hex, with a role each): background ..., text ..., accent ..., data ...\nType: display <font> <weight>, body <font> <weight>; title ... px, body ... px, floor 2.6 % of short side\nTexture: grain / none     Background: never flat #000\n\n## Facts\nThe approved names, dates and numbers. Nothing else appears on screen.\nSample data: labelled \"illustrative data\" on every frame it appears.\n\n## Banned\nFive things this piece must never do (start from review.md \"Looks generated\").\n\n## Beats\n| # | Time (s or beats) | Role | On screen | Hero frame at | Enter / lock / exit / bridge | Sound |\n|---|---|---|---|---|---|---|\n| 1 | 0-1.2 | hook | ... | 0.8 | ... | hit at 0.8 |\n\n## Checks\nThe measured checks in review.md that apply, and any extra ones for this piece.\n```\n\n## Brand defaults\n\nFor Chroma's own pieces, the register is brand film, premium: signature ease (0.4, 0, 0.2, 1),\nno overshoot, no glow or bounce, type still once landed, colours and fonts from\n`chroma-brand-guidelines`, and the brand's spectrum used once per piece.\n",
+        "references/story-and-pacing.md": "# Story, structure and pacing\n\n## The brief\n\nBefore anything is built, the brief answers:\n\n- **Intent:** what the viewer feels or knows at the end, in one sentence.\n- **Essence:** the core point, the main tension, the emotional centre, the one word to amplify,\n  one visual metaphor.\n- **Format:** size, fps, length, platform, safe zones, sound on or off by default.\n- **Facts:** the approved list of names, dates and numbers that may appear.\n- **Arc** (below), **risks**, and **what must not happen**.\n\nThen a beat sheet: for each beat its time range, on-screen text, the hero-frame time (the frame\nthat has to work as a still), how text enters, locks, is emphasised, exits and bridges to the\nnext beat, and what would be lost if the motion were removed. Show it and wait for approval.\n\nTreat a short prompt as a seed: expand it into a world, a story, keywords, colour, type, shapes,\ncamera and sound, but anything the user specified wins. Don't settle on the safe option.\n\n## Arcs\n\n| Length | Arc |\n|---|---|\n| 10 s | hook, tension, reveal, CTA |\n| 15 s | hook, tension, reveal, proof, CTA |\n| 30 s | pattern interrupt, conflict, reveal, proof, outcome, CTA |\n| Launch, 20-45 s | hook 8 %, tension 12 %, reveal 8 % (placed 20-30 % in), proof 40 %, payoff 20 % (placed 60-80 % in), claim 8 %, end card 8 % (holds 2-3 s) |\n\nNarrative roles for scenes: hook, problem, product intro, key feature, benefits, social proof,\nCTA, brand outro. A product promo climbs a ladder: pain, mechanism, proof, confidence, CTA.\n\n**Reference durations:**\n- 15 s promo: hook 0-3 s, proof 3-11 s at about 2.5 s a point, end card 11-15 s.\n- 45 s launch: 0-4, 4-9, 9-17, 17-22, 22-32, 32-38, 38-45 s; the CTA holds at least 3 s.\n- Apple-style product film: 6-8 scenes of about 2.5 s.\n- Explainer: 8-14 shots, one sentence each; the question shown big and a first surprise within\n  5 s.\n\n## Pacing\n\n- **Hook:** the first readable thing by 0.8-1.2 s (about 0.5 s for an unnarrated sting). The\n  first 0-2 s name the first place the eye goes, the largest word or object, and a motion event\n  that stops the scroll. The first 2 s are the densest. Frame 0 is the thumbnail: never black,\n  never a lone logo.\n- **Rhythm:** shots average 1.8-3 s; montage cuts 0.13-0.8 s; a product demo holds one framing\n  7-10 s; vertical shots 1-2 s with a new beat every 2-4 s. Hold 0.3-0.75 s before a payoff.\n- **Contrast of pace:** fast, stop, explode; dense, release. Alternate high-motion and still\n  beats, and don't give every beat the same length. The slowest scene is about three times the\n  fastest.\n- **Staleness:** something new every 2-4 s. Over 3 s with nothing changing is a dead stretch. A\n  static card dies after about 8 s (stage a reveal inside anything over 15 s). Any single\n  treatment goes stale after about 6 s. Over a talking head, one card every 6-8 s (under a\n  minute), 8-12 s (up to 3 min), 12-20 s (up to 10 min).\n- **Pattern interrupt:** past about 2.5 s, change exactly one thing.\n- **Holds:** title 0.6-1.2 s after it lands \xB7 proof or stat 0.8-1.5 s \xB7 CTA at least 1 s and the\n  calmest hold in the film \xB7 after-state of a transformation at least 1.2 s.\n- **Music-led:** every cut, impact, title entrance and camera switch sits on a beat, half beat or\n  quarter beat. Write times in beats, not seconds.\n\n## Scene recipes\n\n- **Stat:** the count runs 1.2-1.6 s on a decelerating ease, then holds; a ring or bar finishes\n  with the count; the label appears after the number lands (value, then meaning). About 4-6 s in\n  all. No overshoot.\n- **Logo reveal:** 3-5 s. Vector logos draw on; raster logos reveal through a mask or a scale.\n  An underline or light sweep, then hold. Export with alpha for stings.\n- **Lower third:** 3-6 s. A bar wipes in from the left (scale X 0 to 100 %), the text slides up\n  behind it, hold, then slide out. Bottom 30 %, title-safe, alpha.\n- **Highlight a phrase:** the sentence slides up 52 px over 0.8 s (quart out), and after it has\n  settled a highlight band sweeps left to right over 0.5-1.5 s scaled to the phrase length. The\n  text is never zoomed to emphasise it.\n- **Title card (the breather):** one move, then a still hold of 3-5 s.\n- **Kinetic beat slam:** one beat list drives every entrance; each phrase gets its own entrance\n  (scale slam, side snap, rise and rotate), never the same punch-in reused; hits 0.35-0.6 s,\n  exits 0.25 s or less; end on a locked final frame.\n- **Press and success:** container scale 0.9 to 1.0 with 5-10 % overshoot over 200 ms, a tick\n  drawn over 150 ms starting 100 ms later, 400-500 ms in all.\n- **Loading or dashboard build:** skeleton at 0, hero at 100-250 ms, widgets from 200 ms at 60 ms\n  apart, chart at 350 ms, all landed by 500 ms, ambient from 650 ms.\n\n## Variants and references\n\n- Build the first 10 s in two or three styles and choose before building the rest.\n- Breaking down a reference in five lines: pace, what changes, type, colour and light, the one\n  idea. Take moves from a reference video and the look from a still; never copy a logo, copy or\n  palette. Note the exact source, at least three observed visual properties and what must not\n  drift from the story.\n",
+        "references/timing-and-easing.md": "# Timing and easing\n\n## Durations\n\n**By element (UI register):** tooltip 80-120 ms \xB7 button or toggle 120-180 ms \xB7 icon\n150-250 ms \xB7 card 200-350 ms \xB7 modal 300-400 ms \xB7 page 400-600 ms \xB7 dramatic reveal\n600-1200 ms \xB7 ambient loop 2-20 s. Hover under 100 ms, press under 150 ms, settle 200-300 ms,\nerror shake 300-400 ms with 2-3 swings of \xB110-15 px.\n\n**By speed tier (film register):** fast 0.15-0.3 s (energy) \xB7 medium 0.3-0.5 s \xB7 slow\n0.5-0.8 s (luxury) \xB7 very slow 0.8-2.0 s (cinematic). A fast move across the frame is\n0.3-0.6 s. A premium reveal is 0.8-1.6 s. A tween over 2.0 s is usually too slow unless it is a\ncamera drift or an ambient loop.\n\n**By distance:** scale the base duration by 0.8x at 50 px, 1.0x at 100 px, 1.3x at 200 px,\n1.6x at 400 px, 1.8-2.0x across the full frame.\n\n**By material:** rigid 1.2x and no overshoot \xB7 elastic 0.8x and 15-25 % \xB7 fluid 1.5x and 5 % \xB7\npaper 1.0x and 3-5 % \xB7 gas 2.0x and none \xB7 glass 0.9x and none.\n\n**Exits** are 40-50 % shorter than the entrance (0.4 s in, 0.25 s out) and ease in. **Landing\nis longer than leaving.** If entrances feel snappy to the point of glitching, slow the whole\npiece by about 1 s before tuning single moves.\n\n## Brand identity in three constants\n\nA piece (or a brand) has one **signature ease** used for about 80 % of moves, a **three-tier\nduration palette** (for example 200 / 300 / 450 ms) and **one entrance pattern**. Everything else\nis an accent. Write all three in the spec.\n\n| Archetype | Durations | Signature ease | Overshoot |\n|---|---|---|---|\n| Premium | 350-600 ms | (0.4, 0, 0.2, 1) | 0 % |\n| Corporate | 200-400 ms | (0.2, 0, 0, 1) | 0-3 % |\n| Playful | 150-300 ms | back out | 10-20 % |\n| Energetic | 100-250 ms | expo out | 15-30 % |\n\n## Ease by role\n\n| Role | Ease | Bezier |\n|---|---|---|\n| Arrival, hero or title | expo out / quart out | (0.16, 1, 0.3, 1) / (0.25, 1, 0.5, 1) |\n| Ordinary arrival | quad or cubic out | (0.2, 0, 0, 1) |\n| Exit | cubic in | (0.3, 0, 1, 1) |\n| Move between positions | cubic in-out | (0.65, 0, 0.35, 1) |\n| Camera, colour flood, crossfade | sine or quad in-out | (0.37, 0, 0.63, 1) |\n| Zoom-through, push into a cut | cubic in, strong | (0.5, 0, 0.75, 0) |\n| Ambient loop | sine in-out | (0.37, 0, 0.63, 1) |\n| Typing, counters, stepped looks | hold keys / steps | n/a |\n| Rotation, progress, timers | linear | (0, 0, 1, 1) |\n\nNamed presets worth keeping: Material standard (0.2, 0, 0, 1), emphasised (0.05, 0.7, 0.1, 1),\ndecelerate (0, 0, 0, 1), accelerate (0.3, 0, 1, 1); Apple (0.25, 0.1, 0.25, 1); gentle float\n(0.4, 0, 0.2, 1).\n\n**Emotion to motion:** joy, back out at 200-400 ms \xB7 calm, sine at 500-1000 ms \xB7 urgency, ease\nout at 100-200 ms \xB7 sadness, cubic in-out at 600-1200 ms \xB7 surprise, expo out at 150-300 ms \xB7\nelegance, (0.4, 0, 0.2, 1) at 400-700 ms. Angular paths read tense, curved friendly, rising\ngrowth, horizontal progress.\n\n## Springs and overshoot\n\n- Damping ratio 1.0 never bounces \xB7 0.7-0.85 premium \xB7 0.4-0.6 playful \xB7 under 0.3 cartoon.\n- Back-out strength: 1.2 elegant \xB7 1.7-2.0 the usual pop \xB7 2.5 playful.\n- Overshoot budget by context: success 5-10 % \xB7 feedback 2-5 % \xB7 celebration 15-25 % \xB7 error 0 %\n  \xB7 premium 0 %.\n- Only position and scale may overshoot. Opacity, colour and counting numbers never do (an\n  overshooting number reads as wrong data).\n- Press and release: scale 0.88 / 0.92 / 0.96 (dramatic / default / subtle), never below 0.85 or\n  above 0.98; press straight in, release on a spring.\n\n## Classic principles, with numbers\n\n- **Anticipation:** 100-200 ms at 10-20 % of the move, opposite direction. Skip it on moves\n  under 150 ms.\n- **Squash and stretch:** squash [1.2, 0.8], stretch [0.85, 1.15]; impact 2-4 frames, recovery\n  4-8 frames. Keep volume roughly constant.\n- **Follow-through:** children lag 50-150 ms; trailing parts stop 100-200 ms after the lead.\n- **Arcs:** push the path midpoint 10-20 px off the straight line.\n- **Exaggeration:** playful 15-25 % \xB7 energetic 20-30 % \xB7 corporate 0-5 % \xB7 premium 0 %.\n- **Layers of motion:** primary at 100 % amplitude; secondary at 30-50 %, 50-100 ms later, on a\n  different ease; ambient at 10-20 % (only on backgrounds, never on titles or UI).\n\n## Ambient (backgrounds only)\n\nBreathing scale 0.98-1.02 over 2-4 s (beyond \xB15 % it demands attention) \xB7 float \xB15-15 px over\n3-5 s, with layered periods such as 3.5 / 4.0 / 5.5 s so elements never sync \xB7 gradient shift\n8-20 s \xB7 shimmer sweep 1.5-2.5 s with 2-5 s between sweeps \xB7 slow background orbit 3-5\xB0 a\nsecond \xB7 fewer than 20 particles \xB7 ambient energy at most 20 % of the primary motion.\n\n## Motion blur\n\nOnly on fast, short moves (slams, whips, scale punches). Blur peaks at the fastest frame and\nreaches 0 at the settle, on the same ease and window as the move: 6-12 px on text-sized\nelements, 15-20 px full-frame, horizontal-only on a horizontal move. Never on text being read,\nslow moves or fades.\n\n## Milliseconds to frames\n\n| ms | 24 fps | 25 fps | 30 fps | 60 fps |\n|---|---|---|---|---|\n| 100 | 2.4 \u2192 2 | 2.5 \u2192 3 | 3 | 6 |\n| 150 | 3.6 \u2192 4 | 3.75 \u2192 4 | 4.5 \u2192 5 | 9 |\n| 200 | 4.8 \u2192 5 | 5 | 6 | 12 |\n| 250 | 6 | 6.25 \u2192 6 | 7.5 \u2192 8 | 15 |\n| 300 | 7.2 \u2192 7 | 7.5 \u2192 8 | 9 | 18 |\n| 400 | 9.6 \u2192 10 | 10 | 12 | 24 |\n| 500 | 12 | 12.5 \u2192 13 | 15 | 30 |\n| 800 | 19.2 \u2192 19 | 20 | 24 | 48 |\n| 1000 | 24 | 25 | 30 | 60 |\n\nRound to whole frames and keep keys on whole frames (sub-frame keys render unpredictably).\nUnder 24 fps a 100 ms move is two frames and reads as a cut; give it at least three.\n\n**Beat grid:** frames per beat = fps \xD7 60 / BPM. Compute beat *n* as `round(n \xD7 fps \xD7 60 / BPM)`,\nnever by adding a rounded beat repeatedly: at 128 BPM and 30 fps that drifts 2 frames in 32\nbeats. Cut on the beat, change layout on the bar.\n\n## Cubic-bezier to After Effects keyframe ease\n\nA bezier (x1, y1, x2, y2) between key A and key B, with the value changing by \u0394 over duration D\n(so the average speed is \u0394 / D):\n\n- **A, outgoing:** influence = x1 \xD7 100 %, speed = (y1 / x1) \xD7 \u0394 / D.\n- **B, incoming:** influence = (1 \u2212 x2) \xD7 100 %, speed = ((1 \u2212 y2) / (1 \u2212 x2)) \xD7 \u0394 / D.\n\nAE influence must be between 0.1 % and 100 %. A bezier with y outside 0-1 (back, elastic) has no\ntwo-key equivalent: add an overshoot key (for example 105 % at 70 % of the time, then settle) or\nuse a spring expression.\n\n| Ease | A out (influence / speed) | B in (influence / speed) |\n|---|---|---|\n| AE Easy Ease | 33.33 % / 0 | 33.33 % / 0 |\n| (0.2, 0, 0, 1) standard | 20 % / 0 | 100 % / 0 |\n| (0.4, 0, 0.2, 1) premium | 40 % / 0 | 80 % / 0 |\n| (0.16, 1, 0.3, 1) expo out | 16 % / 6.25 \xD7 avg | 70 % / 0 |\n| (0.25, 1, 0.5, 1) quart out | 25 % / 4 \xD7 avg | 50 % / 0 |\n| (0.3, 0, 1, 1) exit | 30 % / 0 | 0.1 % / 2-3 \xD7 avg (it leaves at speed; match the next shot's entry speed) |\n| (0.65, 0, 0.35, 1) in-out | 65 % / 0 | 65 % / 0 |\n\nFor multi-dimensional spatial properties, apply the ease to the speed graph (the whole move),\nnot per axis, unless the dimensions are separated.\n",
+        "references/type-and-layout.md": '# Type, layout and colour\n\n## Sizes\n\n**Floor:** readable text is at least 2.6 % of the frame\'s short side: 28 px at 1080, 50 px at\n1920 wide in a vertical. Check every text layer at its smallest scale on screen.\n\n| Role | Landscape 1920x1080 | Notes |\n|---|---|---|\n| Hero word | fills 60-90 % of the width | 1-2 words |\n| Title | 4-9 % of frame height (64-120 px) | at most 6 words a line |\n| Quiet line, subtitle | 2.5-4 % of height | |\n| Body | 28-42 px | 1-2 lines |\n| Label | 18-24 px only if it is not meant to be read; otherwise 28 px+ | |\n\n- Portrait type is landscape \xD7 1.3 (titles \xD7 1.35, stats \xD7 1.4).\n- Social feed headlines 90 px or more on 1080 wide; full-screen viewing headlines 60 px+, body\n  20 px+ is the absolute floor and only for viewing at full size.\n- Vertical title tiers by line length (1080x1920): 1 short line 118-156 px, line height\n  0.95-1.05 \xB7 a longer single line 96-118 px \xB7 two short lines 78-96 px \xB7 two longer lines\n  62-78 px \xB7 three lines or legal copy 48-62 px. Support text 30-44 px, CTA 28-40 px. 24-48 px\n  between title and support, 40-72 px between support and CTA, at least 72 px from a text block to\n  the edge of its field.\n- Tracking at display sizes \u22120.03 to \u22120.05 em. Weight contrast 300 against 900, not 400 against\n  700. Light text on dark: body weight about 350 and line height 0.05-0.1 more.\n- Numbers that count use tabular figures and round to the displayed precision.\n- Never let the text box be wider than the frame allows: fit it (`ae_fit_text`), don\'t rely on\n  manual line breaks in body copy.\n\n## Reading time\n\n- Hold a line 0.5 s + 0.3 s per word. The last line holds at least 2 s. A one- or two-word chapter\n  line can hold 0.4 s. A key element stays readable at least 0.3 s even in a montage.\n- A typographer\'s check: 3 s on screen must be readable in 2.\n- One line on screen at a time for titles (explainers can run to about 10 words).\n- Text is still before it has to be read. A landed title does not drift, breathe or scale.\n- Exit with a 0.13-0.25 s blur-out or a mirrored move, not a long fade.\n\n## Copy on screen\n\n- One idea per beat. Short, strong words; at most about five words on screen for social.\n- Kinetic type: 3-7 words a scene, 1-2 emphasis words, scenes tagged hook, build, punch, resolve.\n- On-screen text is shorter than the voiceover saying it.\n- Avoid launch clich\xE9s in copy: "introducing", "meet", "unlock", "seamless", "supercharge".\n\n## Safe zones\n\n| Format | Keep text and logos |\n|---|---|\n| Any | inside an 80 % title-safe box (10 % in from each edge) |\n| 16:9 captions | 80-120 px above the bottom |\n| 9:16 reels and shorts (1080x1920) | safe on TikTok, Reels and Shorts: x 120-888, y 288-1248 (approximate, from ad specs; per-app zones in the `captions` skill); below y 840 keep clear of the right rail (end text by x 780); headline around y 360-520 |\n| 9:16 promo layout | CTA, subtitles and proof above the bottom 15 %; the main title above the bottom 22 %; avoid the top 8-10 % |\n| Lower third | inside the bottom 30 %, inside title-safe |\n| Picture-in-picture | inset 28 px from the edges |\n\nBelow y 1248 on a vertical, only texture.\n\n## Layout\n\n- The hero of a shot fills at least 40 % of frame height or width (60-70 % for a single-object\n  shot). Small objects floating in empty space look like a template.\n- At least three layers per scene: background, content, accents. Two focal points at most. Anchor\n  things to edges rather than centring everything.\n- Write the layout as rectangles before building: text box, subject box, quiet zone, safe bottom,\n  motion bounds. A vertical text side often takes 42-48 % of the width as a quiet zone with the\n  subject opposite it, or the subject in the central 60 %.\n- Three or more beats with the same text box, the same entrance and the same rhythm look like\n  slides; change one of them.\n- Hook frames on short vertical pieces put the text impact in the centre or upper centre; keep\n  the lower half for CTA, proof and subject.\n- Overshooting or pulsing elements need clearance at their largest size.\n- Data: one number at a time, the biggest thing on screen, with a proportional visual (bar, ring).\n  Related stats share one visual space; only the value changes. Build a chart in reading order:\n  axis, reference line, data drawing in, one annotation. Highlight one series and grey the rest.\n  Avoid pie charts, dual axes, legends, gridlines and dashboards of six or more panels. Values\n  never change during a morph between chart types. Lines are drawn, not faded in.\n\n## Colour\n\n- Never a flat #000 background, and no full-screen linear gradients on dark: they band in H.264.\n  Use a solid with a glow, or a radial.\n- Atmosphere sits at 15-25 % opacity; 5 % vanishes after compression. Focal elements at full\n  saturation. Tint the neutrals.\n- Contrast for text meets WCAG AA (4.5:1 body, 3:1 large).\n- Move into the "success" colour rather than starting there; flash an error colour, then settle.\n- Over footage, pick the text blend by the brightness behind it: under 60 (of 255) screen, 60-180\n  overlay, over 180 normal with an opaque colour. Plain subtitles over anything brighter than 60\n  get a 30-40 % scrim sized to the text, never a full-width bar.\n'
+      }
+    };
+    MCP_SKILLS = [
+      {
+        dir: "ae-extendscript",
+        name: "ae-extendscript",
+        frontmatter: { "name": "ae-extendscript", "description": "How to write ExtendScript that the chroma-ae MCP will accept and run safely in After Effects: code for ae_run_jsx and for saved skills run by ae_skill_run. Covers ES3 syntax limits (no let, const, arrow functions, template strings, class, for...of, chained ternaries; no native JSON), how the code is wrapped and what it returns, the mutates and expect parameters, undo groups, read-back after a write, stale frames from saveFrameToPng, app.executeCommand, timeouts, the safety lint (what it refuses and which tool to use instead) and when to use a dedicated tool instead. Load before calling ae_run_jsx or ae_skill_save, when a script is refused as not ES3 or by the safety lint, when ExtendScript misbehaves silently, or when asked to script After Effects, run JSX or automate something no dedicated tool covers.", "metadata": { "version": "1.0.0" } },
+        files: [
+          { "path": "SKILL.md", "sha256": "f0f103c62debac26b937d4922a25adc79bfe49082f50cd753698fcbc6428480c", "size": 14806 }
+        ]
+      },
+      {
+        dir: "ae-fonts",
+        name: "ae-fonts",
+        frontmatter: { "name": "ae-fonts", "description": "Find, check and replace fonts in After Effects with the chroma-ae MCP (ae_fonts), and deal with the font warnings. Load for: missing font, font substitution, substituted font, replace font, swap a font project-wide, which fonts does this project use, is this font installed, does the font have the glyphs (Turkish, Cyrillic, Arabic), Unknown BIB Error, cannot access font, ATM Parse Error, CoolType, Adobe Fonts not syncing, duplicate or damaged fonts, a popup that blocks scripts after a font change, ae_busy with a font popup.", "metadata": { "version": "1.0.0" } },
+        files: [
+          { "path": "SKILL.md", "sha256": "7c55f57e9c782f0b18ea2a474e69c51e4f1cffe669fbd64a4aff4cca9f63e40d", "size": 14517 }
+        ]
+      },
+      {
+        dir: "ae-live-session",
+        name: "ae-live-session",
+        frontmatter: { "name": "ae-live-session", "description": "How to work in After Effects through the chroma-ae MCP while a person is editing the same project live: inspect before writing, target guards (expect), checkpoints and undo, write outcomes (applied, no_op, not_applied, unknown) and the quarantine, idempotency keys, the single-writer queue and busy or Stop refusals, popups and the dialog rules (ae_dialogs, ae_dialog_respond), asking the user (ae_plan, ae_ask_user), long renders (render queue, aerender, render lock, the AE 26.3 render hang), and saving. Load at the start of any session that changes an open After Effects project, after a timeout, busy, queued, guard or Stop refusal, when a popup appears, before starting a render or saving, or when the user says they are working in After Effects at the same time.", "metadata": { "version": "1.0.0" } },
+        files: [
+          { "path": "SKILL.md", "sha256": "76704385cc1a795b366baf60b7268fbec989c7787962bbce013a9ff2963faa7a", "size": 17579 }
+        ]
+      },
+      {
+        dir: "captions",
+        name: "captions",
+        frontmatter: { "name": "captions", "description": "Make, check and ship captions and subtitles that meet a published standard: transcribe, chunk, time, break lines, style, QA and export. Use for captions, subtitles, SDH, closed captions, open captions, burn-in, SRT, VTT, WebVTT, TTML, IMSC, SCC, karaoke captions, word highlight, kinetic captions, social captions, TikTok / Reels / Shorts captions, transcript, transcribe, Whisper, ElevenLabs Scribe, reading speed, cps, line breaks, caption QA, safe zone, Netflix / BBC / DCMP / Ofcom standards, accessibility and WCAG, in After Effects (chroma-ae MCP), Premiere, Remotion, HyperFrames or any other tool. Trigger phrases: 'add captions', 'subtitle this', 'caption this reel', 'burn in subtitles', 'make an SRT', 'check these captions', 'too fast to read', 'TikTok captions', 'word by word captions', 'accessible captions'.", "metadata": { "version": "1.0.0", "sources": "see NOTICE.md" } },
+        files: [
+          { "path": "SKILL.md", "sha256": "d3db0ca1df66a487a05978d097e9fc3e4bf0c32f2563c2ac895462fb39a03de1", "size": 7006 },
+          { "path": "NOTICE.md", "sha256": "d37b435f5f2d78372baf54a099f5af93d357f30037f85a65865d3dca8f3aedee", "size": 3490 },
+          { "path": "references/asr.md", "sha256": "be3777d019a86588d719c44200f7805fa3d4ede911a7e8eb9a0e288bc9292f44", "size": 2015 },
+          { "path": "references/chroma-ae-workflow.md", "sha256": "1506bf52ec0610e0ceb70718a641b5ebfd5c8e4d5dec0048c5da77ab70e0554f", "size": 5115 },
+          { "path": "references/formats.md", "sha256": "7f0c627038269ff8a3b9df895c7e60322057dafd88068463cb57b18c390ac892", "size": 2295 },
+          { "path": "references/sdh-and-speakers.md", "sha256": "20efbb630c6117604501c100703a8213173746d31845aafca8258aebfc1f755f", "size": 2946 },
+          { "path": "references/social-and-platforms.md", "sha256": "71e7e3b0a3922a4ac2193b79149612a8e286f8e71220a8cb170a89a0285aa0e9", "size": 2205 },
+          { "path": "references/standards.md", "sha256": "79870cea3ccc06bd26fb812c1f9e33d43332be18c7e62c647a4812eb9ed48f48", "size": 3497 },
+          { "path": "references/timing-and-breaks.md", "sha256": "15781bb6e23dd8708eb877916c5071a87a84154ebffffb530150483120719d86", "size": 3986 }
+        ]
+      },
+      {
+        dir: "motion-director",
+        name: "chroma-motion-director",
+        frontmatter: { "name": "chroma-motion-director", "description": `Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion ("it feels robotic / cheap / like slides / too fast") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.`, "metadata": { "version": "1.0.0", "sources": "see NOTICE.md" } },
+        files: [
+          { "path": "SKILL.md", "sha256": "1350b528e38f503d81a46687113bbe8c4013ba6c7df15a1d98dcf593cd59313a", "size": 9400 },
+          { "path": "NOTICE.md", "sha256": "0dcba5d2a8a4318151015e5ce9aee92f7a4da46e18e09247f62a4abd7c082e81", "size": 2779 },
+          { "path": "references/choreography.md", "sha256": "af3fab44a27a11a133ba9d6bf7f88269b5f56d39104b73608dda83253b051d2e", "size": 7213 },
+          { "path": "references/review.md", "sha256": "2ea84a9ff5b03f0b315d9f2b7c52ed6ac8a01be846cdd926707c87e1c22a45e0", "size": 5877 },
+          { "path": "references/sound-and-captions.md", "sha256": "69a748ef606167bceedbf76372ceca64a8e4ece1709470922b3d3f0ea2dd9417", "size": 3642 },
+          { "path": "references/spec.md", "sha256": "e0fea1e6b86526f785210eec2400df84cccead58b81b61cabe6fce828fc285be", "size": 2473 },
+          { "path": "references/story-and-pacing.md", "sha256": "d66c0b050c502e18a615548d8cfb341b46b8b7bbc8b9c8d841a723ddbc331ee6", "size": 5149 },
+          { "path": "references/timing-and-easing.md", "sha256": "11098eb667c639636d94c78d4dbd4affffd3c58db6def2e199aad4a2cc0f98e2", "size": 7020 },
+          { "path": "references/type-and-layout.md", "sha256": "2c6154fd70627778070d36ca2a9149499b1a0b44b639cdb647ee73ac7beb156e", "size": 5221 }
+        ]
+      }
+    ];
+    GUIDANCE_FILES = SKILL_TEXT["motion-director"];
+    CAPTIONS_GUIDANCE_FILES = SKILL_TEXT["captions"];
+  }
+});
+
+// src/guidance/skill-frontmatter.ts
+function plainScalarProblem(v) {
+  if (v === "") return "is empty";
+  if (/[\u0000-\u001f\u007f]/.test(v) || UNSAFE_CHARS.test(v)) return "contains a control character";
+  if (/^\s|\s$/.test(v)) return "has leading or trailing whitespace";
+  if (v.includes(": ")) return 'contains ": "';
+  if (v.includes(" #")) return 'contains " #"';
+  if (v.endsWith(":")) return 'ends with ":"';
+  if ("[]{}#&*!|>'\"%@`,".includes(v[0])) return `starts with the YAML indicator "${v[0]}"`;
+  if (/^(-|\?|:)( |$)/.test(v)) return `starts with the YAML indicator "${v[0]}"`;
+  if (v === "=" || v === "<<") return "is a YAML special value";
+  if (/^(true|false|yes|no|on|off|y|n|null|~)$/i.test(v)) return "would be read as a boolean or null";
+  if (/^[-+]?(\.[0-9]|[0-9])[0-9._]*([eE][-+]?[0-9]+)?$/.test(v) || /^[-+]?0[xXoObB][0-9a-fA-F_]+$/.test(v) || /^[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?$/.test(v) || /^[-+]?\.(inf|nan)$/i.test(v)) {
+    return "would be read as a number";
+  }
+  if (/^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt ].*)?$/.test(v)) return "would be read as a date";
+  return null;
+}
+function quoteYamlString(s) {
+  let out = JSON.stringify(String(s));
+  out = out.replace(
+    new RegExp("[\\u007f-\\u009f" + String.fromCharCode(8232, 8233) + "]", "g"),
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  );
+  return out;
+}
+function parseDoubleQuoted(raw, lineNo) {
+  let out = "";
+  let i = 1;
+  for (; ; ) {
+    if (i >= raw.length) throw new Error(`line ${lineNo}: unterminated double-quoted string`);
+    const c = raw[i];
+    if (c === '"') {
+      if (i !== raw.length - 1) throw new Error(`line ${lineNo}: unexpected text after the closing double quote`);
+      return out;
+    }
+    if (c === "\\") {
+      const e = raw[i + 1];
+      if (e !== void 0 && Object.prototype.hasOwnProperty.call(SIMPLE_ESCAPES, e)) {
+        out += SIMPLE_ESCAPES[e];
+        i += 2;
+      } else if (e === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6))) {
+        out += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
+        i += 6;
+      } else {
+        throw new Error(
+          `line ${lineNo}: unsupported escape "\\${e ?? ""}" (allowed: \\" \\\\ \\/ \\b \\f \\n \\r \\t \\uXXXX)`
+        );
+      }
+    } else {
+      out += c;
+      i += 1;
+    }
+  }
+}
+function parseSingleQuoted(raw, lineNo) {
+  let out = "";
+  let i = 1;
+  for (; ; ) {
+    if (i >= raw.length) throw new Error(`line ${lineNo}: unterminated single-quoted string`);
+    if (raw[i] === "'") {
+      if (raw[i + 1] === "'") {
+        out += "'";
+        i += 2;
+        continue;
+      }
+      if (i !== raw.length - 1) throw new Error(`line ${lineNo}: unexpected text after the closing single quote`);
+      return out;
+    }
+    out += raw[i];
+    i += 1;
+  }
+}
+function parseValue(raw, lineNo, key) {
+  if (raw === void 0 || raw.trim() === "") {
+    throw new Error(`line ${lineNo}: "${key}" has an empty value`);
+  }
+  const v = raw.trim();
+  if (v[0] === '"' || v[0] === "'") {
+    const s = v[0] === '"' ? parseDoubleQuoted(v, lineNo) : parseSingleQuoted(v, lineNo);
+    if (UNSAFE_CHARS.test(s) || v[0] === "'" && /[\t\n\r]/.test(s)) {
+      throw new Error(`line ${lineNo}: the value of "${key}" contains a control character that some YAML parsers reject`);
+    }
+    return s;
+  }
+  const problem = plainScalarProblem(v);
+  if (problem) {
+    throw new Error(
+      `line ${lineNo}: the plain value of "${key}" ${problem}; quote it, e.g. ${key}: ${quoteYamlString(v)}`
+    );
+  }
+  return v;
+}
+function splitDocument(text) {
+  const src = String(text).replace(/\r\n/g, "\n");
+  if (!src.startsWith("---\n")) throw new Error('line 1: a SKILL.md must start with a "---" line');
+  const lines = src.split("\n");
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === "---") {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) throw new Error('missing closing "---" line of the frontmatter');
+  return { lines, end };
+}
+function checkKey(key, lineNo) {
+  const problem = plainScalarProblem(key);
+  if (problem) throw new Error(`line ${lineNo}: the key "${key}" ${problem}; use a word key`);
+}
+function parseFrontmatter(text) {
+  const { lines, end } = splitDocument(text);
+  const fm = {};
+  let openKey = null;
+  let openMap = null;
+  const closeOpen = (lineNo) => {
+    if (openKey !== null && openMap !== null && Object.keys(openMap).length === 0) {
+      throw new Error(`line ${lineNo}: "${openKey}" has an empty value`);
+    }
+    openKey = null;
+    openMap = null;
+  };
+  for (let i = 1; i < end; i++) {
+    const lineNo = i + 1;
+    const line = lines[i];
+    if (line.includes("	")) throw new Error(`line ${lineNo}: tabs are not allowed`);
+    if (line.trim() === "" || /^\s*#/.test(line)) continue;
+    const nested = /^ {2}(?! )/.test(line);
+    if (/^ /.test(line) && !nested) {
+      throw new Error(`line ${lineNo}: indentation must be exactly two spaces`);
+    }
+    if (nested) {
+      if (openKey === null || openMap === null) throw new Error(`line ${lineNo}: indented line without a parent "key:"`);
+      const m2 = KEY_LINE_RE.exec(line.slice(2));
+      if (!m2) throw new Error(`line ${lineNo}: expected "subkey: value"`);
+      const sub = m2[1];
+      if (sub === "__proto__") throw new Error(`line ${lineNo}: key "__proto__" is not allowed`);
+      checkKey(sub, lineNo);
+      if (Object.prototype.hasOwnProperty.call(openMap, sub)) {
+        throw new Error(`line ${lineNo}: duplicate key "${openKey}.${sub}"`);
+      }
+      openMap[sub] = parseValue(m2[2], lineNo, sub);
+      continue;
+    }
+    closeOpen(lineNo);
+    const m = KEY_LINE_RE.exec(line);
+    if (!m) throw new Error(`line ${lineNo}: expected "key: value" (keys match ${KEY_RE})`);
+    const key = m[1];
+    if (key === "__proto__") throw new Error(`line ${lineNo}: key "__proto__" is not allowed`);
+    checkKey(key, lineNo);
+    if (Object.prototype.hasOwnProperty.call(fm, key)) throw new Error(`line ${lineNo}: duplicate key "${key}"`);
+    if (m[2] === void 0 || m[2].trim() === "") {
+      openKey = key;
+      openMap = {};
+      fm[key] = openMap;
+    } else {
+      fm[key] = parseValue(m[2], lineNo, key);
+    }
+  }
+  closeOpen(end + 1);
+  return { frontmatter: fm, body: lines.slice(end + 1).join("\n") };
+}
+function validateSkillFrontmatter(fmIn) {
+  const fm = fmIn;
+  const problems = [];
+  const name = fm && fm.name;
+  if (typeof name !== "string" || name.length < 1 || name.length > 64) {
+    problems.push("name must be a string of 1-64 characters");
+  } else if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
+    problems.push(
+      `name "${name}" must be lowercase letters, digits and single hyphens, not starting or ending with a hyphen`
+    );
+  }
+  const d = fm && fm.description;
+  if (typeof d !== "string" || d.trim() === "") problems.push("description must be a non-empty string");
+  else if (d.length > 1024) problems.push(`description is ${d.length} characters (max 1024)`);
+  if (fm && fm.compatibility !== void 0) {
+    if (typeof fm.compatibility !== "string") problems.push("compatibility must be a string");
+    else if (fm.compatibility.length > 500) {
+      problems.push(`compatibility is ${fm.compatibility.length} characters (max 500)`);
+    }
+  }
+  if (fm && fm.metadata !== void 0) {
+    const md = fm.metadata;
+    if (md === null || typeof md !== "object" || Array.isArray(md)) problems.push("metadata must be a map of strings");
+    else if (Object.values(md).some((x) => typeof x !== "string")) problems.push("metadata values must all be strings");
+  }
+  return problems;
+}
+var KEY_RE, KEY_LINE_RE, UNSAFE_CHARS, SIMPLE_ESCAPES;
+var init_skill_frontmatter = __esm({
+  "src/guidance/skill-frontmatter.ts"() {
+    "use strict";
+    KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+    KEY_LINE_RE = /^([A-Za-z0-9][A-Za-z0-9_.-]*):(?: +(.*))?$/;
+    UNSAFE_CHARS = new RegExp("[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f\\ufeff" + String.fromCharCode(8232, 8233) + "]");
+    SIMPLE_ESCAPES = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "	" };
+  }
+});
+
+// src/products/args-schema.ts
+function isPlainObject2(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function safeText(s, max = 60) {
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu, "?");
+  return clean.length > max ? clean.slice(0, max) + "..." : clean;
+}
+function keyPath(base, key) {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && key.length <= 60 ? `${base}.${key}` : `${base}[${JSON.stringify(safeText(key))}]`;
+}
+function addProblem(st, msg) {
+  if (st.problems.length < MAX_SCHEMA_PROBLEMS) st.problems.push(msg);
+}
+function addNote(st, msg) {
+  if (st.notes.length < MAX_SCHEMA_NOTES && !st.notes.includes(msg)) st.notes.push(msg);
+}
+function isEnumValue(v) {
+  return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
+}
+function checkNode(node, path64, depth, st) {
+  if (st.stopped) return;
+  if (depth > SCHEMA_MAX_DEPTH) {
+    addProblem(st, `${path64}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    return;
+  }
+  st.nodes += 1;
+  if (st.nodes > SCHEMA_MAX_NODES) {
+    st.stopped = true;
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path64}`);
+    return;
+  }
+  if (!isPlainObject2(node)) {
+    addProblem(st, `${path64}: must be an object (a JSON schema)`);
+    return;
+  }
+  for (const key of Object.keys(node)) {
+    const val = node[key];
+    switch (key) {
+      case "type": {
+        if (typeof val === "string") {
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path64}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+        } else if (Array.isArray(val)) {
+          if (val.length === 0) addProblem(st, `${path64}.type: must not be an empty array`);
+          else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
+            addProblem(st, `${path64}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+          }
+        } else {
+          addProblem(st, `${path64}.type: must be a string or a list of strings`);
+        }
+        break;
+      }
+      case "enum": {
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path64}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path64}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path64}.enum: every value must be a string, number, boolean or null`);
+        break;
+      }
+      case "minimum":
+      case "maximum":
+      case "exclusiveMinimum":
+      case "exclusiveMaximum": {
+        if (typeof val !== "number" || !Number.isFinite(val)) {
+          addProblem(
+            st,
+            typeof val === "boolean" ? `${path64}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path64}.${key}: must be a finite number`
+          );
+        }
+        break;
+      }
+      case "items": {
+        if (Array.isArray(val)) addProblem(st, `${path64}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path64}.items`, depth + 1, st);
+        break;
+      }
+      case "properties": {
+        if (!isPlainObject2(val)) {
+          addProblem(st, `${path64}.properties: must be an object of schemas`);
+          break;
+        }
+        for (const pk of Object.keys(val)) {
+          if (pk === "__proto__") {
+            addProblem(st, `${path64}.properties: the key "__proto__" is not allowed`);
+            continue;
+          }
+          checkNode(val[pk], `${path64}.properties.${safeText(pk)}`, depth + 1, st);
+          if (st.stopped) break;
+        }
+        break;
+      }
+      case "required": {
+        if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
+          addProblem(st, `${path64}.required: must be an array of strings`);
+        } else if (new Set(val).size !== val.length) {
+          addProblem(st, `${path64}.required: names must be unique`);
+        }
+        break;
+      }
+      case "additionalProperties": {
+        if (typeof val !== "boolean") checkNode(val, `${path64}.additionalProperties`, depth + 1, st);
+        break;
+      }
+      case "description":
+      case "title": {
+        if (typeof val !== "string") addProblem(st, `${path64}.${key}: must be a string`);
+        break;
+      }
+      default: {
+        if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
+        addNote(st, `${path64}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+      }
+    }
+  }
+}
+function checkInputSchema(schema, path64 = "input_schema") {
+  const st = { problems: [], notes: [], nodes: 0, stopped: false };
+  try {
+    if (!isPlainObject2(schema)) {
+      addProblem(st, `${path64}: must be an object (a JSON schema)`);
+    } else {
+      if (schema.type !== "object") addProblem(st, `${path64}.type: the root must have type "object"`);
+      checkNode(schema, path64, 0, st);
+    }
+  } catch {
+    addProblem(st, `${path64}: could not be checked`);
+  }
+  return { problems: st.problems, notes: st.notes };
+}
+function report(st, msg) {
+  if (st.problems.length < MAX_ARG_PROBLEMS) st.problems.push(msg);
+  if (st.problems.length >= MAX_ARG_PROBLEMS) st.full = true;
+}
+function describeValue(v) {
+  if (typeof v === "string") return JSON.stringify(safeText(v, 40));
+  if (typeof v === "number") return Number.isNaN(v) ? "NaN" : String(v);
+  if (typeof v === "boolean" || v === null) return String(v);
+  if (Array.isArray(v)) return "an array";
+  if (typeof v === "object") return "an object";
+  return typeof v;
+}
+function describeType(t) {
+  switch (t) {
+    case "integer":
+      return "an integer";
+    case "array":
+      return "an array";
+    case "object":
+      return "an object";
+    case "null":
+      return "null";
+    default:
+      return `a ${t}`;
+  }
+}
+function matchesType(t, v) {
+  switch (t) {
+    case "string":
+      return typeof v === "string";
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "integer":
+      return typeof v === "number" && Number.isInteger(v);
+    case "boolean":
+      return typeof v === "boolean";
+    case "object":
+      return isPlainObject2(v);
+    case "array":
+      return Array.isArray(v);
+    case "null":
+      return v === null;
+    default:
+      return true;
+  }
+}
+function describeEnum(list2) {
+  const shown = list2.slice(0, 20).map((e) => typeof e === "string" ? JSON.stringify(safeText(e, 40)) : String(e));
+  return shown.join(", ") + (list2.length > 20 ? ", ..." : "");
+}
+function validateNode(schema, v, p, depth, st) {
+  if (st.full) return;
+  if (!isPlainObject2(schema)) return;
+  st.nodes += 1;
+  if (st.nodes > MAX_VALUE_NODES) {
+    st.full = true;
+    report(st, `${p}: the arguments are too large to check`);
+    return;
+  }
+  if (depth > MAX_VALUE_DEPTH) {
+    report(st, `${p}: is nested too deeply to check`);
+    return;
+  }
+  const t = schema.type;
+  const types = typeof t === "string" ? [t] : Array.isArray(t) ? t.filter((x) => typeof x === "string") : [];
+  if (types.length > 0 && !types.some((x) => matchesType(x, v))) {
+    const expected = types.map(describeType).join(" or ");
+    report(st, `${p}: must be ${expected} (got ${describeValue(v)})`);
+    return;
+  }
+  if (typeof v === "number" && !Number.isFinite(v)) {
+    report(st, `${p}: must be a finite number (got ${describeValue(v)})`);
+    return;
+  }
+  const e = schema.enum;
+  if (Array.isArray(e) && e.length > 0 && !e.some((x) => x === v)) {
+    report(st, `${p}: must be one of ${describeEnum(e)} (got ${describeValue(v)})`);
+    return;
+  }
+  if (typeof v === "number") {
+    const mn = schema.minimum;
+    const mx = schema.maximum;
+    const emn = schema.exclusiveMinimum;
+    const emx = schema.exclusiveMaximum;
+    if (typeof mn === "number" && Number.isFinite(mn) && v < mn) report(st, `${p}: must be at least ${mn} (got ${v})`);
+    if (typeof mx === "number" && Number.isFinite(mx) && v > mx) report(st, `${p}: must be at most ${mx} (got ${v})`);
+    if (typeof emn === "number" && Number.isFinite(emn) && v <= emn) report(st, `${p}: must be greater than ${emn} (got ${v})`);
+    if (typeof emx === "number" && Number.isFinite(emx) && v >= emx) report(st, `${p}: must be less than ${emx} (got ${v})`);
+  }
+  if (isPlainObject2(v)) {
+    const props = isPlainObject2(schema.properties) ? schema.properties : null;
+    const req = schema.required;
+    if (Array.isArray(req)) {
+      for (const k of req) {
+        if (st.full) return;
+        if (typeof k === "string" && !has(v, k)) report(st, `${keyPath(p, k)}: is required`);
+      }
+    }
+    if (props) {
+      for (const k of Object.keys(props)) {
+        if (st.full) return;
+        if (has(v, k)) validateNode(props[k], v[k], keyPath(p, k), depth + 1, st);
+      }
+    }
+    const ap = schema.additionalProperties;
+    const apUnsafe = UNCHECKED_APPLICATORS.some((k) => has(schema, k));
+    if (!apUnsafe && (ap === false || isPlainObject2(ap))) {
+      for (const k of Object.keys(v)) {
+        if (st.full) return;
+        if (props && has(props, k)) continue;
+        if (ap === false) report(st, `${keyPath(p, k)}: is not allowed (additionalProperties is false)`);
+        else validateNode(ap, v[k], keyPath(p, k), depth + 1, st);
+      }
+    }
+  }
+  if (Array.isArray(v) && isPlainObject2(schema.items) && !has(schema, "prefixItems") && !has(schema, "contains")) {
+    for (let i = 0; i < v.length; i++) {
+      if (st.full) return;
+      validateNode(schema.items, v[i], `${p}[${i}]`, depth + 1, st);
+    }
+  }
+}
+function validateArgs(schema, value, root = "args") {
+  const st = { problems: [], nodes: 0, full: false };
+  try {
+    validateNode(schema, value, root, 0, st);
+  } catch {
+    report(st, `${root}: could not be checked`);
+  }
+  return st.problems;
+}
+var SCHEMA_MAX_DEPTH, SCHEMA_MAX_NODES, SCHEMA_ENUM_MAX, MAX_SCHEMA_PROBLEMS, MAX_SCHEMA_NOTES, MAX_ARG_PROBLEMS, MAX_VALUE_DEPTH, MAX_VALUE_NODES, TYPE_NAMES, ANNOTATION_KEYWORDS, SUPPORTED_KEYWORDS, UNCHECKED_APPLICATORS, has;
+var init_args_schema = __esm({
+  "src/products/args-schema.ts"() {
+    "use strict";
+    SCHEMA_MAX_DEPTH = 16;
+    SCHEMA_MAX_NODES = 2e3;
+    SCHEMA_ENUM_MAX = 200;
+    MAX_SCHEMA_PROBLEMS = 50;
+    MAX_SCHEMA_NOTES = 20;
+    MAX_ARG_PROBLEMS = 20;
+    MAX_VALUE_DEPTH = 32;
+    MAX_VALUE_NODES = 2e5;
+    TYPE_NAMES = ["string", "number", "integer", "boolean", "object", "array", "null"];
+    ANNOTATION_KEYWORDS = /* @__PURE__ */ new Set([
+      "$schema",
+      "$id",
+      "$comment",
+      "examples",
+      "deprecated",
+      "readOnly",
+      "writeOnly",
+      "format",
+      "contentMediaType",
+      "contentEncoding"
+    ]);
+    SUPPORTED_KEYWORDS = /* @__PURE__ */ new Set([
+      "type",
+      "enum",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "items",
+      "properties",
+      "required",
+      "additionalProperties",
+      "default",
+      "description",
+      "title"
+    ]);
+    UNCHECKED_APPLICATORS = [
+      "patternProperties",
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "not",
+      "$ref",
+      "if",
+      "then",
+      "else",
+      "dependentSchemas",
+      "unevaluatedProperties",
+      "propertyNames"
+    ];
+    has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  }
+});
+
+// src/products/manifest.ts
+function isPlainObject3(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function get(o, k) {
+  return has2(o, k) ? o[k] : void 0;
+}
+function show(s, max = 40) {
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu, "?");
+  return JSON.stringify(clean.length > max ? clean.slice(0, max) + "..." : clean);
+}
+function exceedsBounds(root, maxDepth, maxNodes) {
+  const stack = [{ v: root, d: 0 }];
+  let nodes = 0;
+  while (stack.length > 0) {
+    const { v, d } = stack.pop();
+    nodes += 1;
+    if (nodes > maxNodes) return "nodes";
+    if (typeof v !== "object" || v === null) continue;
+    if (d >= maxDepth) {
+      const kids = Array.isArray(v) ? v : Object.keys(v).map((k) => v[k]);
+      if (kids.some((k) => typeof k === "object" && k !== null)) return "depth";
+      nodes += kids.length;
+      if (nodes > maxNodes) return "nodes";
+      continue;
+    }
+    if (Array.isArray(v)) {
+      for (const k of v) stack.push({ v: k, d: d + 1 });
+    } else {
+      for (const key of Object.keys(v)) stack.push({ v: v[key], d: d + 1 });
+    }
+  }
+  return null;
+}
+function parseManifestText(text) {
+  try {
+    if (typeof text !== "string") return { ok: false, problems: ["actions.json could not be read as text"] };
+    let src = text;
+    if (src.charCodeAt(0) === 65279) src = src.slice(1);
+    if (src.length > MANIFEST_MAX_BYTES) {
+      return { ok: false, problems: [`actions.json is larger than ${MANIFEST_MAX_BYTES} bytes`] };
+    }
+    let raw;
+    try {
+      raw = JSON.parse(src);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return { ok: false, problems: [`actions.json is not valid JSON: ${show(msg, 200).slice(1, -1)}`] };
+    }
+    return validateManifest(raw);
+  } catch {
+    return { ok: false, problems: ["actions.json could not be checked"] };
+  }
+}
+function validateManifest(raw) {
+  const problems = [];
+  const warnings = [];
+  const add = (msg) => {
+    if (problems.length < MAX_PROBLEMS) problems.push(msg);
+  };
+  let product;
+  let version;
+  try {
+    if (!isPlainObject3(raw)) {
+      return { ok: false, problems: ["the manifest must be a JSON object"] };
+    }
+    const schema = get(raw, "schema");
+    if (typeof schema === "number" && Number.isInteger(schema) && schema > MANIFEST_SCHEMA_VERSION) {
+      add(`schema: made for a newer contract (schema ${schema}); this chroma-ae speaks schema ${MANIFEST_SCHEMA_VERSION}`);
+    } else if (schema !== MANIFEST_SCHEMA_VERSION) {
+      add(`schema must be the number ${MANIFEST_SCHEMA_VERSION}`);
+    }
+    const p = get(raw, "product");
+    if (typeof p === "string" && p.length <= 80) product = p.replace(CONTROL_RE_ALL, "?");
+    if (typeof p !== "string" || p.length > PRODUCT_NAME_MAX || !PRODUCT_NAME_RE.test(p)) {
+      add("product must be 1-40 characters: a lowercase letter, then lowercase letters and digits, with single underscores between words");
+    }
+    const ver = get(raw, "version");
+    if (typeof ver === "string" && ver.length <= 80) version = ver.replace(CONTROL_RE_ALL, "?");
+    if (typeof ver !== "string" || ver.length < 1 || ver.length > 40 || !VERSION_RE.test(ver)) {
+      add("version must be a string of 1-40 characters: letters, digits, dots, plus and hyphen");
+    }
+    const nm = get(raw, "name");
+    if (typeof nm !== "string" || nm.length < 1 || nm.length > 80 || CONTROL_RE.test(nm)) {
+      add("name must be a string of 1-80 characters with no control characters");
+    }
+    const pid = get(raw, "panel_extension_id");
+    if (typeof pid !== "string" || !EXTENSION_ID_RE.test(pid)) {
+      add("panel_extension_id must be an extension id: 1-128 characters of letters, digits, dot, underscore or hyphen");
+    }
+    const acts = get(raw, "actions");
+    const actions = [];
+    if (!Array.isArray(acts)) {
+      add("actions must be an array");
+    } else {
+      if (acts.length > MAX_ACTIONS) add(`actions has ${acts.length} entries (max ${MAX_ACTIONS})`);
+      if (acts.length === 0) warnings.push("the manifest lists no actions");
+      const seen = /* @__PURE__ */ new Map();
+      const count = Math.min(acts.length, MAX_ACTIONS);
+      for (let i = 0; i < count; i++) {
+        const a = acts[i];
+        const at = `actions[${i}]`;
+        if (!isPlainObject3(a)) {
+          add(`${at} must be an object`);
+          continue;
+        }
+        const before = problems.length;
+        const an = get(a, "name");
+        if (typeof an !== "string" || !ACTION_NAME_RE.test(an)) {
+          add(`${at}.name must be 1-64 characters: a lowercase letter, then lowercase letters, digits or underscores`);
+        } else if (seen.has(an)) {
+          add(`${at}.name ${show(an)} duplicates actions[${seen.get(an)}].name`);
+        } else {
+          seen.set(an, i);
+        }
+        const title = get(a, "title");
+        if (title !== void 0 && (typeof title !== "string" || title.length < 1 || title.length > 120 || CONTROL_RE.test(title))) {
+          add(`${at}.title must be a string of 1-120 characters with no control characters`);
+        }
+        const desc = get(a, "description");
+        if (typeof desc !== "string" || desc.length < 1 || desc.length > 1024) {
+          add(`${at}.description must be a string of 1-1024 characters`);
+        } else if (DESCRIPTION_CONTROL_RE.test(desc)) {
+          add(`${at}.description must not contain control characters (other than line breaks and tab)`);
+        }
+        const writes = get(a, "writes");
+        if (typeof writes !== "boolean") {
+          add(`${at}.writes must be true or false (it says whether the action changes the project)`);
+        }
+        const to = get(a, "timeout_ms");
+        if (to !== void 0 && (typeof to !== "number" || !Number.isInteger(to) || to < MIN_ACTION_TIMEOUT_MS || to > MAX_ACTION_TIMEOUT_MS)) {
+          add(`${at}.timeout_ms must be an integer from ${MIN_ACTION_TIMEOUT_MS} to ${MAX_ACTION_TIMEOUT_MS}`);
+        }
+        let notes = [];
+        const ins = get(a, "input_schema");
+        if (ins === void 0) {
+          add(`${at}.input_schema is required`);
+        } else {
+          const inBound = exceedsBounds(ins, INPUT_SCHEMA_MAX_DEPTH, INPUT_SCHEMA_MAX_VALUES);
+          if (inBound === "depth") add(`${at}.input_schema is nested deeper than ${INPUT_SCHEMA_MAX_DEPTH} levels`);
+          else if (inBound === "nodes") add(`${at}.input_schema has more than ${INPUT_SCHEMA_MAX_VALUES} values`);
+          else {
+            const chk = checkInputSchema(ins, `${at}.input_schema`);
+            for (const m of chk.problems) add(m);
+            notes = chk.notes;
+          }
+        }
+        let outputSchema;
+        const outs = get(a, "output_schema");
+        if (outs !== void 0) {
+          if (!isPlainObject3(outs)) {
+            add(`${at}.output_schema must be an object`);
+          } else {
+            const bound = exceedsBounds(outs, SCHEMA_MAX_DEPTH, SCHEMA_MAX_NODES);
+            if (bound === "depth") add(`${at}.output_schema is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+            else if (bound === "nodes") add(`${at}.output_schema has more than ${SCHEMA_MAX_NODES} nodes`);
+            else outputSchema = outs;
+          }
+        }
+        if (problems.length === before) {
+          const action = {
+            name: an,
+            title: typeof title === "string" ? title : an,
+            description: desc,
+            writes,
+            timeout_ms: typeof to === "number" ? to : DEFAULT_ACTION_TIMEOUT_MS,
+            input_schema: ins,
+            schema_notes: notes.slice(0, MAX_WARNINGS)
+          };
+          if (outputSchema) action.output_schema = outputSchema;
+          actions.push(action);
+        }
+      }
+    }
+    if (problems.length > 0) {
+      const out = { ok: false, problems };
+      if (product !== void 0) out.product = product;
+      if (version !== void 0) out.version = version;
+      return out;
+    }
+    return {
+      ok: true,
+      manifest: {
+        schema: 1,
+        product: p,
+        name: nm,
+        version: ver,
+        panel_extension_id: pid,
+        actions
+      },
+      warnings: warnings.slice(0, MAX_WARNINGS)
+    };
+  } catch {
+    problems.push("the manifest could not be checked");
+    const out = { ok: false, problems: problems.slice(0, MAX_PROBLEMS) };
+    if (product !== void 0) out.product = product;
+    if (version !== void 0) out.version = version;
+    return out;
+  }
+}
+function cmpNumericStrings(a, b) {
+  const x = a.replace(/^0+(?=\d)/, "");
+  const y = b.replace(/^0+(?=\d)/, "");
+  if (x.length !== y.length) return x.length < y.length ? -1 : 1;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+function cmpPart(a, b) {
+  const an = /^[0-9]+$/.test(a);
+  const bn = /^[0-9]+$/.test(b);
+  if (an && bn) return cmpNumericStrings(a, b);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function compareVersions(a, b) {
+  const split = (v) => {
+    const noBuild = String(v).split("+")[0];
+    const dash = noBuild.indexOf("-");
+    const coreText = dash < 0 ? noBuild : noBuild.slice(0, dash);
+    const preText = dash < 0 ? null : noBuild.slice(dash + 1);
+    return { core: coreText === "" ? [] : coreText.split("."), pre: preText === null ? null : preText.split(".") };
+  };
+  const va = split(a);
+  const vb = split(b);
+  const n = Math.max(va.core.length, vb.core.length);
+  for (let i = 0; i < n; i++) {
+    const c = cmpPart(va.core[i] ?? "0", vb.core[i] ?? "0");
+    if (c !== 0) return c;
+  }
+  if (va.pre === null && vb.pre === null) return 0;
+  if (va.pre === null) return 1;
+  if (vb.pre === null) return -1;
+  const m = Math.max(va.pre.length, vb.pre.length);
+  for (let i = 0; i < m; i++) {
+    const x = va.pre[i];
+    const y = vb.pre[i];
+    if (x === void 0) return -1;
+    if (y === void 0) return 1;
+    const xn = /^[0-9]+$/.test(x);
+    const yn = /^[0-9]+$/.test(y);
+    let c;
+    if (xn && yn) c = cmpNumericStrings(x, y);
+    else if (xn) c = -1;
+    else if (yn) c = 1;
+    else c = x < y ? -1 : x > y ? 1 : 0;
+    if (c !== 0) return c;
+  }
+  return 0;
+}
+function skillPrefixOf(product) {
+  return String(product).replace(/_/g, "-");
+}
+function skillNameFitsProduct(skill, product) {
+  if (typeof skill !== "string" || typeof product !== "string") return false;
+  const prefix = skillPrefixOf(product);
+  if (prefix === "") return false;
+  return skill === prefix || skill.startsWith(prefix + "-");
+}
+var MANIFEST_SCHEMA_VERSION, MANIFEST_MAX_BYTES, MAX_ACTIONS, DEFAULT_ACTION_TIMEOUT_MS, MIN_ACTION_TIMEOUT_MS, MAX_ACTION_TIMEOUT_MS, PRODUCT_NAME_RE, PRODUCT_NAME_MAX, ACTION_NAME_RE, EXTENSION_ID_RE, INPUT_SCHEMA_MAX_DEPTH, INPUT_SCHEMA_MAX_VALUES, MAX_PROBLEMS, MAX_WARNINGS, VERSION_RE, CONTROL_RE, CONTROL_RE_ALL, DESCRIPTION_CONTROL_RE, has2;
+var init_manifest = __esm({
+  "src/products/manifest.ts"() {
+    "use strict";
+    init_args_schema();
+    MANIFEST_SCHEMA_VERSION = 1;
+    MANIFEST_MAX_BYTES = 1048576;
+    MAX_ACTIONS = 100;
+    DEFAULT_ACTION_TIMEOUT_MS = 12e4;
+    MIN_ACTION_TIMEOUT_MS = 1e3;
+    MAX_ACTION_TIMEOUT_MS = 18e5;
+    PRODUCT_NAME_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+    PRODUCT_NAME_MAX = 40;
+    ACTION_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+    EXTENSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+    INPUT_SCHEMA_MAX_DEPTH = 40;
+    INPUT_SCHEMA_MAX_VALUES = 2e4;
+    MAX_PROBLEMS = 50;
+    MAX_WARNINGS = 20;
+    VERSION_RE = /^[0-9A-Za-z.+-]+$/;
+    CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/u;
+    CONTROL_RE_ALL = /[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu;
+    DESCRIPTION_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u{2028}\u{2029}]/u;
+    has2 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  }
+});
+
+// src/products/discovery.ts
+function toPlainPath(p) {
+  let s = p.trim();
+  if (/^file:/i.test(s)) {
+    s = s.replace(/^file:/i, "");
+    s = s.replace(/^\/\//, "");
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+    }
+    if (/^\/[A-Za-z]:/.test(s)) s = s.slice(1);
+  }
+  return s;
+}
+async function exists(p) {
+  try {
+    await fs14.promises.stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function walkUpToBundle(mainPath) {
+  let dir = path16.dirname(path16.resolve(toPlainPath(mainPath)));
+  for (let i = 0; i <= 5; i++) {
+    if (await exists(path16.join(dir, "CSXS", "manifest.xml"))) return dir;
+    const up = path16.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return null;
+}
+async function baseOf(ext2) {
+  let candidate = null;
+  if (typeof ext2.basePath === "string" && ext2.basePath.trim()) candidate = path16.resolve(toPlainPath(ext2.basePath));
+  else if (typeof ext2.mainPath === "string" && ext2.mainPath.trim()) candidate = await walkUpToBundle(ext2.mainPath);
+  if (!candidate) return null;
+  try {
+    return await fs14.promises.realpath(candidate);
+  } catch {
+    return null;
+  }
+}
+async function resolveBases(cep, notes) {
+  let list2;
+  try {
+    const got = await cep.listExtensions();
+    list2 = Array.isArray(got) ? got : [];
+  } catch (e) {
+    notes.push(`Could not list the installed extensions: ${msgOf(e)}`);
+    return { bases: [], failed: true };
+  }
+  const map = /* @__PURE__ */ new Map();
+  let skipped = 0;
+  for (const ext2 of list2) {
+    if (!ext2 || typeof ext2.id !== "string" || !ext2.id) continue;
+    let real = null;
+    try {
+      real = await baseOf(ext2);
+    } catch {
+      real = null;
+    }
+    if (!real) {
+      skipped++;
+      continue;
+    }
+    const key = keyOf3(real);
+    const b = map.get(key);
+    if (b) {
+      if (!b.ids.includes(ext2.id)) b.ids.push(ext2.id);
+    } else map.set(key, { real, key, ids: [ext2.id] });
+  }
+  if (skipped > 0) notes.push(`${skipped} extension(s) have no usable base folder and were skipped.`);
+  const bases = Array.from(map.values());
+  for (const b of bases) b.ids.sort();
+  bases.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  return { bases, failed: false };
+}
+function msgOf(e) {
+  return e instanceof Error ? e.message : String(e);
+}
+function isInside(root, p) {
+  const rel = path16.relative(keyOf3(root), keyOf3(p));
+  return !(rel === ".." || rel.startsWith(".." + path16.sep) || path16.isAbsolute(rel));
+}
+function clip(s, max = 120) {
+  const clean = String(s).replace(/[\u0000-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu, "?");
+  return clean.length > max ? clean.slice(0, max) + "..." : clean;
+}
+async function readDirCapped(dir, cap2) {
+  const handle = await fs14.promises.opendir(dir);
+  const entries2 = [];
+  let more = false;
+  try {
+    for await (const ent of handle) {
+      if (entries2.length >= cap2) {
+        more = true;
+        break;
+      }
+      entries2.push(ent);
+    }
+  } finally {
+    try {
+      await handle.close();
+    } catch {
+    }
+  }
+  entries2.sort(byName);
+  return { entries: entries2, more };
+}
+async function statStamp(p) {
+  try {
+    const st = await fs14.promises.stat(p);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+}
+async function fingerprintOf(bases, failed) {
+  if (failed) return "list-failed";
+  const lines = [];
+  for (const b of bases) {
+    for (const id of b.ids) lines.push(`${id}|${b.key}`);
+    const stamp3 = await statStamp(path16.join(b.real, "mcp", "actions.json"));
+    if (stamp3 === null) continue;
+    lines.push(`${b.key}|actions|${stamp3}`);
+    const skillsDir = path16.join(b.real, "mcp", "skills");
+    lines.push(`${b.key}|skills|${await statStamp(skillsDir) ?? "-"}`);
+    let dirs = [];
+    try {
+      dirs = (await readDirCapped(skillsDir, SKILL_DIRS_MAX)).entries.map((e) => e.name);
+    } catch {
+    }
+    for (const d of dirs) {
+      const s = await statStamp(path16.join(skillsDir, d, "SKILL.md"));
+      if (s !== null) lines.push(`${b.key}|skill|${d}|${s}`);
+    }
+  }
+  lines.sort();
+  return crypto4.createHash("sha256").update(lines.join("\n"), "utf8").digest("hex");
+}
+async function discoveryFingerprint(cep) {
+  try {
+    const { bases, failed } = await resolveBases(cep, []);
+    return await fingerprintOf(bases, failed);
+  } catch (e) {
+    return `error:${msgOf(e)}`;
+  }
+}
+function normaliseText(buf) {
+  let text = buf.toString("utf8");
+  if (text.charCodeAt(0) === 65279) text = text.slice(1);
+  return text.replace(/\r\n/g, "\n");
+}
+async function listFiles(skillReal, problems) {
+  const out = [];
+  let visited = 0;
+  let cut = false;
+  const seen = /* @__PURE__ */ new Set([keyOf3(skillReal)]);
+  async function walk(dirReal, rel, depth) {
+    let entries2;
+    try {
+      entries2 = (await readDirCapped(dirReal, Math.max(1, SKILL_WALK_MAX_ENTRIES - visited + 1))).entries;
+    } catch (e) {
+      problems.push(`could not read ${clip(rel.join("/")) || "the skill folder"}: ${clip(msgOf(e), 200)}`);
+      return;
+    }
+    for (const ent of entries2) {
+      if (++visited > SKILL_WALK_MAX_ENTRIES) {
+        if (!cut) problems.push(`the rest of the skill folder was skipped: over ${SKILL_WALK_MAX_ENTRIES} files and folders`);
+        cut = true;
+        return;
+      }
+      if (depth === 0 && ent.name.toLowerCase() === "skill.md") continue;
+      const relPath = [...rel, ent.name];
+      const shown = clip(relPath.join("/"));
+      let isDir = ent.isDirectory();
+      let isFile = ent.isFile();
+      const full = path16.join(dirReal, ent.name);
+      let realDir = full;
+      if (ent.isSymbolicLink()) {
+        try {
+          const target = await fs14.promises.realpath(full);
+          if (!isInside(skillReal, target)) {
+            problems.push(`${shown} skipped: it points outside the skill folder`);
+            continue;
+          }
+          const st = await fs14.promises.stat(target);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+          realDir = target;
+        } catch {
+          problems.push(`${shown} skipped: a broken link`);
+          continue;
+        }
+      }
+      if (isDir) {
+        if (!PATH_SEGMENT_RE.test(ent.name)) {
+          problems.push(`${shown}/ skipped: folder names use letters, digits, dot, underscore and hyphen only`);
+          continue;
+        }
+        if (depth + 1 > SKILL_MAX_DEPTH) {
+          problems.push(`${shown}/ skipped: deeper than ${SKILL_MAX_DEPTH} folders`);
+          continue;
+        }
+        const k = keyOf3(realDir);
+        if (seen.has(k)) {
+          problems.push(`${shown}/ skipped: it is a folder that is already listed (a link to itself or to a parent folder)`);
+          continue;
+        }
+        seen.add(k);
+        await walk(full, relPath, depth + 1);
+      } else if (isFile) {
+        if (!ent.name.endsWith(".md")) continue;
+        if (!PATH_SEGMENT_RE.test(ent.name)) {
+          problems.push(`${shown} skipped: file names use letters, digits, dot, underscore and hyphen only`);
+          continue;
+        }
+        out.push(relPath.join("/"));
+      }
+    }
+  }
+  await walk(skillReal, [], 0);
+  out.sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  return out;
+}
+async function readSkillFile(skillReal, rel, rule) {
+  const full = path16.join(skillReal, ...rel.split("/"));
+  const shown = clip(rel);
+  try {
+    const real = await fs14.promises.realpath(full);
+    if (!isInside(skillReal, real)) return { problem: `${shown} skipped: it points outside the skill folder` };
+    const st = await fs14.promises.stat(real);
+    if (!st.isFile()) return { problem: `${shown} skipped: not a regular file` };
+    if (st.size > rule.fileMaxBytes) return { problem: `${shown} skipped: ${st.size} bytes, over the ${rule.fileMaxBytes} byte limit` };
+    const why = rule.fits ? rule.fits(st.size) : null;
+    if (why) return { problem: `${shown} skipped: ${why}`, budget: true };
+    const buf = await fs14.promises.readFile(real);
+    const text = normaliseText(buf);
+    const bytes = Buffer.from(text, "utf8");
+    if (bytes.length > rule.fileMaxBytes) return { problem: `${shown} skipped: over the ${rule.fileMaxBytes} byte limit` };
+    return {
+      file: {
+        path: rel,
+        text,
+        sha256: crypto4.createHash("sha256").update(bytes).digest("hex"),
+        size: bytes.length,
+        mimeType: "text/markdown"
+      }
+    };
+  } catch (e) {
+    return { problem: `${shown} skipped: ${clip(msgOf(e), 200)}` };
+  }
+}
+async function readSkills(product, baseReal, budget, skillProblems, longer = []) {
+  const skillsDir = path16.join(baseReal, "mcp", "skills");
+  const L = budget.limits;
+  let skillsReal;
+  let dirs;
+  let moreDirs = false;
+  try {
+    skillsReal = await fs14.promises.realpath(skillsDir);
+    if (!isInside(baseReal, skillsReal)) {
+      skillProblems.push({ product, skill_dir: "", problems: ["mcp/skills points outside the bundle folder"] });
+      return [];
+    }
+    const got = await readDirCapped(skillsReal, SKILL_DIRS_MAX);
+    dirs = got.entries.map((e) => e.name);
+    moreDirs = got.more;
+  } catch {
+    return [];
+  }
+  const skills = [];
+  if (moreDirs) {
+    skillProblems.push({ product, skill_dir: "", problems: [`mcp/skills holds more than ${SKILL_DIRS_MAX} entries; only ${SKILL_DIRS_MAX} of them were looked at`] });
+  }
+  let productCount = 0;
+  let productBytes = 0;
+  for (const dir of dirs) {
+    const reject = (problems2, name2) => {
+      skillProblems.push({ product, skill_dir: clip(dir), ...name2 ? { name: name2 } : {}, problems: problems2 });
+    };
+    if (budget.skillCount >= budget.maxSkills) {
+      reject([`not read: over the ${SERVER_MAX_SKILLS} skills a server may offer`]);
+      continue;
+    }
+    if (productCount >= L.productMaxSkills) {
+      reject([`not read: over the ${L.productMaxSkills} skills one product may offer`]);
+      continue;
+    }
+    let skillReal;
+    try {
+      skillReal = await fs14.promises.realpath(path16.join(skillsReal, dir));
+      if (!(await fs14.promises.stat(skillReal)).isDirectory()) continue;
+      if (!isInside(skillsReal, skillReal)) {
+        reject(["the folder points outside mcp/skills"]);
+        continue;
+      }
+      if (!await exists(path16.join(skillReal, "SKILL.md"))) continue;
+    } catch {
+      continue;
+    }
+    let bytes = 0;
+    const fits2 = (size) => {
+      if (bytes + size > L.skillMaxBytes) return `over ${L.skillMaxBytes} bytes in one skill`;
+      if (productBytes + bytes + size > L.productMaxBytes) return `over ${L.productMaxBytes} bytes across one product's skills`;
+      if (budget.totalBytes + bytes + size > L.allSkillsMaxBytes) return `over ${L.allSkillsMaxBytes} bytes across all product skills`;
+      return null;
+    };
+    const md = await readSkillFile(skillReal, "SKILL.md", { fileMaxBytes: L.fileMaxBytes, fits: fits2 });
+    if (!md.file) {
+      reject([(md.problem ?? "SKILL.md could not be read").replace(" skipped: ", " rejected: ")]);
+      continue;
+    }
+    let fm;
+    try {
+      fm = parseFrontmatter(md.file.text).frontmatter;
+    } catch (e) {
+      reject([`SKILL.md frontmatter: ${clip(msgOf(e), 300)}`]);
+      continue;
+    }
+    const fmProblems = validateSkillFrontmatter(fm);
+    if (fmProblems.length > 0) {
+      reject(fmProblems.slice(0, 10).map((p) => `SKILL.md frontmatter: ${clip(p, 300)}`));
+      continue;
+    }
+    const name = fm.name;
+    if (!skillNameFitsProduct(name, product)) {
+      reject([`skill name "${name}" must be the product's skill prefix or start with it plus "-" (product "${product}")`], name);
+      continue;
+    }
+    const owner = longer.find((l) => name === l.prefix || name.startsWith(l.prefix + "-"));
+    if (owner) {
+      reject([`skill name "${name}" belongs to product ${owner.product} (its skill prefix "${owner.prefix}" is longer)`], name);
+      continue;
+    }
+    if (budget.names.has(name)) {
+      reject([`skill name "${name}" is already taken by another skill`], name);
+      continue;
+    }
+    if (budget.skillCount >= budget.maxSkills) {
+      reject([`over the ${SERVER_MAX_SKILLS} skills a server may offer`], name);
+      continue;
+    }
+    const problems = [];
+    const rels = await listFiles(skillReal, problems);
+    const files = [md.file];
+    bytes = md.file.size;
+    let attempted = 1;
+    for (const rel of rels) {
+      if (rel === "SKILL.md") continue;
+      if (++attempted > L.maxFiles) {
+        problems.push(`${clip(rel)} skipped: over ${L.maxFiles} files in one skill; the rest was skipped`);
+        break;
+      }
+      const r = await readSkillFile(skillReal, rel, { fileMaxBytes: L.fileMaxBytes, fits: fits2 });
+      if (!r.file) {
+        problems.push(r.problem ?? `${clip(rel)} skipped`);
+        if (r.budget) {
+          problems.push("the rest of the skill was skipped: a size budget is used up");
+          break;
+        }
+        continue;
+      }
+      files.push(r.file);
+      bytes += r.file.size;
+    }
+    budget.names.add(name);
+    budget.skillCount++;
+    budget.totalBytes += bytes;
+    productCount++;
+    productBytes += bytes;
+    if (problems.length > 0) reject(problems, name);
+    skills.push({
+      name,
+      product,
+      dir,
+      uri: `skill://${name}/SKILL.md`,
+      frontmatter: fm,
+      files
+    });
+  }
+  return skills;
+}
+async function readManifest(base, rejected) {
+  const manifestPath2 = path16.join(base.real, "mcp", "actions.json");
+  const reject = (problems, extra2 = {}) => {
+    rejected.push({ base_path: base.real, manifest_path: manifestPath2, extension_ids: base.ids, ...extra2, problems });
+    return null;
+  };
+  let real;
+  try {
+    real = await fs14.promises.realpath(manifestPath2);
+  } catch {
+    return null;
+  }
+  try {
+    if (!isInside(base.real, real)) return reject(["mcp/actions.json points outside the bundle folder"]);
+    const st = await fs14.promises.stat(real);
+    if (!st.isFile()) return reject(["mcp/actions.json is not a regular file"]);
+    if (st.size > MANIFEST_MAX_BYTES) return reject([`actions.json is larger than ${MANIFEST_MAX_BYTES} bytes (${st.size})`]);
+    const text = (await fs14.promises.readFile(real)).toString("utf8");
+    const check = parseManifestText(text);
+    if (!check.ok) {
+      return reject(check.problems, { ...check.product ? { product: check.product } : {}, ...check.version ? { version: check.version } : {} });
+    }
+    if (!base.ids.includes(check.manifest.panel_extension_id)) {
+      return reject([`panel_extension_id ${check.manifest.panel_extension_id} is not an extension of this bundle`], {
+        product: check.manifest.product,
+        version: check.manifest.version
+      });
+    }
+    return { base, manifestPath: manifestPath2, manifest: check.manifest, warnings: check.warnings };
+  } catch (e) {
+    return reject([`actions.json could not be read: ${msgOf(e)}`]);
+  }
+}
+function emptyDiscovery(notes, fingerprint) {
+  return { scanned_at: (/* @__PURE__ */ new Date()).toISOString(), products: [], rejected: [], skill_problems: [], notes, fingerprint };
+}
+async function discoverProducts(cep, opts = {}) {
+  const notes = [];
+  try {
+    const builtins = opts.builtinSkillNames ?? MCP_SKILLS.map((s) => s.name);
+    const { bases, failed } = await resolveBases(cep, notes);
+    const fingerprint = await fingerprintOf(bases, failed);
+    if (failed) return emptyDiscovery(notes, fingerprint);
+    const rejected = [];
+    const skillProblems = [];
+    const candidates = [];
+    for (const base of bases) {
+      const c = await readManifest(base, rejected);
+      if (!c) continue;
+      const prefix = skillPrefixOf(c.manifest.product);
+      const covered = builtins.find((b) => b === prefix || b.startsWith(prefix + "-"));
+      if (covered !== void 0) {
+        rejected.push({
+          base_path: base.real,
+          manifest_path: c.manifestPath,
+          extension_ids: base.ids,
+          product: c.manifest.product,
+          version: c.manifest.version,
+          problems: [`its skills could pass for chroma-ae's own (${clip(covered)}): the skill prefix "${prefix}" covers a built-in skill name`]
+        });
+        continue;
+      }
+      candidates.push(c);
+    }
+    const byProduct = /* @__PURE__ */ new Map();
+    for (const c of candidates) {
+      const list2 = byProduct.get(c.manifest.product) ?? [];
+      list2.push(c);
+      byProduct.set(c.manifest.product, list2);
+    }
+    const winners = [];
+    for (const [product, list2] of byProduct) {
+      list2.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version) || (a.base.key < b.base.key ? -1 : a.base.key > b.base.key ? 1 : 0));
+      const [win, ...rest] = list2;
+      const shadowed = rest.map((r) => ({ version: r.manifest.version, base_path: r.base.real, extension_ids: r.base.ids }));
+      for (const r of rest) {
+        notes.push(
+          `Two extensions claim product "${product}": using ${win.manifest.version} at ${win.base.real}; ignoring ${r.manifest.version} at ${r.base.real}.`
+        );
+      }
+      winners.push({ c: win, shadowed });
+    }
+    winners.sort((a, b) => a.c.manifest.product < b.c.manifest.product ? -1 : a.c.manifest.product > b.c.manifest.product ? 1 : 0);
+    const budget = {
+      maxSkills: opts.maxSkills ?? Math.max(0, SERVER_MAX_SKILLS - builtins.length),
+      skillCount: 0,
+      totalBytes: 0,
+      names: new Set(builtins),
+      limits: { ...DEFAULT_LIMITS, ...opts.limits ?? {} }
+    };
+    const products = [];
+    for (const { c, shadowed } of winners) {
+      const m = c.manifest;
+      let skills = [];
+      try {
+        const prefix = skillPrefixOf(m.product);
+        const longer = winners.map((w) => ({ product: w.c.manifest.product, prefix: skillPrefixOf(w.c.manifest.product) })).filter((o) => o.prefix.length > prefix.length && o.prefix.startsWith(prefix + "-"));
+        skills = await readSkills(m.product, c.base.real, budget, skillProblems, longer);
+      } catch (e) {
+        skillProblems.push({ product: m.product, skill_dir: "", problems: [`skills could not be read: ${msgOf(e)}`] });
+      }
+      products.push({
+        product: m.product,
+        name: m.name,
+        version: m.version,
+        panel_extension_id: m.panel_extension_id,
+        extension_ids: c.base.ids,
+        base_path: c.base.real,
+        manifest_path: c.manifestPath,
+        actions: m.actions,
+        skills,
+        warnings: c.warnings,
+        shadowed
+      });
+    }
+    for (const r of rejected) opts.log?.("warn", `Product manifest rejected at ${r.manifest_path}: ${r.problems.join("; ")}`);
+    return { scanned_at: (/* @__PURE__ */ new Date()).toISOString(), products, rejected, skill_problems: skillProblems, notes, fingerprint };
+  } catch (e) {
+    notes.push(`Product discovery failed: ${msgOf(e)}`);
+    return emptyDiscovery(notes, `error:${msgOf(e)}`);
+  }
+}
+var fs14, path16, crypto4, SKILL_FILE_MAX_BYTES, SKILL_MAX_FILES, SKILL_MAX_BYTES, ALL_SKILLS_MAX_BYTES, PRODUCT_MAX_SKILLS, PRODUCT_MAX_BYTES, SKILL_MAX_DEPTH, SERVER_MAX_SKILLS, SKILL_DIRS_MAX, SKILL_WALK_MAX_ENTRIES, PATH_SEGMENT_RE, DEFAULT_LIMITS, isWin, keyOf3, byName;
+var init_discovery = __esm({
+  "src/products/discovery.ts"() {
+    "use strict";
+    fs14 = __toESM(require("node:fs"), 1);
+    path16 = __toESM(require("node:path"), 1);
+    crypto4 = __toESM(require("node:crypto"), 1);
+    init_content_generated();
+    init_skill_frontmatter();
+    init_manifest();
+    SKILL_FILE_MAX_BYTES = 2 * 1024 * 1024;
+    SKILL_MAX_FILES = 512;
+    SKILL_MAX_BYTES = 16 * 1024 * 1024;
+    ALL_SKILLS_MAX_BYTES = 32 * 1024 * 1024;
+    PRODUCT_MAX_SKILLS = 25;
+    PRODUCT_MAX_BYTES = 8 * 1024 * 1024;
+    SKILL_MAX_DEPTH = 8;
+    SERVER_MAX_SKILLS = 100;
+    SKILL_DIRS_MAX = SERVER_MAX_SKILLS;
+    SKILL_WALK_MAX_ENTRIES = 4 * SKILL_MAX_FILES;
+    PATH_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+    DEFAULT_LIMITS = {
+      fileMaxBytes: SKILL_FILE_MAX_BYTES,
+      maxFiles: SKILL_MAX_FILES,
+      skillMaxBytes: SKILL_MAX_BYTES,
+      allSkillsMaxBytes: ALL_SKILLS_MAX_BYTES,
+      productMaxSkills: PRODUCT_MAX_SKILLS,
+      productMaxBytes: PRODUCT_MAX_BYTES
+    };
+    isWin = process.platform === "win32";
+    keyOf3 = (p) => isWin ? p.toLowerCase() : p;
+    byName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  }
+});
+
+// src/products/transport.ts
+function isPlainObject4(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function unrefTimer(t) {
+  const u = t?.unref;
+  if (typeof u === "function") t.unref();
+}
+function errMsg(e) {
+  return e instanceof Error ? e.message : String(e);
+}
+function parseEvent(data) {
+  let obj = data;
+  if (typeof data === "string") {
+    if (data.length > EVENT_DATA_MAX_CHARS) return null;
+    try {
+      obj = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  if (!isPlainObject4(obj)) return null;
+  if (obj.v !== PROTOCOL_VERSION) return null;
+  if (typeof obj.id !== "string" || obj.id.length === 0 || obj.id.length > MAX_ID_CHARS) return null;
+  return obj;
+}
+function normaliseError(raw, fallbackCode) {
+  const e = isPlainObject4(raw) ? raw : {};
+  const code = typeof e.code === "string" && CODE_RE.test(e.code) ? e.code : fallbackCode;
+  const message = typeof e.message === "string" && e.message.length > 0 ? e.message.slice(0, 2e3) : "The product reported an error.";
+  const steps = [];
+  if (Array.isArray(e.next_steps)) {
+    for (const s of e.next_steps) {
+      if (typeof s === "string") {
+        steps.push(s.slice(0, 500));
+        if (steps.length >= 10) break;
+      }
+    }
+  }
+  return { code, message, next_steps: steps };
+}
+function isUndoSteps(v) {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+function warningsOf(d) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const take = (list2) => {
+    if (!Array.isArray(list2)) return;
+    for (const w of list2) {
+      if (out.length >= MAX_WARNINGS2) return;
+      if (typeof w !== "string" || w.length === 0) continue;
+      const line = w.slice(0, WARNING_MAX_CHARS);
+      if (seen.has(line)) continue;
+      seen.add(line);
+      out.push(line);
+    }
+  };
+  take(d.warnings);
+  if (isPlainObject4(d.result)) take(d.result.warnings);
+  return out;
+}
+function normaliseResponse(d) {
+  const wrote = typeof d.wrote === "boolean" ? d.wrote : null;
+  if (typeof d.ok !== "boolean") {
+    return {
+      ok: false,
+      wrote: null,
+      error: {
+        code: "bad_response",
+        message: "The product sent a response without a boolean ok.",
+        next_steps: []
+      }
+    };
+  }
+  const out = { ok: d.ok, wrote };
+  if ("result" in d) out.result = d.result;
+  if (!d.ok) out.error = normaliseError(d.error, "failed");
+  if (isUndoSteps(d.undo_steps)) out.undo_steps = d.undo_steps;
+  else if (isPlainObject4(d.result) && isUndoSteps(d.result.undo_steps)) out.undo_steps = d.result.undo_steps;
+  const warnings = warningsOf(d);
+  if (warnings.length > 0) out.warnings = warnings;
+  return out;
+}
+function normalisePong(d) {
+  if (typeof d.product !== "string" || d.product.length === 0 || d.product.length > 64) return null;
+  const b = (v) => typeof v === "boolean" ? v : null;
+  return {
+    product: d.product,
+    version: typeof d.version === "string" ? d.version.slice(0, 40) : null,
+    licensed: b(d.licensed),
+    ready: b(d.ready),
+    busy: b(d.busy)
+  };
+}
+function newPingId() {
+  idCounter = (idCounter + 1) % 1e9;
+  return "ping-" + Date.now().toString(36) + "-" + idCounter.toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+}
+var AUTOMATION_EVENTS, PROTOCOL_VERSION, EVENT_DATA_MAX_CHARS, DEFAULT_TIMING, MAX_LATE_IDS, MAX_WARNINGS2, WARNING_MAX_CHARS, MAX_ID_CHARS, CODE_RE, idCounter, ProductTransport;
+var init_transport = __esm({
+  "src/products/transport.ts"() {
+    "use strict";
+    AUTOMATION_EVENTS = {
+      ping: "london.chroma.automation.ping",
+      pong: "london.chroma.automation.pong",
+      request: "london.chroma.automation.request",
+      ack: "london.chroma.automation.ack",
+      progress: "london.chroma.automation.progress",
+      response: "london.chroma.automation.response"
+    };
+    PROTOCOL_VERSION = 1;
+    EVENT_DATA_MAX_CHARS = 4 * 1024 * 1024;
+    DEFAULT_TIMING = {
+      ackTimeoutMs: 2e3,
+      openWaitMs: 15e3,
+      pingIntervalMs: 500,
+      progressGraceMs: 6e4,
+      hardCapMaxMs: 18e5,
+      deadlineGraceMs: 1e4,
+      lateWatchMs: 6e5,
+      pingTimeoutMs: 1500
+    };
+    MAX_LATE_IDS = 200;
+    MAX_WARNINGS2 = 50;
+    WARNING_MAX_CHARS = 500;
+    MAX_ID_CHARS = 128;
+    CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+    idCounter = 0;
+    ProductTransport = class {
+      bus;
+      timing;
+      log;
+      now;
+      subs = [];
+      pending = /* @__PURE__ */ new Map();
+      late = /* @__PURE__ */ new Map();
+      pingWatchers = /* @__PURE__ */ new Map();
+      pingTimers = /* @__PURE__ */ new Set();
+      pingFinishers = /* @__PURE__ */ new Set();
+      disposed = false;
+      constructor(bus, opts = {}) {
+        this.bus = bus;
+        this.timing = { ...DEFAULT_TIMING, ...opts.timing ?? {} };
+        this.log = opts.log ?? (() => {
+        });
+        this.now = opts.now ?? (() => Date.now());
+      }
+      // ---- subscription ----------------------------------------------------------------------------
+      /** Subscribes once to pong / ack / progress / response. Returns an error text, or null when ready. */
+      ensureSubscribed() {
+        if (this.disposed) return "the transport was disposed";
+        if (this.subs.length > 0) return null;
+        const subs = [];
+        try {
+          const add = (type, fn) => {
+            subs.push(
+              this.bus.listen(type, (raw) => {
+                try {
+                  const d = parseEvent(raw);
+                  if (d) fn(d);
+                } catch (e) {
+                  this.log("warn", `Ignored a bad ${type} event: ${errMsg(e)}`);
+                }
+              })
+            );
+          };
+          add(AUTOMATION_EVENTS.pong, (d) => this.handlePong(d));
+          add(AUTOMATION_EVENTS.ack, (d) => this.handleCallEvent("ack", d));
+          add(AUTOMATION_EVENTS.progress, (d) => this.handleCallEvent("progress", d));
+          add(AUTOMATION_EVENTS.response, (d) => this.handleCallEvent("response", d));
+        } catch (e) {
+          for (const off of subs) {
+            try {
+              off();
+            } catch {
+            }
+          }
+          return `could not listen for product events: ${errMsg(e)}`;
+        }
+        this.subs = subs;
+        return null;
+      }
+      handlePong(d) {
+        const w = this.pingWatchers.get(d.id);
+        if (!w) return;
+        const pong = normalisePong(d);
+        if (pong) w.onPong(pong);
+      }
+      handleCallEvent(type, d) {
+        const id = d.id;
+        const call2 = this.pending.get(id);
+        if (call2) {
+          if (type !== "progress" && typeof d.product === "string" && d.product !== call2.req.product) return;
+          if (type === "ack") call2.onAck(d);
+          else if (type === "progress") call2.onProgress(d);
+          else call2.onResponse(d);
+          return;
+        }
+        const entry = this.late.get(id);
+        if (!entry) return;
+        if (type !== "progress" && typeof d.product === "string" && d.product !== entry.product) return;
+        this.log("warn", `Late ${type} for ${id} after ${entry.after}`);
+        if (entry.onLate) {
+          try {
+            entry.onLate({ id, type, data: d, after: entry.after });
+          } catch (e) {
+            this.log("warn", `onLate threw: ${errMsg(e)}`);
+          }
+        }
+      }
+      watchLate(id, product, after, onLate) {
+        const old = this.late.get(id);
+        if (old) clearTimeout(old.timer);
+        this.late.delete(id);
+        while (this.late.size >= MAX_LATE_IDS) {
+          const oldest = this.late.keys().next();
+          if (oldest.done) break;
+          const e = this.late.get(oldest.value);
+          if (e) clearTimeout(e.timer);
+          this.late.delete(oldest.value);
+        }
+        const timer = setTimeout(() => {
+          this.late.delete(id);
+        }, this.timing.lateWatchMs);
+        unrefTimer(timer);
+        this.late.set(id, { product, after, onLate, timer });
+      }
+      // ---- ping ------------------------------------------------------------------------------------
+      async ping(opts = {}) {
+        try {
+          if (this.ensureSubscribed() !== null) return [];
+          const timeoutMs = opts.timeoutMs ?? this.timing.pingTimeoutMs;
+          const wanted = opts.products && opts.products.length > 0 ? opts.products : null;
+          const id = newPingId();
+          const pongs = /* @__PURE__ */ new Map();
+          return await new Promise((resolve8) => {
+            let done = false;
+            let timer = null;
+            const finish2 = () => {
+              if (done) return;
+              done = true;
+              this.pingWatchers.delete(id);
+              this.pingFinishers.delete(finish2);
+              if (timer) {
+                clearTimeout(timer);
+                this.pingTimers.delete(timer);
+              }
+              resolve8(Array.from(pongs.values()));
+            };
+            this.pingFinishers.add(finish2);
+            this.pingWatchers.set(id, {
+              onPong: (p) => {
+                pongs.set(p.product, p);
+                if (wanted && wanted.every((n) => pongs.has(n))) finish2();
+              }
+            });
+            timer = setTimeout(finish2, timeoutMs);
+            unrefTimer(timer);
+            this.pingTimers.add(timer);
+            try {
+              this.bus.dispatch(AUTOMATION_EVENTS.ping, JSON.stringify({ v: PROTOCOL_VERSION, id }));
+            } catch (e) {
+              this.log("warn", `Ping dispatch failed: ${errMsg(e)}`);
+              pongs.clear();
+              finish2();
+            }
+          });
+        } catch (e) {
+          this.log("warn", `ping failed: ${errMsg(e)}`);
+          return [];
+        }
+      }
+      // ---- call ------------------------------------------------------------------------------------
+      call(req) {
+        try {
+          return this.callInner(req);
+        } catch (e) {
+          return Promise.resolve({
+            kind: "not_ready",
+            reason: `internal transport error: ${errMsg(e)}`,
+            pong: null,
+            opened: false,
+            retried: false,
+            acked: false,
+            progressEvents: 0,
+            ms: 0
+          });
+        }
+      }
+      callInner(req) {
+        const t = this.timing;
+        const startedAt = this.now();
+        const trace = {
+          opened: false,
+          retried: false,
+          acked: false,
+          progressEvents: 0,
+          lastProgress: void 0
+        };
+        const base = () => {
+          const b = {
+            opened: trace.opened,
+            retried: trace.retried,
+            acked: trace.acked,
+            progressEvents: trace.progressEvents,
+            ms: Math.max(0, this.now() - startedAt)
+          };
+          if (trace.lastProgress) b.lastProgress = trace.lastProgress;
+          return b;
+        };
+        const notReady = (reason, pong) => ({
+          kind: "not_ready",
+          reason,
+          pong,
+          ...base()
+        });
+        const subErr = this.ensureSubscribed();
+        if (subErr !== null) return Promise.resolve(notReady(subErr, null));
+        if (this.pending.has(req.id)) {
+          return Promise.resolve(notReady(`request id ${req.id} is already in flight`, null));
+        }
+        const stale = this.late.get(req.id);
+        if (stale) {
+          clearTimeout(stale.timer);
+          this.late.delete(req.id);
+        }
+        return new Promise((resolve8) => {
+          let done = false;
+          let lastPong = null;
+          let ackedAt = 0;
+          let deadlineAt = 0;
+          let hardCapAt = 0;
+          const stageTimers = /* @__PURE__ */ new Set();
+          const pingIds = /* @__PURE__ */ new Set();
+          let deadlineTimer = null;
+          let resendWaiting = false;
+          let requestSent = false;
+          const clearStage = () => {
+            for (const h of stageTimers) {
+              clearTimeout(h);
+              clearInterval(h);
+            }
+            stageTimers.clear();
+          };
+          const clearAll = () => {
+            clearStage();
+            if (deadlineTimer) {
+              clearTimeout(deadlineTimer);
+              deadlineTimer = null;
+            }
+            for (const pid of pingIds) this.pingWatchers.delete(pid);
+            pingIds.clear();
+          };
+          const settle = (r) => {
+            if (done) return;
+            done = true;
+            clearAll();
+            this.pending.delete(req.id);
+            if (r.kind === "timeout" || r.kind === "not_ready") {
+              this.watchLate(req.id, req.product, r.kind, req.onLate);
+            }
+            resolve8(r);
+          };
+          const stageTimeout = (fn, ms) => {
+            const h = setTimeout(() => {
+              stageTimers.delete(h);
+              if (!done) fn();
+            }, ms);
+            unrefTimer(h);
+            stageTimers.add(h);
+            return h;
+          };
+          const sendRequest = () => {
+            try {
+              this.bus.dispatch(
+                AUTOMATION_EVENTS.request,
+                JSON.stringify({
+                  v: PROTOCOL_VERSION,
+                  id: req.id,
+                  product: req.product,
+                  action: req.action,
+                  args: req.args,
+                  deadline_ms: req.timeoutMs
+                })
+              );
+              requestSent = true;
+              return null;
+            } catch (e) {
+              return errMsg(e);
+            }
+          };
+          const armDeadline = () => {
+            if (deadlineTimer) clearTimeout(deadlineTimer);
+            const wait = Math.max(0, deadlineAt - this.now());
+            deadlineTimer = setTimeout(() => {
+              deadlineTimer = null;
+              settle({ kind: "timeout", waitedMs: Math.max(0, this.now() - ackedAt), ...base() });
+            }, wait);
+            unrefTimer(deadlineTimer);
+          };
+          const markAcked = () => {
+            if (trace.acked) return;
+            trace.acked = true;
+            clearStage();
+            ackedAt = this.now();
+            const plain2 = req.timeoutMs + t.deadlineGraceMs;
+            hardCapAt = ackedAt + Math.max(Math.min(2 * req.timeoutMs, t.hardCapMaxMs), plain2);
+            deadlineAt = Math.min(ackedAt + plain2, hardCapAt);
+          };
+          const call2 = {
+            req,
+            settle,
+            onDispose: () => requestSent ? { kind: "timeout", waitedMs: 0, ...base() } : notReady("the transport was disposed", null),
+            onAck: (d) => {
+              if (trace.acked) return;
+              if (d.accepted === false) {
+                trace.acked = true;
+                settle({ kind: "rejected", error: normaliseError(d.error, "rejected"), ...base() });
+                return;
+              }
+              if (d.accepted !== true) return;
+              markAcked();
+              armDeadline();
+            },
+            onProgress: (d) => {
+              if (!trace.acked) {
+                markAcked();
+                armDeadline();
+              }
+              const p = { at: this.now() };
+              if (typeof d.pct === "number" && Number.isFinite(d.pct) && d.pct >= 0 && d.pct <= 100) p.pct = d.pct;
+              if (typeof d.note === "string") p.note = d.note.slice(0, 200);
+              trace.progressEvents += 1;
+              trace.lastProgress = p;
+              deadlineAt = Math.min(hardCapAt, Math.max(deadlineAt, p.at + t.progressGraceMs));
+              armDeadline();
+              if (req.onProgress) {
+                try {
+                  req.onProgress(p);
+                } catch (e) {
+                  this.log("warn", `onProgress threw: ${errMsg(e)}`);
+                }
+              }
+            },
+            onResponse: (d) => {
+              trace.acked = true;
+              settle({ kind: "response", response: normaliseResponse(d), ...base() });
+            }
+          };
+          this.pending.set(req.id, call2);
+          const reasonFor = () => {
+            const opened = trace.opened ? ` (asked After Effects to open ${req.panelExtensionId})` : "";
+            const p = lastPong;
+            if (!p) {
+              return `No ack from "${req.product}" and no answer to ${trace.opened ? "pings" : "a ping"}${opened}: its panel is not running or does not support automation. The request was sent again and still got no ack.`;
+            }
+            const why = [];
+            if (p.licensed === false) why.push("licensed:false");
+            if (p.ready === false) why.push("ready:false");
+            if (p.busy === true) why.push("busy:true");
+            if (why.length > 0) {
+              return `"${req.product}" answered a ping but reported ${why.join(", ")}${opened}; no ack after the request was sent again.`;
+            }
+            return `"${req.product}" answered a ping${opened} but never acknowledged the request, even after it was sent again.`;
+          };
+          const waitAfterResend = () => {
+            resendWaiting = true;
+            stageTimeout(() => settle(notReady(reasonFor(), lastPong)), t.ackTimeoutMs);
+          };
+          const resend = () => {
+            if (done || trace.acked || resendWaiting) return;
+            clearStage();
+            trace.retried = true;
+            const err2 = sendRequest();
+            if (err2 !== null) {
+              settle(notReady(`could not send the request again: ${err2}`, lastPong));
+              return;
+            }
+            waitAfterResend();
+          };
+          const openAndWait = () => {
+            if (typeof this.bus.openExtension === "function") {
+              trace.opened = true;
+              try {
+                const r = this.bus.openExtension(req.panelExtensionId);
+                if (r && typeof r.then === "function") {
+                  r.then(
+                    (ok) => {
+                      if (ok === false) this.log("warn", `openExtension(${req.panelExtensionId}) returned false`);
+                    },
+                    (e) => this.log("warn", `openExtension(${req.panelExtensionId}) failed: ${errMsg(e)}`)
+                  );
+                } else if (r === false) {
+                  this.log("warn", `openExtension(${req.panelExtensionId}) returned false`);
+                }
+              } catch (e) {
+                this.log("warn", `openExtension(${req.panelExtensionId}) threw: ${errMsg(e)}`);
+              }
+            }
+            const sendPing = () => {
+              if (done || trace.acked) return;
+              const pid = newPingId();
+              pingIds.add(pid);
+              this.pingWatchers.set(pid, {
+                onPong: (p) => {
+                  if (p.product !== req.product || done || trace.acked || resendWaiting) return;
+                  lastPong = p;
+                  if (p.ready === true) resend();
+                }
+              });
+              try {
+                this.bus.dispatch(AUTOMATION_EVENTS.ping, JSON.stringify({ v: PROTOCOL_VERSION, id: pid }));
+              } catch (e) {
+                this.log("warn", `Ping dispatch failed: ${errMsg(e)}`);
+              }
+            };
+            sendPing();
+            const iv = setInterval(sendPing, t.pingIntervalMs);
+            unrefTimer(iv);
+            stageTimers.add(iv);
+            stageTimeout(resend, t.openWaitMs);
+          };
+          const err = sendRequest();
+          if (err !== null) {
+            settle(notReady(`could not send the request: ${err}`, null));
+            return;
+          }
+          stageTimeout(openAndWait, t.ackTimeoutMs);
+        });
+      }
+      dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        for (const off of this.subs) {
+          try {
+            off();
+          } catch {
+          }
+        }
+        this.subs = [];
+        for (const call2 of Array.from(this.pending.values())) {
+          call2.settle(call2.onDispose());
+        }
+        for (const fin of Array.from(this.pingFinishers)) fin();
+        for (const h of this.pingTimers) clearTimeout(h);
+        this.pingTimers.clear();
+        for (const e of this.late.values()) clearTimeout(e.timer);
+        this.late.clear();
+        this.pingWatchers.clear();
+      }
+    };
+  }
+});
+
+// src/products/runtime.ts
+function productRuntime(ctx) {
+  const cep = ctx.cep;
+  if (!cep) return null;
+  let rt = runtimes.get(cep);
+  if (!rt) {
+    rt = new ProductRuntime(cep, { log: (level, msg) => ctx.log?.(level, msg) });
+    runtimes.set(cep, rt);
+  }
+  return rt;
+}
+var DEFAULT_RECHECK_MS, NOT_READY_MAX, ProductRuntime, runtimes;
+var init_runtime = __esm({
+  "src/products/runtime.ts"() {
+    "use strict";
+    init_discovery();
+    init_transport();
+    DEFAULT_RECHECK_MS = 2e3;
+    NOT_READY_MAX = 50;
+    ProductRuntime = class {
+      /** Set by the tools while a product action holds the write queue. */
+      active = null;
+      cep;
+      opts;
+      recheckMs;
+      now;
+      cached = null;
+      checkedAt = 0;
+      dirty = false;
+      busy = null;
+      /** True while `busy` is certain to run a full scan (forced or invalidated at its start). */
+      busyScans = false;
+      tx;
+      /** A write's identity -> the request id of a call that ended not_ready, for lateWatchMs (at most NOT_READY_MAX). */
+      notReady = /* @__PURE__ */ new Map();
+      constructor(cep, opts = {}) {
+        this.cep = cep;
+        this.opts = opts;
+        this.recheckMs = typeof opts.recheckMs === "number" && opts.recheckMs >= 0 ? opts.recheckMs : DEFAULT_RECHECK_MS;
+        this.now = opts.now ?? (() => Date.now());
+      }
+      /**
+       * The transport to the products, created on first use. Null when the bridge cannot dispatch and
+       * listen for CEP events (an older panel service).
+       */
+      get transport() {
+        if (this.tx !== void 0) return this.tx;
+        const cep = this.cep;
+        if (typeof cep.dispatchEvent !== "function" || typeof cep.addEventListener !== "function") {
+          this.tx = null;
+          return null;
+        }
+        this.tx = new ProductTransport(
+          {
+            dispatch: (type, data) => {
+              if (!cep.dispatchEvent(type, data)) throw new Error("CEP refused the event");
+            },
+            listen: (type, handler) => cep.addEventListener(type, handler),
+            openExtension: (id) => cep.openExtension(id)
+          },
+          { timing: this.opts.timing, log: this.opts.log }
+        );
+        return this.tx;
+      }
+      /**
+       * The request id of an earlier write with this identity that ended `panel_not_ready` less than
+       * `lateWatchMs` ago, else undefined. A request may still be delivered late, so a repeat of the write
+       * goes out under the same id and the product treats it as the repeat it is.
+       */
+      notReadyRequestId(identity) {
+        const e = this.notReady.get(identity);
+        if (!e) return void 0;
+        if (this.now() >= e.until) {
+          this.notReady.delete(identity);
+          return void 0;
+        }
+        return e.requestId;
+      }
+      /** A write ended `panel_not_ready` (or again): remember its request id; refreshes the window. */
+      noteNotReady(identity, requestId) {
+        this.notReady.delete(identity);
+        const nowMs = this.now();
+        for (const [k, e] of this.notReady) if (nowMs >= e.until) this.notReady.delete(k);
+        while (this.notReady.size >= NOT_READY_MAX) {
+          const oldest = this.notReady.keys().next();
+          if (oldest.done) break;
+          this.notReady.delete(oldest.value);
+        }
+        const watchMs = this.opts.timing?.lateWatchMs ?? DEFAULT_TIMING.lateWatchMs;
+        this.notReady.set(identity, { requestId, until: nowMs + watchMs });
+      }
+      /** A write with this identity ended some other way: the next one gets a fresh id. */
+      forgetNotReady(identity) {
+        this.notReady.delete(identity);
+      }
+      /**
+       * The products installed now. Cached: at most every `recheckMs` the cheap fingerprint is recomputed
+       * and a change rescans; `force` always rescans. Callers that arrive while a scan runs share it.
+       * Never rejects: a failure is a Discovery with a note.
+       */
+      discover(opts = {}) {
+        const force = opts.force === true;
+        if (this.busy) {
+          if (!force || this.busyScans) return this.busy;
+          return this.busy.then(() => this.discover({ force: true }));
+        }
+        const mustScan = force || this.dirty || this.cached === null;
+        if (!mustScan && this.cached && this.now() - this.checkedAt < this.recheckMs) return Promise.resolve(this.cached);
+        this.busyScans = mustScan;
+        const run = this.run(mustScan).finally(() => {
+          this.busy = null;
+          this.busyScans = false;
+        });
+        this.busy = run;
+        return run;
+      }
+      /**
+       * Marks the cache stale: the next discover() rescans. The tools call this when a pong reports a
+       * different version than the manifest they hold (the product was updated while AE ran).
+       */
+      invalidate() {
+        this.dirty = true;
+      }
+      /**
+       * Convenience for a pong: if `version` is a string that differs from the cached manifest version of
+       * `product`, invalidates and returns true.
+       */
+      noteProductVersion(product, version) {
+        if (typeof version !== "string" || !this.cached) return false;
+        const p = this.cached.products.find((x) => x.product === product);
+        if (!p || p.version === version) return false;
+        this.invalidate();
+        return true;
+      }
+      /** Releases the transport's listeners. */
+      dispose() {
+        try {
+          this.tx?.dispose();
+        } catch {
+        }
+        this.tx = void 0;
+        this.notReady.clear();
+      }
+      async run(mustScan) {
+        try {
+          let scan = mustScan;
+          if (!scan && this.cached) {
+            const fp = await discoveryFingerprint(this.cep);
+            scan = fp !== this.cached.fingerprint;
+          }
+          if (!scan && this.cached) {
+            this.checkedAt = this.now();
+            return this.cached;
+          }
+          this.dirty = false;
+          const scanOpts = { log: this.opts.log };
+          if (this.opts.builtinSkillNames) scanOpts.builtinSkillNames = this.opts.builtinSkillNames;
+          if (this.opts.maxSkills !== void 0) scanOpts.maxSkills = this.opts.maxSkills;
+          const d = await discoverProducts(this.cep, scanOpts);
+          this.cached = d;
+          this.checkedAt = this.now();
+          return d;
+        } catch (e) {
+          const d = {
+            scanned_at: (/* @__PURE__ */ new Date()).toISOString(),
+            products: [],
+            rejected: [],
+            skill_problems: [],
+            notes: [`Product discovery failed: ${e instanceof Error ? e.message : String(e)}`],
+            fingerprint: "error"
+          };
+          this.cached = d;
+          this.checkedAt = this.now();
+          return d;
+        }
+      }
+    };
+    runtimes = /* @__PURE__ */ new WeakMap();
+  }
+});
+
+// src/products/action-entries.ts
+function isProductActionName(name) {
+  return typeof name === "string" && PRODUCT_ACTION_NAME_RE.test(name);
+}
+function hasRequired(schema) {
+  const req = schema && typeof schema === "object" ? schema.required : void 0;
+  return Array.isArray(req) && req.length > 0;
+}
+function describeEntry(name, version, title, description, writes) {
+  return `${name} ${version}: ${title}. ${description} Runs in ${name}'s own panel through ae_product_call; ` + (writes ? "it changes the project: needs expect, makes an automatic checkpoint, may take several undo steps. " + AGENT_SAFETY_GUIDANCE : "read-only.");
+}
+function jsonSchemaOf(inputSchema, writes, product, action) {
+  const own = typeof inputSchema.description === "string" && inputSchema.description ? ` ${inputSchema.description}` : "";
+  const props = {
+    args: { ...inputSchema, description: `Arguments of ${product}.${action}, as this schema says.${own}` },
+    expect: { ...EXPECT_JSON },
+    timeout_ms: {
+      type: "integer",
+      minimum: TIMEOUT_MIN,
+      maximum: TIMEOUT_MAX,
+      description: "Optional: how long to wait for the product, in ms (default: the action's own)."
+    }
+  };
+  if (writes) props.idempotency_key = IDEMPOTENCY_KEY_PROPERTY;
+  const required = [];
+  if (hasRequired(inputSchema)) required.push("args");
+  if (writes) required.push("expect");
+  return { type: "object", properties: props, ...required.length ? { required } : {}, additionalProperties: false };
+}
+function buildEntries(d) {
+  const out = [];
+  for (const p of d.products) {
+    for (const a of p.actions) {
+      const name = `${p.product}.${a.name}`;
+      if (!isProductActionName(name)) continue;
+      out.push({
+        name,
+        description: describeEntry(p.name, p.version, a.title, a.description, a.writes),
+        schema: AliasSchema,
+        inputJsonSchema: jsonSchemaOf(a.input_schema, a.writes, p.product, a.name),
+        handler: async () => {
+          throw new Error(`${name} is a product action: call it through ae_invoke_tool { name: "${name}", arguments: { args: { ... } } }.`);
+        },
+        product: p.product,
+        action: a.name,
+        writes: a.writes,
+        productName: p.name,
+        version: p.version
+      });
+    }
+  }
+  return out;
+}
+async function productActionTools(ctx) {
+  try {
+    const rt = productRuntime(ctx);
+    if (!rt) return [];
+    const d = await rt.discover();
+    let entries2 = entryCache.get(d);
+    if (!entries2) {
+      entries2 = buildEntries(d);
+      entryCache.set(d, entries2);
+    }
+    return entries2;
+  } catch {
+    return [];
+  }
+}
+async function findProductActionTool(ctx, name) {
+  if (!isProductActionName(name)) return void 0;
+  return (await productActionTools(ctx)).find((t) => t.name === name);
+}
+function productCallArguments(t, args) {
+  const parsed = AliasSchema.safeParse(args ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+    const hint = ` Put the action's own arguments under \`args\`: { name: "${t.name}", arguments: { args: { ... }, expect } }.`;
+    return { ok: false, message: `Invalid arguments for ${t.name}: ${issues}.${hint}`.slice(0, 700) };
+  }
+  const v = parsed.data;
+  const out = { product: t.product, action: t.action };
+  if (v.args !== void 0) out.args = v.args;
+  if (v.expect !== void 0) out.expect = v.expect;
+  if (v.timeout_ms !== void 0) out.timeout_ms = v.timeout_ms;
+  if (v.idempotency_key !== void 0) out.idempotency_key = v.idempotency_key;
+  return { ok: true, args: out };
+}
+async function productDiagnostics(ctx) {
+  try {
+    const rt = productRuntime(ctx);
+    const cep = ctx.cep;
+    const events = !!cep && typeof cep.dispatchEvent === "function" && typeof cep.addEventListener === "function";
+    if (!rt) return { available: false, events, scanned_at: null, products: [], rejected: [], skill_problems: [], notes: ["No CEP bridge: products are not available."], active: null };
+    const d = await rt.discover();
+    return {
+      available: true,
+      events,
+      scanned_at: d.scanned_at,
+      products: d.products.map((p) => ({
+        product: p.product,
+        version: p.version,
+        base_path: p.base_path,
+        actions: p.actions.map((a) => a.name),
+        skills: p.skills.map((s) => s.name),
+        ...p.warnings.length ? { warnings: p.warnings } : {}
+      })),
+      rejected: d.rejected,
+      skill_problems: d.skill_problems,
+      notes: d.notes,
+      active: rt.active
+    };
+  } catch (err) {
+    return { available: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+var PRODUCT_ACTION_NAME_RE, IDEMPOTENCY_KEY_PROPERTY, TIMEOUT_MIN, TIMEOUT_MAX, AliasSchema, EXPECT_JSON, entryCache;
+var init_action_entries = __esm({
+  "src/products/action-entries.ts"() {
+    "use strict";
+    init_zod();
+    init_schema();
+    init_common();
+    init_runtime();
+    PRODUCT_ACTION_NAME_RE = /^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,63}$/;
+    IDEMPOTENCY_KEY_PROPERTY = {
+      type: "string",
+      maxLength: 128,
+      description: "Optional: a new unique key per write. A resend with the same key and arguments returns the first answer instead of running again."
+    };
+    TIMEOUT_MIN = 1e3;
+    TIMEOUT_MAX = 18e5;
+    AliasSchema = external_exports.object({
+      args: external_exports.record(external_exports.unknown()).optional(),
+      expect: ExpectSchema.optional(),
+      timeout_ms: external_exports.number().int().min(TIMEOUT_MIN).max(TIMEOUT_MAX).optional(),
+      idempotency_key: external_exports.string().min(1).max(128).optional()
+    }).strict();
+    EXPECT_JSON = zodToJsonSchema(ExpectSchema);
+    entryCache = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -15777,7 +18257,7 @@ function defaultDialogsDir() {
   if (runtimeOverrides.dialogsDir) {
     return runtimeOverrides.dialogsDir;
   }
-  return path16.join(defaultDataDir(), "dialogs");
+  return path17.join(defaultDataDir(), "dialogs");
 }
 function getRuntimeBaseDir() {
   try {
@@ -15788,7 +18268,7 @@ function getRuntimeBaseDir() {
   }
   try {
     if (typeof import_meta2?.url === "string" && import_meta2.url.startsWith("file:")) {
-      return path16.dirname(url.fileURLToPath(import_meta2.url));
+      return path17.dirname(url.fileURLToPath(import_meta2.url));
     }
   } catch {
   }
@@ -15804,18 +18284,18 @@ function locateToolScript(fileName, startDir) {
   const rootsToSearch = [startDir ?? getRuntimeBaseDir(), process.cwd()];
   const visited = /* @__PURE__ */ new Set();
   for (const start of rootsToSearch) {
-    let dir = path16.resolve(start);
+    let dir = path17.resolve(start);
     while (!visited.has(dir)) {
       visited.add(dir);
-      const candidateA = path16.join(dir, "panel", "tools", fileName);
-      if (fs14.existsSync(candidateA)) {
+      const candidateA = path17.join(dir, "panel", "tools", fileName);
+      if (fs15.existsSync(candidateA)) {
         return candidateA;
       }
-      const candidateB = path16.join(dir, "tools", fileName);
-      if (fs14.existsSync(candidateB)) {
+      const candidateB = path17.join(dir, "tools", fileName);
+      if (fs15.existsSync(candidateB)) {
         return candidateB;
       }
-      const parent = path16.dirname(dir);
+      const parent = path17.dirname(dir);
       if (parent === dir) break;
       dir = parent;
     }
@@ -15909,9 +18389,9 @@ function textKey(text, ignoreDigits = false) {
 function readPngPixels(file) {
   if (!file) return null;
   try {
-    const st = fs14.statSync(file);
+    const st = fs15.statSync(file);
     if (!st.isFile() || st.size > MAX_PNG_BYTES) return null;
-    const png = import_pngjs.PNG.sync.read(fs14.readFileSync(file));
+    const png = import_pngjs.PNG.sync.read(fs15.readFileSync(file));
     return { width: png.width, height: png.height, data: png.data };
   } catch {
     return null;
@@ -15956,7 +18436,7 @@ function normalizeRawDialog(raw, meta) {
     const pixels = readPngPixels(shot);
     if (typeof raw.analysis_png === "string" && raw.analysis_png.length > 0) {
       try {
-        fs14.unlinkSync(raw.analysis_png);
+        fs15.unlinkSync(raw.analysis_png);
       } catch {
       }
     }
@@ -16092,7 +18572,7 @@ function runPowerShellScript(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     (0, import_node_child_process2.execFile)(
       powershellExe(),
       fullArgs,
@@ -16104,14 +18584,14 @@ function runPowerShellScript(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve7(outStr);
+          resolve8(outStr);
           return;
         }
-        const errMsg = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve7(
+        const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
+        resolve8(
           JSON.stringify({
             ok: false,
-            error: errMsg
+            error: errMsg2
           })
         );
       }
@@ -16126,7 +18606,7 @@ function runMacScript(args) {
   if (!scriptPath) {
     return Promise.resolve(JSON.stringify({ ok: false, error: "ae_dialogs_mac_script_not_found" }));
   }
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     (0, import_node_child_process2.execFile)(
       "osascript",
       ["-l", "JavaScript", scriptPath, ...args],
@@ -16134,11 +18614,11 @@ function runMacScript(args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve7(outStr);
+          resolve8(outStr);
           return;
         }
-        const errMsg = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
-        resolve7(JSON.stringify({ ok: false, error: errMsg }));
+        const errMsg2 = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
+        resolve8(JSON.stringify({ ok: false, error: errMsg2 }));
       }
     );
   });
@@ -16168,9 +18648,9 @@ function evaluateRespondPolicy(params) {
 }
 function appendResponseLog(entry) {
   const dir = defaultDialogsDir();
-  fs14.mkdirSync(dir, { recursive: true });
-  const logFile = path16.join(dir, "responses.jsonl");
-  fs14.appendFileSync(logFile, `${JSON.stringify(entry)}
+  fs15.mkdirSync(dir, { recursive: true });
+  const logFile = path17.join(dir, "responses.jsonl");
+  fs15.appendFileSync(logFile, `${JSON.stringify(entry)}
 `, {
     encoding: "utf8"
   });
@@ -16196,7 +18676,7 @@ async function listDialogsInternal(opts) {
   const psArgs = ["-Mode", "list"];
   if (opts.screenshots) {
     const dir = defaultDialogsDir();
-    fs14.mkdirSync(dir, { recursive: true });
+    fs15.mkdirSync(dir, { recursive: true });
     psArgs.push("-ScreenshotDir", dir);
   }
   const rawStdout = await runPowerShellScript(psArgs);
@@ -16506,13 +18986,13 @@ async function respondToDialog(args) {
   }
   return parsed;
 }
-var import_node_child_process2, fs14, path16, url, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
+var import_node_child_process2, fs15, path17, url, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
 var init_dialogs = __esm({
   "src/tools/ext/dialogs.ts"() {
     "use strict";
     import_node_child_process2 = require("node:child_process");
-    fs14 = __toESM(require("node:fs"), 1);
-    path16 = __toESM(require("node:path"), 1);
+    fs15 = __toESM(require("node:fs"), 1);
+    path17 = __toESM(require("node:path"), 1);
     url = __toESM(require("node:url"), 1);
     import_pngjs = __toESM(require_png(), 1);
     init_zod();
@@ -16607,7 +19087,7 @@ function tailLines(text, n) {
 function readIfExists(p) {
   if (!p) return "";
   try {
-    return fs15.readFileSync(p, "utf8");
+    return fs16.readFileSync(p, "utf8");
   } catch {
     return "";
   }
@@ -16626,7 +19106,7 @@ function defaultStartupCheck(serviceInfo) {
     if (!script) throw new Error("relay-diagnose.cjs was not found next to the panel tools");
     const mod = (0, import_node_module.createRequire)(script)(script);
     const port = typeof serviceInfo?.port === "number" ? serviceInfo.port : void 0;
-    const dataDir = serviceInfo?.tokenPath ? path17.dirname(serviceInfo.tokenPath) : void 0;
+    const dataDir = serviceInfo?.tokenPath ? path18.dirname(serviceInfo.tokenPath) : void 0;
     return mod.diagnose({ port, dataDir, fresh: true });
   };
 }
@@ -16688,9 +19168,9 @@ async function aeStatusWithin(ctx, ms) {
     });
   }
   let timer;
-  const late2 = new Promise((resolve7) => {
+  const late2 = new Promise((resolve8) => {
     timer = setTimeout(
-      () => resolve7({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
+      () => resolve8({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
       ms
     );
   });
@@ -16700,8 +19180,8 @@ async function aeStatusWithin(ctx, ms) {
     if (answer.environmentPending) {
       const left = Math.max(0, ms - (Date.now() - startedAt));
       let envTimer;
-      const envLate = new Promise((resolve7) => {
-        envTimer = setTimeout(() => resolve7({ error: "did not answer" }), left);
+      const envLate = new Promise((resolve8) => {
+        envTimer = setTimeout(() => resolve8({ error: "did not answer" }), left);
       });
       try {
         answer.environment = await Promise.race([answer.environmentPending, envLate]);
@@ -16721,6 +19201,7 @@ async function writeDiagnostics(ctx, serviceInfo, opts = {}) {
   const ae = await aeStatusWithin(ctx, opts.aeWaitMs ?? AE_STATUS_WAIT_MS);
   const dialogs = opts.includeDialogs === false ? [] : await describeBlockingDialogs();
   const quarantine = ctx.quarantine.list();
+  const products = await productDiagnostics(ctx);
   const logText = readIfExists(serviceInfo?.rotatedLogPath) + readIfExists(serviceInfo?.logPath);
   const log = redact(tailLines(logText, opts.logLines ?? DEFAULT_LOG_LINES), token);
   const { tokenPath: _omit, ...service } = serviceInfo ?? {};
@@ -16733,6 +19214,8 @@ async function writeDiagnostics(ctx, serviceInfo, opts = {}) {
     service_in_flight: service.inFlight ?? null,
     write_queue: { depth: ctx.queue.depth, in_flight: ctx.queue.inFlight },
     quarantined: quarantine.length,
+    products: Array.isArray(products.products) ? products.products.length : 0,
+    product_manifests_rejected: Array.isArray(products.rejected) ? products.rejected.length : 0,
     open_dialogs: dialogs.length,
     render_gate: renderGate.active(),
     startup_code: startupCode
@@ -16743,6 +19226,7 @@ async function writeDiagnostics(ctx, serviceInfo, opts = {}) {
     ["Startup", startup],
     ["After Effects", ae],
     ["Quarantine", quarantine],
+    ["Products", products],
     ["Settings", ctx.settings?.get() ?? null],
     ["Open popups", dialogs.map((d) => ({ ...d, screenshot_path: d.screenshot_path }))],
     ["System", { platform: process.platform, release: os2.release(), arch: process.arch, node: process.version }]
@@ -16760,35 +19244,36 @@ async function writeDiagnostics(ctx, serviceInfo, opts = {}) {
     "```",
     ""
   ].join("\n");
-  const dir = path17.join(dataDirOf(ctx), "diagnostics");
-  fs15.mkdirSync(dir, { recursive: true });
+  const dir = path18.join(dataDirOf(ctx), "diagnostics");
+  fs16.mkdirSync(dir, { recursive: true });
   const stem2 = `chroma-ae-diagnostics_${formatBackupTimestamp(now)}`;
-  let file = path17.join(dir, `${stem2}.md`);
+  let file = path18.join(dir, `${stem2}.md`);
   for (let n = 2; ; n++) {
     try {
-      fs15.writeFileSync(file, md, { encoding: "utf8", flag: "wx" });
+      fs16.writeFileSync(file, md, { encoding: "utf8", flag: "wx" });
       break;
     } catch (err) {
       if (err.code !== "EEXIST" || n > 1e3) throw err;
-      file = path17.join(dir, `${stem2}-${n}.md`);
+      file = path18.join(dir, `${stem2}-${n}.md`);
     }
   }
   return { path: file, summary: summary3 };
 }
-var fs15, import_node_module, os2, path17, AE_STATUS_WAIT_MS, DEFAULT_LOG_LINES, AeDiagnosticsSchema, STARTUP_CHECK_WAIT_MS, pendingStatus, diagnosticsTools;
+var fs16, import_node_module, os2, path18, AE_STATUS_WAIT_MS, DEFAULT_LOG_LINES, AeDiagnosticsSchema, STARTUP_CHECK_WAIT_MS, pendingStatus, diagnosticsTools;
 var init_diagnostics = __esm({
   "src/tools/ext/diagnostics.ts"() {
     "use strict";
-    fs15 = __toESM(require("node:fs"), 1);
+    fs16 = __toESM(require("node:fs"), 1);
     import_node_module = require("node:module");
     os2 = __toESM(require("node:os"), 1);
-    path17 = __toESM(require("node:path"), 1);
+    path18 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
     init_render_gate();
     init_common();
     init_mutate();
+    init_action_entries();
     init_dialogs();
     AE_STATUS_WAIT_MS = 5e3;
     DEFAULT_LOG_LINES = 300;
@@ -16940,12 +19425,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path63 = `keyframes[${key}].${field}`;
+    const path64 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path63);
+      unverified.push(path64);
       return;
     }
-    if (!same) mismatches.push({ path: path63, expected: want, actual: got, message: `Expected ${path63} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path64, expected: want, actual: got, message: `Expected ${path64} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -17108,14 +19593,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path63 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path64 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path63,
+          path: path64,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path63} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path64} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -17146,13 +19631,13 @@ function typedTextChecks(set2, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path63 = `${group}.${key}`;
-      if (coveredPaths.includes(path63) || mixed.includes(path63) || got[key] === void 0) {
-        unverified.push(path63);
+      const path64 = `${group}.${key}`;
+      if (coveredPaths.includes(path64) || mixed.includes(path64) || got[key] === void 0) {
+        unverified.push(path64);
         continue;
       }
-      expected[path63] = value;
-      actual[path63] = got[key];
+      expected[path64] = value;
+      actual[path64] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -18266,10 +20751,10 @@ var init_animate = __esm({
 
 // src/tools/ext/ask.ts
 function checkImagePath(p) {
-  if (!path18.isAbsolute(p)) return `image_path must be absolute: ${p}`;
+  if (!path19.isAbsolute(p)) return `image_path must be absolute: ${p}`;
   if (!/\.(png|jpe?g)$/i.test(p)) return `image_path must be a PNG or JPEG: ${p}`;
   try {
-    const st = fs16.statSync(p);
+    const st = fs17.statSync(p);
     if (!st.isFile()) return `image_path is not a file: ${p}`;
     if (st.size > MAX_IMAGE_BYTES) return `image_path is over 8 MB: ${p}`;
   } catch {
@@ -18352,13 +20837,13 @@ function presentAnswer(q, a) {
 function sameCurve(a, b) {
   return !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
 }
-var fs16, path18, PANEL_EXTENSION_ID, DEFAULT_WAIT_SECONDS, MAX_IMAGE_BYTES, AskOptionSchema, AeAskUserSchema, askTools;
+var fs17, path19, PANEL_EXTENSION_ID, DEFAULT_WAIT_SECONDS, MAX_IMAGE_BYTES, AskOptionSchema, AeAskUserSchema, askTools;
 var init_ask = __esm({
   "src/tools/ext/ask.ts"() {
     "use strict";
     init_call_context();
-    fs16 = __toESM(require("node:fs"), 1);
-    path18 = __toESM(require("node:path"), 1);
+    fs17 = __toESM(require("node:fs"), 1);
+    path19 = __toESM(require("node:path"), 1);
     init_zod();
     init_render_gate();
     init_animate();
@@ -18506,15 +20991,15 @@ function captionsFolderFor(projectPath) {
   if (!projectPath || projectPath === "<unsaved>") {
     throw new Error("The project has not been saved, so there is no folder to put caption files next to. Save it first, or give an absolute path.");
   }
-  const dir = path19.dirname(projectPath);
-  const name = path19.basename(projectPath, path19.extname(projectPath));
-  return path19.join(dir, `${name} chroma captions`) + path19.sep;
+  const dir = path20.dirname(projectPath);
+  const name = path20.basename(projectPath, path20.extname(projectPath));
+  return path20.join(dir, `${name} chroma captions`) + path20.sep;
 }
-var path19, CAPTION_STANDARD_IDS, CAPTION_STANDARDS, set, ARTICLES, PREPOSITIONS, CONJUNCTIONS, AUXILIARIES, SUBJECT_PRONOUNS, POSSESSIVES, capitalised, endsClause, UNITS, SPEAKER_COLORS;
+var path20, CAPTION_STANDARD_IDS, CAPTION_STANDARDS, set, ARTICLES, PREPOSITIONS, CONJUNCTIONS, AUXILIARIES, SUBJECT_PRONOUNS, POSSESSIVES, capitalised, endsClause, UNITS, SPEAKER_COLORS;
 var init_caption_standards = __esm({
   "src/caption-standards.ts"() {
     "use strict";
-    path19 = __toESM(require("node:path"), 1);
+    path20 = __toESM(require("node:path"), 1);
     CAPTION_STANDARD_IDS = ["netflix_adult", "netflix_kids", "bbc", "dcmp", "social_9x16"];
     CAPTION_STANDARDS = {
       netflix_adult: {
@@ -18662,7 +21147,7 @@ function spreadWords(base, text) {
   return out;
 }
 function cleanupWords(input, opts) {
-  const report = emptyReport();
+  const report2 = emptyReport();
   let words = input.map((w) => ({ ...w }));
   const filterWords = (keep, count) => {
     const o = new Out();
@@ -18679,20 +21164,20 @@ function cleanupWords(input, opts) {
     const limit = opts.drop_after_s;
     filterWords(
       (w) => w.start < limit,
-      (n) => report.dropped_after_end += n
+      (n) => report2.dropped_after_end += n
     );
   }
   if (opts.drop_music_tokens !== false) {
     filterWords(
       (w) => /[\p{L}\p{N}]/u.test(w.text),
-      (n) => report.dropped_music_tokens += n
+      (n) => report2.dropped_music_tokens += n
     );
   }
   const minWord = opts.min_word_s ?? 0.05;
   if (minWord > 0) {
     filterWords(
       (w) => w.estimated === true || w.end - w.start >= minWord - 1e-9,
-      (n) => report.dropped_short += n
+      (n) => report2.dropped_short += n
     );
   }
   if (opts.remove_fillers) {
@@ -18702,7 +21187,7 @@ function cleanupWords(input, opts) {
     for (const w of words) {
       if (fillers.has(bareWord(w.text))) {
         o.drop(w);
-        report.fillers_removed++;
+        report2.fillers_removed++;
         const prev = o.last;
         const opensSentence = !prev || /[.!?…]["')\]]?$/.test(prev.text.trim());
         if (opensSentence && new RegExp("^[^\\p{L}]*\\p{Lu}", "u").test(w.text)) capNext = true;
@@ -18721,7 +21206,7 @@ function cleanupWords(input, opts) {
       const prev = o.last;
       if (prev && isFragment(prev, w)) {
         o.words[o.words.length - 1] = { ...w, start: prev.start, ...prev.cue_start ? { cue_start: true } : {} };
-        report.stutters_removed++;
+        report2.stutters_removed++;
       } else o.push(w);
     }
     words = o.words;
@@ -18745,7 +21230,7 @@ function cleanupWords(input, opts) {
       const lastW = words[i + tokens.length - 1];
       const lead = /^[^\p{L}\p{N}]*/u.exec(first.text)?.[0] ?? "";
       const trail = /[^\p{L}\p{N}']*$/u.exec(lastW.text)?.[0] ?? "";
-      report.glossary_replacements++;
+      report2.glossary_replacements++;
       if (g.replace.trim() === "") {
         for (let k = 0; k < tokens.length; k++) o.drop(words[i + k]);
       } else {
@@ -18779,7 +21264,7 @@ function cleanupWords(input, opts) {
     }
     words = o.words;
   }
-  return { words, report };
+  return { words, report: report2 };
 }
 var DEFAULT_FILLERS, SENTENCE_END_RE, TRAIL_PUNCT, emptyReport, Out, sameSpeaker, EMPHATIC;
 var init_caption_cleanup = __esm({
@@ -20422,15 +22907,15 @@ var init_reframe = __esm({
 function segmentsFromTranscript(t) {
   let text = t.text;
   if (t.path !== void 0) {
-    if (!path20.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
+    if (!path21.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs17.statSync(t.path);
+      stat = fs18.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs17.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs18.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segs = parseCaptionTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   const from = t.from_s ?? 0;
@@ -20939,12 +23424,12 @@ async function makeTemplate(args, ctx) {
   });
   return res;
 }
-var fs17, path20, MAX_TRANSCRIPT_BYTES, MAX_CAPTIONS, Color2, CaptionTranscriptSchema, BreakFields, MarginsSchema2, StyleSchema, LayoutSchema, HighlightSchema, BoxSchema, LookSchema, LookOptionsSchema, MakeTemplateSchema, NameFields, AeCaptionsPlanSchema, PlatformField, TemplateSchema, MatchSchema, AeCaptionsSchema, AeCaptionsReadSchema, previewOf, PLAN_LIST_MAX, platformMargins, CAPTION_DEFAULT_MARGINS, RAIL_PRESETS, railFor, readOf2, norm, hexToRgb, nearColor, speakerLabel, readArgsFor, badTranscript, showAt, captionsTools;
+var fs18, path21, MAX_TRANSCRIPT_BYTES, MAX_CAPTIONS, Color2, CaptionTranscriptSchema, BreakFields, MarginsSchema2, StyleSchema, LayoutSchema, HighlightSchema, BoxSchema, LookSchema, LookOptionsSchema, MakeTemplateSchema, NameFields, AeCaptionsPlanSchema, PlatformField, TemplateSchema, MatchSchema, AeCaptionsSchema, AeCaptionsReadSchema, previewOf, PLAN_LIST_MAX, platformMargins, CAPTION_DEFAULT_MARGINS, RAIL_PRESETS, railFor, readOf2, norm, hexToRgb, nearColor, speakerLabel, readArgsFor, badTranscript, showAt, captionsTools;
 var init_captions = __esm({
   "src/tools/ext/captions.ts"() {
     "use strict";
-    fs17 = __toESM(require("node:fs"), 1);
-    path20 = __toESM(require("node:path"), 1);
+    fs18 = __toESM(require("node:fs"), 1);
+    path21 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
     init_caption_plan_options();
@@ -21345,7 +23830,7 @@ async function lookupElevenLabsKey(deps = {}) {
     } catch {
     }
   } else if (platform === "darwin") {
-    const text = (deps.readFile ?? defaultReadFile)(path21.join(deps.home ?? os3.homedir(), ".zprofile"));
+    const text = (deps.readFile ?? defaultReadFile)(path22.join(deps.home ?? os3.homedir(), ".zprofile"));
     if (text) {
       const re = new RegExp(`^\\s*export\\s+${ELEVENLABS_KEY_VAR}=(.*)$`, "gm");
       let last;
@@ -21429,7 +23914,7 @@ function createElevenLabsEngine(options = {}) {
     id: "elevenlabs",
     async transcribe(file, opts, signalLike) {
       const key = await getKey();
-      const stat = fs18.statSync(file);
+      const stat = fs19.statSync(file);
       const boundary = `----chromaAe${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
       const fields = [["model_id", opts.model]];
       if (opts.language) fields.push(["language_code", opts.language]);
@@ -21441,8 +23926,8 @@ Content-Disposition: form-data; name="${k}"\r
 \r
 ${v}\r
 `).join("");
-      const ext2 = path21.extname(file).toLowerCase();
-      const filename = path21.basename(file).replace(/["\r\n\\]/g, "_");
+      const ext2 = path22.extname(file).toLowerCase();
+      const filename = path22.basename(file).replace(/["\r\n\\]/g, "_");
       const head3 = Buffer.from(
         `${text}--${boundary}\r
 Content-Disposition: form-data; name="file"; filename="${filename}"\r
@@ -21455,7 +23940,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
 --${boundary}--\r
 `, "utf8");
       if (signalLike?.aborted) throw new TranscribeError("upload_failed", "Cancelled before the upload started");
-      const { status, body } = await new Promise((resolve7, reject) => {
+      const { status, body } = await new Promise((resolve8, reject) => {
         let settled = false;
         const fail6 = (err) => {
           if (settled) return;
@@ -21481,14 +23966,14 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
             res.on("end", () => {
               if (settled) return;
               settled = true;
-              resolve7({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+              resolve8({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
             });
           }
         );
         req.setTimeout(idleMs, () => req.destroy(new Error(`no data for ${Math.round(idleMs / 6e4)} minutes`)));
         req.on("error", fail6);
         req.write(head3);
-        const stream = fs18.createReadStream(file);
+        const stream = fs19.createReadStream(file);
         stream.on("error", (e) => {
           fail6(e);
           req.destroy();
@@ -21520,15 +24005,15 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
     }
   };
 }
-var childProcess2, fs18, https, os3, path21, MAX_UPLOAD_BYTES, ELEVENLABS_KEY_VAR, IDLE_TIMEOUT_MS, SOURCE_EXTENSIONS, TranscribeError, defaultExecFile, defaultReadFile, CONTENT_TYPES;
+var childProcess2, fs19, https, os3, path22, MAX_UPLOAD_BYTES, ELEVENLABS_KEY_VAR, IDLE_TIMEOUT_MS, SOURCE_EXTENSIONS, TranscribeError, defaultExecFile, defaultReadFile, CONTENT_TYPES;
 var init_transcribe = __esm({
   "src/transcribe.ts"() {
     "use strict";
     childProcess2 = __toESM(require("node:child_process"), 1);
-    fs18 = __toESM(require("node:fs"), 1);
+    fs19 = __toESM(require("node:fs"), 1);
     https = __toESM(require("node:https"), 1);
     os3 = __toESM(require("node:os"), 1);
-    path21 = __toESM(require("node:path"), 1);
+    path22 = __toESM(require("node:path"), 1);
     MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
     ELEVENLABS_KEY_VAR = "ELEVENLABS_API_KEY";
     IDLE_TIMEOUT_MS = 10 * 60 * 1e3;
@@ -21542,12 +24027,12 @@ var init_transcribe = __esm({
       code;
       status;
     };
-    defaultExecFile = (file, args) => new Promise((resolve7, reject) => {
-      childProcess2.execFile(file, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve7(String(stdout)));
+    defaultExecFile = (file, args) => new Promise((resolve8, reject) => {
+      childProcess2.execFile(file, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve8(String(stdout)));
     });
     defaultReadFile = (p) => {
       try {
-        return fs18.readFileSync(p, "utf8");
+        return fs19.readFileSync(p, "utf8");
       } catch {
         return void 0;
       }
@@ -22029,7 +24514,7 @@ var init_audio = __esm({
     SILENCE_DB = -50;
     ONSET_FLOOR_DB = -60;
     YIELD_EVERY = 2048;
-    yieldToLoop = () => new Promise((resolve7) => setImmediate(resolve7));
+    yieldToLoop = () => new Promise((resolve8) => setImmediate(resolve8));
     MAX_LEVEL_POINTS = 500;
     toDb = (x) => Math.round(20 * Math.log10(Math.max(x, 1e-10)) * 10) / 10;
     round32 = (x) => Math.round(x * 1e3) / 1e3;
@@ -22094,20 +24579,20 @@ function stamp() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
 }
 function findRenderedAudio(outputPath) {
-  if (fs19.existsSync(outputPath)) return outputPath;
-  const dir = path22.dirname(outputPath);
-  const stem2 = path22.basename(outputPath, path22.extname(outputPath));
+  if (fs20.existsSync(outputPath)) return outputPath;
+  const dir = path23.dirname(outputPath);
+  const stem2 = path23.basename(outputPath, path23.extname(outputPath));
   try {
-    const hit = fs19.readdirSync(dir).find((n) => n.startsWith(stem2) && /\.(aif|aiff|aifc|wav)$/i.test(n));
-    return hit ? path22.join(dir, hit) : null;
+    const hit = fs20.readdirSync(dir).find((n) => n.startsWith(stem2) && /\.(aif|aiff|aifc|wav)$/i.test(n));
+    return hit ? path23.join(dir, hit) : null;
   } catch {
     return null;
   }
 }
 async function analyzeFile(file, offset, opts, maxSeconds = MAX_ANALYSIS_SECONDS) {
-  const stat = fs19.statSync(file);
+  const stat = fs20.statSync(file);
   if (stat.size > MAX_AUDIO_BYTES) throw new AudioDecodeError(`Audio file is over ${MAX_AUDIO_BYTES / 1048576} MB`);
-  const decoded = decodeAudio(await fs19.promises.readFile(file), { maxSeconds });
+  const decoded = decodeAudio(await fs20.promises.readFile(file), { maxSeconds });
   const analysis = offsetAnalysis(await analyzeAudio(decoded.mono, decoded.sampleRate, opts), offset);
   const boundList = (list2) => ({ list: list2.slice(0, MAX_LIST), truncated: list2.length > MAX_LIST });
   const beats = boundList(analysis.beats);
@@ -22140,7 +24625,7 @@ function createAudioTools(options = {}) {
     const job = getJob(jobId);
     if (!job) return void 0;
     try {
-      return JSON.parse(fs19.readFileSync(`${job.output_path}.json`, "utf8"));
+      return JSON.parse(fs20.readFileSync(`${job.output_path}.json`, "utf8"));
     } catch {
       return void 0;
     }
@@ -22191,7 +24676,7 @@ function createAudioTools(options = {}) {
         };
         const wait = args.wait_seconds ?? 30;
         if (args.audio_path !== void 0) {
-          if (!path22.isAbsolute(args.audio_path) || !fs19.existsSync(args.audio_path)) {
+          if (!path23.isAbsolute(args.audio_path) || !fs20.existsSync(args.audio_path)) {
             return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${args.audio_path}` };
           }
           try {
@@ -22227,9 +24712,9 @@ function createAudioTools(options = {}) {
             message: `${Math.round(renderedSeconds)} s of audio; analyse at most ${MAX_ANALYSIS_SECONDS / 60} minutes at a time (use start/end)`
           };
         }
-        const dir = path22.join(rendersDir(), "audio");
-        fs19.mkdirSync(dir, { recursive: true });
-        const outputPath = path22.join(dir, `${sanitize(info.name)}_${stamp()}.aif`);
+        const dir = path23.join(rendersDir(), "audio");
+        fs20.mkdirSync(dir, { recursive: true });
+        const outputPath = path23.join(dir, `${sanitize(info.name)}_${stamp()}.aif`);
         const started = await startRender(
           {
             expect: args.expect,
@@ -22246,7 +24731,7 @@ function createAudioTools(options = {}) {
         const meta = { comp_id: info.comp_id, comp_name: info.name, offset: renderStart, fps: info.fps, output_path: outputPath };
         jobs.set(started.job_id, meta);
         try {
-          fs19.writeFileSync(`${outputPath}.json`, JSON.stringify(meta));
+          fs20.writeFileSync(`${outputPath}.json`, JSON.stringify(meta));
         } catch {
         }
         return collect(started.job_id, wait, opts);
@@ -22310,12 +24795,12 @@ function createAudioTools(options = {}) {
     }
   ];
 }
-var fs19, path22, DEFAULT_AUDIO_TEMPLATE, MAX_ANALYSIS_SECONDS, MAX_AUDIO_BYTES, MAX_LIST, MAX_SNAPSHOT_KEYS, AnalysisOptionFields, AeAudioAnalyzeSchema, ValueSchema, AeCueKeysSchema, round4, audioTools;
+var fs20, path23, DEFAULT_AUDIO_TEMPLATE, MAX_ANALYSIS_SECONDS, MAX_AUDIO_BYTES, MAX_LIST, MAX_SNAPSHOT_KEYS, AnalysisOptionFields, AeAudioAnalyzeSchema, ValueSchema, AeCueKeysSchema, round4, audioTools;
 var init_audio2 = __esm({
   "src/tools/ext/audio.ts"() {
     "use strict";
-    fs19 = __toESM(require("node:fs"), 1);
-    path22 = __toESM(require("node:path"), 1);
+    fs20 = __toESM(require("node:fs"), 1);
+    path23 = __toESM(require("node:path"), 1);
     init_zod();
     init_audio();
     init_receipts();
@@ -22374,14 +24859,14 @@ function fileStem(name) {
   return name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "transcript";
 }
 function writeUnique(wanted, data) {
-  fs20.mkdirSync(path23.dirname(wanted), { recursive: true });
+  fs21.mkdirSync(path24.dirname(wanted), { recursive: true });
   const m = /^(.*?)(\.elevenlabs\.json|\.[^.\\/]*)?$/.exec(wanted);
   const base = m[1];
   const suffix = m[2] ?? "";
   for (let n = 1; n < 1e3; n++) {
     const candidate = n === 1 ? wanted : `${base} ${n}${suffix}`;
     try {
-      fs20.writeFileSync(candidate, data, { flag: "wx" });
+      fs21.writeFileSync(candidate, data, { flag: "wx" });
       return candidate;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -22398,11 +24883,11 @@ async function footageShortcut(ctx, args, info, base, maxBytes) {
   }
   if (!s.eligible || !s.file || !s.layer) return { reasons: s.reasons?.length ? s.reasons : ["the comp's sound is not one footage file"] };
   const file = s.file.path;
-  const ext2 = path23.extname(file).toLowerCase();
+  const ext2 = path24.extname(file).toLowerCase();
   if (!SOURCE_EXTENSIONS.includes(ext2)) return { reasons: [`${ext2 || "(no extension)"} is not a format ElevenLabs takes (${SOURCE_EXTENSIONS.join(" ")})`] };
   let size;
   try {
-    const st = fs20.statSync(file);
+    const st = fs21.statSync(file);
     if (!st.isFile()) throw new Error("not a file");
     size = st.size;
   } catch {
@@ -22417,9 +24902,9 @@ async function footageShortcut(ctx, args, info, base, maxBytes) {
   const r313 = (x) => Math.round(x * 1e3) / 1e3;
   let defaultDir;
   try {
-    defaultDir = args.out_path ? path23.dirname(args.out_path) : captionsFolderFor(info.project_path);
+    defaultDir = args.out_path ? path24.dirname(args.out_path) : captionsFolderFor(info.project_path);
   } catch {
-    defaultDir = path23.dirname(file);
+    defaultDir = path24.dirname(file);
   }
   return {
     reasons: [],
@@ -22473,7 +24958,7 @@ function createTranscribeTools(options = {}) {
     return job;
   }
   async function upload(job, file, args) {
-    const size = fs20.statSync(file).size;
+    const size = fs21.statSync(file).size;
     if (size > maxBytes) return fail("too_large", `${file} is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(maxBytes / 1048576)} MB`);
     job.state = "uploading";
     const engine = engines[job.engine];
@@ -22484,7 +24969,7 @@ function createTranscribeTools(options = {}) {
       num_speakers: args.num_speakers,
       tag_audio_events: args.tag_audio_events ?? true
     });
-    const wanted = job.outPath ?? path23.join(job.defaultDir, `${job.stem}.elevenlabs.json`);
+    const wanted = job.outPath ?? path24.join(job.defaultDir, `${job.stem}.elevenlabs.json`);
     const written = writeUnique(wanted, JSON.stringify(res.raw, null, 2));
     const s = res.summary;
     return {
@@ -22548,11 +25033,11 @@ function createTranscribeTools(options = {}) {
         const base = { engine: engineId, model };
         if (args.path !== void 0) {
           const file = args.path;
-          const ext2 = path23.extname(file).toLowerCase();
+          const ext2 = path24.extname(file).toLowerCase();
           let size;
           try {
-            if (!path23.isAbsolute(file)) throw new Error("not absolute");
-            const st = fs20.statSync(file);
+            if (!path24.isAbsolute(file)) throw new Error("not absolute");
+            const st = fs21.statSync(file);
             if (!st.isFile()) throw new Error("not a file");
             size = st.size;
           } catch {
@@ -22562,7 +25047,7 @@ function createTranscribeTools(options = {}) {
           if (size > maxBytes) return fail("too_large", `${file} is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(maxBytes / 1048576)} MB`);
           const folder = args.out_path ? void 0 : await projectFolderFor(ctx);
           const job2 = newJob(
-            { ...base, offset: 0, stem: fileStem(path23.basename(file, path23.extname(file))), defaultDir: folder ?? path23.dirname(file), outPath: args.out_path, source: "file" },
+            { ...base, offset: 0, stem: fileStem(path24.basename(file, path24.extname(file))), defaultDir: folder ?? path24.dirname(file), outPath: args.out_path, source: "file" },
             (j) => upload(j, file, args)
           );
           return respond2(job2, wait);
@@ -22584,15 +25069,15 @@ function createTranscribeTools(options = {}) {
         if (info.duration > MAX_RENDER_SECONDS) return fail("too_long", `${Math.round(info.duration)} s of audio; at most ${MAX_RENDER_SECONDS / 3600} hours`);
         let defaultDir;
         try {
-          defaultDir = args.out_path ? path23.dirname(args.out_path) : captionsFolderFor(info.project_path);
+          defaultDir = args.out_path ? path24.dirname(args.out_path) : captionsFolderFor(info.project_path);
         } catch (err) {
           return fail("render_failed", err.message);
         }
         const firstFrame = Math.round((info.display_start_time ?? 0) * info.fps);
         const endFrame = firstFrame + Math.max(0, Math.ceil(info.duration * info.fps) - 1);
-        const dir = path23.join(rendersDir(), "audio");
-        fs20.mkdirSync(dir, { recursive: true });
-        const outputPath = path23.join(dir, `${sanitize(info.name)}_${stamp()}.aif`);
+        const dir = path24.join(rendersDir(), "audio");
+        fs21.mkdirSync(dir, { recursive: true });
+        const outputPath = path24.join(dir, `${sanitize(info.name)}_${stamp()}.aif`);
         const started = await startRender(
           {
             expect: { project_path: info.project_path },
@@ -22629,12 +25114,12 @@ function createTranscribeTools(options = {}) {
     }
   ];
 }
-var fs20, path23, MAX_RENDER_SECONDS, MAX_JOBS, AeTranscribeSchema, fail, transcribeTools;
+var fs21, path24, MAX_RENDER_SECONDS, MAX_JOBS, AeTranscribeSchema, fail, transcribeTools;
 var init_transcribe2 = __esm({
   "src/tools/ext/transcribe.ts"() {
     "use strict";
-    fs20 = __toESM(require("node:fs"), 1);
-    path23 = __toESM(require("node:path"), 1);
+    fs21 = __toESM(require("node:fs"), 1);
+    path24 = __toESM(require("node:path"), 1);
     init_zod();
     init_caption_standards();
     init_transcribe();
@@ -22660,7 +25145,7 @@ var init_transcribe2 = __esm({
       wait_s: external_exports.number().min(0).max(120).optional().describe("Seconds this call waits for the render and upload before returning the job_id. Default 20.")
     }).refine((v) => [v.comp_id, v.path, v.job_id].filter((x) => x !== void 0).length === 1, {
       message: "Give exactly one of comp_id, path or job_id."
-    }).refine((v) => v.out_path === void 0 || path23.isAbsolute(v.out_path) && /\.json$/i.test(v.out_path), {
+    }).refine((v) => v.out_path === void 0 || path24.isAbsolute(v.out_path) && /\.json$/i.test(v.out_path), {
       message: "out_path must be an absolute path ending in .json."
     }).refine((v) => v.job_id === void 0 || v.output_module_template === void 0, { message: "output_module_template goes with comp_id." });
     fail = (error, message, extra2 = {}) => ({ ok: false, error, message, ...extra2 });
@@ -22669,14 +25154,14 @@ var init_transcribe2 = __esm({
 });
 
 // src/caption-formats.ts
-function formatTime(seconds, sep6) {
+function formatTime(seconds, sep7) {
   const total2 = toMs(seconds);
   const ms = total2 % 1e3;
   const s = Math.floor(total2 / 1e3) % 60;
   const m = Math.floor(total2 / 6e4) % 60;
   const h = Math.floor(total2 / 36e5);
   const p = (n, w) => String(n).padStart(w, "0");
-  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep6}${p(ms, 3)}`;
+  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep7}${p(ms, 3)}`;
 }
 function timesOf(c) {
   const a = toMs(c.start);
@@ -23065,11 +25550,11 @@ function withPosition(cues, override) {
   });
 }
 function writeNew(dir, stem2, ext2, data) {
-  fs21.mkdirSync(dir, { recursive: true });
+  fs22.mkdirSync(dir, { recursive: true });
   for (let n = 1; n < 1e3; n++) {
-    const target = path24.join(dir, n === 1 ? `${stem2}${ext2}` : `${stem2} ${n}${ext2}`);
+    const target = path25.join(dir, n === 1 ? `${stem2}${ext2}` : `${stem2} ${n}${ext2}`);
     try {
-      fs21.writeFileSync(target, data, { encoding: "utf8", flag: "wx" });
+      fs22.writeFileSync(target, data, { encoding: "utf8", flag: "wx" });
       return target;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -23081,12 +25566,12 @@ async function statusOf(ctx, toolName) {
   const res = await ctx.bridge.callHost("status", {}, { label: `${toolName} (project path)`, mutates: false, toolName });
   return res.result ?? {};
 }
-var fs21, path24, MAX_FILE_BYTES, MAX_PREVIEW, FromLayersSchema, PositionSchema, planShape, ExportBase, AeCaptionsExportSchema, QaBase, AeCaptionsQaSchema, ALIGN, lineSplit, r22, badTranscript2, EXTENSIONS, fileSafe, previewOf2, captionsioTools;
+var fs22, path25, MAX_FILE_BYTES, MAX_PREVIEW, FromLayersSchema, PositionSchema, planShape, ExportBase, AeCaptionsExportSchema, QaBase, AeCaptionsQaSchema, ALIGN, lineSplit, r22, badTranscript2, EXTENSIONS, fileSafe, previewOf2, captionsioTools;
 var init_captionsio = __esm({
   "src/tools/ext/captionsio.ts"() {
     "use strict";
-    fs21 = __toESM(require("node:fs"), 1);
-    path24 = __toESM(require("node:path"), 1);
+    fs22 = __toESM(require("node:fs"), 1);
+    path25 = __toESM(require("node:path"), 1);
     init_zod();
     init_caption_formats();
     init_caption_qa();
@@ -23156,11 +25641,11 @@ var init_captionsio = __esm({
           let truncated = false;
           let compName;
           if (args.path !== void 0) {
-            const ext3 = path24.extname(args.path).toLowerCase();
-            if (!path24.isAbsolute(args.path) || !EXTENSIONS[args.format].includes(ext3)) {
+            const ext3 = path25.extname(args.path).toLowerCase();
+            if (!path25.isAbsolute(args.path) || !EXTENSIONS[args.format].includes(ext3)) {
               return { ok: false, error: "bad_path", message: `Give an absolute path ending ${EXTENSIONS[args.format].join(" or ")} for ${args.format}: ${args.path}` };
             }
-            if (fs21.existsSync(args.path) && !args.overwrite) {
+            if (fs22.existsSync(args.path) && !args.overwrite) {
               return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it, or leave path out to get a numbered name.` };
             }
           }
@@ -23191,9 +25676,9 @@ var init_captionsio = __esm({
           const ext2 = EXTENSIONS[args.format][0];
           let target;
           if (args.path !== void 0) {
-            fs21.mkdirSync(path24.dirname(args.path), { recursive: true });
+            fs22.mkdirSync(path25.dirname(args.path), { recursive: true });
             try {
-              fs21.writeFileSync(args.path, written.text, { encoding: "utf8", flag: args.overwrite ? "w" : "wx" });
+              fs22.writeFileSync(args.path, written.text, { encoding: "utf8", flag: args.overwrite ? "w" : "wx" });
             } catch (err) {
               if (err.code === "EEXIST") return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
               throw err;
@@ -23217,7 +25702,7 @@ var init_captionsio = __esm({
           }
           let bytes = 0;
           try {
-            bytes = fs21.statSync(target).size;
+            bytes = fs22.statSync(target).size;
           } catch {
             bytes = 0;
           }
@@ -23226,7 +25711,7 @@ var init_captionsio = __esm({
             ok = false;
             warnings.push("The file is empty on disk.");
           } else {
-            const text = fs21.readFileSync(target, "utf8");
+            const text = fs22.readFileSync(target, "utf8");
             const back = args.format === "ttml" ? countTtmlCues(text) : parseSubtitles(text, args.format).cues.length;
             if (back !== cues.length) {
               ok = false;
@@ -23258,16 +25743,16 @@ var init_captionsio = __esm({
           if (args.file !== void 0) {
             source = "file";
             const p = args.file.path;
-            const ext2 = path24.extname(p).toLowerCase();
-            if (!path24.isAbsolute(p) || ext2 !== ".srt" && ext2 !== ".vtt") return { ok: false, error: "bad_path", message: `Give an absolute .srt or .vtt path: ${p}` };
+            const ext2 = path25.extname(p).toLowerCase();
+            if (!path25.isAbsolute(p) || ext2 !== ".srt" && ext2 !== ".vtt") return { ok: false, error: "bad_path", message: `Give an absolute .srt or .vtt path: ${p}` };
             let size;
             try {
-              size = fs21.statSync(p).size;
+              size = fs22.statSync(p).size;
             } catch {
               return { ok: false, error: "not_found", message: `No file at ${p}` };
             }
             if (size > MAX_FILE_BYTES) return { ok: false, error: "too_big", message: `${p} is over 5 MB.` };
-            const parsed = parseSubtitles(fs21.readFileSync(p, "utf8"), ext2 === ".vtt" ? "vtt" : "srt");
+            const parsed = parseSubtitles(fs22.readFileSync(p, "utf8"), ext2 === ".vtt" ? "vtt" : "srt");
             warnings.push(...parsed.warnings);
             qaCues = parsed.cues.map((c) => ({ n: c.n, start: c.start, end: c.end, lines: c.lines }));
           } else if (args.text !== void 0) {
@@ -23315,9 +25800,9 @@ var init_captionsio = __esm({
           }
           const standardId = args.standard ?? "netflix_adult";
           if (args.standard === void 0) warnings.push(`No standard given; judged by ${CAPTION_STANDARDS[standardId].label}.`);
-          const report = lintCaptions(qaCues, { standard: standardId, frame_rate: fps, cut_times: args.cut_times, max_issues: args.max_issues, ...gapTol !== void 0 ? { gap_tolerance_frames: gapTol } : {} });
+          const report2 = lintCaptions(qaCues, { standard: standardId, frame_rate: fps, cut_times: args.cut_times, max_issues: args.max_issues, ...gapTol !== void 0 ? { gap_tolerance_frames: gapTol } : {} });
           if (!qaCues.length) warnings.push("There are no captions to check.");
-          return { ok: true, source, ...report, ...inferred !== void 0 ? { frame_rate_inferred: inferred } : {}, warnings };
+          return { ok: true, source, ...report2, ...inferred !== void 0 ? { frame_rate_inferred: inferred } : {}, warnings };
         }
       }
     ];
@@ -23331,31 +25816,31 @@ function matchNameFits(kind, matchName) {
 }
 function controlSpecProblem(spec) {
   const { kind, value, items } = spec;
-  const has = value !== void 0 && value !== null;
+  const has3 = value !== void 0 && value !== null;
   const finite2 = (v) => typeof v === "number" && Number.isFinite(v);
   if (kind !== "dropdown" && items !== void 0) return `items apply to dropdown controls only (${spec.name}).`;
   if (kind !== "layer" && spec.layer !== void 0) return `layer applies to layer controls only (${spec.name}).`;
   if (kind === "slider" || kind === "angle") {
     const lim = kind === "slider" ? MAX_SLIDER : MAX_ANGLE;
-    if (has && (!finite2(value) || Math.abs(value) > lim)) return `${spec.name}: the value must be a number within +-${lim}.`;
+    if (has3 && (!finite2(value) || Math.abs(value) > lim)) return `${spec.name}: the value must be a number within +-${lim}.`;
   } else if (kind === "checkbox") {
-    if (has && typeof value !== "boolean" && value !== 0 && value !== 1) return `${spec.name}: the value must be true or false.`;
+    if (has3 && typeof value !== "boolean" && value !== 0 && value !== 1) return `${spec.name}: the value must be true or false.`;
   } else if (kind === "color") {
-    if (has) {
+    if (has3) {
       if (!Array.isArray(value) || value.length !== 3 && value.length !== 4) return `${spec.name}: a colour is [r, g, b] or [r, g, b, a].`;
       if (!value.every((n) => finite2(n) && n >= 0 && n <= 1)) return `${spec.name}: colour values are numbers in 0..1.`;
     }
   } else if (kind === "point" || kind === "point3d") {
     const want = kind === "point" ? 2 : 3;
-    if (has && (!Array.isArray(value) || value.length !== want || !value.every(finite2))) return `${spec.name}: the value must be ${want} finite numbers.`;
+    if (has3 && (!Array.isArray(value) || value.length !== want || !value.every(finite2))) return `${spec.name}: the value must be ${want} finite numbers.`;
   } else if (kind === "layer") {
-    if (has) return `${spec.name}: a layer control takes a layer selector, not a value.`;
+    if (has3) return `${spec.name}: a layer control takes a layer selector, not a value.`;
   } else if (kind === "dropdown") {
     if (!items || items.length === 0) return `${spec.name}: a dropdown needs items.`;
     const real = items.filter((i) => i !== "(-");
     if (new Set(real).size !== real.length) return `${spec.name}: dropdown items must be unique.`;
     if (items.some((i) => i.includes("\\"))) return `${spec.name}: dropdown items can't hold a backslash.`;
-    if (has) {
+    if (has3) {
       if (!finite2(value) || !Number.isInteger(value) || value < 1 || value > items.length) return `${spec.name}: the value must be an item number from 1 to ${items.length}.`;
       if (items[value - 1] === "(-") return `${spec.name}: the value points at a separator.`;
     }
@@ -24186,13 +26671,13 @@ var init_fittext = __esm({
             `ae_measure_text(comp ${args.comp_id})`
           );
           const region = regionOf2(args, res.comp);
-          const has = region.maxW !== void 0 || region.maxH !== void 0;
+          const has3 = region.maxW !== void 0 || region.maxH !== void 0;
           return {
             ...res,
-            region: has ? region : void 0,
+            region: has3 ? region : void 0,
             layers: res.layers.map((l0) => {
               const l = l0.composed ? { ...l0, composed: { ...l0.composed, flags: lineFlags(l0.composed, args.max_lines) } } : l0;
-              return has ? { ...l, fits: fitsRegion(l.bounds, regionFor(l, region)) && l.boxOverflow !== true } : l;
+              return has3 ? { ...l, fits: fitsRegion(l.bounds, regionFor(l, region)) && l.boxOverflow !== true } : l;
             })
           };
         }
@@ -24510,8 +26995,8 @@ function planStagger(args, read3) {
       if (layers.some((l) => l.id === src.id)) return bad4("The source layer can't also be a target.");
       if (src.property.separationLeader) return bad4("That Position has separated dimensions; copy X Position / Y Position instead.");
       if (!args.replace_existing) {
-        const has = layers.filter((l) => (prop(l)?.numKeys ?? 0) > 0);
-        if (has.length) return bad4(`${has.length} target layer(s) already have keys on that property (${has.slice(0, 5).map((l) => `"${l.name}"`).join(", ")}); pass replace_existing to overwrite them.`);
+        const has3 = layers.filter((l) => (prop(l)?.numKeys ?? 0) > 0);
+        if (has3.length) return bad4(`${has3.length} target layer(s) already have keys on that property (${has3.slice(0, 5).map((l) => `"${l.name}"`).join(", ")}); pass replace_existing to overwrite them.`);
       }
       const existing = layers.reduce((s, l) => s + (prop(l)?.numKeys ?? 0), 0);
       const total2 = (src.property.numKeys ?? 0) * layers.length + existing;
@@ -25717,7 +28202,7 @@ function encodePng(img) {
   return import_pngjs2.PNG.sync.write(img);
 }
 function writeScaledCopy(srcPath, dstPath, opts) {
-  const src = import_pngjs2.PNG.sync.read(fs22.readFileSync(srcPath));
+  const src = import_pngjs2.PNG.sync.read(fs23.readFileSync(srcPath));
   let target = { width: src.width, height: src.height };
   if (opts.maxSize !== void 0) {
     target = fitWithin(src.width, src.height, opts.maxSize);
@@ -25731,7 +28216,7 @@ function writeScaledCopy(srcPath, dstPath, opts) {
     return { path: srcPath, width: src.width, height: src.height, scaled: false };
   }
   const out = resizeArea(src, target.width, target.height);
-  fs22.writeFileSync(dstPath, encodePng(out));
+  fs23.writeFileSync(dstPath, encodePng(out));
   return { path: dstPath, width: out.width, height: out.height, scaled: true };
 }
 function cropImage(src, x, y, w, h) {
@@ -25821,11 +28306,11 @@ function drawLabel(dst, text, x, y, scale, fg, bg, pad2 = 2) {
   drawText(dst, text, x + pad2, y + pad2, scale, fg);
   return { x, y, w, h };
 }
-var fs22, import_pngjs2, GLYPHS, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_ADVANCE;
+var fs23, import_pngjs2, GLYPHS, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_ADVANCE;
 var init_png_utils = __esm({
   "src/tools/ext/png-utils.ts"() {
     "use strict";
-    fs22 = __toESM(require("node:fs"), 1);
+    fs23 = __toESM(require("node:fs"), 1);
     import_pngjs2 = __toESM(require_png(), 1);
     GLYPHS = {
       "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
@@ -25916,11 +28401,11 @@ function sanitizeFileToken(s) {
   return cleaned.length > 0 ? cleaned : "_";
 }
 function isSequencePath(p) {
-  return /\[#+\]/.test(path25.basename(p.replace(/\\/g, "/")));
+  return /\[#+\]/.test(path26.basename(p.replace(/\\/g, "/")));
 }
 function joinOutput(dir, name) {
-  const sep6 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
-  return dir.replace(/[\\/]+$/, "") + sep6 + name;
+  const sep7 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.replace(/[\\/]+$/, "") + sep7 + name;
 }
 function dateStamp(now) {
   const d = new Date(now);
@@ -26020,10 +28505,10 @@ function queueItemFrames(q) {
   return Math.max(1, Math.round(dur * q.comp_frame_rate / skip));
 }
 function expandItems(job, reads, now, queueReads = []) {
-  const byName = new Map(reads.map((c) => [c.name, c]));
+  const byName2 = new Map(reads.map((c) => [c.name, c]));
   const items = [];
   for (const comp of job.comps) {
-    const info = byName.get(comp);
+    const info = byName2.get(comp);
     const f = framesFor(info && info.count === 1 ? info : void 0, job.time_span);
     for (const spec of job.specs) {
       const index2 = items.length + 1;
@@ -26177,12 +28662,12 @@ function sequenceRegex(base) {
 function outputFiles(outputPath) {
   try {
     if (isSequencePath(outputPath)) {
-      const norm4 = path25.sep === "\\" ? outputPath : outputPath.replace(/\\/g, "/");
-      const dir = path25.dirname(norm4);
-      const re = sequenceRegex(path25.basename(norm4));
-      return fs23.readdirSync(dir).filter((n) => re.test(n)).map((n) => path25.join(dir, n));
+      const norm4 = path26.sep === "\\" ? outputPath : outputPath.replace(/\\/g, "/");
+      const dir = path26.dirname(norm4);
+      const re = sequenceRegex(path26.basename(norm4));
+      return fs24.readdirSync(dir).filter((n) => re.test(n)).map((n) => path26.join(dir, n));
     }
-    return fs23.existsSync(outputPath) ? [outputPath] : [];
+    return fs24.existsSync(outputPath) ? [outputPath] : [];
   } catch {
     return [];
   }
@@ -26194,7 +28679,7 @@ function inspectOutput(outputPath) {
   const files = [];
   for (const f of outputFiles(outputPath)) {
     try {
-      const st = fs23.statSync(f);
+      const st = fs24.statSync(f);
       if (!st.isFile()) continue;
       count++;
       files.push({ mtime_ms: st.mtimeMs, size: st.size });
@@ -26299,7 +28784,7 @@ async function getFreeBytes(dir, platform = process.platform, run = defaultRunFi
       return Number.isFinite(n) && n >= 0 ? n : null;
     }
     let probe = dir;
-    while (probe && !fs23.existsSync(probe) && path25.dirname(probe) !== probe) probe = path25.dirname(probe);
+    while (probe && !fs24.existsSync(probe) && path26.dirname(probe) !== probe) probe = path26.dirname(probe);
     return parseDfAvailableBytes(await run("df", ["-Pk", probe]));
   } catch {
     return null;
@@ -26363,7 +28848,7 @@ function refreshRunning(item, job, now, stallMs) {
   let outBytes = 0;
   for (const out of outputsOf(item)) {
     try {
-      outBytes += fs23.existsSync(out) && !isSequencePath(out) ? fs23.statSync(out).size : 0;
+      outBytes += fs24.existsSync(out) && !isSequencePath(out) ? fs24.statSync(out).size : 0;
     } catch {
     }
   }
@@ -26424,7 +28909,7 @@ function readArgs(job) {
 }
 function fileSig(p) {
   try {
-    const st = fs23.statSync(p);
+    const st = fs24.statSync(p);
     return `${st.mtimeMs}|${st.size}`;
   } catch {
     return "";
@@ -26437,7 +28922,7 @@ function createRenderbatch(options = {}) {
   let storeInstance = options.store ?? null;
   let runnerInstance = null;
   const getStore = () => {
-    if (!storeInstance) storeInstance = new BatchStore(path25.join(getRegistry().rendersDir, "batches"));
+    if (!storeInstance) storeInstance = new BatchStore(path26.join(getRegistry().rendersDir, "batches"));
     return storeInstance;
   };
   const pidAlive2 = options.isPidAlive ?? ((pid, jobId) => defaultIsPidAlive(pid, getRegistry(), jobId));
@@ -26621,19 +29106,19 @@ function createRenderbatch(options = {}) {
         const store = getStore();
         const batchId = store.newId();
         const batchDir = store.batchDir(batchId);
-        const ext2 = path25.extname(ready.project_path) || ".aep";
+        const ext2 = path26.extname(ready.project_path) || ".aep";
         const beside = args.freeze_location === "project_folder";
-        const frozenDir = beside ? path25.dirname(ready.project_path) : batchDir;
-        const frozen = path25.join(frozenDir, beside ? `${path25.basename(ready.project_path, ext2)}.mcp_${batchId}${ext2}` : `${path25.basename(ready.project_path, ext2)}${ext2}`);
+        const frozenDir = beside ? path26.dirname(ready.project_path) : batchDir;
+        const frozen = path26.join(frozenDir, beside ? `${path26.basename(ready.project_path, ext2)}.mcp_${batchId}${ext2}` : `${path26.basename(ready.project_path, ext2)}${ext2}`);
         try {
-          fs23.mkdirSync(frozenDir, { recursive: true });
-          fs23.copyFileSync(ready.project_path, frozen);
+          fs24.mkdirSync(frozenDir, { recursive: true });
+          fs24.copyFileSync(ready.project_path, frozen);
         } catch (err) {
           return { ok: false, error: "freeze_failed", applied: false, message: `Could not copy the project to ${frozen}: ${errText(err)}. Nothing was started.` };
         }
         if (ready.project_sig !== null && fileSig(ready.project_path) !== ready.project_sig) {
           try {
-            if (beside) fs23.rmSync(frozen, { force: true });
+            if (beside) fs24.rmSync(frozen, { force: true });
           } catch {
           }
           store.forget(batchId);
@@ -26660,7 +29145,7 @@ function createRenderbatch(options = {}) {
           store.save(batch);
         } catch (err) {
           try {
-            if (beside) fs23.rmSync(frozen, { force: true });
+            if (beside) fs24.rmSync(frozen, { force: true });
           } catch {
           }
           store.forget(batchId);
@@ -26777,7 +29262,7 @@ function createRenderbatch(options = {}) {
         } catch (err) {
           return queued10(err, opId);
         }
-        if (!fs23.existsSync(batch.frozen_project)) {
+        if (!fs24.existsSync(batch.frozen_project)) {
           return { ok: false, error: "frozen_project_missing", applied: false, message: `The frozen project copy ${batch.frozen_project} is gone; start a new batch.` };
         }
         const runner = getRunner();
@@ -26840,15 +29325,15 @@ function createRenderbatch(options = {}) {
 function createRenderbatchTools(options = {}) {
   return createRenderbatch(options).tools;
 }
-var childProcess3, crypto4, fs23, path25, MAX_ITEMS, MAX_STRING, GIB, MTIME_SLOP_MS, TOKENS, WIN_OR_POSIX_ABSOLUTE, BatchSpecSchema, BatchQueueItemSchema, jobFields, policyFields, runFields, AeRenderBatchPlanSchema, AeRenderBatchStartSchema, BATCH_ID_RE, BatchIdSchema, AeRenderBatchStatusSchema, AeRenderBatchResumeSchema, AeRenderBatchCancelSchema, clip, errText, defaultRunFile, BatchStore, BatchRunner, defaultIsPidAlive, renderbatchTools;
+var childProcess3, crypto5, fs24, path26, MAX_ITEMS, MAX_STRING, GIB, MTIME_SLOP_MS, TOKENS, WIN_OR_POSIX_ABSOLUTE, BatchSpecSchema, BatchQueueItemSchema, jobFields, policyFields, runFields, AeRenderBatchPlanSchema, AeRenderBatchStartSchema, BATCH_ID_RE, BatchIdSchema, AeRenderBatchStatusSchema, AeRenderBatchResumeSchema, AeRenderBatchCancelSchema, clip2, errText, defaultRunFile, BatchStore, BatchRunner, defaultIsPidAlive, renderbatchTools;
 var init_renderbatch = __esm({
   "src/tools/ext/renderbatch.ts"() {
     "use strict";
     init_win_exe();
     childProcess3 = __toESM(require("node:child_process"), 1);
-    crypto4 = __toESM(require("node:crypto"), 1);
-    fs23 = __toESM(require("node:fs"), 1);
-    path25 = __toESM(require("node:path"), 1);
+    crypto5 = __toESM(require("node:crypto"), 1);
+    fs24 = __toESM(require("node:fs"), 1);
+    path26 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -26947,10 +29432,10 @@ var init_renderbatch = __esm({
     AeRenderBatchCancelSchema = external_exports.object({
       batch_id: BatchIdSchema.describe("Batch to cancel. Running aerender processes are terminated; finished renders are kept.")
     });
-    clip = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
-    errText = (e) => clip(e instanceof Error ? e.message : String(e));
-    defaultRunFile = (file, args) => new Promise((resolve7, reject) => {
-      childProcess3.execFile(file, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve7(String(stdout)));
+    clip2 = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
+    errText = (e) => clip2(e instanceof Error ? e.message : String(e));
+    defaultRunFile = (file, args) => new Promise((resolve8, reject) => {
+      childProcess3.execFile(file, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve8(String(stdout)));
     });
     BatchStore = class {
       constructor(dir) {
@@ -26959,27 +29444,27 @@ var init_renderbatch = __esm({
       dir;
       cache = /* @__PURE__ */ new Map();
       newId() {
-        return `batch_${Date.now()}_${crypto4.randomBytes(3).toString("hex")}`;
+        return `batch_${Date.now()}_${crypto5.randomBytes(3).toString("hex")}`;
       }
       batchDir(id) {
-        return path25.join(this.dir, id);
+        return path26.join(this.dir, id);
       }
       jsonPath(id) {
-        return path25.join(this.batchDir(id), "batch.json");
+        return path26.join(this.batchDir(id), "batch.json");
       }
       save(b) {
         this.cache.set(b.batch_id, b);
         const file = this.jsonPath(b.batch_id);
-        fs23.mkdirSync(path25.dirname(file), { recursive: true });
-        const tmp = `${file}.tmp-${process.pid}-${crypto4.randomBytes(3).toString("hex")}`;
+        fs24.mkdirSync(path26.dirname(file), { recursive: true });
+        const tmp = `${file}.tmp-${process.pid}-${crypto5.randomBytes(3).toString("hex")}`;
         const payload = JSON.stringify(b, null, 2);
         try {
-          fs23.writeFileSync(tmp, payload, "utf8");
-          fs23.renameSync(tmp, file);
+          fs24.writeFileSync(tmp, payload, "utf8");
+          fs24.renameSync(tmp, file);
         } catch {
-          fs23.writeFileSync(file, payload, "utf8");
+          fs24.writeFileSync(file, payload, "utf8");
           try {
-            fs23.unlinkSync(tmp);
+            fs24.unlinkSync(tmp);
           } catch {
           }
         }
@@ -26989,7 +29474,7 @@ var init_renderbatch = __esm({
         this.cache.delete(id);
         if (!BATCH_ID_RE.test(id)) return;
         try {
-          fs23.rmSync(this.batchDir(id), { recursive: true, force: true });
+          fs24.rmSync(this.batchDir(id), { recursive: true, force: true });
         } catch {
         }
       }
@@ -26998,7 +29483,7 @@ var init_renderbatch = __esm({
         const cached2 = this.cache.get(id);
         if (cached2) return cached2;
         try {
-          const b = JSON.parse(fs23.readFileSync(this.jsonPath(id), "utf8"));
+          const b = JSON.parse(fs24.readFileSync(this.jsonPath(id), "utf8"));
           if (b && typeof b.batch_id === "string") {
             this.cache.set(id, b);
             return b;
@@ -27011,7 +29496,7 @@ var init_renderbatch = __esm({
       list(limit = 20) {
         let ids = [];
         try {
-          ids = fs23.readdirSync(this.dir).filter((n) => n.startsWith("batch_"));
+          ids = fs24.readdirSync(this.dir).filter((n) => n.startsWith("batch_"));
         } catch {
           ids = [];
         }
@@ -27079,7 +29564,7 @@ var init_renderbatch = __esm({
           if (b.state === "succeeded" && b.frozen_temporary) {
             b.frozen_temporary = false;
             try {
-              fs23.rmSync(b.frozen_project, { force: true });
+              fs24.rmSync(b.frozen_project, { force: true });
               b.notices.push(`Every item finished; the frozen project copy ${b.frozen_project} was deleted.`);
             } catch (err) {
               b.notices.push(`Every item finished, but the frozen project copy ${b.frozen_project} could not be deleted (${errText(err)}).`);
@@ -27129,7 +29614,7 @@ var init_renderbatch = __esm({
               item.stalled = false;
             } else this.fail(item, `aerender exited cleanly but ${v.reason}`, now);
           } else {
-            this.fail(item, job.error ? clip(job.error) : `aerender exited with code ${job.exit_code ?? "unknown"}${job.signal ? ` (${job.signal})` : ""}; see ${job.log_path}`, now);
+            this.fail(item, job.error ? clip2(job.error) : `aerender exited with code ${job.exit_code ?? "unknown"}${job.signal ? ` (${job.signal})` : ""}; see ${job.log_path}`, now);
           }
         }
         let waitingForOthers = false;
@@ -27564,25 +30049,25 @@ function copiesMismatches(kind, beforeRaw, afterRaw, entries2, compId) {
 function checkDeliveryFile(spec, filePath) {
   const issues = [];
   let size = 0;
-  let exists = false;
+  let exists2 = false;
   try {
-    const st = fs24.statSync(filePath);
-    exists = st.isFile();
+    const st = fs25.statSync(filePath);
+    exists2 = st.isFile();
     size = st.size;
   } catch {
-    exists = false;
+    exists2 = false;
   }
-  if (!exists) {
+  if (!exists2) {
     issues.push("The file does not exist.");
   } else {
     if (size === 0) issues.push("The file is empty.");
-    const ext2 = path26.extname(filePath).replace(/^\./, "").toLowerCase();
+    const ext2 = path27.extname(filePath).replace(/^\./, "").toLowerCase();
     if (ext2 !== spec.ext) issues.push(`The extension is .${ext2}, the spec's is .${spec.ext}.`);
     if (spec.max_size_mb !== void 0 && size > spec.max_size_mb * 1024 * 1024) {
       issues.push(`The file is ${(size / 1048576).toFixed(1)} MB, over the spec's approximate ${spec.max_size_mb} MB limit.`);
     }
   }
-  return { ok: issues.length === 0, exists, size_bytes: size, size_mb: Math.round(size / 1048576 * 100) / 100, issues };
+  return { ok: issues.length === 0, exists: exists2, size_bytes: size, size_mb: Math.round(size / 1048576 * 100) / 100, issues };
 }
 function removeMismatches(beforeRaw, afterRaw, written) {
   const m = stepMismatches("remove", asArray(written.errors), []);
@@ -27606,12 +30091,12 @@ function removeMismatches(beforeRaw, afterRaw, written) {
   }
   return m;
 }
-var fs24, path26, queueOf, itemOf2, H264, SOCIAL_NOTE, SPEC_LIBRARY, SPEC_IDS, specById, NAME_TOKENS, isAbsolutePath, pathKey, toBool, numbersIn, toNum, TIME_TOL2, ItemIndexSchema, ItemCompSchema, SettingValueSchema, SettingsMapSchema, FileSchema, POST_ACTIONS, LOG_TYPES, PostActionSchema, TimeSpanSchema, ModuleBase, hasModuleChange, ModuleEditSchema, ModuleAddSchema, REMOVE_STATUSES, RemoveRowSchema, RemoveFilterSchema, AeRenderQueueInspectSchema, AeRenderQueueEditSchema, CopySchema, AeRenderQueueDuplicateSchema, AeDeliverySpecsSchema, AeApplySpecSchema, AeCheckDeliveryFileSchema, readCall2, asArray, afterCopiesRead, editHostArgs, rqeditTools;
+var fs25, path27, queueOf, itemOf2, H264, SOCIAL_NOTE, SPEC_LIBRARY, SPEC_IDS, specById, NAME_TOKENS, isAbsolutePath, pathKey, toBool, numbersIn, toNum, TIME_TOL2, ItemIndexSchema, ItemCompSchema, SettingValueSchema, SettingsMapSchema, FileSchema, POST_ACTIONS, LOG_TYPES, PostActionSchema, TimeSpanSchema, ModuleBase, hasModuleChange, ModuleEditSchema, ModuleAddSchema, REMOVE_STATUSES, RemoveRowSchema, RemoveFilterSchema, AeRenderQueueInspectSchema, AeRenderQueueEditSchema, CopySchema, AeRenderQueueDuplicateSchema, AeDeliverySpecsSchema, AeApplySpecSchema, AeCheckDeliveryFileSchema, readCall2, asArray, afterCopiesRead, editHostArgs, rqeditTools;
 var init_rqedit = __esm({
   "src/tools/ext/rqedit.ts"() {
     "use strict";
-    fs24 = __toESM(require("node:fs"), 1);
-    path26 = __toESM(require("node:path"), 1);
+    fs25 = __toESM(require("node:fs"), 1);
+    path27 = __toESM(require("node:path"), 1);
     init_zod();
     init_common();
     init_write_runner();
@@ -28146,7 +30631,7 @@ var init_rqedit = __esm({
 });
 
 // src/tools/ext/rqrender.ts
-function clip2(s) {
+function clip3(s) {
   return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + "..." : s;
 }
 function restoreLeft(r) {
@@ -28163,7 +30648,7 @@ function renderTimeoutMs(maxHours) {
   return Math.min(Math.round(maxHours * 36e5), MAX_TIMEOUT_MS);
 }
 function jobsFileFor(ctx) {
-  return path27.join(dataDirOf(ctx), "renders", RQ_RENDER_JOBS_FILE);
+  return path28.join(dataDirOf(ctx), "renders", RQ_RENDER_JOBS_FILE);
 }
 function storeFor(ctx) {
   const file = jobsFileFor(ctx);
@@ -28178,7 +30663,7 @@ function ameRootCandidates(platform = process.platform, env = process.env) {
   const roots2 = [];
   if (platform === "win32") {
     for (const v of [env["ProgramFiles"], env["ProgramW6432"], "C:\\Program Files"]) {
-      if (v) roots2.push(path27.win32.join(v, "Adobe"));
+      if (v) roots2.push(path28.win32.join(v, "Adobe"));
     }
   } else if (platform === "darwin") {
     roots2.push("/Applications");
@@ -28187,7 +30672,7 @@ function ameRootCandidates(platform = process.platform, env = process.env) {
 }
 function hasAmeFolder(dir) {
   try {
-    return fs25.readdirSync(dir).some((n) => /^adobe media encoder/i.test(n));
+    return fs26.readdirSync(dir).some((n) => /^adobe media encoder/i.test(n));
   } catch {
     return false;
   }
@@ -28200,7 +30685,7 @@ function ameNearApp(appPath) {
   try {
     let cur = appPath;
     for (let i = 0; i < 4; i++) {
-      const parent = path27.dirname(cur);
+      const parent = path28.dirname(cur);
       if (parent === cur) break;
       if (hasAmeFolder(parent)) return true;
       cur = parent;
@@ -28213,11 +30698,11 @@ function otherExtensionFiles(file, sinceMs) {
   const out = [];
   try {
     if (isSequencePath2(file)) return out;
-    const dir = path27.dirname(file);
-    const base = path27.basename(file);
+    const dir = path28.dirname(file);
+    const base = path28.basename(file);
     const stem2 = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
     let scanned = 0;
-    for (const name of fs25.readdirSync(dir)) {
+    for (const name of fs26.readdirSync(dir)) {
       if (++scanned > 2e4 || out.length >= 10) break;
       if (name.toLowerCase() === base.toLowerCase()) continue;
       const dot = name.lastIndexOf(".");
@@ -28227,8 +30712,8 @@ function otherExtensionFiles(file, sinceMs) {
       const suffixed = nameStem.startsWith(want + "_") && /^\d+$/.test(nameStem.slice(want.length + 1));
       if (nameStem !== want && !suffixed) continue;
       try {
-        const st = fs25.statSync(path27.join(dir, name));
-        if (st.isFile() && st.mtimeMs >= sinceMs) out.push({ file: path27.join(dir, name), bytes: st.size, mtime: st.mtime.toISOString() });
+        const st = fs26.statSync(path28.join(dir, name));
+        if (st.isFile() && st.mtimeMs >= sinceMs) out.push({ file: path28.join(dir, name), bytes: st.size, mtime: st.mtime.toISOString() });
       } catch {
       }
     }
@@ -28237,7 +30722,7 @@ function otherExtensionFiles(file, sinceMs) {
   return out;
 }
 function isSequencePath2(p) {
-  return SEQ_TOKEN.test(path27.basename(p));
+  return SEQ_TOKEN.test(path28.basename(p));
 }
 function escapeRe2(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -28250,7 +30735,7 @@ function sequenceRegex2(fileName) {
   return new RegExp(`^${escapeRe2(before)}\\d{${m[1].length},}${escapeRe2(after)}$`, "i");
 }
 function statOutput(o) {
-  const dir = path27.dirname(o.file);
+  const dir = path28.dirname(o.file);
   const sequence = o.sequence ?? isSequencePath2(o.file);
   const out = {
     item_index: o.item_index,
@@ -28263,13 +30748,13 @@ function statOutput(o) {
     mtime: null
   };
   try {
-    out.folder_exists = fs25.statSync(dir).isDirectory();
+    out.folder_exists = fs26.statSync(dir).isDirectory();
   } catch {
     return out;
   }
   try {
     if (!sequence) {
-      const st = fs25.statSync(o.file);
+      const st = fs26.statSync(o.file);
       if (st.isFile()) {
         out.exists = true;
         out.bytes = st.size;
@@ -28277,12 +30762,12 @@ function statOutput(o) {
       }
       return out;
     }
-    const re = sequenceRegex2(path27.basename(o.file));
+    const re = sequenceRegex2(path28.basename(o.file));
     let frames = 0;
     let bytes = 0;
     let newest = 0;
     let statted = 0;
-    for (const name of fs25.readdirSync(dir)) {
+    for (const name of fs26.readdirSync(dir)) {
       if (!re.test(name)) continue;
       frames++;
       if (statted >= MAX_OUTPUT_FILES_STAT) {
@@ -28291,7 +30776,7 @@ function statOutput(o) {
       }
       statted++;
       try {
-        const st = fs25.statSync(path27.join(dir, name));
+        const st = fs26.statSync(path28.join(dir, name));
         if (!st.isFile()) continue;
         bytes += st.size;
         if (st.mtimeMs > newest) newest = st.mtimeMs;
@@ -28321,7 +30806,7 @@ function liveOutputsFrom(registry) {
   } catch {
   }
   try {
-    const store = new BatchStore(path27.join(registry.rendersDir, "batches"));
+    const store = new BatchStore(path28.join(registry.rendersDir, "batches"));
     for (const b of store.list(20)) {
       if (b.state !== "running") continue;
       for (const it of b.items) {
@@ -28462,10 +30947,10 @@ function planStart(queue2, overwrite, live = [], only) {
       const sequence = isSequencePath2(m.file);
       const stat = statOutput({ item_index: it.index, module: m.index, file: m.file, sequence });
       if (!stat.folder_exists) {
-        const dir = path27.dirname(m.file);
+        const dir = path28.dirname(m.file);
         let parentExists = false;
         try {
-          parentExists = fs25.statSync(path27.dirname(dir)).isDirectory();
+          parentExists = fs26.statSync(path28.dirname(dir)).isDirectory();
         } catch {
           parentExists = false;
         }
@@ -28506,14 +30991,14 @@ function judgeResult(items, read3, readBackError) {
       status: row?.status ?? null,
       ...typeof row?.elapsed_seconds === "number" ? { elapsed_seconds: row.elapsed_seconds } : {},
       ...row && row.comp_matches === false ? { comp_matches: false } : {},
-      ...row?.error ? { error: clip2(row.error) } : {}
+      ...row?.error ? { error: clip3(row.error) } : {}
     });
   }
   const outputs = [];
   for (const it of items) for (const o of it.outputs) outputs.push(statOutput(o));
-  const result = { item_statuses: statuses, outputs, ...readBackError ? { read_back_error: clip2(readBackError) } : {} };
+  const result = { item_statuses: statuses, outputs, ...readBackError ? { read_back_error: clip3(readBackError) } : {} };
   if (!read3) {
-    return { result, ok: false, summary: `The render call returned, but the item statuses could not be read back (${clip2(readBackError ?? "no answer")}). Look at After Effects' Render Queue panel; the output files on disk are listed.` };
+    return { result, ok: false, summary: `The render call returned, but the item statuses could not be read back (${clip3(readBackError ?? "no answer")}). Look at After Effects' Render Queue panel; the output files on disk are listed.` };
   }
   if (stillRendering(read3)) {
     return { result, ok: false, summary: "After Effects still reports that it is rendering (the Render Queue, or an item is RENDERING or WILL_CONTINUE), so the render is not over. Look at After Effects." };
@@ -28566,11 +31051,11 @@ async function restoreHeld(ctx, idBase, held) {
     rel = res.result ?? null;
   } catch (err) {
     const timedOut = err instanceof BridgeError && err.kind === "timeout";
-    return { state: timedOut ? "unknown" : "failed", restored: [], not_restored: [], error: clip2(errMessage(err)), ...timedOut ? { timedOut: true } : {} };
+    return { state: timedOut ? "unknown" : "failed", restored: [], not_restored: [], error: clip3(errMessage(err)), ...timedOut ? { timedOut: true } : {} };
   }
   let restored = (rel?.restored ?? []).map((r) => named({ index: r.index, comp_id: r.comp_id, files: r.files }));
   const notRestored = (rel?.not_restored ?? []).map((r) => named({ ...r }));
-  let error = rel?.errors && rel.errors.length > 0 ? clip2(rel.errors.join("; ")) : void 0;
+  let error = rel?.errors && rel.errors.length > 0 ? clip3(rel.errors.join("; ")) : void 0;
   if (restored.length > 0) {
     try {
       const back = await ctx.bridge.evalRaw({
@@ -28588,7 +31073,7 @@ async function restoreHeld(ctx, idBase, held) {
         restored = restored.filter((r) => !bad4.includes(r));
       }
     } catch (err) {
-      error = clip2(`${error ? error + "; " : ""}the read-back of the restore failed (${errMessage(err)}): look at the Render Queue`);
+      error = clip3(`${error ? error + "; " : ""}the read-back of the restore failed (${errMessage(err)}): look at the Render Queue`);
     }
   }
   return { state: restoreStateOf(held, restored, notRestored, error), restored, not_restored: notRestored, ...error ? { error } : {} };
@@ -28625,7 +31110,7 @@ async function holdOthers(ctx, opId, plan2, numItems) {
     if (err instanceof BridgeError && err.kind !== "timeout" && err.kind !== "unreachable") wrote = false;
   }
   if (problem !== null && !wrote) {
-    return { ok: false, problem: clip2(problem), outcome: { state: "restored", restored: [], not_restored: [] }, wrote: false };
+    return { ok: false, problem: clip3(problem), outcome: { state: "restored", restored: [], not_restored: [] }, wrote: false };
   }
   if (problem === null) {
     try {
@@ -28644,7 +31129,7 @@ async function holdOthers(ctx, opId, plan2, numItems) {
   }
   if (problem === null) return { ok: true };
   const outcome = await restoreHeld(ctx, `${opId}_unhold`, plan2.hold);
-  return { ok: false, problem: clip2(problem), outcome, wrote: true };
+  return { ok: false, problem: clip3(problem), outcome, wrote: true };
 }
 async function holdOrRefuse(ctx, store, jobId, opId, plan2, numItems) {
   bindJobFailureLog(store, ctx.log);
@@ -28727,7 +31212,7 @@ async function runRenderJob(p) {
       store.update(jobId, {
         state: "unknown",
         finished_at: (/* @__PURE__ */ new Date()).toISOString(),
-        error: clip2(evalProblem.message),
+        error: clip3(evalProblem.message),
         note: "The render call reached its time limit, so its outcome is unknown. After Effects may still be rendering. Nothing was resent and nothing was stopped. Look at After Effects' Render Queue panel; other tools stay refused until the panel service has nothing in flight again. If After Effects no longer renders, restarting it clears this."
       });
       return;
@@ -28736,7 +31221,7 @@ async function runRenderJob(p) {
       store.update(jobId, {
         state: "unknown",
         finished_at: (/* @__PURE__ */ new Date()).toISOString(),
-        error: clip2(evalProblem.message),
+        error: clip3(evalProblem.message),
         note: "The panel could not be reached while the render ran, so its outcome is unknown. Look at After Effects. Nothing was resent."
       });
       return;
@@ -28804,7 +31289,7 @@ async function runRenderJob(p) {
         state: "unknown",
         finished_at: (/* @__PURE__ */ new Date()).toISOString(),
         ok: false,
-        ...evalProblem ? { error: clip2(evalProblem.message) } : {},
+        ...evalProblem ? { error: clip3(evalProblem.message) } : {},
         summary: judged.summary,
         result: judged.result,
         note: "The render call returned, but the read of its result timed out, so the outcome is unknown and other tools stay refused until the panel service has nothing in flight again. Look at After Effects' Render Queue panel and the output files. Items unchecked for this job were not queued again: see restore."
@@ -28816,8 +31301,8 @@ async function runRenderJob(p) {
         state: "failed",
         finished_at: (/* @__PURE__ */ new Date()).toISOString(),
         ok: false,
-        error: clip2(evalProblem.message),
-        summary: `After Effects raised an error from the render call: ${clip2(evalProblem.message)}. ${judged.summary}`,
+        error: clip3(evalProblem.message),
+        summary: `After Effects raised an error from the render call: ${clip3(evalProblem.message)}. ${judged.summary}`,
         result: judged.result,
         ...restorePatch
       });
@@ -28838,7 +31323,7 @@ async function runRenderJob(p) {
     }
   } catch (err) {
     try {
-      store.update(jobId, { state: "failed", finished_at: (/* @__PURE__ */ new Date()).toISOString(), ok: false, error: clip2(errMessage(err)), summary: "The render job's bookkeeping failed; look at After Effects and the output files." });
+      store.update(jobId, { state: "failed", finished_at: (/* @__PURE__ */ new Date()).toISOString(), ok: false, error: clip3(errMessage(err)), summary: "The render job's bookkeeping failed; look at After Effects and the output files." });
     } catch {
     }
   } finally {
@@ -28894,9 +31379,9 @@ function fourCC(n) {
   return /^[\x20-\x7e]{4}$/.test(s) ? s : void 0;
 }
 function amePrefDirs(home) {
-  const base = path27.join(home, "Documents", "Adobe", "Adobe Media Encoder");
+  const base = path28.join(home, "Documents", "Adobe", "Adobe Media Encoder");
   try {
-    return fs25.readdirSync(base).filter((n) => /^\d+(\.\d+)*$/.test(n)).sort((a, b) => b.localeCompare(a, void 0, { numeric: true })).map((n) => path27.join(base, n));
+    return fs26.readdirSync(base).filter((n) => /^\d+(\.\d+)*$/.test(n)).sort((a, b) => b.localeCompare(a, void 0, { numeric: true })).map((n) => path28.join(base, n));
   } catch {
     return [];
   }
@@ -28905,13 +31390,13 @@ function readAmePreset(home = process.env["USERPROFILE"] ?? process.env["HOME"] 
   try {
     if (!home) return null;
     for (const dir of amePrefDirs(home)) {
-      const prefs = path27.join(dir, "AMEPrefs.xml");
+      const prefs = path28.join(dir, "AMEPrefs.xml");
       let xml;
       let mtime;
       try {
-        const st = fs25.statSync(prefs);
+        const st = fs26.statSync(prefs);
         if (!st.isFile() || st.size > 2e6) continue;
-        xml = fs25.readFileSync(prefs, "utf8");
+        xml = fs26.readFileSync(prefs, "utf8");
         mtime = st.mtime.toISOString();
       } catch {
         continue;
@@ -28921,9 +31406,9 @@ function readAmePreset(home = process.env["USERPROFILE"] ?? process.env["HOME"] 
       for (const cacheName of ["PresetUserCache.xml", "PresetCache.xml"]) {
         let cache;
         try {
-          const cp = path27.join(dir, cacheName);
-          if (fs25.statSync(cp).size > 2e7) continue;
-          cache = fs25.readFileSync(cp, "utf8");
+          const cp = path28.join(dir, cacheName);
+          if (fs26.statSync(cp).size > 2e7) continue;
+          cache = fs26.readFileSync(cp, "utf8");
         } catch {
           continue;
         }
@@ -28942,7 +31427,7 @@ function readAmePreset(home = process.env["USERPROFILE"] ?? process.env["HOME"] 
         const exts = code ? FORMAT_EXTENSIONS[code] : void 0;
         let logMtime;
         try {
-          const ls = fs25.statSync(path27.join(dir, "AMEEncodingLog.txt"));
+          const ls = fs26.statSync(path28.join(dir, "AMEEncodingLog.txt"));
           if (ls.isFile()) logMtime = ls.mtime.toISOString();
         } catch {
         }
@@ -28969,7 +31454,7 @@ function ameHandOverNotes(plan2) {
   const asked = [];
   for (const it of plan2.items) {
     for (const o of it.outputs) {
-      const ext2 = path27.extname(o.file).replace(/^\./, "").toLowerCase();
+      const ext2 = path28.extname(o.file).replace(/^\./, "").toLowerCase();
       asked.push({ item_index: o.item_index, module: o.module, extension: ext2 || (o.sequence ? "(image sequence)" : "") });
     }
   }
@@ -29051,7 +31536,7 @@ async function handOffToMediaEncoder(p) {
           comp_id: row?.comp_id ?? null,
           comp_name: row?.comp_name ?? it.comp_name,
           status: row?.status ?? null,
-          ...row?.error ? { error: clip2(row.error) } : {}
+          ...row?.error ? { error: clip3(row.error) } : {}
         };
       });
     } catch {
@@ -29064,8 +31549,8 @@ async function handOffToMediaEncoder(p) {
       state: timedOut ? "unknown" : "failed",
       finished_at: now,
       ok: false,
-      error: clip2(problem.message),
-      summary: timedOut ? "The call that hands the queue to Media Encoder did not answer in time, so it is not known whether Media Encoder got it. Look at Media Encoder and After Effects. Nothing was resent." : `Nothing was handed to Media Encoder: ${clip2(problem.message)}.`,
+      error: clip3(problem.message),
+      summary: timedOut ? "The call that hands the queue to Media Encoder did not answer in time, so it is not known whether Media Encoder got it. Look at Media Encoder and After Effects. Nothing was resent." : `Nothing was handed to Media Encoder: ${clip3(problem.message)}.`,
       ...statuses ? { ame_item_statuses: statuses } : {}
     });
     if (timedOut) {
@@ -29087,7 +31572,7 @@ async function handOffToMediaEncoder(p) {
       started: false,
       job_id: jobId,
       engine: "media_encoder",
-      refused: [{ code: "ame_unavailable", message: `Media Encoder was not started: ${clip2(problem.message)}.` }]
+      refused: [{ code: "ame_unavailable", message: `Media Encoder was not started: ${clip3(problem.message)}.` }]
     };
   }
   const finalState = p.startNow ? "handed_to_media_encoder" : "queued_in_media_encoder";
@@ -29255,23 +31740,23 @@ async function describeJob(ctx, store, rec, includeDialogs, now = Date.now) {
     try {
       const d = await rqrenderDeps.listDialogs({ screenshots: false });
       if (d.ok) out.dialogs = (d.dialogs ?? []).slice(0, 20);
-      else out.dialogs_error = clip2(d.error ?? "could not be read");
+      else out.dialogs_error = clip3(d.error ?? "could not be read");
       if (d.ok && (d.dialogs?.length ?? 0) > 0) {
         out.dialogs_note = "A popup is open in After Effects. Read it with ae_dialogs; answer with ae_dialog_respond only under the user's rules. Never suppressed.";
       }
     } catch (err) {
-      out.dialogs_error = clip2(errMessage(err));
+      out.dialogs_error = clip3(errMessage(err));
     }
   }
   return out;
 }
-var crypto5, fs25, path27, MAX_JOBS_KEPT, MAX_OUTPUT_FILES_STAT, MAX_ITEMS2, STILL_RENDERING_MAX_MS, STILL_RENDERING_POLL_MS, MAX_TIMEOUT_MS, READ_BACK_TIMEOUT_MS, MAX_TEXT, RQ_RENDER_JOBS_FILE, STOP_TEXT, RenderJobStore, stores, rqrenderDeps, SEQ_TOKEN, AeRenderQueueRenderSchema, AeRenderQueueRenderStatusSchema, stripHeld, RESTORE_HOW, pendingRestoresOut, AME_CALL_TIMEOUT_MS, AME_REFUSAL_ASK, FORMAT_EXTENSIONS, AME_PRESET_WARNING, AME_PRESET_SOFT_WARNING, DAY_MS, WAITABLE_STATES, rqrenderTools;
+var crypto6, fs26, path28, MAX_JOBS_KEPT, MAX_OUTPUT_FILES_STAT, MAX_ITEMS2, STILL_RENDERING_MAX_MS, STILL_RENDERING_POLL_MS, MAX_TIMEOUT_MS, READ_BACK_TIMEOUT_MS, MAX_TEXT, RQ_RENDER_JOBS_FILE, STOP_TEXT, RenderJobStore, stores, rqrenderDeps, SEQ_TOKEN, AeRenderQueueRenderSchema, AeRenderQueueRenderStatusSchema, stripHeld, RESTORE_HOW, pendingRestoresOut, AME_CALL_TIMEOUT_MS, AME_REFUSAL_ASK, FORMAT_EXTENSIONS, AME_PRESET_WARNING, AME_PRESET_SOFT_WARNING, DAY_MS, WAITABLE_STATES, rqrenderTools;
 var init_rqrender = __esm({
   "src/tools/ext/rqrender.ts"() {
     "use strict";
-    crypto5 = __toESM(require("node:crypto"), 1);
-    fs25 = __toESM(require("node:fs"), 1);
-    path27 = __toESM(require("node:path"), 1);
+    crypto6 = __toESM(require("node:crypto"), 1);
+    fs26 = __toESM(require("node:fs"), 1);
+    path28 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -29338,8 +31823,8 @@ var init_rqrender = __esm({
       }
       load() {
         try {
-          if (!fs25.existsSync(this.filePath)) return;
-          const parsed = JSON.parse(fs25.readFileSync(this.filePath, "utf8"));
+          if (!fs26.existsSync(this.filePath)) return;
+          const parsed = JSON.parse(fs26.readFileSync(this.filePath, "utf8"));
           const list2 = Array.isArray(parsed.jobs) ? parsed.jobs : [];
           let changed = false;
           for (const raw of list2) {
@@ -29366,19 +31851,19 @@ var init_rqrender = __esm({
       }
       save() {
         try {
-          fs25.mkdirSync(path27.dirname(this.filePath), { recursive: true });
+          fs26.mkdirSync(path28.dirname(this.filePath), { recursive: true });
           const all = this.list();
           const recent2 = new Set(all.slice(-MAX_JOBS_KEPT).map((j) => j.job_id));
           const keep = all.filter((j) => recent2.has(j.job_id) || restoreUnfinished(j));
           const payload = JSON.stringify({ jobs: keep }, null, 2);
-          const tmp = `${this.filePath}.tmp-${process.pid}-${crypto5.randomBytes(3).toString("hex")}`;
+          const tmp = `${this.filePath}.tmp-${process.pid}-${crypto6.randomBytes(3).toString("hex")}`;
           try {
-            fs25.writeFileSync(tmp, payload, "utf8");
-            fs25.renameSync(tmp, this.filePath);
+            fs26.writeFileSync(tmp, payload, "utf8");
+            fs26.renameSync(tmp, this.filePath);
           } catch {
-            fs25.writeFileSync(this.filePath, payload, "utf8");
+            fs26.writeFileSync(this.filePath, payload, "utf8");
             try {
-              fs25.rmSync(tmp, { force: true });
+              fs26.rmSync(tmp, { force: true });
             } catch {
             }
           }
@@ -29448,8 +31933,8 @@ var init_rqrender = __esm({
       /** Outputs that running aerender jobs and batches are going to write. */
       liveOutputs: () => liveOutputsFrom(getDefaultAerenderRegistry()),
       /** One macrotask, so the tool's reply is sent before the render eval is. */
-      defer: () => new Promise((resolve7) => setTimeout(resolve7, 0)),
-      sleep: (ms) => new Promise((resolve7) => setTimeout(resolve7, ms)),
+      defer: () => new Promise((resolve8) => setTimeout(resolve8, 0)),
+      sleep: (ms) => new Promise((resolve8) => setTimeout(resolve8, ms)),
       now: () => Date.now(),
       /** Is Adobe Media Encoder installed? (folder "Adobe Media Encoder*" under Program Files\Adobe, or /Applications). */
       ameInstalled: () => ameInstalledOnDisk(),
@@ -29676,7 +32161,7 @@ var init_rqrender = __esm({
                 };
               }
             }
-            const jobId = `rqjob_${Date.now()}_${crypto5.randomBytes(4).toString("hex")}`;
+            const jobId = `rqjob_${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
             const startedAt = (/* @__PURE__ */ new Date()).toISOString();
             const projectPath = guard.project_path ?? args.expect.project_path;
             store.create({
@@ -29902,14 +32387,14 @@ var init_rqfollow = __esm({
 
 // src/tools/ext/frames.ts
 function decodePngFile(filePath) {
-  if (!fs26.existsSync(filePath)) {
+  if (!fs27.existsSync(filePath)) {
     throw new Error(`PNG file not found: ${filePath}`);
   }
   const deadline = Date.now() + 3e3;
   while (!pngComplete(filePath) && Date.now() < deadline) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
-  const buf = fs26.readFileSync(filePath);
+  const buf = fs27.readFileSync(filePath);
   if (buf.length === 0) {
     throw new Error(`PNG file is empty (0 bytes): ${filePath}`);
   }
@@ -30085,8 +32570,8 @@ async function captureCompFrame(params) {
   const toolName = params.toolName ?? "ae_compare_frames";
   const hold = unwrittenFrameHold();
   if (hold) throw new Error(hold.message);
-  const suffix1 = `${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
-  const pngPath1 = path28.join(
+  const suffix1 = `${Date.now()}_${crypto7.randomBytes(4).toString("hex")}`;
+  const pngPath1 = path29.join(
     framesDir,
     `frame_c${compId}_f${frameIndex}_${suffix1}.png`
   );
@@ -30120,8 +32605,8 @@ async function captureCompFrame(params) {
     throw new Error(unwrittenFrameMessage(compId, time, Date.now() - reqStart1));
   }
   const nudgedTime = Math.max(0, time + 1e-3);
-  const suffix2 = `${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
-  const pngPath2 = path28.join(
+  const suffix2 = `${Date.now()}_${crypto7.randomBytes(4).toString("hex")}`;
+  const pngPath2 = path29.join(
     framesDir,
     `frame_c${compId}_f${frameIndex}_${suffix2}.png`
   );
@@ -30163,14 +32648,14 @@ async function captureCompFrame(params) {
     `saveFrameToPng did not produce a fresh non-empty PNG for comp ${compId} at time ${time}s after retry.${settled}`
   );
 }
-var crypto6, fs26, path28, import_pngjs3, AeCompareFramesSchema, framesTools;
+var crypto7, fs27, path29, import_pngjs3, AeCompareFramesSchema, framesTools;
 var init_frames = __esm({
   "src/tools/ext/frames.ts"() {
     "use strict";
     init_call_context();
-    crypto6 = __toESM(require("node:crypto"), 1);
-    fs26 = __toESM(require("node:fs"), 1);
-    path28 = __toESM(require("node:path"), 1);
+    crypto7 = __toESM(require("node:crypto"), 1);
+    fs27 = __toESM(require("node:fs"), 1);
+    path29 = __toESM(require("node:path"), 1);
     import_pngjs3 = __toESM(require_png(), 1);
     init_zod();
     init_host();
@@ -30251,7 +32736,7 @@ var init_frames = __esm({
           const framesDir = defaultFramesDir();
           const capturedItems = [];
           if (args.comp_id !== void 0 && args.times !== void 0) {
-            fs26.mkdirSync(framesDir, { recursive: true });
+            fs27.mkdirSync(framesDir, { recursive: true });
             const opId = ctx.bridge.newOpId();
             const compId = args.comp_id;
             const times = args.times;
@@ -30290,7 +32775,7 @@ var init_frames = __esm({
             );
           }
           if (shouldWriteDiff) {
-            fs26.mkdirSync(framesDir, { recursive: true });
+            fs27.mkdirSync(framesDir, { recursive: true });
           }
           const decodedPngs = [];
           const frameAnalyses = [];
@@ -30317,10 +32802,10 @@ var init_frames = __esm({
             });
             let diffPngPath;
             if (shouldWriteDiff && cmp2.diffPng) {
-              const suffix = `${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
-              diffPngPath = path28.join(framesDir, `diff_${i}_${i + 1}_${suffix}.png`);
+              const suffix = `${Date.now()}_${crypto7.randomBytes(4).toString("hex")}`;
+              diffPngPath = path29.join(framesDir, `diff_${i}_${i + 1}_${suffix}.png`);
               const outBuf = import_pngjs3.PNG.sync.write(cmp2.diffPng);
-              fs26.writeFileSync(diffPngPath, outBuf);
+              fs27.writeFileSync(diffPngPath, outBuf);
               diffPngPaths.push(diffPngPath);
             }
             pairs2.push({
@@ -30388,12 +32873,12 @@ function savedFrameName(compName, frame, lastFrame) {
   return `${sanitizeCompName(compName)}_${String(frame).padStart(width, "0")}.png`;
 }
 function checkSaveFolder(folder) {
-  if (!path29.isAbsolute(folder)) {
+  if (!path30.isAbsolute(folder)) {
     return { code: "folder_not_absolute", message: `save_to.folder must be an absolute path, got "${folder}". Nothing was rendered.` };
   }
   let st = null;
   try {
-    st = fs27.statSync(folder);
+    st = fs28.statSync(folder);
   } catch {
     st = null;
   }
@@ -30430,20 +32915,20 @@ function planFrames(input, fps, duration) {
   return { picks };
 }
 function moveRenderedFrame(src, dest, overwrite) {
-  fs27.copyFileSync(src, dest, overwrite ? 0 : fs27.constants.COPYFILE_EXCL);
-  const bytes = fs27.statSync(dest).size;
+  fs28.copyFileSync(src, dest, overwrite ? 0 : fs28.constants.COPYFILE_EXCL);
+  const bytes = fs28.statSync(dest).size;
   try {
-    fs27.unlinkSync(src);
+    fs28.unlinkSync(src);
   } catch {
   }
   return bytes;
 }
-var fs27, path29, MAX_SAVE_FRAMES, RESERVED;
+var fs28, path30, MAX_SAVE_FRAMES, RESERVED;
 var init_frame_save = __esm({
   "src/tools/ext/frame-save.ts"() {
     "use strict";
-    fs27 = __toESM(require("node:fs"), 1);
-    path29 = __toESM(require("node:path"), 1);
+    fs28 = __toESM(require("node:fs"), 1);
+    path30 = __toESM(require("node:path"), 1);
     MAX_SAVE_FRAMES = 50;
     RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
   }
@@ -30451,14 +32936,14 @@ var init_frame_save = __esm({
 
 // src/tools/render.ts
 function defaultFramesDir() {
-  return path30.join(defaultDataDir(), "frames");
+  return path31.join(defaultDataDir(), "frames");
 }
 function isFreshPngFile(filePath, requestStartMs) {
   try {
-    if (!fs28.existsSync(filePath)) {
+    if (!fs29.existsSync(filePath)) {
       return { fresh: false, size: 0, mtimeMs: 0 };
     }
-    const stat = fs28.statSync(filePath);
+    const stat = fs29.statSync(filePath);
     const fresh = stat.size > 0 && stat.mtimeMs >= requestStartMs - 50;
     return { fresh, size: stat.size, mtimeMs: stat.mtimeMs };
   } catch {
@@ -30468,18 +32953,18 @@ function isFreshPngFile(filePath, requestStartMs) {
 function pngComplete(filePath) {
   let fd = null;
   try {
-    fd = fs28.openSync(filePath, "r");
-    const size = fs28.fstatSync(fd).size;
+    fd = fs29.openSync(filePath, "r");
+    const size = fs29.fstatSync(fd).size;
     const head3 = Buffer.alloc(8);
-    if (fs28.readSync(fd, head3, 0, 8, 0) < 8 || !head3.equals(PNG_SIGNATURE)) return true;
+    if (fs29.readSync(fd, head3, 0, 8, 0) < 8 || !head3.equals(PNG_SIGNATURE)) return true;
     if (size < 20) return false;
     const tail = Buffer.alloc(8);
-    fs28.readSync(fd, tail, 0, 8, size - 8);
+    fs29.readSync(fd, tail, 0, 8, size - 8);
     return tail.equals(PNG_IEND);
   } catch {
     return false;
   } finally {
-    if (fd !== null) fs28.closeSync(fd);
+    if (fd !== null) fs29.closeSync(fd);
   }
 }
 async function waitForFreshPng(filePath, requestStartMs, timeoutMs = pngWaitDeps.timeoutMs, intervalMs = pngWaitDeps.intervalMs) {
@@ -30495,8 +32980,8 @@ async function waitForFreshPng(filePath, requestStartMs, timeoutMs = pngWaitDeps
 }
 function stillWriting(filePath, before) {
   try {
-    if (!fs28.existsSync(filePath)) return false;
-    const st = fs28.statSync(filePath);
+    if (!fs29.existsSync(filePath)) return false;
+    const st = fs29.statSync(filePath);
     return st.size === 0 || st.size !== before.size || st.mtimeMs !== before.mtimeMs;
   } catch {
     return false;
@@ -30504,7 +32989,7 @@ function stillWriting(filePath, before) {
 }
 function mayStillBeRendering(filePath, before) {
   try {
-    if (!fs28.existsSync(filePath)) return true;
+    if (!fs29.existsSync(filePath)) return true;
   } catch {
     return true;
   }
@@ -30512,8 +32997,8 @@ function mayStillBeRendering(filePath, before) {
 }
 function staleFrameOnDisk(filePath, requestStartMs) {
   try {
-    if (!fs28.existsSync(filePath)) return false;
-    const st = fs28.statSync(filePath);
+    if (!fs29.existsSync(filePath)) return false;
+    const st = fs29.statSync(filePath);
     return st.size > 0 && st.mtimeMs < requestStartMs - 50 && pngComplete(filePath);
   } catch {
     return false;
@@ -30527,7 +33012,7 @@ function unwrittenFrameHold() {
   if (!u) return null;
   let landed = false;
   try {
-    landed = fs28.existsSync(u.path) && fs28.statSync(u.path).size > 0;
+    landed = fs29.existsSync(u.path) && fs29.statSync(u.path).size > 0;
   } catch {
     landed = false;
   }
@@ -30564,7 +33049,7 @@ function snapshotOutput(fullPath, check, scale, maxSize) {
   return {
     path: copy.path,
     full_path: fullPath,
-    size: copy.scaled ? fs28.statSync(copy.path).size : check.size,
+    size: copy.scaled ? fs29.statSync(copy.path).size : check.size,
     mtimeMs: check.mtimeMs,
     width: copy.width,
     height: copy.height
@@ -30579,7 +33064,7 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
   const overwrite = args.save_to.overwrite === true;
   const folderProblem = checkSaveFolder(folder);
   if (folderProblem) return refuse2(folderProblem.code, folderProblem.message);
-  fs28.mkdirSync(framesDir, { recursive: true });
+  fs29.mkdirSync(framesDir, { recursive: true });
   try {
     return await ctx.queue.run(`ae_snapshot_frame(${args.comp_id} save_to)`, async () => {
       const info = await ctx.bridge.evalRaw({
@@ -30597,9 +33082,9 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
       const plan2 = planFrames({ frames: args.frames, times: args.times }, fps, duration);
       if (plan2.problem) return refuse2(plan2.problem.code, plan2.problem.message);
       const lastFrame = Math.max(0, Math.round(duration * fps) - 1);
-      const targets = plan2.picks.map((p) => ({ ...p, dest: path30.join(folder, savedFrameName(compName, p.frame, lastFrame)) }));
+      const targets = plan2.picks.map((p) => ({ ...p, dest: path31.join(folder, savedFrameName(compName, p.frame, lastFrame)) }));
       if (!overwrite) {
-        const taken = targets.filter((t) => fs28.existsSync(t.dest)).map((t) => t.dest);
+        const taken = targets.filter((t) => fs29.existsSync(t.dest)).map((t) => t.dest);
         if (taken.length > 0) {
           return {
             ...refuse2("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
@@ -30638,13 +33123,13 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
     throw err;
   }
 }
-var crypto7, fs28, path30, AeSnapshotFrameSchema, AeRenderQueueAddSchema, AeRenderQueueStatusSchema, PNG_SIGNATURE, PNG_IEND, pngWaitDeps, frameCaptureDeps, unwrittenFrameDeps, unwrittenFrame, renderTools;
+var crypto8, fs29, path31, AeSnapshotFrameSchema, AeRenderQueueAddSchema, AeRenderQueueStatusSchema, PNG_SIGNATURE, PNG_IEND, pngWaitDeps, frameCaptureDeps, unwrittenFrameDeps, unwrittenFrame, renderTools;
 var init_render = __esm({
   "src/tools/render.ts"() {
     "use strict";
-    crypto7 = __toESM(require("node:crypto"), 1);
-    fs28 = __toESM(require("node:fs"), 1);
-    path30 = __toESM(require("node:path"), 1);
+    crypto8 = __toESM(require("node:crypto"), 1);
+    fs29 = __toESM(require("node:fs"), 1);
+    path31 = __toESM(require("node:path"), 1);
     init_zod();
     init_render_formats();
     init_host();
@@ -30709,15 +33194,15 @@ var init_render = __esm({
             return { ok: false, error: "time_required", message: "Pass `time` for one snapshot, or `save_to` with `frames` or `times` to save chosen frames. Nothing was rendered." };
           }
           const time = args.time;
-          fs28.mkdirSync(framesDir, { recursive: true });
+          fs29.mkdirSync(framesDir, { recursive: true });
           try {
             return await ctx.queue.run(
               `ae_snapshot_frame(${args.comp_id} @ ${time}s)`,
               async () => {
                 const hold = unwrittenFrameHold();
                 if (hold) return { ok: false, kind: hold.error, ...hold, requested: { comp_id: args.comp_id, time } };
-                const uniqueSuffix1 = `${Date.now()}_${crypto7.randomBytes(4).toString("hex")}`;
-                const pngPath1 = path30.join(
+                const uniqueSuffix1 = `${Date.now()}_${crypto8.randomBytes(4).toString("hex")}`;
+                const pngPath1 = path31.join(
                   framesDir,
                   `frame_c${args.comp_id}_${uniqueSuffix1}.png`
                 );
@@ -30783,12 +33268,12 @@ var init_render = __esm({
                     time,
                     scale,
                     retried: false,
-                    attempts: [{ path: pngPath1, exists: fs28.existsSync(pngPath1), size: st.size, mtimeMs: st.mtimeMs }]
+                    attempts: [{ path: pngPath1, exists: fs29.existsSync(pngPath1), size: st.size, mtimeMs: st.mtimeMs }]
                   };
                 }
                 const nudgedTime = Math.max(0, time + 1e-3);
-                const uniqueSuffix2 = `${Date.now()}_${crypto7.randomBytes(4).toString("hex")}`;
-                const pngPath2 = path30.join(
+                const uniqueSuffix2 = `${Date.now()}_${crypto8.randomBytes(4).toString("hex")}`;
+                const pngPath2 = path31.join(
                   framesDir,
                   `frame_c${args.comp_id}_${uniqueSuffix2}.png`
                 );
@@ -31456,13 +33941,13 @@ async function runQueued(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var crypto8, fs29, path31, TOOL, AeAnnotateFrameSchema, ROT_SIGN, num4, MAX_PARENT_DEPTH, NO_3D_REASON, r23, LAYER_COLORS, colorFor, hex, MAX_ZOOM, WHITE, INK, SHADE, MAX_TAG_NAME, overlaps, PAIR_GAP, timeLabel, ANNOTATE_NOTES, NOTE_3D, annotateTools;
+var crypto9, fs30, path32, TOOL, AeAnnotateFrameSchema, ROT_SIGN, num4, MAX_PARENT_DEPTH, NO_3D_REASON, r23, LAYER_COLORS, colorFor, hex, MAX_ZOOM, WHITE, INK, SHADE, MAX_TAG_NAME, overlaps, PAIR_GAP, timeLabel, ANNOTATE_NOTES, NOTE_3D, annotateTools;
 var init_annotate = __esm({
   "src/tools/ext/annotate.ts"() {
     "use strict";
-    crypto8 = __toESM(require("node:crypto"), 1);
-    fs29 = __toESM(require("node:fs"), 1);
-    path31 = __toESM(require("node:path"), 1);
+    crypto9 = __toESM(require("node:crypto"), 1);
+    fs30 = __toESM(require("node:fs"), 1);
+    path32 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -31552,7 +34037,7 @@ var init_annotate = __esm({
         schema: AeAnnotateFrameSchema,
         handler: async (args, ctx) => {
           const framesDir = defaultFramesDir();
-          fs29.mkdirSync(framesDir, { recursive: true });
+          fs30.mkdirSync(framesDir, { recursive: true });
           const opId = ctx.bridge.newOpId();
           const times = args.time_b === void 0 ? [args.time] : [args.time, args.time_b];
           const label2 = `${TOOL}(${args.comp_id} @ ${times.join("s, ")}s)`;
@@ -31645,11 +34130,11 @@ var init_annotate = __esm({
             });
           });
           const final = pair ? composePair(images[0], images[1], timeLabel("A", shots[0].read.time), timeLabel("B", shots[1].read.time)) : images[0];
-          const outPath = path31.join(
+          const outPath = path32.join(
             framesDir,
-            `annotated_c${args.comp_id}_${Date.now()}_${crypto8.randomBytes(4).toString("hex")}.png`
+            `annotated_c${args.comp_id}_${Date.now()}_${crypto9.randomBytes(4).toString("hex")}.png`
           );
-          fs29.writeFileSync(outPath, encodePng(final));
+          fs30.writeFileSync(outPath, encodePng(final));
           const notes = [...ANNOTATE_NOTES];
           if (frames.some((f) => f.layers.some((e) => e.box?.projection === "3d-estimated"))) notes.push(NOTE_3D);
           return {
@@ -31694,10 +34179,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path63, l, duration) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path63}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path64, l, duration) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path64}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration === "number") {
-    expectThat(m, l.out_point >= duration - 0.05, `${path63}.out_point`, duration, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration - 0.05, `${path64}.out_point`, duration, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -31792,28 +34277,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close2(got, want);
   };
   for (const c of w.changes) {
-    const path63 = `camera.${c.key}`;
+    const path64 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path63, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path64, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path63, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path64, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path63, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path64, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path63}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path64}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path63}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path64}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path63, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path64, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -32225,11 +34710,11 @@ function proofMismatches(before, after, cleanupError, copyId) {
   }
   return m;
 }
-var fs30, SUSPECTS, AeExplainLayerSchema, AeExplainLayerProofSchema, SEVERITY_RANK2, FIX_HINTS, BOX_SUSPECTS, errMessage2, explainTools;
+var fs31, SUSPECTS, AeExplainLayerSchema, AeExplainLayerProofSchema, SEVERITY_RANK2, FIX_HINTS, BOX_SUSPECTS, errMessage2, explainTools;
 var init_explain = __esm({
   "src/tools/ext/explain.ts"() {
     "use strict";
-    fs30 = __toESM(require("node:fs"), 1);
+    fs31 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -32353,7 +34838,7 @@ var init_explain = __esm({
               const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
               const sessionFields = await noteBeforeWrite(ctx, note);
               const before = await read3("before");
-              fs30.mkdirSync(framesDir, { recursive: true });
+              fs31.mkdirSync(framesDir, { recursive: true });
               beginInflight(note);
               let begun;
               try {
@@ -32575,11 +35060,11 @@ function mergeBrandColors(existing, incoming, max = 12) {
   return { merged, added, already_present, not_added };
 }
 function checkSwatchPath(file) {
-  if (!path32.isAbsolute(file)) return "The swatch path must be absolute.";
-  if (path32.extname(file).toLowerCase() !== ".ase") return "The swatch file must be an Adobe Swatch Exchange file (.ase).";
+  if (!path33.isAbsolute(file)) return "The swatch path must be absolute.";
+  if (path33.extname(file).toLowerCase() !== ".ase") return "The swatch file must be an Adobe Swatch Exchange file (.ase).";
   let st;
   try {
-    st = fs31.statSync(file);
+    st = fs32.statSync(file);
   } catch {
     return "No file at that path.";
   }
@@ -32589,7 +35074,7 @@ function checkSwatchPath(file) {
   return null;
 }
 function briefPath(projectPath) {
-  return path32.join(path32.dirname(projectPath), `${path32.basename(projectPath, path32.extname(projectPath))}.brief.json`);
+  return path33.join(path33.dirname(projectPath), `${path33.basename(projectPath, path33.extname(projectPath))}.brief.json`);
 }
 function isEmpty(v) {
   if (v === void 0 || v === null || v === "") return true;
@@ -32599,7 +35084,7 @@ function isEmpty(v) {
 }
 function readBrief(file) {
   try {
-    const parsed = JSON.parse(fs31.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs32.readFileSync(file, "utf8"));
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
@@ -32688,7 +35173,7 @@ async function parseSwatches(file, ctx) {
     return { ok: false, error: "swatch_parse_failed", message: err instanceof Error ? err.message : String(err) };
   }
   const conv = convertSwatches(raw.values ?? []);
-  const report = {
+  const report2 = {
     path: file,
     ase_version: raw.majorVersion != null ? `${raw.majorVersion}.${raw.minorVersion ?? 0}` : void 0,
     swatch_count: raw.count ?? (raw.values ?? []).length,
@@ -32702,17 +35187,17 @@ async function parseSwatches(file, ctx) {
     note: "The .ase file holds no colour names, so the colours are numbered in file order (swatches[].index). CMYK and LAB are converted without colour profiles: approximate." + (conv.colors.length > 12 ? " brand_colors holds at most 12 colours: only the first free slots are filled." : ""),
     next: "Show these colours to the user (ae_ask_user) and, on a yes, call ae_brief again with import_swatches.confirm true and expect.project_path."
   };
-  return { ok: true, report, colors: conv.colors };
+  return { ok: true, report: report2, colors: conv.colors };
 }
 function isLinear(c) {
   return c[0] === 0 && c[1] === 0 && c[2] === 1 && c[3] === 1;
 }
-var fs31, path32, clamp01, isNum, toHex, encodeSrgb, MAX_SWATCH_FILE_BYTES, BriefFieldsSchema, AeBriefSchema, BRIEF_FIELDS, BRIEF_QUESTIONS, AeTasteSchema, briefTools;
+var fs32, path33, clamp01, isNum, toHex, encodeSrgb, MAX_SWATCH_FILE_BYTES, BriefFieldsSchema, AeBriefSchema, BRIEF_FIELDS, BRIEF_QUESTIONS, AeTasteSchema, briefTools;
 var init_brief = __esm({
   "src/tools/ext/brief.ts"() {
     "use strict";
-    fs31 = __toESM(require("node:fs"), 1);
-    path32 = __toESM(require("node:path"), 1);
+    fs32 = __toESM(require("node:fs"), 1);
+    path33 = __toESM(require("node:path"), 1);
     init_zod();
     init_jsx();
     init_motion_spec();
@@ -32848,8 +35333,8 @@ var init_brief = __esm({
           }
           if (writes && file && brief) {
             const tmp = `${file}.tmp-${process.pid}`;
-            fs31.writeFileSync(tmp, JSON.stringify(brief, null, 2), { encoding: "utf8", mode: 384 });
-            fs31.renameSync(tmp, file);
+            fs32.writeFileSync(tmp, JSON.stringify(brief, null, 2), { encoding: "utf8", mode: 384 });
+            fs32.renameSync(tmp, file);
             saved = true;
           }
           const missing = missingFields(brief);
@@ -33648,14 +36133,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path63, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path64, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path63 }
+    property: { name: s.property.name, path: path64 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -33663,7 +36148,7 @@ function reviewProperty(s, analysis, speeds, path63, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path63,
+      path: path64,
       keys,
       ease: easeArg,
       ...extra2,
@@ -33961,14 +36446,14 @@ async function runQueued2(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var crypto9, fs32, path33, MAX_SHEET_FRAMES, MAX_SHEET_EDGE, SHEET_GAP, SHEET_BG, FLAG_COLOUR, AeContactSheetSchema, DIM_COLOURS, SPEED_COLOUR, KEY_COLOUR, KEY_LINE, PANEL_BG, GRID_COLOUR, AXIS_LABEL, AeMotionGraphSchema, r34, MOTION_MATCH_NAMES, SEVERITY_ORDER, isMoving, OVERSHOOT_SETTLE_TOLERANCE_PCT, TRANSFORM_MATCH_NAMES, r12, AeMotionReviewSchema, motionTools;
+var crypto10, fs33, path34, MAX_SHEET_FRAMES, MAX_SHEET_EDGE, SHEET_GAP, SHEET_BG, FLAG_COLOUR, AeContactSheetSchema, DIM_COLOURS, SPEED_COLOUR, KEY_COLOUR, KEY_LINE, PANEL_BG, GRID_COLOUR, AXIS_LABEL, AeMotionGraphSchema, r34, MOTION_MATCH_NAMES, SEVERITY_ORDER, isMoving, OVERSHOOT_SETTLE_TOLERANCE_PCT, TRANSFORM_MATCH_NAMES, r12, AeMotionReviewSchema, motionTools;
 var init_motion = __esm({
   "src/tools/ext/motion.ts"() {
     "use strict";
     init_segment_profile();
-    crypto9 = __toESM(require("node:crypto"), 1);
-    fs32 = __toESM(require("node:fs"), 1);
-    path33 = __toESM(require("node:path"), 1);
+    crypto10 = __toESM(require("node:crypto"), 1);
+    fs33 = __toESM(require("node:fs"), 1);
+    path34 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -34090,7 +36575,7 @@ var init_motion = __esm({
         schema: AeContactSheetSchema,
         handler: async (args, ctx) => {
           const framesDir = defaultFramesDir();
-          fs32.mkdirSync(framesDir, { recursive: true });
+          fs33.mkdirSync(framesDir, { recursive: true });
           const opId = ctx.bridge.newOpId();
           const captured = await runQueued2(ctx, `ae_contact_sheet(${args.comp_id})`, opId, async () => {
             const compResp = await ctx.bridge.evalRaw({
@@ -34148,11 +36633,11 @@ var init_motion = __esm({
             frames.push({ index: index2, frame: shot.frame, time: shot.time, path: shot.path, flags: analysis.flags });
           });
           const sheet = buildContactSheet(tiles, layout);
-          const sheetPath = path33.join(
+          const sheetPath = path34.join(
             framesDir,
-            `contact_c${args.comp_id}_${Date.now()}_${crypto9.randomBytes(4).toString("hex")}.png`
+            `contact_c${args.comp_id}_${Date.now()}_${crypto10.randomBytes(4).toString("hex")}.png`
           );
-          fs32.writeFileSync(sheetPath, encodePng(sheet));
+          fs33.writeFileSync(sheetPath, encodePng(sheet));
           return {
             ok: true,
             path: sheetPath,
@@ -34198,12 +36683,12 @@ var init_motion = __esm({
           const width = args.width ?? 960;
           const height = args.height ?? 540;
           const framesDir = defaultFramesDir();
-          fs32.mkdirSync(framesDir, { recursive: true });
-          const graphPath = path33.join(
+          fs33.mkdirSync(framesDir, { recursive: true });
+          const graphPath = path34.join(
             framesDir,
-            `graph_c${args.comp_id}_${Date.now()}_${crypto9.randomBytes(4).toString("hex")}.png`
+            `graph_c${args.comp_id}_${Date.now()}_${crypto10.randomBytes(4).toString("hex")}.png`
           );
-          fs32.writeFileSync(graphPath, encodePng(renderMotionGraph(samples, speeds, width, height)));
+          fs33.writeFileSync(graphPath, encodePng(renderMotionGraph(samples, speeds, width, height)));
           return {
             ok: true,
             path: graphPath,
@@ -34794,13 +37279,13 @@ function layoutFields(l) {
     ...lay.camera ? { camera: lay.camera } : {}
   };
 }
-var crypto10, fs33, path34, AeDescribeCompSchema, r13, fmtTime, plural, ROLE_ORDER, VISIBLE_ROLES, BEAT_JOIN_GAP, MAX_BEAT_SPAN, LONG_ACTION_MIN, LONG_ACTION_SHARE, MERGE_GAP, MATCH_KIND, NAME_CLIP, clipName, MAX_SUMMARY, BEAT_TEXT_BUDGET, quoteList, ref, MAX_STACK_RUNS, MAX_BEATS, MAX_THROUGHOUT, ROLE_COLORS, MAX_GANTT_ROWS, TICK_STEPS, describeTools;
+var crypto11, fs34, path35, AeDescribeCompSchema, r13, fmtTime, plural, ROLE_ORDER, VISIBLE_ROLES, BEAT_JOIN_GAP, MAX_BEAT_SPAN, LONG_ACTION_MIN, LONG_ACTION_SHARE, MERGE_GAP, MATCH_KIND, NAME_CLIP, clipName, MAX_SUMMARY, BEAT_TEXT_BUDGET, quoteList, ref, MAX_STACK_RUNS, MAX_BEATS, MAX_THROUGHOUT, ROLE_COLORS, MAX_GANTT_ROWS, TICK_STEPS, describeTools;
 var init_describe = __esm({
   "src/tools/ext/describe.ts"() {
     "use strict";
-    crypto10 = __toESM(require("node:crypto"), 1);
-    fs33 = __toESM(require("node:fs"), 1);
-    path34 = __toESM(require("node:path"), 1);
+    crypto11 = __toESM(require("node:crypto"), 1);
+    fs34 = __toESM(require("node:fs"), 1);
+    path35 = __toESM(require("node:path"), 1);
     init_zod();
     init_render();
     init_motion();
@@ -34922,9 +37407,9 @@ var init_describe = __esm({
             try {
               const { png, info } = drawGantt(raw);
               const dir = defaultFramesDir();
-              fs33.mkdirSync(dir, { recursive: true });
-              const file = path34.join(dir, `describe_c${raw.comp.id}_${Date.now()}_${crypto10.randomBytes(4).toString("hex")}.png`);
-              fs33.writeFileSync(file, encodePng(png));
+              fs34.mkdirSync(dir, { recursive: true });
+              const file = path35.join(dir, `describe_c${raw.comp.id}_${Date.now()}_${crypto11.randomBytes(4).toString("hex")}.png`);
+              fs34.writeFileSync(file, encodePng(png));
               out.gantt = { path: file, ...info };
               if (info.rows_truncated) out.truncated = true;
             } catch (e) {
@@ -34941,29 +37426,29 @@ var init_describe = __esm({
 // src/tools/ext/verify.ts
 function looksLikeSequence(file) {
   if (!STILL.test(file)) return false;
-  const base = path35.basename(file);
+  const base = path36.basename(file);
   if (!/[._-]\d{3,}\.[^.]+$/.test(base)) return false;
   const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(base);
   if (!m) return false;
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`^${esc(m[1])}\\d{${m[2].length}}${esc(m[3])}$`, "i");
   try {
-    return fs34.readdirSync(path35.dirname(file)).some((n) => n !== base && re.test(n));
+    return fs35.readdirSync(path36.dirname(file)).some((n) => n !== base && re.test(n));
   } catch {
     return false;
   }
 }
 function firstFrameOf(output) {
-  if (!/\[#+\]/.test(output)) return fs34.existsSync(output) ? output : null;
-  const dir = path35.dirname(output);
-  const base = path35.basename(output);
+  if (!/\[#+\]/.test(output)) return fs35.existsSync(output) ? output : null;
+  const dir = path36.dirname(output);
+  const base = path36.basename(output);
   const m = /^(.*)\[(#+)\](.*)$/.exec(base);
   if (!m) return null;
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`^${esc(m[1])}(\\d{${m[2].length},})${esc(m[3])}$`, "i");
   try {
-    const frames = fs34.readdirSync(dir).filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, void 0, { numeric: true }));
-    return frames.length ? path35.join(dir, frames[0]) : null;
+    const frames = fs35.readdirSync(dir).filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, void 0, { numeric: true }));
+    return frames.length ? path36.join(dir, frames[0]) : null;
   } catch {
     return null;
   }
@@ -35005,7 +37490,7 @@ function checkJobOutputs(paths, startedAt) {
     let size = 0;
     let mtime = 0;
     try {
-      const st = fs34.statSync(file);
+      const st = fs35.statSync(file);
       size = st.size;
       mtime = st.mtimeMs;
     } catch {
@@ -35060,8 +37545,8 @@ function createVerifyTools(options = {}) {
           jobIsSequence = /\[#+\]/.test(outputPath);
           if (job.start_frame !== void 0 && job.end_frame !== void 0) jobFrames = job.end_frame - job.start_frame + 1;
         }
-        if (!file || !path35.isAbsolute(file) || !fs34.existsSync(file)) return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${file}` };
-        const stat = fs34.statSync(file);
+        if (!file || !path36.isAbsolute(file) || !fs35.existsSync(file)) return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${file}` };
+        const stat = fs35.statSync(file);
         if (stat.size === 0) return { ok: false, error: "empty", message: `${file} is empty.` };
         if (args.comp_id === void 0 && jobCompId === void 0 && !compName) {
           return {
@@ -35153,12 +37638,12 @@ function createVerifyTools(options = {}) {
     }
   ];
 }
-var fs34, path35, AeVerifyRenderSchema, STILL, verifyTools;
+var fs35, path36, AeVerifyRenderSchema, STILL, verifyTools;
 var init_verify = __esm({
   "src/tools/ext/verify.ts"() {
     "use strict";
-    fs34 = __toESM(require("node:fs"), 1);
-    path35 = __toESM(require("node:path"), 1);
+    fs35 = __toESM(require("node:fs"), 1);
+    path36 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -35258,7 +37743,7 @@ function measureFrame(png, index2 = 0) {
   const bx = Math.max(2, Math.round(w * EDGE_BAND));
   const by = Math.max(2, Math.round(h * EDGE_BAND));
   let lumaSum = 0;
-  let clip6 = 0;
+  let clip7 = 0;
   let top = 0;
   let bottom = 0;
   let left = 0;
@@ -35274,7 +37759,7 @@ function measureFrame(png, index2 = 0) {
       const a = data[i + 3];
       const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       lumaSum += luma * a / 255;
-      if (a >= 250 && (r >= 254 || g >= 254 || b >= 254)) clip6++;
+      if (a >= 250 && (r >= 254 || g >= 254 || b >= 254)) clip7++;
       const inLeft = x < bx;
       const inRight = x >= w - bx;
       if (inTop || inBottom || inLeft || inRight) {
@@ -35291,11 +37776,11 @@ function measureFrame(png, index2 = 0) {
   const total2 = Math.max(1, w * h);
   const round42 = (n) => Math.round(n * 1e4) / 1e4;
   return {
-    hash: crypto11.createHash("md5").update(data).digest("hex"),
+    hash: crypto12.createHash("md5").update(data).digest("hex"),
     kind,
     flags: analysis.flags,
     mean_luma: round42(lumaSum / (255 * total2)),
-    clip_frac: round42(clip6 / total2),
+    clip_frac: round42(clip7 / total2),
     edges: {
       top: round42(top / Math.max(1, by * w)),
       bottom: round42(bottom / Math.max(1, by * w)),
@@ -35663,8 +38148,8 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
   const verdict = verdictOf(findings);
   const curve = measured.pairs.map((p) => ({ time: p.a_time, diff: p.mean_abs_diff, luma: p.a.mean_luma }));
   const bad4 = findings.filter((f) => f.severity !== "info" && f.time !== void 0).map((f) => f.time);
-  fs35.mkdirSync(framesDir, { recursive: true });
-  const stamp3 = `${Date.now()}_${crypto11.randomBytes(4).toString("hex")}`;
+  fs36.mkdirSync(framesDir, { recursive: true });
+  const stamp3 = `${Date.now()}_${crypto12.randomBytes(4).toString("hex")}`;
   const frameSize = measured.pairs[0] ? { width: measured.pairs[0].a.width, height: measured.pairs[0].a.height } : { width: prep.size.width, height: prep.size.height };
   let chart = null;
   let sheet = null;
@@ -35674,8 +38159,8 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
   try {
     if (curve.length > 0) {
       const png = drawScrubChart(curve, { start: prep.start, end: prep.end }, prep.cuts.slice(0, MAX_LIST2), bad4);
-      const chartPath = path36.join(framesDir, `scrub_chart_${stamp3}.png`);
-      fs35.writeFileSync(chartPath, encodePng(png));
+      const chartPath = path37.join(framesDir, `scrub_chart_${stamp3}.png`);
+      fs36.writeFileSync(chartPath, encodePng(png));
       chart = { path: chartPath, width: png.width, height: png.height };
     }
   } catch (err) {
@@ -35684,8 +38169,8 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
   try {
     const built2 = buildSuspectSheet(cap2.captured, findings, args.max_suspects ?? 6, frameSize);
     if (built2) {
-      const sheetPath = path36.join(framesDir, `scrub_suspects_${stamp3}.png`);
-      fs35.writeFileSync(sheetPath, encodePng(built2.png));
+      const sheetPath = path37.join(framesDir, `scrub_suspects_${stamp3}.png`);
+      fs36.writeFileSync(sheetPath, encodePng(built2.png));
       sheet = { path: sheetPath, width: built2.png.width, height: built2.png.height, suspects: built2.shown.length };
       shown = built2.shown;
       for (const s of built2.shown) for (const p of s.paths) kept.add(p);
@@ -35697,7 +38182,7 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
     for (const c of cap2.captured) {
       if (c && !kept.has(c.path)) {
         try {
-          fs35.unlinkSync(c.path);
+          fs36.unlinkSync(c.path);
         } catch {
         }
       }
@@ -35737,7 +38222,7 @@ function resolveRange(args, base) {
 async function scrubComp(args, ctx) {
   const compId = args.comp_id;
   const framesDir = defaultFramesDir();
-  fs35.mkdirSync(framesDir, { recursive: true });
+  fs36.mkdirSync(framesDir, { recursive: true });
   const opId = ctx.bridge.newOpId();
   const run = await runQueued3(ctx, `ae_scrub_check(${compId})`, opId, async () => {
     const infoResp = await ctx.bridge.evalRaw({
@@ -35779,8 +38264,8 @@ async function scrubComp(args, ctx) {
 }
 async function scrubFile(args, ctx) {
   const file = args.path;
-  if (!path36.isAbsolute(file) || !fs35.existsSync(file)) return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${file}` };
-  const stat = fs35.statSync(file);
+  if (!path37.isAbsolute(file) || !fs36.existsSync(file)) return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${file}` };
+  const stat = fs36.statSync(file);
   if (!stat.isFile() || stat.size === 0) return { ok: false, error: "empty", message: `${file} is not a file with content.` };
   const sequence = STILL_FILE.test(file) && (args.sequence ?? looksLikeSequence(file));
   const jsxPath = file.replace(/\\/g, "/");
@@ -35788,7 +38273,7 @@ async function scrubFile(args, ctx) {
   let sequenceInfo = null;
   if (sequence) {
     try {
-      sequenceInfo = sequenceGaps2(fs35.readdirSync(path36.dirname(file)), path36.basename(file));
+      sequenceInfo = sequenceGaps2(fs36.readdirSync(path37.dirname(file)), path37.basename(file));
     } catch {
       sequenceInfo = null;
     }
@@ -35803,7 +38288,7 @@ async function scrubFile(args, ctx) {
     }
   }
   const framesDir = defaultFramesDir();
-  fs35.mkdirSync(framesDir, { recursive: true });
+  fs36.mkdirSync(framesDir, { recursive: true });
   ctx.quarantine.assertClear();
   const opId = ctx.bridge.newOpId();
   const expect = { project_path: args.expect.project_path, comp_id: args.expect?.comp_id };
@@ -35930,13 +38415,13 @@ async function scrubFile(args, ctx) {
   const result = finish(args, prep, plan2, cap2, [...extra2, ...sizeFindings(prep.size, args.expected_size, true)], framesDir);
   return { ...result, ...project2 };
 }
-var crypto11, fs35, path36, SCRUB_MAX_SAMPLES, MAX_LIST2, SAMPLE_PHASE, ScrubThresholdsSchema, DEFAULT_THRESHOLDS, AeScrubCheckSchema, EDGE_BAND, SEVERITY_ORDER2, secs2, median2, pairKind, KIND_TEXT, CHART_BG, CHART_GRID, CHART_DIFF, CHART_LUMA, CHART_CUT, CHART_BAD, labelText, round22, STILL_FILE, scrubTools;
+var crypto12, fs36, path37, SCRUB_MAX_SAMPLES, MAX_LIST2, SAMPLE_PHASE, ScrubThresholdsSchema, DEFAULT_THRESHOLDS, AeScrubCheckSchema, EDGE_BAND, SEVERITY_ORDER2, secs2, median2, pairKind, KIND_TEXT, CHART_BG, CHART_GRID, CHART_DIFF, CHART_LUMA, CHART_CUT, CHART_BAD, labelText, round22, STILL_FILE, scrubTools;
 var init_scrub = __esm({
   "src/tools/ext/scrub.ts"() {
     "use strict";
-    crypto11 = __toESM(require("node:crypto"), 1);
-    fs35 = __toESM(require("node:fs"), 1);
-    path36 = __toESM(require("node:path"), 1);
+    crypto12 = __toESM(require("node:crypto"), 1);
+    fs36 = __toESM(require("node:fs"), 1);
+    path37 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -36189,12 +38674,12 @@ function pathChecksum(p) {
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path63, m) {
+function comparePoints(expected, actual, path64, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path63}[${i}]`, expected: e, actual: a, message: `${path63} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path64}[${i}]`, expected: e, actual: a, message: `${path64} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -36669,14 +39154,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path63 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path63) return path63;
+          const path64 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path64) return path64;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path63.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path64.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path63, operators: ops.result };
+          return { ...path64, operators: ops.result };
         }
       },
       {
@@ -36685,24 +39170,24 @@ var init_paths = __esm({
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
           let current = null;
-          let path63;
+          let path64;
           try {
             if (args.operation === "set") {
-              path63 = toPathData(args.path);
+              path64 = toPathData(args.path);
             } else {
               current = await readPath(ctx, "ae_path_write", args);
               if (!current) return badArgs("The path could not be read.");
               if (current.path.truncated) return badArgs(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
               if (current.numKeys > 0 && args.time === void 0) return badArgs(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
               if (current.expression.enabled) return badArgs("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path63 = applyPathOperation(args, toData(current));
+              path64 = applyPathOperation(args, toData(current));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path63.vertices.length, path: path63, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path64.vertices.length, path: path64, source: current?.path };
           }
           const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
           return runGuardedWrite(ctx, {
@@ -36716,7 +39201,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path63,
+                path: path64,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -36726,7 +39211,7 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(path63, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(path64, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
         }
@@ -37088,7 +39573,7 @@ function pathKey2(p, caseInsensitive = WIN_OR_MAC) {
 function safeSegment(name, max = 120) {
   let s = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
   if (!s || s === "." || s === "..") s = "_";
-  const ext2 = path37.extname(s);
+  const ext2 = path38.extname(s);
   const stem2 = ext2 ? s.slice(0, -ext2.length) : s;
   const room = Math.max(1, max - ext2.length);
   let out = (stem2.length > room ? stem2.slice(0, room) : stem2) + ext2;
@@ -37116,20 +39601,20 @@ function matchFrames(names, base, caseInsensitive = WIN_OR_MAC) {
 }
 async function resolveSource(file, sequence) {
   let warning;
-  if (sequence && splitFrameName(path37.basename(file))) {
-    const dir = path37.dirname(file);
+  if (sequence && splitFrameName(path38.basename(file))) {
+    const dir = path38.dirname(file);
     let names = [];
     try {
-      names = await fs36.promises.readdir(dir);
+      names = await fs37.promises.readdir(dir);
     } catch {
       names = [];
     }
-    const frames = matchFrames(names, path37.basename(file));
+    const frames = matchFrames(names, path38.basename(file));
     if (frames.length > 0) {
       const files = [];
       try {
         for (let i = 0; i < frames.length; i += 64) {
-          files.push(...await Promise.all(frames.slice(i, i + 64).map((f) => statFile2(path37.join(dir, f.name)))));
+          files.push(...await Promise.all(frames.slice(i, i + 64).map((f) => statFile2(path38.join(dir, f.name)))));
         }
       } catch (err) {
         return { files: [], error: `a frame could not be read: ${err instanceof Error ? err.message : String(err)}` };
@@ -37139,18 +39624,18 @@ async function resolveSource(file, sequence) {
       const distinct = new Set(frames.map((f) => f.number)).size;
       const numbers2 = [...new Set(frames.map((f) => f.number))];
       const where = missingRanges(numbers2, MAX_GAP_RANGES);
-      const own = splitFrameName(path37.basename(file));
+      const own = splitFrameName(path38.basename(file));
       const digits = own && own.digits.length > 1 && own.digits.startsWith("0") ? own.digits.length : 0;
       const res = {
         files,
         frames: { count: frames.length, first, last, gaps: Math.max(0, last - first + 1 - distinct), missing_ranges: where.ranges, ranges_truncated: where.truncated, digits }
       };
-      if (files.length === 1) res.warning = `${path37.basename(file)} is an image sequence in AE but only one frame was found next to it: one file is collected`;
+      if (files.length === 1) res.warning = `${path38.basename(file)} is an image sequence in AE but only one frame was found next to it: one file is collected`;
       return res;
     }
-    warning = `the frames next to ${path37.basename(file)} could not be listed: only this file is collected`;
+    warning = `the frames next to ${path38.basename(file)} could not be listed: only this file is collected`;
   } else if (sequence) {
-    warning = `${path37.basename(file)} is an image sequence in AE but its name has no frame number: only this file is collected`;
+    warning = `${path38.basename(file)} is an image sequence in AE but its name has no frame number: only this file is collected`;
   }
   try {
     const one = { files: [await statFile2(file)] };
@@ -37162,9 +39647,9 @@ async function resolveSource(file, sequence) {
   }
 }
 function sourceKey(file, sequence) {
-  const f = sequence ? splitFrameName(path37.basename(file)) : null;
+  const f = sequence ? splitFrameName(path38.basename(file)) : null;
   if (!f) return pathKey2(file);
-  return `${pathKey2(path37.dirname(file))}/${pathKey2(f.prefix)}#${pathKey2(f.suffix)}`;
+  return `${pathKey2(path38.dirname(file))}/${pathKey2(f.prefix)}#${pathKey2(f.suffix)}`;
 }
 function planCollect(entries2, resolved, opts = {}) {
   const refs = [];
@@ -37212,17 +39697,17 @@ function planCollect(entries2, resolved, opts = {}) {
         let destDir = base;
         let destFirst = "";
         if (res.files.length > 0) {
-          if (ref3.sequence && res.files.length >= 1 && splitFrameName(path37.basename(ref3.file))) {
-            const folder = unique(takenDirs, `${base}/${safeSegment(path37.basename(path37.dirname(ref3.file)) || "sequence")}`, (r) => [r, ""]);
+          if (ref3.sequence && res.files.length >= 1 && splitFrameName(path38.basename(ref3.file))) {
+            const folder = unique(takenDirs, `${base}/${safeSegment(path38.basename(path38.dirname(ref3.file)) || "sequence")}`, (r) => [r, ""]);
             destDir = folder;
-            destFirst = `${folder}/${safeSegment(path37.basename(res.files[0].path))}`;
+            destFirst = `${folder}/${safeSegment(path38.basename(res.files[0].path))}`;
           } else {
-            const rel = unique(takenFiles, `${base}/${safeSegment(path37.basename(ref3.file))}`, (r) => {
-              const ext2 = path37.extname(r);
+            const rel = unique(takenFiles, `${base}/${safeSegment(path38.basename(ref3.file))}`, (r) => {
+              const ext2 = path38.extname(r);
               return [ext2 ? r.slice(0, -ext2.length) : r, ext2];
             });
             destFirst = rel;
-            destDir = path37.posix.dirname(rel);
+            destDir = path38.posix.dirname(rel);
           }
         }
         phys = { dest_dir: destDir, dest_first: destFirst };
@@ -37277,7 +39762,7 @@ function planCollect(entries2, resolved, opts = {}) {
     const roleOf = plan2.sources.some((o) => o.key === g.key && o.role === "main") ? "main" : "proxy";
     for (let i = 0; i < res.files.length; i++) {
       const f = res.files[i];
-      const rel = res.files.length === 1 ? g.dest_first : `${dir}/${safeSegment(path37.basename(f.path))}`;
+      const rel = res.files.length === 1 ? g.dest_first : `${dir}/${safeSegment(path38.basename(f.path))}`;
       plan2.files.push({ source: f.path, path: rel, bytes: f.bytes, mtime_ms: f.mtimeMs, role: roleOf, item_ids: [...ids] });
       plan2.bytes += f.bytes;
     }
@@ -37300,9 +39785,9 @@ async function writeZip(zipPath, inputs, opts = {}) {
     for (const input of inputs) {
       const name = Buffer.from(input.name, "utf8");
       if (name.length > 65535) throw new Error(`zip name too long: ${input.name.slice(0, 80)}`);
-      const size = input.data ? input.data.length : (await fs36.promises.stat(input.file)).size;
+      const size = input.data ? input.data.length : (await fs37.promises.stat(input.file)).size;
       const zip64 = opts.forceZip64 === true || size >= ZIP64_AT;
-      const ext2 = path37.extname(input.name).toLowerCase();
+      const ext2 = path38.extname(input.name).toLowerCase();
       const method = STORED_EXT.has(ext2) || size === 0 ? 0 : 8;
       const { time, date } = dosDateTime(input.mtime);
       const offset = out.offset;
@@ -37341,7 +39826,7 @@ async function writeZip(zipPath, inputs, opts = {}) {
           out.write(chunk).then(() => cb(), cb);
         }
       });
-      const source = input.data ? import_node_stream.Readable.from([input.data]) : fs36.createReadStream(input.file);
+      const source = input.data ? import_node_stream.Readable.from([input.data]) : fs37.createReadStream(input.file);
       if (method === 8) await (0, import_promises.pipeline)(source, counter, zlib.createDeflateRaw({ level: 6 }), sink);
       else await (0, import_promises.pipeline)(source, counter, sink);
       if (!zip64 && (usize >= U32_MAX || csize >= U32_MAX)) throw new Error(`${input.name} grew past 4 GB while it was zipped`);
@@ -37412,16 +39897,16 @@ async function writeZip(zipPath, inputs, opts = {}) {
     await out.write(e);
     const total2 = out.offset;
     await out.close();
-    await fs36.promises.rename(part2, zipPath);
+    await fs37.promises.rename(part2, zipPath);
     return { path: zipPath, entries: central.length, bytes: total2, zip64: needZip64 || central.some((r) => r.zip64) };
   } catch (err) {
     await out.close().catch(() => void 0);
-    await fs36.promises.rm(part2, { force: true }).catch(() => void 0);
+    await fs37.promises.rm(part2, { force: true }).catch(() => void 0);
     throw err;
   }
 }
 async function readZipDirectory(zipPath) {
-  const fh = await fs36.promises.open(zipPath, "r");
+  const fh = await fs37.promises.open(zipPath, "r");
   try {
     const size = (await fh.stat()).size;
     const tailLen = Math.min(size, 65557 + 20);
@@ -37504,7 +39989,7 @@ async function verifyZip(zipPath, expected) {
   } catch (err) {
     return { ok: false, entries: 0, zip64: false, errors: [`the central directory could not be read: ${err instanceof Error ? err.message : String(err)}`] };
   }
-  const fh = await fs36.promises.open(zipPath, "r");
+  const fh = await fs37.promises.open(zipPath, "r");
   const seen = /* @__PURE__ */ new Set();
   try {
     for (const e of dir.entries) {
@@ -37517,11 +40002,11 @@ async function verifyZip(zipPath, expected) {
       }
       const start = e.offset + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28);
       const crc = new Crc32();
-      const sha = crypto12.createHash("sha1");
+      const sha = crypto13.createHash("sha1");
       let n = 0;
       try {
         if (e.csize > 0) {
-          const raw = fs36.createReadStream(zipPath, { start, end: start + e.csize - 1 });
+          const raw = fs37.createReadStream(zipPath, { start, end: start + e.csize - 1 });
           const stream = e.method === 8 ? raw.pipe(zlib.createInflateRaw()) : e.method === 0 ? raw : null;
           if (!stream) {
             note(`${e.name}: unsupported method ${e.method}`);
@@ -37555,9 +40040,9 @@ async function verifyZip(zipPath, expected) {
   return { ok: errors.length === 0, entries: dir.entries.length, zip64: dir.zip64, errors };
 }
 async function sha1File(p) {
-  const h = crypto12.createHash("sha1");
+  const h = crypto13.createHash("sha1");
   await (0, import_promises.pipeline)(
-    fs36.createReadStream(p),
+    fs37.createReadStream(p),
     new import_node_stream.Writable({
       write(chunk, _enc, cb) {
         h.update(chunk);
@@ -37568,9 +40053,9 @@ async function sha1File(p) {
   return h.digest("hex");
 }
 async function copyHashed(src, dest, mtimeMs) {
-  await fs36.promises.mkdir(path37.dirname(dest), { recursive: true });
+  await fs37.promises.mkdir(path38.dirname(dest), { recursive: true });
   const part2 = `${dest}.part`;
-  const hash = crypto12.createHash("sha1");
+  const hash = crypto13.createHash("sha1");
   let bytes = 0;
   const tap = new import_node_stream.Transform({
     transform(chunk, _enc, cb) {
@@ -37580,12 +40065,12 @@ async function copyHashed(src, dest, mtimeMs) {
     }
   });
   try {
-    await (0, import_promises.pipeline)(fs36.createReadStream(src), tap, fs36.createWriteStream(part2));
-    await fs36.promises.rename(part2, dest);
+    await (0, import_promises.pipeline)(fs37.createReadStream(src), tap, fs37.createWriteStream(part2));
+    await fs37.promises.rename(part2, dest);
     const when = new Date(mtimeMs);
-    await fs36.promises.utimes(dest, when, when).catch(() => void 0);
+    await fs37.promises.utimes(dest, when, when).catch(() => void 0);
   } catch (err) {
-    await fs36.promises.rm(part2, { force: true }).catch(() => void 0);
+    await fs37.promises.rm(part2, { force: true }).catch(() => void 0);
     throw err;
   }
   return { sha1: hash.digest("hex"), bytes };
@@ -37594,27 +40079,27 @@ function buildMappings(m, dest) {
   const out = [];
   for (const s of m.sources) {
     if (!s.dest_first) continue;
-    const to = path37.join(dest, ...s.dest_first.split("/"));
+    const to = path38.join(dest, ...s.dest_first.split("/"));
     for (const from of s.ae_files) out.push({ from, to, sequence: s.sequence, role: s.role, item_ids: s.item_ids });
   }
   return out;
 }
 function manifestPath(dest) {
-  return path37.join(dest, "manifest.json");
+  return path38.join(dest, "manifest.json");
 }
-async function readManifest(dest) {
+async function readManifest2(dest) {
   try {
-    const m = JSON.parse(await fs36.promises.readFile(manifestPath(dest), "utf8"));
+    const m = JSON.parse(await fs37.promises.readFile(manifestPath(dest), "utf8"));
     return m && m.version === 1 && Array.isArray(m.files) && Array.isArray(m.sources) ? m : null;
   } catch {
     return null;
   }
 }
 async function writeFileAtomic(p, text) {
-  await fs36.promises.mkdir(path37.dirname(p), { recursive: true });
+  await fs37.promises.mkdir(path38.dirname(p), { recursive: true });
   const tmp = `${p}.tmp`;
-  await fs36.promises.writeFile(tmp, text, "utf8");
-  await fs36.promises.rename(tmp, p);
+  await fs37.promises.writeFile(tmp, text, "utf8");
+  await fs37.promises.rename(tmp, p);
 }
 function diffManifests(prev, files) {
   if (!prev) return null;
@@ -37663,23 +40148,23 @@ async function resolveAll(entries2, opts) {
   return out;
 }
 function destFolder(project2, dest) {
-  return path37.resolve(dest ?? path37.join(path37.dirname(project2), "_collect"));
+  return path38.resolve(dest ?? path38.join(path38.dirname(project2), "_collect"));
 }
 function destProblem(dest) {
-  if (dest !== void 0 && !path37.isAbsolute(dest)) return `dest must be an absolute path (got "${dest}"): a relative one would resolve against the panel's own working folder.`;
+  if (dest !== void 0 && !path38.isAbsolute(dest)) return `dest must be an absolute path (got "${dest}"): a relative one would resolve against the panel's own working folder.`;
   return null;
 }
 async function inspectDest(dest) {
   let st;
   try {
-    st = await fs36.promises.stat(dest);
+    st = await fs37.promises.stat(dest);
   } catch {
     return { exists: false, isDir: false, empty: true, manifest: null };
   }
   if (!st.isDirectory()) return { exists: true, isDir: false, empty: false, manifest: null };
-  const names = await fs36.promises.readdir(dest).catch(() => []);
+  const names = await fs37.promises.readdir(dest).catch(() => []);
   const onlyOwnReports = names.length > 0 && names.every((n) => OWN_REPORT_FILES.has(n.toLowerCase()));
-  return { exists: true, isDir: true, empty: names.length === 0 || onlyOwnReports, manifest: await readManifest(dest) };
+  return { exists: true, isDir: true, empty: names.length === 0 || onlyOwnReports, manifest: await readManifest2(dest) };
 }
 function savedProblem(state) {
   if (state.project_path === "<unsaved>") return "The project has never been saved, so there is no .aep to copy. Name it first with ae_save and save_as: { path }.";
@@ -37735,11 +40220,11 @@ async function collectFilesBody(args, ctx, hold) {
   const problem = savedProblem(state);
   if (problem) return bad2(problem);
   const project2 = state.project_path;
-  if (!fs36.existsSync(project2)) return bad2(`The project file is not on disk: ${project2}`);
+  if (!fs37.existsSync(project2)) return bad2(`The project file is not on disk: ${project2}`);
   const badDest = destProblem(args.dest);
   if (badDest) return bad2(badDest);
   const dest = destFolder(project2, args.dest);
-  const aepDest = path37.join(dest, path37.basename(project2));
+  const aepDest = path38.join(dest, path38.basename(project2));
   if (pathKey2(aepDest) === pathKey2(project2)) return bad2("dest is the project's own folder: the copy would overwrite the .aep. Pick another folder.");
   const dry = args.dry_run !== false;
   const destInfo = await inspectDest(dest);
@@ -37780,11 +40265,11 @@ async function collectFilesBody(args, ctx, hold) {
   const plan2 = planCollect(foot.entries, resolved, args);
   const warnings = [];
   if (destIssue) warnings.push(destIssue);
-  const longest = plan2.files.reduce((n, f) => Math.max(n, path37.join(dest, f.path).length), 0);
+  const longest = plan2.files.reduce((n, f) => Math.max(n, path38.join(dest, f.path).length), 0);
   if (process.platform === "win32" && longest > 240) warnings.push(`Some collected paths are ${longest} characters long; Windows may refuse paths past 259. Pick a shorter dest.`);
-  const sameFolder = plan2.files.filter((f) => pathKey2(path37.join(dest, f.path)) === pathKey2(f.source));
+  const sameFolder = plan2.files.filter((f) => pathKey2(path38.join(dest, f.path)) === pathKey2(f.source));
   if (sameFolder.length) warnings.push(`${sameFolder.length} file(s) already sit at their collected path: they are left alone.`);
-  const projectBytes = fs36.statSync(project2).size;
+  const projectBytes = fs37.statSync(project2).size;
   const summary3 = summarisePlan(plan2, foot.noFile, warnings);
   if (dry) {
     return {
@@ -37805,8 +40290,8 @@ async function collectFilesBody(args, ctx, hold) {
   const keepAep = !!prev?.relinked && pathKey2(prev.project.path) === pathKey2(project2);
   const t0 = Date.now();
   const deadline = t0 + (args.max_seconds ?? 50) * 1e3;
-  await fs36.promises.mkdir(dest, { recursive: true });
-  const aepStat = fs36.statSync(project2);
+  await fs37.promises.mkdir(dest, { recursive: true });
+  const aepStat = fs37.statSync(project2);
   let aepNote;
   if (keepAep) {
     aepNote = "kept: the copy there is already relinked (restart: true copies the .aep again)";
@@ -37827,7 +40312,7 @@ async function collectFilesBody(args, ctx, hold) {
       created: prev?.created ?? (/* @__PURE__ */ new Date()).toISOString(),
       updated: (/* @__PURE__ */ new Date()).toISOString(),
       complete: complete2,
-      project: { path: project2, name: path37.basename(project2) },
+      project: { path: project2, name: path38.basename(project2) },
       ae: state.ae,
       options: { only_used: args.only_used === true, include_proxies: args.include_proxies !== false },
       relinked: keepAep,
@@ -37839,7 +40324,7 @@ async function collectFilesBody(args, ctx, hold) {
         dest_first: s.dest_first,
         frames: s.resolved.frames
       })),
-      files: [...files, { source: project2, path: path37.basename(project2), bytes: fs36.existsSync(aepDest) ? fs36.statSync(aepDest).size : 0, mtime_ms: aepStat.mtimeMs, sha1: null, role: "project", item_ids: [] }],
+      files: [...files, { source: project2, path: path38.basename(project2), bytes: fs37.existsSync(aepDest) ? fs37.statSync(aepDest).size : 0, mtime_ms: aepStat.mtimeMs, sha1: null, role: "project", item_ids: [] }],
       not_collected: NOT_COLLECTED
     };
     await writeFileAtomic(manifestPath(dest), JSON.stringify(m));
@@ -37851,13 +40336,13 @@ async function collectFilesBody(args, ctx, hold) {
       stoppedEarly = true;
       break;
     }
-    const target = path37.join(dest, ...f.path.split("/"));
+    const target = path38.join(dest, ...f.path.split("/"));
     try {
       if (pathKey2(target) === pathKey2(f.source)) {
         f.sha1 = await sha1File(f.source);
         continue;
       }
-      const st = await fs36.promises.stat(target).catch(() => null);
+      const st = await fs37.promises.stat(target).catch(() => null);
       if (st && st.size === f.bytes && Math.abs(st.mtimeMs - f.mtime_ms) < 2e3) {
         const was = prevSha.get(f.path);
         f.sha1 = was && was.bytes === f.bytes ? was.sha1 : await sha1File(target);
@@ -37885,21 +40370,21 @@ async function collectFilesBody(args, ctx, hold) {
   let zipInfo = null;
   if (complete) {
     const aepEntry = manifest.files.find((f) => f.role === "project");
-    if (aepEntry && fs36.existsSync(aepDest)) {
+    if (aepEntry && fs37.existsSync(aepDest)) {
       aepEntry.sha1 = await sha1File(aepDest);
-      aepEntry.bytes = fs36.statSync(aepDest).size;
+      aepEntry.bytes = fs37.statSync(aepDest).size;
       await writeFileAtomic(manifestPath(dest), JSON.stringify(manifest));
     }
     if (args.report !== "none") {
       try {
-        const file = path37.join(dest, args.report === "json" ? "collect-report.json" : "collect-report.md");
-        const lastStamp = await fs36.promises.readFile(path37.join(dest, "collect-report.json"), "utf8").then((t) => JSON.parse(t).collect_stamp ?? null).catch(() => null);
-        if (lastStamp !== null && lastStamp === zipStamp(manifest) && fs36.existsSync(file)) {
+        const file = path38.join(dest, args.report === "json" ? "collect-report.json" : "collect-report.md");
+        const lastStamp = await fs37.promises.readFile(path38.join(dest, "collect-report.json"), "utf8").then((t) => JSON.parse(t).collect_stamp ?? null).catch(() => null);
+        if (lastStamp !== null && lastStamp === zipStamp(manifest) && fs37.existsSync(file)) {
           reportInfo = { path: file, unchanged: true, note: "The collect has not changed since the last report: it was kept as the baseline for the next diff." };
         } else {
           const r = await buildReport2(ctx, { dest, hash_outputs: true, manifest, deadline }, tool);
           await writeFileAtomic(file, args.report === "json" ? JSON.stringify(r, null, 2) : renderReportMarkdown(r));
-          await writeFileAtomic(path37.join(dest, "collect-report.json"), JSON.stringify(r, null, 2));
+          await writeFileAtomic(path38.join(dest, "collect-report.json"), JSON.stringify(r, null, 2));
           reportInfo = { path: file };
         }
       } catch (err) {
@@ -37939,7 +40424,7 @@ async function collectFilesBody(args, ctx, hold) {
 }
 function zipStamp(m) {
   const rows = m.files.map((f) => [f.path, f.bytes, f.sha1]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-  return crypto12.createHash("sha1").update(JSON.stringify(rows)).digest("hex");
+  return crypto13.createHash("sha1").update(JSON.stringify(rows)).digest("hex");
 }
 async function zipStep(dest, manifest, deadline) {
   const zipPath = `${dest}.zip`;
@@ -37958,12 +40443,12 @@ async function zipStep(dest, manifest, deadline) {
     job = void 0;
   }
   if (!job) {
-    const stored = await fs36.promises.readFile(stampPath, "utf8").catch(() => null);
-    const st = stored !== null && stored.trim() === stamp3 ? await fs36.promises.stat(zipPath).catch(() => null) : null;
+    const stored = await fs37.promises.readFile(stampPath, "utf8").catch(() => null);
+    const st = stored !== null && stored.trim() === stamp3 ? await fs37.promises.stat(zipPath).catch(() => null) : null;
     if (st) {
       return { ok: true, path: zipPath, bytes: st.size, bytes_human: formatBytes(st.size), verified: true, verify_errors: [], up_to_date: true, note: "The zip already verified against this manifest: it was not written again." };
     }
-    if (stored === null && fs36.existsSync(zipPath)) {
+    if (stored === null && fs37.existsSync(zipPath)) {
       return { ok: false, status: "conflict", path: zipPath, error: "conflict", message: `${zipPath} already exists and was not written by this tool, so it was left alone. Move or rename it and call again.` };
     }
     const fresh = { stamp: stamp3, state: "running", promise: Promise.resolve(), result: null };
@@ -37990,20 +40475,20 @@ async function zipStep(dest, manifest, deadline) {
   return job.result ?? { ok: false, error: "The zip job ended without a result." };
 }
 async function zipCollect(dest, manifest, stamp3) {
-  const root = path37.basename(dest);
+  const root = path38.basename(dest);
   const zipPath = `${dest}.zip`;
   const inputs = [];
   const expected = /* @__PURE__ */ new Map();
   for (const f of manifest.files) {
-    const abs = path37.join(dest, ...f.path.split("/"));
-    const st = await fs36.promises.stat(abs);
+    const abs = path38.join(dest, ...f.path.split("/"));
+    const st = await fs37.promises.stat(abs);
     const name = `${root}/${f.path}`;
     inputs.push({ name, file: abs, mtime: st.mtime });
     expected.set(name, { bytes: st.size, sha1: f.sha1 });
   }
   for (const extra2 of ["manifest.json", "collect-report.md", "collect-report.json"]) {
-    const abs = path37.join(dest, extra2);
-    if (fs36.existsSync(abs)) inputs.push({ name: `${root}/${extra2}`, file: abs, mtime: fs36.statSync(abs).mtime });
+    const abs = path38.join(dest, extra2);
+    if (fs37.existsSync(abs)) inputs.push({ name: `${root}/${extra2}`, file: abs, mtime: fs37.statSync(abs).mtime });
   }
   await writeFileAtomic(`${zipPath}.stamp`, `pending ${stamp3}`);
   const written = await writeZip(zipPath, inputs);
@@ -38012,18 +40497,18 @@ async function zipCollect(dest, manifest, stamp3) {
   return { ok: check.ok, path: zipPath, entries: written.entries, bytes: written.bytes, bytes_human: formatBytes(written.bytes), zip64: written.zip64, verified: check.ok, verify_errors: check.errors };
 }
 async function statSequenceOutput(pattern) {
-  const dir = path37.dirname(pattern);
-  const base = path37.basename(pattern);
+  const dir = path38.dirname(pattern);
+  const base = path38.basename(pattern);
   const m = FRAME_TOKEN.exec(base);
   const re = new RegExp(`^${escapeRe3(base.slice(0, m.index))}\\d{${m[1].length},}${escapeRe3(base.slice(m.index + m[0].length))}$`, WIN_OR_MAC ? "i" : "");
-  const names = await fs36.promises.readdir(dir);
+  const names = await fs37.promises.readdir(dir);
   let frames = 0;
   let bytes = 0;
   let oldest = Infinity;
   let newest = 0;
   for (const n of names) {
     if (!re.test(n)) continue;
-    const st = await fs36.promises.stat(path37.join(dir, n)).catch(() => null);
+    const st = await fs37.promises.stat(path38.join(dir, n)).catch(() => null);
     if (!st || !st.isFile()) continue;
     frames++;
     bytes += st.size;
@@ -38058,7 +40543,7 @@ async function buildReport2(ctx, opts, toolName) {
   const project2 = info.project_path;
   let pStat = null;
   try {
-    pStat = project2 === "<unsaved>" ? null : fs36.statSync(project2);
+    pStat = project2 === "<unsaved>" ? null : fs37.statSync(project2);
   } catch {
     pStat = null;
   }
@@ -38091,7 +40576,7 @@ async function buildReport2(ctx, opts, toolName) {
   let notHashed = 0;
   for (const o of info.render_outputs.slice(0, MAX_LIST3)) {
     const row = { comp: o.comp, status: o.status, output_module: o.output_module, file: o.file, exists: false, bytes: null, mtime: null, newer_than_project: null, sha1: null };
-    if (o.file && FRAME_TOKEN.test(path37.basename(o.file))) {
+    if (o.file && FRAME_TOKEN.test(path38.basename(o.file))) {
       try {
         const seqInfo = await statSequenceOutput(o.file);
         row.frames = seqInfo.frames;
@@ -38105,7 +40590,7 @@ async function buildReport2(ctx, opts, toolName) {
       }
     } else if (o.file) {
       try {
-        const st = await fs36.promises.stat(o.file);
+        const st = await fs37.promises.stat(o.file);
         row.exists = st.isFile();
         row.bytes = st.size;
         row.mtime = st.mtime.toISOString();
@@ -38128,16 +40613,16 @@ async function buildReport2(ctx, opts, toolName) {
   if (project2 !== "<unsaved>") {
     const dir = checkpointDirFor(project2);
     try {
-      const names = (await fs36.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith(".aep")).sort();
+      const names = (await fs37.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith(".aep")).sort();
       checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
     } catch {
       checkpoints = { dir, count: 0, latest: [] };
     }
   }
-  const m = opts.manifest === void 0 ? await readManifest(opts.dest) : opts.manifest;
-  const report = {
+  const m = opts.manifest === void 0 ? await readManifest2(opts.dest) : opts.manifest;
+  const report2 = {
     generated: (/* @__PURE__ */ new Date()).toISOString(),
-    project: { path: project2, name: path37.basename(project2), bytes: pStat?.size ?? null, mtime: pStat ? pStat.mtime.toISOString() : null },
+    project: { path: project2, name: path38.basename(project2), bytes: pStat?.size ?? null, mtime: pStat ? pStat.mtime.toISOString() : null },
     ae: info.ae,
     comps: info.comps,
     comps_truncated: info.comps_truncated,
@@ -38157,12 +40642,12 @@ async function buildReport2(ctx, opts, toolName) {
   };
   let prev = null;
   try {
-    prev = JSON.parse(await fs36.promises.readFile(path37.join(opts.dest, "collect-report.json"), "utf8"));
+    prev = JSON.parse(await fs37.promises.readFile(path38.join(opts.dest, "collect-report.json"), "utf8"));
   } catch {
     prev = null;
   }
-  report.changes_since_last_report = diffReports(prev, report);
-  return report;
+  report2.changes_since_last_report = diffReports(prev, report2);
+  return report2;
 }
 function renderReportMarkdown(r) {
   const L = [];
@@ -38220,22 +40705,22 @@ async function reportHandler(args, ctx) {
   const state = await read(ctx, "collectState", {}, tool);
   if (state.project_path === "<unsaved>" && !args.dest) return bad2("The project has never been saved: give dest.");
   const dest = destFolder(state.project_path, args.dest);
-  const report = await buildReport2(ctx, { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1e3 }, tool);
+  const report2 = await buildReport2(ctx, { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1e3 }, tool);
   const format = args.format ?? "markdown";
   let written = null;
   let writeError = null;
   if (args.write !== false) {
     try {
-      written = path37.join(dest, format === "json" ? "collect-report.json" : "collect-report.md");
-      await writeFileAtomic(written, format === "json" ? JSON.stringify(report, null, 2) : renderReportMarkdown(report));
-      await writeFileAtomic(path37.join(dest, "collect-report.json"), JSON.stringify(report, null, 2));
+      written = path38.join(dest, format === "json" ? "collect-report.json" : "collect-report.md");
+      await writeFileAtomic(written, format === "json" ? JSON.stringify(report2, null, 2) : renderReportMarkdown(report2));
+      await writeFileAtomic(path38.join(dest, "collect-report.json"), JSON.stringify(report2, null, 2));
     } catch (err) {
       writeError = `The report could not be written: ${err instanceof Error ? err.message : String(err)}`;
       written = null;
     }
   }
-  if (format === "json") return { format, written, write_error: writeError, report };
-  const text = renderReportMarkdown(report);
+  if (format === "json") return { format, written, write_error: writeError, report: report2 };
+  const text = renderReportMarkdown(report2);
   return {
     format,
     written,
@@ -38339,16 +40824,16 @@ async function relinkHandler(args, ctx) {
   const badDest = destProblem(args.dest);
   if (badDest) return bad2(badDest);
   const dest = destFolder(original, args.dest);
-  const manifest = await readManifest(dest);
+  const manifest = await readManifest2(dest);
   if (!manifest) return bad2(`No manifest in ${dest}. Run ae_collect_files with dry_run false first.`);
   if (!manifest.complete) return bad2("The collect is not complete. Call ae_collect_files again until it says complete.");
   if (pathKey2(manifest.project.path) !== pathKey2(original)) return bad2(`The collect in ${dest} is of ${manifest.project.path}, not the open project.`);
-  const copyPath = path37.join(dest, manifest.project.name);
-  if (!fs36.existsSync(copyPath)) return bad2(`The .aep copy is not at ${copyPath}.`);
+  const copyPath = path38.join(dest, manifest.project.name);
+  if (!fs37.existsSync(copyPath)) return bad2(`The .aep copy is not at ${copyPath}.`);
   if (manifest.relinked) return bad2("The copy is already relinked. Run ae_collect_files with restart: true to copy the .aep again first.");
   const mappings = buildMappings(manifest, dest);
   if (mappings.length === 0) return bad2("The manifest has nothing to relink.");
-  const missing = mappings.filter((x) => !fs36.existsSync(x.to));
+  const missing = mappings.filter((x) => !fs37.existsSync(x.to));
   if (missing.length) return bad2(`${missing.length} collected file(s) are missing from ${dest}: ${missing[0].to}`, { missing: missing.slice(0, 20).map((x) => x.to) });
   let reduceTo;
   if (args.reduce_to_comp_ids?.length) {
@@ -38474,7 +40959,7 @@ async function relinkHandler(args, ctx) {
           const aep = m2.files.find((f) => f.role === "project");
           if (aep) {
             aep.sha1 = await sha1File(copyPath);
-            aep.bytes = fs36.statSync(copyPath).size;
+            aep.bytes = fs37.statSync(copyPath).size;
           }
           await writeFileAtomic(manifestPath(dest), JSON.stringify(m2));
         } catch (err) {
@@ -38510,13 +40995,13 @@ async function relinkHandler(args, ctx) {
     throw err;
   }
 }
-var crypto12, fs36, path37, import_node_stream, import_promises, zlib, MAX_LIST3, MAX_GAP_RANGES, MAX_TEXT2, WIN_OR_MAC, DestSchema, AeCollectFilesSchema, AeCollectRelinkSchema, AeCollectReportSchema, RESERVED2, statFile2, CRC_TABLE, Crc32, STORED_EXT, U32_MAX, ZIP64_AT, ZipOut, NOT_COLLECTED, read, bad2, OWN_REPORT_FILES, sleep, collectLocks, zipJobs, HASH_LIMIT, FRAME_TOKEN, escapeRe3, MAX_ITEM_MISMATCHES, collectTools;
+var crypto13, fs37, path38, import_node_stream, import_promises, zlib, MAX_LIST3, MAX_GAP_RANGES, MAX_TEXT2, WIN_OR_MAC, DestSchema, AeCollectFilesSchema, AeCollectRelinkSchema, AeCollectReportSchema, RESERVED2, statFile2, CRC_TABLE, Crc32, STORED_EXT, U32_MAX, ZIP64_AT, ZipOut, NOT_COLLECTED, read, bad2, OWN_REPORT_FILES, sleep, collectLocks, zipJobs, HASH_LIMIT, FRAME_TOKEN, escapeRe3, MAX_ITEM_MISMATCHES, collectTools;
 var init_collect = __esm({
   "src/tools/ext/collect.ts"() {
     "use strict";
-    crypto12 = __toESM(require("node:crypto"), 1);
-    fs36 = __toESM(require("node:fs"), 1);
-    path37 = __toESM(require("node:path"), 1);
+    crypto13 = __toESM(require("node:crypto"), 1);
+    fs37 = __toESM(require("node:fs"), 1);
+    path38 = __toESM(require("node:path"), 1);
     import_node_stream = require("node:stream");
     import_promises = require("node:stream/promises");
     zlib = __toESM(require("node:zlib"), 1);
@@ -38535,7 +41020,7 @@ var init_collect = __esm({
     MAX_GAP_RANGES = 20;
     MAX_TEXT2 = 2e4;
     WIN_OR_MAC = process.platform === "win32" || process.platform === "darwin";
-    DestSchema = external_exports.string().min(1).refine((p) => path37.isAbsolute(p), "dest must be an absolute path").optional().describe("The collect folder (absolute). Default: _collect next to the .aep. The .aep copy, _Footage/, manifest.json and the report go in it.");
+    DestSchema = external_exports.string().min(1).refine((p) => path38.isAbsolute(p), "dest must be an absolute path").optional().describe("The collect folder (absolute). Default: _collect next to the .aep. The .aep copy, _Footage/, manifest.json and the report go in it.");
     AeCollectFilesSchema = external_exports.object({
       dest: DestSchema,
       dry_run: external_exports.boolean().optional().describe("Default true: report total bytes, the files, duplicates and what can't be collected, and copy nothing. Pass false to copy."),
@@ -38563,7 +41048,7 @@ var init_collect = __esm({
     });
     RESERVED2 = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
     statFile2 = async (p) => {
-      const st = await fs36.promises.stat(p);
+      const st = await fs37.promises.stat(p);
       if (!st.isFile()) throw new Error("not a file");
       return { path: p, bytes: st.size, mtimeMs: st.mtimeMs };
     };
@@ -38623,7 +41108,7 @@ var init_collect = __esm({
       ws;
       failure = null;
       constructor(p) {
-        this.ws = fs36.createWriteStream(p);
+        this.ws = fs37.createWriteStream(p);
         this.ws.on("error", (e) => {
           this.failure = e;
         });
@@ -38648,8 +41133,8 @@ var init_collect = __esm({
     read = (ctx, fn, args, toolName) => ctx.bridge.callHost(fn, args, { label: `${toolName} (${fn})`, mutates: false, toolName }).then((r) => r.result);
     bad2 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", message, ...extra2 });
     OWN_REPORT_FILES = /* @__PURE__ */ new Set(["collect-report.md", "collect-report.json", "collect-report.md.tmp", "collect-report.json.tmp"]);
-    sleep = (ms) => new Promise((resolve7) => {
-      setTimeout(resolve7, ms);
+    sleep = (ms) => new Promise((resolve8) => {
+      setTimeout(resolve8, ms);
     });
     collectLocks = /* @__PURE__ */ new Set();
     zipJobs = /* @__PURE__ */ new Map();
@@ -38746,7 +41231,7 @@ function findingsOf(res) {
     else if (o.where && typeof o.where === "object") where = o.where.layer ?? o.where.item ?? o.where.comp ?? o.where.path;
     else if (typeof o.layer === "string") where = o.layer;
     else if (typeof o.time === "number") where = `t=${o.time}s`;
-    out.push({ severity: String(o.severity ?? "note"), message: clip3(message, 300), ...where !== void 0 ? { where: clip3(where, 200) } : {} });
+    out.push({ severity: String(o.severity ?? "note"), message: clip4(message, 300), ...where !== void 0 ? { where: clip4(where, 200) } : {} });
   }
   return out;
 }
@@ -38771,7 +41256,7 @@ function leftoverOf(kind, r, problems) {
     }
   }
   if ((kind === "scrub" || kind === "verify") && problems.some((m) => m?.path === "cleanup")) {
-    return `The ${kind} could not clean up after itself: ${clip3(problems.find((m) => m?.path === "cleanup")?.message ?? "cleanup failed", 200)} ${stray}`;
+    return `The ${kind} could not clean up after itself: ${clip4(problems.find((m) => m?.path === "cleanup")?.message ?? "cleanup failed", 200)} ${stray}`;
   }
   return null;
 }
@@ -38791,11 +41276,11 @@ function classifyStageResult(kind, res) {
     };
   }
   if (kind === "loudness" && r.ok === false && r.error === "no_audio") {
-    return { status: "warn", summary: `No audio to measure: ${clip3(r.message ?? "the comp has no layer with audio switched on", 300)}`, findings: [] };
+    return { status: "warn", summary: `No audio to measure: ${clip4(r.message ?? "the comp has no layer with audio switched on", 300)}`, findings: [] };
   }
   if (r.ok === false || typeof r.error === "string") {
     const error = typeof r.error === "string" ? r.error : "failed";
-    const message = typeof r.message === "string" ? ` ${clip3(r.message, 400)}` : "";
+    const message = typeof r.message === "string" ? ` ${clip4(r.message, 400)}` : "";
     const reached = r.applied === true;
     return { status: "blocked", summary: `${error}:${message}`.trim(), findings: findingsOf(r), ...reached ? { unverified: true, applied: true } : {} };
   }
@@ -38805,11 +41290,11 @@ function classifyStageResult(kind, res) {
       const text = failed.map((c) => `${c.what}: expected ${JSON.stringify(c.expected)}, got ${JSON.stringify(c.actual)}`).join("; ");
       return {
         status: "blocked",
-        summary: `The render does not match the comp${text ? ` (${clip3(text, 400)})` : ""}.`,
-        findings: failed.slice(0, MAX_FINDINGS2).map((c) => ({ severity: "blocker", message: clip3(`${c.what}: expected ${JSON.stringify(c.expected)}, got ${JSON.stringify(c.actual)}${c.note ? ` (${c.note})` : ""}`, 300) }))
+        summary: `The render does not match the comp${text ? ` (${clip4(text, 400)})` : ""}.`,
+        findings: failed.slice(0, MAX_FINDINGS2).map((c) => ({ severity: "blocker", message: clip4(`${c.what}: expected ${JSON.stringify(c.expected)}, got ${JSON.stringify(c.actual)}${c.note ? ` (${c.note})` : ""}`, 300) }))
       };
     }
-    return { status: "blocked", summary: "The read-back differs from what was asked.", findings: mismatches.slice(0, MAX_FINDINGS2).map((m) => ({ severity: "blocker", message: clip3(m?.message ?? "mismatch", 300) })) };
+    return { status: "blocked", summary: "The read-back differs from what was asked.", findings: mismatches.slice(0, MAX_FINDINGS2).map((m) => ({ severity: "blocker", message: clip4(m?.message ?? "mismatch", 300) })) };
   }
   const findings = findingsOf(r);
   const counts = countsText2(r.counts);
@@ -38819,7 +41304,7 @@ function classifyStageResult(kind, res) {
     }
     if (r.verdict !== null && typeof r.verdict === "object") {
       const v = r.verdict;
-      const advice = Array.isArray(v.advice) && typeof v.advice[0] === "string" ? ` ${clip3(v.advice[0], 300)}` : "";
+      const advice = Array.isArray(v.advice) && typeof v.advice[0] === "string" ? ` ${clip4(v.advice[0], 300)}` : "";
       const lufs = typeof r.measurement?.integrated_lufs === "number" ? `${r.measurement.integrated_lufs} LUFS` : "";
       const tp = typeof r.measurement?.true_peak_dbtp === "number" ? `, true peak ${r.measurement.true_peak_dbtp} dBTP` : "";
       if (v.measurable === false) return { status: "blocked", summary: `The loudness could not be measured (silent or below the gate).${advice}`, findings };
@@ -38839,17 +41324,17 @@ function classifyStageResult(kind, res) {
     if (r.dry_run === true) return { status: "warn", summary: "Dry run: nothing was copied. Set dry_run false in the collect stage's args.", findings };
     const zip = r.zip && typeof r.zip === "object" ? r.zip : null;
     if (zip && zip.ok !== true) {
-      const why = zip.status === "running" ? "is still being written in the background; retry asks again for the result" : `failed: ${clip3(zip.message ?? zip.error ?? "it did not verify against the manifest", 300)}`;
+      const why = zip.status === "running" ? "is still being written in the background; retry asks again for the result" : `failed: ${clip4(zip.message ?? zip.error ?? "it did not verify against the manifest", 300)}`;
       return { status: "blocked", summary: `The files were copied but the zip ${why}.`, findings };
     }
     if (zip && zip.verified === false) {
-      return { status: "blocked", summary: `The files were copied but the zip did not verify against the manifest${Array.isArray(zip.verify_errors) && zip.verify_errors[0] ? `: ${clip3(zip.verify_errors[0], 200)}` : ""}.`, findings };
+      return { status: "blocked", summary: `The files were copied but the zip did not verify against the manifest${Array.isArray(zip.verify_errors) && zip.verify_errors[0] ? `: ${clip4(zip.verify_errors[0], 200)}` : ""}.`, findings };
     }
     const gaps = [];
     if (typeof r.problems_total === "number" && r.problems_total > 0) gaps.push(`${r.problems_total} problem(s) with the footage`);
     if (typeof r.no_file_items_total === "number" && r.no_file_items_total > 0) gaps.push(`${r.no_file_items_total} item(s) with no file`);
     if (Array.isArray(r.sequences_with_gaps) && r.sequences_with_gaps.length > 0) gaps.push(`${r.sequences_with_gaps.length} sequence(s) with gaps`);
-    if (r.report && typeof r.report === "object" && typeof r.report.error === "string") gaps.push(`the report was not written (${clip3(r.report.error, 150)})`);
+    if (r.report && typeof r.report === "object" && typeof r.report.error === "string") gaps.push(`the report was not written (${clip4(r.report.error, 150)})`);
     const copied = `collected${typeof r.files_total === "number" ? ` ${r.files_total} file(s)` : ""}`;
     if (gaps.length > 0) return { status: "warn", summary: `${copied}, but ${gaps.join("; ")}`, findings };
     return { status: "ok", summary: copied, findings };
@@ -38999,13 +41484,13 @@ function summarizeStages(stages) {
   return s;
 }
 function describeError(err) {
-  if (err instanceof QuarantineBlockedError) return { error: "quarantine", message: clip3(err.message), applied: false };
-  if (err instanceof QueueWaitError) return { error: "queued", message: clip3(err.message), applied: false };
+  if (err instanceof QuarantineBlockedError) return { error: "quarantine", message: clip4(err.message), applied: false };
+  if (err instanceof QueueWaitError) return { error: "queued", message: clip4(err.message), applied: false };
   if (err instanceof BridgeError) {
-    if (err.kind === "guard" || err.kind === "queued") return { error: err.kind, message: clip3(err.message), applied: false };
-    return { error: err.kind, message: clip3(err.message), applied: "unknown" };
+    if (err.kind === "guard" || err.kind === "queued") return { error: err.kind, message: clip4(err.message), applied: false };
+    return { error: err.kind, message: clip4(err.message), applied: "unknown" };
   }
-  return { error: "error", message: clip3(err instanceof Error ? err.message : String(err)), applied: "unknown" };
+  return { error: "error", message: clip4(err instanceof Error ? err.message : String(err)), applied: "unknown" };
 }
 function nextHint(run) {
   const cur = currentStage(run);
@@ -39029,17 +41514,17 @@ function renderReport(run) {
   head3.push(`Delivery report: ${run.recipe}`);
   head3.push(`Run ${run.id}, ${run.state}. Project ${run.project_path}${run.comp_name ? `, comp "${run.comp_name}"` : ""}${run.ae_version ? `, After Effects ${run.ae_version}` : ""}.`);
   head3.push(`Started ${run.created_at}, last change ${run.updated_at}.`);
-  if (run.stop_reason) head3.push(`Stopped: ${clip3(run.stop_reason, 600)}`);
+  if (run.stop_reason) head3.push(`Stopped: ${clip4(run.stop_reason, 600)}`);
   head3.push("");
   head3.push("Stages");
   const withKids = run.stages.filter((s) => (s.children ?? []).length > 0).length;
   const perStage = Math.max(5, Math.min(MAX_SHOWN, Math.floor(MAX_SHOWN * 2 / Math.max(1, withKids))));
-  const row = (c) => `    ${clip3(c.output, 120)}: ${c.status}${c.summary ? ` - ${clip3(c.summary, 120)}` : ""}`;
+  const row = (c) => `    ${clip4(c.output, 120)}: ${c.status}${c.summary ? ` - ${clip4(c.summary, 120)}` : ""}`;
   const outs = [];
   if (run.outputs.length > 0) {
     outs.push("");
     outs.push("Outputs");
-    for (const o of run.outputs.slice(0, MAX_SHOWN * 2)) outs.push(`- ${clip3(o.path ?? "(no path)", 150)}${o.job_id ? ` (job ${o.job_id})` : ""}`);
+    for (const o of run.outputs.slice(0, MAX_SHOWN * 2)) outs.push(`- ${clip4(o.path ?? "(no path)", 150)}${o.job_id ? ` (job ${o.job_id})` : ""}`);
     if (run.outputs.length > MAX_SHOWN * 2) outs.push(`and ${run.outputs.length - MAX_SHOWN * 2} more (${run.outputs.length} in all)`);
   }
   const headText = head3.join("\n");
@@ -39057,14 +41542,14 @@ function renderReport(run) {
     return { s, kids, bad: bad4, good, top: [], findings: [], badShown: [], goodShown: [] };
   });
   for (const b of blocks) {
-    const lines = [`- ${b.s.id} (${b.s.tool}): ${b.s.status}${b.s.summary ? ` - ${clip3(b.s.summary, 400)}` : ""}`];
-    if (b.s.acknowledged) lines.push(`    accepted by hand: ${clip3(b.s.acknowledged, 300)}`);
-    if (b.s.checkpoint && b.s.checkpoint.path) lines.push(`    checkpoint ${b.s.checkpoint.status}: ${clip3(b.s.checkpoint.path, 200)}`);
+    const lines = [`- ${b.s.id} (${b.s.tool}): ${b.s.status}${b.s.summary ? ` - ${clip4(b.s.summary, 400)}` : ""}`];
+    if (b.s.acknowledged) lines.push(`    accepted by hand: ${clip4(b.s.acknowledged, 300)}`);
+    if (b.s.checkpoint && b.s.checkpoint.path) lines.push(`    checkpoint ${b.s.checkpoint.status}: ${clip4(b.s.checkpoint.path, 200)}`);
     for (const l of lines) if (take(l)) b.top.push(l);
   }
   for (const b of blocks) {
     for (const f of (b.s.findings ?? []).slice(0, 5)) {
-      const l = `    [${f.severity}] ${clip3(f.message, 200)}${f.where ? ` (${clip3(f.where, 100)})` : ""}`;
+      const l = `    [${f.severity}] ${clip4(f.message, 200)}${f.where ? ` (${clip4(f.where, 100)})` : ""}`;
       if (take(l)) b.findings.push(l);
     }
   }
@@ -39088,7 +41573,7 @@ function schemaAcceptsKey(schema, key) {
   return true;
 }
 function deliverPath(projectPath) {
-  return path38.join(path38.dirname(projectPath), `${path38.basename(projectPath, path38.extname(projectPath))}.deliver.json`);
+  return path39.join(path39.dirname(projectPath), `${path39.basename(projectPath, path39.extname(projectPath))}.deliver.json`);
 }
 function unreadable(err) {
   if (err instanceof StoreUnreadableError) return { ok: false, error: err.kind, applied: false, message: err.message };
@@ -39097,7 +41582,7 @@ function unreadable(err) {
 function readStoreFile(file) {
   let raw;
   try {
-    raw = fs37.readFileSync(file, "utf8");
+    raw = fs38.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -39107,7 +41592,7 @@ function readStoreFile(file) {
     if (parsed && Array.isArray(parsed.recipes) && Array.isArray(parsed.runs)) return { version: 1, recipes: parsed.recipes, runs: parsed.runs };
   } catch {
   }
-  fs37.renameSync(file, `${file}.${Date.now()}.bak`);
+  fs38.renameSync(file, `${file}.${Date.now()}.bak`);
   return null;
 }
 function loadStore(projectPath) {
@@ -39144,14 +41629,14 @@ function saveStore(projectPath, store) {
   const file = deliverPath(projectPath);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
-    fs37.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs37.renameSync(tmp, file);
+    fs38.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs38.renameSync(tmp, file);
     unsavedStores.delete(projectPath);
     return { file };
   } catch (e) {
     unsavedStores.add(projectPath);
     try {
-      fs37.unlinkSync(tmp);
+      fs38.unlinkSync(tmp);
     } catch {
     }
     return { file: null, error: e.message };
@@ -39163,7 +41648,7 @@ function storeNotes(projectPath, saved) {
   return {};
 }
 function newRunId() {
-  return `dl_${Date.now().toString(36)}_${crypto13.randomBytes(3).toString("hex")}`;
+  return `dl_${Date.now().toString(36)}_${crypto14.randomBytes(3).toString("hex")}`;
 }
 async function readProject(ctx, toolName, projectPath, extra2 = {}) {
   const res = await ctx.bridge.callHost("deliverRead", { ...extra2, expect: { project_path: projectPath } }, { label: `${toolName} (read project)`, mutates: false, toolName });
@@ -39273,7 +41758,7 @@ function expectOf(env) {
 }
 function fileStamp(file) {
   try {
-    const st = fs37.statSync(file);
+    const st = fs38.statSync(file);
     return `${st.size}:${st.mtimeMs}`;
   } catch {
     return null;
@@ -39317,7 +41802,7 @@ async function invoke(env, tool, def, extra2 = {}) {
   const parsed = tool.schema.safeParse(args);
   if (!parsed.success) {
     const why = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; ");
-    return { outcome: { status: "blocked", summary: `${def.tool} rejects the stage's arguments (${clip3(why, 300)}). Fix them in the recipe and retry.`, findings: [] }, raw: null };
+    return { outcome: { status: "blocked", summary: `${def.tool} rejects the stage's arguments (${clip4(why, 300)}). Fix them in the recipe and retry.`, findings: [] }, raw: null };
   }
   let raw = await tool.handler(parsed.data, env.ctx);
   if (def.kind === "preflight") {
@@ -39361,7 +41846,7 @@ async function maybeCheckpoint(env, st) {
     const parsed = tool.schema.safeParse({ expect: expectOf(env), label: `deliver ${st.id}`.slice(0, 80) });
     if (!parsed.success) throw new Error("ae_checkpoint_create rejected its arguments");
     const r = await tool.handler(parsed.data, env.ctx);
-    if (r && typeof r === "object" && (r.ok === false || typeof r.error === "string")) throw new Error(clip3(r.message ?? r.error));
+    if (r && typeof r === "object" && (r.ok === false || typeof r.error === "string")) throw new Error(clip4(r.message ?? r.error));
     const p = typeof r?.checkpoint_path === "string" ? r.checkpoint_path : void 0;
     st.checkpoint = { status: "created", ...p ? { path: p } : {} };
     env.run.checkpoints_taken++;
@@ -39415,14 +41900,14 @@ async function runPerOutput(env, st, tool) {
           children.push({
             output: outputLabel(out),
             status: "blocked",
-            summary: clip3(`unchecked: it was rendered from comp "${out.comp}", which ${ids.length === 0 ? compsCut ? "was not found in the comp list, which the host cut short" : "is not in the project" : "has several comps of that name"}. Set args.comp_id on the verify stage or check the file by hand.`, 300)
+            summary: clip4(`unchecked: it was rendered from comp "${out.comp}", which ${ids.length === 0 ? compsCut ? "was not found in the comp list, which the host cut short" : "is not in the project" : "has several comps of that name"}. Set args.comp_id on the verify stage or check the file by hand.`, 300)
           });
           continue;
         }
         extra2.comp_id = ids[0];
       }
       const { outcome } = await invoke(env, tool, def, extra2);
-      children.push({ output: outputLabel(out), status: outcome.status, summary: clip3(outcome.summary, 300) });
+      children.push({ output: outputLabel(out), status: outcome.status, summary: clip4(outcome.summary, 300) });
       findings.push(...outcome.findings);
       if (outcome.unverified) unverified = true;
       if (outcome.applied) st.applied = true;
@@ -39430,7 +41915,7 @@ async function runPerOutput(env, st, tool) {
       const d = describeError(err);
       const lookupFailed = inLookup;
       inLookup = false;
-      children.push({ output: outputLabel(out), status: "blocked", summary: clip3(`${d.error}: ${d.message}`, 300) });
+      children.push({ output: outputLabel(out), status: "blocked", summary: clip4(`${d.error}: ${d.message}`, 300) });
       if (d.applied === "unknown" && !lookupFailed && st.applied !== true) st.applied = "unknown";
       if (err instanceof BridgeError && err.kind !== "evalscript_error" || err instanceof QuarantineBlockedError || err instanceof QueueWaitError) {
         if (lookupFailed && typeof err === "object" && err !== null) lookupErrors.add(err);
@@ -39510,7 +41995,7 @@ async function runStage(env, st) {
   for (const k of ["summary", "findings", "children", "error", "applied", "checkpoint", "finished_at", "job_ids", "batch_id", "live"]) delete st[k];
   const invalid = validateStageDef(def);
   if (invalid) {
-    Object.assign(st, { status: "blocked", error: "invalid_stage", applied: false, summary: `invalid_stage: ${clip3(invalid, 300)} The stage was not run. Fix the recipe with ae_deliver_recipe and retry.` });
+    Object.assign(st, { status: "blocked", error: "invalid_stage", applied: false, summary: `invalid_stage: ${clip4(invalid, 300)} The stage was not run. Fix the recipe with ae_deliver_recipe and retry.` });
     st.finished_at = (/* @__PURE__ */ new Date()).toISOString();
     return;
   }
@@ -39571,7 +42056,7 @@ async function pollLoudness(env, st) {
     st.findings = outcome.findings;
     st.finished_at = (/* @__PURE__ */ new Date()).toISOString();
   } catch (err) {
-    Object.assign(st, { status: "error", error: "job_unknown", summary: clip3(`Could not read the audio render ${jobId}: ${describeError(err).message}. Check it with ${st.def.tool} (job_id), then retry or skip.`, 400) });
+    Object.assign(st, { status: "error", error: "job_unknown", summary: clip4(`Could not read the audio render ${jobId}: ${describeError(err).message}. Check it with ${st.def.tool} (job_id), then retry or skip.`, 400) });
   }
 }
 async function pollBatch(env, st) {
@@ -39587,12 +42072,12 @@ async function pollBatch(env, st) {
     if (!parsed.success) throw new Error("ae_render_batch_status rejected the batch id");
     r = await status.handler(parsed.data, env.ctx);
   } catch (err) {
-    Object.assign(st, { status: "error", error: "job_unknown", summary: clip3(`Could not read render batch ${batchId}: ${describeError(err).message}. Check it with ae_render_batch_status.`, 400) });
+    Object.assign(st, { status: "error", error: "job_unknown", summary: clip4(`Could not read render batch ${batchId}: ${describeError(err).message}. Check it with ae_render_batch_status.`, 400) });
     return;
   }
   if (r === null || typeof r !== "object" || r.ok === false) {
     const why = r && typeof r === "object" && typeof r.message === "string" ? r.message : "no answer";
-    Object.assign(st, { status: "error", error: "job_unknown", summary: clip3(`Could not read render batch ${batchId}: ${why}`, 400) });
+    Object.assign(st, { status: "error", error: "job_unknown", summary: clip4(`Could not read render batch ${batchId}: ${why}`, 400) });
     return;
   }
   const items = Array.isArray(r.items) ? r.items : [];
@@ -39604,7 +42089,7 @@ async function pollBatch(env, st) {
   st.children = items.slice(0, MAX_OUTPUTS).map((i) => ({
     output: typeof i?.output_path === "string" ? i.output_path : `item ${String(i?.index)}`,
     status: itemStatus(i?.state),
-    summary: clip3(`${String(i?.state)}${typeof i?.percent === "number" ? ` ${Math.round(i.percent)}%` : ""}${typeof i?.error === "string" ? `: ${i.error}` : ""}`, 300)
+    summary: clip4(`${String(i?.state)}${typeof i?.percent === "number" ? ` ${Math.round(i.percent)}%` : ""}${typeof i?.error === "string" ? `: ${i.error}` : ""}`, 300)
   }));
   const done = items.filter((i) => i?.state === "succeeded").length;
   const failedItems = items.filter((i) => i?.state === "failed" || i?.state === "cancelled");
@@ -39639,7 +42124,7 @@ async function pollBatch(env, st) {
   Object.assign(st, {
     status: "blocked",
     error: state === "failed" ? "render_failed" : "batch_stopped",
-    summary: clip3(`Render batch ${batchId} ${state}.${detail}${tail}`, 600)
+    summary: clip4(`Render batch ${batchId} ${state}.${detail}${tail}`, 600)
   });
 }
 async function pollJobs(env, st) {
@@ -39678,9 +42163,9 @@ async function pollJobs(env, st) {
   }));
   if (failed.length > 0) {
     const f = failed[0];
-    Object.assign(st, { status: "blocked", error: "render_failed", summary: clip3(`Render job ${f.job_id} failed (exit code ${String(f.exit_code)}). ${f.log_tail ? `Log tail: ${f.log_tail}` : ""}`, 600) });
+    Object.assign(st, { status: "blocked", error: "render_failed", summary: clip4(`Render job ${f.job_id} failed (exit code ${String(f.exit_code)}). ${f.log_tail ? `Log tail: ${f.log_tail}` : ""}`, 600) });
   } else if (unknown.length > 0) {
-    Object.assign(st, { status: "error", error: "job_unknown", summary: clip3(`Could not read render job ${unknown[0].job_id}: ${unknown[0].error ?? "unknown state"}. Check it by hand.`, 400) });
+    Object.assign(st, { status: "error", error: "job_unknown", summary: clip4(`Could not read render job ${unknown[0].job_id}: ${unknown[0].error ?? "unknown state"}. Check it by hand.`, 400) });
   } else if (running2.length > 0) {
     const pct3 = running2.map((s) => s.percent).filter((p) => typeof p === "number");
     st.summary = `${running2.length} of ${states.length} render job${states.length === 1 ? "" : "s"} still running${pct3.length ? ` (${Math.round(pct3.reduce((a, b) => a + b, 0) / pct3.length)}%)` : ""}`;
@@ -39894,7 +42379,7 @@ async function deliverStep(args, ctx) {
             notes.push(`render batch ${s.batch_id} is cancelled, but ${unconfirmed} aerender process(es) could not be confirmed stopped and may still be writing; check them with ae_render_batch_status, then ae_aerender_cancel or stop them by hand`);
           } else if (answer && typeof answer === "object" && answer.cancelled === true) notes.push(`cancelled render batch ${s.batch_id}`);
           else if (answer && typeof answer === "object" && answer.already_finished === true) notes.push(`render batch ${s.batch_id} had already finished (${String(answer.state)}); nothing to cancel`);
-          else if (answer && typeof answer === "object" && answer.ok === false) notes.push(`render batch ${s.batch_id} was not cancelled: ${String(answer.error ?? "refused")}${typeof answer.message === "string" ? ` (${clip3(answer.message, 200)})` : ""}`);
+          else if (answer && typeof answer === "object" && answer.ok === false) notes.push(`render batch ${s.batch_id} was not cancelled: ${String(answer.error ?? "refused")}${typeof answer.message === "string" ? ` (${clip4(answer.message, 200)})` : ""}`);
           else notes.push(`render batch ${s.batch_id}: ae_render_batch_cancel did not say it cancelled anything; check it with ae_render_batch_status`);
         } catch (err) {
           notes.push(`could not cancel render batch ${s.batch_id}: ${describeError(err).message}`);
@@ -39974,7 +42459,7 @@ async function deliverStep(args, ctx) {
   }
   if (args.action === "skip") {
     stopped.acknowledged = args.acknowledge;
-    stopped.summary = `skipped (was ${stopped.status}${stopped.summary ? `: ${clip3(stopped.summary, 200)}` : ""})`;
+    stopped.summary = `skipped (was ${stopped.status}${stopped.summary ? `: ${clip4(stopped.summary, 200)}` : ""})`;
     stopped.status = "skipped";
     stopped.finished_at = (/* @__PURE__ */ new Date()).toISOString();
     persist(env);
@@ -40038,13 +42523,13 @@ async function deliverStatus(args, ctx) {
     ...run.state === "done" && project2.dirty ? run.project_dirty_at_end === true ? { note: "The delivery ended with unsaved changes made by its own stages (a verify or scrub imports and removes a file). Save the project before relying on the file on disk." } : { note: "The project has unsaved changes made after this delivery ran; the delivered files may not match it." } : {}
   });
 }
-var crypto13, fs37, path38, DeliverExpectSchema, STAGE_KINDS, KIND_INFO, MAX_STAGES, MAX_OUTPUTS, MAX_SHOWN, KEPT_RUNS, MAX_FINDINGS2, MAX_PREFLIGHT_CALLS, MAX_COLLECT_CALLS, STRING_LIMIT, StageIdSchema, DeliverStageSchema, CHECKPOINT_MODES, RecipeNameSchema, AeDeliverRecipeSchema, AeDeliverStepSchema, AeDeliverStatusSchema, clip3, SEQUENCE_PATTERN, STATUS_RANK, REPEATABLE_KINDS, memoryStores, unsavedStores, activeRuns, emptyStore, StoreUnreadableError, registryLookup, lookupTool, lookupErrors, deliverTools;
+var crypto14, fs38, path39, DeliverExpectSchema, STAGE_KINDS, KIND_INFO, MAX_STAGES, MAX_OUTPUTS, MAX_SHOWN, KEPT_RUNS, MAX_FINDINGS2, MAX_PREFLIGHT_CALLS, MAX_COLLECT_CALLS, STRING_LIMIT, StageIdSchema, DeliverStageSchema, CHECKPOINT_MODES, RecipeNameSchema, AeDeliverRecipeSchema, AeDeliverStepSchema, AeDeliverStatusSchema, clip4, SEQUENCE_PATTERN, STATUS_RANK, REPEATABLE_KINDS, memoryStores, unsavedStores, activeRuns, emptyStore, StoreUnreadableError, registryLookup, lookupTool, lookupErrors, deliverTools;
 var init_deliver = __esm({
   "src/tools/ext/deliver.ts"() {
     "use strict";
-    crypto13 = __toESM(require("node:crypto"), 1);
-    fs37 = __toESM(require("node:fs"), 1);
-    path38 = __toESM(require("node:path"), 1);
+    crypto14 = __toESM(require("node:crypto"), 1);
+    fs38 = __toESM(require("node:fs"), 1);
+    path39 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_quarantine();
@@ -40125,7 +42610,7 @@ var init_deliver = __esm({
       list: external_exports.boolean().optional().describe("List the runs (newest first) instead of showing one."),
       expect: DeliverExpectSchema
     });
-    clip3 = (s, n = 500) => {
+    clip4 = (s, n = 500) => {
       const str = typeof s === "string" ? s : String(s);
       return str.length > n ? `${str.slice(0, n)}...` : str;
     };
@@ -40309,12 +42794,12 @@ function gatedLoudness(powers) {
     }
   }
   if (count === 0) return { lufs: null, aboveAbsolute: 0, gated: 0 };
-  const relative3 = lufsOf(sum / count) - 10;
+  const relative4 = lufsOf(sum / count) - 10;
   let gsum = 0;
   let gcount = 0;
   for (let i = 0; i < powers.length; i++) {
     const l = lufsOf(powers[i]);
-    if (l > ABSOLUTE_GATE && l > relative3) {
+    if (l > ABSOLUTE_GATE && l > relative4) {
       gsum += powers[i];
       gcount++;
     }
@@ -40331,8 +42816,8 @@ function loudnessRange(shortTermPowers) {
     }
   }
   if (!above.length) return null;
-  const relative3 = lufsOf(sum / above.length) - 20;
-  const kept = above.map(lufsOf).filter((l) => l > relative3).sort((a, b) => a - b);
+  const relative4 = lufsOf(sum / above.length) - 20;
+  const kept = above.map(lufsOf).filter((l) => l > relative4).sort((a, b) => a - b);
   if (!kept.length) return null;
   return quantile(kept, 0.95) - quantile(kept, 0.1);
 }
@@ -40587,16 +43072,16 @@ function pruneOldRenders(dir, now = Date.now()) {
   let removed = 0;
   let names = [];
   try {
-    names = fs38.readdirSync(dir);
+    names = fs39.readdirSync(dir);
   } catch {
     return 0;
   }
   for (const n of names) {
     if (!/^loudness_.+\.(aif|aiff|aifc|wav)(\.json)?$/i.test(n)) continue;
-    const p = path39.join(dir, n);
+    const p = path40.join(dir, n);
     try {
-      if (now - fs38.statSync(p).mtimeMs > RENDER_KEEP_MS) {
-        fs38.unlinkSync(p);
+      if (now - fs39.statSync(p).mtimeMs > RENDER_KEEP_MS) {
+        fs39.unlinkSync(p);
         removed++;
       }
     } catch {
@@ -40641,7 +43126,7 @@ function applyHint(m, std, verdict) {
   };
 }
 async function measureFile(file, offset, choice, maxSeconds = MAX_ANALYSIS_SECONDS2, wholeFile = false) {
-  const stat = fs38.statSync(file);
+  const stat = fs39.statSync(file);
   if (stat.size > MAX_AUDIO_BYTES2) {
     const mb = MAX_AUDIO_BYTES2 / 1048576;
     throw new AudioDecodeError(
@@ -40650,7 +43135,7 @@ async function measureFile(file, offset, choice, maxSeconds = MAX_ANALYSIS_SECON
   }
   let decoded;
   try {
-    decoded = decodeAudioChannels(await fs38.promises.readFile(file), { maxSeconds, maxDecodedBytes: decodedBudget(stat.size) });
+    decoded = decodeAudioChannels(await fs39.promises.readFile(file), { maxSeconds, maxDecodedBytes: decodedBudget(stat.size) });
   } catch (err) {
     if (wholeFile && err instanceof AudioDecodeError && err.message.includes("use start/end")) {
       const cut = err.message.replace(" (use start/end)", "").replace(". Measure a shorter range", "").replace(/[.;]\s*$/, "");
@@ -40691,7 +43176,7 @@ function createLoudnessTools(options = {}) {
     const job = getJob(jobId);
     if (!job) return void 0;
     try {
-      return JSON.parse(fs38.readFileSync(`${job.output_path}.json`, "utf8"));
+      return JSON.parse(fs39.readFileSync(`${job.output_path}.json`, "utf8"));
     } catch {
       return void 0;
     }
@@ -40742,7 +43227,7 @@ function createLoudnessTools(options = {}) {
         const choice = { standard: args.standard, target_lufs: args.target_lufs, true_peak_max_db: args.true_peak_max_db, tolerance_lu: args.tolerance_lu };
         const wait = args.wait_seconds ?? 30;
         if (args.audio_path !== void 0) {
-          if (!path39.isAbsolute(args.audio_path) || !fs38.existsSync(args.audio_path)) {
+          if (!path40.isAbsolute(args.audio_path) || !fs39.existsSync(args.audio_path)) {
             return { ok: false, error: "bad_path", message: `Not an existing absolute path: ${args.audio_path}` };
           }
           try {
@@ -40779,10 +43264,10 @@ function createLoudnessTools(options = {}) {
             message: `${Math.round(renderedSeconds)} s of audio; measure at most ${MAX_ANALYSIS_SECONDS2 / 60} minutes at a time (use start/end)`
           };
         }
-        const dir = path39.join(rendersDir(), "audio");
-        fs38.mkdirSync(dir, { recursive: true });
+        const dir = path40.join(rendersDir(), "audio");
+        fs39.mkdirSync(dir, { recursive: true });
         pruneOldRenders(dir);
-        const outputPath = path39.join(dir, `loudness_${sanitize2(info.name)}_${stamp2()}_${crypto14.randomBytes(3).toString("hex")}.aif`);
+        const outputPath = path40.join(dir, `loudness_${sanitize2(info.name)}_${stamp2()}_${crypto15.randomBytes(3).toString("hex")}.aif`);
         const started = await startRender(
           {
             expect: args.expect,
@@ -40799,7 +43284,7 @@ function createLoudnessTools(options = {}) {
         const meta = { comp_id: info.comp_id, comp_name: info.name, offset: renderStart, fps: info.fps, output_path: outputPath };
         jobs.set(started.job_id, meta);
         try {
-          fs38.writeFileSync(`${outputPath}.json`, JSON.stringify(meta));
+          fs39.writeFileSync(`${outputPath}.json`, JSON.stringify(meta));
         } catch {
         }
         return collect(started.job_id, wait, choice);
@@ -40878,13 +43363,13 @@ function createLoudnessTools(options = {}) {
     }
   ];
 }
-var fs38, crypto14, path39, MAX_ANALYSIS_SECONDS2, MAX_AUDIO_BYTES2, MAX_DECODED_BYTES, TOTAL_AUDIO_BYTES, RENDER_KEEP_MS, TAPS_PER_PHASE, KAISER_BETA, FULL_SCALE, YIELD_SAMPLES, yieldToLoop2, LUFS_OFFSET, ABSOLUTE_GATE, lufsOf, round1, round33, finiteOrNull, dbOf, isFloatFormat, STANDARDS, StandardField, AeLoudnessCheckSchema, AeLoudnessApplySchema, VALUE_TOLERANCE, compOf, levelsSame, loudnessTools;
+var fs39, crypto15, path40, MAX_ANALYSIS_SECONDS2, MAX_AUDIO_BYTES2, MAX_DECODED_BYTES, TOTAL_AUDIO_BYTES, RENDER_KEEP_MS, TAPS_PER_PHASE, KAISER_BETA, FULL_SCALE, YIELD_SAMPLES, yieldToLoop2, LUFS_OFFSET, ABSOLUTE_GATE, lufsOf, round1, round33, finiteOrNull, dbOf, isFloatFormat, STANDARDS, StandardField, AeLoudnessCheckSchema, AeLoudnessApplySchema, VALUE_TOLERANCE, compOf, levelsSame, loudnessTools;
 var init_loudness = __esm({
   "src/tools/ext/loudness.ts"() {
     "use strict";
-    fs38 = __toESM(require("node:fs"), 1);
-    crypto14 = __toESM(require("node:crypto"), 1);
-    path39 = __toESM(require("node:path"), 1);
+    fs39 = __toESM(require("node:fs"), 1);
+    crypto15 = __toESM(require("node:crypto"), 1);
+    path40 = __toESM(require("node:path"), 1);
     init_zod();
     init_audio();
     init_host();
@@ -40901,7 +43386,7 @@ var init_loudness = __esm({
     KAISER_BETA = 5.6;
     FULL_SCALE = 0.99996;
     YIELD_SAMPLES = 4e6;
-    yieldToLoop2 = () => new Promise((resolve7) => setImmediate(resolve7));
+    yieldToLoop2 = () => new Promise((resolve8) => setImmediate(resolve8));
     LUFS_OFFSET = -0.691;
     ABSOLUTE_GATE = -70;
     lufsOf = (power) => power > 0 ? LUFS_OFFSET + 10 * Math.log10(power) : -Infinity;
@@ -41579,8 +44064,8 @@ function summarise3(entries2) {
   return { verdict, checked: entries2.length, pass: count("pass"), fail: failed.length, inconclusive: count("inconclusive"), worst };
 }
 function writeOverlay(framesDir, compId, time, png) {
-  const file = path40.join(framesDir, `legibility_c${compId}_${Math.round(time * 1e3)}_${crypto15.randomBytes(4).toString("hex")}.png`);
-  fs39.writeFileSync(file, encodePng(png));
+  const file = path41.join(framesDir, `legibility_c${compId}_${Math.round(time * 1e3)}_${crypto16.randomBytes(4).toString("hex")}.png`);
+  fs40.writeFileSync(file, encodePng(png));
   return file;
 }
 function overlapReport(read3, minShare) {
@@ -41602,7 +44087,7 @@ function overlapReport(read3, minShare) {
 async function estimateHandler(args, ctx) {
   const tool = "ae_estimate_legibility";
   const framesDir = defaultFramesDir();
-  fs39.mkdirSync(framesDir, { recursive: true });
+  fs40.mkdirSync(framesDir, { recursive: true });
   const opId = ctx.bridge.newOpId();
   const label2 = `${tool}(${args.comp_id})`;
   const judging = { required: { level: args.level, minRatio: args.min_ratio, largeTextPx: args.large_text_px }, tolerance: args.tolerance };
@@ -41808,7 +44293,7 @@ async function checkHandler(args, ctx) {
       const sessionFields = await noteBeforeWrite(ctx, note);
       proofLayerIds = tested.map((l) => l.id);
       const before = await state("before");
-      fs39.mkdirSync(framesDir, { recursive: true });
+      fs40.mkdirSync(framesDir, { recursive: true });
       beginInflight(note);
       let begun;
       try {
@@ -41979,13 +44464,13 @@ async function checkHandler(args, ctx) {
     throw err;
   }
 }
-var crypto15, fs39, path40, MAX_CHECK_TIMES, MAX_OVERLAP_TIMES, CompId, Layers, timesField, Level, MinRatio, LargeTextPx, Tolerance, Annotate, MaxSize, MinOverlap, AeCheckTextOverlapSchema, AeEstimateLegibilitySchema, AeCheckLegibilitySchema, LIN, hex2, r25, r35, boxArea, MAX_OVERLAPS, inAny, MIN_PIXELS, COLOUR_TOL, emptyAnalysis, mixRgb, head, FOREIGN_LIMIT, colourDistance, GREEN, RED, AMBER, INK2, MAGENTA, errMessage3, NOTES_COMMON, SKIPPED_CAP, BLOCKED_NOTE, OFF_FRAME, runQueued4, RING_SHARE, MAX_TEST_LAYERS, legibilityTools;
+var crypto16, fs40, path41, MAX_CHECK_TIMES, MAX_OVERLAP_TIMES, CompId, Layers, timesField, Level, MinRatio, LargeTextPx, Tolerance, Annotate, MaxSize, MinOverlap, AeCheckTextOverlapSchema, AeEstimateLegibilitySchema, AeCheckLegibilitySchema, LIN, hex2, r25, r35, boxArea, MAX_OVERLAPS, inAny, MIN_PIXELS, COLOUR_TOL, emptyAnalysis, mixRgb, head, FOREIGN_LIMIT, colourDistance, GREEN, RED, AMBER, INK2, MAGENTA, errMessage3, NOTES_COMMON, SKIPPED_CAP, BLOCKED_NOTE, OFF_FRAME, runQueued4, RING_SHARE, MAX_TEST_LAYERS, legibilityTools;
 var init_legibility = __esm({
   "src/tools/ext/legibility.ts"() {
     "use strict";
-    crypto15 = __toESM(require("node:crypto"), 1);
-    fs39 = __toESM(require("node:fs"), 1);
-    path40 = __toESM(require("node:path"), 1);
+    crypto16 = __toESM(require("node:crypto"), 1);
+    fs40 = __toESM(require("node:fs"), 1);
+    path41 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -42570,7 +45055,7 @@ function analyzeTiming(host, spec, checks, range) {
 async function frameStage(ctx, compId, fps, range, wantFirst, confirm) {
   const stage = { confirmations: /* @__PURE__ */ new Map() };
   const framesDir = defaultFramesDir();
-  fs40.mkdirSync(framesDir, { recursive: true });
+  fs41.mkdirSync(framesDir, { recursive: true });
   const opId = ctx.bridge.newOpId();
   const tool = "ae_timing_check";
   let blocked = false;
@@ -42703,11 +45188,11 @@ async function timingCheckHandler(args, ctx) {
     notes
   };
 }
-var fs40, TIMING_CHECKS, MIN_VISIBLE_OPACITY, SILENT_AFTER_S, MAX_CONFIRM_STRETCHES, MAX_LINES_LISTED, EPS3, AeTimingCheckSchema, SEVERITY_RANK3, r36, ref2, total, CONTROLLERS, normText, NUM_RE, MONTHS, COMPOSITE_RES, PHONE_RE, NAME_WORD, LEAD_STOP, CONNECT, normName, COMMON_COPY_WORDS, nameWords, isMoneyOrPercent, errMessage4, timingTools;
+var fs41, TIMING_CHECKS, MIN_VISIBLE_OPACITY, SILENT_AFTER_S, MAX_CONFIRM_STRETCHES, MAX_LINES_LISTED, EPS3, AeTimingCheckSchema, SEVERITY_RANK3, r36, ref2, total, CONTROLLERS, normText, NUM_RE, MONTHS, COMPOSITE_RES, PHONE_RE, NAME_WORD, LEAD_STOP, CONNECT, normName, COMMON_COPY_WORDS, nameWords, isMoneyOrPercent, errMessage4, timingTools;
 var init_timing = __esm({
   "src/tools/ext/timing.ts"() {
     "use strict";
-    fs40 = __toESM(require("node:fs"), 1);
+    fs41 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -43040,14 +45525,14 @@ function promoteMismatches(beforeRaw, afterRaw, written) {
 }
 function saveSet(ctx, rec) {
   try {
-    fs41.mkdirSync(setsDir(ctx), { recursive: true });
+    fs42.mkdirSync(setsDir(ctx), { recursive: true });
     const tmp = `${setFile(ctx, rec.set_id)}.${process.pid}.tmp`;
     try {
-      fs41.writeFileSync(tmp, JSON.stringify(rec, null, 2));
-      fs41.renameSync(tmp, setFile(ctx, rec.set_id));
+      fs42.writeFileSync(tmp, JSON.stringify(rec, null, 2));
+      fs42.renameSync(tmp, setFile(ctx, rec.set_id));
     } catch (err) {
       try {
-        fs41.rmSync(tmp, { force: true });
+        fs42.rmSync(tmp, { force: true });
       } catch {
       }
       throw err;
@@ -43059,7 +45544,7 @@ function saveSet(ctx, rec) {
 }
 function loadSet(ctx, id) {
   try {
-    return JSON.parse(fs41.readFileSync(setFile(ctx, id), "utf8"));
+    return JSON.parse(fs42.readFileSync(setFile(ctx, id), "utf8"));
   } catch {
     return null;
   }
@@ -43073,7 +45558,7 @@ function normProjectPath(p) {
 }
 function dropSet(ctx, id) {
   try {
-    fs41.rmSync(setFile(ctx, id), { force: true });
+    fs42.rmSync(setFile(ctx, id), { force: true });
   } catch {
   }
 }
@@ -43089,9 +45574,9 @@ function logPick(ctx, rec, pickedId, cleanup) {
       rejected: rec.variants.filter((v) => v.id !== pickedId).map((v) => ({ id: v.id, label: v.label, ops: v.ops })),
       cleanup
     };
-    const file = path41.join(dataDirOf(ctx), "variant-picks.jsonl");
-    fs41.mkdirSync(path41.dirname(file), { recursive: true });
-    fs41.appendFileSync(file, `${JSON.stringify(entry)}
+    const file = path42.join(dataDirOf(ctx), "variant-picks.jsonl");
+    fs42.mkdirSync(path42.dirname(file), { recursive: true });
+    fs42.appendFileSync(file, `${JSON.stringify(entry)}
 `);
     return file;
   } catch {
@@ -43110,10 +45595,10 @@ function clampRenderTime(time, duration, fps) {
 }
 async function renderVariants(ctx, setId, original, copies, times, tileSize) {
   const out = { times, variants: [], errors: [] };
-  const framesDir = path41.join(dataDirOf(ctx), "frames");
+  const framesDir = path42.join(dataDirOf(ctx), "frames");
   const shots = /* @__PURE__ */ new Map();
   try {
-    fs41.mkdirSync(framesDir, { recursive: true });
+    fs42.mkdirSync(framesDir, { recursive: true });
     const opId = ctx.bridge.newOpId();
     await ctx.queue.run(`ae_variants(${original.comp_id}) frames`, async () => {
       for (const c of copies) {
@@ -43148,8 +45633,8 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
         rendered.frames.push({ time: shot.time, path: shot.path, flags: analysis.flags });
         return { image: resizeArea(full, layout.tileWidth, layout.tileHeight), label: `${upper(c.variant_id)} ${shot.time.toFixed(2)}s`, flagged: analysis.flags.length > 0 };
       });
-      const strip2 = path41.join(framesDir, `variant_${setId}_${c.variant_id}_${crypto16.randomBytes(3).toString("hex")}.png`);
-      fs41.writeFileSync(strip2, encodePng(buildContactSheet(tiles, layout)));
+      const strip2 = path42.join(framesDir, `variant_${setId}_${c.variant_id}_${crypto17.randomBytes(3).toString("hex")}.png`);
+      fs42.writeFileSync(strip2, encodePng(buildContactSheet(tiles, layout)));
       rendered.strip_path = strip2;
       allTiles.push(...tiles);
       columns = Math.max(columns, list2.length);
@@ -43163,8 +45648,8 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
           padded.push(own[i] ?? { image: resizeArea({ width: 1, height: 1, data: Buffer.from([24, 24, 24, 255]) }, layout.tileWidth, layout.tileHeight), flagged: false });
         }
       }
-      const sheet = path41.join(framesDir, `variants_${setId}_${crypto16.randomBytes(3).toString("hex")}.png`);
-      fs41.writeFileSync(sheet, encodePng(buildContactSheet(padded, layout)));
+      const sheet = path42.join(framesDir, `variants_${setId}_${crypto17.randomBytes(3).toString("hex")}.png`);
+      fs42.writeFileSync(sheet, encodePng(buildContactSheet(padded, layout)));
       out.sheet_path = sheet;
     }
   } catch (err) {
@@ -43192,13 +45677,13 @@ async function askWhich(ctx, variants, rendered, args, compName, folderName = VA
     return { ask: { ok: false, error: "ask_failed", message: err instanceof Error ? err.message : String(err) } };
   }
 }
-var crypto16, fs41, path41, VARIANTS_FOLDER, MAX_TARGETS, MAX_PROBE_KEYS, EASE_PRESETS, Layers2, PropertyPath2, ColorOp, SetValueOp, OffsetOp, ShiftTimeOp, EaseOp, CompDurationOp, VariantOpSchema, VariantSchema, CleanupSchema2, SetIdSchema, AeVariantsSchema, AeVariantsPickSchema, AeVariantsDiscardSchema, asRead2, near4, setsDir, setFile, upper, hostVariants, probesOf, variantsTools;
+var crypto17, fs42, path42, VARIANTS_FOLDER, MAX_TARGETS, MAX_PROBE_KEYS, EASE_PRESETS, Layers2, PropertyPath2, ColorOp, SetValueOp, OffsetOp, ShiftTimeOp, EaseOp, CompDurationOp, VariantOpSchema, VariantSchema, CleanupSchema2, SetIdSchema, AeVariantsSchema, AeVariantsPickSchema, AeVariantsDiscardSchema, asRead2, near4, setsDir, setFile, upper, hostVariants, probesOf, variantsTools;
 var init_variants = __esm({
   "src/tools/ext/variants.ts"() {
     "use strict";
-    crypto16 = __toESM(require("node:crypto"), 1);
-    fs41 = __toESM(require("node:fs"), 1);
-    path41 = __toESM(require("node:path"), 1);
+    crypto17 = __toESM(require("node:crypto"), 1);
+    fs42 = __toESM(require("node:fs"), 1);
+    path42 = __toESM(require("node:path"), 1);
     init_zod();
     init_common();
     init_animate();
@@ -43309,8 +45794,8 @@ var init_variants = __esm({
     });
     asRead2 = (v) => v && typeof v === "object" ? v : null;
     near4 = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol + 1e-6 * Math.max(Math.abs(a), Math.abs(b));
-    setsDir = (ctx) => path41.join(dataDirOf(ctx), "variants");
-    setFile = (ctx, id) => path41.join(setsDir(ctx), `${id}.json`);
+    setsDir = (ctx) => path42.join(dataDirOf(ctx), "variants");
+    setFile = (ctx, id) => path42.join(setsDir(ctx), `${id}.json`);
     upper = (s) => s.toUpperCase();
     hostVariants = (variants) => variants.map((v) => ({ id: v.id, label: v.label, ops: toHostOps(v.ops) }));
     probesOf = (copies) => (copies ?? []).flatMap((c) => c.probes.map((p) => ({ ...p, comp_id: c.comp_id })));
@@ -43326,7 +45811,7 @@ var init_variants = __esm({
             const res = await ctx.bridge.callHost("variantsPlan", { comp_id: args.comp_id, variants, folder_name: folder }, { label: `ae_variants(${args.comp_id}) dry run`, mutates: false, toolName: "ae_variants" });
             return { ok: true, ...res.result };
           }
-          const setId = `vs_${crypto16.randomBytes(4).toString("hex")}`;
+          const setId = `vs_${crypto17.randomBytes(4).toString("hex")}`;
           let unverified = 0;
           const result = await runGuardedWrite(ctx, {
             toolName: "ae_variants",
@@ -43949,11 +46434,11 @@ function emptyLedger() {
   return { version: 1, baselines: [], evidence: {}, proposals: {}, applied: {} };
 }
 function ledgerPath(ctx) {
-  return path42.join(dataDirOf(ctx), "learn-taste.json");
+  return path43.join(dataDirOf(ctx), "learn-taste.json");
 }
 function loadLedger(file) {
   try {
-    const parsed = JSON.parse(fs42.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs43.readFileSync(file, "utf8"));
     const base = emptyLedger();
     if (Array.isArray(parsed.baselines)) base.baselines = parsed.baselines.filter((b) => b && typeof b.id === "string" && b.snapshot && Array.isArray(b.snapshot.layers)).slice(-MAX_BASELINES);
     if (parsed.evidence && typeof parsed.evidence === "object") {
@@ -43970,10 +46455,10 @@ function loadLedger(file) {
   }
 }
 function saveLedger(file, ledger) {
-  fs42.mkdirSync(path42.dirname(file), { recursive: true, mode: 448 });
+  fs43.mkdirSync(path43.dirname(file), { recursive: true, mode: 448 });
   const tmp = `${file}.tmp-${process.pid}`;
-  fs42.writeFileSync(tmp, JSON.stringify(ledger), { encoding: "utf8", mode: 384 });
-  fs42.renameSync(tmp, file);
+  fs43.writeFileSync(tmp, JSON.stringify(ledger), { encoding: "utf8", mode: 384 });
+  fs43.renameSync(tmp, file);
 }
 function baselineKey(projectPath, compId) {
   return `${normalizeGuardPath(projectPath)}|${compId}`;
@@ -44312,12 +46797,12 @@ async function rulesHandler(args, ctx) {
     message: "Saved. ae_taste shows them. Only preferred_ease and avoid_overshoot are enforced by ae_motion_review today; the other rules are for you to read before animating."
   };
 }
-var fs42, path42, round, MAX_LISTED_VALUES, SERIES, RULE_SERIES, MAX_SAMPLES_PER_SERIES, pct, clamp, pairs, easePairs, numbers, MAX_BASELINES, MAX_ENTRIES_PER_SERIES, AeTasteBaselineSchema, AeLearnTasteSchema, AeTasteRulesSchema, CAVEATS, learntasteTools;
+var fs43, path43, round, MAX_LISTED_VALUES, SERIES, RULE_SERIES, MAX_SAMPLES_PER_SERIES, pct, clamp, pairs, easePairs, numbers, MAX_BASELINES, MAX_ENTRIES_PER_SERIES, AeTasteBaselineSchema, AeLearnTasteSchema, AeTasteRulesSchema, CAVEATS, learntasteTools;
 var init_learntaste = __esm({
   "src/tools/ext/learntaste.ts"() {
     "use strict";
-    fs42 = __toESM(require("node:fs"), 1);
-    path42 = __toESM(require("node:path"), 1);
+    fs43 = __toESM(require("node:fs"), 1);
+    path43 = __toESM(require("node:path"), 1);
     init_zod();
     init_jsx();
     init_settings();
@@ -44421,21 +46906,21 @@ function recoveryDirs(projectPath, projectDir, autoSaveDir) {
   if (projectDir) {
     base = projectDir;
   } else if (projectPath !== "<unsaved>") {
-    let dir = path43.dirname(projectPath);
-    const leaf = path43.basename(dir);
-    if (leaf === "_mcp_checkpoints" || leaf === "_mcp_backups" || AUTO_SAVE_FOLDER.test(leaf)) dir = path43.dirname(dir);
+    let dir = path44.dirname(projectPath);
+    const leaf = path44.basename(dir);
+    if (leaf === "_mcp_checkpoints" || leaf === "_mcp_backups" || AUTO_SAVE_FOLDER.test(leaf)) dir = path44.dirname(dir);
     base = dir;
   }
   if (autoSaveDir) out.push({ source: "auto_save", dir: autoSaveDir });
   if (base) {
     try {
-      for (const e of fs43.readdirSync(base, { withFileTypes: true })) {
-        if (e.isDirectory() && AUTO_SAVE_FOLDER.test(e.name)) out.push({ source: "auto_save", dir: path43.join(base, e.name) });
+      for (const e of fs44.readdirSync(base, { withFileTypes: true })) {
+        if (e.isDirectory() && AUTO_SAVE_FOLDER.test(e.name)) out.push({ source: "auto_save", dir: path44.join(base, e.name) });
       }
     } catch {
     }
-    out.push({ source: "backup", dir: path43.join(base, "_mcp_backups") });
-    out.push({ source: "checkpoint", dir: path43.join(base, "_mcp_checkpoints") });
+    out.push({ source: "backup", dir: path44.join(base, "_mcp_backups") });
+    out.push({ source: "checkpoint", dir: path44.join(base, "_mcp_checkpoints") });
   }
   return out;
 }
@@ -44445,7 +46930,7 @@ function scanRecoveryFiles(dirs, projectFileMtimeMs, nowMs, info) {
   for (const { source, dir } of dirs) {
     let entries2;
     try {
-      entries2 = fs43.readdirSync(dir, { withFileTypes: true });
+      entries2 = fs44.readdirSync(dir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -44456,11 +46941,11 @@ function scanRecoveryFiles(dirs, projectFileMtimeMs, nowMs, info) {
         info?.capped_dirs.push(dir);
         break;
       }
-      const full = path43.join(dir, e.name);
+      const full = path44.join(dir, e.name);
       if (seen.has(full)) continue;
       seen.add(full);
       try {
-        const st = fs43.statSync(full);
+        const st = fs44.statSync(full);
         files.push({
           source,
           name: e.name,
@@ -44580,7 +47065,7 @@ function keepOwnBackups(saved, deps) {
   const bp = saved && typeof saved === "object" ? saved.backup_path : null;
   if (typeof bp !== "string" || bp.length === 0) return;
   policyState.own_backups.push(bp);
-  const remove = deps.removeFile ?? ((f) => fs43.unlinkSync(f));
+  const remove = deps.removeFile ?? ((f) => fs44.unlinkSync(f));
   while (policyState.own_backups.length > MAX_POLICY_BACKUPS) {
     const old = policyState.own_backups.shift();
     try {
@@ -44711,7 +47196,7 @@ async function leaveAndRun(ctx, args, kind, target) {
   }
   const verdict = leaveVerdict(state.dirty, args.if_dirty, state.project_path);
   if (!verdict.proceed) return needsUserResult(state, verdict.reason ?? "The open project has unsaved changes.");
-  if (kind === "open" && target && !fs43.existsSync(target)) {
+  if (kind === "open" && target && !fs44.existsSync(target)) {
     throw new BridgeError({ kind: "guard", message: `Project file does not exist on disk: "${target}".`, expected: { path: target }, actual: { exists: false } });
   }
   const hostName = kind === "open" ? "projectsessionOpen" : kind === "new" ? "projectsessionNew" : "projectsessionClose";
@@ -44765,16 +47250,16 @@ function markReopened() {
   }
 }
 function backupProjectFile(projectPath) {
-  if (projectPath === "<unsaved>" || !fs43.existsSync(projectPath)) return null;
+  if (projectPath === "<unsaved>" || !fs44.existsSync(projectPath)) return null;
   try {
-    const ext2 = path43.extname(projectPath) || ".aep";
-    const base = path43.basename(projectPath, ext2);
-    const dir = path43.join(path43.dirname(projectPath), "_mcp_backups");
-    fs43.mkdirSync(dir, { recursive: true });
+    const ext2 = path44.extname(projectPath) || ".aep";
+    const base = path44.basename(projectPath, ext2);
+    const dir = path44.join(path44.dirname(projectPath), "_mcp_backups");
+    fs44.mkdirSync(dir, { recursive: true });
     const stem2 = `${base}_${formatBackupTimestamp(/* @__PURE__ */ new Date())}`;
-    let target = path43.join(dir, `${stem2}${ext2}`);
-    for (let n = 2; fs43.existsSync(target); n++) target = path43.join(dir, `${stem2}-${n}${ext2}`);
-    fs43.copyFileSync(projectPath, target);
+    let target = path44.join(dir, `${stem2}${ext2}`);
+    for (let n = 2; fs44.existsSync(target); n++) target = path44.join(dir, `${stem2}-${n}${ext2}`);
+    fs44.copyFileSync(projectPath, target);
     return target;
   } catch (err) {
     throw new BridgeError({
@@ -44791,14 +47276,14 @@ async function recover(ctx, args) {
   let projectMtime = null;
   if (state.project_path !== "<unsaved>") {
     try {
-      projectMtime = fs43.statSync(state.project_path).mtimeMs;
+      projectMtime = fs44.statSync(state.project_path).mtimeMs;
     } catch {
       projectMtime = null;
     }
   }
   const scan = { capped_dirs: [] };
   const files = scanRecoveryFiles(dirs, projectMtime, Date.now(), scan);
-  const base = state.project_path === "<unsaved>" ? null : path43.basename(state.project_path, path43.extname(state.project_path)).toLowerCase();
+  const base = state.project_path === "<unsaved>" ? null : path44.basename(state.project_path, path44.extname(state.project_path)).toLowerCase();
   for (const f of files) f.same_project = base === null ? null : f.name.toLowerCase().startsWith(base);
   if (base !== null) {
     const ordered = [...files.filter((f) => f.same_project), ...files.filter((f) => !f.same_project)];
@@ -44827,7 +47312,7 @@ async function recover(ctx, args) {
   return {
     project_path: state.project_path,
     dirty: state.dirty,
-    searched: dirs.map((d) => ({ source: d.source, dir: d.dir, exists: fs43.existsSync(d.dir) })),
+    searched: dirs.map((d) => ({ source: d.source, dir: d.dir, exists: fs44.existsSync(d.dir) })),
     files: files.slice(0, limit),
     total: files.length,
     truncated: files.length > limit,
@@ -44893,12 +47378,12 @@ async function autosave(ctx, args) {
     hint: notFound.length > 0 ? "Some Auto-Save preference keys were not found under the names probed (they are undocumented). Pass `probe` to look up others, or ask the user to check Edit > Preferences > Auto-Save." : "AE's own Auto-Save writes rolling copies without touching the project file; prefer it. Ask the user before changing it."
   };
 }
-var fs43, path43, ACTIONS, ABSOLUTE_PATH, MAX_RECOVERY_FILES, MAX_SCAN_PER_DIR, MIN_POLICY_MINUTES, MAX_POLICY_BACKUPS, AUTO_SAVE_FOLDER, SetPrefsSchema, PolicySchema, ProbeSchema, AeProjectSessionSchema, summary, stateOf2, TOOL2, TICK_MS, policyState, defaultMtime, defaultDialogs, defaultSave, projectsessionTools;
+var fs44, path44, ACTIONS, ABSOLUTE_PATH, MAX_RECOVERY_FILES, MAX_SCAN_PER_DIR, MIN_POLICY_MINUTES, MAX_POLICY_BACKUPS, AUTO_SAVE_FOLDER, SetPrefsSchema, PolicySchema, ProbeSchema, AeProjectSessionSchema, summary, stateOf2, TOOL2, TICK_MS, policyState, defaultMtime, defaultDialogs, defaultSave, projectsessionTools;
 var init_projectsession = __esm({
   "src/tools/ext/projectsession.ts"() {
     "use strict";
-    fs43 = __toESM(require("node:fs"), 1);
-    path43 = __toESM(require("node:path"), 1);
+    fs44 = __toESM(require("node:fs"), 1);
+    path44 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -45003,7 +47488,7 @@ var init_projectsession = __esm({
     };
     defaultMtime = (p) => {
       try {
-        return fs43.statSync(p).mtimeMs;
+        return fs44.statSync(p).mtimeMs;
       } catch {
         return null;
       }
@@ -45945,12 +48430,12 @@ async function queued(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs44, path44, MIN_PATTERN_STD, PointTracker, AeTrackPointSchema, MAX_TRACK_FRAMES, trackTools;
+var fs45, path45, MIN_PATTERN_STD, PointTracker, AeTrackPointSchema, MAX_TRACK_FRAMES, trackTools;
 var init_track = __esm({
   "src/tools/ext/track.ts"() {
     "use strict";
-    fs44 = __toESM(require("node:fs"), 1);
-    path44 = __toESM(require("node:path"), 1);
+    fs45 = __toESM(require("node:fs"), 1);
+    path45 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -46059,7 +48544,7 @@ var init_track = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs44.mkdirSync(framesDir, { recursive: true });
+          fs45.mkdirSync(framesDir, { recursive: true });
           const patchSize = (args.pattern_size ?? 31) | 1;
           const opts = {
             patchSize,
@@ -46107,14 +48592,14 @@ var init_track = __esm({
                   points2.push({ time: times2[i], x: (s.x + 0.5) / scale, y: (s.y + 0.5) / scale, confidence: s.confidence, adapted: s.adapted });
                 }
               }
-              fs44.rmSync(snap.path, { force: true });
+              fs45.rmSync(snap.path, { force: true });
               if (lostAt2) break;
             }
             return { comp, fps, start, end, times: times2, points: points2, lostAt: lostAt2, firstFrame, scale, contrast: tracker2.contrast };
           });
           const { points, lostAt } = tracked;
-          const previewPath = path44.join(framesDir, `track_c${args.comp_id}_${opId}.png`);
-          fs44.writeFileSync(
+          const previewPath = path45.join(framesDir, `track_c${args.comp_id}_${opId}.png`);
+          fs45.writeFileSync(
             previewPath,
             encodePng(
               drawTrackPreview(
@@ -46200,22 +48685,22 @@ var init_track = __esm({
 
 // src/tools/ext/planar.ts
 function tracksDir() {
-  return path45.join(path45.dirname(defaultFramesDir()), "tracks");
+  return path46.join(path46.dirname(defaultFramesDir()), "tracks");
 }
 function newTrackId() {
-  return `trk_${Date.now().toString(36)}_${crypto17.randomBytes(3).toString("hex")}`;
+  return `trk_${Date.now().toString(36)}_${crypto18.randomBytes(3).toString("hex")}`;
 }
 function saveTrack(track) {
   if (!TRACK_ID.test(track.track_id)) throw new Error(`Bad track id "${track.track_id}"`);
   const dir = tracksDir();
-  fs45.mkdirSync(dir, { recursive: true });
-  const file = path45.join(dir, `${track.track_id}.json`);
+  fs46.mkdirSync(dir, { recursive: true });
+  const file = path46.join(dir, `${track.track_id}.json`);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs45.writeFileSync(tmp, JSON.stringify(track));
-  fs45.renameSync(tmp, file);
+  fs46.writeFileSync(tmp, JSON.stringify(track));
+  fs46.renameSync(tmp, file);
   try {
-    const entries2 = fs45.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs45.statSync(path45.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(KEEP_TRACKS)) fs45.rmSync(path45.join(dir, old.n), { force: true });
+    const entries2 = fs46.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs46.statSync(path46.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(KEEP_TRACKS)) fs46.rmSync(path46.join(dir, old.n), { force: true });
   } catch {
   }
   return file;
@@ -46223,7 +48708,7 @@ function saveTrack(track) {
 function loadTrack(trackId) {
   if (!TRACK_ID.test(trackId)) return null;
   try {
-    const t = JSON.parse(fs45.readFileSync(path45.join(tracksDir(), `${trackId}.json`), "utf8"));
+    const t = JSON.parse(fs46.readFileSync(path46.join(tracksDir(), `${trackId}.json`), "utf8"));
     if (t.version !== 1 || !Array.isArray(t.frames) || !Array.isArray(t.ref_points)) return null;
     return t;
   } catch {
@@ -46249,9 +48734,9 @@ function platesFolderFor(projectPath) {
   if (!projectPath || projectPath === "<unsaved>") {
     throw new PlanarError("refused", "The project has not been saved, so there is no folder to put plates next to. Save it first.");
   }
-  const dir = path45.dirname(projectPath);
-  const name = path45.basename(projectPath, path45.extname(projectPath));
-  return path45.join(dir, `${name} chroma plates`) + path45.sep;
+  const dir = path46.dirname(projectPath);
+  const name = path46.basename(projectPath, path46.extname(projectPath));
+  return path46.join(dir, `${name} chroma plates`) + path46.sep;
 }
 function createRenderBudget(opts) {
   const started = Date.now();
@@ -46681,10 +49166,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path63 = frames.map((f) => applyH(f.H, corner));
+    const path64 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path63.length; i++) {
-      const [a, b, c, d] = [path63[i - 3], path63[i - 2], path63[i - 1], path63[i]];
+    for (let i = 3; i < path64.length; i++) {
+      const [a, b, c, d] = [path64[i - 3], path64[i - 2], path64[i - 1], path64[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -46843,9 +49328,9 @@ function drawTrackSheet(tiles, o) {
   return sheet;
 }
 function writeSheet(framesDir, tag, png) {
-  fs45.mkdirSync(framesDir, { recursive: true });
-  const file = path45.join(framesDir, `track_${tag}.png`);
-  fs45.writeFileSync(file, encodePng(png));
+  fs46.mkdirSync(framesDir, { recursive: true });
+  const file = path46.join(framesDir, `track_${tag}.png`);
+  fs46.writeFileSync(file, encodePng(png));
   return file;
 }
 function buildLayerKeys(a) {
@@ -47192,7 +49677,7 @@ async function trackMulti(ctx, args) {
   const toolName = "ae_track_multi";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs45.mkdirSync(framesDir, { recursive: true });
+  fs46.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_track_multi(${args.comp_id})`;
   const budget = createRenderBudget({ maxRenders: args.max_frames, maxSeconds: args.max_seconds });
   let stored = null;
@@ -47269,7 +49754,7 @@ async function trackMulti(ctx, args) {
         try {
           return decodePngFile(s.path);
         } finally {
-          fs45.rmSync(s.path, { force: true });
+          fs46.rmSync(s.path, { force: true });
         }
       };
       const cached2 = stored ? LIVE.get(stored.track_id) : void 0;
@@ -47556,13 +50041,13 @@ async function trackMulti(ctx, args) {
   }
   return result;
 }
-var crypto17, fs45, path45, PlanarError, fail2, errMessage5, r26, r4, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, EXPECTED_ERROR_NOTE, LOWER_MODELS, round23, sampleIdx, near5, MOTION_BLUR_NOTE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
+var crypto18, fs46, path46, PlanarError, fail2, errMessage5, r26, r4, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, EXPECTED_ERROR_NOTE, LOWER_MODELS, round23, sampleIdx, near5, MOTION_BLUR_NOTE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
 var init_planar = __esm({
   "src/tools/ext/planar.ts"() {
     "use strict";
-    crypto17 = __toESM(require("node:crypto"), 1);
-    fs45 = __toESM(require("node:fs"), 1);
-    path45 = __toESM(require("node:path"), 1);
+    crypto18 = __toESM(require("node:crypto"), 1);
+    fs46 = __toESM(require("node:fs"), 1);
+    path46 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -47594,7 +50079,7 @@ var init_planar = __esm({
     KEEP_TRACKS = 200;
     MAX_TRACK_FRAMES2 = 3e3;
     MAX_KEYS = 3e3;
-    trackFilePath = (trackId) => path45.join(tracksDir(), `${trackId}.json`);
+    trackFilePath = (trackId) => path46.join(tracksDir(), `${trackId}.json`);
     BLURRINESS_PER_SIGMA = 2.5;
     blurrinessFromSigma = (sigmaPx) => sigmaPx * BLURRINESS_PER_SIGMA;
     sigmaFromBlurriness = (blurriness) => blurriness / BLURRINESS_PER_SIGMA;
@@ -47920,7 +50405,7 @@ var init_planar = __esm({
                     try {
                       tiles.push({ image: decodePngFile(s.path), frame: f, label: `t=${r26(f.time)}` });
                     } finally {
-                      fs45.rmSync(s.path, { force: true });
+                      fs46.rmSync(s.path, { force: true });
                     }
                     await yieldLoop();
                   }
@@ -48039,11 +50524,11 @@ function localAffine(ref3, cur, comp, w) {
   const p = cx[0] - c0[0], r = cx[1] - c0[1], q = cy[0] - c0[0], s = cy[1] - c0[1];
   return [p * ia + q * ic, p * ib + q * id, r * ia + s * ic, r * ib + s * id];
 }
-var fs46, r37, MAX_POINTS, AeCameraSolveCheckSchema, pct2, solveCheckTools;
+var fs47, r37, MAX_POINTS, AeCameraSolveCheckSchema, pct2, solveCheckTools;
 var init_solvecheck = __esm({
   "src/tools/ext/solvecheck.ts"() {
     "use strict";
-    fs46 = __toESM(require("node:fs"), 1);
+    fs47 = __toESM(require("node:fs"), 1);
     init_zod();
     init_jsx();
     init_call_context();
@@ -48078,7 +50563,7 @@ var init_solvecheck = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs46.mkdirSync(framesDir, { recursive: true });
+          fs47.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_camera_solve_check(${args.comp_id})`;
           return queued(ctx, label2, opId, async () => {
             const comp = (await ctx.bridge.evalRaw({ id: `${opId}_comp`, script: buildJsxCall("getComp", { comp_id: args.comp_id }), label: `${label2} getComp`, mutates: false, toolName: "ae_camera_solve_check" })).result;
@@ -48139,7 +50624,7 @@ var init_solvecheck = __esm({
               cameraName = cameraName ?? proj.camera;
               const snap = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: times[i], frameIndex: i, framesDir, toolName: "ae_camera_solve_check" });
               const png = decodePngFile(snap.path);
-              fs46.rmSync(snap.path, { force: true });
+              fs47.rmSync(snap.path, { force: true });
               const gray = toGray(png);
               const scale = png.width / width;
               const frameErrs = [];
@@ -49874,7 +52359,7 @@ async function runWithPlateCopy(ctx, spec) {
     const sessionFields = await noteBeforeWrite(ctx, note);
     proofIds = prepared.layers.map((l) => l.id);
     const before = await state("before");
-    fs47.mkdirSync(spec.framesDir, { recursive: true });
+    fs48.mkdirSync(spec.framesDir, { recursive: true });
     beginInflight(note);
     let begun;
     try {
@@ -50235,7 +52720,7 @@ async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
   let seriesPath;
   let seriesError;
   try {
-    fs47.mkdirSync(framesDir, { recursive: true });
+    fs48.mkdirSync(framesDir, { recursive: true });
     seriesPath = writeJson2(framesDir, "patchcheck", comp.id, { comp: head2({ index: 0, id: comp.id, name: comp.name }), sampled: body.plan, thresholds, frames: body.frames, slip: body.slip, checks: judged.checks, series });
   } catch (err) {
     seriesError = errMessage6(err);
@@ -50583,7 +53068,7 @@ async function regionStatsHandler(args, ctx) {
         if (err instanceof PlanarError) return { refused: { ok: false, error: err.code, message: err.message } };
         throw err;
       }
-      fs47.mkdirSync(framesDir, { recursive: true });
+      fs48.mkdirSync(framesDir, { recursive: true });
       const s = await collectRegionStats({ ctx, opId, toolName, framesDir, compId: args.comp_id, info: i, plan: pl, regions, linear, ...budgetArgs });
       return { i, pl, s };
     });
@@ -50600,7 +53085,7 @@ async function regionStatsHandler(args, ctx) {
   let regionsPng;
   const fileErrors = [];
   try {
-    fs47.mkdirSync(framesDir, { recursive: true });
+    fs48.mkdirSync(framesDir, { recursive: true });
     seriesPath = writeJson2(framesDir, "regionstats", comp.id, {
       comp: { id: comp.id, name: comp.name },
       sampled: plan2,
@@ -50678,13 +53163,13 @@ async function regionStatsHandler(args, ctx) {
     ...copyTail
   };
 }
-var crypto18, fs47, path46, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r42, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, patchcheckTools;
+var crypto19, fs48, path47, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r42, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, patchcheckTools;
 var init_patchcheck = __esm({
   "src/tools/ext/patchcheck.ts"() {
     "use strict";
-    crypto18 = __toESM(require("node:crypto"), 1);
-    fs47 = __toESM(require("node:fs"), 1);
-    path46 = __toESM(require("node:path"), 1);
+    crypto19 = __toESM(require("node:crypto"), 1);
+    fs48 = __toESM(require("node:fs"), 1);
+    path47 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -50822,13 +53307,13 @@ var init_patchcheck = __esm({
     };
     BLOCKED_NOTE2 = "AE stopped responding during a render (often a modal dialog); the remaining frames were not rendered. Check ae_dialogs, then run again.";
     writeJson2 = (framesDir, tag, compId, data) => {
-      const file = path46.join(framesDir, `${tag}_c${compId}_${crypto18.randomBytes(4).toString("hex")}.json`);
-      fs47.writeFileSync(file, JSON.stringify(data));
+      const file = path47.join(framesDir, `${tag}_c${compId}_${crypto19.randomBytes(4).toString("hex")}.json`);
+      fs48.writeFileSync(file, JSON.stringify(data));
       return file;
     };
     writePngFile = (framesDir, tag, compId, png) => {
-      const file = path46.join(framesDir, `${tag}_c${compId}_${crypto18.randomBytes(4).toString("hex")}.png`);
-      fs47.writeFileSync(file, encodePng(png));
+      const file = path47.join(framesDir, `${tag}_c${compId}_${crypto19.randomBytes(4).toString("hex")}.png`);
+      fs48.writeFileSync(file, encodePng(png));
       return file;
     };
     BUDGET_SKIP = "render budget reached";
@@ -50963,11 +53448,11 @@ function regionMean(img, shape, compW) {
   }
   return { rgb: n ? [sum[0] / n / 255, sum[1] / n / 255, sum[2] / n / 255] : [0, 0, 0], pixels: n };
 }
-var fs48, ELEMENT_EFFECT_NAME, r43, r28, clamp2, AeColorMatchElementSchema, CH, elementMatchTools;
+var fs49, ELEMENT_EFFECT_NAME, r43, r28, clamp2, AeColorMatchElementSchema, CH, elementMatchTools;
 var init_elementmatch = __esm({
   "src/tools/ext/elementmatch.ts"() {
     "use strict";
-    fs48 = __toESM(require("node:fs"), 1);
+    fs49 = __toESM(require("node:fs"), 1);
     init_zod();
     init_jsx();
     init_render();
@@ -51005,7 +53490,7 @@ var init_elementmatch = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs48.mkdirSync(framesDir, { recursive: true });
+          fs49.mkdirSync(framesDir, { recursive: true });
           const toolName = "ae_color_match_element";
           const label2 = `${toolName}(${args.comp_id})`;
           const comp = (await ctx.bridge.evalRaw({ id: `${opId}_comp`, script: buildJsxCall("getComp", { comp_id: args.comp_id }), label: `${label2} getComp`, mutates: false, toolName })).result;
@@ -51015,7 +53500,7 @@ var init_elementmatch = __esm({
           const measure = async (tag) => queued(ctx, `${label2} ${tag}`, opId, async () => {
             const snap = await captureCompFrame({ ctx, opId, compId: args.comp_id, time, frameIndex: tag === "before" ? 0 : 1, framesDir, toolName });
             const img = decodePngFile(snap.path);
-            fs48.rmSync(snap.path, { force: true });
+            fs49.rmSync(snap.path, { force: true });
             return args.pairs.map((p) => ({ element: regionMean(img, p.element, compW), plate: regionMean(img, p.plate, compW) }));
           });
           const before = await measure("before");
@@ -51205,11 +53690,11 @@ function alphaOf(img) {
   for (let k = 0; k < out.length; k++) out[k] = img.data[k * 4 + 3] / 255;
   return out;
 }
-var fs49, r39, SOLID, CLEAR, AeMatteCheckSchema, matteCheckTools;
+var fs50, r39, SOLID, CLEAR, AeMatteCheckSchema, matteCheckTools;
 var init_mattecheck = __esm({
   "src/tools/ext/mattecheck.ts"() {
     "use strict";
-    fs49 = __toESM(require("node:fs"), 1);
+    fs50 = __toESM(require("node:fs"), 1);
     init_zod();
     init_jsx();
     init_render();
@@ -51240,7 +53725,7 @@ var init_mattecheck = __esm({
           if (args.layer && !args.expect) return { ok: false, error: "bad_args", message: "`layer` renders a temporary copy of the comp, a write: give `expect` (project_path from ae_status)." };
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs49.mkdirSync(framesDir, { recursive: true });
+          fs50.mkdirSync(framesDir, { recursive: true });
           const toolName = "ae_matte_check";
           const label2 = `${toolName}(${args.comp_id})`;
           return queued(ctx, label2, opId, async () => {
@@ -51251,18 +53736,18 @@ var init_mattecheck = __esm({
             const end = Math.max(start, (args.end ?? Number(comp.workAreaStart) + Number(comp.workAreaDuration) - fd) - 2 * fd);
             const times = [];
             for (let i = 0; i < args.samples; i++) times.push(args.samples === 1 ? start : start + (end - start) * i / (args.samples - 1));
-            let show2 = null;
+            let show3 = null;
             let checkpoint = null;
             if (args.layer) {
               const planar = (await ctx.bridge.evalRaw({ id: `${opId}_layers`, script: buildJsxCall("planarComp", { comp_id: args.comp_id, layers: [args.layer, ...args.with_layers ?? []] }), label: `${label2} layers`, mutates: false, toolName })).result;
               const pick5 = (sel2) => planar.layers.find((l) => sel2.id !== void 0 ? l.id === sel2.id : sel2.index !== void 0 ? l.index === sel2.index : l.name === sel2.name);
               const wanted = [args.layer, ...args.with_layers ?? []].map(pick5);
               if (wanted.some((l) => !l)) return { ok: false, error: "not_found", message: "A layer in `layer` or `with_layers` was not found." };
-              show2 = wanted.map((l) => ({ index: l.index, id: l.id }));
+              show3 = wanted.map((l) => ({ index: l.index, id: l.id }));
               const guard = await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
               checkpoint = await autoCheckpoint(ctx, guard, toolName);
             }
-            const run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show2, expect: args.expect ?? { project_path: "" }, toolName }, async (renderId) => {
+            const run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show3, expect: args.expect ?? { project_path: "" }, toolName }, async (renderId) => {
               const rows2 = [];
               let fi = 0;
               for (const t of times) {
@@ -51272,7 +53757,7 @@ var init_mattecheck = __esm({
                 for (const dt of [0, fd, 2 * fd]) {
                   const snap = await captureCompFrame({ ctx, opId, compId: renderId, time: t + dt, frameIndex: fi++, framesDir, toolName });
                   const img = decodePngFile(snap.path);
-                  fs49.rmSync(snap.path, { force: true });
+                  fs50.rmSync(snap.path, { force: true });
                   w = img.width;
                   h = img.height;
                   triple.push(alphaOf(img));
@@ -51639,9 +54124,9 @@ function drawStabSheet(tiles, compSize, maxTile = 480) {
   return sheet;
 }
 function writeSheet2(dir, tag, png) {
-  fs50.mkdirSync(dir, { recursive: true });
-  const file = path47.join(dir, `stabilize_${tag}.png`);
-  fs50.writeFileSync(file, encodePng(png));
+  fs51.mkdirSync(dir, { recursive: true });
+  const file = path48.join(dir, `stabilize_${tag}.png`);
+  fs51.writeFileSync(file, encodePng(png));
   return file;
 }
 function meanAbsDiff(a, b) {
@@ -51860,7 +54345,7 @@ async function renderShot(ctx, opId, compId, time, index2, framesDir, toolName) 
     const png = decodePngFile(s.path);
     return { time, gray: toGray(png), image: png };
   } finally {
-    fs50.rmSync(s.path, { force: true });
+    fs51.rmSync(s.path, { force: true });
   }
 }
 async function stabilize(ctx, args) {
@@ -52521,12 +55006,12 @@ async function roundtripRemove(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs50, path47, r29, r44, errMessage7, yieldLoop3, fail3, MAX_KEYS2, RESIDUAL_TARGET_PX, RIG_SCOPE, TRANSFORM_FX_PARAMS, TILE_FX_PARAMS, zoomAbout, MAX_SEARCH_ZOOM, AeStabilizeSchema, sampleIdx2, sampleTimes, uniqSorted, AeStabilizeRoundtripSchema, defaultPad, GUIDE_DIFF_THRESHOLD, patchOutline, stabilizeTools;
+var fs51, path48, r29, r44, errMessage7, yieldLoop3, fail3, MAX_KEYS2, RESIDUAL_TARGET_PX, RIG_SCOPE, TRANSFORM_FX_PARAMS, TILE_FX_PARAMS, zoomAbout, MAX_SEARCH_ZOOM, AeStabilizeSchema, sampleIdx2, sampleTimes, uniqSorted, AeStabilizeRoundtripSchema, defaultPad, GUIDE_DIFF_THRESHOLD, patchOutline, stabilizeTools;
 var init_stabilize = __esm({
   "src/tools/ext/stabilize.ts"() {
     "use strict";
-    fs50 = __toESM(require("node:fs"), 1);
-    path47 = __toESM(require("node:path"), 1);
+    fs51 = __toESM(require("node:fs"), 1);
+    path48 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -52958,10 +55443,10 @@ function findSpatialSources(gray, scale, poly, o) {
   }
   found.sort((p, q) => p.nssd - q.nssd);
   const out = [];
-  const sep6 = Math.max(bw, bh) / scale / 2;
+  const sep7 = Math.max(bw, bh) / scale / 2;
   for (const f of found) {
     if (out.length >= (o.count ?? 3)) break;
-    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep6)) continue;
+    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep7)) continue;
     out.push(f);
   }
   return out;
@@ -53026,9 +55511,9 @@ function drawSheet(tiles, o) {
   return sheet;
 }
 function writeSheetFile(dir, tag, sheet) {
-  fs51.mkdirSync(dir, { recursive: true });
-  const file = path48.join(dir, `cleanplate_${tag}.png`);
-  fs51.writeFileSync(file, encodePng(sheet));
+  fs52.mkdirSync(dir, { recursive: true });
+  const file = path49.join(dir, `cleanplate_${tag}.png`);
+  fs52.writeFileSync(file, encodePng(sheet));
   return file;
 }
 async function queued4(ctx, label2, opId, fn) {
@@ -53089,7 +55574,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
     try {
       return decodePngFile(s.path);
     } finally {
-      fs51.rmSync(s.path, { force: true });
+      fs52.rmSync(s.path, { force: true });
     }
   };
   for (let i = 0; i < plan2.times.length; i++) {
@@ -53241,7 +55726,7 @@ async function pick2(ctx, args) {
   const toolName = "ae_cleanplate_pick";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs51.mkdirSync(framesDir, { recursive: true });
+  fs52.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName}(${args.comp_id})`;
   checkRegion(args.region);
   if (args.start !== void 0 && args.end !== void 0 && args.end < args.start) throw badArgs2("end is before start.");
@@ -53369,9 +55854,9 @@ function tempMismatch(temp) {
 }
 function uniqueStillPath(dir, plateName, frame) {
   const base = `${sanitize3(plateName)} still f${frame}`;
-  let file = path48.join(dir, `${base}.png`);
-  for (let n = 2; fs51.existsSync(file) && n < 1e3; n++) file = path48.join(dir, `${base} ${n}.png`);
-  if (fs51.existsSync(file)) throw new PlanarError("refused", `Every name '${base} N.png' up to 999 is taken in ${dir}; nothing was overwritten. Move or delete old stills there.`);
+  let file = path49.join(dir, `${base}.png`);
+  for (let n = 2; fs52.existsSync(file) && n < 1e3; n++) file = path49.join(dir, `${base} ${n}.png`);
+  if (fs52.existsSync(file)) throw new PlanarError("refused", `Every name '${base} N.png' up to 999 is taken in ${dir}; nothing was overwritten. Move or delete old stills there.`);
   return file;
 }
 function planSetup(a) {
@@ -53430,7 +55915,7 @@ async function renderTiles(ctx, opId, tag, compId, times, framesDir, toolName) {
       const fit = fitWithin(png.width, png.height, 720);
       out.push({ time: times[i], image: resizeArea(png, fit.width, fit.height) });
     } finally {
-      fs51.rmSync(s.path, { force: true });
+      fs52.rmSync(s.path, { force: true });
     }
     await yieldLoop4();
   }
@@ -53526,7 +56011,7 @@ async function setupBuild(ctx, args) {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs51.mkdirSync(framesDir, { recursive: true });
+  fs52.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName}(${args.comp_id})`;
   const regionList = args.regions ?? (args.region ? [args.region] : []);
   regionList.forEach((r, i) => checkRegion(r, regionList.length > 1 ? `regions[${i}]` : "region"));
@@ -53678,15 +56163,15 @@ async function setupBuild(ctx, args) {
       sessionFields = await noteBeforeWrite(ctx, note);
       let made = "";
       try {
-        fs51.mkdirSync(dir, { recursive: true });
+        fs52.mkdirSync(dir, { recursive: true });
         const iso = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect: expectGuard, toolName, note }, async (copyId) => {
           const s = await captureCompFrame({ ctx, opId, compId: copyId, time: refTime, frameIndex: 0, framesDir, toolName });
           try {
             const target = uniqueStillPath(dir, plate.name, Math.round(refTime * fps));
-            fs51.copyFileSync(s.path, target, fs51.constants.COPYFILE_EXCL);
+            fs52.copyFileSync(s.path, target, fs52.constants.COPYFILE_EXCL);
             made = target;
           } finally {
-            fs51.rmSync(s.path, { force: true });
+            fs52.rmSync(s.path, { force: true });
           }
         });
         isolate = iso.temp;
@@ -53694,18 +56179,18 @@ async function setupBuild(ctx, args) {
         stillPath = made;
         const png = decodePngFile(stillPath);
         if (png.width !== c2.width || png.height !== c2.height) {
-          fs51.rmSync(stillPath, { force: true });
+          fs52.rmSync(stillPath, { force: true });
           throw new PlanarError("refused", `The rendered still is ${png.width}x${png.height} and the comp is ${c2.width}x${c2.height}: the comp's resolution is not Full. Nothing was imported.`);
         }
         try {
-          fs51.copyFileSync(stillPath, originalCopyPath(stillPath));
+          fs52.copyFileSync(stillPath, originalCopyPath(stillPath));
         } catch {
         }
       } catch (err) {
         const temp = err.plateTemp ?? isolate;
         if (!temp) throw err;
         if (!isolate) await noteWritten(ctx, note);
-        if (made && fs51.existsSync(made) && !stillPath) fs51.rmSync(made, { force: true });
+        if (made && fs52.existsSync(made) && !stillPath) fs52.rmSync(made, { force: true });
         return {
           failure: {
             error: err instanceof PlanarError ? err.code : "failed",
@@ -53887,7 +56372,7 @@ async function setupBuild(ctx, args) {
   };
 }
 function originalCopyPath(stillPath) {
-  return path48.join(path48.dirname(stillPath), `.chroma-original-${path48.basename(stillPath)}`);
+  return path49.join(path49.dirname(stillPath), `.chroma-original-${path49.basename(stillPath)}`);
 }
 function checkPaintedStill(orig, painted) {
   const findings = [];
@@ -53976,7 +56461,7 @@ async function setupReload(ctx, args) {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs51.mkdirSync(framesDir, { recursive: true });
+  fs52.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName} reload(${args.comp_id})`;
   const expectGuard = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
   const prep = await queued4(ctx, `${label2} prepare`, opId, async () => {
@@ -54029,7 +56514,7 @@ async function setupReload(ctx, args) {
   const w = result;
   let painted = { verdict: "not_checked", findings: [] };
   const stillFile = w.footage?.path;
-  if (stillFile && fs51.existsSync(originalCopyPath(stillFile)) && fs51.existsSync(stillFile)) {
+  if (stillFile && fs52.existsSync(originalCopyPath(stillFile)) && fs52.existsSync(stillFile)) {
     try {
       painted = checkPaintedStill(decodePngFile(originalCopyPath(stillFile)), decodePngFile(stillFile));
     } catch (e) {
@@ -54054,12 +56539,12 @@ async function setupReload(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs51, path48, r210, r45, errMessage8, yieldLoop4, failOut, badArgs2, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, CHAIN_NOTE, cleanplateTools;
+var fs52, path49, r210, r45, errMessage8, yieldLoop4, failOut, badArgs2, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, CHAIN_NOTE, cleanplateTools;
 var init_cleanplate = __esm({
   "src/tools/ext/cleanplate.ts"() {
     "use strict";
-    fs51 = __toESM(require("node:fs"), 1);
-    path48 = __toESM(require("node:path"), 1);
+    fs52 = __toESM(require("node:fs"), 1);
+    path49 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -54940,8 +57425,8 @@ function safeName(name) {
   return (s || "plate").slice(0, 60);
 }
 function uniquePath(dir, stem2, ext2) {
-  let target = path49.join(dir, `${stem2}${ext2}`);
-  for (let n = 2; fs52.existsSync(target); n++) target = path49.join(dir, `${stem2}_${n}${ext2}`);
+  let target = path50.join(dir, `${stem2}${ext2}`);
+  for (let n = 2; fs53.existsSync(target); n++) target = path50.join(dir, `${stem2}_${n}${ext2}`);
   return target;
 }
 function planSamples3(o) {
@@ -55152,7 +57637,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
     budget.spend();
     const png = decodePngFile(snapped.path);
     try {
-      fs52.rmSync(snapped.path, { force: true });
+      fs53.rmSync(snapped.path, { force: true });
     } catch {
     }
     await yieldLoop5();
@@ -55224,15 +57709,15 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
   }
   const finish2 = async () => {
     const fill = await fillFromGathered(fillInput, gathered);
-    fs52.mkdirSync(folder, { recursive: true });
+    fs53.mkdirSync(folder, { recursive: true });
     const stem2 = `${safeName(plate.name)}_f${frame}_inpaint`;
     const pngPath = uniquePath(folder, stem2, ".png");
-    fs52.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
+    fs53.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
     let previewPath = null;
     if (args.preview) {
       try {
         previewPath = uniquePath(folder, `${stem2}_preview`, ".png");
-        fs52.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
+        fs53.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
       } catch (err) {
         previewPath = null;
         notes.push(`The preview could not be written: ${errMessage9(err)}`);
@@ -55272,7 +57757,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
     if (s.temporal_low_confidence_share > 0.1) notes.push(`${r211(s.temporal_low_confidence_share * 100)}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track. Check the track or shrink the range.`);
     if (s.unfilled_share > 0) notes.push(`${r211(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
     notes.push(...fill.notes);
-    const report = {
+    const report2 = {
       png_path: pngPath,
       preview_path: previewPath,
       frame,
@@ -55311,7 +57796,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
       confidence_legend: "green temporal, red low-confidence temporal, yellow spatial, magenta unfilled",
       notes
     };
-    return { pngPath, frame, report, placement, placementWhy, stillSize: [fill.image.width, fill.image.height] };
+    return { pngPath, frame, report: report2, placement, placementWhy, stillSize: [fill.image.width, fill.image.height] };
   };
   return { finish: finish2 };
 }
@@ -55351,12 +57836,12 @@ function inpaintMismatches(beforeRaw, afterRaw, written, placed, want) {
   }
   return m;
 }
-var fs52, path49, import_pngjs4, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, inpaintTools;
+var fs53, path50, import_pngjs4, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, inpaintTools;
 var init_inpaint = __esm({
   "src/tools/ext/inpaint.ts"() {
     "use strict";
-    fs52 = __toESM(require("node:fs"), 1);
-    path49 = __toESM(require("node:path"), 1);
+    fs53 = __toESM(require("node:fs"), 1);
+    path50 = __toESM(require("node:path"), 1);
     import_pngjs4 = __toESM(require_png(), 1);
     init_zod();
     init_host();
@@ -56716,15 +59201,15 @@ function landing(H, scale, width, height, srcW, srcH, k) {
   if (!(u >= 0 && v >= 0 && u <= srcW - 1 && v <= srcH - 1)) return null;
   return [u, v];
 }
-function bilinear(get, w, h, u, v) {
+function bilinear(get2, w, h, u, v) {
   const x0 = Math.min(Math.max(0, w - 2), Math.floor(u));
   const y0 = Math.min(Math.max(0, h - 2), Math.floor(v));
   const fx = w < 2 ? 0 : u - x0;
   const fy = h < 2 ? 0 : v - y0;
   const x1 = Math.min(w - 1, x0 + 1);
   const y1 = Math.min(h - 1, y0 + 1);
-  const top = get(y0 * w + x0) * (1 - fx) + get(y0 * w + x1) * fx;
-  const bottom = get(y1 * w + x0) * (1 - fx) + get(y1 * w + x1) * fx;
+  const top = get2(y0 * w + x0) * (1 - fx) + get2(y0 * w + x1) * fx;
+  const bottom = get2(y1 * w + x0) * (1 - fx) + get2(y1 * w + x1) * fx;
   return top * (1 - fy) + bottom * fy;
 }
 function warpRgbaToRef(src, H, scale, ring) {
@@ -56991,7 +59476,7 @@ function makeSnap(ctx, opId, toolName, framesDir, budget, pick5) {
     try {
       return decodePngFile(s.path);
     } finally {
-      fs53.rmSync(s.path, { force: true });
+      fs54.rmSync(s.path, { force: true });
     }
   };
 }
@@ -57020,7 +59505,7 @@ async function plateRun(ctx, spec) {
     const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
     const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
-    fs53.mkdirSync(framesDir, { recursive: true });
+    fs54.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget({ maxRenders: spec.maxRenders, maxSeconds: spec.maxSeconds });
     let bodyError = null;
     let value = null;
@@ -57086,7 +59571,7 @@ async function compLease(ctx, toolName, label2, compId, budgetOpts, fn) {
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
   return queued7(ctx, label2, opId, async () => {
-    fs53.mkdirSync(framesDir, { recursive: true });
+    fs54.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget(budgetOpts);
     const snap = makeSnap(ctx, opId, toolName, framesDir, budget, () => compId);
     return fn((time) => snap("comp", time), opId);
@@ -57120,25 +59605,25 @@ function regionPolygon2(region) {
   return regionToPolygon(region);
 }
 function writePng(framesDir, tag, compId, png) {
-  fs53.mkdirSync(framesDir, { recursive: true });
-  const file = path50.join(framesDir, `${tag}_c${compId}_${crypto19.randomBytes(4).toString("hex")}.png`);
-  fs53.writeFileSync(file, encodePng(png));
+  fs54.mkdirSync(framesDir, { recursive: true });
+  const file = path51.join(framesDir, `${tag}_c${compId}_${crypto20.randomBytes(4).toString("hex")}.png`);
+  fs54.writeFileSync(file, encodePng(png));
   return file;
 }
 function stateDir() {
-  return path50.join(path50.dirname(defaultFramesDir()), "patchfit");
+  return path51.join(path51.dirname(defaultFramesDir()), "patchfit");
 }
 function saveState(id, state) {
   if (!STATE_ID.test(id)) throw new Error(`Bad continue id "${id}"`);
   const dir = stateDir();
-  fs53.mkdirSync(dir, { recursive: true });
-  const file = path50.join(dir, `${id}.json`);
+  fs54.mkdirSync(dir, { recursive: true });
+  const file = path51.join(dir, `${id}.json`);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs53.writeFileSync(tmp, JSON.stringify(state));
-  fs53.renameSync(tmp, file);
+  fs54.writeFileSync(tmp, JSON.stringify(state));
+  fs54.renameSync(tmp, file);
   try {
-    const entries2 = fs53.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs53.statSync(path50.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(KEEP_STATES)) fs53.rmSync(path50.join(dir, old.n), { force: true });
+    const entries2 = fs54.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs54.statSync(path51.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(KEEP_STATES)) fs54.rmSync(path51.join(dir, old.n), { force: true });
   } catch {
   }
   return file;
@@ -57146,7 +59631,7 @@ function saveState(id, state) {
 function loadState(id) {
   if (!STATE_ID.test(id)) return null;
   try {
-    return JSON.parse(fs53.readFileSync(path50.join(stateDir(), `${id}.json`), "utf8"));
+    return JSON.parse(fs54.readFileSync(path51.join(stateDir(), `${id}.json`), "utf8"));
   } catch {
     return null;
   }
@@ -57347,7 +59832,7 @@ async function colorMatchHandler(args, ctx) {
           verify: args.verify,
           fits: plan2.times.map(() => null)
         };
-        const id = `pfc_${Date.now().toString(36)}_${crypto19.randomBytes(3).toString("hex")}`;
+        const id = `pfc_${Date.now().toString(36)}_${crypto20.randomBytes(3).toString("hex")}`;
         return { prep: { stored, continueId: id, track, poly: regionPolygon2(args.region), resumed: false } };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
@@ -58140,7 +60625,7 @@ async function finishHandler(args, ctx) {
   const prepSpeeds = run.prep.speeds;
   const shutter = args.shutter_angle ?? info.comp.shutter_angle ?? 180;
   const plan2 = {};
-  const report = {};
+  const report2 = {};
   const ls = layerCompScale(info.layer);
   if (args.sharpness || args.edge) {
     if (Math.abs(ls.scale - 1) > 0.02) notes.push(`The patch layer is scaled to ${r311(ls.scale)}x in the comp (transform and parents), so the comp-pixel sigma and mask feather are divided by it before they are written (a part that is not planned, or a dry_run, writes nothing).`);
@@ -58155,7 +60640,7 @@ async function finishHandler(args, ctx) {
     const sigLayer = sig.map((x) => x.sigma / ls.scale);
     const blurrinessAt = sigLayer.map((x) => blurrinessFromSigma(Math.hypot(oldSigma, x)));
     const spread = blurrinessAt.length ? Math.max(...blurrinessAt) - Math.min(...blurrinessAt) : 0;
-    report.sharpness = {
+    report2.sharpness = {
       patch_detail: r212(body.patchEnergy),
       ring_detail: body.ringEnergy.map((x) => ({ time: r48(x.time), energy: r212(x.energy) })),
       sigma_px: sig.map((x) => ({ time: r48(x.time), sigma: r311(x.sigma) })),
@@ -58176,11 +60661,11 @@ async function finishHandler(args, ctx) {
         notes.push("The earlier sit-in blur was in the composite when the patch was measured and its amount could not be read, so only the extra blur was written: the patch ends up sharper than needed. Run again to add more.");
       }
     } else {
-      report.sharpness = { ...report.sharpness, result: "The patch is not sharper than the plate's ring: no blur needed." };
+      report2.sharpness = { ...report2.sharpness, result: "The patch is not sharper than the plate's ring: no blur needed." };
     }
   }
   if (args.edge) {
-    report.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r48(x.time), score: r212(x.score) })), worst: r212(body.worstSeam), limit: args.seam_max };
+    report2.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r48(x.time), score: r212(x.score) })), worst: r212(body.worstSeam), limit: args.seam_max };
     if (body.worstSeam > args.seam_max) {
       const masks = info.layer.masks;
       if (masks.length === 0) {
@@ -58206,11 +60691,11 @@ async function finishHandler(args, ctx) {
   }
   if (args.motion_blur) {
     if (!args.track) {
-      report.motion_blur = { result: "No track given: the motion of the shot is unknown, so motion blur is not matched." };
+      report2.motion_blur = { result: "No track given: the motion of the shot is unknown, so motion blur is not matched." };
     } else {
       const lens = prepSpeeds.map((v) => blurLengthPx(v, shutter));
       const stats = { shutter_angle: shutter, max_px: r212(lens.length ? Math.max(...lens) : 0), p95_px: r212(percentile2(lens, 0.95)), median_px: r212(median5(lens)), frames: lens.length };
-      report.motion_blur = {
+      report2.motion_blur = {
         ...stats,
         mover: info.layer.pinned ? "pin effect" : "layer transform",
         shutter_phase: info.comp.shutter_phase,
@@ -58231,7 +60716,7 @@ async function finishHandler(args, ctx) {
           }
         }
       } else {
-        report.motion_blur.result = "The plate's blur from the track is under half a pixel: no motion blur needed.";
+        report2.motion_blur.result = "The plate's blur from the track is under half a pixel: no motion blur needed.";
       }
     }
   }
@@ -58241,7 +60726,7 @@ async function finishHandler(args, ctx) {
     if (info.layer.frame_blend_none !== true) want.frame_blend_none = true;
     if (info.layer.quality_best !== true) want.quality_best = true;
     if (Object.keys(want).length > 0) plan2.layer_switches = { ...plan2.layer_switches, ...want };
-    report.quality = { before: { sampling_bicubic: info.layer.sampling_bicubic, frame_blend_none: info.layer.frame_blend_none, quality_best: info.layer.quality_best }, will_set: Object.keys(want) };
+    report2.quality = { before: { sampling_bicubic: info.layer.sampling_bicubic, frame_blend_none: info.layer.frame_blend_none, quality_best: info.layer.quality_best }, will_set: Object.keys(want) };
   }
   if (plan2.layer_switches && info.layer.motion_blur && plan2.layer_switches.motion_blur) delete plan2.layer_switches.motion_blur;
   if (plan2.layer_switches && Object.keys(plan2.layer_switches).length === 0) delete plan2.layer_switches;
@@ -58251,7 +60736,7 @@ async function finishHandler(args, ctx) {
     tool: toolName,
     dry_run: args.dry_run,
     layer: { index: info.layer.index, id: info.layer.id, name: info.layer.name },
-    measured: report,
+    measured: report2,
     plan: plan2,
     ...tail
   };
@@ -58300,13 +60785,13 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto19, fs53, path50, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, SHARPNESS_SLACK, ADD_GRAIN_CURVE, r212, r311, r48, errMessage11, yieldLoop6, clamp3, median5, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto20, fs54, path51, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, SHARPNESS_SLACK, ADD_GRAIN_CURVE, r212, r311, r48, errMessage11, yieldLoop6, clamp3, median5, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
-    crypto19 = __toESM(require("node:crypto"), 1);
-    fs53 = __toESM(require("node:fs"), 1);
-    path50 = __toESM(require("node:path"), 1);
+    crypto20 = __toESM(require("node:crypto"), 1);
+    fs54 = __toESM(require("node:fs"), 1);
+    path51 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -59217,9 +61702,9 @@ function drawBeforeAfterSheet(before, after, maxTile) {
   return sheet;
 }
 function writePng2(framesDir, tag, png) {
-  fs54.mkdirSync(framesDir, { recursive: true });
-  const file = path51.join(framesDir, `${tag}.png`);
-  fs54.writeFileSync(file, encodePng(png));
+  fs55.mkdirSync(framesDir, { recursive: true });
+  const file = path52.join(framesDir, `${tag}.png`);
+  fs55.writeFileSync(file, encodePng(png));
   return file;
 }
 async function queued8(ctx, label2, opId, fn) {
@@ -59255,14 +61740,14 @@ async function renderFrame(ctx, opId, compId, time, index2, framesDir, toolName)
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
-    fs54.rmSync(s.path, { force: true });
+    fs55.rmSync(s.path, { force: true });
   }
 }
 async function screenCorners(ctx, args) {
   const toolName = "ae_screen_corners";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs54.mkdirSync(framesDir, { recursive: true });
+  fs55.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_screen_corners(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -59783,7 +62268,7 @@ async function screenReplace(ctx, args) {
     const planned = needMeasure ? planSampleTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, sheet: sheet2.map((s) => s.time), maxSamples: args.max_samples, maxRenders: args.max_renders }) : { times: sheet2.map((s) => s.time).slice(0, args.max_renders), trimmed: sheet2.length > args.max_renders };
     const keep = /* @__PURE__ */ new Map();
     for (const s of sheet2) keep.set(s.time, null);
-    fs54.mkdirSync(framesDir, { recursive: true });
+    fs55.mkdirSync(framesDir, { recursive: true });
     let measure2 = null;
     if (planned.times.length > 0) {
       measure2 = await measureLook(ctx, {
@@ -60042,12 +62527,12 @@ async function screenReplace(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs54, path51, r213, r312, r49, clamp4, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES, median6, mean2, MIN_EDGE, distToLine, MIN_CORNER_SCORE, cross3, dot3, COMMON_RATIOS, round24, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs55, path52, r213, r312, r49, clamp4, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES, median6, mean2, MIN_EDGE, distToLine, MIN_CORNER_SCORE, cross3, dot3, COMMON_RATIOS, round24, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
-    fs54 = __toESM(require("node:fs"), 1);
-    path51 = __toESM(require("node:path"), 1);
+    fs55 = __toESM(require("node:fs"), 1);
+    path52 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -60278,10 +62763,10 @@ function copiedCompWarnings(expressions, originalNames) {
   const out = [];
   for (const ex of expressions) {
     if (!ex.enabled) continue;
-    if (ex.text_truncated && out.length < MAX_WARNINGS) out.push(warnPartial(ex));
+    if (ex.text_truncated && out.length < MAX_WARNINGS3) out.push(warnPartial(ex));
     for (const ref3 of findItemReferences(ex.text)) {
       if (ref3.kind !== "comp" || !names.has(ref3.name)) continue;
-      if (out.length >= MAX_WARNINGS) return out;
+      if (out.length >= MAX_WARNINGS3) return out;
       out.push({
         comp_id: ex.comp_id,
         comp_name: ex.comp_name,
@@ -60312,11 +62797,11 @@ function renamedReferenceWarnings(expressions, renames, names) {
   const to = new Map(renames.map((r) => [`${r.kind}:${r.from}`, r.to]));
   for (const ex of expressions) {
     if (!ex.enabled) continue;
-    if (ex.text_truncated && out.length < MAX_WARNINGS) out.push(warnPartial(ex));
+    if (ex.text_truncated && out.length < MAX_WARNINGS3) out.push(warnPartial(ex));
     for (const ref3 of findItemReferences(ex.text)) {
       const renamedTo = to.get(`${ref3.kind}:${ref3.name}`);
       if (renamedTo === void 0 || current[ref3.kind].has(ref3.name)) continue;
-      if (out.length >= MAX_WARNINGS) return out;
+      if (out.length >= MAX_WARNINGS3) return out;
       out.push({
         comp_id: ex.comp_id,
         comp_name: ex.comp_name,
@@ -60472,26 +62957,26 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path63) => out.push({ message, path: path63 });
+  const bad4 = (message, path64) => out.push({ message, path: path64 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
   }
-  const has = (k) => op[k] !== void 0;
-  if (op.action === "create_folder" && !has("name")) bad4("create_folder needs name.", "name");
+  const has3 = (k) => op[k] !== void 0;
+  if (op.action === "create_folder" && !has3("name")) bad4("create_folder needs name.", "name");
   if (op.action === "move") {
-    if (!has("item_ids")) bad4("move needs item_ids.", "item_ids");
-    if (has("folder_id") && has("folder_path")) bad4("Give folder_id or folder_path, not both.", "folder_path");
+    if (!has3("item_ids")) bad4("move needs item_ids.", "item_ids");
+    if (has3("folder_id") && has3("folder_path")) bad4("Give folder_id or folder_path, not both.", "folder_path");
   }
   if (op.action === "rename") {
-    const single = has("item_id") || has("name");
-    const bulk = has("item_ids") || has("find") || has("replace") || has("regex");
+    const single = has3("item_id") || has3("name");
+    const bulk = has3("item_ids") || has3("find") || has3("replace") || has3("regex");
     if (single && bulk) bad4("rename takes item_id and name, or item_ids with find and replace, not both.", "item_id");
     else if (single) {
-      if (!has("item_id") || !has("name")) bad4("rename of one item needs item_id and name.", "name");
+      if (!has3("item_id") || !has3("name")) bad4("rename of one item needs item_id and name.", "name");
     } else if (bulk) {
-      if (!has("item_ids") || !has("find") || !has("replace")) bad4("rename of several items needs item_ids, find and replace.", "find");
-      if (has("regex") && op.regex === true && typeof op.find === "string") {
+      if (!has3("item_ids") || !has3("find") || !has3("replace")) bad4("rename of several items needs item_ids, find and replace.", "find");
+      if (has3("regex") && op.regex === true && typeof op.find === "string") {
         try {
           new RegExp(op.find);
         } catch (e) {
@@ -60503,14 +62988,14 @@ function opProblems(op) {
     }
   }
   if (op.action === "label") {
-    if (!has("item_ids")) bad4("label needs item_ids.", "item_ids");
-    if (!has("label")) bad4("label needs label (0-16).", "label");
+    if (!has3("item_ids")) bad4("label needs item_ids.", "item_ids");
+    if (!has3("label")) bad4("label needs label (0-16).", "label");
   }
   if (op.action === "comment") {
-    if (!has("item_ids")) bad4("comment needs item_ids.", "item_ids");
-    if (!has("text")) bad4("comment needs text.", "text");
+    if (!has3("item_ids")) bad4("comment needs item_ids.", "item_ids");
+    if (!has3("text")) bad4("comment needs text.", "text");
   }
-  if (op.action === "delete" && !has("item_ids")) bad4("delete needs item_ids.", "item_ids");
+  if (op.action === "delete" && !has3("item_ids")) bad4("delete needs item_ids.", "item_ids");
   return out;
 }
 function normaliseOps(args) {
@@ -60717,7 +63202,7 @@ async function projectItems(args, ctx) {
   }
   return { ...out, expression_references: referenceReport ? { ...referenceReport, ...after } : void 0 };
 }
-var itemsOf, findItem, MAX_WARNINGS, warnPartial, errorKey, COMP_MODES, ColorInput, AeCreateCompSchema, MAX_READ_IDS, readItems, OP_ACTIONS, ACTION_FIELDS, ALL_OP_FIELDS, ItemIds, BinsSchema, opFields, OpSchema, AeProjectItemsSchema, MAX_VALIDATED_COMPS, projectitemsTools;
+var itemsOf, findItem, MAX_WARNINGS3, warnPartial, errorKey, COMP_MODES, ColorInput, AeCreateCompSchema, MAX_READ_IDS, readItems, OP_ACTIONS, ACTION_FIELDS, ALL_OP_FIELDS, ItemIds, BinsSchema, opFields, OpSchema, AeProjectItemsSchema, MAX_VALIDATED_COMPS, projectitemsTools;
 var init_projectitems = __esm({
   "src/tools/ext/projectitems.ts"() {
     "use strict";
@@ -60726,7 +63211,7 @@ var init_projectitems = __esm({
     init_write_runner();
     itemsOf = (v) => v && typeof v === "object" && Array.isArray(v.items) ? v : null;
     findItem = (read3, id) => read3?.items.find((i) => i.id === id);
-    MAX_WARNINGS = 100;
+    MAX_WARNINGS3 = 100;
     warnPartial = (ex) => ({
       comp_id: ex.comp_id,
       comp_name: ex.comp_name,
@@ -60761,7 +63246,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path63) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path63] });
+      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path64] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -60835,7 +63320,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path63) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path63 });
+      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path64 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -61646,7 +64131,7 @@ function indexReferenceWarnings(before, map, occupant) {
   for (const l of before.layers) idAt.set(l.index, l);
   for (const ex of before.expressions ?? []) {
     if (!ex.enabled) continue;
-    if (out.length >= MAX_WARNINGS2) break;
+    if (out.length >= MAX_WARNINGS4) break;
     if (!map.has(ex.layer_id) || map.get(ex.layer_id) === null) continue;
     if (ex.text_truncated) out.push(partialScanWarning(ex));
     const ownerOld = ex.layer_index;
@@ -61712,7 +64197,7 @@ function indexReferenceWarnings(before, map, occupant) {
       out.push(...found);
     }
   }
-  return out.slice(0, MAX_WARNINGS2);
+  return out.slice(0, MAX_WARNINGS4);
 }
 function nameReferenceWarnings(after, renames) {
   const out = [];
@@ -61721,10 +64206,10 @@ function nameReferenceWarnings(after, renames) {
   const renamed = new Map(renames.map((r) => [r.from, r.to]));
   for (const ex of after.expressions ?? []) {
     if (!ex.enabled) continue;
-    if (ex.text_truncated && out.length < MAX_WARNINGS2) out.push(partialScanWarning(ex));
+    if (ex.text_truncated && out.length < MAX_WARNINGS4) out.push(partialScanWarning(ex));
     for (const ref3 of findNameReferences(ex.text)) {
       if (!renamed.has(ref3) || names.has(ref3)) continue;
-      if (out.length >= MAX_WARNINGS2) return out;
+      if (out.length >= MAX_WARNINGS4) return out;
       out.push({
         layer_id: ex.layer_id,
         layer_name: ex.layer_name,
@@ -61995,7 +64480,7 @@ async function dryRun(args, ctx) {
         ...plan2,
         duplicates: (plan2.targets ?? []).filter((t) => !skippedIds.has(t.id)).map((t) => ({ source_id: t.id, id: 0, name: "" }))
       })
-    ].slice(0, MAX_WARNINGS2);
+    ].slice(0, MAX_WARNINGS4);
   }
   return {
     ...plan2,
@@ -62027,7 +64512,7 @@ function copiedToCompWarnings(before, after, w) {
     if (ex.text_truncated) out.push(partialScanWarning(ex));
     const refs = [...findIndexReferences(ex.text).map((r) => r.text), ...findNameReferences(ex.text).map((n) => `layer("${n}")`)];
     for (const reference of refs) {
-      if (out.length >= MAX_WARNINGS2) return out;
+      if (out.length >= MAX_WARNINGS4) return out;
       out.push({
         layer_id: ex.layer_id,
         layer_name: ex.layer_name,
@@ -62038,9 +64523,9 @@ function copiedToCompWarnings(before, after, w) {
       });
     }
   }
-  return out.slice(0, MAX_WARNINGS2);
+  return out.slice(0, MAX_WARNINGS4);
 }
-var stackOf, byId, capped, OPS_ACTIONS, BLEND_MODES, LAYER_KINDS, FRAME_BLENDING, AUTO_ORIENT, WhereSchema, ACTION_FIELDS2, ALL_ACTION_FIELDS, SWITCH_FIELDS, BaseObject, AeLayerOpsSchema, MAX_WARNINGS2, SWITCH_FIELD, BYSTANDER_FIELDS, STRUCTURAL, SLOW_ACTIONS, uniq, compact, layeropsTools;
+var stackOf, byId, capped, OPS_ACTIONS, BLEND_MODES, LAYER_KINDS, FRAME_BLENDING, AUTO_ORIENT, WhereSchema, ACTION_FIELDS2, ALL_ACTION_FIELDS, SWITCH_FIELDS, BaseObject, AeLayerOpsSchema, MAX_WARNINGS4, SWITCH_FIELD, BYSTANDER_FIELDS, STRUCTURAL, SLOW_ACTIONS, uniq, compact, layeropsTools;
 var init_layerops = __esm({
   "src/tools/ext/layerops.ts"() {
     "use strict";
@@ -62240,7 +64725,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path63) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path63 ? [path63] : void 0 });
+      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path64 ? [path64] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -62292,7 +64777,7 @@ var init_layerops = __esm({
         bad4("solid_settings needs at least one of color, width, height, name.", "color");
       }
     });
-    MAX_WARNINGS2 = 100;
+    MAX_WARNINGS4 = 100;
     SWITCH_FIELD = {
       shy: "shy",
       solo: "solo",
@@ -62472,10 +64957,10 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   const after = readOf5(afterRaw);
   const w = written;
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
-  const find = (r, t) => r.properties.find((p) => keyOf3(p.layer_id, p.path, p.follower) === keyOf3(t.layer_id, t.path, t.follower));
+  const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path63, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path63, expected, actual, message });
+  const push2 = (path64, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path64, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -62576,7 +65061,7 @@ function detectCutsMismatches(mode, beforeRaw, afterRaw, w) {
   expectThat(m, after.numLayers >= before.numLayers - 1, "numLayers", `>= ${before.numLayers - 1}`, after.numLayers, "Layers were lost");
   return m;
 }
-var TIME_TOLERANCE, MAX_MISMATCHES2, PathSchema2, TransformTargetSchema, KeyFilterSchema, TransformOperationSchema, AeKeyframesTransformSchema, readOf5, closeNumber, keyOf3, transformTool, AeDetectCutsSchema, LONG_CLIP_NOTE, detectTool, timelineTools;
+var TIME_TOLERANCE, MAX_MISMATCHES2, PathSchema2, TransformTargetSchema, KeyFilterSchema, TransformOperationSchema, AeKeyframesTransformSchema, readOf5, closeNumber, keyOf4, transformTool, AeDetectCutsSchema, LONG_CLIP_NOTE, detectTool, timelineTools;
 var init_timeline = __esm({
   "src/tools/ext/timeline.ts"() {
     "use strict";
@@ -62654,7 +65139,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf3 = (layerId, path63, follower) => `${layerId}|${path63.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path64, follower) => `${layerId}|${path64.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -63648,7 +66133,7 @@ function parseCsv(text) {
   });
 }
 function parseDataFile(filePath) {
-  const text = fs55.readFileSync(filePath, "utf8");
+  const text = fs56.readFileSync(filePath, "utf8");
   if (/\.csv$/i.test(filePath)) return parseCsv(text);
   const parsed = JSON.parse(text.replace(/^﻿/, ""));
   const rows = Array.isArray(parsed) ? parsed : parsed?.rows;
@@ -63669,8 +66154,8 @@ function cellValue(target, cell) {
   if (target === "text") return { value: String(cell) };
   if (target === "footage") {
     const p = String(cell).trim();
-    if (!path52.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
-    if (!fs55.existsSync(p)) return { error: `file not found: ${p}` };
+    if (!path53.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
+    if (!fs56.existsSync(p)) return { error: `file not found: ${p}` };
     return { value: p.replace(/\\/g, "/") };
   }
   if (target === "color") {
@@ -63837,12 +66322,12 @@ async function templateInfo(ctx, compId) {
   });
   return res.result;
 }
-var fs55, path52, DataMappingSchema, AeBuildFromDataSchema, dataTools;
+var fs56, path53, DataMappingSchema, AeBuildFromDataSchema, dataTools;
 var init_data = __esm({
   "src/tools/ext/data.ts"() {
     "use strict";
-    fs55 = __toESM(require("node:fs"), 1);
-    path52 = __toESM(require("node:path"), 1);
+    fs56 = __toESM(require("node:fs"), 1);
+    path53 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -63881,7 +66366,7 @@ var init_data = __esm({
         handler: async (args, ctx) => {
           let rows;
           if (args.data_path) {
-            if (!path52.isAbsolute(args.data_path) || !fs55.existsSync(args.data_path)) {
+            if (!path53.isAbsolute(args.data_path) || !fs56.existsSync(args.data_path)) {
               return { ok: false, error: "bad_data", message: `Not an existing absolute path: ${args.data_path}` };
             }
             try {
@@ -64162,22 +66647,22 @@ function walkPresetsUnfiltered(folders, source) {
       if (depth > MAX_PRESET_DEPTH || scanned >= MAX_PRESET_FILES) return;
       let entries2;
       try {
-        entries2 = fs56.readdirSync(dir, { withFileTypes: true });
+        entries2 = fs57.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
       for (const e of entries2) {
-        const full = path53.join(dir, e.name);
+        const full = path54.join(dir, e.name);
         if (e.isDirectory()) {
           walk(full, depth + 1);
         } else if (/\.ffx$/i.test(e.name)) {
           scanned++;
-          const rawCategory = path53.relative(folder.path, dir).split(path53.sep).join("/");
+          const rawCategory = path54.relative(folder.path, dir).split(path54.sep).join("/");
           const name = e.name.replace(/\.ffx$/i, "");
           all.push({
             name,
             path: full,
-            category: rawCategory || path53.basename(folder.path),
+            category: rawCategory || path54.basename(folder.path),
             matchKey: `${rawCategory}/${name}`.toLowerCase(),
             source: kind
           });
@@ -64204,12 +66689,12 @@ function findPresets(folders, filter, source) {
   const presets = matched.map(({ matchKey, ...rest }) => rest);
   return { presets, scanned: cached2.scanned };
 }
-var fs56, path53, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
+var fs57, path54, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
 var init_effects = __esm({
   "src/tools/ext/effects.ts"() {
     "use strict";
-    fs56 = __toESM(require("node:fs"), 1);
-    path53 = __toESM(require("node:path"), 1);
+    fs57 = __toESM(require("node:fs"), 1);
+    path54 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -64378,12 +66863,12 @@ var init_effects = __esm({
         description: "Apply an animation preset (.ffx) to one layer, as Animation > Apply Animation Preset does, in one undo group guarded by `expect`. AE applies presets to the selected layers, so the target is selected alone for the call and the user's selection is restored. Presets can add effects, keyframes and expressions; the result lists the effects added (read back in a separate evalScript). This is how custom-data parameters such as Colorama's Output Cycle get in, and (best-known route, not yet probed live) how Layer Styles get onto a layer: save the layer with the style as an .ffx preset in AE, apply it here, then edit the style with ae_set_property on ['ADBE Layer Styles', '<style>/enabled', ...]. Find presets with ae_list_presets. " + AGENT_SAFETY_GUIDANCE,
         schema: AeApplyPresetSchema,
         handler: async (args, ctx) => {
-          if (!path53.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs56.existsSync(args.preset_path)) {
+          if (!path54.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs57.existsSync(args.preset_path)) {
             return { ok: false, error: "bad_preset", message: `Not an existing absolute .ffx path: ${args.preset_path}` };
           }
           return runEffectWrite(args, ctx, {
             toolName: "ae_apply_preset",
-            label: `ae_apply_preset(${path53.basename(args.preset_path)})`,
+            label: `ae_apply_preset(${path54.basename(args.preset_path)})`,
             host: "applyPreset",
             hostArgs: (a, expect) => ({ comp_id: a.comp_id, layer: a.layer, preset_path: a.preset_path.replace(/\\/g, "/"), expect }),
             check: (_a, before, after) => effectCount(after) >= effectCount(before) ? [] : [{ path: "effects.length", expected: `>= ${effectCount(before)}`, actual: effectCount(after), message: "Applying the preset removed effects" }],
@@ -64858,7 +67343,7 @@ function fontFileProblem(location, adobe) {
   if (!location) return { problem: "no_location", detail: "After Effects gives no file for this font." };
   let st;
   try {
-    st = fs57.statSync(location);
+    st = fs58.statSync(location);
   } catch (e) {
     const code = e.code ?? "";
     if (code === "ENOENT" || code === "ENOTDIR") return { problem: "missing", detail: "The file is not there (deleted, moved, or on a drive that is not connected)." };
@@ -64869,14 +67354,14 @@ function fontFileProblem(location, adobe) {
   let head3 = Buffer.alloc(0);
   let fd = null;
   try {
-    fd = fs57.openSync(location, "r");
+    fd = fs58.openSync(location, "r");
     const buf = Buffer.alloc(4);
-    const n = fs57.readSync(fd, buf, 0, 4, 0);
+    const n = fs58.readSync(fd, buf, 0, 4, 0);
     head3 = buf.subarray(0, n);
   } catch (e) {
     return { problem: "unreadable", detail: `The file cannot be read (${e.code ?? e.message}).` };
   } finally {
-    if (fd !== null) fs57.closeSync(fd);
+    if (fd !== null) fs58.closeSync(fd);
   }
   if (adobe !== true && /\.(ttf|otf|ttc|otc)$/i.test(location) && !FONT_SIGNATURES.some((sig) => head3.length === 4 && head3.equals(sig))) {
     return { problem: "not_a_font", detail: `The file does not start like a TrueType or OpenType font (first bytes ${head3.toString("hex") || "none"}).` };
@@ -64953,11 +67438,11 @@ async function checkFontFiles(ctx, budgetMs = FONT_SEARCH_BUDGET_MS) {
     note: total2 > 0 ? FONT_FILES_NOTE : "Every font file After Effects lists is there and readable. " + FONT_FILES_NOTE
   };
 }
-var fs57, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
+var fs58, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
 var init_inventory = __esm({
   "src/tools/ext/inventory.ts"() {
     "use strict";
-    fs57 = __toESM(require("node:fs"), 1);
+    fs58 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -65258,12 +67743,12 @@ async function queued9(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs58, path54, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
+var fs59, path55, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
 var init_key = __esm({
   "src/tools/ext/key.ts"() {
     "use strict";
-    fs58 = __toESM(require("node:fs"), 1);
-    path54 = __toESM(require("node:path"), 1);
+    fs59 = __toESM(require("node:fs"), 1);
+    path55 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -65301,7 +67786,7 @@ var init_key = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs58.mkdirSync(framesDir, { recursive: true });
+          fs59.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_key_greenscreen(${args.comp_id})`;
           const readInfo2 = async (times, suffix) => (await ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
@@ -65396,8 +67881,8 @@ var init_key = __esm({
           const analyse = () => {
             const kl = run.info.keylight;
             const pairs2 = run.after.map((a, i) => ({ before: run.before[i] ? decodePngFile(run.before[i]) : null, after: decodePngFile(a) }));
-            const previewPath = path54.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
-            fs58.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
+            const previewPath = path55.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
+            fs59.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
             const below = run.info.layers_below_visible;
             const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run.screen !== null;
             const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run.screen)) : [];
@@ -66323,12 +68808,12 @@ function removeEmptyDirs(dir, top) {
   let cur = dir;
   for (; ; ) {
     try {
-      fs59.rmdirSync(cur);
+      fs60.rmdirSync(cur);
     } catch {
       return;
     }
-    if (path55.resolve(cur) === path55.resolve(top)) return;
-    const up = path55.dirname(cur);
+    if (path56.resolve(cur) === path56.resolve(top)) return;
+    const up = path56.dirname(cur);
     if (up === cur) return;
     cur = up;
   }
@@ -66473,12 +68958,12 @@ async function reduceProjectMode(args, ctx) {
     })
   });
 }
-var fs59, path55, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
+var fs60, path56, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
 var init_layout = __esm({
   "src/tools/ext/layout.ts"() {
     "use strict";
-    fs59 = __toESM(require("node:fs"), 1);
-    path55 = __toESM(require("node:path"), 1);
+    fs60 = __toESM(require("node:fs"), 1);
+    path56 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -66610,8 +69095,8 @@ var init_layout = __esm({
         schema: AeExportMogrtSchema,
         handler: async (args, ctx) => {
           if (args.path !== void 0) {
-            if (!path55.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
-            if (fs59.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
+            if (!path56.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
+            if (fs60.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
           }
           ctx.quarantine.assertClear();
           const opId = ctx.bridge.newOpId();
@@ -66619,7 +69104,7 @@ var init_layout = __esm({
           try {
             return await ctx.queue.run(`ae_export_mogrt(${args.comp_id})`, async () => {
               await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-              const createdDir = args.path !== void 0 ? fs59.mkdirSync(path55.dirname(args.path), { recursive: true }) : void 0;
+              const createdDir = args.path !== void 0 ? fs60.mkdirSync(path56.dirname(args.path), { recursive: true }) : void 0;
               let res;
               try {
                 res = await ctx.bridge.evalRaw({
@@ -66631,15 +69116,15 @@ var init_layout = __esm({
                 });
               } catch (err) {
                 const refused = err instanceof BridgeError && (err.kind === "evalscript_error" || err.kind === "guard");
-                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path55.dirname(args.path), createdDir);
+                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path56.dirname(args.path), createdDir);
                 throw err;
               }
               const r = res.result;
-              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path55.dirname(args.path), createdDir);
+              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path56.dirname(args.path), createdDir);
               let file = null;
               if (args.path) {
                 try {
-                  const st = fs59.statSync(args.path);
+                  const st = fs60.statSync(args.path);
                   file = { path: args.path, size: st.size, fresh: st.mtimeMs >= started - 2e3 };
                 } catch {
                   file = null;
@@ -66770,15 +69255,15 @@ var init_layout = __esm({
 function cuesFromTranscript(t) {
   let text = t.text;
   if (t.path !== void 0) {
-    if (!path56.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
+    if (!path57.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs60.statSync(t.path);
+      stat = fs61.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES2) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs60.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs61.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segments = parseTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   return transcriptCues(segments, { unit: t.unit, speaker_labels: t.speaker_labels, offset: t.offset });
@@ -66975,12 +69460,12 @@ async function editMarkers(args, ctx) {
     })
   });
 }
-var fs60, path56, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near8, listRead, markersTools;
+var fs61, path57, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near8, listRead, markersTools;
 var init_markers = __esm({
   "src/tools/ext/markers.ts"() {
     "use strict";
-    fs60 = __toESM(require("node:fs"), 1);
-    path56 = __toESM(require("node:path"), 1);
+    fs61 = __toESM(require("node:fs"), 1);
+    path57 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
     init_common();
@@ -67718,10 +70203,10 @@ function summarize(comps) {
   return s;
 }
 function hashFingerprint(fp) {
-  return crypto20.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
+  return crypto21.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
 }
 function jobsPath(projectPath) {
-  return path57.join(path57.dirname(projectPath), `${path57.basename(projectPath, path57.extname(projectPath))}.jobs.json`);
+  return path58.join(path58.dirname(projectPath), `${path58.basename(projectPath, path58.extname(projectPath))}.jobs.json`);
 }
 function rememberJob(job) {
   memoryJobs.delete(job.id);
@@ -67735,7 +70220,7 @@ function rememberJob(job) {
 function readJobFile(file) {
   let raw;
   try {
-    raw = fs61.readFileSync(file, "utf8");
+    raw = fs62.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return { jobs: [] };
     throw e;
@@ -67745,7 +70230,7 @@ function readJobFile(file) {
     if (parsed && Array.isArray(parsed.jobs)) return parsed;
   } catch {
   }
-  fs61.renameSync(file, `${file}.${Date.now()}.bak`);
+  fs62.renameSync(file, `${file}.${Date.now()}.bak`);
   return { jobs: [] };
 }
 function saveJob(job) {
@@ -67759,8 +70244,8 @@ function saveJob(job) {
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs61.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs61.renameSync(tmp, file);
+    fs62.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs62.renameSync(tmp, file);
     return { file };
   } catch (e) {
     return { file: null, error: e.message };
@@ -67777,7 +70262,7 @@ function loadJob(projectPath, id) {
   return memoryJobs.get(id) ?? null;
 }
 function newJobId() {
-  return `mc_${Date.now().toString(36)}_${crypto20.randomBytes(3).toString("hex")}`;
+  return `mc_${Date.now().toString(36)}_${crypto21.randomBytes(3).toString("hex")}`;
 }
 function planFromProbe(comps, names, probe) {
   const byId3 = new Map(probe.map((p) => [p.id, p]));
@@ -68132,13 +70617,13 @@ function jobFileNotes(job, store) {
   }
   return {};
 }
-var crypto20, fs61, path57, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
+var crypto21, fs62, path58, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
 var init_multicomp = __esm({
   "src/tools/ext/multicomp.ts"() {
     "use strict";
-    crypto20 = __toESM(require("node:crypto"), 1);
-    fs61 = __toESM(require("node:fs"), 1);
-    path57 = __toESM(require("node:path"), 1);
+    crypto21 = __toESM(require("node:crypto"), 1);
+    fs62 = __toESM(require("node:fs"), 1);
+    path58 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -68235,7 +70720,7 @@ var init_multicomp = __esm({
       return ALL_TOOLS2.find((t) => t.name === name);
     };
     lookupTool2 = registryLookup2;
-    sleep2 = (ms) => new Promise((resolve7) => setTimeout(resolve7, ms));
+    sleep2 = (ms) => new Promise((resolve8) => setTimeout(resolve8, ms));
     PROBE_NAME_LIMIT = 50;
     call = (ctx, fn, args, label2) => ctx.bridge.callHost(fn, args, { label: label2, mutates: false, toolName: "ae_multi_comp_apply" }).then((r) => r.result);
     bad3 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", applied: false, message, ...extra2 });
@@ -68258,23 +70743,23 @@ function defaultUiDir() {
   if (runtimeOverrides2.uiDir) {
     return runtimeOverrides2.uiDir;
   }
-  return path58.join(defaultDataDir(), "ui");
+  return path59.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = typeof stdout === "string" ? stdout.trim() : "";
-      if (err && !out) resolve7({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
-      else resolve7({ ok: true, stdout: out });
+      if (err && !out) resolve8({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
+      else resolve8({ ok: true, stdout: out });
     });
   });
 }
 function pngSize(file) {
   try {
-    const fd = fs62.openSync(file, "r");
+    const fd = fs63.openSync(file, "r");
     const buf = Buffer.alloc(24);
-    fs62.readSync(fd, buf, 0, 24, 0);
-    fs62.closeSync(fd);
+    fs63.readSync(fd, buf, 0, 24, 0);
+    fs63.closeSync(fd);
     if (buf.readUInt32BE(0) !== 2303741511 || buf.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
   } catch {
@@ -68294,13 +70779,13 @@ async function captureMacMainWindow(outDir) {
     if (!info.ok || !info.window) return { ok: false, error: info.error ?? "ae_window_not_found" };
     if (info.can_record === false) return { ok: false, error: "screen_recording_permission_needed" };
     if (!info.window.onscreen) return { ok: false, error: "ae_minimized" };
-    const out = path58.join(outDir, `ae_main_${Date.now()}.png`);
+    const out = path59.join(outDir, `ae_main_${Date.now()}.png`);
     const shot = await execText2("/usr/sbin/screencapture", ["-x", "-o", "-l", String(info.window.window_id), out]);
     const size = pngSize(out);
     if (shot.ok && size) return { ok: true, path: out, width: size.width, height: size.height };
     lastError = shot.error ? `screencapture_failed: ${shot.error}` : "screencapture_failed";
     try {
-      fs62.rmSync(out, { force: true });
+      fs63.rmSync(out, { force: true });
     } catch {
     }
     if (attempt === 1) await new Promise((r) => setTimeout(r, 500));
@@ -68328,7 +70813,7 @@ function runPowerShellScript2(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     (0, import_node_child_process3.execFile)(
       powershellExe(),
       fullArgs,
@@ -68340,28 +70825,28 @@ function runPowerShellScript2(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve7(outStr);
+          resolve8(outStr);
           return;
         }
-        const errMsg = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve7(
+        const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
+        resolve8(
           JSON.stringify({
             ok: false,
-            error: errMsg
+            error: errMsg2
           })
         );
       }
     );
   });
 }
-var import_node_child_process3, fs62, path58, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
+var import_node_child_process3, fs63, path59, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
 var init_panels = __esm({
   "src/tools/ext/panels.ts"() {
     "use strict";
     init_win_exe();
     import_node_child_process3 = require("node:child_process");
-    fs62 = __toESM(require("node:fs"), 1);
-    path58 = __toESM(require("node:path"), 1);
+    fs63 = __toESM(require("node:fs"), 1);
+    path59 = __toESM(require("node:path"), 1);
     init_zod();
     init_quarantine();
     init_render_gate();
@@ -68541,7 +71026,7 @@ var init_panels = __esm({
           }
           const outDir = defaultUiDir();
           try {
-            fs62.mkdirSync(outDir, { recursive: true });
+            fs63.mkdirSync(outDir, { recursive: true });
           } catch {
           }
           if (platform === "darwin") {
@@ -68836,7 +71321,7 @@ function buildLayoutPlan(args, facts, templates = {}) {
     if (!rect || !size || !content) return;
     const fit = r.fit ?? "fill";
     const placement = fitSource(size[0], size[1], rect, fit, r.align);
-    const clip6 = r.clip ?? fit === "fill";
+    const clip7 = r.clip ?? fit === "fill";
     if (feed) {
       const dev = Math.max(Math.abs(placement.scale[0] - 100), Math.abs(placement.scale[1] - 100));
       if (dev > 0.01) warnings.push(`${tag}: the feed comp is ${feed.width}x${feed.height} for a ${rect[2]}x${rect[3]} region, so it is placed at ${placement.scale[0]}% (whole-pixel comp sizes).`);
@@ -68848,8 +71333,8 @@ function buildLayoutPlan(args, facts, templates = {}) {
       fit,
       placement,
       layer_rect: layerRect(size[0], size[1], placement),
-      clip: clip6,
-      clip_corners: clip6 ? regionToLayerSpace(rect, placement) : null,
+      clip: clip7,
+      clip_corners: clip7 ? regionToLayerSpace(rect, placement) : null,
       content,
       ...feed ? { feed } : {},
       ...above !== void 0 ? { above } : {},
@@ -69214,8 +71699,8 @@ var init_placement = __esm({
 function versionToken(name) {
   let m;
   let last = null;
-  VERSION_RE.lastIndex = 0;
-  while (m = VERSION_RE.exec(name)) last = m;
+  VERSION_RE2.lastIndex = 0;
+  while (m = VERSION_RE2.exec(name)) last = m;
   if (!last) return null;
   const start = last.index + last[1].length;
   return {
@@ -69241,28 +71726,28 @@ function namePattern(name, sequence) {
 }
 function listDir(dir) {
   try {
-    return fs63.readdirSync(dir);
+    return fs64.readdirSync(dir);
   } catch {
     return [];
   }
 }
 function findVersions(file, sequence) {
-  const dir = path59.dirname(file);
-  const base = path59.basename(file);
+  const dir = path60.dirname(file);
+  const base = path60.basename(file);
   const own = versionToken(base);
-  const dirName = path59.basename(dir);
+  const dirName = path60.basename(dir);
   const dirTok = versionToken(dirName);
   const byVersion = /* @__PURE__ */ new Map();
   const add = (v, p) => byVersion.set(v, [...byVersion.get(v) ?? [], p]);
   if (dirTok && sequence && (!own || own.number === dirTok.number)) {
-    const parent = path59.dirname(dir);
+    const parent = path60.dirname(dir);
     const dirRe = new RegExp(`^${escapeRe4(dirTok.before)}(\\d{1,5})${escapeRe4(dirTok.after)}$`, process.platform === "win32" ? "i" : "");
     for (const sib of listDir(parent)) {
       const m = dirRe.exec(sib);
       if (!m) continue;
-      const ext2 = path59.extname(base).toLowerCase();
-      for (const f of listDir(path59.join(parent, sib))) {
-        if (path59.extname(f).toLowerCase() === ext2) add(Number(m[1]), path59.join(parent, sib, f));
+      const ext2 = path60.extname(base).toLowerCase();
+      for (const f of listDir(path60.join(parent, sib))) {
+        if (path60.extname(f).toLowerCase() === ext2) add(Number(m[1]), path60.join(parent, sib, f));
       }
     }
     return { current: dirTok.number, versions: firstOfEach(byVersion) };
@@ -69272,7 +71757,7 @@ function findVersions(file, sequence) {
   if (!pat) return { current: null, versions: [] };
   for (const n of listDir(dir)) {
     const m = pat.re.exec(n);
-    if (m) add(Number(m[1]), path59.join(dir, n));
+    if (m) add(Number(m[1]), path60.join(dir, n));
   }
   return { current: own.number, versions: firstOfEach(byVersion) };
 }
@@ -69287,15 +71772,15 @@ function planVersion(file, sequence, want) {
   return { current, latest, target, newer };
 }
 function versionLogPath(projectPath) {
-  const ext2 = path59.extname(projectPath);
-  return path59.join(path59.dirname(projectPath), `${path59.basename(projectPath, ext2)}.versions.json`);
+  const ext2 = path60.extname(projectPath);
+  return path60.join(path60.dirname(projectPath), `${path60.basename(projectPath, ext2)}.versions.json`);
 }
 function appendVersionLog(projectPath, entries2, notes) {
   const file = versionLogPath(projectPath);
   let log = { entries: [] };
   let raw = null;
   try {
-    raw = fs63.readFileSync(file, "utf8");
+    raw = fs64.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -69310,23 +71795,23 @@ function appendVersionLog(projectPath, entries2, notes) {
       log = parsed;
     } else {
       const aside = `${file}.${Date.now()}.bak`;
-      fs63.renameSync(file, aside);
+      fs64.renameSync(file, aside);
       if (notes) notes.aside = aside;
     }
   }
   log.entries.push(...entries2);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs63.writeFileSync(tmp, JSON.stringify(log, null, 2));
-  fs63.renameSync(tmp, file);
+  fs64.writeFileSync(tmp, JSON.stringify(log, null, 2));
+  fs64.renameSync(tmp, file);
   return file;
 }
-var fs63, path59, VERSION_RE, escapeRe4;
+var fs64, path60, VERSION_RE2, escapeRe4;
 var init_versions = __esm({
   "src/versions.ts"() {
     "use strict";
-    fs63 = __toESM(require("node:fs"), 1);
-    path59 = __toESM(require("node:path"), 1);
-    VERSION_RE = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
+    fs64 = __toESM(require("node:fs"), 1);
+    path60 = __toESM(require("node:path"), 1);
+    VERSION_RE2 = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
     escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 });
@@ -69372,10 +71857,10 @@ function saveTemplateMismatches(args, before, after, written) {
   const m = [];
   if (!after || !args.name) return m;
   const want = args.name.toLowerCase();
-  const has = (t) => (t?.templates ?? []).some((x) => x.toLowerCase() === want);
-  if (after.truncated && !has(after)) return m;
-  expectThat(m, has(after), "templates", `contains "${args.name}"`, `${after.count} templates, none named that`, `The template "${args.name}" is not in the list after saving`);
-  if (has(after) && before && !has(before) && written.replaced === true) {
+  const has3 = (t) => (t?.templates ?? []).some((x) => x.toLowerCase() === want);
+  if (after.truncated && !has3(after)) return m;
+  expectThat(m, has3(after), "templates", `contains "${args.name}"`, `${after.count} templates, none named that`, `The template "${args.name}" is not in the list after saving`);
+  if (has3(after) && before && !has3(before) && written.replaced === true) {
     m.push({ path: "templates", expected: "new name", actual: "replaced", message: "The host reported a replaced template that was not in the list before" });
   }
   return m;
@@ -69387,16 +71872,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path63) {
+function shapeValueMismatches(want, got, path64) {
   const m = [];
   if (!isObject(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path63, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path64, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path63}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path64}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -69406,27 +71891,27 @@ function shapeValueMismatches(want, got, path63) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path63}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path64}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path63}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path64}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path63) {
+function markerValueMismatches(want, got, path64) {
   const m = [];
   if (!isObject(got)) {
-    m.push({ path: path63, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path64, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path63}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path63}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path63}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path64}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path64}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path64}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path63}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path64}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -69698,7 +72183,7 @@ var init_production = __esm({
             ...files.truncated ? { truncated: true, truncated_note: "More than 500 footage items have a file; only the first 500 were checked. Pass item_ids for the rest." } : {},
             ...missingIds.length ? { missing_ids: missingIds } : {}
           };
-          const report = files.items.map((f) => {
+          const report2 = files.items.map((f) => {
             const plan2 = planVersion(f.file, f.sequence, args.version);
             return {
               item_id: f.item_id,
@@ -69711,12 +72196,12 @@ var init_production = __esm({
               ...plan2.target ? { target: plan2.target.path, target_version: plan2.target.version } : {}
             };
           });
-          const outdated = report.filter((r) => r.newer);
-          if (args.version !== void 0 && report[0] && report[0].target === void 0) {
-            return { ok: false, error: "no_such_version", message: `No v${args.version} found next to ${report[0].file}`, items: report };
+          const outdated = report2.filter((r) => r.newer);
+          if (args.version !== void 0 && report2[0] && report2[0].target === void 0) {
+            return { ok: false, error: "no_such_version", message: `No v${args.version} found next to ${report2[0].file}`, items: report2 };
           }
           if (!args.update || args.dry_run || outdated.length === 0) {
-            return { ok: true, ...args.dry_run ? { dry_run: true } : {}, checked: report.length, outdated: outdated.length, ...extra2, items: args.update ? outdated : report };
+            return { ok: true, ...args.dry_run ? { dry_run: true } : {}, checked: report2.length, outdated: outdated.length, ...extra2, items: args.update ? outdated : report2 };
           }
           const jobs = outdated.map((r) => ({ item_id: r.item_id, path: r.target, sequence: r.sequence }));
           const ids = jobs.map((j) => j.item_id);
@@ -69853,6 +72338,1089 @@ var init_production = __esm({
           }
           return { ok: true, applied: true, outcome: "applied", done, chunks, matches: mismatches.length === 0, mismatches: mismatches.slice(0, 50), mismatches_truncated: mismatches.length > 50 };
         }
+      }
+    ];
+  }
+});
+
+// src/ae-activity.ts
+function humanDuration(ms) {
+  const s = Math.max(0, Math.round(ms / 1e3));
+  if (s < 120) return `${s} s`;
+  return `${Math.round(s / 60)} min`;
+}
+function clip5(text, max) {
+  return text.length > max ? text.slice(0, max - 1) + "\u2026" : text;
+}
+function describeDialog(d) {
+  const btns = d.buttons.length > 0 ? ` [${d.buttons.join(" | ")}]` : "";
+  const text = d.text ? `: "${clip5(d.text.replace(/\s+/g, " ").trim(), 160)}"` : "";
+  return `"${d.title || "untitled"}"${text}${btns}`;
+}
+function classifyBusy(input, opts = {}) {
+  const gate = input.renderGate;
+  const foreign = input.inFlight !== null && input.sentActive === 0;
+  const longRunning = input.inFlight !== null && input.inFlight.runningMs >= input.thresholdMs;
+  const longForeign = foreign && longRunning;
+  const abandoned = input.abandoned > 0 && !input.serviceIdle && (!input.inFlight || longRunning);
+  if (!gate && !abandoned && !longForeign && !opts.force) return null;
+  let cause;
+  if (gate) cause = "rendering";
+  else if (input.dialogs.length > 0) cause = "dialog_open";
+  else if (longForeign || abandoned || opts.force && longRunning) cause = "script_running";
+  else cause = "unknown";
+  const running2 = input.inFlight ? `"${input.inFlight.label}" has been in flight ${humanDuration(input.inFlight.runningMs)}` : null;
+  let message;
+  if (cause === "rendering") {
+    message = renderGateMessage(gate);
+  } else {
+    let why;
+    if (cause === "dialog_open") {
+      const shown = input.dialogs.slice(0, 3).map(describeDialog).join("; ");
+      const more = input.dialogs.length > 3 ? ` and ${input.dialogs.length - 3} more` : "";
+      why = `${input.dialogs.length === 1 ? "a popup is open" : `${input.dialogs.length} popups are open`} (${shown}${more})`;
+      if (running2) why += `; the running operation ${running2}`;
+    } else if (cause === "script_running") {
+      if (abandoned && !longForeign && input.sentActive === 0) {
+        why = `an earlier request of this server (${input.abandoned} in all) timed out and has not finished in After Effects` + (running2 ? `; ${running2}` : "");
+      } else {
+        why = `${running2 ?? "an operation"} (a script, or AE's own work such as a manual render or playback; cannot tell from outside)`;
+      }
+    } else {
+      why = running2 ? `${running2}, and AE did not answer` : "it did not answer, and the cause could not be read from outside";
+    }
+    message = `After Effects is busy: ${why}. ` + (opts.requestSent ? "The request was sent and has not been answered (it is not cancelled). " : "Nothing was sent to AE. ") + (input.dialogs.length > 0 ? "Read the popups with ae_dialogs; answer only under the dialog rules or ask the user. " : "Look at After Effects, or ask the user. ") + "Do not retry in a loop: call ae_status, it answers at once and shows when AE is free.";
+  }
+  const nextSteps = [];
+  if (cause === "rendering") {
+    nextSteps.push("Check ae_render_queue_render_status; other tools cannot reach AE until the render ends.");
+  } else {
+    if (input.dialogs.length > 0) nextSteps.push("Read the popups with ae_dialogs. Answer with ae_dialog_respond only under the dialog rules, or ask the user.");
+    else nextSteps.push("Ask the user to look at After Effects (a popup, a script or a render may hold it).");
+    nextSteps.push(`Call ae_status (it answers at once) again in about ${BUSY_CHECK_AGAIN_S} s instead of retrying the tool.`);
+    nextSteps.push("Do not resend a write that was sent before: its outcome is unknown until AE answers.");
+  }
+  return {
+    busy: true,
+    cause,
+    running_ms: input.inFlight ? input.inFlight.runningMs : null,
+    in_flight: input.inFlight ? { label: input.inFlight.label, running_ms: input.inFlight.runningMs } : null,
+    waiting_in_service: input.evalQueueDepth,
+    abandoned_ours: input.abandoned,
+    server_queue: { holder: input.queue.holder, depth: input.queue.depth },
+    render_gate: gate ? { job_id: gate.job_id, state: gate.state } : null,
+    dialogs: input.dialogs,
+    message,
+    next_steps: nextSteps,
+    check_again_in_s: BUSY_CHECK_AGAIN_S
+  };
+}
+function normaliseDialogs(raw) {
+  const out = [];
+  for (const item of raw.slice(0, MAX_DIALOGS)) {
+    const d = item;
+    const buttons = [];
+    if (Array.isArray(d.buttons)) {
+      for (const b of d.buttons) {
+        const name = typeof b === "string" ? b : b?.name;
+        if (typeof name === "string" && name) buttons.push(name);
+      }
+    }
+    out.push({
+      handle: typeof d.handle === "number" ? d.handle : null,
+      title: typeof d.title === "string" ? d.title : "",
+      text: typeof d.text === "string" ? clip5(d.text, MAX_DIALOG_TEXT_CHARS2) : "",
+      buttons,
+      caused_by_op: typeof d.caused_by_op === "string" ? d.caused_by_op : null
+    });
+  }
+  return out;
+}
+async function defaultReadDialogs() {
+  const res = await listBlockingDialogs({ screenshots: false });
+  return res.ok && res.dialogs ? res.dialogs : [];
+}
+async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BUDGET_MS) {
+  const key = reader ?? defaultReadDialogs;
+  const cached2 = dialogCache.get(key);
+  if (cached2 && now() - cached2.at < BUSY_DIALOG_CACHE_MS) return cached2.value;
+  let pending = dialogPending.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        return normaliseDialogs(await key());
+      } catch {
+        return [];
+      }
+    })();
+    dialogPending.set(key, pending);
+    const mine = pending;
+    void mine.then((value) => {
+      dialogCache.set(key, { at: now(), value });
+      if (dialogPending.get(key) === mine) dialogPending.delete(key);
+    });
+  }
+  let budget;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise((resolve8) => {
+        budget = setTimeout(() => resolve8([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
+        budget.unref?.();
+      })
+    ]);
+  } finally {
+    if (budget !== void 0) clearTimeout(budget);
+  }
+}
+function gather(src) {
+  let info = {};
+  try {
+    info = src.serviceInfo?.() ?? {};
+  } catch {
+    info = {};
+  }
+  let inFlight = null;
+  const f = info.inFlight;
+  if (f && typeof f === "object") {
+    const label2 = typeof f.label === "string" && f.label ? f.label : typeof f.id === "string" && f.id ? f.id : "an operation";
+    inFlight = { label: label2, runningMs: typeof f.runningMs === "number" && Number.isFinite(f.runningMs) ? f.runningMs : 0 };
+  }
+  let state = { sentActive: 0, abandoned: 0 };
+  try {
+    state = src.busyState?.() ?? state;
+  } catch {
+  }
+  return {
+    thresholdMs: src.thresholdMs ?? BUSY_REFUSE_AFTER_MS,
+    renderGate: renderGate.active(),
+    inFlight,
+    evalQueueDepth: typeof info.evalQueueDepth === "number" ? info.evalQueueDepth : 0,
+    sentActive: state.sentActive,
+    abandoned: state.abandoned,
+    serviceIdle: "inFlight" in info && !inFlight && (typeof info.evalQueueDepth === "number" ? info.evalQueueDepth : 0) === 0,
+    queue: { holder: src.queue?.inFlight ?? null, depth: src.queue?.depth ?? 0 }
+  };
+}
+function isBusyNow(src) {
+  return classifyBusy({ ...gather(src), dialogs: [] }) !== null;
+}
+async function describeBusy(src, opts = {}) {
+  const first = gather(src);
+  if (!classifyBusy({ ...first, dialogs: [] }, { force: opts.force })) return null;
+  const dialogs = opts.withDialogs === false || first.renderGate ? [] : await readBusyDialogs(src.readDialogs, Date.now, opts.dialogBudgetMs);
+  return classifyBusy({ ...gather(src), dialogs }, { force: opts.force, requestSent: opts.requestSent });
+}
+async function describePopupBlock(src, opts = {}) {
+  const g = gather(src);
+  if (g.renderGate) return null;
+  if (!g.inFlight || g.inFlight.runningMs < g.thresholdMs) return null;
+  const dialogs = await readBusyDialogs(src.readDialogs, Date.now, opts.dialogBudgetMs);
+  if (dialogs.length === 0) return null;
+  return classifyBusy({ ...gather(src), dialogs }, { force: true });
+}
+function busyError(report2, opId) {
+  return new BridgeError({ kind: "queued", op_id: opId, message: report2.message, actual: { busy: report2 } });
+}
+var BUSY_REFUSE_AFTER_MS, BUSY_CHECK_AGAIN_S, BUSY_DIALOG_CACHE_MS, BUSY_DIALOG_BUDGET_MS, MAX_DIALOG_TEXT_CHARS2, MAX_DIALOGS, dialogCache, dialogPending;
+var init_ae_activity = __esm({
+  "src/ae-activity.ts"() {
+    "use strict";
+    init_host();
+    init_render_gate();
+    init_dialogs();
+    BUSY_REFUSE_AFTER_MS = 15e3;
+    BUSY_CHECK_AGAIN_S = 30;
+    BUSY_DIALOG_CACHE_MS = 5e3;
+    BUSY_DIALOG_BUDGET_MS = 4e3;
+    MAX_DIALOG_TEXT_CHARS2 = 400;
+    MAX_DIALOGS = 10;
+    dialogCache = /* @__PURE__ */ new WeakMap();
+    dialogPending = /* @__PURE__ */ new WeakMap();
+  }
+});
+
+// src/idempotency.ts
+function stableStringify(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
+  const keys = Object.keys(v).filter((k) => v[k] !== void 0).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(v[k])}`).join(",")}}`;
+}
+function argumentsHash(tool, key, args) {
+  return crypto22.createHash("sha256").update(`${tool}
+${key}
+${stableStringify(args)}`).digest("hex");
+}
+function prune(now) {
+  for (const [k, e] of entries) {
+    if (e.pending) continue;
+    if (now - e.at > IDEMPOTENCY_TTL_MS) entries.delete(k);
+  }
+  for (const [k, e] of entries) {
+    if (entries.size <= IDEMPOTENCY_MAX_ENTRIES) break;
+    if (!e.pending) entries.delete(k);
+  }
+}
+function responseJson(r) {
+  const text = r?.content?.[0]?.text;
+  if (typeof text !== "string") return null;
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function changedNothing(r) {
+  const j = responseJson(r);
+  if (!j) return r.isError === true;
+  if (j.read_only === true) return true;
+  if (j.outcome === "not_applied") return true;
+  if (r.isError === true && typeof j.message === "string" && /^Invalid arguments for /.test(j.message)) return true;
+  if (r.isError === true && (j.kind === "quarantined" || j.kind === "queued" || j.kind === "guard")) return true;
+  return false;
+}
+function markReplay(r, firstAt, waited) {
+  const j = responseJson(r);
+  const extra2 = { idempotent_replay: true, first_called_at: new Date(firstAt).toISOString(), ...waited ? { waited_for_first_call: true } : {} };
+  const text = j ? JSON.stringify({ ...j, ...extra2 }) : r.content?.[0]?.text ?? "";
+  return { ...r.isError ? { isError: true } : {}, content: [{ type: "text", text }] };
+}
+function refusal(message, extra2 = {}) {
+  return { isError: true, content: [{ type: "text", text: JSON.stringify({ kind: "evalscript_error", code: "idempotency_key_reused", outcome: "not_applied", message, ...extra2 }) }] };
+}
+function badIdempotencyKey(key) {
+  if (typeof key !== "string" || key.trim().length === 0) return "idempotency_key must be a non-empty string.";
+  if (key.length > IDEMPOTENCY_KEY_MAX) return `idempotency_key is at most ${IDEMPOTENCY_KEY_MAX} characters.`;
+  return null;
+}
+async function withIdempotency(tool, key, args, run, now = Date.now, client = "") {
+  prune(now());
+  const id = `${client}
+${tool}
+${projectOf(args)}
+${key}`;
+  const hash = argumentsHash(tool, key, args);
+  const found = entries.get(id);
+  if (found && found.hash !== hash) {
+    return {
+      replayed: false,
+      response: refusal(
+        `idempotency_key "${key.slice(0, 40)}" was already used for a ${tool} call with other arguments (${new Date(found.at).toISOString()}). Nothing was run. Use a new key for a new write; resend the same arguments to get the first answer.`,
+        { first_called_at: new Date(found.at).toISOString() }
+      )
+    };
+  }
+  if (found?.pending) {
+    const r = await found.pending;
+    return { replayed: true, response: markReplay(r, found.at, true) };
+  }
+  if (found?.response) return { replayed: true, response: markReplay(found.response, found.at, false) };
+  const entry = { hash, tool, at: now() };
+  entry.pending = run();
+  entries.set(id, entry);
+  let response;
+  try {
+    response = await entry.pending;
+  } catch (err) {
+    entries.delete(id);
+    throw err;
+  }
+  entry.pending = void 0;
+  if (changedNothing(response)) entries.delete(id);
+  else entry.response = response;
+  return { replayed: false, response };
+}
+function projectOf(args) {
+  const expect = args?.expect;
+  return typeof expect?.project_path === "string" ? expect.project_path : "";
+}
+function summariseWrite(r) {
+  const j = responseJson(r) ?? {};
+  let outcome = typeof j.outcome === "string" ? j.outcome : null;
+  if (!outcome && r.isError !== true && j.applied === true) outcome = "applied";
+  if (!outcome && j.applied === false) outcome = "not_applied";
+  if (!outcome && r.isError === true && typeof j.message === "string" && /^(Invalid arguments for |Unknown tool: )/.test(j.message)) outcome = "not_applied";
+  const ok = r.isError !== true && j.ok !== false;
+  const error = r.isError === true ? String(j.message ?? j.kind ?? "error").slice(0, 200) : j.ok === false ? String(j.message ?? j.error ?? "failed").slice(0, 200) : void 0;
+  const code = typeof j.code === "string" ? j.code : r.isError !== true && typeof j.error === "string" ? j.error : void 0;
+  return { outcome, ok, ...typeof j.op_id === "string" ? { op_id: j.op_id } : {}, ...error ? { error } : {}, ...code ? { code } : {} };
+}
+function recordRecentOp(op) {
+  recent.push(op);
+  if (recent.length > RECENT_OPS_MAX) recent.splice(0, recent.length - RECENT_OPS_MAX);
+}
+function recentOps(opts = {}) {
+  const list2 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
+  return list2.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
+}
+var crypto22, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
+var init_idempotency = __esm({
+  "src/idempotency.ts"() {
+    "use strict";
+    crypto22 = __toESM(require("node:crypto"), 1);
+    IDEMPOTENCY_MAX_ENTRIES = 200;
+    IDEMPOTENCY_TTL_MS = 60 * 60 * 1e3;
+    IDEMPOTENCY_KEY_MAX = 128;
+    RECENT_OPS_MAX = 200;
+    entries = /* @__PURE__ */ new Map();
+    recent = [];
+  }
+});
+
+// src/tools/ext/products.ts
+function productError(detail, extra2 = {}) {
+  return new ProductCallError(detail, extra2);
+}
+function invalidArgs(opId, problems, extra2 = {}) {
+  return productError(
+    {
+      kind: "product_error",
+      code: "invalid_args",
+      outcome: "not_applied",
+      op_id: opId,
+      message: `Invalid arguments for ${TOOL_NAME}: ${problems}`,
+      next_steps: ["Nothing was sent to the product. Fix the arguments and call again (ae_products shows each action's input_schema)."]
+    },
+    extra2
+  );
+}
+function ensureBusyGuard(ctx) {
+  const queue2 = ctx.queue;
+  if (guardedQueues.has(queue2)) return;
+  const remove = queue2.addWaitGuard(async (op) => {
+    const active = productRuntime(ctx)?.active;
+    if (!active) return null;
+    const heldMs = Date.now() - active.startedAt;
+    if (heldMs < busyRefuseAfterMs) return null;
+    const s = Math.max(1, Math.round(heldMs / 1e3));
+    return new BridgeError({
+      kind: "queued",
+      code: "product_busy",
+      message: `${active.label} (an action of ${active.product}) has held After Effects for ${s} s. ${op} was not sent; nothing ran. Try again when it finishes.`,
+      next_steps: [
+        `Wait for ${active.product} to finish (its panel in After Effects shows its progress), then call again.`,
+        "ae_products shows whether the product's panel is busy."
+      ]
+    });
+  });
+  guardedQueues.set(queue2, remove);
+}
+function statusOf2(pinged, pong) {
+  if (!pinged) return "not_checked";
+  if (!pong) return "not_answering";
+  if (pong.licensed === false) return "not_licensed";
+  if (pong.ready === false) return "not_ready";
+  if (pong.busy === true) return "busy";
+  return "ready";
+}
+function actionView(p, a) {
+  return {
+    name: a.name,
+    tool: `${p.product}.${a.name}`,
+    title: a.title,
+    description: a.description,
+    writes: a.writes,
+    timeout_ms: a.timeout_ms,
+    input_schema: a.input_schema,
+    ...a.schema_notes.length ? { schema_notes: a.schema_notes } : {}
+  };
+}
+async function productsHandler(args, ctx) {
+  const rt = productRuntime(ctx);
+  if (!rt) return { ok: false, error: "unavailable", message: PRODUCT_SKIP_MESSAGE, products: [] };
+  let disc = await rt.discover({ force: args.rescan === true });
+  const transport = rt.transport;
+  const filter = args.product;
+  const installedNow = () => filter ? disc.products.filter((p) => p.product === filter) : disc.products;
+  const pongs = /* @__PURE__ */ new Map();
+  const warnings = /* @__PURE__ */ new Map();
+  const warn = (product, text) => {
+    const list2 = warnings.get(product) ?? [];
+    list2.push(text);
+    warnings.set(product, list2);
+  };
+  const pinged = args.ping !== false && transport !== null;
+  if (pinged && transport) {
+    const wanted = installedNow().map((p) => p.product);
+    const list2 = await transport.ping(wanted.length ? { products: wanted } : filter ? { products: [filter] } : {});
+    for (const pong of list2) if (!pongs.has(pong.product)) pongs.set(pong.product, pong);
+    const before = new Map(disc.products.map((p) => [p.product, p.version]));
+    let changed = false;
+    for (const [name, pong] of pongs) if (rt.noteProductVersion(name, pong.version)) changed = true;
+    if (changed) {
+      disc = await rt.discover({ force: true });
+      for (const [name, pong] of pongs) {
+        const old = before.get(name);
+        const now = disc.products.find((p) => p.product === name)?.version;
+        if (old === void 0 || pong.version === null || old === pong.version) continue;
+        if (now === pong.version) warn(name, `The panel reports version ${pong.version}; the manifest said ${old}. The product was updated while After Effects ran, so its actions were rescanned.`);
+        else warn(name, `The panel reports version ${pong.version} but its actions.json says ${now ?? "nothing"}. Restart the panel (or After Effects) so the actions match the running panel.`);
+      }
+    }
+  }
+  const products = installedNow().map((p) => {
+    const pong = pongs.get(p.product);
+    const w = [...p.warnings, ...warnings.get(p.product) ?? []];
+    return {
+      product: p.product,
+      name: p.name,
+      version: p.version,
+      panel_extension_id: p.panel_extension_id,
+      extension_ids: p.extension_ids,
+      base_path: p.base_path,
+      status: statusOf2(pinged, pong),
+      pong: pong ?? null,
+      actions: p.actions.map((a) => actionView(p, a)),
+      skills: p.skills.map((s) => ({ name: s.name, uri: s.uri, description: s.frontmatter.description })),
+      ...w.length ? { warnings: w } : {},
+      ...p.shadowed.length ? { shadowed: p.shadowed } : {}
+    };
+  });
+  const notes = [...disc.notes];
+  if (filter && products.length === 0) {
+    const names = disc.products.map((p) => p.product);
+    notes.push(`Product "${filter}" is not installed${names.length ? ` (installed: ${names.join(", ")})` : " (no product with automation is installed)"}.`);
+  }
+  const rejected = filter ? disc.rejected.filter((r) => r.product === filter) : disc.rejected;
+  const skillProblems = filter ? disc.skill_problems.filter((s) => s.product === filter) : disc.skill_problems;
+  const installedNames = new Set(disc.products.map((p) => p.product));
+  const answeredWithoutManifest = Array.from(pongs.values()).filter((pong) => !installedNames.has(pong.product) && (!filter || pong.product === filter)).map((pong) => ({ product: pong.product, version: pong.version }));
+  return {
+    ok: true,
+    events: transport !== null,
+    scanned_at: disc.scanned_at,
+    products,
+    ...rejected.length ? { rejected } : {},
+    ...skillProblems.length ? { skill_problems: skillProblems } : {},
+    ...notes.length ? { notes } : {},
+    ...answeredWithoutManifest.length ? { answered_without_manifest: answeredWithoutManifest } : {},
+    next: transport === null ? "This panel service cannot send CEP events (it is older than this server): update the Chroma AE MCP panel, then call ae_products again." : "Call ae_product_call { product, action, args } to run an action; an action with writes: true also needs expect { project_path } (copy it from ae_status). A closed panel is opened once for the call."
+  };
+}
+function progressText(label2, p) {
+  const parts = [];
+  if (typeof p.pct === "number") parts.push(`${Math.round(p.pct)}%`);
+  if (p.note) parts.push(p.note);
+  return parts.length ? `${label2}: ${parts.join(" ")}` : label2;
+}
+function noPanelSteps(name) {
+  return [
+    `Open ${name} in After Effects (Window > Extensions > ${name}) and check it is licensed, then call again.`,
+    "ae_products shows whether its panel answers."
+  ];
+}
+async function resolveTarget(args, ctx, opId) {
+  const rt = productRuntime(ctx);
+  const transport = rt?.transport ?? null;
+  if (!rt || !transport) {
+    const noCep = !rt;
+    throw productError({
+      kind: "unreachable",
+      code: "unavailable",
+      outcome: "not_applied",
+      op_id: opId,
+      message: noCep ? PRODUCT_SKIP_MESSAGE : "The Chroma AE MCP panel service in After Effects cannot send or receive CEP events, so it cannot reach other Chroma products.",
+      next_steps: noCep ? ["Open After Effects with the Chroma AE MCP panel (Window > Extensions) and use the MCP it hosts."] : ["The panel service is older than this server: update the Chroma AE MCP panel and restart After Effects, then call again."]
+    });
+  }
+  const disc = await rt.discover();
+  const product = disc.products.find((p) => p.product === args.product);
+  if (!product) {
+    const installed = disc.products.map((p) => p.product);
+    const why = disc.rejected.filter((r) => r.product === args.product);
+    const parts = [`Unknown product "${args.product}". ${installed.length ? `Installed: ${installed.join(", ")}.` : "No Chroma product with automation is installed."}`];
+    for (const r of why) parts.push(`A manifest for it was ignored (${r.base_path}): ${r.problems.slice(0, 3).join("; ")}.`);
+    throw productError(
+      {
+        kind: "product_error",
+        code: "unknown_product",
+        outcome: "not_applied",
+        op_id: opId,
+        message: parts.join(" "),
+        next_steps: ["ae_products lists the installed products and their actions (rescan: true looks again)."]
+      },
+      { product: args.product, installed }
+    );
+  }
+  const action = product.actions.find((a) => a.name === args.action);
+  if (!action) {
+    const names = product.actions.map((a) => a.name);
+    throw productError(
+      {
+        kind: "product_error",
+        code: "unknown_action",
+        outcome: "not_applied",
+        op_id: opId,
+        message: `${product.name} has no action "${args.action}". Its actions: ${names.length ? names.join(", ") : "none"}.`,
+        next_steps: ["ae_products shows each action's description and input_schema."]
+      },
+      { product: product.product, action: args.action, actions: names }
+    );
+  }
+  const problems = validateArgs(action.input_schema, args.args ?? {});
+  if (problems.length > 0) {
+    throw invalidArgs(opId, problems.join("; "), { product: product.product, action: action.name, input_schema: action.input_schema });
+  }
+  if (action.writes && !args.expect) {
+    throw invalidArgs(
+      opId,
+      `expect is required for ${product.product}.${action.name}, which changes the project (writes: true): copy project_path from ae_status.`,
+      { product: product.product, action: action.name }
+    );
+  }
+  return { rt, product, action };
+}
+function notReadyError(opId, t, res, extra2 = {}) {
+  const writes = t.action.writes;
+  return productError(
+    {
+      kind: "unreachable",
+      code: "panel_not_ready",
+      outcome: "not_applied",
+      op_id: opId,
+      message: writes ? `${t.product.name} did not answer: ${res.reason} No ack was heard, but the request may still be delivered and run late, so do not treat the action as not run. If ${t.product.name} answers after this, ${opId} is quarantined.` : `${t.product.name} did not answer: ${res.reason} It never accepted the request, so nothing ran.`,
+      next_steps: writes ? [
+        `Read the project state (ae_get_project) to see whether ${t.action.name} ran, and give ${t.product.name}'s panel some time before sending it again: the request may still be delivered.`,
+        ...noPanelSteps(t.product.name),
+        `A repeat of the same call is sent under the same request id, so ${t.product.name} treats it as the repeat it is. If it answers late, ${opId} is quarantined: ae_acknowledge { op_id, note } clears it once you have read the state.`
+      ] : noPanelSteps(t.product.name)
+    },
+    { product: t.product.product, action: t.action.name, op_id: opId, opened_panel: res.opened, pong: res.pong, ...extra2 }
+  );
+}
+function rejectedError(opId, t, error, extra2 = {}) {
+  return productError(
+    {
+      kind: "product_error",
+      code: error.code,
+      outcome: "not_applied",
+      op_id: opId,
+      message: error.message,
+      next_steps: error.next_steps.length ? error.next_steps : [`${t.product.name} refused the call before starting it. Nothing changed.`]
+    },
+    { product: t.product.product, action: t.action.name, op_id: opId, accepted: false, ...extra2 }
+  );
+}
+function productWarnings(r) {
+  return r.warnings && r.warnings.length ? { product_warnings: r.warnings } : {};
+}
+function traceFields(res) {
+  return {
+    ...res.opened ? { opened_panel: true } : {},
+    ...res.progressEvents > 0 ? { progress_events: res.progressEvents } : {}
+  };
+}
+async function runReadAction(ctx, t, args, opId, label2, timeoutMs) {
+  const transport = t.rt.transport;
+  const readOnly = { read_only: true };
+  try {
+    return await ctx.queue.run(label2, async () => {
+      t.rt.active = { label: label2, product: t.product.product, action: t.action.name, opId, startedAt: Date.now() };
+      try {
+        checkCancelled("the request was sent");
+        const res = await transport.call({
+          id: opId,
+          product: t.product.product,
+          action: t.action.name,
+          args: args.args ?? {},
+          timeoutMs,
+          panelExtensionId: t.product.panel_extension_id,
+          onProgress: (p) => noteProgress(progressText(label2, p)),
+          onLate: (e) => ctx.log?.("warn", `${label2}: a late ${e.type} for ${opId} after ${e.after} (a read action; nothing to undo)`)
+        });
+        switch (res.kind) {
+          case "rejected":
+            throw rejectedError(opId, t, res.error, readOnly);
+          case "not_ready":
+            throw notReadyError(opId, t, res, readOnly);
+          case "timeout":
+            throw productError(
+              {
+                kind: "timeout",
+                code: "timeout",
+                outcome: "not_applied",
+                op_id: opId,
+                message: `${t.product.name} did not answer within ${Math.round(res.waitedMs / 1e3)} s. It may still be running in After Effects: wait before sending more work to that product.`,
+                next_steps: [`Check ${t.product.name}'s panel in After Effects, and call again when it is idle (ae_products shows whether it answers).`]
+              },
+              { product: t.product.product, action: t.action.name, waited_ms: res.waitedMs, ...readOnly }
+            );
+          case "response": {
+            const r = res.response;
+            if (!r.ok) {
+              const e = r.error ?? { code: "failed", message: "The product reported an error.", next_steps: [] };
+              throw productError(
+                { kind: "product_error", code: e.code, outcome: "not_applied", op_id: opId, message: e.message, next_steps: e.next_steps },
+                { product: t.product.product, action: t.action.name, op_id: opId, ...readOnly, ...productWarnings(r) }
+              );
+            }
+            const warnings = [];
+            if (r.wrote === true) {
+              warnings.push(
+                `${t.product.name} said this read action changed the project (wrote: true). It should not: check the project with ae_get_project, and tell the ${t.product.name} developers.`
+              );
+            }
+            return {
+              ok: true,
+              op_id: opId,
+              read_only: true,
+              product: t.product.product,
+              action: t.action.name,
+              result: r.result ?? null,
+              wrote: r.wrote === true,
+              ms: res.ms,
+              ...traceFields(res),
+              ...warnings.length ? { warnings } : {},
+              ...productWarnings(r)
+            };
+          }
+        }
+      } finally {
+        if (t.rt.active?.opId === opId) t.rt.active = null;
+      }
+    });
+  } catch (err) {
+    if (err instanceof QueueWaitError) {
+      throw productError({ kind: "queued", op_id: opId, outcome: "not_applied", message: err.message, next_steps: NEXT_STEPS_NOT_APPLIED }, readOnly);
+    }
+    if (err instanceof CancelledError) err.outcome = "not_applied";
+    throw err;
+  }
+}
+function toItemState(v) {
+  if (!v || typeof v !== "object") return null;
+  const o = v;
+  if (typeof o.id !== "number") return null;
+  return {
+    id: o.id,
+    name: typeof o.name === "string" ? o.name : "",
+    typeName: typeof o.typeName === "string" ? o.typeName : "",
+    kind: typeof o.kind === "string" ? o.kind : "",
+    parentFolderId: typeof o.parentFolderId === "number" ? o.parentFolderId : null
+  };
+}
+async function readProjectState(ctx, opId, phase, label2) {
+  const ask = async (suffix, offset) => {
+    const res = await ctx.bridge.evalRaw({
+      id: `${opId}_${phase}${suffix}`,
+      script: buildJsxCall("getProject", { depth: 20, sort: "id", offset, limit: STATE_PAGE }),
+      label: `${label2} (${phase})`,
+      mutates: false,
+      toolName: TOOL_NAME
+    });
+    const r = res.result;
+    if (!r || typeof r.total !== "number" || !Array.isArray(r.items)) throw new Error("getProject returned no item list");
+    return { total: r.total, items: r.items.map(toItemState).filter((x) => x !== null), limitHit: r.visit_limit_hit === true };
+  };
+  let page = await ask("", 0);
+  const total2 = page.total;
+  let partial = page.limitHit;
+  if (total2 > STATE_PAGE) {
+    partial = true;
+    page = await ask("_tail", total2 - STATE_PAGE);
+    if (page.limitHit) partial = true;
+  }
+  const maxId = page.items.reduce((m, it) => Math.max(m, it.id), 0);
+  return { total: total2, max_id: maxId, items: page.items, partial };
+}
+function itemRef(it) {
+  return { id: it.id, name: it.name, kind: it.kind || it.typeName, parent_id: it.parentFolderId };
+}
+function diffStates(before, after) {
+  const beforeById = new Map(before.items.map((i) => [i.id, i]));
+  const afterById = new Map(after.items.map((i) => [i.id, i]));
+  const added = after.items.filter((i) => !beforeById.has(i.id) && (!before.partial || i.id > before.max_id));
+  const partial = before.partial || after.partial;
+  const removed = partial ? [] : before.items.filter((i) => !afterById.has(i.id));
+  const renamed = [];
+  const moved = [];
+  for (const a of after.items) {
+    const b = beforeById.get(a.id);
+    if (!b) continue;
+    if (b.name !== a.name) renamed.push({ id: a.id, from: b.name, to: a.name });
+    if (b.parentFolderId !== a.parentFolderId) moved.push({ id: a.id, from: b.parentFolderId, to: a.parentFolderId });
+  }
+  const changes = {
+    items_before: before.total,
+    items_after: after.total,
+    added: added.slice(0, CHANGE_LIST_MAX).map(itemRef),
+    added_total: added.length,
+    ...partial ? {} : { removed: removed.slice(0, CHANGE_LIST_MAX).map(itemRef) },
+    renamed: renamed.slice(0, CHANGE_LIST_MAX),
+    moved: moved.slice(0, CHANGE_LIST_MAX),
+    ...partial ? { partial: true } : {}
+  };
+  return { changes, added: added.length, removed: removed.length };
+}
+async function checkNamedThings(ctx, opId, label2, result) {
+  const out = { mismatches: [], readFailed: false };
+  if (!result || typeof result !== "object") return out;
+  const r = result;
+  if (typeof r.comp_id === "number") {
+    try {
+      const res = await ctx.bridge.evalRaw({
+        id: `${opId}_after_comp`,
+        script: buildJsxCall("getComp", { comp_id: r.comp_id, limit: 20 }),
+        label: `${label2} (after: comp)`,
+        mutates: false,
+        toolName: TOOL_NAME
+      });
+      const c = res.result ?? {};
+      const layers = Array.isArray(c.layers) ? c.layers.slice(0, 20).map((l) => ({ index: l.index, id: l.id, name: l.name })) : [];
+      out.comp = { id: c.id, name: c.name, width: c.width, height: c.height, fps: c.fps, duration: c.duration, num_layers: c.numLayers, layers };
+    } catch (err) {
+      const code = err instanceof BridgeError ? err.code : void 0;
+      if (code === "not_found" || /not found|no compitem|not a compitem/i.test(err instanceof Error ? err.message : "")) {
+        out.mismatches.push({
+          path: "result.comp_id",
+          expected: `a comp with id ${r.comp_id}`,
+          actual: null,
+          message: `The product reported comp_id ${r.comp_id}, but After Effects has no comp with that id.`
+        });
+      } else {
+        out.readFailed = true;
+        out.mismatches.push(readBackMismatch(opId, "reading the comp the product reported failed", err));
+      }
+    }
+  }
+  if (Array.isArray(r.items) && !out.readFailed) {
+    const named = r.items.map((x) => x && typeof x === "object" && typeof x.id === "number" ? x.id : null).filter((x) => x !== null);
+    const ids = Array.from(new Set(named)).slice(0, ITEM_CHECK_MAX);
+    if (ids.length > 0) {
+      try {
+        const res = await ctx.bridge.evalRaw({
+          id: `${opId}_after_items`,
+          script: buildJsxCall("projectitemsReadItems", { ids }),
+          label: `${label2} (after: items)`,
+          mutates: false,
+          toolName: TOOL_NAME
+        });
+        const got = Array.isArray(res.result?.items) ? res.result.items : [];
+        const byId3 = /* @__PURE__ */ new Map();
+        for (const g of got) if (typeof g.id === "number") byId3.set(g.id, g);
+        out.items = ids.map((id) => {
+          const g = byId3.get(id);
+          return g && g.missing !== true ? { id, kind: g.kind, name: g.name, parent_id: g.parent_id } : { id, missing: true };
+        });
+        for (const id of ids) {
+          const g = byId3.get(id);
+          if (!g || g.missing === true) {
+            out.mismatches.push({
+              path: `result.items[id=${id}]`,
+              expected: `a project item with id ${id}`,
+              actual: null,
+              message: `The product reported project item ${id}, but After Effects has no item with that id.`
+            });
+          }
+        }
+      } catch (err) {
+        out.readFailed = true;
+        out.mismatches.push(readBackMismatch(opId, "reading the items the product reported failed", err));
+      }
+    }
+  }
+  return out;
+}
+function requestIdFields(opId, requestId) {
+  return requestId !== opId ? { request_id: requestId } : {};
+}
+function nextStepsProductUnknown(opId, checkpoint, first = []) {
+  return [
+    ...first,
+    "Do not resend this action: read the state first (ae_get_project, and ae_get_comp on the comp it names).",
+    "The action may have made several undo steps, so Edit > Undo is not a reliable way back. " + (checkpoint ? `The checkpoint taken just before it holds the project as it was: ${checkpoint}` : "No checkpoint was made for this call (the project is unsaved, too large or checkpoints are off); ae_checkpoint_list shows the earlier ones."),
+    `When you know what state the project is in, ae_acknowledge { op_id: "${opId}", note } clears the quarantine. Tell the user before doing anything else.`
+  ];
+}
+async function runWriteAction(ctx, t, args, opId, label2, timeoutMs) {
+  const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id };
+  const transport = t.rt.transport;
+  const toolLabel = `${t.product.product}.${t.action.name}`;
+  const checkpointTool = `${t.product.product}_${t.action.name}`;
+  ctx.quarantine.assertClear();
+  let sent = false;
+  let checkpointPath = null;
+  let lateQuarantined = false;
+  const identity = stableStringify({ product: t.product.product, action: t.action.name, args: args.args ?? {}, project_path: expect.project_path });
+  let requestId = opId;
+  try {
+    return await ctx.queue.run(label2, async () => {
+      t.rt.active = { label: label2, product: t.product.product, action: t.action.name, opId, startedAt: Date.now() };
+      try {
+        ctx.quarantine.assertClear();
+        const guard = await verifyTargetGuard(ctx, expect, opId);
+        const checkpoint = await autoCheckpoint(ctx, guard, checkpointTool);
+        checkpointPath = checkpoint?.path ?? null;
+        const note = { opId, toolName: TOOL_NAME, label: label2, expect, checkpoint: checkpointPath };
+        const sessionFields = await noteBeforeWrite(ctx, note);
+        const before = await readProjectState(ctx, opId, "before", label2);
+        beginInflight(note);
+        let res;
+        try {
+          checkCancelled("the request was sent");
+          sent = true;
+          requestId = t.rt.notReadyRequestId(identity) ?? opId;
+          res = await transport.call({
+            id: requestId,
+            product: t.product.product,
+            action: t.action.name,
+            args: args.args ?? {},
+            timeoutMs,
+            panelExtensionId: t.product.panel_extension_id,
+            onProgress: (p) => noteProgress(progressText(label2, p)),
+            onLate: (e) => {
+              ctx.log?.("warn", `${label2}: a late ${e.type} for ${opId} after ${e.after}`);
+              if (e.after !== "not_ready" || lateQuarantined) return;
+              if (e.type === "ack" && e.data.accepted === false) return;
+              lateQuarantined = true;
+              try {
+                ctx.quarantine.add({
+                  op_id: opId,
+                  tool: TOOL_NAME,
+                  label: toolLabel,
+                  reason: `${t.product.name} answered after chroma-ae reported panel_not_ready; the action may have run.`
+                });
+                ctx.log?.("warn", `${label2}: quarantined ${opId}: ${t.product.name} answered after panel_not_ready`);
+              } catch {
+              }
+            }
+          });
+        } finally {
+          endInflight(opId);
+        }
+        if (res.kind === "not_ready") t.rt.noteNotReady(identity, requestId);
+        else t.rt.forgetNotReady(identity);
+        const extraBase = { product: t.product.product, action: t.action.name, op_id: opId, ...requestIdFields(opId, requestId), checkpoint };
+        switch (res.kind) {
+          case "rejected":
+            throw rejectedError(opId, t, res.error, { checkpoint });
+          case "not_ready":
+            throw notReadyError(opId, t, res, { checkpoint, ...requestIdFields(opId, requestId) });
+          case "timeout": {
+            const s = Math.round(res.waitedMs / 1e3);
+            ctx.quarantine.add({
+              op_id: opId,
+              tool: TOOL_NAME,
+              label: toolLabel,
+              reason: `${t.product.name} accepted ${t.action.name} but did not answer within ${s} s; whether it changed the project is unknown.`
+            });
+            throw productError(
+              {
+                kind: "timeout",
+                code: "timeout",
+                outcome: "unknown",
+                op_id: opId,
+                message: `${t.product.name} accepted ${t.action.name} but gave no answer within ${s} s. It may still be running in After Effects, and the project may be partly changed.`,
+                next_steps: nextStepsProductUnknown(opId, checkpointPath, [`Wait until ${t.product.name}'s panel is idle before reading the state.`])
+              },
+              { ...extraBase, waited_ms: res.waitedMs, quarantined: true, ...traceFields(res) }
+            );
+          }
+          case "response":
+            break;
+        }
+        const response = res.response;
+        const warnings = [];
+        let wrote = response.wrote;
+        if (!response.ok && wrote === false) {
+          const e = response.error ?? { code: "failed", message: "The product reported an error.", next_steps: [] };
+          throw productError(
+            { kind: "product_error", code: e.code, outcome: "not_applied", op_id: opId, message: e.message, next_steps: e.next_steps.length ? e.next_steps : NEXT_STEPS_NOT_APPLIED },
+            { ...extraBase, wrote: false, ...traceFields(res), ...productWarnings(response) }
+          );
+        }
+        if (response.ok && wrote === null) {
+          wrote = true;
+          warnings.push(`${t.product.name} did not say whether it changed the project (wrote is missing), so it was treated as a write.`);
+        }
+        if (!response.ok) {
+          ctx.quarantine.add({
+            op_id: opId,
+            tool: TOOL_NAME,
+            label: toolLabel,
+            reason: `${t.product.name} reported an error from ${t.action.name} after ${wrote === true ? "changing" : "possibly changing"} the project.`
+          });
+        }
+        let after = null;
+        let readFailed = false;
+        const custom2 = [];
+        try {
+          after = await readProjectState(ctx, opId, "after", label2);
+        } catch (err) {
+          readFailed = true;
+          custom2.push(readBackMismatch(opId, "the read-back failed", err));
+        }
+        let named = { mismatches: [], readFailed: false };
+        if (!readFailed) {
+          named = await checkNamedThings(ctx, opId, label2, response.result);
+          custom2.push(...named.mismatches);
+          if (named.readFailed) readFailed = true;
+        }
+        let changes = {};
+        if (after) {
+          try {
+            const d = diffStates(before, after);
+            changes = d.changes;
+            if (response.ok && wrote === false && (d.added > 0 || d.removed > 0)) {
+              custom2.push({
+                path: "wrote",
+                expected: "no project items added or removed (the product said wrote: false)",
+                actual: { added: d.added, removed: d.removed },
+                message: `${t.product.name} said it changed nothing (wrote: false), but the project has ${d.added} new and ${d.removed} removed items. Check the project before going on.`
+              });
+            }
+          } catch (err) {
+            custom2.push(readBackMismatch(opId, "comparing the items failed", err));
+          }
+        }
+        const receipt = buildReceipt({
+          before: { num_items: before.total, max_id: before.max_id },
+          after: after ? {
+            num_items: after.total,
+            max_id: after.max_id,
+            ...named.comp !== void 0 ? { comp: named.comp } : {},
+            ...named.items !== void 0 ? { items: named.items } : {}
+          } : null,
+          customMismatches: custom2
+        });
+        const wroteFinal = wrote === true;
+        await noteAfterWrite(ctx, note, { skipRead: readFailed, addStep: wroteFinal, undoable: false });
+        if (!response.ok) {
+          const e = response.error ?? { code: "failed", message: "The product reported an error.", next_steps: [] };
+          throw productError(
+            {
+              kind: "product_error",
+              code: e.code,
+              outcome: "unknown",
+              op_id: opId,
+              message: e.message,
+              next_steps: nextStepsProductUnknown(opId, checkpointPath, e.next_steps)
+            },
+            { ...extraBase, wrote, receipt, changes, quarantined: true, ...traceFields(res), ...productWarnings(response) }
+          );
+        }
+        return {
+          ok: true,
+          op_id: opId,
+          ...requestIdFields(opId, requestId),
+          applied: true,
+          outcome: wroteFinal ? "applied" : "no_op",
+          product: t.product.product,
+          action: t.action.name,
+          result: response.result ?? null,
+          wrote: wroteFinal,
+          ...response.undo_steps !== void 0 ? { undo_steps: response.undo_steps } : {},
+          undo: UNDO_SENTENCE(response.undo_steps),
+          checkpoint,
+          receipt,
+          changes,
+          ms: res.ms,
+          ...traceFields(res),
+          ...warnings.length ? { warnings } : {},
+          ...productWarnings(response),
+          ...sessionFields
+        };
+      } finally {
+        if (t.rt.active?.opId === opId) t.rt.active = null;
+      }
+    });
+  } catch (err) {
+    if (err instanceof QueueWaitError) {
+      throw productError({ kind: "queued", op_id: opId, outcome: "not_applied", message: err.message, next_steps: NEXT_STEPS_NOT_APPLIED });
+    }
+    if (err instanceof QuarantineBlockedError) throw err;
+    if (err instanceof ProductCallError) throw err;
+    const outcome = sent ? "unknown" : "not_applied";
+    if (err instanceof CancelledError) {
+      err.outcome = outcome;
+      throw err;
+    }
+    if (err instanceof BridgeError) throw withOutcome(err, outcome, label2, checkpointPath);
+    const message = err instanceof Error ? err.message : String(err);
+    throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), outcome, label2, checkpointPath);
+  }
+}
+async function productCallHandler(args, ctx) {
+  const opId = ctx.bridge.newOpId();
+  const target = await resolveTarget(args, ctx, opId);
+  ensureBusyGuard(ctx);
+  const timeoutMs = args.timeout_ms ?? target.action.timeout_ms;
+  const label2 = `${target.product.name}: ${target.action.title}`;
+  return target.action.writes ? await runWriteAction(ctx, target, args, opId, label2, timeoutMs) : await runReadAction(ctx, target, args, opId, label2, timeoutMs);
+}
+var TOOL_NAME, ProductCallError, busyRefuseAfterMs, guardedQueues, AeProductsSchema, PRODUCT_SKIP_MESSAGE, AeProductCallSchema, CALL_DESCRIPTION, STATE_PAGE, CHANGE_LIST_MAX, ITEM_CHECK_MAX, UNDO_SENTENCE, productCallJsonSchema, productsTools;
+var init_products = __esm({
+  "src/tools/ext/products.ts"() {
+    "use strict";
+    init_zod();
+    init_ae_activity();
+    init_call_context();
+    init_idempotency();
+    init_host();
+    init_jsx();
+    init_quarantine();
+    init_queue();
+    init_receipts();
+    init_args_schema();
+    init_runtime();
+    init_schema();
+    init_common();
+    init_mutate();
+    init_read_back();
+    init_session();
+    TOOL_NAME = "ae_product_call";
+    ProductCallError = class extends BridgeError {
+      extra;
+      constructor(detail, extra2 = {}) {
+        super(detail);
+        this.name = "ProductCallError";
+        this.extra = extra2;
+      }
+      toJSON() {
+        return { ...this.extra, ...super.toJSON() };
+      }
+    };
+    busyRefuseAfterMs = BUSY_REFUSE_AFTER_MS;
+    guardedQueues = /* @__PURE__ */ new WeakMap();
+    AeProductsSchema = external_exports.object({
+      rescan: external_exports.boolean().optional().describe("Scan the installed extensions again now (otherwise a cached scan is used while nothing changed)."),
+      ping: external_exports.boolean().optional().describe("Ask each product's panel whether it answers (default true; about a second at most). false skips it."),
+      product: external_exports.string().max(40).optional().describe("Only this product (its name, e.g. gulp).")
+    });
+    PRODUCT_SKIP_MESSAGE = "Product automation needs the MCP hosted by the Chroma AE MCP panel in After Effects (CEP). This server has no CEP bridge.";
+    AeProductCallSchema = external_exports.object({
+      product: external_exports.string().min(1).max(40).describe("The product's name, as ae_products lists it (e.g. gulp)."),
+      action: external_exports.string().min(1).max(64).describe("The action's name, as ae_products lists it (e.g. import_shot)."),
+      args: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("The action's arguments, an object that fits its input_schema (ae_products shows it). Default {}."),
+      expect: ExpectSchema.optional().describe("Required for an action with writes: true: the target guard (project_path from ae_status). Ignored for a read action."),
+      timeout_ms: external_exports.number().int().min(1e3).max(18e5).optional().describe("Overrides the action's own timeout (ms). A product that sends progress events keeps a long action alive.")
+    });
+    CALL_DESCRIPTION = "Run an action of an installed Chroma product (ae_products lists them), for example Gulp's import_shot. The product's own panel code runs it, including its licence check; the arguments are checked against the action's input_schema first and nothing is sent when they do not fit. An action with writes: true needs `expect`, makes an automatic checkpoint, holds After Effects for the whole action (other calls wait, or are refused as busy), and returns a receipt of the project items and the comp it made. One action may take several Edit > Undo steps, so the checkpoint is the way back. outcome: applied, no_op, not_applied or unknown (a timeout or an error after changes: quarantined, do not resend). A closed panel is opened once. ";
+    STATE_PAGE = 500;
+    CHANGE_LIST_MAX = 50;
+    ITEM_CHECK_MAX = 100;
+    UNDO_SENTENCE = (undoSteps) => `This action may take several Edit > Undo steps${undoSteps !== void 0 ? ` (the product reported ${undoSteps})` : ""}; the checkpoint taken before it is the way back.`;
+    productCallJsonSchema = (() => {
+      const base = zodToJsonSchema(AeProductCallSchema);
+      const props = base.properties ?? {};
+      if (props.args) props.args = { ...props.args, type: "object", additionalProperties: true };
+      return { ...base, properties: props };
+    })();
+    productsTools = [
+      {
+        name: "ae_products",
+        description: "READ-ONLY, never touches the project and does not wait for the write queue. Lists the other Chroma products installed next to this panel (Gulp and others) that publish actions to call: each product's name, version, whether its panel answers (status: ready, busy, not_ready, not_licensed, not_answering), its actions with their input_schema and whether they write, and its skills. Then call an action with ae_product_call. rescan: true looks for newly installed products; ping: false skips the panel check; product limits it to one product. Without the Chroma AE MCP panel in After Effects (CEP) it answers ok: false, error: unavailable. " + AGENT_SAFETY_GUIDANCE,
+        schema: AeProductsSchema,
+        handler: productsHandler
+      },
+      {
+        name: "ae_product_call",
+        description: CALL_DESCRIPTION + AGENT_SAFETY_GUIDANCE,
+        schema: AeProductCallSchema,
+        inputJsonSchema: productCallJsonSchema,
+        handler: productCallHandler
       }
     ];
   }
@@ -70071,12 +73639,12 @@ function sanitizeCheckpointLabel(label2) {
   if (/^auto-/i.test(cleaned)) cleaned = `manual-${cleaned}`;
   return cleaned;
 }
-var fs64, path60, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
+var fs65, path61, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
 var init_receipts2 = __esm({
   "src/tools/ext/receipts.ts"() {
     "use strict";
-    fs64 = __toESM(require("node:fs"), 1);
-    path60 = __toESM(require("node:path"), 1);
+    fs65 = __toESM(require("node:fs"), 1);
+    path61 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -70247,7 +73815,9 @@ var init_receipts2 = __esm({
       "ae_keyframes_transform",
       "ae_detect_cuts",
       "ae_fonts",
-      "ae_validate_expressions"
+      "ae_validate_expressions",
+      // A product action with writes: true (tools/ext/products.ts); read actions take no checkpoint.
+      "ae_product_call"
     ];
     AeCheckpointRevertSchema = external_exports.object({
       expect: ExpectSchema,
@@ -70353,7 +73923,7 @@ var init_receipts2 = __esm({
                   actual: { project_path: "<unsaved>" }
                 });
               }
-              if (!fs64.existsSync(actualProjectPath)) {
+              if (!fs65.existsSync(actualProjectPath)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -70362,16 +73932,16 @@ var init_receipts2 = __esm({
                   actual: { project_path: actualProjectPath }
                 });
               }
-              const ext2 = path60.extname(actualProjectPath) || ".aep";
-              const baseName = path60.basename(actualProjectPath, ext2);
+              const ext2 = path61.extname(actualProjectPath) || ".aep";
+              const baseName = path61.basename(actualProjectPath, ext2);
               const checkpointDir = checkpointDirFor(actualProjectPath);
-              fs64.mkdirSync(checkpointDir, { recursive: true });
+              fs65.mkdirSync(checkpointDir, { recursive: true });
               const stamp3 = formatBackupTimestamp(/* @__PURE__ */ new Date());
               const safeLabel = sanitizeCheckpointLabel(args.label);
               const checkpointFileName = `${baseName}_${stamp3}_${safeLabel}${ext2}`;
-              const checkpointPath = path60.join(checkpointDir, checkpointFileName);
-              fs64.copyFileSync(actualProjectPath, checkpointPath);
-              const stat = fs64.statSync(checkpointPath);
+              const checkpointPath = path61.join(checkpointDir, checkpointFileName);
+              fs65.copyFileSync(actualProjectPath, checkpointPath);
+              const stat = fs65.statSync(checkpointPath);
               const receipt = buildReceipt({
                 before: {
                   project_path: actualProjectPath,
@@ -70387,7 +73957,7 @@ var init_receipts2 = __esm({
                   checkpoint_exists: true
                 },
                 actualForExpected: {
-                  checkpoint_exists: fs64.existsSync(checkpointPath)
+                  checkpoint_exists: fs65.existsSync(checkpointPath)
                 }
               });
               return {
@@ -70430,7 +74000,7 @@ var init_receipts2 = __esm({
             });
           }
           const checkpointDir = checkpointDirFor(actualProjectPath);
-          if (!fs64.existsSync(checkpointDir)) {
+          if (!fs65.existsSync(checkpointDir)) {
             return {
               project_path: actualProjectPath,
               checkpoint_dir: checkpointDir,
@@ -70438,10 +74008,10 @@ var init_receipts2 = __esm({
               truncated: false
             };
           }
-          const entries2 = fs64.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
+          const entries2 = fs65.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
           const items = entries2.map((e) => {
-            const fullPath = path60.join(checkpointDir, e.name);
-            const stat = fs64.statSync(fullPath);
+            const fullPath = path61.join(checkpointDir, e.name);
+            const stat = fs65.statSync(fullPath);
             return {
               name: e.name,
               path: fullPath,
@@ -70494,7 +74064,7 @@ var init_receipts2 = __esm({
               ctx.quarantine.assertClear();
               const guardInfo = await verifyTargetGuard(ctx, args.expect, opId);
               const actualProjectPath = guardInfo.project_path ?? args.expect.project_path;
-              if (!fs64.existsSync(args.checkpoint_path)) {
+              if (!fs65.existsSync(args.checkpoint_path)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -71221,6 +74791,7 @@ var init_ext = __esm({
     init_placement();
     init_preflight();
     init_production();
+    init_products();
     init_receipts2();
     init_reframe();
     init_session();
@@ -71304,136 +74875,9 @@ var init_ext = __esm({
       ...projectitemsTools,
       ...projectsettingsTools,
       ...viewTools,
-      ...timelineTools
+      ...timelineTools,
+      ...productsTools
     ];
-  }
-});
-
-// src/idempotency.ts
-function stableStringify(v) {
-  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
-  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
-  const keys = Object.keys(v).filter((k) => v[k] !== void 0).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(v[k])}`).join(",")}}`;
-}
-function argumentsHash(tool, key, args) {
-  return crypto21.createHash("sha256").update(`${tool}
-${key}
-${stableStringify(args)}`).digest("hex");
-}
-function prune(now) {
-  for (const [k, e] of entries) {
-    if (e.pending) continue;
-    if (now - e.at > IDEMPOTENCY_TTL_MS) entries.delete(k);
-  }
-  for (const [k, e] of entries) {
-    if (entries.size <= IDEMPOTENCY_MAX_ENTRIES) break;
-    if (!e.pending) entries.delete(k);
-  }
-}
-function responseJson(r) {
-  const text = r?.content?.[0]?.text;
-  if (typeof text !== "string") return null;
-  try {
-    const v = JSON.parse(text);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-function changedNothing(r) {
-  const j = responseJson(r);
-  if (!j) return r.isError === true;
-  if (j.outcome === "not_applied") return true;
-  if (r.isError === true && typeof j.message === "string" && /^Invalid arguments for /.test(j.message)) return true;
-  if (r.isError === true && (j.kind === "quarantined" || j.kind === "queued" || j.kind === "guard")) return true;
-  return false;
-}
-function markReplay(r, firstAt, waited) {
-  const j = responseJson(r);
-  const extra2 = { idempotent_replay: true, first_called_at: new Date(firstAt).toISOString(), ...waited ? { waited_for_first_call: true } : {} };
-  const text = j ? JSON.stringify({ ...j, ...extra2 }) : r.content?.[0]?.text ?? "";
-  return { ...r.isError ? { isError: true } : {}, content: [{ type: "text", text }] };
-}
-function refusal(message, extra2 = {}) {
-  return { isError: true, content: [{ type: "text", text: JSON.stringify({ kind: "evalscript_error", code: "idempotency_key_reused", outcome: "not_applied", message, ...extra2 }) }] };
-}
-function badIdempotencyKey(key) {
-  if (typeof key !== "string" || key.trim().length === 0) return "idempotency_key must be a non-empty string.";
-  if (key.length > IDEMPOTENCY_KEY_MAX) return `idempotency_key is at most ${IDEMPOTENCY_KEY_MAX} characters.`;
-  return null;
-}
-async function withIdempotency(tool, key, args, run, now = Date.now, client = "") {
-  prune(now());
-  const id = `${client}
-${tool}
-${projectOf(args)}
-${key}`;
-  const hash = argumentsHash(tool, key, args);
-  const found = entries.get(id);
-  if (found && found.hash !== hash) {
-    return {
-      replayed: false,
-      response: refusal(
-        `idempotency_key "${key.slice(0, 40)}" was already used for a ${tool} call with other arguments (${new Date(found.at).toISOString()}). Nothing was run. Use a new key for a new write; resend the same arguments to get the first answer.`,
-        { first_called_at: new Date(found.at).toISOString() }
-      )
-    };
-  }
-  if (found?.pending) {
-    const r = await found.pending;
-    return { replayed: true, response: markReplay(r, found.at, true) };
-  }
-  if (found?.response) return { replayed: true, response: markReplay(found.response, found.at, false) };
-  const entry = { hash, tool, at: now() };
-  entry.pending = run();
-  entries.set(id, entry);
-  let response;
-  try {
-    response = await entry.pending;
-  } catch (err) {
-    entries.delete(id);
-    throw err;
-  }
-  entry.pending = void 0;
-  if (changedNothing(response)) entries.delete(id);
-  else entry.response = response;
-  return { replayed: false, response };
-}
-function projectOf(args) {
-  const expect = args?.expect;
-  return typeof expect?.project_path === "string" ? expect.project_path : "";
-}
-function summariseWrite(r) {
-  const j = responseJson(r) ?? {};
-  let outcome = typeof j.outcome === "string" ? j.outcome : null;
-  if (!outcome && r.isError !== true && j.applied === true) outcome = "applied";
-  if (!outcome && j.applied === false) outcome = "not_applied";
-  if (!outcome && r.isError === true && typeof j.message === "string" && /^(Invalid arguments for |Unknown tool: )/.test(j.message)) outcome = "not_applied";
-  const ok = r.isError !== true && j.ok !== false;
-  const error = r.isError === true ? String(j.message ?? j.kind ?? "error").slice(0, 200) : j.ok === false ? String(j.message ?? j.error ?? "failed").slice(0, 200) : void 0;
-  const code = typeof j.code === "string" ? j.code : r.isError !== true && typeof j.error === "string" ? j.error : void 0;
-  return { outcome, ok, ...typeof j.op_id === "string" ? { op_id: j.op_id } : {}, ...error ? { error } : {}, ...code ? { code } : {} };
-}
-function recordRecentOp(op) {
-  recent.push(op);
-  if (recent.length > RECENT_OPS_MAX) recent.splice(0, recent.length - RECENT_OPS_MAX);
-}
-function recentOps(opts = {}) {
-  const list2 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
-  return list2.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
-}
-var crypto21, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
-var init_idempotency = __esm({
-  "src/idempotency.ts"() {
-    "use strict";
-    crypto21 = __toESM(require("node:crypto"), 1);
-    IDEMPOTENCY_MAX_ENTRIES = 200;
-    IDEMPOTENCY_TTL_MS = 60 * 60 * 1e3;
-    IDEMPOTENCY_KEY_MAX = 128;
-    RECENT_OPS_MAX = 200;
-    entries = /* @__PURE__ */ new Map();
-    recent = [];
   }
 });
 
@@ -71491,203 +74935,6 @@ var init_quarantine2 = __esm({
   }
 });
 
-// src/ae-activity.ts
-function humanDuration(ms) {
-  const s = Math.max(0, Math.round(ms / 1e3));
-  if (s < 120) return `${s} s`;
-  return `${Math.round(s / 60)} min`;
-}
-function clip4(text, max) {
-  return text.length > max ? text.slice(0, max - 1) + "\u2026" : text;
-}
-function describeDialog(d) {
-  const btns = d.buttons.length > 0 ? ` [${d.buttons.join(" | ")}]` : "";
-  const text = d.text ? `: "${clip4(d.text.replace(/\s+/g, " ").trim(), 160)}"` : "";
-  return `"${d.title || "untitled"}"${text}${btns}`;
-}
-function classifyBusy(input, opts = {}) {
-  const gate = input.renderGate;
-  const foreign = input.inFlight !== null && input.sentActive === 0;
-  const longRunning = input.inFlight !== null && input.inFlight.runningMs >= input.thresholdMs;
-  const longForeign = foreign && longRunning;
-  const abandoned = input.abandoned > 0 && !input.serviceIdle && (!input.inFlight || longRunning);
-  if (!gate && !abandoned && !longForeign && !opts.force) return null;
-  let cause;
-  if (gate) cause = "rendering";
-  else if (input.dialogs.length > 0) cause = "dialog_open";
-  else if (longForeign || abandoned || opts.force && longRunning) cause = "script_running";
-  else cause = "unknown";
-  const running2 = input.inFlight ? `"${input.inFlight.label}" has been in flight ${humanDuration(input.inFlight.runningMs)}` : null;
-  let message;
-  if (cause === "rendering") {
-    message = renderGateMessage(gate);
-  } else {
-    let why;
-    if (cause === "dialog_open") {
-      const shown = input.dialogs.slice(0, 3).map(describeDialog).join("; ");
-      const more = input.dialogs.length > 3 ? ` and ${input.dialogs.length - 3} more` : "";
-      why = `${input.dialogs.length === 1 ? "a popup is open" : `${input.dialogs.length} popups are open`} (${shown}${more})`;
-      if (running2) why += `; the running operation ${running2}`;
-    } else if (cause === "script_running") {
-      if (abandoned && !longForeign && input.sentActive === 0) {
-        why = `an earlier request of this server (${input.abandoned} in all) timed out and has not finished in After Effects` + (running2 ? `; ${running2}` : "");
-      } else {
-        why = `${running2 ?? "an operation"} (a script, or AE's own work such as a manual render or playback; cannot tell from outside)`;
-      }
-    } else {
-      why = running2 ? `${running2}, and AE did not answer` : "it did not answer, and the cause could not be read from outside";
-    }
-    message = `After Effects is busy: ${why}. ` + (opts.requestSent ? "The request was sent and has not been answered (it is not cancelled). " : "Nothing was sent to AE. ") + (input.dialogs.length > 0 ? "Read the popups with ae_dialogs; answer only under the dialog rules or ask the user. " : "Look at After Effects, or ask the user. ") + "Do not retry in a loop: call ae_status, it answers at once and shows when AE is free.";
-  }
-  const nextSteps = [];
-  if (cause === "rendering") {
-    nextSteps.push("Check ae_render_queue_render_status; other tools cannot reach AE until the render ends.");
-  } else {
-    if (input.dialogs.length > 0) nextSteps.push("Read the popups with ae_dialogs. Answer with ae_dialog_respond only under the dialog rules, or ask the user.");
-    else nextSteps.push("Ask the user to look at After Effects (a popup, a script or a render may hold it).");
-    nextSteps.push(`Call ae_status (it answers at once) again in about ${BUSY_CHECK_AGAIN_S} s instead of retrying the tool.`);
-    nextSteps.push("Do not resend a write that was sent before: its outcome is unknown until AE answers.");
-  }
-  return {
-    busy: true,
-    cause,
-    running_ms: input.inFlight ? input.inFlight.runningMs : null,
-    in_flight: input.inFlight ? { label: input.inFlight.label, running_ms: input.inFlight.runningMs } : null,
-    waiting_in_service: input.evalQueueDepth,
-    abandoned_ours: input.abandoned,
-    server_queue: { holder: input.queue.holder, depth: input.queue.depth },
-    render_gate: gate ? { job_id: gate.job_id, state: gate.state } : null,
-    dialogs: input.dialogs,
-    message,
-    next_steps: nextSteps,
-    check_again_in_s: BUSY_CHECK_AGAIN_S
-  };
-}
-function normaliseDialogs(raw) {
-  const out = [];
-  for (const item of raw.slice(0, MAX_DIALOGS)) {
-    const d = item;
-    const buttons = [];
-    if (Array.isArray(d.buttons)) {
-      for (const b of d.buttons) {
-        const name = typeof b === "string" ? b : b?.name;
-        if (typeof name === "string" && name) buttons.push(name);
-      }
-    }
-    out.push({
-      handle: typeof d.handle === "number" ? d.handle : null,
-      title: typeof d.title === "string" ? d.title : "",
-      text: typeof d.text === "string" ? clip4(d.text, MAX_DIALOG_TEXT_CHARS2) : "",
-      buttons,
-      caused_by_op: typeof d.caused_by_op === "string" ? d.caused_by_op : null
-    });
-  }
-  return out;
-}
-async function defaultReadDialogs() {
-  const res = await listBlockingDialogs({ screenshots: false });
-  return res.ok && res.dialogs ? res.dialogs : [];
-}
-async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BUDGET_MS) {
-  const key = reader ?? defaultReadDialogs;
-  const cached2 = dialogCache.get(key);
-  if (cached2 && now() - cached2.at < BUSY_DIALOG_CACHE_MS) return cached2.value;
-  let pending = dialogPending.get(key);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        return normaliseDialogs(await key());
-      } catch {
-        return [];
-      }
-    })();
-    dialogPending.set(key, pending);
-    const mine = pending;
-    void mine.then((value) => {
-      dialogCache.set(key, { at: now(), value });
-      if (dialogPending.get(key) === mine) dialogPending.delete(key);
-    });
-  }
-  let budget;
-  try {
-    return await Promise.race([
-      pending,
-      new Promise((resolve7) => {
-        budget = setTimeout(() => resolve7([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
-        budget.unref?.();
-      })
-    ]);
-  } finally {
-    if (budget !== void 0) clearTimeout(budget);
-  }
-}
-function gather(src) {
-  let info = {};
-  try {
-    info = src.serviceInfo?.() ?? {};
-  } catch {
-    info = {};
-  }
-  let inFlight = null;
-  const f = info.inFlight;
-  if (f && typeof f === "object") {
-    const label2 = typeof f.label === "string" && f.label ? f.label : typeof f.id === "string" && f.id ? f.id : "an operation";
-    inFlight = { label: label2, runningMs: typeof f.runningMs === "number" && Number.isFinite(f.runningMs) ? f.runningMs : 0 };
-  }
-  let state = { sentActive: 0, abandoned: 0 };
-  try {
-    state = src.busyState?.() ?? state;
-  } catch {
-  }
-  return {
-    thresholdMs: src.thresholdMs ?? BUSY_REFUSE_AFTER_MS,
-    renderGate: renderGate.active(),
-    inFlight,
-    evalQueueDepth: typeof info.evalQueueDepth === "number" ? info.evalQueueDepth : 0,
-    sentActive: state.sentActive,
-    abandoned: state.abandoned,
-    serviceIdle: "inFlight" in info && !inFlight && (typeof info.evalQueueDepth === "number" ? info.evalQueueDepth : 0) === 0,
-    queue: { holder: src.queue?.inFlight ?? null, depth: src.queue?.depth ?? 0 }
-  };
-}
-function isBusyNow(src) {
-  return classifyBusy({ ...gather(src), dialogs: [] }) !== null;
-}
-async function describeBusy(src, opts = {}) {
-  const first = gather(src);
-  if (!classifyBusy({ ...first, dialogs: [] }, { force: opts.force })) return null;
-  const dialogs = opts.withDialogs === false || first.renderGate ? [] : await readBusyDialogs(src.readDialogs, Date.now, opts.dialogBudgetMs);
-  return classifyBusy({ ...gather(src), dialogs }, { force: opts.force, requestSent: opts.requestSent });
-}
-async function describePopupBlock(src, opts = {}) {
-  const g = gather(src);
-  if (g.renderGate) return null;
-  if (!g.inFlight || g.inFlight.runningMs < g.thresholdMs) return null;
-  const dialogs = await readBusyDialogs(src.readDialogs, Date.now, opts.dialogBudgetMs);
-  if (dialogs.length === 0) return null;
-  return classifyBusy({ ...gather(src), dialogs }, { force: true });
-}
-function busyError(report, opId) {
-  return new BridgeError({ kind: "queued", op_id: opId, message: report.message, actual: { busy: report } });
-}
-var BUSY_REFUSE_AFTER_MS, BUSY_CHECK_AGAIN_S, BUSY_DIALOG_CACHE_MS, BUSY_DIALOG_BUDGET_MS, MAX_DIALOG_TEXT_CHARS2, MAX_DIALOGS, dialogCache, dialogPending;
-var init_ae_activity = __esm({
-  "src/ae-activity.ts"() {
-    "use strict";
-    init_host();
-    init_render_gate();
-    init_dialogs();
-    BUSY_REFUSE_AFTER_MS = 15e3;
-    BUSY_CHECK_AGAIN_S = 30;
-    BUSY_DIALOG_CACHE_MS = 5e3;
-    BUSY_DIALOG_BUDGET_MS = 4e3;
-    MAX_DIALOG_TEXT_CHARS2 = 400;
-    MAX_DIALOGS = 10;
-    dialogCache = /* @__PURE__ */ new WeakMap();
-    dialogPending = /* @__PURE__ */ new WeakMap();
-  }
-});
-
 // src/tools/read.ts
 function busySourcesOf(ctx) {
   const bridge = ctx.bridge;
@@ -71714,8 +74961,8 @@ async function within2(ms, p) {
   try {
     return await Promise.race([
       p,
-      new Promise((resolve7) => {
-        timer = setTimeout(() => resolve7("late"), ms);
+      new Promise((resolve8) => {
+        timer = setTimeout(() => resolve8("late"), ms);
       })
     ]);
   } finally {
@@ -71833,24 +75080,24 @@ var init_read = __esm({
           const threshold = sources.thresholdMs ?? BUSY_REFUSE_AFTER_MS;
           const running2 = serviceRunningMs(ctx);
           if (running2 !== null && running2 >= threshold) {
-            const report = ctx.queue?.inFlight ? await describeBusy(sources, { withDialogs: true, force: true, dialogBudgetMs: dialogBudget() }) : await describePopupBlock(sources, { dialogBudgetMs: dialogBudget() });
-            if (report) {
+            const report2 = ctx.queue?.inFlight ? await describeBusy(sources, { withDialogs: true, force: true, dialogBudgetMs: dialogBudget() }) : await describePopupBlock(sources, { dialogBudgetMs: dialogBudget() });
+            if (report2) {
               return {
                 health: await health(),
                 ae_answered: false,
-                busy: report,
-                message: report.message,
+                busy: report2,
+                message: report2.message,
                 quarantine: ctx.quarantine.list()
               };
             }
           }
           const busyShape = async (cause, requestSent) => {
-            const report = await describeBusy(sources, { withDialogs: true, force: true, requestSent, dialogBudgetMs: dialogBudget() }) ?? fallbackBusy(cause);
+            const report2 = await describeBusy(sources, { withDialogs: true, force: true, requestSent, dialogBudgetMs: dialogBudget() }) ?? fallbackBusy(cause);
             return {
               health: await health(),
               ae_answered: false,
-              busy: report,
-              message: report.message,
+              busy: report2,
+              message: report2.message,
               quarantine: ctx.quarantine.list()
             };
           };
@@ -72065,15 +75312,15 @@ var AskStore = class {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve(null);
     if (e.answer) return Promise.resolve(e.answer);
-    return new Promise((resolve7) => {
+    return new Promise((resolve8) => {
       const waiter = (a) => {
         clearTimeout(timer);
-        resolve7(a);
+        resolve8(a);
       };
       const timer = setTimeout(() => {
         const i = e.waiters.indexOf(waiter);
         if (i >= 0) e.waiters.splice(i, 1);
-        resolve7(null);
+        resolve8(null);
       }, ms);
       e.waiters.push(waiter);
     });
@@ -72110,7 +75357,7 @@ var ERR_HEADER_MISMATCH = -32020;
 var ERR_UNSUPPORTED_PROTOCOL_VERSION = -32022;
 var CACHE_TTL_MS = 3e5;
 var MODERN_ONLY_METHODS = ["server/discover", "skills/list", "skills/get"];
-function isPlainObject2(val) {
+function isPlainObject5(val) {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 function errorResponse(id, code, message, data) {
@@ -72123,13 +75370,13 @@ function idOf(message) {
   return typeof raw === "string" || typeof raw === "number" || raw === null ? raw : null;
 }
 function classifyRequest(message) {
-  if (!isPlainObject2(message)) return { era: "legacy" };
+  if (!isPlainObject5(message)) return { era: "legacy" };
   const method = message.method;
   if (typeof method !== "string" || method.length === 0) return { era: "legacy" };
   if (!("id" in message) || message.id === void 0) return { era: "legacy" };
   const id = idOf(message);
-  const params = isPlainObject2(message.params) ? message.params : {};
-  const meta = isPlainObject2(params._meta) ? params._meta : {};
+  const params = isPlainObject5(message.params) ? message.params : {};
+  const meta = isPlainObject5(params._meta) ? params._meta : {};
   const version = meta[META_PROTOCOL_VERSION];
   if (version === void 0) {
     if (MODERN_ONLY_METHODS.includes(method)) {
@@ -72144,11 +75391,11 @@ function classifyRequest(message) {
   }
   if (typeof version === "string" && MODERN_PROTOCOL_VERSIONS.includes(version)) {
     const caps = meta[META_CLIENT_CAPABILITIES];
-    if (!isPlainObject2(caps)) {
+    if (!isPlainObject5(caps)) {
       return errorResponse(id, -32602, `Invalid params: missing _meta["${META_CLIENT_CAPABILITIES}"]`);
     }
     const info = meta[META_CLIENT_INFO];
-    return { era: "modern", version, clientCapabilities: caps, ...isPlainObject2(info) ? { clientInfo: info } : {} };
+    return { era: "modern", version, clientCapabilities: caps, ...isPlainObject5(info) ? { clientInfo: info } : {} };
   }
   if (typeof version === "string" && LEGACY_PROTOCOL_VERSIONS.includes(version)) {
     return { era: "legacy" };
@@ -72167,8 +75414,8 @@ function clientLabelOf(c) {
   return sanitizeClientLabel(c.clientInfo?.name, true);
 }
 function decorateResult(payload, serverInfo) {
-  const body = isPlainObject2(payload) ? payload : {};
-  const meta = isPlainObject2(body._meta) ? body._meta : {};
+  const body = isPlainObject5(payload) ? payload : {};
+  const meta = isPlainObject5(body._meta) ? body._meta : {};
   return { ...body, resultType: "complete", _meta: { ...meta, [META_SERVER_INFO]: serverInfo } };
 }
 function cacheable(payload, cacheScope, ttlMs = CACHE_TTL_MS) {
@@ -72197,7 +75444,7 @@ function decodeHeaderValue(value) {
 function hasInvalidChars(value) {
   return /[^\t -~]/.test(value);
 }
-function show(value) {
+function show2(value) {
   const s = value.length > 80 ? `${value.slice(0, 80)}...` : value;
   return `'${s}'`;
 }
@@ -72211,13 +75458,13 @@ function validateModernHeaders(headers, body, version) {
   }
   if (protocol === void 0) return fail6("MCP-Protocol-Version header is missing");
   if (protocol !== version) {
-    return fail6(`MCP-Protocol-Version header value ${show(protocol)} does not match body value ${show(version)}`);
+    return fail6(`MCP-Protocol-Version header value ${show2(protocol)} does not match body value ${show2(version)}`);
   }
   if (methodHeader === void 0) return fail6("Mcp-Method header is missing");
   if (methodHeader !== body.method) {
-    return fail6(`Mcp-Method header value ${show(methodHeader)} does not match body value ${show(body.method)}`);
+    return fail6(`Mcp-Method header value ${show2(methodHeader)} does not match body value ${show2(body.method)}`);
   }
-  const params = isPlainObject2(body.params) ? body.params : {};
+  const params = isPlainObject5(body.params) ? body.params : {};
   let expected;
   let required = false;
   if (body.method === "tools/call" || body.method === "prompts/get") {
@@ -72234,24 +75481,24 @@ function validateModernHeaders(headers, body, version) {
   const decoded = decodeHeaderValue(nameHeader);
   if (decoded === null) return fail6("Mcp-Name header is not valid Base64-encoded UTF-8");
   if (decoded !== expected) {
-    return fail6(`Mcp-Name header value ${show(decoded)} does not match body value ${show(expected)}`);
+    return fail6(`Mcp-Name header value ${show2(decoded)} does not match body value ${show2(expected)}`);
   }
   return { ok: true };
 }
 function bodyVersionHeaderMismatch(headers, body) {
-  const params = isPlainObject2(body.params) ? body.params : {};
-  const meta = isPlainObject2(params._meta) ? params._meta : {};
+  const params = isPlainObject5(body.params) ? body.params : {};
+  const meta = isPlainObject5(params._meta) ? params._meta : {};
   const version = meta[META_PROTOCOL_VERSION];
   const protocol = headerValue(headers, "mcp-protocol-version");
   if (version === void 0 || protocol === void 0) return null;
   const bodyText = typeof version === "string" ? version : JSON.stringify(version);
   if (protocol === bodyText) return null;
-  return `Header mismatch: MCP-Protocol-Version header value ${show(protocol)} does not match body value ${show(bodyText)}`;
+  return `Header mismatch: MCP-Protocol-Version header value ${show2(protocol)} does not match body value ${show2(bodyText)}`;
 }
 function legacyBodyWithModernHeader(headers) {
   const protocol = headerValue(headers, "mcp-protocol-version");
   if (protocol !== void 0 && MODERN_PROTOCOL_VERSIONS.includes(protocol)) {
-    return `Header mismatch: MCP-Protocol-Version header names ${show(protocol)} but the body has no matching _meta["${META_PROTOCOL_VERSION}"]`;
+    return `Header mismatch: MCP-Protocol-Version header names ${show2(protocol)} but the body has no matching _meta["${META_PROTOCOL_VERSION}"]`;
   }
   return null;
 }
@@ -72336,8 +75583,8 @@ var PopupCenter = class {
     let timer;
     await Promise.race([
       Promise.all([...this.pending]).then(() => void 0),
-      new Promise((resolve7) => {
-        timer = setTimeout(resolve7, maxMs);
+      new Promise((resolve8) => {
+        timer = setTimeout(resolve8, maxMs);
       })
     ]);
     if (timer) clearTimeout(timer);
@@ -72606,22 +75853,22 @@ function popupSaid(title, text) {
   }
   return body || t;
 }
-function firstNonNull(promises6) {
-  return new Promise((resolve7) => {
-    let left = promises6.length;
-    for (const p of promises6) {
+function firstNonNull(promises7) {
+  return new Promise((resolve8) => {
+    let left = promises7.length;
+    for (const p of promises7) {
       p.then((v) => {
-        if (v !== null) resolve7(v);
-        else if (--left === 0) resolve7(null);
+        if (v !== null) resolve8(v);
+        else if (--left === 0) resolve8(null);
       }).catch(() => {
-        if (--left === 0) resolve7(null);
+        if (--left === 0) resolve8(null);
       });
     }
   });
 }
 
 // src/panel-entry.ts
-var path62 = __toESM(require("node:path"), 1);
+var path63 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -72688,8 +75935,8 @@ function mergeSchemas(spec, members) {
   }
   return { type: "object", properties: out, ...spec.default ? {} : { required: ["action"] } };
 }
-function buildFamily(spec, byName) {
-  const members = spec.actions.map(([action, name]) => ({ action, tool: byName.get(name) })).filter((m) => !!m.tool);
+function buildFamily(spec, byName2) {
+  const members = spec.actions.map(([action, name]) => ({ action, tool: byName2.get(name) })).filter((m) => !!m.tool);
   if (members.length !== spec.actions.length) return null;
   const anySafety = members.some((m) => m.tool.description.includes(AGENT_SAFETY_GUIDANCE));
   const description = `${spec.title} One tool for ${members.length} actions: pick one with \`action\`` + (spec.default ? ` (default ${spec.default})` : "") + `. Each action takes the arguments of the tool it replaced (named in brackets), which still answers under that name.
@@ -72730,8 +75977,8 @@ function registryKey() {
 }
 function families() {
   if (built && built.key === registryKey()) return built;
-  const byName = new Map(ALL_TOOLS.map((t) => [t.name, t]));
-  const list2 = FAMILIES.map((f) => buildFamily(f, byName)).filter((f) => !!f);
+  const byName2 = new Map(ALL_TOOLS.map((t) => [t.name, t]));
+  const list2 = FAMILIES.map((f) => buildFamily(f, byName2)).filter((f) => !!f);
   const members = /* @__PURE__ */ new Set();
   const memberOf = /* @__PURE__ */ new Map();
   for (const f of list2) for (const m of f.members) {
@@ -72790,7 +76037,7 @@ function writeToolNames() {
 function isWriteTool(name) {
   return writeToolNames().has(name);
 }
-var IDEMPOTENCY_KEY_PROPERTY = {
+var IDEMPOTENCY_KEY_PROPERTY2 = {
   type: "string",
   maxLength: 128,
   description: "Optional: a new unique key per write. A resend with the same key and arguments returns the first answer instead of running again."
@@ -72800,7 +76047,7 @@ function withIdempotencyKey(name, schema, compact2 = false) {
   if (!isWriteTool(name) || !obj || typeof obj !== "object") return obj;
   const props = obj.properties ?? {};
   if (Object.prototype.hasOwnProperty.call(props, "idempotency_key")) return obj;
-  return { ...obj, properties: { ...props, idempotency_key: compact2 ? { type: "string" } : IDEMPOTENCY_KEY_PROPERTY } };
+  return { ...obj, properties: { ...props, idempotency_key: compact2 ? { type: "string" } : IDEMPOTENCY_KEY_PROPERTY2 } };
 }
 
 // src/tool-annotations.ts
@@ -72944,9 +76191,9 @@ init_idempotency();
 init_registry();
 
 // src/usage-log.ts
-var fs65 = __toESM(require("node:fs"), 1);
+var fs66 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
-var path61 = __toESM(require("node:path"), 1);
+var path62 = __toESM(require("node:path"), 1);
 init_common();
 var USAGE_DIR_NAME = "usage";
 var RETENTION_MONTHS = 3;
@@ -72960,7 +76207,7 @@ function usageLogEnabled() {
   if (v === void 0) return true;
   return v.trim().toLowerCase() !== "off";
 }
-function clip5(text, max) {
+function clip6(text, max) {
   return String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, " ").trim().slice(0, max);
 }
 function pad(n) {
@@ -72975,13 +76222,13 @@ function dayOf(d) {
 function errorKindOf(err) {
   if (err && typeof err === "object") {
     const e = err;
-    if (typeof e.kind === "string" && e.kind) return clip5(e.kind, 40);
-    if (typeof e.code === "string" && e.code) return clip5(e.code, 40);
+    if (typeof e.kind === "string" && e.kind) return clip6(e.kind, 40);
+    if (typeof e.code === "string" && e.code) return clip6(e.code, 40);
   }
   return "error";
 }
 function errorTextOf(err) {
-  return clip5(err instanceof Error ? err.message : String(err), MAX_ERROR);
+  return clip6(err instanceof Error ? err.message : String(err), MAX_ERROR);
 }
 function sanitizeError(text) {
   let t = String(text ?? "");
@@ -72993,7 +76240,7 @@ function sanitizeError(text) {
   t = t.replace(/\\\\[^\s\\/]+(?:[\\/][^\\/:*?"<>|\r\n]+[\\/])*(?:[\\/]?(?:[^\\/:*?"<>|\r\n,;]{0,60}?\.[A-Za-z0-9]{1,5}\b|[^\\/:*?"<>|\s,;]*))/g, "<path>");
   t = t.replace(/(^|[\s(\[=,;:])~?\/(?:[^\/\r\n"'`<>|,;]+\/)*(?:[^\/\r\n"'`<>|,;]{0,60}?\.[A-Za-z0-9]{1,5}\b|[^\s\/"'`<>|,;)\]]*)/g, "$1<path>");
   t = t.replace(/\d{5,}/g, "#");
-  return clip5(t, MAX_ERROR);
+  return clip6(t, MAX_ERROR);
 }
 function resultCharsOf(result) {
   try {
@@ -73013,7 +76260,7 @@ function runJsxFields(args) {
   const out = {};
   if (!args || typeof args !== "object") return out;
   const a = args;
-  if (typeof a.label === "string") out.label = clip5(a.label, MAX_LABEL);
+  if (typeof a.label === "string") out.label = clip6(a.label, MAX_LABEL);
   if (typeof a.mutates === "boolean") out.mutates = a.mutates;
   if (typeof a.code === "string") out.codeChars = a.code.length;
   return out;
@@ -73027,7 +76274,7 @@ function resultFailureOf(output) {
   const refusedCode = first && typeof first === "object" ? first.code : void 0;
   for (const c of [o.code, o.kind, refusedCode]) {
     if (typeof c === "string" && c) {
-      kind = clip5(c, 40);
+      kind = clip6(c, 40);
       break;
     }
   }
@@ -73049,11 +76296,11 @@ function pruneOld(dir, now) {
   try {
     const cutoff = new Date(now.getFullYear(), now.getMonth() - RETENTION_MONTHS, 1);
     const keepFrom = monthOf(cutoff);
-    for (const name of fs65.readdirSync(dir)) {
+    for (const name of fs66.readdirSync(dir)) {
       const m = /^usage-(\d{4}-\d{2})\.jsonl$/.exec(name);
       if (m && m[1] < keepFrom) {
         try {
-          fs65.unlinkSync(path61.join(dir, name));
+          fs66.unlinkSync(path62.join(dir, name));
         } catch {
         }
       }
@@ -73073,7 +76320,7 @@ function startDrain() {
             madeDirs.add(item.dir);
             pruneOld(item.dir, item.now);
           }
-          await fsp.appendFile(path61.join(item.dir, item.file), item.text);
+          await fsp.appendFile(path62.join(item.dir, item.file), item.text);
         } catch {
           madeDirs.delete(item.dir);
         }
@@ -73089,31 +76336,31 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
     const line = {
       ts: now.toISOString(),
       day: dayOf(now),
-      tool: clip5(entry.tool, MAX_TOOL),
+      tool: clip6(entry.tool, MAX_TOOL),
       ms: Math.max(0, Math.round(Number.isFinite(entry.ms) ? entry.ms : 0)),
       ok: entry.ok
     };
     if (!entry.ok) {
-      line.error_kind = clip5(entry.errorKind || "error", 40);
+      line.error_kind = clip6(entry.errorKind || "error", 40);
       line.error = sanitizeError(entry.error ?? "");
     }
     if (entry.resultOk === false) {
       line.result_ok = false;
-      if (entry.resultKind) line.result_kind = clip5(entry.resultKind, 40);
+      if (entry.resultKind) line.result_kind = clip6(entry.resultKind, 40);
       if (entry.resultError) line.result_error = sanitizeError(entry.resultError);
     }
     if (entry.waitedMs !== void 0 && Number.isFinite(entry.waitedMs) && entry.waitedMs > 0) line.waited_ms = Math.round(entry.waitedMs);
     if (entry.resultChars !== void 0 && Number.isFinite(entry.resultChars)) line.result_chars = Math.max(0, Math.round(entry.resultChars));
-    if (entry.toolset) line.toolset = clip5(entry.toolset, 10);
-    if (entry.client) line.client = clip5(entry.client, 40);
+    if (entry.toolset) line.toolset = clip6(entry.toolset, 10);
+    if (entry.client) line.client = clip6(entry.client, 40);
     if (entry.via) line.via = entry.via;
-    if (entry.label !== void 0) line.label = clip5(entry.label, MAX_LABEL);
+    if (entry.label !== void 0) line.label = clip6(entry.label, MAX_LABEL);
     if (entry.mutates !== void 0) line.mutates = entry.mutates;
     if (entry.codeChars !== void 0) line.code_chars = entry.codeChars;
-    if (entry.query !== void 0) line.query = clip5(entry.query, MAX_QUERY);
-    if (entry.group !== void 0) line.group = clip5(entry.group, 40);
+    if (entry.query !== void 0) line.query = clip6(entry.query, MAX_QUERY);
+    if (entry.group !== void 0) line.group = clip6(entry.group, 40);
     if (entry.hits !== void 0) line.hits = entry.hits;
-    if (entry.top !== void 0) line.top = clip5(entry.top, MAX_TOOL);
+    if (entry.top !== void 0) line.top = clip6(entry.top, MAX_TOOL);
     if (entry.topScore !== void 0 && Number.isFinite(entry.topScore)) {
       line.top_score = Math.round(entry.topScore * 100) / 100;
     }
@@ -73122,7 +76369,7 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
       return;
     }
     queue.push({
-      dir: path61.join(dataDirOf(ctx), USAGE_DIR_NAME),
+      dir: path62.join(dataDirOf(ctx), USAGE_DIR_NAME),
       file: `usage-${monthOf(now)}.jsonl`,
       text: JSON.stringify(line) + "\n",
       now
@@ -73187,19 +76434,19 @@ async function callTool(toolName, rawArgs, ctx, opts = {}) {
 async function withPopupReport(response, ctx) {
   if (!ctx.popups) return response;
   await ctx.popups.settle();
-  const report = ctx.popups.takeReport();
-  if (!report) return response;
+  const report2 = ctx.popups.takeReport();
+  if (!report2) return response;
   const text = response.content?.[0]?.text;
   if (typeof text === "string" && text.startsWith("{")) {
     try {
       const body = JSON.parse(text);
       if (body && typeof body === "object" && !Array.isArray(body)) {
-        return { ...response, content: [{ type: "text", text: JSON.stringify({ ...body, popups: report }) }, ...response.content.slice(1)] };
+        return { ...response, content: [{ type: "text", text: JSON.stringify({ ...body, popups: report2 }) }, ...response.content.slice(1)] };
       }
     } catch {
     }
   }
-  return { ...response, content: [...response.content ?? [], { type: "text", text: JSON.stringify({ popups: report }) }] };
+  return { ...response, content: [...response.content ?? [], { type: "text", text: JSON.stringify({ popups: report2 }) }] };
 }
 function withSuccessOutcome(response) {
   if (response.isError === true) return response;
@@ -73318,6 +76565,7 @@ async function callToolOnce(toolName, rawArgs, ctx, opts = {}) {
 // src/toolsets.ts
 init_common();
 init_registry();
+init_action_entries();
 var TOOLSET_HEADER = "x-chroma-toolset";
 var CLIENT_HEADER = "x-chroma-client";
 function parseToolset(value) {
@@ -73577,6 +76825,10 @@ var TOOL_GROUPS = {
       "ae_skill_save",
       "ae_skill_run"
     ]
+  },
+  products: {
+    blurb: "Chroma products in After Effects (Gulp, VoxMark): their actions and skills, in their own panels.",
+    tools: ["ae_products", "ae_product_call"]
   }
 };
 var GROUP_BY_TOOL = /* @__PURE__ */ new Map();
@@ -73586,6 +76838,7 @@ for (const [group, def] of Object.entries(TOOL_GROUPS)) {
 function groupOf(toolName) {
   const own = GROUP_BY_TOOL.get(toolName);
   if (own) return own;
+  if (isProductActionName(toolName)) return "products";
   const fam = familyTool(toolName);
   return fam ? GROUP_BY_TOOL.get(fam.members[0].tool.name) : void 0;
 }
@@ -73757,9 +77010,9 @@ function fieldListOf(node) {
   add(node);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path63) {
-  if (path63.split(".").length !== 2 || path63.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path63 || k.startsWith(`${path63}.`) || k.startsWith(`${path63}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path64) {
+  if (path64.split(".").length !== 2 || path64.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path64 || k.startsWith(`${path64}.`) || k.startsWith(`${path64}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -73774,8 +77027,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node, path63 = "") {
-  if (Array.isArray(node)) return node.map((n) => trimSchema(n, path63));
+function trimSchema(node, path64 = "") {
+  if (Array.isArray(node)) return node.map((n) => trimSchema(n, path64));
   if (node === null || typeof node !== "object") return node;
   const src = node;
   const out = {};
@@ -73783,23 +77036,23 @@ function trimSchema(node, path63 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path63)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path63];
+      if (EXPECT_FIELD.test(path64)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path64];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path63 ? `${path63}.${name}` : name;
+        const subPath = path64 ? `${path64}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path63}[]`);
+      out.items = trimSchema(value, `${path64}[]`);
     } else {
-      out[key] = trimSchema(value, path63);
+      out[key] = trimSchema(value, path64);
     }
   }
   return out;
@@ -73811,20 +77064,21 @@ function trimmedListEntry(t) {
   return { name: t.name, description: trimToolDescription(t), inputSchema: withIdempotencyKey(t.name, trimSchema(toolInputSchema(t), t.name), true), annotations: annotationsFor(t.name) };
 }
 function coreTools() {
-  const byName = new Map(ALL_TOOLS.map((t) => [t.name, t]));
+  const byName2 = new Map(ALL_TOOLS.map((t) => [t.name, t]));
   const out = [];
   for (const name of CORE_TOOL_NAMES) {
-    const t = byName.get(name);
+    const t = byName2.get(name);
     if (t) out.push(t);
   }
   return out;
 }
-function groupCounts() {
+function groupCounts(productActions = 0) {
   const counts = /* @__PURE__ */ new Map();
   for (const t of listedTools()) {
     const g = groupOf(t.name);
     if (g) counts.set(g, (counts.get(g) ?? 0) + 1);
   }
+  if (productActions > 0) counts.set("products", (counts.get("products") ?? 0) + productActions);
   return Object.entries(TOOL_GROUPS).map(([group, def]) => ({ group, blurb: def.blurb, tools: counts.get(group) ?? 0 }));
 }
 function coreInstructions() {
@@ -73920,9 +77174,21 @@ function searchHints(tool) {
   if (!fam) return SEARCH_HINTS[tool.name] ?? "";
   return [...new Set(fam.members.map((m) => SEARCH_HINTS[m.tool.name] ?? "").filter(Boolean))].join(" ");
 }
-function buildIndex2() {
-  if (searchIndex && searchIndex.built === indexKey()) return searchIndex;
-  const searchable = listedTools();
+var extraSerials = /* @__PURE__ */ new WeakMap();
+var extraSerialNext = 0;
+function extraKey(extra2) {
+  if (extra2.length === 0) return "";
+  let n = extraSerials.get(extra2);
+  if (n === void 0) {
+    n = ++extraSerialNext;
+    extraSerials.set(extra2, n);
+  }
+  return `#${n}`;
+}
+function buildIndex2(extra2) {
+  const built2 = `${indexKey()}|${extraKey(extra2)}`;
+  if (searchIndex && searchIndex.built === built2) return searchIndex;
+  const searchable = extra2.length ? [...listedTools(), ...extra2] : listedTools();
   const docs = [];
   const df = /* @__PURE__ */ new Map();
   for (const tool of searchable) {
@@ -73944,11 +77210,11 @@ function buildIndex2() {
     docs.push({ tool, group, tf, length });
   }
   const avg = docs.reduce((a, d) => a + d.length, 0) / Math.max(1, docs.length);
-  searchIndex = { built: indexKey(), docs, df, avg };
+  searchIndex = { built: built2, docs, df, avg };
   return searchIndex;
 }
-function rankTools(query, candidates) {
-  const idx2 = buildIndex2();
+function rankTools(query, candidates, extra2 = []) {
+  const idx2 = buildIndex2(extra2);
   const terms = [...new Set(tokenize(query))];
   const N = idx2.docs.length;
   const k1 = 1.4;
@@ -74001,6 +77267,7 @@ function closestToolNames(name, count = 5) {
 
 // src/meta-tools.ts
 init_common();
+init_action_entries();
 var SEARCH_OUTPUT_MAX = 2e4;
 var SCHEMA_OUTPUT_SOFT_MAX = 4e4;
 var NAME_MAX = 80;
@@ -74042,18 +77309,20 @@ function nameMatcher(pattern) {
     return n.includes(p);
   };
 }
-async function runSearch(args, usage) {
+async function runSearch(args, ctx, usage) {
   const detail = args.detail ?? "summary";
   const limit = args.limit ?? 8;
   const offset = args.offset ?? 0;
   const query = (args.query ?? "").trim();
   const pattern = (args.pattern ?? "").trim();
   const group = (args.group ?? "").trim();
+  const productTools = await productActionTools(ctx);
   if (!query && !pattern && !group) {
     return formatToolResponse({
       total_tools: listedTools().length,
       listed_directly: CORE_TOOL_NAMES.length,
-      groups: groupCounts(),
+      groups: groupCounts(productTools.length),
+      ...productTools.length > 0 ? { product_actions: productTools.length } : {},
       next: "Call again with `query` (keywords), `pattern` (a name fragment, ^ and $ anchor it) and/or `group`. Then ae_get_tool_schema { name }, then ae_invoke_tool { name, arguments }."
     });
   }
@@ -74062,11 +77331,12 @@ async function runSearch(args, usage) {
   }
   const matches = pattern ? nameMatcher(pattern) : null;
   const nameMatches = (t) => !matches || matches(t.name) || !!familyTool(t.name)?.members.some((m) => matches(m.tool.name));
-  const candidates = listedTools().filter((t) => (!group || groupOf(t.name) === group) && nameMatches(t));
+  const candidates = [...listedTools(), ...productTools].filter((t) => (!group || groupOf(t.name) === group) && nameMatches(t));
+  const productNames = new Set(productTools.map((t) => t.name));
   let ordered;
   if (query) {
     const allowed = new Set(candidates.map((t) => t.name));
-    ordered = rankTools(query, allowed).map((r) => ({ name: r.tool.name, tool: r.tool, score: Math.round(r.score * 100) / 100 }));
+    ordered = rankTools(query, allowed, productTools).map((r) => ({ name: r.tool.name, tool: r.tool, score: Math.round(r.score * 100) / 100 }));
   } else {
     ordered = candidates.map((t) => ({ name: t.name, tool: t }));
   }
@@ -74080,10 +77350,12 @@ async function runSearch(args, usage) {
   }
   const page = [];
   for (const o of ordered.slice(offset, offset + limit)) {
+    const isProduct = productNames.has(o.name);
     const entry = {
       name: o.name,
       group: groupOf(o.name) ?? null,
       call: CORE_SET.has(o.name) ? "direct" : "ae_invoke_tool",
+      ...isProduct ? { runs: "ae_product_call", writes: o.tool.writes } : {},
       summary: firstSentences(stripSafety2(o.tool.description), 220)
     };
     const fam = familyTool(o.name);
@@ -74124,7 +77396,7 @@ async function runSearch(args, usage) {
   if (sizeOf(result) > SEARCH_OUTPUT_MAX) result = build2(n, false);
   return formatToolResponse(result);
 }
-async function runGetSchema(args) {
+async function runGetSchema(args, ctx) {
   const wanted = [];
   if (args.name) wanted.push(args.name);
   if (args.names) {
@@ -74139,6 +77411,17 @@ async function runGetSchema(args) {
   for (const name of wanted) {
     const t = findTool(name);
     if (!t) {
+      const pa = await findProductActionTool(ctx, name);
+      if (pa) {
+        if (total2 > SCHEMA_OUTPUT_SOFT_MAX) {
+          omitted.push(pa.name);
+          continue;
+        }
+        const entry2 = { name: pa.name, group: "products", call: "ae_invoke_tool", runs: "ae_product_call", description: pa.description, inputSchema: toolInputSchema(pa) };
+        total2 += JSON.stringify(entry2).length;
+        tools.push(entry2);
+        continue;
+      }
       notFound.push({ name: oneLine4(name, NAME_MAX), closest: closestToolNames(name) });
       continue;
     }
@@ -74183,7 +77466,19 @@ async function runInvoke(args, ctx, opts) {
     return response;
   }
   if (!findTool(args.name)) {
-    const why = `Unknown tool: ${name}. Closest names: ${closestToolNames(args.name).join(", ")}. Use ae_search_tools to find a tool.`;
+    const pa = await findProductActionTool(ctx, args.name);
+    if (pa) {
+      const mapped = productCallArguments(pa, args.arguments);
+      if (!mapped.ok) {
+        ctx.log?.("err", `tool ae_invoke_tool failed (0ms): ${oneLine4(mapped.message, 200)}`);
+        const response2 = formatToolError(new Error(mapped.message));
+        recordUsage(ctx, { tool: "ae_product_call", ms: 0, ok: false, errorKind: "invalid_args", error: mapped.message, resultChars: resultCharsOf(response2), ...base });
+        return response2;
+      }
+      return callTool("ae_product_call", mapped.args, ctx, { toolset: opts.toolset, client: opts.client, via: "ae_invoke_tool" });
+    }
+    const productShaped = isProductActionName(args.name);
+    const why = productShaped ? `Unknown tool: ${name}. No installed Chroma product has that action; ae_products lists them.` : `Unknown tool: ${name}. Closest names: ${closestToolNames(args.name).join(", ")}. Use ae_search_tools to find a tool.`;
     ctx.log?.("err", `tool ae_invoke_tool failed (0ms): ${why}`);
     const response = formatToolError(new Error(why));
     recordUsage(ctx, { tool: name, ms: 0, ok: false, errorKind: "unknown_tool", error: why, resultChars: resultCharsOf(response), ...base });
@@ -74191,7 +77486,7 @@ async function runInvoke(args, ctx, opts) {
   }
   return callTool(args.name, args.arguments, ctx, { toolset: opts.toolset, client: opts.client, via: "ae_invoke_tool" });
 }
-var SEARCH_DESCRIPTION = `Find tools: ${listedTools().length} After Effects tools exist but only ${CORE_TOOL_NAMES.length} are listed, so search the rest here. Give \`query\` (keywords, e.g. 'remove object from shot', 'captions', 'track'), \`pattern\` (a name fragment, not a regex: ^ anchors the start and $ the end, e.g. ^ae_track) and/or \`group\`; an empty call lists the groups; \`offset\` pages. Then ae_get_tool_schema { name } for the full schema and ae_invoke_tool { name, arguments } to call it. Never touches After Effects.`;
+var SEARCH_DESCRIPTION = `Find tools: ${listedTools().length} After Effects tools exist but only ${CORE_TOOL_NAMES.length} are listed, so search the rest here. Give \`query\` (keywords, e.g. 'remove object from shot', 'captions', 'track'), \`pattern\` (a name fragment, not a regex: ^ anchors the start and $ the end, e.g. ^ae_track) and/or \`group\`; an empty call lists the groups; \`offset\` pages. Also finds the actions of installed Chroma products (gulp.scan_folder), run with ae_invoke_tool. Then ae_get_tool_schema { name } for the full schema and ae_invoke_tool { name, arguments } to call it. Never touches After Effects.`;
 var GET_SCHEMA_DESCRIPTION = "Full description and full input schema of up to 5 tools, by `name` or `names`, including the safety text that guarded write tools carry. Read it before the first call of a tool you have not used. Never touches After Effects.";
 var INVOKE_DESCRIPTION = "Call any After Effects tool by name with its arguments: same validation, guard, receipt and errors as calling it directly (it goes to After Effects like any call, and is refused while AE renders). Put the tool's arguments under `arguments`. Use it for tools that are not in the list (find them with ae_search_tools). It cannot call the meta-tools. Safety: " + AGENT_SAFETY_GUIDANCE;
 var nameProp = { type: "string", minLength: 1, maxLength: NAME_MAX };
@@ -74214,7 +77509,7 @@ var META_TOOLS = [
     schema: SearchArgs,
     unknownFieldHint: "Allowed fields: query, pattern, group, limit, offset, detail.",
     logsItself: true,
-    run: (a, _ctx, _o, u) => runSearch(a, u)
+    run: (a, ctx, _o, u) => runSearch(a, ctx, u)
   },
   {
     name: "ae_get_tool_schema",
@@ -74230,7 +77525,7 @@ var META_TOOLS = [
     schema: SchemaArgs,
     unknownFieldHint: "Allowed fields: name, names.",
     logsItself: true,
-    run: (a) => runGetSchema(a)
+    run: (a, ctx) => runGetSchema(a, ctx)
   },
   {
     name: "ae_invoke_tool",
@@ -74312,235 +77607,8 @@ async function callMetaTool(name, rawArgs, ctx, opts = {}) {
 init_call_context();
 init_registry();
 
-// src/guidance/content.generated.ts
-var SKILL_TEXT = {
-  "ae-extendscript": {
-    "SKILL.md": '---\nname: ae-extendscript\ndescription: "How to write ExtendScript that the chroma-ae MCP will accept and run safely in After Effects: code for ae_run_jsx and for saved skills run by ae_skill_run. Covers ES3 syntax limits (no let, const, arrow functions, template strings, class, for...of, chained ternaries; no native JSON), how the code is wrapped and what it returns, the mutates and expect parameters, undo groups, read-back after a write, stale frames from saveFrameToPng, app.executeCommand, timeouts, the safety lint (what it refuses and which tool to use instead) and when to use a dedicated tool instead. Load before calling ae_run_jsx or ae_skill_save, when a script is refused as not ES3 or by the safety lint, when ExtendScript misbehaves silently, or when asked to script After Effects, run JSX or automate something no dedicated tool covers."\nmetadata:\n  version: "1.0.0"\n---\n\n# ExtendScript for ae_run_jsx\n\n`ae_run_jsx` runs your code inside After Effects. Use it only when no dedicated tool does the job.\nThe same rules apply to the steps of a saved skill (`ae_skill_save`, `ae_skill_run`): they get the\nsame ES3 check and the same safety lint. Each step is also a function body. It sees `args` (the run\'s\narguments), `prev` (what the previous step returned) and `results`; all steps run in one evalScript,\nso a writing skill is one undo step. Write steps that take what varies from `args`.\n\n## Find a dedicated tool first\n\nA dedicated tool validates its input, takes a checkpoint, reads the result back and returns a\nreceipt. Your script gets the same checkpoint and receipt when `mutates: true`, but nothing checks\nwhat the code does.\n\n- The server lists 34 everyday tools by default (the core toolset) plus `ae_search_tools`,\n  `ae_get_tool_schema` and `ae_invoke_tool`. The rest (about 150 more) are reached through those.\n- `ae_search_tools { query }` finds the rest (keywords, or `pattern` for a name fragment such as\n  `^ae_track`). `ae_get_tool_schema { name }` gives the full schema. `ae_invoke_tool { name, arguments }`\n  runs any tool; put its arguments under `arguments`.\n- Search and schema calls never touch After Effects, so they answer even while AE is busy.\n- HTTP clients can ask for every tool in the list with the header `X-Chroma-Toolset: full`. The\n  stdio relay does the same with `CHROMA_AE_MCP_TOOLSET=full`. Core is the default for everyone.\n- Core tools you will want before reaching for a script: `ae_status`, `ae_get_project`, `ae_get_comp`,\n  `ae_comp_tree`, `ae_find_layers`, `ae_get_layer_props` (`meta: true` shows what a property accepts),\n  `ae_get_keyframes`, `ae_set_property`, `ae_batch_set`, `ae_set_text`, `ae_create_layer`,\n  `ae_create_comp`, `ae_layer_ops` (parent, reorder, duplicate, delete, trim, rename), `ae_add_effect`,\n  `ae_set_effect`, `ae_import_footage`, `ae_save`, `ae_snapshot_frame`.\n- Check `ae_skill_list` (reached through `ae_search_tools`) too: the user may already have a saved\n  skill for the job.\n\n## The tool\n\n`ae_run_jsx { code, mutates, label, expect? }`. It also takes `idempotency_key`, as every write tool does\n(a resend with the same key and arguments returns the first answer instead of running again).\n\n| Field | Rule |\n|---|---|\n| `code` | The body of a function. Write `return <value>` to send a result. Do not write `function () {}` around it. |\n| `mutates` | Required, no default. `true` if the script changes anything in the project. |\n| `label` | Required. Names the undo step in AE and the entry in the panel log. |\n| `expect` | Required when `mutates` is true: `{ project_path, comp_id? }`. Copy `project_path` exactly from `ae_status` (it has a marker in place of a path for a project never saved; pass that unchanged). If AE has something else open the call is refused with `kind: "guard"` and nothing runs. |\n\nThe server wraps `code` as `(function(){ <code> \\n})()` evaluated in the panel\'s scope, so a\n`return` works and line numbers in errors match your `code`. Variables you declare with `var` stay\ninside; an undeclared name becomes a global and leaks into the next call. Always declare with `var`.\n\n## Return values\n\nThere is no native `JSON` in ExtendScript, so do not call `JSON.stringify`. Return plain data and the\nhost converts it:\n\n- Numbers, strings, booleans, arrays and plain objects (`{ a: 1 }`) come back as they are.\n- An After Effects object (a layer, a property, a comp) comes back as a short tag such as\n  `[Layer "Title" #12]`, not its contents. Copy out the fields you need.\n- No `return`, or `return null`: the result is `{ returned: null, note: ... }`. That is not a failure.\n  Anything the script changed is applied. Read state back; do not run it again.\n- Output is bounded: lists at 500 entries (the result then says `truncated: true`), strings at 20,000\n  characters. Return less.\n- If you need a string of JSON, `__chromaAe.stringify(value)` exists in the host (it is the panel\'s\n  own serialiser). Prefer returning the object.\n- Read-only result: `{ op_id, result }`. Mutating result: `{ op_id, applied: true, result, checkpoint,\n  receipt, user_changed? }`. Keep the `op_id`: `ae_skill_save { from_op_ids }` can turn a script that\n  worked into a reusable skill (only if the user asks).\n\n## ES3 only\n\nExtendScript is ECMAScript 3. The server checks the syntax it can see before After Effects is called\nand refuses the call, with the line number, for `let`, `const`, `class`, arrow functions, template\nstrings, `for...of` and chained ternaries. Nothing runs. The other rules below are not checked: break\nthem and the script fails inside After Effects, or quietly does the wrong thing.\n\n- Use `var` and `function`. No `let`, `const`, `class`, arrow functions (`=>`), template strings\n  (backticks) or `for (x of y)`.\n- No `forEach`, `map`, `filter`, `reduce` or `Array.prototype.indexOf`. The host does not polyfill\n  them (`core.jsx` has none). Write a `for` loop with an index. (`String.prototype.indexOf` is ES3\n  and fine.)\n- **No chained ternaries.** `a ? b : c ? d : e` parses as `(a ? b : c) ? d : e`, so the logic is\n  silently wrong. The server refuses it. Use `if / else`.\n- Do not use ES3 reserved words (`default`, `delete`, `class`, `enum`, `export` and the like) as\n  variable names or unquoted object keys. Quote the key: `{ "default": 1 }`.\n- Precaution, not measured: keep the code ASCII (use `\\u00e9`-style escapes in strings).\n- `property(name)` returns `null` for a missing property rather than throwing. Test for `null`.\n- Do not hold a `Property` across `addProperty`, `remove()` or `moveTo`. References to siblings go\n  stale ("Object is invalid"). Look the property up again by index or match name after each of those.\n- Effect parameters: address by match name. Section headers share names with parameters, so\n  `property("Transform")` on an effect can return the header, not a value.\n- A 2D layer still has three-dimensional Position, Scale and Anchor Point. Setting Scale to\n  `[100, 75]` reads back as `[100, 75, 100]`. Compare only the dimensions you set.\n- Do not run long synchronous loops. They freeze After Effects\' UI. The default wait for one call is\n  120 seconds, and `ae_run_jsx` has no parameter to extend it.\n\n## Undo, read-back and receipts\n\n- **One undo group per call, opened and closed by the server** (`withUndo`). Do not call\n  `app.beginUndoGroup` or `app.endUndoGroup` yourself. A group begun in one call and ended in another\n  is discarded by AE. One Ctrl+Z in AE removes the whole call.\n- **Do not verify in the same script that wrote.** A read in the same evalScript as the write returns\n  stale cached values. With `mutates: true` the server reads before and after in separate calls and\n  returns `receipt` (what differs). For your own checks, make a second `ae_run_jsx` call with\n  `mutates: false`, or use `ae_get_layer_props`.\n- **Before a mutating call**, with automatic checkpoints on (the default, for project files up to\n  250 MB; `ae_auto_checkpoint` changes it), the server copies the saved `.aep` to\n  `<projectdir>/_mcp_checkpoints/` (the last save, not unsaved work:\n  `checkpoint.unsaved_changes_not_included` says so). `checkpoint` in the result says whether it was\n  made or skipped, and why.\n- A script that throws part-way has already run its earlier statements inside the undo group. A\n  mutating failure normally reports `outcome: "unknown"`; read the state, then decide. Do not resend.\n- Not everything has an undo step: saves, project open and close, renders and font replacement do not.\n\n## Things that do not work through CEP\n\n- `app.executeCommand` does nothing for most commands, silently. Use the DOM: `comp.duplicate()`,\n  `layer.duplicate()`, `layer.remove()`. (Window-menu commands were measured to toggle panels on\n  AE 26.0, but they toggle, so check the state first. Do not rely on it for anything else.)\n- `saveFrameToPng` writes asynchronously and can report success with a cached frame from an earlier\n  render. Do not call it in `ae_run_jsx` and read the file at once. Use `ae_snapshot_frame`: the server\n  waits for the PNG to be non-empty and stable, checks its modified time is newer than the request,\n  retries a stale one once with a +0.001 s nudge, and reports `stale_frame` if still stale. If you must\n  render in your own code, check the file is non-empty and newer than your request and retry once.\n- Custom-data effect parameters (such as Colorama\'s Output Cycle) cannot be read or set by script.\n\n## Never abort, never loop\n\n- Do not give up on a slow `ae_run_jsx` and send it again. The server never aborts an evalScript,\n  because that wedges the ExtendScript bridge until AE restarts. Calls queue and wait.\n- If the 120 s limit passes, the call returns `kind: "timeout"`. For a mutating call: `outcome:\n  "unknown"`, the op is quarantined, and every other write is refused until you inspect the state with\n  read tools and call `ae_acknowledge { op_id, note }`. The script may still be running in AE.\n- If AE is busy (a popup, someone else\'s script, a render) a call is refused at once with\n  `kind: "queued"` and `actual.busy`, before anything is sent. Read the popups with `ae_dialogs`,\n  call `ae_status` (it answers at once), and wait about 30 s. Do not retry in a loop.\n- Calls wait their turn in one queue (reads and writes alike) for up to 600 s, then are dropped with\n  `kind: "queued"`: nothing ran.\n\n## The safety lint\n\nBefore ES3 is checked, a static lint reads the code (with comments, strings and regex literals blanked,\nso `"alert"` in a string does not trigger it). A hit refuses the whole call, nothing runs, and the\nmessage names the line, the member and the tool to use instead.\n\n| Refused | Use instead |\n|---|---|\n| `system.callSystem`, `File.execute`, sockets, `.queueInAME` | nothing: no outside programs |\n| `$.evalFile`, `#include`, `//@include` | `ae_skill_run` (a saved skill\'s steps) |\n| `$.sleep` | nothing: it blocks the bridge |\n| `alert`, `confirm`, `prompt`, `Window.alert` / `confirm` / `prompt`, `File.openDialog`, `saveDialog`, `Folder.selectDialog`, `.openDlg`, `.saveDlg`, `.selectDlg`, `.saveWithDialog`, `.importFileWithDialog` | `ae_ask_user` (questions), `ae_import_footage` (import) |\n| `ScriptUI`, `new Window` | nothing: no windows inside After Effects |\n| `app.beginSuppressDialogs` | `ae_dialogs`. Popups are read and answered, never hidden. |\n| `app.quit`, `app.restart`, `app.scheduleTask`, `app.watchFolder`, `app.exitAfterLaunchAndEval`, `deletePref` | nothing |\n| `app.newProject`, `app.open`, `app.openFast`, `project.close` | `ae_project_session` |\n| `project.save()` (also via a variable holding `app.project`) | `ae_save` (`save_as: { path }` for another file) |\n| `renderQueue.render`, `pauseRendering`, `stopRendering`, `.onStatusChanged` | `ae_render_queue_render` or `ae_aerender_start` |\n| `app.purge` | `ae_memory_purge` |\n| `File` or `Folder` `remove`, `rename`, `copy`, `create`, `write`, `writeln`, or `open` for writing (also `item.file.remove()`) | nothing: tools write their own files |\n| Team Project methods | nothing |\n\n- With `mutates: false` it also refuses writes: `setValue`, `setValueAtTime`, `addProperty`, `addKey`,\n  `removeKey`, `remove`, `duplicate`, `moveTo`, `layers.add`, `items.add`, `addSolid`, `addText`,\n  `addComp`, `applyPreset`, `replaceSource`, `importFile` and similar. Set `mutates: true` and `expect`.\n- `File.open` with a literal `"r"` mode (or no argument) is allowed, for reading. A mode that is not a\n  string literal is refused because it cannot be checked.\n- **It is a guard rail, not a sandbox.** `eval()` of a built string, `obj["callSystem"]`, aliasing a\n  method (`var f = system.callSystem`) and files reached through a chain it cannot follow all get past\n  it. Do not try. You remain responsible for what the code does, and the user\'s rules (no outside\n  programs, no files written, no dialogs, no suppressed popups) apply whether or not the lint sees it.\n- Do not edit the code to dodge a refusal. If the lint names a tool, use the tool. If it says "nothing",\n  tell the user that this MCP does not do it.\n\n## Examples\n\nA read. It changes nothing, so `mutates` is false and `expect` is not needed.\n\n```\nae_run_jsx {\n  "label": "Count layers per comp",\n  "mutates": false,\n  "code": "var out = [];\\nfor (var i = 1; i <= app.project.numItems; i++) {\\n  var it = app.project.item(i);\\n  if (it instanceof CompItem) out.push({ id: it.id, name: it.name, layers: it.numLayers });\\n}\\nreturn out;"\n}\n```\n\nA guarded write. `project_path` comes from `ae_status`; `comp_id` makes the receipt cover that comp.\n\n```\nae_run_jsx {\n  "label": "Dim background layers to 40%",\n  "mutates": true,\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 7 },\n  "idempotency_key": "dim-bg-comp7-v1",\n  "code": "var comp = app.project.itemByID(7);\\nif (!comp || !(comp instanceof CompItem)) { throw new Error(\'comp 7 not found\'); }\\nvar changed = 0;\\nfor (var i = 1; i <= comp.numLayers; i++) {\\n  var layer = comp.layer(i);\\n  if (layer.name.indexOf(\'BG\') === 0) {\\n    layer.property(\'Transform\').property(\'Opacity\').setValue(40);\\n    changed++;\\n  }\\n}\\nreturn { changed: changed };"\n}\n```\n\nThen, in a separate call, read back what you care about (`ae_get_layer_props`, or a second\n`ae_run_jsx` with `mutates: false`). The `receipt` in the write result already lists what differs.\n\n## Checklist before sending\n\n1. Is there a dedicated tool? (`ae_search_tools`.)\n2. `var` and `function` only, loops not iterators, `if / else` not chained ternaries.\n3. `return` the data you need, as plain objects.\n4. `mutates: true` plus `expect` if anything changes; a `label` the user will recognise in Edit > Undo.\n5. No undo group, no dialog, no file, no save, no render call in the code.\n6. One short call. Verify in a second call. Never resend after a timeout or an `unknown` outcome.\n'
-  },
-  "ae-fonts": {
-    "SKILL.md": '---\nname: ae-fonts\ndescription: "Find, check and replace fonts in After Effects with the chroma-ae MCP (ae_fonts), and deal with the font warnings. Load for: missing font, font substitution, substituted font, replace font, swap a font project-wide, which fonts does this project use, is this font installed, does the font have the glyphs (Turkish, Cyrillic, Arabic), Unknown BIB Error, cannot access font, ATM Parse Error, CoolType, Adobe Fonts not syncing, duplicate or damaged fonts, a popup that blocks scripts after a font change, ae_busy with a font popup."\nmetadata:\n  version: "1.0.0"\n---\n\n# Fonts in After Effects\n\nEverything here is done with the `ae_fonts` tool, plus `ae_dialogs` and `ae_dialog_respond` for the\nfont warnings. Fonts are a project read first, a write last: find out what the project uses, check\nwhat is installed, then change.\n\n## Reaching the tools\n\n`ae_dialogs` and `ae_dialog_respond` are core tools: always listed. `ae_fonts` is **not** core. It sits\nin the `text` group, so on the default (core) toolset reach it through the three meta-tools:\n\n- `ae_search_tools { query: "fonts" }` (or `group: "text"`) to find it.\n- `ae_get_tool_schema { name: "ae_fonts" }` for the full schema and safety text. Read it before first use.\n- `ae_invoke_tool { name: "ae_fonts", arguments: { ... } }` to call it. Everything below goes under `arguments`.\n\nIf the full list is loaded (HTTP header `X-Chroma-Toolset: full`, or `CHROMA_AE_MCP_TOOLSET=full` for\nthe relay) call `ae_fonts` directly. `ae_search_tools` and `ae_get_tool_schema` never touch After\nEffects, so they work even while AE is blocked by a popup. `ae_invoke_tool` does not: it is refused\nwhile AE is rendering and answers "busy" while a popup holds AE.\n\nOther tools used here: core `ae_status`, `ae_get_project`, `ae_save`, `ae_set_text`, `ae_find_layers`;\nreached the same way as `ae_fonts`: `ae_auto_checkpoint`, `ae_checkpoint_revert` (group `safety`),\n`ae_brief` (group `review`), `ae_collect_relink` (group `delivery`).\n\n## ae_fonts actions\n\n`action` is one of `in_use` (the default), `search`, `check`, `replace`, `check_files`. All except a\nreal `replace` are read-only. Needs AE 24 or later (`app.fonts`); `replace` needs 24.5; glyph checks\nneed 25.1. On an older AE the result says so (`available: false` with a `reason`) instead of failing.\n\n### in_use: what the project uses\n\nParameters: `comp_id` (only that comp\'s text layers; default the whole project), `missing_only`\n(true: list only fonts known to be missing or substituted).\n\nResult: `fonts[]`, one per PostScript name, each with `font` (the PostScript name), `family`, `style`,\n`location`, `missing` (true, false, or null when AE could not say), `uses` and `layers[]` (comp_id,\ncomp, layer_index, layer, and `key` for a keyframe of animated source text). Also `missing[]`,\n`missing_known` (false when any font\'s state is unknown), `text_layers`, `partial`, `truncated` and\n`skipped_layers` (text layers that could not be fully read, each counted once).\n\nCheck `missing_known` before saying "no fonts are missing". With `missing_only`, fonts whose state is\nunknown are left out and counted in `unknown_state`, with a `note`: they may still be missing.\n\n### search: what is installed\n\nParameters: `query` (matches PostScript, family, style or full name, or their native names; case,\nspaces and dashes ignored), `family` (contains), `style` (contains, such as "bold"), `writing_script`\n(roman, cyrillic, greek, arabic, hebrew, japanese, chinese_simplified, ...), `variable_only`,\n`adobe_only`, `page` (from 1), `page_size` (default 25, at most 100).\n\nResult: `fonts[]` with names, location, Adobe Fonts flag and variable axes; `total_matches`,\n`has_more`, `scanned`, `scan_truncated`, `font_ids_session_only: true` (a `fontID` is valid for this\nAE session only; never store it). The server walks the whole font list in short steps, up to a\nminute. If `scan_truncated` is true a font that is not listed may still be installed: narrow the\nsearch, or confirm one name with `check`. Do not conclude "not installed" from a truncated scan.\n\n`writing_script` says what the font supports in general. Whether it has the letters of a given\nstring is a glyph question: use `check` with `text`.\n\n### check: does this font exist, is it substituted, does it cover this text\n\nParameters: `fonts` (required, 1 to 50; each a PostScript name string such as `"Arial-BoldMT"`, or\n`{ family, style }`), `text` (the real string to be shown, up to 20000 characters).\n\nResult: `checked[]` per font with `exists`, `is_substitute`, `duplicates`, `candidates` (near matches\nfor a font that does not exist), `other_fonts_with_same_dict` where AE gives it, `variable` axes for a\nvariable font and, with `text`, `glyphs` (`supported`, `missing` characters, `suggested_default`:\nAE\'s default font for the script of what is missing). Also `project_missing_or_substituted` (AE\'s own\nlist) and a `problems` count: fonts that do not exist, are substituted, or lack glyphs.\n\nAlways pass the real text when the font is for a language with special letters (for example a\nTurkish caption). A font can exist and still draw boxes for some characters.\n\n### replace: swap one font for another, project-wide\n\nParameters: `from` and `to` (both required; PostScript name or `{ family, style }`), `dry_run`\n(default **true**), `no_font_locking` (default false), `expect` (required when `dry_run` is false:\n`{ project_path, comp_id? }`, with `project_path` copied exactly from `ae_status`: the open .aep\'s\nabsolute path, or its marker for a project never saved).\n\n`from` may be a font that is missing: the project\'s own used-font list is searched for it, not the\ninstalled list. `to` must be installed and must not itself be substituted (`font_not_found` or\n`font_substituted` otherwise).\n\nDry run (the default) changes nothing. It returns `from_used`, `affected_layers`, `uses`, `layers`\n(where the old font is used), `glyphs` (layers whose text the new font cannot draw, with the missing\ncharacters) and `notes`. If `from_used` is false there is nothing to replace.\n\nReal run (`dry_run: false`, with `expect`):\n1. It is **not undoable**: Ctrl+Z does not restore it. The server makes a checkpoint first and\n   refuses (`error: "checkpoint_required"`) if none can be made, or if the project has unsaved\n   changes, because a checkpoint copies the saved .aep. Run `ae_save`, and turn automatic\n   checkpoints on with `ae_auto_checkpoint`, then try again.\n2. It calls AE\'s `Project.replaceFont`, then reads the project\'s used fonts back and compares: the\n   old font must be gone, the new one present and not substituted, and every place that used the old\n   font must now use the new one. A failed check comes back as a mismatch on the result.\n3. To undo, restore from the checkpoint with `ae_checkpoint_revert` (this loses edits made since).\n\n`no_font_locking: true` stops AE locking glyphs, so missing glyphs can no longer be detected; leave\nit off unless the user asks. In text with mixed fonts, only the ranges that used the old font change.\nThe check runs on the layer\'s whole text, so a mixed-font layer can list characters the replaced\nrange does not contain.\n\n### check_files: are the font files themselves sound\n\nNo parameters. The host lists every installed font with its file path; the server then checks each\nfile on disk (about 2 s for 800 fonts). Result: `fonts`, `files`, `adobe_fonts`, `problem_fonts`,\n`problem_counts`, `problems[]` (names, `location`, `problem`, `detail`; at most 200), `without_file`,\n`scan_truncated`, `seconds` and a `note` with the fix steps.\n\n`problem` is one of `no_location`, `missing` (file deleted, moved, or on a drive not connected),\n`not_a_file`, `empty` (0 bytes), `unreadable`, `not_a_font` (a .ttf, .otf, .ttc or .otc file whose\nfirst bytes are not a font header; not tested for Adobe Fonts files). Fonts with no file at all are\nlisted under `without_file` and are normal: named instances of a variable font and Windows bitmap\n.fon fonts. They are not problems.\n\n## Order of work\n\n1. `in_use` (add `comp_id` to narrow it). Note `missing`, `missing_known`, `skipped_layers`.\n2. `check` the fonts the brief or the user wants (`ae_brief` holds the brief\'s fonts), with `text`\n   when the copy has special characters.\n3. `search` for an installed stand-in when a font is missing: same family first, then by `style`,\n   then by `writing_script`. Use `adobe_only` to see which fonts are Adobe Fonts.\n4. `replace` with `dry_run` true. Read `affected_layers` and `glyphs`. Show the user a font that\n   lacks glyphs for their text before going on.\n5. `ae_save`, then `replace` with `dry_run: false` and `expect`.\n6. Read back in a separate call: `in_use` again (or `ae_find_layers` and a snapshot for a visual\n   check). Do not trust the write\'s own result as the only evidence.\n7. `check_files` only when the BIB warnings appear (below), or before a delivery on a new machine.\n\nSetting fonts on new text: `ae_set_text` (and caption tools) look the font up first on AE 24+ and\nrefuse an unknown or substituted font with near matches. Do not pass `allow_substitute: true` just to\nget past that refusal: it writes a name AE will then replace with a fallback.\n\n## How AE substitutes\n\nWhen a project asks for a font that is not installed, AE keeps the font\'s name in the text but draws\nwith a fallback. `in_use` shows it as `missing: true`. A substituted `from` font can still be\nreplaced, because `replace` finds it by what the project uses. Match fonts by PostScript name\n(`Arial-BoldMT`), not by display name: family and style names differ by language and foundry, and\n`{ family, style }` is matched with case, spaces and dashes ignored, which can match more than one\nfile. If `check` reports `duplicates` above 0, two installed fonts answer to the same name: say so to\nthe user before choosing.\n\n## Unknown BIB Error. cannot access font / ATM Parse Error\n\nAE can open a popup, "Unknown BIB Error. cannot access font", or an "ATM Parse Error". They come from\nCoolType, Adobe\'s font engine, and appear:\n- at the first full font load in a session (the first time something reads the whole font list,\n  for example a font search or a font scan), and\n- again after any font is installed, removed or changed while AE is open.\n\nThe popup **names no font**. Known causes, none of which this server can see directly:\n- the same font installed twice with different files (for example a per-user and a system copy);\n- a font Windows cannot tell from its siblings: same family, weight and italic flags;\n- a second copy of a font AE ships itself, such as Adobe Clean or Adobe Clean UX, installed by a\n  font manager;\n- damaged font files;\n- Adobe Fonts activated while Creative Cloud is not running.\n\n### What the server does with the popup\n\nThe popup blocks scripts: until it is answered, AE-touching tools wait, or fail with "After Effects\nis busy: a popup is open ..." and tell you to read `ae_dialogs`. The panel\'s watcher also reads new\npopups. A one-button OK popup raised by one of our own operations is pressed at once and reported on\nthe next tool result under `popups`; anything else is put to the user in the panel (and in the\nclient too, for a client on an older MCP revision that declared elicitation). Popups are never\nsuppressed.\n\nWhat you do:\n1. Do not retry in a loop. Call `ae_status` (it answers at once) and `ae_dialogs` (read-only).\n2. If the popup was caused by your own operation (`caused_by_op`), answer OK with\n   `ae_dialog_respond` using the handle from `ae_dialogs`. List it first; it is re-read before the\n   key is pressed. Otherwise ask the user.\n3. Tell the user what it said. It will come back, because the cause is still there.\n4. Run `ae_fonts` action `check_files`. If AE shows the warning again while it runs, it is caused by\n   that call (`caused_by_op` is set): the watcher usually presses OK itself; if it is still open,\n   answer OK with `ae_dialog_respond` as in step 2.\n\n### Diagnosis with what the tools can see\n\n`check_files` finds **file** problems: missing, empty, unreadable or non-font files. It cannot see\nduplicate installs, sibling fonts with identical family, weight and italic flags, a second copy of\nan Adobe-bundled font, damage inside an otherwise valid file, or Adobe Fonts sync state. So:\n- `problem_fonts` above 0: report each font by `postscript` and `location`, with its `problem` and\n  the fix in `note`.\n- `problem_fonts` 0: say that no file is broken (it does not clear the fonts), and move to what only\n  the person can check. `note` says so too. Use `search` with `family` and `check` (`duplicates`,\n  `other_fonts_with_same_dict`) to list candidates: two entries with the same family and style, or\n  `location` in two folders. Names starting "Adobe Clean" in a user font folder are suspect.\n- If `adobe_fonts` is above 0 and the warning appears at AE start, ask whether Creative Cloud was\n  running.\n\n### What needs the person\n\nYou cannot install or remove fonts, empty font caches, or restart AE; `ae_run_jsx` is linted against\nfile deletes and quitting. Ask the user to:\n- remove or reinstall the fonts you listed (Windows: Settings, Personalization, Fonts; macOS: Font\n  Book), and remove the duplicate or the second copy of an Adobe font;\n- for an Adobe Fonts font, switch it off and on again in the Creative Cloud app, with Creative Cloud\n  running;\n- with AE closed, delete Adobe\'s font cache files (`AdobeFnt*.lst`; Windows: AE 2026 keeps its own\n  under `%LOCALAPPDATA%\\Temp\\Adobe\\After Effects\\26.3\\Typesupport` (the folder is named after the\n  version), other Adobe apps use\n  `%LOCALAPPDATA%\\Adobe\\TypeSupport` and the CT Font Cache folders under `%APPDATA%\\Adobe`); AE\n  rebuilds them on start. A stale cache is the least likely cause: try it after the font fixes;\n- **restart AE** after any font change. Fonts changed while AE is open raise the warning again, and\n  AE\'s list may be stale. After the restart, read again with `in_use` and `check`.\n\nSave the project before asking for a restart (`ae_save`).\n\n## Rules of thumb\n\n- Never call a font "missing" from `search` alone, or from `in_use` while `missing_known` is false.\n- Never run a real `replace` without a dry run first, a saved project and a checkpoint.\n- Do not answer a popup you did not cause, or any popup whose OK talks of replacing, losing or\n  erasing, without the user. `ae_dialog_respond` refuses it without `allow_destructive` and a\n  `user_instruction`.\n- Tell the user which fonts changed, how many layers, and what the glyph check said.\n'
-  },
-  "ae-live-session": {
-    "SKILL.md": '---\nname: ae-live-session\ndescription: "How to work in After Effects through the chroma-ae MCP while a person is editing the same project live: inspect before writing, target guards (expect), checkpoints and undo, write outcomes (applied, no_op, not_applied, unknown) and the quarantine, idempotency keys, the single-writer queue and busy or Stop refusals, popups and the dialog rules (ae_dialogs, ae_dialog_respond), asking the user (ae_plan, ae_ask_user), long renders (render queue, aerender, render lock, the AE 26.3 render hang), and saving. Load at the start of any session that changes an open After Effects project, after a timeout, busy, queued, guard or Stop refusal, when a popup appears, before starting a render or saving, or when the user says they are working in After Effects at the same time."\nmetadata:\n  version: "1.0.0"\n---\n\n# Working in After Effects beside a person\n\nThe user is probably editing the same project while you work. They can move a layer, open a dialog\nor press Stop at any moment. The server is built for that: every write is guarded, checkpointed and\nread back. Your job is to keep its assumptions true: look first, change one thing at a time, say\nwhat you did, and stop when the state is not what you thought.\n\n## Which tools are close at hand\n\nCore tools (always in the list) include `ae_plan`, `ae_status`, `ae_get_project`, `ae_get_comp`,\n`ae_comp_tree`, `ae_get_layer_props`, `ae_find_layers`, `ae_get_keyframes`, `ae_set_property`,\n`ae_batch_set`, `ae_set_text`, `ae_create_layer`, `ae_create_comp`, `ae_layer_ops`,\n`ae_import_footage`, `ae_add_effect`, `ae_set_effect`, `ae_save`, `ae_snapshot_frame`, `ae_run_jsx`,\n`ae_dialogs`, `ae_dialog_respond`, `ae_skill_run`, `ae_render_queue_add`, `ae_render_queue_edit`,\n`ae_render_queue_status`, `ae_render_queue_render`, `ae_render_queue_render_status`,\n`ae_aerender_start`, `ae_aerender_status`, and the three meta-tools.\n\nNot in the core list, so reach them with `ae_search_tools { query }` or `{ pattern: "^ae_checkpoint" }`,\nthen `ae_invoke_tool { name, arguments }` (full schema from `ae_get_tool_schema { name }`):\n`ae_session_changes`, `ae_checkpoint_create`, `ae_checkpoint_list`, `ae_checkpoint_revert`,\n`ae_auto_checkpoint`, `ae_comp_fingerprint`, `ae_comp_diff`, `ae_recent_ops`, `ae_quarantine_status`,\n`ae_acknowledge`, `ae_ask_user`, `ae_project_session`, `ae_verify_render`. Clients on the full toolset\n(HTTP header `X-Chroma-Toolset: full`, or `CHROMA_AE_MCP_TOOLSET=full` for the relay) see all of them\nlisted; some appear there as one tool with an `action` field (`ae_checkpoint { action: "create" |\n"list" | "revert" }`). The old names still work.\n\n`ae_search_tools` and `ae_get_tool_schema` never touch After Effects, so they answer while it is busy.\n\n## 1. Inspect before you write\n\n1. Start a new task with `ae_plan { request, intent?, comp_id?, layers?, answers? }`. It reads the open\n   project once and returns what it took the request to mean, questions whose answers change the work,\n   a plan with a tool per step and hazards. Whether you ask the questions or use its stated defaults\n   follows the user\'s "Ask first" button in the panel; the result says which.\n2. `ae_status` gives the open project\'s path (a marker if never saved: copy it exactly), the dirty flag, the active\n   comp, selected layers and the quarantine list. `detail: true` adds the Project panel selection, the\n   time, selected properties and warnings. Selection can change between this read and your write, so\n   act on explicit ids and indexes, not on "the selected layer".\n3. Read what you will touch: `ae_comp_tree`, `ae_find_layers`, `ae_get_comp`, `ae_get_layer_props`\n   (`meta: true` for what a property accepts), `ae_get_keyframes`. Read tools change nothing, not even\n   time or selection.\n4. After your first write, `ae_session_changes` (or the `user_changed` line on each later write result)\n   tells you what the user changed since your last write: another project open, items added or\n   removed, layers added or edited, selection or work area changed, a restart. If it says anything\n   changed, re-read before writing. `rebase: true` moves its baseline to now. Before your first write\n   there is no baseline.\n5. Every write names its target: `expect: { project_path, comp_id? }`, copied from `ae_status`. If AE\n   has something else open, the write is refused with `kind: "guard"` and nothing changes. A guard\n   failure means stop and re-read, never retry with the same expectations.\n\n## 2. Checkpoints and undo\n\n- **Automatic.** Before each write the server copies the saved `.aep` to\n  `<projectdir>/_mcp_checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as\n  `checkpoint`. It is the last save. If the user has unsaved work, `checkpoint.unsaved_changes_not_included`\n  is true and the copy lacks it. Writes between two saves share one copy. Unsaved projects and files\n  over 250 MB are skipped (`ae_auto_checkpoint { enabled?, max_mb? }`; change it only if the user asks).\n- **Manual.** `ae_checkpoint_create { expect, label? }` before something large. `ae_checkpoint_list\n  { expect }` lists them.\n- **Receipts.** Each write returns a `receipt` read back in a separate call: what differs before and\n  after. A mismatch in it means the write did not do what you meant. `ae_comp_fingerprint { comp_id }`\n  (returns an `id`) then `ae_comp_diff { before_id }` show every changed property for a stretch of work.\n- **One undo step per call.** The user\'s Ctrl+Z (Cmd+Z on macOS) takes back a whole tool call. Saves,\n  project open and close, renders and font replacement have no undo step.\n- **Prefer the checkpoint to asking the user to press Ctrl+Z.** AE exposes no undo history, so\n  `ae_session_changes` can only say an undo step is "not_reachable" (provably gone) or "possibly_reachable".\n- `ae_checkpoint_revert { expect, checkpoint_path, discard_changes? }` opens the checkpoint file itself.\n  It refuses when the project has unsaved changes unless `discard_changes: true`: that throws the user\'s\n  work away, so ask first. Saving afterwards overwrites that checkpoint; make a new one if you need it.\n\n## 3. Write outcomes\n\nEvery write result has `ok` and, for writes, `outcome`:\n\n| `outcome` | Meaning | What you do |\n|---|---|---|\n| `applied` | It ran and was read back. | Check `receipt`. Tell the user in a line. |\n| `no_op` | It ran and changed nothing (already the way you asked). | Do not repeat it. |\n| `partial` | Part of a batch applied (`ae_batch_set`: earlier ops or chunks applied, a later one failed; see `done` and `failed_chunk`). | Do not rerun the whole batch. Re-read state and send only what is left. |\n| `not_applied` | Refused before anything changed: invalid arguments, a failed guard, quarantine, a busy or queued refusal. | Fix the cause (the message names it), then call again. |\n| `unknown` | The call timed out or failed after sending. Part of it may be in the project. | Never resend. Read state, then decide. |\n\n`next_steps` in a result is a list of what to do next (for `unknown`: read the state with `ae_comp_diff`\nor the read tools, one Ctrl+Z removes the call\'s undo group, the checkpoint holds the project as it\nwas). Follow it.\n\n**The quarantine.** A write that times out is quarantined and every other write is refused (`kind:\n"quarantined"`) until it is cleared. Reads still work. To clear it: `ae_status` (lists it), inspect the\nproject with read tools, then `ae_acknowledge { op_id, note }` where `note` says what you found. A write\nthat was in flight when AE or the panel service went down is quarantined the same way and shown by\n`ae_session_changes`. Nothing is retried automatically. `ae_recent_ops` lists the last 200 writes with\ntheir outcomes, so after a lost reply you can see whether one ran.\n\n## 4. Idempotency keys\n\nGive every write a fresh `idempotency_key` (a string up to 128 characters, such as `"dim-bg-comp7-v1"`).\nEvery tool that takes `expect` or checkpoints has it, ae_run_jsx and ae_skill_run included.\n\n- Same key, same arguments, same client and same project: the second call returns the first answer with\n  `idempotent_replay: true` and `first_called_at`, and does not run again. If the first is still running,\n  the second waits for it.\n- Same key with different arguments: refused with `code: "idempotency_key_reused"`, `outcome:\n  "not_applied"`. Use a new key for a new write.\n- A result that changed nothing (`not_applied`, a guard, queued or quarantine refusal, invalid\n  arguments) is not kept, so sending it again after fixing the cause runs it. Anything else is kept,\n  an `unknown` result included: resending it gets the same `unknown` back. That is deliberate.\n- Keys are scoped to the tool, the client and `expect.project_path`; at most 200 are kept, for one hour.\n- Name keys after what the write does. A reused name in another project is a new write.\n\n## 5. Busy, queued and Stop\n\n- **One writer.** The server runs one operation at a time, reads and writes alike, in order. A call\n  that waits more than 600 s is dropped with `kind: "queued"` and nothing ran. Wait for your own call\n  to finish before sending the next.\n- **Busy.** If a popup, someone else\'s script or a manual render has held AE for 15 s or more, calls\n  are refused at once with `kind: "queued"` and `actual.busy` (`cause`: `rendering`, `dialog_open`,\n  `script_running` or `unknown`; the popups; `next_steps`). Nothing was sent. Read the popups with\n  `ae_dialogs`, tell the user what holds AE, and call `ae_status` (it answers at once, with `busy`) after\n  about 30 s. Never retry in a loop.\n- **Timeouts.** A call waits 120 s for AE. On timeout the call is not cancelled: it may still be running\n  or may have finished. A timed-out write is `unknown` and quarantined (section 3). Later calls are\n  refused as busy until AE finishes it.\n- **Stop.** The panel has a Start/Stop button at the top. While the user has stopped it, every call is\n  refused before it reaches AE, with `kind: "queued"` and a message that starts "The user stopped the MCP\n  in After Effects". Calls waiting in the queue are refused too; the one already running finishes.\n  Tell the user in one line, stop calling tools, and wait until they say they have pressed Start. Do not\n  retry. Reads are refused as well, so verify state after Start, before any resend of a write.\n\n## 6. Popups\n\nAE shows modal popups (missing fonts, overwrite warnings, "file not found"). They block its scripting\nthread. Popups are never suppressed.\n\n- **The watcher.** The panel service watches for them. A popup raised by your own call with one OK-like\n  button is pressed at once, because your call would wait on it. Progress windows (Cancel or Stop only)\n  are left alone. Any other popup is put to the user in the panel ("After Effects asks", with a\n  screenshot and its buttons), and in the client too when the client takes questions (section 7).\n- **Reports.** What happened is added once to your next tool result as `popups`: `pressed_for_you`,\n  `answered_by_user`, `closed_in_after_effects` or `open` (with `handle`, `buttons`, and buttons marked\n  `only_in_after_effects` that the user must click). Tell the user in a line what each popup said and\n  what was pressed. For a missing font offer `ae_fonts` with `check_files`; for missing files,\n  `ae_collect_relink`.\n- **`ae_dialogs`** lists open popups (read-only): `handle`, `title`, `text`, `buttons`, `screenshot`,\n  `caused_by_op`, `kind` (`info`, `question`, `destructive`; advisory). Look at the screenshot when\n  unsure. Call it when a call timed out or came back busy.\n- **`ae_dialog_respond { handle, button, reason, check?, allow_destructive?, user_instruction? }`.**\n  `reason` is always required: say why you answer and why that button.\n  - `caused_by_op` null (the popup is not from your own running call): refused (`refused_not_caused_by_our_op`)\n    unless `user_instruction` quotes the user\'s words.\n  - A destructive button (Save, Don\'t Save, Replace, Delete, Overwrite, Discard, Remove, Revert) needs\n    both `allow_destructive: true` and a `user_instruction` quoting the user (`refused_destructive_button`).\n    OK or Yes on a popup whose text is about replacing, overwriting, deleting or losing something needs\n    the same (`refused_destructive_dialog`).\n  - On a popup AE paints itself, only Cancel, No or Close (sent as Escape) and the default OK, Yes or\n    Continue (sent as Enter) can be pressed. Other buttons return `button_not_default` or\n    `button_not_answerable`: ask the user to click them. `dialog_changed` and `dialog_gone` mean read again.\n  - If `closed` is false, nothing else is tried; ask the user.\n  - Every answer is logged. Tell the user what you dismissed and what it said.\n\n## 7. Asking the user\n\n- `ae_plan` says up front which choices are the user\'s. Ask when a choice changes the look, the timing\n  or the files (which variant, which easing, where to save), not for routine ones.\n- `ae_ask_user { question, options (2 to 8, each id and label), kind?, multi_select?, allow_other?,\n  context?, wait_seconds? }` asks in the Chroma AE MCP panel and waits (default 120 s, at most 600). Show\n  rather than describe: give each option an `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or\n  `kind: "ease"` with a `curve` per option. Results: `answered`, `dismissed`, or `waiting` with an\n  `ask_id`. For `waiting`, call again with `{ ask_id }` to keep waiting; the question stays in the panel.\n  If dismissed, go on with a sensible default and say which. Ask one thing at a time.\n- If the client declared the `elicitation` capability at `initialize` (MCP revisions up to 2025-06-18),\n  a plain single choice with no pictures is asked in the client\'s own prompt (`via: "elicitation"`).\n  A client on MCP 2026-07-28 is never asked in its own prompt (that revision has no server-to-client\n  requests), and ease curves, several answers and pictures are always asked in the panel. Do not\n  assume the user sees it in the chat: say in the chat that you have asked in the After Effects panel.\n\n## 8. Long renders\n\n- **Do not block on a render.** Both render tools return at once with a job id. Poll the status tool;\n  `wait_seconds` (0 to 30) waits for a change, so one call replaces several polls. The status tools never\n  touch AE.\n- **Prefer `ae_aerender_start`** (a separate background process; AE stays free). It needs a saved,\n  non-dirty project, so ask the user to save first. One aerender job runs at a time and a new one starts\n  at least 20 s after the last. Follow it with `ae_aerender_status { wait_seconds }`.\n- **`ae_render_queue_render`** is AE\'s own render. Tell the user first: AE is locked for the whole render,\n  the user cannot work in it and cannot reach Stop (measured). It is for when aerender cannot be used, or\n  for a project that is unsaved or has unsaved changes (it renders it as it is now); on a dirty project\n  ask the user to save first all the same, because the render cannot be stopped. Keep these renders short. While it runs, every tool that needs AE is refused\n  at once with `kind: "queued"`. `ae_render_queue_render_status`, `ae_dialogs`, `ae_dialog_respond` and\n  `ae_status` still answer. If the lock does not clear after AE stops rendering, restarting AE clears it,\n  or the user presses "Clear render lock" in the panel. Never ask the user to press Render themselves.\n  Media Encoder only with `engine: "media_encoder"` and `user_confirmed: true`, after asking.\n- **An existing output file** is refused unless `overwrite: true`. After Effects then asks to overwrite,\n  and answering OK is destructive: it needs the user\'s instruction.\n- **Check the output** with `ae_verify_render` on one real file or frame once the job ends.\n- **The AE 26.3 render hang** (`render_hang_env_light`). On AE 26.3, an Advanced 3D comp whose environment\n  light takes its image from a layer, with another 3D layer, never finishes rendering. `ae_snapshot_frame`\n  and the frame tools built on it refuse it before anything renders, and `ae_plan` lists it as a hazard.\n  Tell the user: to render a frame, clear that light\'s Source (Light Options) or switch the light off for\n  the check. The comp was not changed; do not change it for them. If a frame was never written\n  (`frame_not_written`), frame renders are refused (`frame_render_pending`) until it appears or AE is\n  restarted: tell the user to save (`ae_save`) and restart After Effects.\n\n## 9. Saving\n\nSave only when the user asks, or when a tool needs a saved project and you have asked them. A save\noverwrites their file, and it changes what the next checkpoint captures.\n\n- `ae_save { expect, backup?, save_as?, increment? }`. By default it first copies the file on disk to\n  `<projectdir>/_mcp_backups/<name>_<stamp>.aep`. `save_as: { path, overwrite? }` is the only way to\n  save an untitled project; it points the open project at the new file and leaves the old file and its\n  checkpoints where they were. `increment: true` saves as the next free `_vNNN` and never overwrites.\n- Never call `project.save()` in a script (the safety lint refuses it), and do not save to "make a\n  checkpoint". Use `ae_checkpoint_create`.\n\n## Short rules\n\n1. Look, then write. Name the target in `expect`.\n2. One write at a time; wait for it.\n3. Give every write an `idempotency_key`.\n4. On `unknown`, a timeout or a quarantine: read, never resend.\n5. On busy, queued or Stop: tell the user, wait, do not loop.\n6. On a popup: read it, tell the user what it said, answer only under the dialog rules.\n7. Tell the user what you changed in a line. Mention the checkpoint when it matters.\n'
-  },
-  "captions": {
-    "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
-    "SKILL.md": "---\nname: captions\ndescription: \"Make, check and ship captions and subtitles that meet a published standard: transcribe, chunk, time, break lines, style, QA and export. Use for captions, subtitles, SDH, closed captions, open captions, burn-in, SRT, VTT, WebVTT, TTML, IMSC, SCC, karaoke captions, word highlight, kinetic captions, social captions, TikTok / Reels / Shorts captions, transcript, transcribe, Whisper, ElevenLabs Scribe, reading speed, cps, line breaks, caption QA, safe zone, Netflix / BBC / DCMP / Ofcom standards, accessibility and WCAG, in After Effects (chroma-ae MCP), Premiere, Remotion, HyperFrames or any other tool. Trigger phrases: 'add captions', 'subtitle this', 'caption this reel', 'burn in subtitles', 'make an SRT', 'check these captions', 'too fast to read', 'TikTok captions', 'word by word captions', 'accessible captions'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Captions\n\nOne skill for turning speech into captions that people can read, from a transcript to a delivered\nfile. The rules are numbers from published guides, so a caption can be measured, not admired.\nWritten in Chroma's own words; sources and licences are in `NOTICE.md`.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Which limits apply; sources and links | `references/standards.md` |\n| Chunking, timing, gaps, line breaks, shot changes | `references/timing-and-breaks.md` |\n| Sound events, speakers, colours, music, contrast | `references/sdh-and-speakers.md` |\n| 9:16 reels, shorts, word highlight, platform zones | `references/social-and-platforms.md` |\n| Transcribing, Whisper and Scribe failure modes, clean-up | `references/asr.md` |\n| SRT, WebVTT, TTML/IMSC, SCC, sidecars, After Effects limits | `references/formats.md` |\n| Doing it with the chroma-ae MCP tools, Remotion, HyperFrames | `references/chroma-ae-workflow.md` |\n\nFor motion rules around captions (beats, keeping them out of the action), see\n`chroma-motion-director` (`references/sound-and-captions.md`). This skill owns the caption rules.\n\n## Pick the destination first\n\nNo target means no answer to \"are these captions OK?\". Ask, or state the default you used.\n\n| Destination | Standard | Notes |\n|---|---|---|\n| Netflix, streaming, most online video | Netflix English (adult) | the default when nothing is named |\n| Children's programmes | Netflix English (children's) | 17 cps instead of 20 |\n| UK broadcast and iPlayer-style delivery | BBC | words per minute, 37 characters broadcast |\n| US education, training, e-learning | DCMP Captioning Key | 32 characters, slower rates |\n| 9:16 social (TikTok, Reels, Shorts) | house social preset | short chunks, platform safe zones |\n| Legal or accessibility claim | WCAG 2.x plus the above | 1.2.2 (A) prerecorded, 1.2.4 (AA) live |\n\n## Key numbers\n\n| Rule | Netflix adult | Netflix kids | BBC | DCMP |\n|---|---|---|---|---|\n| Reading speed | 20 cps | 17 cps | 160-180 wpm (about 0.33 s a word) | 130-160 wpm by level |\n| Characters per line | 42 | 42 | 37 broadcast; online 68% of a 16:9 frame | 32 |\n| Lines | 2 | 2 | 2 | 2 |\n| Shortest caption | 20 frames at 24 fps (5/6 s) | same | not fixed | 40 frames |\n| Longest caption | 7 s | 7 s | not fixed | 6 s |\n| Gap between captions | 2 frames minimum | same | if a pause is left, 1 s or more (1.5 s better) | not fixed |\n\nFull table with links: `references/standards.md`.\n\nAlways:\n- Appear on speech onset (or a frame or two before); linger about 0.5 s after speech where space allows.\n- Two lines at most, bottom-heavy (the lower line longer) when both are needed.\n- Break at grammar, not at the character count (`references/timing-and-breaks.md`).\n- Colour is never the only cue for a speaker (colour-blind viewers, monochrome sets).\n- Text contrast 4.5:1 or better; a black box behind the text at 60% opacity or more (75% over busy footage).\n- Ship a plain sidecar (SRT or VTT) next to any burned-in version.\n- Review every name, number and brand word by eye. Speech-to-text gets them wrong with confidence.\n\n## The workflow\n\nSeven steps. In After Effects each maps to a chroma-ae tool (`references/chroma-ae-workflow.md`).\n\n1. **Destination and style.** Standard preset, caption kind (subtitle-style, phrase chunks, single\n   word), language, SDH or dialogue only.\n2. **Transcribe, or take the client's file.** Transcribing with Scribe sends the audio to a\n   third-party service: ask first. A supplied SRT or VTT skips this step.\n3. **Read the transcript.** Invented lines over silence or music, wrong language, lost\n   punctuation, names. Fix before chunking, not after (`references/asr.md`).\n4. **Plan against the standard, with cut times.** Chunk, break, time, merge, then list what\n   changed and what still violates. Give the planner the shot changes so it can respect them.\n5. **Review the plan.** Read the change list and every violation. A violation that retiming\n   cannot fix is a rewording decision for a human; never silently cut the speaker's words.\n6. **Write the captions** into the comp (layers, one layer, per word, or a template), inside the\n   platform safe zones, with a backing box if the footage is busy.\n7. **Check, export, look.** Read them back, lint against the standard again, export the sidecar,\n   then look at frames (first caption, a two-line caption, the fastest caption, a cut, the last\n   caption) at phone width. Say which checks were measured and which were only looked at.\n\n## Chunking modes\n\n| Mode | Shape | Use for | Avoid for |\n|---|---|---|---|\n| Subtitle-style | 1-2 lines, a full phrase, standard limits | dialogue, interviews, anything going to a platform or broadcaster | nothing; the safe default |\n| Phrase chunks | 2-4 words at a time, capped with `max_words` | punchy social edits, product films, explainers | fast speech with long sentences |\n| Single word | one word at a time | very short hooks and slogans (under about 8 words) | anything longer; fast speech |\n\nSingle-word display hurts comprehension: no word lands next to its neighbours, viewers who read\nahead lose the line, and fast speech flashes words for under 8 frames. Two to four words is the\nworking minimum for speech. Merge any word shorter than 8 frames into its neighbour. Keep numbers\nwith their units (\"40 per cent\", \"3 million\") and names together. Start a word highlight a frame\nor two early so it reads as in sync, not late.\n\n## Common mistakes\n\n- Using 42 characters per line for 9:16 social; a portrait phone line holds about 25 (`references/social-and-platforms.md`).\n- Burning in with no sidecar. Nobody can then fix a typo, translate, or search the text.\n- Trusting word timestamps to the frame; they drift 50-100 ms.\n- Ending a line on \"the\", \"of\", \"and\", \"to\", \"I\", or splitting a first name from its surname.\n- Captions over the platform UI (bottom 660-672 px, right-hand button column on 1080x1920).\n- Red and green speaker colours with no label.\n- Fitting the reading speed but ignoring the cut: a caption that straddles a shot change by two frames flashes.\n",
-    "references/asr.md": '# Speech to text\n\n## Which tool\n\n- `ae_transcribe` uses ElevenLabs Scribe. It uploads the audio to a third-party service. For\n  client audio, ask first, then pass `confirm_upload: true`.\n- Whisper (local, open) keeps audio on the machine. Choose it for confidential work.\n- A client-supplied SRT or VTT is better than either; use it and skip transcription.\n\n## Failure modes (read the transcript before using it)\n\n| Failure | Sign | Response |\n|---|---|---|\n| Invented text over silence or music (hallucination) | "Thank you.", "Thanks for watching", repeated lines, words starting inside a silent tail | drop words starting inside silence below about -35 dB for 0.6 s or more (`cleanup`) |\n| `.en` models translating non-English audio | English output for foreign speech | use a multilingual model and set the language |\n| Word timestamp drift | words 50-100 ms off the audio | nudge the whole track; do not trust the frame |\n| Word-level output loses punctuation and casing | a stream of lowercase words | restore from sentence-level output or a script, then chunk |\n| Music-note tokens | more than 20% of tokens are note symbols or `?` blocks | retry with a different or larger model, or take lyrics from the person |\n| Unspaced scripts (Chinese, Japanese) | a whole sentence as one word, wrong script | split into short phrases and spread the time by character count; check characters |\n| Names, numbers, brands | confident but wrong | always review by eye |\n| Speaker labels | missing or swapped | add by hand for SDH |\n\n## Clean-up options\n\n`ae_captions_plan` takes a `cleanup` option to drop non-word tokens, drop words inside trailing\nsilence, and merge fragments, and reports what it removed in the `CleanupReport`. It does not\ncheck spelling or meaning.\n\n## Review pass\n\nWatch it once with sound at normal speed with the captions on. Note: every proper name, every\nnumber, every place the caption disagrees with what was said, every caption on screen over music\nor silence. Fix the transcript, then plan.\n',
-    "references/chroma-ae-workflow.md": '# Doing it with the chroma-ae MCP tools\n\nTool names are exact. Read each tool\'s own description for its full input shape; this page\nsays when to use which.\n\n| Tool | Does |\n|---|---|\n| `ae_transcribe` | ElevenLabs Scribe word-level transcript of a comp\'s audio (rendered in the background) or an audio/video file. Uploads client audio to a third-party US service: ask first, then `confirm_upload: true`. Returns `transcript_path` and `offset` for the planner |\n| `ae_captions_plan` | chunks, breaks and times words against a standard; returns the plan, the `changes` and the `violations`. Writes nothing |\n| `ae_detect_cuts` | finds shot changes; `mode: "list"` returns the cut times for `cut_times` |\n| `ae_captions` | writes captions to the comp (guarded, one undo step) |\n| `ae_captions_read` | reads existing captions back: text, timing, extents against the safe area |\n| `ae_captions_qa` | lints an SRT/VTT file, a plan or the caption layers against a standard |\n| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default next to the project |\n| `ae_export_mogrt` | exports a template comp (from `ae_captions` `make_template`) as a .mogrt for Premiere |\n\n## ae_captions_plan options (ae_captions takes the same)\n\n| Option | Values and use |\n|---|---|\n| `standard` | `netflix_adult`, `netflix_kids`, `bbc`, `dcmp`, `social_9x16`: sets the limits and turns on fixing |\n| `fix` | default true with a standard: extend, then merge, then split; `false` only reports |\n| `min_gap_frames`, `close_gaps_under` | gap rules (default 2 frames; gaps under 0.5 s close to 2 frames) |\n| `cut_times` | shot changes from `ae_detect_cuts` (comp seconds); in/out times respect them |\n| `cleanup` | `drop_after_s`, `drop_music_tokens`, `min_word_s`, `remove_fillers`, `remove_stutters`, `glossary`, `case`, `strip_punctuation` |\n| `max_words` | cap on words per caption (phrase chunks) |\n| `single_word` | one word at a time (hooks only); short words merge, names and numbers stay whole |\n| `highlight_lead_frames` | how many frames early a word highlight starts (default 1) |\n| `speaker_style` | `color` (BBC order), `hyphen` (two speakers, one caption), `label` (`NAME: `); `speaker_names`, `speaker_colors` |\n| `accessibility` | never colour alone: adds a label at each speaker change when `speaker_style` is `color` |\n| `sdh` | `sound_events` (default on: `[laughter]` captions from ElevenLabs audio events), `lyric_ranges` (italic, music notes) |\n| `transcript.offset` | the `offset` that `ae_transcribe` returns |\n\n## ae_captions modes\n\n| `mode` | Result | Use for |\n|---|---|---|\n| `layers` | one text layer per caption | most work; easy to edit and animate per caption |\n| `single` | one text layer whose text changes over time | clean timeline, simple styles |\n| `words` | one layer per word, laid out as the caption; words build on as spoken | per-word animation |\n| `template` | one instance per caption of an Essential Graphics template comp, its fields (e.g. "Line 1", "Line 2") filled | brand-styled designs |\n\nOther options: `platform` (`reels_9_16` = safe on all three apps, the 9:16 default; `tiktok_9_16`,\n`instagram_reels_9_16`, `youtube_shorts_9_16`), `parent_to_null` (one null moves the whole set),\n`precompose`, `match: "time"` (update existing captions by time instead of by name), `highlight`\n(the current word), `look` (`pop`, `pill_slide`, `fill_sweep`, with `look_options`), `box` (the\nbacking box; 60% opacity or more), and `make_template` (a styled caption comp with Essential\nGraphics controllers, then `ae_save` and `ae_export_mogrt` for Premiere).\n\n## Recommended workflow\n\n1. `ae_transcribe` (after asking) or take the client\'s SRT.\n2. Read the transcript; fix the problems in `asr.md`.\n3. `ae_detect_cuts` with `mode: list` to get `cut_times`.\n4. `ae_captions_plan` with a standard, `cut_times`, `cleanup`, and the chunking options.\n5. Read the changes and the violations. Decide the rewordings a human has to make.\n6. `ae_captions` to write (layers, single, words or template), with the platform zone and box.\n7. `ae_captions_read` to confirm what is in the comp, then `ae_captions_qa` against the standard.\n8. `ae_captions_export` for the SRT or VTT sidecar.\n9. Look at frames: `ae_contact_sheet` or `ae_snapshot_frame` at the first caption, the busiest,\n   a cut, and the last. Check at phone width.\n\n## Other tools\n\n- Remotion: `@remotion/captions` defines a `Caption` type and parsers; `createTikTokStyleCaptions`\n  groups words into pages that switch on a time window (a combine-tokens-within-milliseconds\n  setting controls chunk size). See the [Remotion captions docs](https://www.remotion.dev/docs/captions)\n  and the `remotion-captions` skill. It does not enforce a broadcast standard; run the numbers\n  from this skill over its output.\n- HyperFrames ([heygen-com/hyperframes](https://github.com/heygen-com/hyperframes), Apache-2.0)\n  has a `transcribe` command that writes word timings (and `--to srt` or `--to vtt` sidecars) and a\n  caption-style registry. Its default model translates non-English speech to English; pass the\n  model and language explicitly (`asr.md`).\n',
-    "references/formats.md": "# File formats\n\nAlways ship a plain sidecar next to a burned-in version. It can be fixed, translated, searched\nand read by assistive tech. The burned-in file cannot.\n\n| Format | Use | Gotchas |\n|---|---|---|\n| SRT | the universal sidecar | see below |\n| WebVTT (.vtt) | web video, HTML5 `<track>` | see below |\n| TTML / IMSC | broadcast and streaming delivery | see below |\n| SCC (CEA-608) | US broadcast and legacy | see below |\n\n## SRT\n\n- Numbered cues, a timecode line, text, a blank line.\n- Timecode `00:00:01,000 --> 00:00:03,500`: a comma before the milliseconds.\n- UTF-8 (no byte-order mark if the player is picky).\n- No styling standard. `<i>` works in many players but is not part of the format; test the\n  target. Colours and positions do not travel.\n- Cue numbers must run in order, times must not go backwards.\n\n## WebVTT\n\n- First line `WEBVTT`, then a blank line.\n- Timecode with a period: `00:00:01.000 --> 00:00:03.500`; hours may be dropped.\n- Cue settings after the times: `line`, `position`, `align`, `size`.\n- `<v Name>` voice spans identify speakers; `<i>`, `<b>`, `<c.class>` allowed.\n- Style with `::cue` CSS. Support differs by player.\n- `NOTE` blocks are comments.\n\n## TTML and IMSC\n\n- XML. Regions use `tts:origin` and `tts:extent` in percent, so they scale with the frame.\n- `ttp:timeBase` (media, smpte); `ttp:frameRate` for frame timing; check the profile\n  (IMSC1 text or image) the receiver needs.\n- Styles are explicit in the file; BBC's guide gives the EBU-TT-D details for online delivery.\n- A schema-valid file can still be rejected by a platform's own checker.\n\n## SCC (CEA-608)\n\n- Frame-based timecode, usually 29.97 drop-frame (semicolon before frames).\n- 32 columns by 15 rows on screen; for pop-on captions, 2-4 lines are usable in practice.\n- Heavy character restrictions; no full Unicode. Treat it as a delivery conversion, not an\n  authoring format.\n\n## After Effects\n\nAfter Effects has no native SRT or VTT import. The chroma-ae MCP parses transcripts in Node\n(`ae_captions` takes cues; `ae_captions_read` gives them back) and builds text layers. A caption\nset in After Effects can be exported again as SRT, VTT or TTML with `ae_captions_export`. For\nPremiere, `ae_export_mogrt` makes a caption template; Premiere's own caption track takes\nSRT or VTT.\n",
-    "references/sdh-and-speakers.md": "# SDH, speakers and contrast\n\nSDH (subtitles for the deaf and hard of hearing) adds what the ear gets and the eye does not.\nPlain captions carry dialogue only. State which you are making.\n\n## Sound events\n\n- In square brackets, lower case: [door slams], [phone buzzing], [applause].\n- Only sounds that matter to the story or the mood. Not every footstep.\n- Put it on its own caption or its own line, timed to the sound.\n- Off-screen speech: the speaker's name in brackets before it, or a colour, plus position if\n  the format allows. Narrator: [Narrator] or the narrator colour.\n- Tone only where the words do not carry it: [sarcastically], [whispering].\n- Do not describe the picture.\n\n## Music\n\n- Song lyrics: italic, with a music note (a note symbol) at the start of each caption and at the\n  end of the last line of the lyric.\n- Instrumental that matters: [tense music] or [upbeat music playing].\n- Silence that matters: [silence]. Rare.\n\n## Speakers\n\n- Two people in one caption: a hyphen at the start of each line, one speaker per line.\n- A new speaker starts a new caption where it can, so the colour or label change is clear.\n- Name labels (\"MARCUS:\") on first appearance when the speaker is off-screen or unclear.\n\n### Speaker colours\n\nBBC's order for identifying speakers is white first, then yellow, cyan, green:\n\n| Order | Colour | Hex |\n|---|---|---|\n| 1 | white | #FFFFFF |\n| 2 | yellow | #FFFF00 |\n| 3 | cyan | #00FFFF |\n| 4 | green | #00FF00 |\n\nBy BBC convention a narrator takes yellow. Reuse a colour for the same person through the whole\npiece.\n\nColour must never be the only cue. About 1 man in 12 has a colour-vision deficiency, and many\nplayers and monochrome displays drop colour. Pair every colour with a label, a hyphen, or a\nposition. Chroma's `speaker_style` option in `ae_captions_plan` takes a colour, label or dash\nstyle; for accessibility work use a combination.\n\n## Contrast\n\nText against its background: 4.5:1 or better (WCAG 1.4.3; large text 3:1). Over moving footage,\nput a box behind the text rather than hoping the picture behaves.\n\nWhite text over a black box, WCAG contrast ratio by box opacity. Computed with the WCAG\nluminance formula for a pure white backdrop behind the box, which is the worst case (a bright\nsky or a white wall):\n\n| Box opacity | Contrast | Verdict |\n|---|---|---|\n| 50% | about 4.0:1 | fails 4.5:1 |\n| 60% | about 5.7:1 | passes |\n| 75% | about 10.4:1 | passes with margin |\n\nOver a mid-tone image (a mid-grey around sRGB 128), the same boxes score higher: 50% gives\nabout 10.4:1, so the table is a conservative guide. In practice, the box is not the only\nvariable: the picture changes under it. Use 60% as the floor and 75% for busy or bright\nfootage. A box also makes captions readable for viewers with low vision. Outline plus drop\nshadow with no box usually fails over bright areas.\n\nThe box covers the text block plus padding. Do not stretch it to full width: it hides picture.\n",
-    "references/social-and-platforms.md": "# Social and 9:16\n\nSocial captions are read on a phone, in a hurry, often with the sound off. They keep the\ntiming and break rules, with shorter lines and bigger text.\n\n## Defaults for 9:16\n\n- Phrase chunks of 2-4 words. Single words only for a short hook.\n- A portrait line holds about 25 characters at BBC's guide (37 in a 75% 16:9 frame is about 25 in\n  a 90% portrait frame). Do not use 42.\n- Large type: 60-80 px on a 1080 x 1920 frame at minimum; check at 360 px wide.\n- Two lines at most; one usually.\n- Put a box or heavy outline behind the text (contrast rules in `sdh-and-speakers.md`).\n- Highlight the current word with colour or scale of at most about 10%; start it a frame or two\n  early. Avoid bounce on every word: it tires the eye and fights the speaker's face.\n- Keep it off the speaker's mouth and eyes, and away from important graphics.\n\n## Platform UI zones (1080 x 1920), approximate\n\nThese are the areas the apps cover with their own buttons and text. They come from ad specs\nand third-party templates, not from the platforms' documentation; apps change their UI, so\nre-check once a year.\n\n| Platform | Top | Bottom | Left | Right |\n|---|---|---|---|---|\n| YouTube Shorts | 288 | 672 | 48 | 192 |\n| Instagram Reels | 269 | 672 | 65 | 65 |\n| TikTok | 240 | 660 | 120 | 120, widening to about 300 below y 840 |\n\nSafe on all three: x 120-888, y 288-1248. Place captions inside it, in the lower part (around\ny 900-1200) so they are clear of the face and the platform's description text.\n\n`ae_captions` has `platform` safe zones for these three and a `safe` option for the combined box.\n\n## Burned-in versus sidecar\n\n- Open (burned-in) captions are the only kind that survive every platform and download; use them\n  for social.\n- Upload a sidecar too (SRT or VTT) wherever the platform accepts one: it makes the post\n  searchable, translatable and correctable, and screen readers can use it.\n- Keep the clean, caption-free master. A burned-in file can never be corrected.\n\n## Speed\n\nSocial viewers read fast, but not that fast: stay near 17-20 cps for dialogue. For hook text,\nshorter is better than faster. Do not shorten a caption's time to make a beat; extend the\nspeech or cut words.\n",
-    "references/standards.md": "# Standards\n\nPick one standard per deliverable and say which. Numbers below are from the guides linked in the\nlast column; check the live page before a contractual delivery, as platforms revise them.\n\n| Standard | Reading speed | Line length | Lines | Duration | Gap | Source |\n|---|---|---|---|---|---|---|\n| Netflix English, adult | 20 cps | 42 characters | 2 | min 5/6 s (20 frames at 24 fps), max 7 s | 2 frames minimum | [style guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) |\n| Netflix English, children's | 17 cps | 42 | 2 | same | same | same |\n| BBC | 160-180 wpm, about 0.33 s a word | 37 broadcast (Teletext-derived); online 68% of a 16:9 frame | 2 | not fixed | if left, 1 s minimum, 1.5 s better | [BBC guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) |\n| DCMP Captioning Key | 130-160 wpm by level | 32 | 2 | min 40 frames, max 6 s | not fixed | [DCMP text](https://dcmp.org/learn/597-captioning-key---text), [rate](https://dcmp.org/learn/601-captioning-key---presentation-rate) |\n| Ofcom (UK broadcast) | no per-cue limits | - | - | sets access-service quotas and quality expectations | - | [Ofcom](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) |\n| WCAG 2.2 | no numbers | - | - | - | - | [1.2.2](https://www.w3.org/WAI/WCAG22/Understanding/captions-prerecorded.html), [1.2.4](https://www.w3.org/WAI/WCAG22/Understanding/captions-live.html), [1.4.3](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) |\n\nNotes:\n- BBC's 160-180 wpm is for live subtitles (raised from 130-150) and is the recommended speed for\n  prerecorded work too; the per-word time (0.33-0.375 s) and the 1 s gap are guidance. Report\n  them as warnings, not failures. The 37-character figure is the broadcast limit, reduced when\n  coloured text is used. Check the current page before quoting a limit to a client.\n- Netflix's timing guide also closes small gaps: where two captions are 3 to 11 frames apart at\n  24 fps, close the gap to 2 frames. Shot-change rules are in `timing-and-breaks.md`.\n- Characters per second (cps) counts every character in the caption, spaces included, divided by\n  the time on screen. Words per minute (wpm) counts words. 20 cps is roughly 200 wpm at 6 letters a\n  word, which is why Netflix is looser than the BBC.\n- DCMP's three levels (lower, middle, upper) set 130, 140 and 160 wpm.\n\n## WCAG in one paragraph\n\n1.2.2 Captions (Prerecorded), level A: synchronised captions for the audio in prerecorded video,\nexcept where the video is a clearly labelled media alternative for text. 1.2.4 Captions (Live),\nlevel AA: captions for live audio. 1.4.3 Contrast (Minimum), level AA: text at least 4.5:1 against\nits background (3:1 for large text); this applies to captions you style yourself. WCAG sets no\nreading speed. Use a broadcast or streaming standard for that.\n\n## Audio and caption sync\n\nITU-R BT.1359-1 gives the tolerances for audio against picture (as recalled from the\nRecommendation; confirm the figures before quoting them): detectable at about +45 ms when audio\nleads and -125 ms when audio lags, acceptable up to about +90 ms and -185 ms. Captions are\njudged against the speaker's lips by the same eyes, so a start within about 2 frames of speech\nonset is safe, and the 50-100 ms drift in word timestamps (`asr.md`) sits at the edge of\ndetectable. A caption that is early reads better than one that is late.\n",
-    "references/timing-and-breaks.md": '# Timing, breaks and shot changes\n\n## Order of operations\n\n1. Chunk the words into captions (by sentence, pause or word cap).\n2. Break each caption into lines.\n3. Set in and out times from the words, then apply the limits (cps, minimum, maximum).\n4. Fix gaps and shot changes last, since they move times by frames.\n\n## Chunking\n\n- Break at a sentence end, at a pause of 150 ms or more, or at the word cap, whichever comes first.\n- Subtitle-style: fill to the line limits (42 characters, 2 lines on Netflix). Phrase chunks: 2-4\n  words, set with `max_words`. Single word: only for a short hook.\n- Merge any word shorter than 8 frames into its neighbour so it does not flash.\n- Keep numbers with units, names together, and a title with its name ("Dr Patel").\n- Never time two words as one entry; per-word highlights need one entry per word.\n- Highlight a frame or two early (`highlight_lead_frames`): a highlight that lands on the word\n  looks late.\n\n## Timing\n\n- In: the speech onset, or up to 2 frames before. Never later than the first word.\n- Out: the end of speech plus a linger of about 0.5 s where space allows, but never over the\n  next caption\'s in-time minus the gap, and never past the speaker leaving the shot.\n- BBC: do not anticipate speech by more than 1.5 s or hang on for more than 1.5 s after it.\n- Minimum duration: 20 frames at 24 fps (Netflix), 40 frames (DCMP). A one-word caption still\n  gets the minimum.\n- Maximum: 7 s (Netflix), 6 s (DCMP). Split a long one at a clause boundary.\n- Reading speed: if a caption is over the limit, extend its out-time into the gap or linger\n  first, then pull its in-time earlier (by no more than about 0.5 s), then split or trim wording\n  last. Retime before rewording.\n- Frame maths at 24 fps: 1 frame = 41.7 ms, 2 frames = 83 ms, 12 frames = 0.5 s.\n\n## Gaps\n\n- Minimum gap between two captions: 2 frames (Netflix).\n- Gaps of 3-11 frames at 24 fps: close them to 2 frames, so the caption does not blink.\n- Gaps of 12 frames or more (0.5 s) are real pauses. BBC says if you leave a pause gap it should\n  be 1 s at least, better 1.5 s, since shorter gaps look jerky.\n- Never overlap two captions in time unless they carry different speakers and the format allows\n  simultaneous cues.\n\n## Shot changes\n\nCut times come from `ae_detect_cuts` (or the editor\'s edit list).\n\n| Case | Rule (Netflix) |\n|---|---|\n| In-time near a cut | on the cut frame, or at least 12 frames (0.5 s) away from it |\n| Out-time near a cut | 2 frames before the cut, or at least 0.5 s after it |\n| Caption spanning a cut | acceptable when the speech spans it; otherwise snap the out-time to 2 frames before |\n\nA caption that starts 3 frames after a cut, or ends 2 frames after one, flickers against the new\nshot. Snap to the cut or move well clear of it.\n\n## Line breaks\n\n- One line if it fits. Two lines only when needed or when the speaker switches.\n- Bottom-heavy: when both lines are used, make the lower line longer, so the top one does not\n  cover the picture more than needed. Pyramids are fine; inverted ones are not.\n- Break at the highest grammatical boundary available, in this order: after a sentence end or\n  strong punctuation; before a conjunction or relative pronoun; before a preposition phrase; between\n  subject and verb phrase only if nothing better.\n- Never end a line on: an article (a, an, the), a preposition (of, to, in, on, with), a\n  conjunction (and, but, or), an auxiliary (is, was, have, will), or a subject pronoun that\n  comes before its verb (I, he, she, we, they, you).\n- Never split a first name from its surname, a number from its unit, a phrasal verb ("give up")\n  or a hyphenated compound.\n- Do not break the caption in the middle of a quoted title or a name of a thing.\n- The planner scores candidate breaks with `breakPenalty` / `isWeakEnd`; a violation of the\n  weak-ending rule is reported, not hidden.\n- If a break cannot be made well within the character limit, re-chunk (shorter caption) before\n  breaking badly.\n'
-  },
-  "motion-director": {
-    "NOTICE.md": '# Sources and licences\n\nThis skill is Chroma\'s own synthesis, written in its own words. It adapts ideas and numbers from\nthe sources below; where they disagreed, the choice made is noted in the text (mostly by the\n"register" table in SKILL.md). No source text was copied verbatim. Researched 2026-11-05.\n\n| Source | Licence | Used for |\n|---|---|---|\n| [lottiefiles/motion-design-skill](https://github.com/lottiefiles/motion-design-skill) | MIT, (c) 2025 LottieFiles | duration and easing tables, archetypes, springs, Disney principles with numbers, stagger budgets, the 1/3 rules, ambient loops, severity tiers, symptom fixes |\n| [charlie947/motion-graphics-skills](https://github.com/charlie947/motion-graphics-skills) | MIT, (c) Charlie Hills | brand-first workflow, facts discipline, the 8 s move/hold/return loop, effect techniques, safe zones and hero sizes, banned defaults, one-change revisions, delivery specs |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes): hyperframes-animation, hyperframes-core, general-video, motion-graphics, and the later `skills/hyperframes/references` | Apache-2.0, (c) HeyGen | ease by role, motion budget, transitions as handoffs, velocity matching and recipes, beat grid, reading time, type floors, captions, audio levels, beat shares, pacing and staleness, review loop (measure then look, contact sheets, P0-P2 notes), the "looks generated" list |\n| [Sunwood-ai-labs/hyperframes-motion-reel-skill](https://github.com/Sunwood-ai-labs/hyperframes-motion-reel-skill) | MIT, (c) 2026 Sunwood AI Labs | beat-grid-first timing, contrast of pace, text as image, motion-blur limits, state as a function of time |\n| [geekjourneyx/hyperframes-motion-director](https://github.com/geekjourneyx/hyperframes-motion-director) | AGPL-3.0 | **ideas only, paraphrased, nothing copied**: brief then confirm, stills before motion, layout as rectangles, vertical title tiers, hook timing gates, primitives chosen by meaning, inspectable transition midpoints, rendered-frame evidence, learning rules from defects |\n\nCaption note: an earlier draft of `references/sound-and-captions.md` followed the HyperFrames\ncaptions references too closely. That section is now rewritten in Chroma\'s own words and kept to\nmotion points; the caption rules moved to the separate `captions` skill, whose `NOTICE.md`\ncredits the HyperFrames caption ideas (Apache-2.0, (c) HeyGen: Whisper failure modes, word\ngrouping by energy, clean-up of words over silence) along with the other sources.\n\nChanges from the sources: rewritten for any toolchain with After Effects as the main target\n(frame conversions, bezier to AE influence and speed, chroma-ae MCP tool mapping); conflicting\nadvice reconciled by register; web-, HTML- and GSAP-specific material removed.\n',
-    "SKILL.md": "---\nname: chroma-motion-director\ndescription: \"Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion (\\\"it feels robotic / cheap / like slides / too fast\\\") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Chroma motion director\n\nOne skill for directing motion, from a one-line brief to a delivered file. It merges eight\npublic skills (see `NOTICE.md`) and resolves where they disagree. The numbers are the point:\nevery rule below is meant to be measured, not admired.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Any new piece | this file, then `references/spec.md` |\n| Timing, easing, springs, ms to frames, AE ease values | `references/timing-and-easing.md` |\n| Groups, stagger, cameras, transitions between scenes | `references/choreography.md` |\n| Text sizes, reading time, safe zones, layout, colour | `references/type-and-layout.md` |\n| Structure, beat shares, pacing, scene recipes | `references/story-and-pacing.md` |\n| Music, voice, sound effects, levels, captions | `references/sound-and-captions.md` |\n| Checking a piece, writing notes, the \"looks generated\" list | `references/review.md` |\n\nFor anything made for Chroma, `chroma-brand-guidelines` sets the look (palette, type, voice);\nthis skill sets the motion. In After Effects, drive the work through the `chroma-ae` MCP tools\n(`ae_motion_review`, `ae_contact_sheet`, `ae_check_legibility`, `ae_set_keyframe_ease`,\n`ae_stagger`, `ae_loudness_check` and so on) rather than raw JSX.\n\n## The process\n\nSix gates. Do not skip one because the brief is short; shrink it instead.\n\n1. **Brief, then stop.** One sentence of intent (what the viewer should feel or know at the\n   end), the audience, the format (size, fps, length, platform), the single message, the arc,\n   and what must not happen. Ask at most one clarifying question; where something is unknown,\n   write `ASK ME` rather than guess (never guess a hex colour or a fact). Show the beat sheet and\n   wait for a yes before building.\n2. **Spec: adjectives into numbers.** Write the piece's `MOTION.md` from\n   `references/spec.md`: register, signature ease, a three-tier duration palette, stagger,\n   overshoot budget, colour roles, type sizes, safe zones, the banned list, and the beat table.\n   \"Premium\" means 350-600 ms, ease (0.4, 0, 0.2, 1), no overshoot; it does not mean \"nice\".\n   A project that already has a `MOTION.md` or brand file: read it first and follow it.\n3. **Stills before motion.** Build the end state of every beat as a still and check it: one\n   hero, readable at phone size, inside the safe zones, nothing touching an edge it shouldn't.\n   Animate *from and to* those stills. A frame that fails as a still will not be saved by motion.\n4. **Choreograph.** One primary motion idea per scene, at most one supporting motion, one\n   signature moment per film. Ease by role, stagger by importance, overlap the next element when\n   the last is 30-50 % done, hand scenes off without fading out. Drive cuts and hits from one\n   beat grid when there is music.\n5. **Review: measure, then look.** Run the measured checks first (`references/review.md`), then\n   contact sheets: each beat's start and middle, a strip across every cut (\u22120.2 s to +0.2 s), and\n   the beat frames at phone width (360 px). Notes are `t=4.2s \xB7 where \xB7 problem \u2192 exact change \xB7\n   what stays`, ranked P0/P1/P2. Report only what you actually saw; say so when there is nothing.\n6. **Deliver and verify the file.** Check the rendered file, not the preview: duration, fps,\n   size, codec, colour range, loudness, frame 0 (it is the thumbnail: never black, never a lone\n   logo). State what was measured and what was only looked at.\n\n**Revisions:** one change per note. Keep the motion, timing and approved parts exactly as they\nare, and say what changed. Build exactly what was asked; offer extras instead of adding them.\n\n## Pick a register first\n\nMost conflicts between the sources disappear once the register is fixed. Pick one per piece\n(a 90/10 mix at most) and write it in the spec.\n\n| Register | Use for | Durations | Overshoot | Stagger, total | Character |\n|---|---|---|---|---|---|\n| **UI micro** | product UI in a demo, buttons, toggles, cards | 80-450 ms | 0-5 % | 20-60 ms, under 400 ms | quick, functional, no bounce on UI |\n| **Brand film** (default) | launches, promos, reels, titles, stings | moves 300-800 ms, reveals 0.8-1.6 s | 0 % premium, 3-10 % energetic | 40-120 ms, about 500 ms | arrive slow, leave clean, still when landed |\n| **Energetic** | social hooks, sport, music-led cuts | 150-400 ms | 10-25 % on position or scale only | 30-60 ms | beat-driven, hard accents, contrast of pace |\n| **Handmade** | editorial, explainer, collage, Vox-like | on twos (hold each pose 2 frames at 24 fps) | none | per element, loose | stepped, tactile, never smooth corporate easing |\n\nChroma's own work defaults to **brand film, premium**: no overshoot, no glow, no bounce,\nlanded type dead still.\n\n## Core rules (the short version)\n\n**Easing**\n- Out for arrivals, in for exits, in-out for moves between positions and for camera. Linear only\n  for rotation, progress, timers and genuinely mechanical motion.\n- Use at least three different eases in a piece; no more than two tweens with the same ease and\n  duration in a scene. Everything on one ease at 0.5 s is the clearest sign of generated motion.\n- Arrivals take long-tailed ease-outs (expo or quart out). Exits are 40-50 % shorter than\n  entrances and ease in.\n- Springs: damping ratio 0.7-0.85 reads premium, 0.4-0.6 playful, under 0.3 cartoon. Position\n  and scale may overshoot; opacity, colour and numbers never do.\n\n**Choreography**\n- One hero per moment; at most a third of a group moves at once. Dim the others to 40-60 %.\n- Stagger by importance, not by layer order: letters 1 frame apart, words 60-120 ms, list items\n  40-80 ms, and keep a group's total stagger near 500 ms so it reads as one beat.\n- Nothing travels more than a third of the frame without an intermediate key or an arc.\n- After a group resolves, leave 100-200 ms of stillness; a landed title stays dead still.\n- First move 0.1-0.3 s in, never at frame 0 of a scene unless it is a cut-in.\n\n**Transitions**\n- Hand off, don't fade out then in: the outgoing and incoming motion happen together, with the\n  ease mirrored across the seam (in on the way out, out on the way in) and the fastest frames at\n  the cut. Match direction, axis and the sign of any scale change across the cut.\n- Three to five kinds of transition per film, each with a cause on screen. One primary for\n  60-70 % of seams. At most a third are hard cuts. Never crossfade between two different worlds.\n- Every transition has a midpoint frame worth looking at. A blank midpoint is a failure.\n\n**Type**\n- Readable text is at least 2.6 % of the frame's short side (28 px at 1080). Titles 4-9 % of\n  frame height; hero words can fill 60-90 % of the width.\n- Hold a line 0.5 s + 0.3 s per word; the last line at least 2 s; at most 6 words a line.\n- Text is still before it has to be read. Animate text with a device (mask, split, scan,\n  compress, assemble, path handoff), not opacity plus a 20 px slide on everything.\n\n**Pace**\n- The hook is readable by 0.8-1.2 s; frame 0 is never empty. Something new every 2-4 s.\n  Alternate dense and still beats; the slowest scene is about three times the fastest.\n- Over 3 s with nothing changing is a dead stretch. Any single treatment goes stale after about\n  6 s.\n\n**Sound**\n- Voice leads; music sits about 14 % under it and is carved around it, not just ducked. Social\n  mixes at \u221216 to \u221214 LUFS, peaks at \u22121 dBTP or lower. A hit's peak lands one frame after its\n  picture. Effects only for real on-screen causes.\n\n**Content**\n- Every name, date and number on screen comes from an approved list. Sample data carries a\n  visible \"illustrative data\" label.\n- Deletion test for every element: if removing it changes nothing, remove it.\n\n## Working in After Effects\n\n- Convert ms to frames at the comp's frame rate before keying (200 ms is 6 f at 30 fps, 4.8 f\n  at 24, so round to 5 and say so). Beat frames come from the beat index, never accumulated.\n- Cubic-bezier eases become AE keyframe influence and speed: the table is in\n  `references/timing-and-easing.md`. Apply them with `ae_set_keyframe_ease`; check them with\n  `ae_motion_review` (linear keys, abrupt starts and stops, overshoot, speed jumps).\n- Seed every random (`seedRandom(n, true)` in expressions) so any frame renders the same.\n- Use `ae_contact_sheet` for the sheets in step 5, `ae_check_legibility` and `ae_measure_text`\n  for type, `ae_loudness_check` for levels, `ae_check_delivery_file` on the render.\n",
-    "references/choreography.md": `# Choreography, cameras and transitions
-
-## Groups
-
-- **One hero per moment.** The hero leads, with the largest displacement. Everything else is
-  secondary or still; dim non-heroes to 40-60 % opacity when the hero needs the stage.
-- **Density:** with three or more elements, at most a third move at the same time. Two or three
-  moving things at once is the attention budget.
-- **Distance:** nothing travels more than a third of the frame without an intermediate key or an
-  arc.
-- **One origin direction** for a group. Counter-motion, when used, runs at 20-30 % of the main
-  speed.
-- **Shared trigger:** elements meant to start together start within 50 ms of each other.
-- **Overlap:** start the next element when the previous is 30-50 % done. Methodical work uses 0 %
-  overlap, brisk 25 %, fluid 50 %, rapid 75 %.
-- **Resolve:** 100-200 ms of stillness after the group lands, then the next idea.
-- **Containers first:** a shell opens before its content arrives; text waits until there is room.
-- **Shared elements travel:** a title that moves from one layout to another is the same layer
-  moving, never a duplicate fading in.
-- **Depth by speed:** foreground 1.0x, mid 0.5x, background 0.2x, far 0.1x. One vanishing point
-  for every layer.
-
-## Stagger
-
-| Kind | Delay | Total |
-|---|---|---|
-| Letters | 1 frame | |
-| Words | 60-120 ms | |
-| List items, cards, rows | 40-80 ms | |
-| Bars in a chart | 60-100 ms, fills 0.8-1.2 s | |
-| Micro (UI) | 20-40 ms | under 200 ms |
-| Standard | 50-100 ms | under 400 ms |
-| Dramatic | 100-200 ms | under 600 ms |
-
-- A group's total stagger stays near 500 ms so it reads as one beat; longer than that and it
-  reads as a list being read out.
-- Order by importance, not by layer order. Patterns: from the centre, from the edges, seeded
-  random. Same ease for the whole group; only the start times differ.
-- Path draws: stagger segments at 70-80 % of a segment's duration so the line reads as one stroke;
-  draw with linear for a pen-like trace.
-- Per-word kinetic type: the slide distance can decay per word (80, 60, 50, 25, 12 px), as if the
-  camera is settling.
-
-## Scene shape
-
-Build 0-30 %, breathe 30-70 % (one small thing alive), resolve 70-100 %. The breathe phase is
-where a hold must still show one sign of life (a progress creep, a light sweep, a slow drift on
-the background), never a title that keeps moving.
-
-**Loops** (stings, covers, GIFs): move 0-2.2 s, hold 2.2-6.6 s, return 6.6-8.0 s on an 8 s loop;
-the last frame equals frame 0 exactly, and the return eases back rather than snapping. For a GIF,
-rotate the loop so the first frame is the finished picture. For a short B-roll cut, keep only the
-active move (about 1.4 s) and hold the end.
-
-## Cameras
-
-- One camera, or one parent null, carries the move; the content never moves to fake a camera.
-- A camera move eases in-out (sine or quad). Phased moves (pull back, focus, push) step in scale,
-  with a very slow continuous drift so the frame is never dead still while the camera is "on".
-- Punch-in or Ken Burns: scale and position on a wrapper or precomp, never on the footage layer
-  itself. A still image on screen gets at least a 1.00 to 1.04 scale over its beat.
-- Rack focus: blur and dim the off-focus layers; the change runs with the push, in the same
-  window.
-- A late, slow push-in that starts after the viewer has read the frame looks generated. Push
-  while the eye is still arriving.
-
-## Transitions
-
-**Principle:** the outgoing and incoming motion happen at the same time and the motion is the
-handoff. Do not fade out, then fade in. Only the final scene has an exit of its own.
-
-- **Velocity match:** cut at the fastest frame. The exit eases in, the entry eases out, and the
-  speeds on either side of the cut agree within about 5 %. Direction, axis and the sign of any
-  scale change match across the cut (a push stays a push).
-- **One current:** pick the film's dominant seam direction and never run two consecutive seams in
-  opposite directions.
-- **Variety with a cause:** 3-5 kinds per film, each with something on screen that causes it.
-  One primary kind for 60-70 % of seams, one or two accents. At most a third of seams are hard
-  cuts. Never crossfade between two different worlds.
-- **Placement:** the opening transition is the most distinctive (0.4-0.6 s); between related
-  points use the primary (about 0.3 s); a topic change uses a different kind; the climax is the
-  boldest and fastest; the wind-down is gentle (0.5-0.7 s); the outro is the slowest and simplest
-  (0.6-1.0 s).
-
-| Energy | Duration | Ease | Blur crossfade |
-|---|---|---|---|
-| Calm | 0.5-0.8 s | sine in-out | 20-30 px over 0.8-1.2 s |
-| Medium | 0.3-0.5 s | quad or cubic | 8-15 px over 0.4-0.6 s |
-| High | 0.15-0.3 s | quart or expo | 3-6 px over 0.2-0.3 s |
-
-Presets: instant 0.15 s \xB7 snappy 0.2 s \xB7 smooth 0.4 s \xB7 dramatic 0.5 s \xB7 gentle 0.6 s \xB7 luxe
-0.7 s.
-
-**Recipes**
-- **Whip:** exit 400 px with 24 px blur over 0.3 s on cubic in; entry from the other side with the
-  blur clearing over 0.3 s. A short smear version is 0.13-0.3 s.
-- **Zoom-through:** exit scale 1.0 to 1.2 with 10 px blur (text) or 18-20 px (full frame) over
-  0.2 s, cubic in; entry scale 0.75 to 1.0 over 0.5 s, expo out. Through a button: track to it
-  over 0.6 s, then scale 8 % to 250 % over 0.35 s on a strong ease in.
-- **Object becomes the world:** the object grows over about 0.65 s while the surroundings blur
-  15 px.
-- **Morph:** one shape becomes the next meaning over about 0.2 s, cubic out, with a horizontal
-  blur from 12 px to 0. A shape changing is premium; two pictures crossfading is cheap. Leave a
-  faint ghost of the start state when it helps the read.
-- **Cut the curve:** partial travel of about 12 % of the frame (230 px at 1920), exit quart in
-  over 0.2-0.4 s, entry quart out.
-- **Colour flood:** about 0.4 s, sine or quad in-out.
-- **Dip cut:** darken the outgoing frame about 40 % for 3 frames, then hard cut.
-- **Iris from a click:** 0.15 s.
-- **Velocity-matched blur cut:** exit 0.33 s quad in with blur to 30 px; entry 1.0 s quad out from
-  30 px.
-- Blinds: calm 4 horizontal or 6 vertical; medium 6-8 or 8; high 12-16 or 16. Avoid visible
-  repeating patterns (tiles, grids, dot arrays) as transitions; organic noise is fine.
-
-**Feedback mapping:** "too fast" usually means slow the zooms and pans to about 0.7x, not
-everything. "Feels like slides" means enter the next scene through an object already on screen.
-
-## Motion primitives by meaning
-
-Choose the device by what the moment means, not from a menu of effects:
-
-| Meaning | Device |
-|---|---|
-| Disclosure, reveal | mask or matte reveal (not opacity) |
-| A route, a process, a connection | path draw |
-| One scene replacing another | clip or shape wipe with a real midpoint |
-| A list | stagger, with a hold after it |
-| A number | count up, then lock; the number is the largest thing on screen |
-| A change of state | morph, or the same element moving |
-| Emphasis | a highlight band swept on after the text lands, or one scale pulse to about 1.12 |
-
-Lines and connectors are anchored at both ends to something with a job, or replaced by a signal
-on the component itself (a dot, an edge highlight, a progress strip).
-`,
-    "references/review.md": "# Review: measure, then look\n\nTrust the numbers over your eye, then use your eye for what numbers can't see.\n\n## 1. Measure\n\nRun these before anyone watches it. Each has a fix.\n\n| Check | Fails when | In AE (chroma-ae) |\n|---|---|---|\n| Linear spatial keys | position, scale or rotation of a non-mechanical element moves at constant speed | `ae_motion_review` |\n| Abrupt start or stop | speed jumps from or to zero without an ease | `ae_motion_review` |\n| One ease everywhere | more than two tweens in a scene share the same ease and duration | `ae_get_keyframes` across layers |\n| Wrong direction | an entrance eases in, or an exit eases out | `ae_get_keyframes` |\n| Overshoot where it shouldn't | opacity, colour or a counting number overshoots | `ae_motion_review` |\n| Exit too long | an exit is not 40-50 % shorter than its entrance | keyframe spans |\n| Stagger | sibling start offsets outside the table, or the group spread far over 500 ms | `ae_stagger` plan / keyframe starts |\n| Density | more than a third of a group moving at once | keyframe overlap |\n| First move at 0 | a scene's first move starts on its first frame | keyframe starts |\n| Unread line | a text layer is on screen for less than 0.5 s + 0.3 s per word | text layer in/out and word count |\n| Text below the floor | text under 2.6 % of the short side at its smallest on-screen scale | `ae_check_legibility`, `ae_measure_text` |\n| Outside safe zones | text or logo outside title-safe or the platform's bands | `ae_check_legibility`, `ae_house_style_check` |\n| Overlap | text overlapping text or the subject | `ae_check_text_overlap` |\n| Dead stretch | over 3 s with nothing changing | per-frame change across the timeline |\n| First frame empty | frame 0 is black, empty or a lone logo | `ae_snapshot_frame` at 0 |\n| Silent film | over 15 s with no sound | `ae_audio_analyze` |\n| Loudness | outside \u221216 to \u221214 LUFS or peaks over \u22121 dBTP | `ae_loudness_check` |\n| Loop seam | the last frame of a loop differs from frame 0 | `ae_compare_frames` |\n| Nothing moves | the biggest change against frame 0 is near zero in a \"motion\" piece | `ae_compare_frames` |\n| Late or out of order | an element appears after its intended time, or before one it should follow | markers against layer in-points |\n| Facts | a name or number on screen isn't on the approved list | text layers against the list |\n| Delivery | duration, fps, size, codec, colour range or audio streams differ from the spec | `ae_check_delivery_file`, `ae_verify_render` |\n\n## 2. Look\n\nThree contact sheets:\n\n1. **Beats:** each scene just after it starts, at its middle, and at every beat or hit.\n2. **Seams:** a strip across every cut, from \u22120.2 s to +0.2 s. Look for a jump in position,\n   scale or colour at the seam, a speed mismatch, and a blank midpoint.\n3. **Phone:** the beat frames at 360 px wide, with the sound off.\n\nDescribe each beat frame as a stranger would, in one sentence. Ask: does it read as what it is?\nDoes the subject separate from the background? Is anything you'd have to explain? Would the\npictures alone tell the story? Then the screenshot test: a good motion piece loses meaning when\nreduced to stills; slides don't.\n\nUse the rendered file for this, not the preview: the two can differ. Pull the same frames from\nthe render and compare them.\n\n## 3. Write notes\n\nOne line each:\n\n```\nt=4.2s \xB7 headline \xB7 lands then keeps scaling \u2192 stop the scale key at 4.0s \xB7 keep the ease and timing\n```\n\nRank them **P0** (breaks the read), **P1** (weakens it), **P2** (polish). Don't score out of 10.\nReport only what you actually saw; if there is nothing, say so. If the film feels busy, remove a\nthird of the motion before adding anything.\n\nOptionally ask a fresh agent to critique from only the brief and the sheets, without seeing the\nbuild, then compare.\n\nEnd with a short delivery note: the calls made, what was measured and what was only looked at,\nthe weakest shot, and any warnings deliberately kept and why. Every \"pass\" names the frame and\ntime it was checked on.\n\n## 4. Learn\n\nEach defect found late gets a cause and a rule: add it to the project's `MOTION.md` banned list\nor to the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and\n`ae_taste_rules` keep these per project.\n\n## Looks generated\n\nThe tells. Any of these in a piece needs a reason.\n\n- Everything fades and slides up; every scene enters the same way; the same ease at 0.5 s on\n  everything.\n- Titles that keep drifting, breathing or scaling after they land; floating or pulsing loops on\n  titles or UI as fake life.\n- Bounce on UI; click rings; typewriter headlines (typing belongs inside an input box); glow and\n  bloom as decoration; gradients on text.\n- A dark void with small centred things; purple-to-blue backgrounds; glass cards; three cards in a\n  row; grids of KPI tiles; HUD corners; a logo docked in a corner.\n- Grey placeholder bars, stock icons, emoji, clip art, rockets and sparkles.\n- A late, slow push-in after the frame has been read.\n- Crossfades between unrelated worlds; a fade out then a fade in at every cut.\n- A pie chart, a legend, gridlines.\n\n## Symptoms to fixes\n\n| It feels | Try |\n|---|---|\n| Robotic | ease every spatial key, add arcs, offset starts by 50-150 ms |\n| Cheap or flat | a secondary layer, follow-through, 3-10 % overshoot on position or scale (not in premium) |\n| Too slow | shorten holds before shortening moves; check the duration tier for the register |\n| Too fast | slow the zooms and pans to about 0.7x, leave the rest |\n| Like slides | enter each scene through an object already on screen; vary the entrances |\n| Busy or distracting | one hero per moment; remove a third of the motion |\n| No personality | pick a register and a signature ease and use it for 80 % of moves |\n| Inconsistent | one duration palette, one entrance pattern, the same ease family per group |\n",
-    "references/sound-and-captions.md": "# Sound and captions\n\n## Voice\n\n- Narration runs 2.2-2.5 words a second. A scene of about 9 s carries about 19 words, 26 at most.\n  A 30-90 s piece is about 155 words or fewer.\n- Script first, then real timings: the recorded (or synthesised) voice's word timestamps set the\n  scene boundaries, not the written estimate. If the voice runs longer than the picture, trim the\n  script; never stretch the motion to fill.\n- Write numbers as they are spoken.\n\n## Music and effects\n\n- Voice leads. Music under voice sits at about 14 % volume and is **carved** (an EQ dip where the\n  voice lives, around 1-4 kHz), not just ducked. Drop the score entirely while the voice must be\n  heard clearly.\n- Music enters on its strongest bar and ends on a bar line with a short fade. Looping beds: 0.4 s\n  fade in, 1.5 s fade out. Anything over 15 s that tells a story gets a bed plus effects.\n- Effects only for real causes on screen: a click, a whoosh on a cut, a key tick, a pop, one\n  riser into the payoff. Each hit sits 3-6 dB above the bed. Rotate two or three takes of a\n  repeated sound.\n- Timing: a sound's peak lands one frame after its picture. A move that lands on a hit starts\n  40-190 ms early; a reaction starts 0-45 ms after it.\n- A bed whose energy is mostly under 150 Hz disappears on phone speakers.\n- A generated score is possible in code (low bed, a hit per shot, a lift at the end): kick as a\n  falling sine, hats as filtered noise, an impact as sub plus noise with a short decay.\n- Audio-reactive motion stays micro: text and logos pulse at most 5 % in scale, backgrounds\n  10-30 %. No equaliser bars, no strobing.\n- Never claim a beat analysis that did not happen; a hand-made beat map is fine if it says so.\n\n## Levels\n\n| Target | Value |\n|---|---|\n| Social and web mix | \u221216 to \u221214 LUFS integrated |\n| True peak | \u22121 dBTP or lower |\n| Speech level in a clean recording | roughly \u221226 to \u221216 dB |\n| Broadcast | the platform's spec (EBU R128 \u221223 LUFS, ATSC A/85 \u221224 LKFS) |\n\nEQ starting points: high-pass at 80 Hz for rumble; reduce mud at 250 Hz, \u22123 dB, Q 1.2; reduce\nboxiness at 400 Hz, \u22123 dB; clarity at 3 kHz, +2.5 dB; soften harshness at 3.2 kHz, \u22123 dB.\nSubtract before adding; the limiter goes last.\n\n## Captions\n\nThe caption rules (standards, reading speed, line breaks, speakers, file formats, tools) live in\nthe `captions` skill. This section covers only how captions meet the motion.\n\n- Time a caption to the speech, then check it against the beat grid: a caption change that lands\n  within a few frames of a cut or a hit looks planned; one that lands just off it looks like a\n  mistake. Move the caption, not the cut.\n- Keep captions out of the action: not over the speaker's mouth or eyes, the hero, or the\n  platform UI. Give them one fixed home so the eye learns where to look.\n- Caption motion is quiet. A fade or a short rise of 100-150 ms is enough; save big moves for\n  the hero. A word highlight starts a frame or two early.\n- One caption style per film: same font, size, colour roles and box. Change it only with the\n  scene, and on purpose.\n- Over footage with a busy background, use a backing box (60% black or more) before reaching for\n  blend modes.\n- Check captions in the silent pass: the film should work with the sound off.\n\n## Review with and without sound\n\nThree passes: **silent** (can the story be followed with the sound off, at phone size?),\n**audio** (do the hits land on their causes?), **frame** (is each hit frame readable as a\nstill?). Say which of these were measured and which were only judged by eye or ear; a loudness\nreading is a measurement, \"the mix sounds fine\" is not.\n",
-    "references/spec.md": "# The spec: MOTION.md\n\nEvery piece gets a `MOTION.md` beside its project (in AE projects, next to the `.aep`). It turns\nthe brief's adjectives into numbers, and it is what the review checks against. Read an existing\none before touching the piece; if the brand has one, copy it in and only add the piece's beats.\n\nFill every field. Where the answer is unknown, write `ASK ME`; never invent a colour or a fact.\n\n```markdown\n# MOTION.md: <piece name>\n\n## Goal\nOne sentence: what the viewer feels or knows at the end.\nAudience: ...   Platform: ...   Sound: on / off by default\n\n## Format\nSize: 1920x1080 | 1080x1920 | 1080x1350 | 1080x1080     Fps: 24 | 25 | 30 | 60\nLength: ... s    Music: ... BPM (or none)    Safe zones: see type-and-layout.md for the format\n\n## Register\nbrand film / premium     (UI micro | brand film | energetic | handmade; at most a 90/10 mix)\n\n## Motion language\nSignature ease: (0.4, 0, 0.2, 1)  for about 80 % of moves\nArrival ease: expo out    Exit ease: cubic in, 40-50 % shorter than entrances\nCamera ease: sine in-out\nDurations: short 300 ms / medium 500 ms / long 800 ms   (in frames: ... / ... / ...)\nStagger: words 80 ms, items 60 ms, group total about 500 ms\nOvershoot: 0 % (position and scale only, never opacity, colour or numbers)\nEntrance pattern: mask reveal from below\nTransitions: primary = <kind> for most seams; accents = <kind>, <kind>; hard cuts at most 1/3\nMotion blur: fast moves only\n\n## Look\nColours (hex, with a role each): background ..., text ..., accent ..., data ...\nType: display <font> <weight>, body <font> <weight>; title ... px, body ... px, floor 2.6 % of short side\nTexture: grain / none     Background: never flat #000\n\n## Facts\nThe approved names, dates and numbers. Nothing else appears on screen.\nSample data: labelled \"illustrative data\" on every frame it appears.\n\n## Banned\nFive things this piece must never do (start from review.md \"Looks generated\").\n\n## Beats\n| # | Time (s or beats) | Role | On screen | Hero frame at | Enter / lock / exit / bridge | Sound |\n|---|---|---|---|---|---|---|\n| 1 | 0-1.2 | hook | ... | 0.8 | ... | hit at 0.8 |\n\n## Checks\nThe measured checks in review.md that apply, and any extra ones for this piece.\n```\n\n## Brand defaults\n\nFor Chroma's own pieces, the register is brand film, premium: signature ease (0.4, 0, 0.2, 1),\nno overshoot, no glow or bounce, type still once landed, colours and fonts from\n`chroma-brand-guidelines`, and the brand's spectrum used once per piece.\n",
-    "references/story-and-pacing.md": "# Story, structure and pacing\n\n## The brief\n\nBefore anything is built, the brief answers:\n\n- **Intent:** what the viewer feels or knows at the end, in one sentence.\n- **Essence:** the core point, the main tension, the emotional centre, the one word to amplify,\n  one visual metaphor.\n- **Format:** size, fps, length, platform, safe zones, sound on or off by default.\n- **Facts:** the approved list of names, dates and numbers that may appear.\n- **Arc** (below), **risks**, and **what must not happen**.\n\nThen a beat sheet: for each beat its time range, on-screen text, the hero-frame time (the frame\nthat has to work as a still), how text enters, locks, is emphasised, exits and bridges to the\nnext beat, and what would be lost if the motion were removed. Show it and wait for approval.\n\nTreat a short prompt as a seed: expand it into a world, a story, keywords, colour, type, shapes,\ncamera and sound, but anything the user specified wins. Don't settle on the safe option.\n\n## Arcs\n\n| Length | Arc |\n|---|---|\n| 10 s | hook, tension, reveal, CTA |\n| 15 s | hook, tension, reveal, proof, CTA |\n| 30 s | pattern interrupt, conflict, reveal, proof, outcome, CTA |\n| Launch, 20-45 s | hook 8 %, tension 12 %, reveal 8 % (placed 20-30 % in), proof 40 %, payoff 20 % (placed 60-80 % in), claim 8 %, end card 8 % (holds 2-3 s) |\n\nNarrative roles for scenes: hook, problem, product intro, key feature, benefits, social proof,\nCTA, brand outro. A product promo climbs a ladder: pain, mechanism, proof, confidence, CTA.\n\n**Reference durations:**\n- 15 s promo: hook 0-3 s, proof 3-11 s at about 2.5 s a point, end card 11-15 s.\n- 45 s launch: 0-4, 4-9, 9-17, 17-22, 22-32, 32-38, 38-45 s; the CTA holds at least 3 s.\n- Apple-style product film: 6-8 scenes of about 2.5 s.\n- Explainer: 8-14 shots, one sentence each; the question shown big and a first surprise within\n  5 s.\n\n## Pacing\n\n- **Hook:** the first readable thing by 0.8-1.2 s (about 0.5 s for an unnarrated sting). The\n  first 0-2 s name the first place the eye goes, the largest word or object, and a motion event\n  that stops the scroll. The first 2 s are the densest. Frame 0 is the thumbnail: never black,\n  never a lone logo.\n- **Rhythm:** shots average 1.8-3 s; montage cuts 0.13-0.8 s; a product demo holds one framing\n  7-10 s; vertical shots 1-2 s with a new beat every 2-4 s. Hold 0.3-0.75 s before a payoff.\n- **Contrast of pace:** fast, stop, explode; dense, release. Alternate high-motion and still\n  beats, and don't give every beat the same length. The slowest scene is about three times the\n  fastest.\n- **Staleness:** something new every 2-4 s. Over 3 s with nothing changing is a dead stretch. A\n  static card dies after about 8 s (stage a reveal inside anything over 15 s). Any single\n  treatment goes stale after about 6 s. Over a talking head, one card every 6-8 s (under a\n  minute), 8-12 s (up to 3 min), 12-20 s (up to 10 min).\n- **Pattern interrupt:** past about 2.5 s, change exactly one thing.\n- **Holds:** title 0.6-1.2 s after it lands \xB7 proof or stat 0.8-1.5 s \xB7 CTA at least 1 s and the\n  calmest hold in the film \xB7 after-state of a transformation at least 1.2 s.\n- **Music-led:** every cut, impact, title entrance and camera switch sits on a beat, half beat or\n  quarter beat. Write times in beats, not seconds.\n\n## Scene recipes\n\n- **Stat:** the count runs 1.2-1.6 s on a decelerating ease, then holds; a ring or bar finishes\n  with the count; the label appears after the number lands (value, then meaning). About 4-6 s in\n  all. No overshoot.\n- **Logo reveal:** 3-5 s. Vector logos draw on; raster logos reveal through a mask or a scale.\n  An underline or light sweep, then hold. Export with alpha for stings.\n- **Lower third:** 3-6 s. A bar wipes in from the left (scale X 0 to 100 %), the text slides up\n  behind it, hold, then slide out. Bottom 30 %, title-safe, alpha.\n- **Highlight a phrase:** the sentence slides up 52 px over 0.8 s (quart out), and after it has\n  settled a highlight band sweeps left to right over 0.5-1.5 s scaled to the phrase length. The\n  text is never zoomed to emphasise it.\n- **Title card (the breather):** one move, then a still hold of 3-5 s.\n- **Kinetic beat slam:** one beat list drives every entrance; each phrase gets its own entrance\n  (scale slam, side snap, rise and rotate), never the same punch-in reused; hits 0.35-0.6 s,\n  exits 0.25 s or less; end on a locked final frame.\n- **Press and success:** container scale 0.9 to 1.0 with 5-10 % overshoot over 200 ms, a tick\n  drawn over 150 ms starting 100 ms later, 400-500 ms in all.\n- **Loading or dashboard build:** skeleton at 0, hero at 100-250 ms, widgets from 200 ms at 60 ms\n  apart, chart at 350 ms, all landed by 500 ms, ambient from 650 ms.\n\n## Variants and references\n\n- Build the first 10 s in two or three styles and choose before building the rest.\n- Breaking down a reference in five lines: pace, what changes, type, colour and light, the one\n  idea. Take moves from a reference video and the look from a still; never copy a logo, copy or\n  palette. Note the exact source, at least three observed visual properties and what must not\n  drift from the story.\n",
-    "references/timing-and-easing.md": "# Timing and easing\n\n## Durations\n\n**By element (UI register):** tooltip 80-120 ms \xB7 button or toggle 120-180 ms \xB7 icon\n150-250 ms \xB7 card 200-350 ms \xB7 modal 300-400 ms \xB7 page 400-600 ms \xB7 dramatic reveal\n600-1200 ms \xB7 ambient loop 2-20 s. Hover under 100 ms, press under 150 ms, settle 200-300 ms,\nerror shake 300-400 ms with 2-3 swings of \xB110-15 px.\n\n**By speed tier (film register):** fast 0.15-0.3 s (energy) \xB7 medium 0.3-0.5 s \xB7 slow\n0.5-0.8 s (luxury) \xB7 very slow 0.8-2.0 s (cinematic). A fast move across the frame is\n0.3-0.6 s. A premium reveal is 0.8-1.6 s. A tween over 2.0 s is usually too slow unless it is a\ncamera drift or an ambient loop.\n\n**By distance:** scale the base duration by 0.8x at 50 px, 1.0x at 100 px, 1.3x at 200 px,\n1.6x at 400 px, 1.8-2.0x across the full frame.\n\n**By material:** rigid 1.2x and no overshoot \xB7 elastic 0.8x and 15-25 % \xB7 fluid 1.5x and 5 % \xB7\npaper 1.0x and 3-5 % \xB7 gas 2.0x and none \xB7 glass 0.9x and none.\n\n**Exits** are 40-50 % shorter than the entrance (0.4 s in, 0.25 s out) and ease in. **Landing\nis longer than leaving.** If entrances feel snappy to the point of glitching, slow the whole\npiece by about 1 s before tuning single moves.\n\n## Brand identity in three constants\n\nA piece (or a brand) has one **signature ease** used for about 80 % of moves, a **three-tier\nduration palette** (for example 200 / 300 / 450 ms) and **one entrance pattern**. Everything else\nis an accent. Write all three in the spec.\n\n| Archetype | Durations | Signature ease | Overshoot |\n|---|---|---|---|\n| Premium | 350-600 ms | (0.4, 0, 0.2, 1) | 0 % |\n| Corporate | 200-400 ms | (0.2, 0, 0, 1) | 0-3 % |\n| Playful | 150-300 ms | back out | 10-20 % |\n| Energetic | 100-250 ms | expo out | 15-30 % |\n\n## Ease by role\n\n| Role | Ease | Bezier |\n|---|---|---|\n| Arrival, hero or title | expo out / quart out | (0.16, 1, 0.3, 1) / (0.25, 1, 0.5, 1) |\n| Ordinary arrival | quad or cubic out | (0.2, 0, 0, 1) |\n| Exit | cubic in | (0.3, 0, 1, 1) |\n| Move between positions | cubic in-out | (0.65, 0, 0.35, 1) |\n| Camera, colour flood, crossfade | sine or quad in-out | (0.37, 0, 0.63, 1) |\n| Zoom-through, push into a cut | cubic in, strong | (0.5, 0, 0.75, 0) |\n| Ambient loop | sine in-out | (0.37, 0, 0.63, 1) |\n| Typing, counters, stepped looks | hold keys / steps | n/a |\n| Rotation, progress, timers | linear | (0, 0, 1, 1) |\n\nNamed presets worth keeping: Material standard (0.2, 0, 0, 1), emphasised (0.05, 0.7, 0.1, 1),\ndecelerate (0, 0, 0, 1), accelerate (0.3, 0, 1, 1); Apple (0.25, 0.1, 0.25, 1); gentle float\n(0.4, 0, 0.2, 1).\n\n**Emotion to motion:** joy, back out at 200-400 ms \xB7 calm, sine at 500-1000 ms \xB7 urgency, ease\nout at 100-200 ms \xB7 sadness, cubic in-out at 600-1200 ms \xB7 surprise, expo out at 150-300 ms \xB7\nelegance, (0.4, 0, 0.2, 1) at 400-700 ms. Angular paths read tense, curved friendly, rising\ngrowth, horizontal progress.\n\n## Springs and overshoot\n\n- Damping ratio 1.0 never bounces \xB7 0.7-0.85 premium \xB7 0.4-0.6 playful \xB7 under 0.3 cartoon.\n- Back-out strength: 1.2 elegant \xB7 1.7-2.0 the usual pop \xB7 2.5 playful.\n- Overshoot budget by context: success 5-10 % \xB7 feedback 2-5 % \xB7 celebration 15-25 % \xB7 error 0 %\n  \xB7 premium 0 %.\n- Only position and scale may overshoot. Opacity, colour and counting numbers never do (an\n  overshooting number reads as wrong data).\n- Press and release: scale 0.88 / 0.92 / 0.96 (dramatic / default / subtle), never below 0.85 or\n  above 0.98; press straight in, release on a spring.\n\n## Classic principles, with numbers\n\n- **Anticipation:** 100-200 ms at 10-20 % of the move, opposite direction. Skip it on moves\n  under 150 ms.\n- **Squash and stretch:** squash [1.2, 0.8], stretch [0.85, 1.15]; impact 2-4 frames, recovery\n  4-8 frames. Keep volume roughly constant.\n- **Follow-through:** children lag 50-150 ms; trailing parts stop 100-200 ms after the lead.\n- **Arcs:** push the path midpoint 10-20 px off the straight line.\n- **Exaggeration:** playful 15-25 % \xB7 energetic 20-30 % \xB7 corporate 0-5 % \xB7 premium 0 %.\n- **Layers of motion:** primary at 100 % amplitude; secondary at 30-50 %, 50-100 ms later, on a\n  different ease; ambient at 10-20 % (only on backgrounds, never on titles or UI).\n\n## Ambient (backgrounds only)\n\nBreathing scale 0.98-1.02 over 2-4 s (beyond \xB15 % it demands attention) \xB7 float \xB15-15 px over\n3-5 s, with layered periods such as 3.5 / 4.0 / 5.5 s so elements never sync \xB7 gradient shift\n8-20 s \xB7 shimmer sweep 1.5-2.5 s with 2-5 s between sweeps \xB7 slow background orbit 3-5\xB0 a\nsecond \xB7 fewer than 20 particles \xB7 ambient energy at most 20 % of the primary motion.\n\n## Motion blur\n\nOnly on fast, short moves (slams, whips, scale punches). Blur peaks at the fastest frame and\nreaches 0 at the settle, on the same ease and window as the move: 6-12 px on text-sized\nelements, 15-20 px full-frame, horizontal-only on a horizontal move. Never on text being read,\nslow moves or fades.\n\n## Milliseconds to frames\n\n| ms | 24 fps | 25 fps | 30 fps | 60 fps |\n|---|---|---|---|---|\n| 100 | 2.4 \u2192 2 | 2.5 \u2192 3 | 3 | 6 |\n| 150 | 3.6 \u2192 4 | 3.75 \u2192 4 | 4.5 \u2192 5 | 9 |\n| 200 | 4.8 \u2192 5 | 5 | 6 | 12 |\n| 250 | 6 | 6.25 \u2192 6 | 7.5 \u2192 8 | 15 |\n| 300 | 7.2 \u2192 7 | 7.5 \u2192 8 | 9 | 18 |\n| 400 | 9.6 \u2192 10 | 10 | 12 | 24 |\n| 500 | 12 | 12.5 \u2192 13 | 15 | 30 |\n| 800 | 19.2 \u2192 19 | 20 | 24 | 48 |\n| 1000 | 24 | 25 | 30 | 60 |\n\nRound to whole frames and keep keys on whole frames (sub-frame keys render unpredictably).\nUnder 24 fps a 100 ms move is two frames and reads as a cut; give it at least three.\n\n**Beat grid:** frames per beat = fps \xD7 60 / BPM. Compute beat *n* as `round(n \xD7 fps \xD7 60 / BPM)`,\nnever by adding a rounded beat repeatedly: at 128 BPM and 30 fps that drifts 2 frames in 32\nbeats. Cut on the beat, change layout on the bar.\n\n## Cubic-bezier to After Effects keyframe ease\n\nA bezier (x1, y1, x2, y2) between key A and key B, with the value changing by \u0394 over duration D\n(so the average speed is \u0394 / D):\n\n- **A, outgoing:** influence = x1 \xD7 100 %, speed = (y1 / x1) \xD7 \u0394 / D.\n- **B, incoming:** influence = (1 \u2212 x2) \xD7 100 %, speed = ((1 \u2212 y2) / (1 \u2212 x2)) \xD7 \u0394 / D.\n\nAE influence must be between 0.1 % and 100 %. A bezier with y outside 0-1 (back, elastic) has no\ntwo-key equivalent: add an overshoot key (for example 105 % at 70 % of the time, then settle) or\nuse a spring expression.\n\n| Ease | A out (influence / speed) | B in (influence / speed) |\n|---|---|---|\n| AE Easy Ease | 33.33 % / 0 | 33.33 % / 0 |\n| (0.2, 0, 0, 1) standard | 20 % / 0 | 100 % / 0 |\n| (0.4, 0, 0.2, 1) premium | 40 % / 0 | 80 % / 0 |\n| (0.16, 1, 0.3, 1) expo out | 16 % / 6.25 \xD7 avg | 70 % / 0 |\n| (0.25, 1, 0.5, 1) quart out | 25 % / 4 \xD7 avg | 50 % / 0 |\n| (0.3, 0, 1, 1) exit | 30 % / 0 | 0.1 % / 2-3 \xD7 avg (it leaves at speed; match the next shot's entry speed) |\n| (0.65, 0, 0.35, 1) in-out | 65 % / 0 | 65 % / 0 |\n\nFor multi-dimensional spatial properties, apply the ease to the speed graph (the whole move),\nnot per axis, unless the dimensions are separated.\n",
-    "references/type-and-layout.md": '# Type, layout and colour\n\n## Sizes\n\n**Floor:** readable text is at least 2.6 % of the frame\'s short side: 28 px at 1080, 50 px at\n1920 wide in a vertical. Check every text layer at its smallest scale on screen.\n\n| Role | Landscape 1920x1080 | Notes |\n|---|---|---|\n| Hero word | fills 60-90 % of the width | 1-2 words |\n| Title | 4-9 % of frame height (64-120 px) | at most 6 words a line |\n| Quiet line, subtitle | 2.5-4 % of height | |\n| Body | 28-42 px | 1-2 lines |\n| Label | 18-24 px only if it is not meant to be read; otherwise 28 px+ | |\n\n- Portrait type is landscape \xD7 1.3 (titles \xD7 1.35, stats \xD7 1.4).\n- Social feed headlines 90 px or more on 1080 wide; full-screen viewing headlines 60 px+, body\n  20 px+ is the absolute floor and only for viewing at full size.\n- Vertical title tiers by line length (1080x1920): 1 short line 118-156 px, line height\n  0.95-1.05 \xB7 a longer single line 96-118 px \xB7 two short lines 78-96 px \xB7 two longer lines\n  62-78 px \xB7 three lines or legal copy 48-62 px. Support text 30-44 px, CTA 28-40 px. 24-48 px\n  between title and support, 40-72 px between support and CTA, at least 72 px from a text block to\n  the edge of its field.\n- Tracking at display sizes \u22120.03 to \u22120.05 em. Weight contrast 300 against 900, not 400 against\n  700. Light text on dark: body weight about 350 and line height 0.05-0.1 more.\n- Numbers that count use tabular figures and round to the displayed precision.\n- Never let the text box be wider than the frame allows: fit it (`ae_fit_text`), don\'t rely on\n  manual line breaks in body copy.\n\n## Reading time\n\n- Hold a line 0.5 s + 0.3 s per word. The last line holds at least 2 s. A one- or two-word chapter\n  line can hold 0.4 s. A key element stays readable at least 0.3 s even in a montage.\n- A typographer\'s check: 3 s on screen must be readable in 2.\n- One line on screen at a time for titles (explainers can run to about 10 words).\n- Text is still before it has to be read. A landed title does not drift, breathe or scale.\n- Exit with a 0.13-0.25 s blur-out or a mirrored move, not a long fade.\n\n## Copy on screen\n\n- One idea per beat. Short, strong words; at most about five words on screen for social.\n- Kinetic type: 3-7 words a scene, 1-2 emphasis words, scenes tagged hook, build, punch, resolve.\n- On-screen text is shorter than the voiceover saying it.\n- Avoid launch clich\xE9s in copy: "introducing", "meet", "unlock", "seamless", "supercharge".\n\n## Safe zones\n\n| Format | Keep text and logos |\n|---|---|\n| Any | inside an 80 % title-safe box (10 % in from each edge) |\n| 16:9 captions | 80-120 px above the bottom |\n| 9:16 reels and shorts (1080x1920) | safe on TikTok, Reels and Shorts: x 120-888, y 288-1248 (approximate, from ad specs; per-app zones in the `captions` skill); below y 840 keep clear of the right rail (end text by x 780); headline around y 360-520 |\n| 9:16 promo layout | CTA, subtitles and proof above the bottom 15 %; the main title above the bottom 22 %; avoid the top 8-10 % |\n| Lower third | inside the bottom 30 %, inside title-safe |\n| Picture-in-picture | inset 28 px from the edges |\n\nBelow y 1248 on a vertical, only texture.\n\n## Layout\n\n- The hero of a shot fills at least 40 % of frame height or width (60-70 % for a single-object\n  shot). Small objects floating in empty space look like a template.\n- At least three layers per scene: background, content, accents. Two focal points at most. Anchor\n  things to edges rather than centring everything.\n- Write the layout as rectangles before building: text box, subject box, quiet zone, safe bottom,\n  motion bounds. A vertical text side often takes 42-48 % of the width as a quiet zone with the\n  subject opposite it, or the subject in the central 60 %.\n- Three or more beats with the same text box, the same entrance and the same rhythm look like\n  slides; change one of them.\n- Hook frames on short vertical pieces put the text impact in the centre or upper centre; keep\n  the lower half for CTA, proof and subject.\n- Overshooting or pulsing elements need clearance at their largest size.\n- Data: one number at a time, the biggest thing on screen, with a proportional visual (bar, ring).\n  Related stats share one visual space; only the value changes. Build a chart in reading order:\n  axis, reference line, data drawing in, one annotation. Highlight one series and grey the rest.\n  Avoid pie charts, dual axes, legends, gridlines and dashboards of six or more panels. Values\n  never change during a morph between chart types. Lines are drawn, not faded in.\n\n## Colour\n\n- Never a flat #000 background, and no full-screen linear gradients on dark: they band in H.264.\n  Use a solid with a glow, or a radial.\n- Atmosphere sits at 15-25 % opacity; 5 % vanishes after compression. Focal elements at full\n  saturation. Tint the neutrals.\n- Contrast for text meets WCAG AA (4.5:1 body, 3:1 large).\n- Move into the "success" colour rather than starting there; flash an error colour, then settle.\n- Over footage, pick the text blend by the brightness behind it: under 60 (of 255) screen, 60-180\n  overlay, over 180 normal with an opaque colour. Plain subtitles over anything brighter than 60\n  get a 30-40 % scrim sized to the text, never a full-width bar.\n'
-  }
-};
-var MCP_SKILLS = [
-  {
-    dir: "ae-extendscript",
-    name: "ae-extendscript",
-    frontmatter: { "name": "ae-extendscript", "description": "How to write ExtendScript that the chroma-ae MCP will accept and run safely in After Effects: code for ae_run_jsx and for saved skills run by ae_skill_run. Covers ES3 syntax limits (no let, const, arrow functions, template strings, class, for...of, chained ternaries; no native JSON), how the code is wrapped and what it returns, the mutates and expect parameters, undo groups, read-back after a write, stale frames from saveFrameToPng, app.executeCommand, timeouts, the safety lint (what it refuses and which tool to use instead) and when to use a dedicated tool instead. Load before calling ae_run_jsx or ae_skill_save, when a script is refused as not ES3 or by the safety lint, when ExtendScript misbehaves silently, or when asked to script After Effects, run JSX or automate something no dedicated tool covers.", "metadata": { "version": "1.0.0" } },
-    files: [
-      { "path": "SKILL.md", "sha256": "f0f103c62debac26b937d4922a25adc79bfe49082f50cd753698fcbc6428480c", "size": 14806 }
-    ]
-  },
-  {
-    dir: "ae-fonts",
-    name: "ae-fonts",
-    frontmatter: { "name": "ae-fonts", "description": "Find, check and replace fonts in After Effects with the chroma-ae MCP (ae_fonts), and deal with the font warnings. Load for: missing font, font substitution, substituted font, replace font, swap a font project-wide, which fonts does this project use, is this font installed, does the font have the glyphs (Turkish, Cyrillic, Arabic), Unknown BIB Error, cannot access font, ATM Parse Error, CoolType, Adobe Fonts not syncing, duplicate or damaged fonts, a popup that blocks scripts after a font change, ae_busy with a font popup.", "metadata": { "version": "1.0.0" } },
-    files: [
-      { "path": "SKILL.md", "sha256": "7c55f57e9c782f0b18ea2a474e69c51e4f1cffe669fbd64a4aff4cca9f63e40d", "size": 14517 }
-    ]
-  },
-  {
-    dir: "ae-live-session",
-    name: "ae-live-session",
-    frontmatter: { "name": "ae-live-session", "description": "How to work in After Effects through the chroma-ae MCP while a person is editing the same project live: inspect before writing, target guards (expect), checkpoints and undo, write outcomes (applied, no_op, not_applied, unknown) and the quarantine, idempotency keys, the single-writer queue and busy or Stop refusals, popups and the dialog rules (ae_dialogs, ae_dialog_respond), asking the user (ae_plan, ae_ask_user), long renders (render queue, aerender, render lock, the AE 26.3 render hang), and saving. Load at the start of any session that changes an open After Effects project, after a timeout, busy, queued, guard or Stop refusal, when a popup appears, before starting a render or saving, or when the user says they are working in After Effects at the same time.", "metadata": { "version": "1.0.0" } },
-    files: [
-      { "path": "SKILL.md", "sha256": "76704385cc1a795b366baf60b7268fbec989c7787962bbce013a9ff2963faa7a", "size": 17579 }
-    ]
-  },
-  {
-    dir: "captions",
-    name: "captions",
-    frontmatter: { "name": "captions", "description": "Make, check and ship captions and subtitles that meet a published standard: transcribe, chunk, time, break lines, style, QA and export. Use for captions, subtitles, SDH, closed captions, open captions, burn-in, SRT, VTT, WebVTT, TTML, IMSC, SCC, karaoke captions, word highlight, kinetic captions, social captions, TikTok / Reels / Shorts captions, transcript, transcribe, Whisper, ElevenLabs Scribe, reading speed, cps, line breaks, caption QA, safe zone, Netflix / BBC / DCMP / Ofcom standards, accessibility and WCAG, in After Effects (chroma-ae MCP), Premiere, Remotion, HyperFrames or any other tool. Trigger phrases: 'add captions', 'subtitle this', 'caption this reel', 'burn in subtitles', 'make an SRT', 'check these captions', 'too fast to read', 'TikTok captions', 'word by word captions', 'accessible captions'.", "metadata": { "version": "1.0.0", "sources": "see NOTICE.md" } },
-    files: [
-      { "path": "SKILL.md", "sha256": "d3db0ca1df66a487a05978d097e9fc3e4bf0c32f2563c2ac895462fb39a03de1", "size": 7006 },
-      { "path": "NOTICE.md", "sha256": "d37b435f5f2d78372baf54a099f5af93d357f30037f85a65865d3dca8f3aedee", "size": 3490 },
-      { "path": "references/asr.md", "sha256": "be3777d019a86588d719c44200f7805fa3d4ede911a7e8eb9a0e288bc9292f44", "size": 2015 },
-      { "path": "references/chroma-ae-workflow.md", "sha256": "1506bf52ec0610e0ceb70718a641b5ebfd5c8e4d5dec0048c5da77ab70e0554f", "size": 5115 },
-      { "path": "references/formats.md", "sha256": "7f0c627038269ff8a3b9df895c7e60322057dafd88068463cb57b18c390ac892", "size": 2295 },
-      { "path": "references/sdh-and-speakers.md", "sha256": "20efbb630c6117604501c100703a8213173746d31845aafca8258aebfc1f755f", "size": 2946 },
-      { "path": "references/social-and-platforms.md", "sha256": "71e7e3b0a3922a4ac2193b79149612a8e286f8e71220a8cb170a89a0285aa0e9", "size": 2205 },
-      { "path": "references/standards.md", "sha256": "79870cea3ccc06bd26fb812c1f9e33d43332be18c7e62c647a4812eb9ed48f48", "size": 3497 },
-      { "path": "references/timing-and-breaks.md", "sha256": "15781bb6e23dd8708eb877916c5071a87a84154ebffffb530150483120719d86", "size": 3986 }
-    ]
-  },
-  {
-    dir: "motion-director",
-    name: "chroma-motion-director",
-    frontmatter: { "name": "chroma-motion-director", "description": `Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion ("it feels robotic / cheap / like slides / too fast") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.`, "metadata": { "version": "1.0.0", "sources": "see NOTICE.md" } },
-    files: [
-      { "path": "SKILL.md", "sha256": "1350b528e38f503d81a46687113bbe8c4013ba6c7df15a1d98dcf593cd59313a", "size": 9400 },
-      { "path": "NOTICE.md", "sha256": "0dcba5d2a8a4318151015e5ce9aee92f7a4da46e18e09247f62a4abd7c082e81", "size": 2779 },
-      { "path": "references/choreography.md", "sha256": "af3fab44a27a11a133ba9d6bf7f88269b5f56d39104b73608dda83253b051d2e", "size": 7213 },
-      { "path": "references/review.md", "sha256": "2ea84a9ff5b03f0b315d9f2b7c52ed6ac8a01be846cdd926707c87e1c22a45e0", "size": 5877 },
-      { "path": "references/sound-and-captions.md", "sha256": "69a748ef606167bceedbf76372ceca64a8e4ece1709470922b3d3f0ea2dd9417", "size": 3642 },
-      { "path": "references/spec.md", "sha256": "e0fea1e6b86526f785210eec2400df84cccead58b81b61cabe6fce828fc285be", "size": 2473 },
-      { "path": "references/story-and-pacing.md", "sha256": "d66c0b050c502e18a615548d8cfb341b46b8b7bbc8b9c8d841a723ddbc331ee6", "size": 5149 },
-      { "path": "references/timing-and-easing.md", "sha256": "11098eb667c639636d94c78d4dbd4affffd3c58db6def2e199aad4a2cc0f98e2", "size": 7020 },
-      { "path": "references/type-and-layout.md", "sha256": "2c6154fd70627778070d36ca2a9149499b1a0b44b639cdb647ee73ac7beb156e", "size": 5221 }
-    ]
-  }
-];
-var GUIDANCE_FILES = SKILL_TEXT["motion-director"];
-var CAPTIONS_GUIDANCE_FILES = SKILL_TEXT["captions"];
-
 // src/guidance/index.ts
+init_content_generated();
 var GUIDANCE_URI_PREFIX = "chroma-ae://guidance/motion-director/";
 var CAPTIONS_GUIDANCE_URI_PREFIX = "chroma-ae://guidance/captions/";
 var DESCRIPTIONS = {
@@ -74605,6 +77673,7 @@ function reviewBody() {
 }
 
 // src/guidance/mcp-skills.ts
+init_content_generated();
 var SKILL_URI_SCHEME = "skill://";
 var index;
 function build() {
@@ -74677,6 +77746,91 @@ function listMcpSkillResources() {
   return idx().listing.map((r) => ({ ...r }));
 }
 
+// src/products/skills.ts
+init_runtime();
+async function discoveredSkills(ctx) {
+  try {
+    const rt = productRuntime(ctx);
+    if (!rt) return [];
+    const d = await rt.discover();
+    const out = [];
+    for (const p of d.products) out.push(...p.skills);
+    out.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return out;
+  } catch {
+    return [];
+  }
+}
+var rootOf = (s) => `${SKILL_URI_SCHEME}${s.name}/`;
+function headingOf(text) {
+  const m = /^# +(.*)$/m.exec(text);
+  const title = m ? m[1].trim().slice(0, 200) : "";
+  return title || void 0;
+}
+function entryOf(s) {
+  const root = rootOf(s);
+  return {
+    uri: s.uri,
+    frontmatter: JSON.parse(JSON.stringify(s.frontmatter)),
+    resources: s.files.map((f) => ({ uri: root + f.path, digest: `sha256:${f.sha256}`, size: f.size }))
+  };
+}
+async function productSkillEntries(ctx) {
+  try {
+    return (await discoveredSkills(ctx)).map(entryOf);
+  } catch {
+    return [];
+  }
+}
+async function getProductSkill(ctx, uri) {
+  try {
+    if (typeof uri !== "string" || !uri.startsWith(SKILL_URI_SCHEME)) return void 0;
+    const s = (await discoveredSkills(ctx)).find((x) => x.uri === uri);
+    return s ? entryOf(s) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function readProductSkillFile(ctx, uri) {
+  try {
+    if (typeof uri !== "string" || !uri.startsWith(SKILL_URI_SCHEME)) return void 0;
+    for (const s of await discoveredSkills(ctx)) {
+      const root = rootOf(s);
+      if (!uri.startsWith(root)) continue;
+      const rel = uri.slice(root.length);
+      const f = s.files.find((x) => x.path === rel);
+      if (f) return { uri, mimeType: f.mimeType, text: f.text };
+    }
+  } catch {
+  }
+  return void 0;
+}
+async function productSkillResources(ctx) {
+  try {
+    const out = [];
+    for (const s of await discoveredSkills(ctx)) {
+      const root = rootOf(s);
+      for (const f of s.files) {
+        if (f.path === "SKILL.md") {
+          out.push({
+            uri: root + f.path,
+            name: String(s.frontmatter.name),
+            description: String(s.frontmatter.description),
+            mimeType: f.mimeType,
+            size: f.size
+          });
+        } else {
+          const title = headingOf(f.text);
+          out.push({ uri: root + f.path, name: f.path, ...title ? { title } : {}, mimeType: f.mimeType, size: f.size });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 // src/mcp-rpc.ts
 var PROMPTS = [
   {
@@ -74728,7 +77882,7 @@ function makeErrorResponse(id, code, message, data) {
     error
   };
 }
-function isPlainObject3(val) {
+function isPlainObject6(val) {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 function respond(id, outcome) {
@@ -74745,7 +77899,7 @@ function promptsGet(params) {
     return { code: -32602, message: `Invalid params: unknown prompt ${JSON.stringify(name)}. Available: ${PROMPTS.map((p) => p.name).join(", ")}` };
   }
   const rawArgs = params.arguments;
-  if (rawArgs !== void 0 && !isPlainObject3(rawArgs)) {
+  if (rawArgs !== void 0 && !isPlainObject6(rawArgs)) {
     return { code: -32602, message: "Invalid params: `arguments` must be an object" };
   }
   const arg = rawArgs?.[prompt.arguments[0].name];
@@ -74775,10 +77929,10 @@ async function toolsCall(id, params, ctx, toolset, client, notify, elicitation, 
     return { code: -32602, message: "Invalid params: tools/call requires a string `name`" };
   }
   const rawArgs = params.arguments;
-  if (rawArgs !== void 0 && !isPlainObject3(rawArgs)) {
+  if (rawArgs !== void 0 && !isPlainObject6(rawArgs)) {
     return { code: -32602, message: "Invalid params: `arguments` must be an object" };
   }
-  const meta = isPlainObject3(params._meta) ? params._meta : {};
+  const meta = isPlainObject6(params._meta) ? params._meta : {};
   const token = meta.progressToken;
   const state = {
     requestId: id ?? "",
@@ -74799,6 +77953,7 @@ async function toolsCall(id, params, ctx, toolset, client, notify, elicitation, 
   );
   return { result };
 }
+var PRODUCT_SKILLS_TTL_MS = 1e4;
 var SERVER_INFO = { name: SERVER_NAME, version: SERVER_VERSION };
 async function handleModern(id, method, params, info, ctx, toolset, client, notify, onCallStart) {
   const done = (payload) => ({ jsonrpc: "2.0", id, result: decorateResult(payload, SERVER_INFO) });
@@ -74829,8 +77984,16 @@ async function handleModern(id, method, params, info, ctx, toolset, client, noti
       return done(cacheable(promptsListPayload(), "public"));
     case "prompts/get":
       return settle(promptsGet(params));
-    case "resources/list":
-      return done(cacheable({ resources: listMcpSkillResources() }, "public"));
+    case "resources/list": {
+      const product = await productSkillResources(ctx);
+      return done(
+        cacheable(
+          { resources: [...listMcpSkillResources(), ...product] },
+          "public",
+          product.length > 0 ? PRODUCT_SKILLS_TTL_MS : void 0
+        )
+      );
+    }
     case "resources/templates/list":
       return done(cacheable({ resourceTemplates: [] }, "public"));
     case "resources/read": {
@@ -74838,31 +78001,48 @@ async function handleModern(id, method, params, info, ctx, toolset, client, noti
       if (typeof uri !== "string") {
         return respond(id, { code: -32602, message: "Invalid params: `uri` must be a string" });
       }
-      const file = uri.startsWith(SKILL_URI_SCHEME) ? readMcpSkillFile(uri) : readGuidance(uri);
+      let fromProduct = false;
+      let file;
+      if (uri.startsWith(SKILL_URI_SCHEME)) {
+        file = readMcpSkillFile(uri);
+        if (!file) {
+          file = await readProductSkillFile(ctx, uri);
+          fromProduct = file !== void 0;
+        }
+      } else {
+        file = readGuidance(uri);
+      }
       if (!file) {
         return respond(id, { code: -32602, message: `Resource not found: ${JSON.stringify(uri)}`, data: { uri } });
       }
-      return done(cacheable({ contents: [{ uri: file.uri, mimeType: file.mimeType, text: file.text }] }, "public"));
+      return done(
+        cacheable({ contents: [{ uri: file.uri, mimeType: file.mimeType, text: file.text }] }, "public", fromProduct ? PRODUCT_SKILLS_TTL_MS : void 0)
+      );
     }
-    case "skills/list":
-      return done(cacheable({ skills: listMcpSkills() }, "public"));
+    case "skills/list": {
+      const product = await productSkillEntries(ctx);
+      const skills = [...listMcpSkills(), ...product];
+      if (product.length > 0) skills.sort((a, b) => a.frontmatter.name < b.frontmatter.name ? -1 : a.frontmatter.name > b.frontmatter.name ? 1 : 0);
+      return done(cacheable({ skills }, "public", product.length > 0 ? PRODUCT_SKILLS_TTL_MS : void 0));
+    }
     case "skills/get": {
       const uri = params.uri;
       if (typeof uri !== "string") {
         return respond(id, { code: -32602, message: "Invalid params: `uri` must be a string" });
       }
-      const skill = getMcpSkill(uri);
+      const builtin = getMcpSkill(uri);
+      const skill = builtin ?? await getProductSkill(ctx, uri);
       if (!skill) {
         return respond(id, { code: -32602, message: `No skill is served at ${uri}`, data: { uri } });
       }
-      return done(cacheable({ skill }, "public"));
+      return done(cacheable({ skill }, "public", builtin ? void 0 : PRODUCT_SKILLS_TTL_MS));
     }
     default:
       return makeErrorResponse(id, -32601, `Method not found: ${method}`);
   }
 }
 async function handleSingleRpc(message, ctx, toolset, client, notify, elicitation, onCallStart, batched = false) {
-  if (!isPlainObject3(message)) {
+  if (!isPlainObject6(message)) {
     return makeErrorResponse(null, -32600, "Invalid Request");
   }
   const hasId = "id" in message && message.id !== void 0;
@@ -74877,13 +78057,13 @@ async function handleSingleRpc(message, ctx, toolset, client, notify, elicitatio
     return makeErrorResponse(id, -32600, "Invalid Request: missing method");
   }
   if (!hasId) {
-    if (method === "notifications/cancelled" && isPlainObject3(message.params)) {
+    if (method === "notifications/cancelled" && isPlainObject6(message.params)) {
       cancelCall(client ?? "", message.params.requestId, message.params.reason);
     }
     return null;
   }
   const rawParams = message.params;
-  if (rawParams !== void 0 && !isPlainObject3(rawParams)) {
+  if (rawParams !== void 0 && !isPlainObject6(rawParams)) {
     return makeErrorResponse(
       id,
       -32602,
@@ -75009,7 +78189,7 @@ async function handleRpc(message, ctx, opts = {}) {
 
 // src/panel-host.ts
 init_call_context();
-var crypto22 = __toESM(require("node:crypto"), 1);
+var crypto23 = __toESM(require("node:crypto"), 1);
 init_dialogs();
 init_host();
 init_ae_activity();
@@ -75051,8 +78231,8 @@ var PanelHost = class {
     this.busyDialogs = o.busyDialogs;
     if (this.queue && this.serviceInfo) {
       this.queue.setWaitGuard(async (op) => {
-        const report = await describePopupBlock(this.busySources());
-        return report ? busyError(report, op) : null;
+        const report2 = await describePopupBlock(this.busySources());
+        return report2 ? busyError(report2, op) : null;
       });
     }
   }
@@ -75089,11 +78269,11 @@ var PanelHost = class {
       if (popup) throw busyError(popup, id);
       return;
     }
-    const report = await describeBusy(src);
-    if (report) throw busyError(report, id);
+    const report2 = await describeBusy(src);
+    if (report2) throw busyError(report2, id);
   }
   newOpId() {
-    return `op_${Date.now()}_${crypto22.randomBytes(4).toString("hex")}`;
+    return `op_${Date.now()}_${crypto23.randomBytes(4).toString("hex")}`;
   }
   /**
    * Calls the panel's evalScript queue, racing against a timeout via setTimeout.
@@ -75167,8 +78347,8 @@ var PanelHost = class {
           try {
             blocking = await Promise.race([
               this.describeDialogs(),
-              new Promise((resolve7) => {
-                budget = setTimeout(() => resolve7([]), DESCRIBE_DIALOGS_BUDGET_MS);
+              new Promise((resolve8) => {
+                budget = setTimeout(() => resolve8([]), DESCRIBE_DIALOGS_BUDGET_MS);
               })
             ]);
           } catch {
@@ -75285,9 +78465,9 @@ function sendResponse(res, statusCode, headers, body) {
   res.end(body);
 }
 function readRequestBody(req) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     if (typeof req.on !== "function") {
-      resolve7("");
+      resolve8("");
       return;
     }
     const chunks = [];
@@ -75297,7 +78477,7 @@ function readRequestBody(req) {
       );
     });
     req.on("end", () => {
-      resolve7(Buffer.concat(chunks).toString("utf8"));
+      resolve8(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", (err) => {
       reject(err instanceof Error ? err : new Error(String(err)));
@@ -75308,7 +78488,7 @@ function createPanelMcp(opts) {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path62.join(resolvedDataDir, "quarantine.json")
+    path63.join(resolvedDataDir, "quarantine.json")
   );
   const host = new PanelHost({
     evalScript: opts.evalScript,
@@ -75322,7 +78502,7 @@ function createPanelMcp(opts) {
     queue: queue2,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path62.join(resolvedDataDir, "settings.json")),
+    settings: new SettingsStore(path63.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     serviceInfo: opts.serviceInfo,

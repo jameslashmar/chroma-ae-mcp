@@ -5,6 +5,7 @@ import { withIdempotencyKey } from "./write-tools.js";
 import { zodToJsonSchema } from "./schema.js";
 import { AGENT_SAFETY_GUIDANCE, toolInputSchema, type ToolDefinition } from "./tools/common.js";
 import { ALL_TOOLS } from "./tools/registry.js";
+import { isProductActionName } from "./products/action-entries.js";
 
 /**
  * Toolsets.
@@ -161,6 +162,10 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
       "ae_skill_save", "ae_skill_run",
     ],
   },
+  products: {
+    blurb: "Chroma products in After Effects (Gulp, VoxMark): their actions and skills, in their own panels.",
+    tools: ["ae_products", "ae_product_call"],
+  },
 };
 
 const GROUP_BY_TOOL = new Map<string, string>();
@@ -171,6 +176,8 @@ for (const [group, def] of Object.entries(TOOL_GROUPS)) {
 export function groupOf(toolName: string): string | undefined {
   const own = GROUP_BY_TOOL.get(toolName);
   if (own) return own;
+  // An installed product's action (`gulp.scan_folder`) is not a registered tool.
+  if (isProductActionName(toolName)) return "products";
   // A family is in the group of its first member.
   const fam = familyTool(toolName);
   return fam ? GROUP_BY_TOOL.get(fam.members[0].tool.name) : undefined;
@@ -492,13 +499,14 @@ export function coreTools(): ToolDefinition<any>[] {
 
 // ---------- instructions (core mode) ----------
 
-export function groupCounts(): Array<{ group: string; blurb: string; tools: number }> {
+export function groupCounts(productActions = 0): Array<{ group: string; blurb: string; tools: number }> {
   // What the search shows per group: a family counts once.
   const counts = new Map<string, number>();
   for (const t of listedTools()) {
     const g = groupOf(t.name);
     if (g) counts.set(g, (counts.get(g) ?? 0) + 1);
   }
+  if (productActions > 0) counts.set("products", (counts.get("products") ?? 0) + productActions);
   return Object.entries(TOOL_GROUPS).map(([group, def]) => ({ group, blurb: def.blurb, tools: counts.get(group) ?? 0 }));
 }
 
@@ -590,9 +598,24 @@ function searchHints(tool: ToolDefinition<any>): string {
   return [...new Set(fam.members.map((m) => SEARCH_HINTS[m.tool.name] ?? "").filter(Boolean))].join(" ");
 }
 
-function buildIndex() {
-  if (searchIndex && searchIndex.built === indexKey()) return searchIndex;
-  const searchable = listedTools();
+/** A serial per distinct `extra` array: the index is rebuilt when the array object changes, whatever its text says. */
+const extraSerials = new WeakMap<object, number>();
+let extraSerialNext = 0;
+
+function extraKey(extra: ToolDefinition<any>[]): string {
+  if (extra.length === 0) return "";
+  let n = extraSerials.get(extra);
+  if (n === undefined) {
+    n = ++extraSerialNext;
+    extraSerials.set(extra, n);
+  }
+  return `#${n}`;
+}
+
+function buildIndex(extra: ToolDefinition<any>[]) {
+  const built = `${indexKey()}|${extraKey(extra)}`;
+  if (searchIndex && searchIndex.built === built) return searchIndex;
+  const searchable = extra.length ? [...listedTools(), ...extra] : listedTools();
   const docs: IndexedTool[] = [];
   const df = new Map<string, number>();
   for (const tool of searchable) {
@@ -614,13 +637,18 @@ function buildIndex() {
     docs.push({ tool, group, tf, length });
   }
   const avg = docs.reduce((a, d) => a + d.length, 0) / Math.max(1, docs.length);
-  searchIndex = { built: indexKey(), docs, df, avg };
+  searchIndex = { built, docs, df, avg };
   return searchIndex;
 }
 
 /** BM25 over the weighted fields (name, hints, group, property names, description). */
-export function rankTools(query: string, candidates?: Set<string>): Array<{ tool: ToolDefinition<any>; group: string; score: number }> {
-  const idx = buildIndex();
+export function rankTools(
+  query: string,
+  candidates?: Set<string>,
+  /** More tools to rank: the actions of installed products (the index is rebuilt when their names change). */
+  extra: ToolDefinition<any>[] = []
+): Array<{ tool: ToolDefinition<any>; group: string; score: number }> {
+  const idx = buildIndex(extra);
   const terms = [...new Set(tokenize(query))];
   const N = idx.docs.length;
   const k1 = 1.4;

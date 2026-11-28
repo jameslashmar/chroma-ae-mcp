@@ -464,6 +464,7 @@
                 name: ext && ext.name ? String(ext.name) : (ext && ext.id ? String(ext.id) : "")
               };
               if (ext && ext.mainPath) item.mainPath = String(ext.mainPath);
+              if (ext && ext.basePath) item.basePath = String(ext.basePath);
               if (ext && ext.type) item.type = String(ext.type);
               return item;
             });
@@ -482,6 +483,56 @@
           }
         }
       } : undefined;
+      // Only claim the event methods CEP really has: without them the server sees an older panel service
+      // (transport null, unavailable) instead of a transport that never hears anything.
+      if (cepAdapter && typeof window.__adobe_cep__.dispatchEvent === "function") {
+        cepAdapter.dispatchEvent = function (type, data) {
+          try {
+            var appId = "AEFT";
+            if (hostEnvCache && hostEnvCache.appId) appId = String(hostEnvCache.appId);
+            else if (hostEnvCache && hostEnvCache.appName) appId = String(hostEnvCache.appName);
+            var extensionId = "london.chroma.aemcp.service";
+            try {
+              var own = window.__adobe_cep__.getExtensionId();
+              if (own) extensionId = String(own);
+            } catch (idErr) { /* keep the default */ }
+            window.__adobe_cep__.dispatchEvent({
+              type: type,
+              scope: "APPLICATION",
+              appId: appId,
+              extensionId: extensionId,
+              data: data
+            });
+            return true;
+          } catch (e) {
+            log("err", "Failed to dispatch CEP event " + type + ": " + (e && e.message ? e.message : String(e)));
+            return false;
+          }
+        };
+      } else if (cepAdapter) {
+        log("warn", "CEP dispatchEvent is not available; product automation is off");
+      }
+      if (cepAdapter && typeof window.__adobe_cep__.addEventListener === "function") {
+        cepAdapter.addEventListener = function (type, handler) {
+          var wrapped = function (event) {
+            try {
+              handler(event && event.data);
+            } catch (e) {
+              log("err", "CEP event handler for " + type + " failed: " + (e && e.message ? e.message : String(e)));
+            }
+          };
+          window.__adobe_cep__.addEventListener(type, wrapped);
+          return function () {
+            try {
+              window.__adobe_cep__.removeEventListener(type, wrapped);
+            } catch (e) {
+              log("warn", "Failed to remove CEP listener " + type + ": " + (e && e.message ? e.message : String(e)));
+            }
+          };
+        };
+      } else if (cepAdapter) {
+        log("warn", "CEP addEventListener is not available; product events cannot be received");
+      }
 
       panelMcp = createPanelMcp({
         evalScript: evalScriptForMcp,
