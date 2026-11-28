@@ -47,6 +47,9 @@
   var INVERT = "ADBE Invert";
   var BOX = "ADBE Box Blur2";
   var MINIMAX = "ADBE Minimax";
+  // Minimax's Channel menu on AE 27: 1 Color, 2 Alpha, 3 Red, 4 Green, 5 Blue, 6 Alpha and Color (measured: only 2 and
+  // 6 grow the alpha). The AREA is a matte, so it is the alpha that must grow; 1 left the AREA exactly the insert's.
+  var MINIMAX_ALPHA = 2;
   var FILL = "ADBE Fill";
   var FORCE_MB = "CC Force Motion Blur";
   // Change To Color, before Keylight: tracking markers on the screen turned to the key colour so they key out with it.
@@ -377,6 +380,15 @@
     return out;
   }
 
+  // Whether ae_screen_replace masked the insert to the screen's own outline (its "Screen shape" mask).
+  function hasShapeMask(layer) {
+    try {
+      var mp = layer.property("ADBE Mask Parade");
+      for (var i = 1; mp && i <= mp.numProperties; i++) if (mp.property(i).name === "Screen shape") return true;
+    } catch (e) {}
+    return false;
+  }
+
   // args: { comp_id, insert: selector, plate?: selector, name? }
   A.screenfgInfo = function (args) {
     var comp = requireComp(args.comp_id);
@@ -460,6 +472,7 @@
         effects: effectList(ins),
         pin: pin ? pin.kind : null,
         force_mb: forceMbFacts(ins),
+        shape_mask: hasShapeMask(ins),
         frames: frames,
         frames_truncated: truncated
       },
@@ -571,7 +584,7 @@
         addEffect(areaInner, MINIMAX);
         setParam(areaInner, MINIMAX, "ADBE Minimax-0001", 2);
         setParam(areaInner, MINIMAX, "ADBE Minimax-0002", a.grow_px);
-        setParam(areaInner, MINIMAX, "ADBE Minimax-0003", 1);
+        setParam(areaInner, MINIMAX, "ADBE Minimax-0003", MINIMAX_ALPHA);
         areaLayer.enabled = false;
         keyLayer = layerById(comp, keyLayer.id);
         keyLayer.setTrackMatte(areaLayer, TrackMatteType.ALPHA);
@@ -768,6 +781,8 @@
       }
       if (a.grow_px !== undefined) {
         setParam(parts.area_inner, MINIMAX, "ADBE Minimax-0002", a.grow_px);
+        // An AREA built before the channel was right grows its colour only: set it to the alpha here too.
+        setParam(parts.area_inner, MINIMAX, "ADBE Minimax-0003", MINIMAX_ALPHA);
         done.push("grow_px");
       }
       if (mk === null) {

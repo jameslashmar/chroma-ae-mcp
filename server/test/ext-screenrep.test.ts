@@ -31,6 +31,8 @@ import {
   scaleQuad,
   expandQuad,
   scanSide,
+  shapeMaskOf,
+  extrapolateExits,
   screenrepTools,
   snapQuad,
   sobel,
@@ -1198,6 +1200,50 @@ describe("screenrep.jsx", () => {
     expect(r0.insert_comp.duration).toBeCloseTo(plain.comp.duration, 6);
   });
 
+  it("puts the screen's outline on the insert layer as a mask and reads it back", () => {
+    const s = hostScene();
+    const { A } = s.hostLoad();
+    const shape = { vertices: [[10, 10], [150, 12], [140, 80], [12, 85]], expansion: 3.5, feather: 3.5 };
+    const r = A.screenrepApply(applyArgs(s, { shape }));
+    expect(r.shape).toMatchObject({ vertices: 4, expansion: 3.5, feather: 3.5 });
+    const l = s.comp.layer(r.insert_layer.index)!;
+    const mask = (l.property("ADBE Mask Parade") as any).property(1);
+    expect(mask.name).toBe("Screen shape");
+    expect(mask.property("ADBE Mask Shape").value.vertices).toEqual(shape.vertices);
+    expect(mask.property("ADBE Mask Shape").value.closed).toBe(true);
+    expect(mask.property("ADBE Mask Offset").value).toBe(3.5);
+    expect(mask.property("ADBE Mask Feather").value).toEqual([3.5, 3.5]);
+    const read = A.screenrepRead({ comp_id: s.comp.id, layer_ids: [l.id] });
+    expect(read.details[0].masks).toEqual([{ name: "Screen shape", vertices: 4, feather: [3.5, 3.5], expansion: 3.5 }]);
+    // Bad shapes are refused before anything is made.
+    const t = hostScene();
+    const h = t.hostLoad();
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2]], expansion: 1, feather: 1 } }))).toThrow(/3 or more points/);
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2], [3, 4], ["x", 5]], expansion: 1, feather: 1 } }))).toThrow(/is not \[x, y\]/);
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2], [3, 4], [5, 6]], expansion: -1, feather: 1 } }))).toThrow(/>= 0/);
+    expect(h.undo.begun).toBe(0);
+  });
+
+  it("starts a still insert one frame early and ends it one late under motion blur, and keeps a moving one's timing", () => {
+    // The blur samples half a shutter either side of a frame: on the comp's first frame half of it fell before the layer (half see-through).
+    const s = hostScene();
+    (s.clip as any).mainSource.isStill = true;
+    const r = s.hostLoad().A.screenrepApply(applyArgs(s, { motion_blur: "force" }));
+    expect(s.comp.layer(r.insert_layer.index)!.startTime).toBeCloseTo(-0.1, 6);
+    expect(r.insert_comp.duration).toBeCloseTo(s.comp.duration + 0.2, 6);
+    expect(r.pad_frames).toBe(1);
+    // A moving insert keeps its own timing; a still without blur needs nothing.
+    const m = hostScene();
+    const rm = m.hostLoad().A.screenrepApply(applyArgs(m, { motion_blur: "force" }));
+    expect(m.comp.layer(rm.insert_layer.index)!.startTime).toBe(0);
+    expect(rm.pad_frames).toBe(0);
+    const n = hostScene();
+    (n.clip as any).mainSource.isStill = true;
+    const rn = n.hostLoad().A.screenrepApply(applyArgs(n));
+    expect(n.comp.layer(rn.insert_layer.index)!.startTime).toBe(0);
+    expect(rn.pad_frames).toBe(0);
+  });
+
   it("cuts the insert layer to its keys for a range write", () => {
     const s = hostScene();
     const { A } = s.hostLoad();
@@ -1209,6 +1255,29 @@ describe("screenrep.jsx", () => {
     const whole = hostScene();
     const r2 = whole.hostLoad().A.screenrepApply(applyArgs(whole));
     expect(whole.comp.layer(r2.insert_layer.index)!.outPoint).toBe(whole.comp.duration);
+    // Under motion blur, a still insert's cut layer reaches half a frame past its first and last key.
+    const blur = hostScene();
+    (blur.clip as any).mainSource.isStill = true;
+    // As in AE, the insert layer's in and out points move with its start time.
+    const add = blur.comp.layers.add;
+    blur.comp.layers.add = (...a: any[]) => {
+      const l = add(...a);
+      let st = l.startTime;
+      Object.defineProperty(l, "startTime", {
+        get: () => st,
+        set: (v: number) => {
+          l.inPoint += v - st;
+          l.outPoint += v - st;
+          st = v;
+        },
+      });
+      return l;
+    };
+    const r3 = blur.hostLoad().A.screenrepApply(applyArgs(blur, { trim_to_keys: true, times: [0, 0.1, 0.2], motion_blur: "force" }) as any);
+    const lb = blur.comp.layer(r3.insert_layer.index)!;
+    expect(lb.startTime).toBeCloseTo(-0.1, 6);
+    expect(lb.inPoint).toBeCloseTo(-0.05, 6);
+    expect(lb.outPoint).toBeCloseTo(0.25, 6);
   });
 
   it("refuses bad input before opening an undo group or making anything", () => {
@@ -1479,7 +1548,8 @@ function fakeAe(opts: AeOpts = {}) {
         const lookFx: any[] = [];
         if (a.look?.levels) lookFx.push(lv(Object.fromEntries(Object.entries(a.look.levels).map(([r, v]) => [{ in_black: "Input Black", in_white: "Input White", out_black: "Output Black", out_white: "Output White" }[r as string], v]))));
         if (a.look?.blurriness) lookFx.push({ index: lookFx.length + 1, name: "Gaussian Blur", matchName: "ADBE Gaussian Blur 2", params: [{ index: 1, name: "Blurriness", matchName: "g1", type: "param", value: a.look.blurriness }] });
-        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx }];
+        const masks = a.shape ? [{ name: "Screen shape", vertices: a.shape.vertices.length, feather: [a.shape.feather, a.shape.feather], expansion: a.shape.expansion }] : [];
+        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx, masks }];
         if (reflect) details.push({ index: 2, id: 778, name: `${a.name} reflections`, enabled: true, start_time: 0, motion_blur: false, blending_mode: 5220, track_matte_type: 5013, matte_layer_id: 777, opacity: a.reflections.opacity, effects: [lv({ "Input Black": a.reflections.threshold })] });
         const used = a.expansion_pct > 0 ? a.expanded : a.exact;
         const pick = (i: number) => used;
@@ -1639,6 +1709,47 @@ describe("ae_screen_corners", () => {
   });
 });
 
+describe("following a screen out of the frame (exit_frames)", () => {
+  const Q: Vec2[] = [[300, 200], [420, 200], [420, 280], [300, 280]];
+  const fr = (k: number, ok: boolean, dx: number): PlanarFrame => ({ time: k / 24, ok, H: ok ? [1, 0, dx, 0, 1, 0, 0, 0, 1] : null, points: [], confidence: [], rms_px: 0, inliers: 4 });
+  it("carries a screen whipped out of the frame on at its last speed until it is out, and no further", () => {
+    // Moving left 50 px a frame from frame 0; solved to frame 6 (its left edge at 0), not after.
+    const frames = Array.from({ length: 14 }, (_, k) => fr(k, k <= 6, -50 * k));
+    const r = extrapolateExits(frames, Q, [640, 480], 24, 6);
+    // At frame 6 the quad spans 0..120; it is out once its right edge passes 0: frames 7-9 (120 -> 70, 20, -30).
+    expect(r.trail).toBe(3);
+    expect(r.lead).toBe(0);
+    [7, 8, 9].forEach((k) => {
+      expect(r.frames[k].ok).toBe(true);
+      expect(r.frames[k].H![2]).toBeCloseTo(-50 * k, 6);
+      expect(r.frames[k].note).toMatch(/followed out of frame/);
+    });
+    expect(r.frames[10].ok).toBe(false);
+    // The input is not changed.
+    expect(frames[7].ok).toBe(false);
+    // At most maxFrames; 0 is off.
+    expect(extrapolateExits(frames, Q, [640, 480], 24, 2).trail).toBe(2);
+    expect(extrapolateExits(frames, Q, [640, 480], 24, 0).trail).toBe(0);
+  });
+
+  it("does not guess where a surface was lost in the middle of the frame, or across a gap", () => {
+    const mid = Array.from({ length: 10 }, (_, k) => fr(k, k <= 4, -5 * k));
+    expect(extrapolateExits(mid, Q, [640, 480], 24, 6).trail).toBe(0);
+    // The last two solved frames are not neighbours: no speed to carry on.
+    const gap = Array.from({ length: 10 }, (_, k) => fr(k, k <= 3 || k === 6, -50 * k));
+    expect(extrapolateExits(gap, Q, [640, 480], 24, 6).trail).toBe(0);
+  });
+
+  it("follows a screen entering the frame back before the track's first frame", () => {
+    // Entering from the right at 50 px a frame, solved from frame 4 on.
+    const frames = Array.from({ length: 10 }, (_, k) => fr(k, k >= 4, 300 - 50 * (k - 4)));
+    const r = extrapolateExits(frames, Q, [640, 480], 24, 6);
+    expect(r.lead).toBeGreaterThan(0);
+    expect(r.frames[3].ok).toBe(true);
+    expect(r.frames[3].H![2]).toBeCloseTo(350, 6);
+  });
+});
+
 describe("ae_screen_replace", () => {
   const storeTrack = (id: string, extra: Partial<PlanarTrack> = {}) => {
     const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: id, ...extra });
@@ -1647,6 +1758,38 @@ describe("ae_screen_replace", () => {
   };
   const base = (id: string, extra: Record<string, unknown> = {}) => ({ comp_id: 1, track: { track_id: id }, corners: SCREEN, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, max_samples: 4, ...extra });
   const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+
+  it("masks the insert to the screen's own outline: an outline track's, carried to ref_time, or a polygon", async () => {
+    // An outline track stores the outline it traced (comp px at its reference frame, 0 s); the replace is made at 0.2 s.
+    const outline: Vec2[] = [[100, 60], [220, 60], [230, 100], [220, 140], [100, 140], [90, 100]];
+    const t = storeTrack("trk_sr_shape", { tracking: { options: { method: "outline", outline_ref: outline }, range: { start: 0, end: 0.5 }, quad: SCREEN, forward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, backward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, dropped: [] } as any });
+    const at2 = t.frames.find((f) => Math.abs(f.time - 0.2) < 1e-9)!.H!;
+    const cornersAt2 = SCREEN.map((p) => applyH(at2, p) as Vec2);
+    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2 }));
+    expect(out.ok).toBe(true);
+    const wrote = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
+    expect(wrote.shape.vertices).toHaveLength(outline.length);
+    // Carried back through the pin, the outline's points land where the insert's own pixels show them.
+    const want = shapeMaskOf(outline.map((p) => applyH(at2, p) as Vec2), wrote.insert_size, cornersAt2, 1, 4);
+    wrote.shape.vertices.forEach((v: Vec2, i: number) => {
+      expect(v[0]).toBeCloseTo(want!.vertices[i][0], 1);
+      expect(v[1]).toBeCloseTo(want!.vertices[i][1], 1);
+    });
+    expect(wrote.shape.expansion).toBeGreaterThan(0);
+    expect(out.receipt.matches).toBe(true);
+    expect(out.shape).toEqual({ vertices: outline.length, expansion: wrote.shape.expansion, feather: wrote.shape.feather });
+    expect(out.notes.join(" ")).toMatch(/masked to the screen's own outline/);
+    // A track with no outline: refused before anything is written.
+    storeTrack("trk_sr_noshape");
+    const none = await run(base("trk_sr_noshape", { shape: "track" }));
+    expect(none.out.ok).toBe(false);
+    expect(none.out.message).toMatch(/needs an outline track/);
+    expect(none.ae.fns()).not.toContain("screenrepApply");
+    // A polygon is taken as it is.
+    const poly = await run(base("trk_sr_noshape", { shape: { polygon: outline } }));
+    expect(poly.out.ok).toBe(true);
+    expect(poly.ae.calls.find((c) => c.fn === "screenrepApply")!.args.shape.vertices).toHaveLength(outline.length);
+  });
 
   it("adds no Levels on a green or blue key screen: its brightness is the key colour's, not a display's black", async () => {
     storeTrack("trk_sr_key");

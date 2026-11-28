@@ -147,6 +147,16 @@ describe("screenfg-math", () => {
     const lone = image(w, h, (x, y) => (sq(x, y, 15, 15) ? BLUE : GREEN));
     expect(findMarkers([{ img: lone, inside: ones(w, h) }], k)).toBeNull();
     expect(findMarkers([{ img: image(w, h, () => GREEN), inside: ones(w, h) }], k)).toBeNull();
+    // Fingertips over the screen's edge are small skin blobs too, with the background on one side: not markers
+    // (HCW's green cloud, held at its lower edge). With real markers inside as well, the markers win.
+    const DARK: [number, number, number] = [0.15, 0.18, 0.12];
+    const tips = (x: number, y: number) => y >= 70 && [20, 50, 80].some((x0) => x >= x0 && x < x0 + 6 && y < 78);
+    const edgeScene = (withMarkers: boolean) =>
+      image(w, h, (x, y) => (tips(x, y) ? SKIN : y >= 74 ? DARK : withMarkers && (sq(x, y, 15, 15) || sq(x, y, 60, 20)) ? BLUE : GREEN));
+    expect(findMarkers([{ img: edgeScene(false), inside: ones(w, h) }], k)).toBeNull();
+    const both = findMarkers([{ img: edgeScene(true), inside: ones(w, h) }], k)!;
+    expect(hueDist(both.hue, hueSat(...BLUE).hue)).toBeLessThan(3);
+    expect(both.blobs).toBe(2);
     // Hue helpers.
     expect(hueSat(1, 0, 0).hue).toBe(0);
     expect(hueSat(0, 1, 0).hue).toBe(120);
@@ -381,7 +391,7 @@ describe("ae_screen_foreground planning", () => {
     },
     inner: {
       key: layer(20, 1, { effects: [{ match: "Keylight 906", enabled: true, params: { "Keylight 906-0019": 2, "Keylight 906-0004": [0.38, 0.71, 0.22, 1], "Keylight 906-0012": 24, "Keylight 906-0013": 83.5 } }] }),
-      area: layer(21, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": 6 } }] }),
+      area: layer(21, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": 6, "ADBE Minimax-0003": 2 } }] }),
       wrap: [layer(22, 1, { name: "alpha", blending_mode: "multiply" }), layer(23, 2, { effects: [{ match: "ADBE Invert", enabled: true, params: {} }, { match: "ADBE Box Blur2", enabled: true, params: { "ADBE Box Blur2-0001": 3 } }] })],
     },
     order: [11, 12, 13, 14, 15, 16],
@@ -573,6 +583,8 @@ describe("screenfg.jsx", () => {
     const areaInner = (s.project.itemByID(r.comps.area.id) as FakeComp).layer(1)!;
     expect(fxList(areaInner)).toEqual(["CC Power Pin", "ADBE Minimax"]);
     expect(pv(areaInner, "ADBE Minimax", "ADBE Minimax-0002")).toBe(6);
+    // Channel 2 is the alpha on AE 27 (1 is Color: the AREA stayed exactly the insert's alpha).
+    expect(pv(areaInner, "ADBE Minimax", "ADBE Minimax-0003")).toBe(2);
     // The wrap map comp: blur(1 - a) under a Multiply of a.
     const wrapComp = s.project.itemByID(r.comps.wrap.id) as FakeComp;
     expect(names(wrapComp)).toEqual(["alpha", "1 - alpha, blurred"]);

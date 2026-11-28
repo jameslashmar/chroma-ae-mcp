@@ -158,6 +158,8 @@ interface FgInfo {
     effects: Array<{ index: number; match: string; name: string; enabled: boolean }>;
     pin: string | null;
     force_mb: { enabled: boolean; override: number | null; angle: number | null; phase: number | null } | null;
+    /** The insert is masked to the screen's own outline (ae_screen_replace shape). */
+    shape_mask?: boolean;
     frames: Array<{ t: number; c: number[][]; p: number[] }>;
     frames_truncated: boolean;
   };
@@ -346,10 +348,14 @@ export function structureMismatches(read: FgRead, parts: Parts, grow: number): R
   expectThat(m, !!read.inner.key?.effects.some((e) => e.match === "Keylight 906"), "key.keylight", "present", null, "No Keylight in the KEY comp");
   expectThat(m, paramOf(read.inner.key, "Keylight 906", "Keylight 906-0019") === 2, "key.replace_method", 2, paramOf(read.inner.key, "Keylight 906", "Keylight 906-0019"), "Keylight's Replace Method is not Source");
   expectThat(m, near(paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), grow), "area.grow_px", grow, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), "The AREA's Minimax radius did not stick");
+  expectThat(m, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
   const wrapBlend = read.inner.wrap.find((l) => l?.name === "alpha");
   expectThat(m, wrapBlend?.blending_mode === "multiply", "wrap_comp.alpha.blending_mode", "multiply", wrapBlend?.blending_mode, "The WRAP comp's alpha layer is not in Multiply");
   return m;
 }
+
+/** Minimax's Channel item for the alpha (AE 27: 1 Color, 2 Alpha, 3-5 Red Green Blue, 6 Alpha and Color). */
+export const MINIMAX_ALPHA = 2;
 
 export interface SetPlan {
   keylight?: { enabled?: boolean; colour?: number[]; clip_black?: number; clip_white?: number; despot_white?: number };
@@ -385,7 +391,10 @@ export function setMismatches(read: FgRead, plan: SetPlan): ReceiptMismatch[] {
       expectThat(m, near(paramOf(blur, "ADBE Box Blur2", "ADBE Box Blur2-0001"), w.map_radius, 0.01), "wrap_comp.map_radius", w.map_radius, paramOf(blur, "ADBE Box Blur2", "ADBE Box Blur2-0001"), "The WRAP map's blur did not stick");
     }
   }
-  if (plan.grow_px !== undefined) expectThat(m, near(paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), plan.grow_px), "area.grow_px", plan.grow_px, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), "The AREA's Minimax radius did not stick");
+  if (plan.grow_px !== undefined) {
+    expectThat(m, near(paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), plan.grow_px), "area.grow_px", plan.grow_px, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), "The AREA's Minimax radius did not stick");
+    expectThat(m, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
+  }
   if (plan.markers) {
     const fx = key?.effects ?? [];
     const iC = fx.findIndex((e) => e.match === "ADBE Change To Color");
@@ -484,10 +493,10 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   const comp = info.comp;
   const par = parOf(comp.pixel_aspect);
   const scale = comp.height / 1080;
-  const grow = args.grow_px ?? Math.max(2, Math.round(6 * scale));
   const lightRadius = args.light_radius_px ?? Math.max(2, Math.round(8 * scale));
   const radii = args.wrap_radius_px !== undefined ? [args.wrap_radius_px] : [...new Set([2, 3, 4, 6].map((r) => Math.max(1, Math.round(r * scale))))];
-  const times = planTimes(args.times, { start: info.insert.in_point, end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
+  // A still insert under motion blur starts a frame before the comp (ae_screen_replace): measure from 0.
+  const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
   if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r2(info.insert.in_point)}-${r2(info.insert.out_point)} s).`);
   const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
   const speed = cornerSpeed(
@@ -495,6 +504,12 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     par
   );
   const mb = planInsertMb(args.insert_motion_blur, info, speed);
+  // The AREA is the insert's alpha with its motion blur taken off, grown: it must reach as far as the blur spreads
+  // the insert (half the blur's length at the fastest frame), or past its edge the plate's old screen shows through
+  // the blurred insert (HCW's green cloud, whipped at 46 px a frame: 11.5 px at a 180 degree shutter).
+  const shutter = comp.shutter_angle && comp.shutter_angle > 0 ? comp.shutter_angle : 180;
+  const blurHalf = speed.max > 0 ? (speed.max * shutter) / 360 / 2 : 0;
+  const grow = args.grow_px ?? Math.max(2, Math.round(6 * scale), Math.ceil(blurHalf + 2 * scale));
   if (mb.note) notes.push(mb.note);
   const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
   fs.mkdirSync(framesDir, { recursive: true });
@@ -507,7 +522,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   if (existing) {
     parts = existing;
     mode = "retuned";
-    const plan: SetPlan = { keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: radii[0], light_radius: lightRadius }, grow_px: grow, insert_mb: mb.set };
+    // An earlier call's marker key (Change To Color) comes off too: left on, it would recolour the plate the
+    // key colour is measured on (a wrong one turned a hand green on HCW's green cloud and skewed the clips).
+    const plan: SetPlan = { keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: radii[0], light_radius: lightRadius }, grow_px: grow, insert_mb: mb.set, markers: null };
     const res = await runGuardedWrite(ctx, {
       toolName: TOOL,
       label: `${label} reset`,
@@ -597,7 +614,11 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
             continue;
           }
           const s = plate.height / comp.height;
-          const inset = Math.round(grow * s + 0.04 * Math.min(box.w, box.h) + 2);
+          // A quad insert is measured well inside its edge (the bezel round it is no business of the key's); one
+          // masked to the screen's own outline is measured up to its mask's edge: the fingers that hold the screen
+          // and what borders it in the mask's margin are what the key must keep (HCW's green cloud: the inset left
+          // no foreground at all to measure, and Clip White stayed at its default).
+          const inset = info.insert.shape_mask ? 2 : Math.round(grow * s + 0.04 * Math.min(box.w, box.h) + 2);
           frames.push({ time: t, plate, inside: erode(mask, plate.width, plate.height, inset) });
         } catch (err) {
           if (isAeBlocked(err)) throw err;

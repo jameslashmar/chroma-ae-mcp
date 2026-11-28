@@ -25,10 +25,14 @@ import {
   fillGaps,
   finishMismatches,
   fitFrame,
+  fitInside,
   grainIntensityFor,
   grainSizeFor,
   grainMismatches,
   levelsFromGainOffset,
+  insideKeyOf,
+  insideRatio,
+  makeInsideSet,
   makeRingSet,
   nextGrainIntensity,
   ownEffectIndex,
@@ -288,6 +292,37 @@ describe("the ring fit", () => {
     const halfRing = makeRingSet(W / 2, H / 2, POLY.map((p) => [p[0] / 2, p[1] / 2] as Pt), 1, 7);
     const fit = fitFrame(halfRef, half, halfRing, translate(0, 0), 0.5, { minVisible: 0.4 });
     near(fit.gain[1], 1.2, 0.02);
+  });
+
+  it("measure inside: reads a green board's key and follows its own light, one gain for the three channels", () => {
+    const inB = (x: number, y: number) => x >= 100 && x < 140 && y >= 60 && y < 100;
+    const KEY = [60, 190, 50];
+    const board = (x: number, y: number, c: number, g = 1) => (inB(x, y) ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : 0.6 * tex(x, y, c));
+    const bref = image(W, H, (x, y, c) => board(x, y, c));
+    const set = makeInsideSet(W, H, POLY, 2);
+    const key = insideKeyOf(bref, set)!;
+    expect(key.dom).toBe(1);
+    expect(key.excess).toBeGreaterThan(100);
+    for (const g of [0.7, 1.25]) {
+      const fit = fitInside(bref, image(W, H, (x, y, c) => board(x, y, c, g)), set, translate(0, 0), 1, key, { minVisible: 0.4 });
+      expect(fit.ok).toBe(true);
+      near(fit.gain[1], g, 0.02);
+      expect(fit.gain[0]).toBe(fit.gain[1]);
+      expect(fit.offset).toEqual([0, 0, 0]);
+    }
+    // Moved 5 px by the track, darker, with a hand over 40% of it: the hand is left out.
+    const handed = image(W, H, (x, y, c) => (x >= 105 && x < 122 && y >= 60 && y < 100 ? [200, 150, 120][c] : board(x - 5, y, c, 0.8)));
+    const fit = fitInside(bref, handed, set, translate(5, 0), 1, key, { minVisible: 0.4 });
+    near(fit.gain[1], 0.8, 0.02);
+    expect(fit.pixels).toBeLessThan(0.75 * set.idx.length);
+    // Not a key colour; covered; lost.
+    expect(insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)).toBeNull();
+    const covered = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? [200, 150, 120][c] : board(x, y, c)));
+    expect(fitInside(bref, covered, set, translate(0, 0), 1, key, { minVisible: 0.4 }).reason).toMatch(/key colour in both frames/);
+    expect(fitInside(bref, bref, set, null, 1, key, { minVisible: 0.4 }).reason).toMatch(/lost/);
+    // The check: a composite inside the region at 0.8 of its reference light reads 0.8.
+    const comp = (g: number) => image(W, H, (x, y, c) => (inB(x, y) ? g * (0.8 * tex(x, y, c) + 20) : 0.6 * tex(x, y, c)));
+    near(insideRatio(comp(1), comp(0.8), set, translate(0, 0), 1)!, 0.8, 0.01);
   });
 
   it("shrugs off a person walking through the ring (trimmed fit)", () => {
@@ -809,6 +844,39 @@ describe("ae_patch_color_match", () => {
     expect(out.project).toMatchObject({ bits_per_channel: 8, linear_blending: false });
   });
 
+  it("measure inside: follows the light on a key-coloured board itself, where the ring round it does not move, and the composite follows it", async () => {
+    const LIGHT = [1, 0.92, 0.84, 0.78, 0.82, 0.95, 1.08, 1.18, 1.22, 1.12];
+    const inB = (x: number, y: number) => x >= 100 && x < 140 && y >= 60 && y < 100;
+    const KEY = [60, 190, 50];
+    const scene: Scene = {
+      plate: (k, x, y, c) => (inB(x, y) ? KEY[c] * LIGHT[k] : tex(x, y, c)),
+      patch: (_k, x, y, c) => 0.7 * tex(x, y, c) + 25,
+    };
+    // The ring round it sees no drift at all: nothing to follow.
+    const ring = (await tool("ae_patch_color_match").handler(colorArgs({ dry_run: true }), fakeAe({ scene }).ctx)) as Out;
+    expect(ring.drift.no_drift).toBe(true);
+    const ae = fakeAe({ scene });
+    const out = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside" }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (const row of out.curves.samples) {
+      const k = Math.round(row.time * FPS);
+      near(row.gain[1], LIGHT[k], 0.02);
+      expect(row.gain[0]).toBe(row.gain[1]);
+      expect(row.gain[2]).toBe(row.gain[1]);
+      expect(row.offset).toEqual([0, 0, 0]);
+    }
+    expect(out.write.receipt.matches).toBe(true);
+    // The check renders the composite: before the write the insert stays put, after it follows the board's light.
+    expect(out.verify.light_error_before).toBeGreaterThan(0.08);
+    expect(out.verify.light_error_after).toBeLessThan(0.03);
+    expect(out.verify.improved).toBe(true);
+    expect(out.verify.after.every((r: any) => typeof r.ratio === "number" && typeof r.expected === "number")).toBe(true);
+    // Refused where the region is not a key colour.
+    const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
+    expect(grey.ok).toBe(false);
+    expect(grey.message).toMatch(/not a green or blue key colour/);
+  });
+
   it("follows a moving shot through the track", async () => {
     const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(2 * k, k), points: [], confidence: [], rms_px: 0, inliers: 1 }));
     const track: PlanarTrack = { version: 1, track_id: "trk_pf_move", comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack;
@@ -925,8 +993,11 @@ describe("ae_patch_color_match", () => {
     // dry_run does not care about either.
     const dry = (await h(colorArgs({ dry_run: true }), own.ctx)) as Out;
     expect(dry.ok).toBe(true);
+    // A colour fit counts comp pixels whatever their shape (DVCPRO HD's 1.5); grain sizes do not, so grain refuses.
     const pa = fakeAe({ scene: driftScene(), pixelAspect: 1.5 });
-    expect(((await h(colorArgs(), pa.ctx)) as Out).message).toMatch(/pixel aspect/);
+    expect(((await h(colorArgs({ dry_run: true }), pa.ctx)) as Out).ok).toBe(true);
+    const grainPa = (await tool("ae_patch_grain").handler(AePatchGrainSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg }), fakeAe({ scene: driftScene(), pixelAspect: 1.5 }).ctx)) as Out;
+    expect(grainPa.message).toMatch(/pixel aspect/);
     const part = (await h(colorArgs({ max_renders: 4 }), fakeAe({ scene: driftScene() }).ctx)) as Out;
     const wrongComp = (await h(AePatchColorMatchSchema.parse({ comp_id: 2, continue_id: part.continue_id, expect: expectArg }), ae.ctx)) as Out;
     expect(wrongComp.error).toBe("bad_args");

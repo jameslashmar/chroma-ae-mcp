@@ -257,13 +257,64 @@ function blobsOf(mask: Uint8Array, w: number, h: number): number[][] {
   return out;
 }
 
+/** A marker blob's ring: px from its edge (Chebyshev), past a thin rim of its own. */
+const RING_FROM = 3;
+const RING_TO = 5;
+/** Share of the ring that must be the screen (excess at least half the screen's own). */
+const RING_SCREEN_SHARE = 0.75;
+
+/**
+ * Whether a blob sits on the screen with the key all round it: of the pixels RING_FROM to RING_TO px from it,
+ * at least RING_SCREEN_SHARE are the screen. Fingertips over a board's edge, a face just below it, are small
+ * skin-coloured blobs too, but with the background or the rest of the hand on one side (HCW's green cloud: they
+ * voted as markers, and keying their colour out would have made the hands see-through).
+ */
+function enclosedByScreen(blob: number[], img: RgbaImage, key: KeyColour, near: Int32Array, ringSeen: Int32Array, id: number): boolean {
+  const { width: w, height: h, data: d } = img;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_FROM + 1; dy <= RING_FROM - 1; dy++) {
+      for (let dx = -RING_FROM + 1; dx <= RING_FROM - 1; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X >= 0 && Y >= 0 && X < w && Y < h) near[Y * w + X] = id;
+      }
+    }
+  }
+  let ring = 0;
+  let screen = 0;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_TO; dy <= RING_TO; dy++) {
+      for (let dx = -RING_TO; dx <= RING_TO; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) {
+          ring++;
+          continue;
+        }
+        const k = Y * w + X;
+        if (near[k] === id || ringSeen[k] === id) continue;
+        ringSeen[k] = id;
+        ring++;
+        // By colour alone: the measuring area stops short of the screen's edge, a marker near it still has the screen round it.
+        if (excessOf(d[k * 4] / 255, d[k * 4 + 1] / 255, d[k * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      }
+    }
+  }
+  return ring > 0 && screen >= RING_SCREEN_SHARE * ring;
+}
+
 /**
  * Tracking markers on the screen (tape, dots, crosses of one colour): inside the area, small blobs of one
- * saturated colour that is not the key's. The saturated non-key pixels are split into blobs; only blobs between
- * 12 px and 3% of the inside vote, by hue in 10-degree bins (a hand is one large blob and does not vote). The
- * winning hue needs at least two such blobs on one frame, and most of that hue's pixels in them (one large patch
- * of it is a shirt or a prop, not markers). Null when there are none. Markers that are not a colour (black or
- * white tape) are not looked for.
+ * saturated colour that is not the key's, with the screen all round them. The saturated non-key pixels are
+ * split into blobs; only blobs between 12 px and 3% of the inside that the screen encloses (enclosedByScreen:
+ * fingertips over its edge are not) vote, by hue in 10-degree bins (a hand is one large blob and does not
+ * vote). The winning hue needs at least two such blobs on one frame, and most of that hue's pixels in them
+ * (one large patch of it is a shirt or a prop, not markers). Null when there are none. Markers that are not a
+ * colour (black or white tape) are not looked for.
  */
 export function findMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array }>, key: KeyColour): Markers | null {
   const kh = keyHue(key);
@@ -281,7 +332,10 @@ export function findMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array }
       hue[i] = c.hue;
       if (c.sat >= MARKER_MIN_SAT && c.val >= 0.15 && hueDist(c.hue, kh) >= MARKER_MIN_HUE_FROM_KEY) cand[i] = 1;
     }
-    const small = blobsOf(cand, w, h).filter((b) => b.length >= 12 && b.length <= 0.03 * area);
+    const near = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    const small = blobsOf(cand, w, h).filter((b) => b.length >= 12 && b.length <= 0.03 * area && enclosedByScreen(b, img, key, near, ringSeen, ++id));
     for (const b of small) for (const j of b) bins[Math.floor(hue[j] / 10) % 36]++;
     perFrame.push({ img, hue, cand, small });
   }
