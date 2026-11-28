@@ -1,0 +1,937 @@
+/**
+ * server/src/tools/ext/occluder-math.ts
+ *
+ * The matte of whatever passes in front of a tracked surface (a person walking past a truck's side, a hand over a
+ * sign), from the surface's own clean appearance carried by its planar track. Pure: no AE, no files.
+ *
+ * A plain difference matte (AE's Difference Matte against a clean plate) fails where the occluder has the colour
+ * of what is behind it: on HCW's U-Haul plate the woman's dark sweater over the dark wheel well and her blonde hair
+ * over the boat picture keyed out, so the new truck side showed through her. Here:
+ * - the score is the colour difference in Lab (a and b weighted twice), the smallest over the clean plate shifted
+ *   by a pixel either way (the track is not exact to the pixel), with the clean plate's lightness scaled to the
+ *   frame's (the light moves; measured only where nothing is in front, or a dark sweater left a halo round a head),
+ *   plus the difference in local structure (hair over a smooth area, a flat sweater over printed detail);
+ * - spots of the surface that differ in every frame (thin print the track cannot line up to the pixel) are measured
+ *   over the shot and taken off;
+ * - hysteresis: the parts above a low threshold that hold a part above a high one;
+ * - what passes in front comes in from outside the surface: only the parts that reach the surface's edge are kept,
+ *   after an opening cuts the thin necks that join print to the silhouette (the detail near the silhouette is put
+ *   back);
+ * - holes inside the silhouette (the surface's border cannot reach them) are filled;
+ * - the edge (edgeMatte): a soft alpha with the surface's share taken out of the colour, from the clean look, so
+ *   fine hair over print is hair over the new picture, not the old print riding along.
+ *
+ * Images are bounding-box crops, row-major; Lab is three Float32Array planes.
+ */
+
+export interface Lab {
+  w: number;
+  h: number;
+  L: Float32Array;
+  a: Float32Array;
+  b: Float32Array;
+}
+
+const LIN = (() => {
+  const t = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255;
+    t[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  }
+  return t;
+})();
+
+const fLab = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+
+/** sRGB 0-255 (interleaved, `stride` bytes a pixel) to CIE Lab (D65). */
+export function labOf(rgb: ArrayLike<number>, w: number, h: number, stride = 3): Lab {
+  const n = w * h;
+  const L = new Float32Array(n);
+  const A = new Float32Array(n);
+  const B = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = LIN[rgb[i * stride] | 0];
+    const g = LIN[rgb[i * stride + 1] | 0];
+    const bl = LIN[rgb[i * stride + 2] | 0];
+    const x = (0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047;
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    const z = (0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883;
+    const fx = fLab(x);
+    const fy = fLab(y);
+    const fz = fLab(z);
+    L[i] = 116 * fy - 16;
+    A[i] = 500 * (fx - fy);
+    B[i] = 200 * (fy - fz);
+  }
+  return { w, h, L, a: A, b: B };
+}
+
+/** Mean over a (2r + 1) square, clamped at the edges (summed-area table). */
+export function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  const W1 = w + 1;
+  const sat = new Float64Array(W1 * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += src[y * w + x];
+      sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + row;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w - 1, x + r);
+      const s = sat[(y1 + 1) * W1 + x1 + 1] - sat[y0 * W1 + x1 + 1] - sat[(y1 + 1) * W1 + x0] + sat[y0 * W1 + x0];
+      out[y * w + x] = s / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    }
+  }
+  return out;
+}
+
+/** Separable Gaussian, edges clamped. */
+export function gaussBlur(src: Float32Array, w: number, h: number, sigma: number): Float32Array {
+  if (!(sigma > 0)) return src.slice();
+  const r = Math.max(1, Math.ceil(3 * sigma));
+  const k = new Float32Array(2 * r + 1);
+  let s = 0;
+  for (let i = -r; i <= r; i++) s += k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let i = -r; i <= r; i++) v += k[i + r] * src[y * w + Math.min(w - 1, Math.max(0, x + i))];
+      tmp[y * w + x] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let i = -r; i <= r; i++) v += k[i + r] * tmp[Math.min(h - 1, Math.max(0, y + i)) * w + x];
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+
+/** 4-neighbour Laplacian, edges clamped. */
+export function laplacian(src: Float32Array, w: number, h: number): Float32Array {
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const c = src[y * w + x];
+      const l = src[y * w + Math.max(0, x - 1)];
+      const r = src[y * w + Math.min(w - 1, x + 1)];
+      const u = src[Math.max(0, y - 1) * w + x];
+      const d = src[Math.min(h - 1, y + 1) * w + x];
+      out[y * w + x] = l + r + u + d - 4 * c;
+    }
+  }
+  return out;
+}
+
+/**
+ * Weights of the squared L*, a* and b* differences. Lightness counts 2.55 x 2.55 (the scale the thresholds were
+ * measured on: 8-bit Lab's L runs 0-255; at 1, blonde hair over a tan picture lost most of a head), a and b twice.
+ */
+const WL = 2.55 * 2.55;
+const WAB = 2;
+/** The score: colour difference over COLOUR_UNIT plus structure difference (of L*) over STRUCT_UNIT. */
+const COLOUR_UNIT = 18;
+const STRUCT_UNIT = 6 / 2.55;
+/** Box radius over which the clean plate's lightness is scaled to the frame's. */
+const GAIN_RADIUS = 30;
+/** How much of the persistent score (the surface's own level of difference, see occluder.ts) is taken off. */
+const PERSIST_WEIGHT = 1;
+
+/** Chroma difference (a*b* units) under which a pixel counts towards the frame's overall light. */
+const GAIN_CHROMA = 6;
+/** Provisional difference (colour units) over which a pixel is left out of the local light. */
+const GAIN_EXCLUDE = 0.7;
+/** Share of a gain box that must be left for a local light; below it the frame's overall light is used. */
+const GAIN_MIN_SHARE = 0.15;
+const clampGain = (g: number) => Math.min(1.4, Math.max(0.7, g));
+
+/**
+ * The clean plate's lightness scaled to the frame's, per pixel. Measured only on the surface where nothing is in
+ * front of it: a box mean that took in a dark sweater darkened the clean look next to her, and the white panel
+ * there then read as different (a halo the box's width round a head). First the frame's overall light (the median
+ * L ratio over pixels whose chroma matches), then what differs under it is left out, and the light is the ratio of
+ * box sums over the rest (the overall light where too little is left).
+ */
+export function lightGain(A: Lab, B: Lab, inside: Uint8Array): { gain: Float32Array; overall: number } {
+  const { w, h } = A;
+  const n = w * h;
+  const ratios: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || B.L[i] < 5) continue;
+    const da = A.a[i] - B.a[i];
+    const db = A.b[i] - B.b[i];
+    if (da * da + db * db < GAIN_CHROMA * GAIN_CHROMA) ratios.push(A.L[i] / B.L[i]);
+  }
+  let overall = 1;
+  if (ratios.length >= 50) {
+    ratios.sort((p, q) => p - q);
+    overall = clampGain(ratios[ratios.length >> 1]);
+  }
+  const keep = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!inside[i]) continue;
+    const dL = A.L[i] - B.L[i] * overall;
+    const da = A.a[i] - B.a[i];
+    const db = A.b[i] - B.b[i];
+    keep[i] = Math.sqrt(WL * dL * dL + WAB * da * da + WAB * db * db) / COLOUR_UNIT <= GAIN_EXCLUDE ? 1 : 0;
+  }
+  // What differs grows by a few px (a soft edge of hair), so its fringe stays out too.
+  const out = erodeMask(keep, w, h, 3);
+  const wA = new Float32Array(n);
+  const wB = new Float32Array(n);
+  const wK = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!out[i]) continue;
+    wA[i] = A.L[i];
+    wB[i] = B.L[i];
+    wK[i] = 1;
+  }
+  const sA = boxBlur(wA, w, h, GAIN_RADIUS);
+  const sB = boxBlur(wB, w, h, GAIN_RADIUS);
+  const sK = boxBlur(wK, w, h, GAIN_RADIUS);
+  const gain = new Float32Array(n);
+  for (let i = 0; i < n; i++) gain[i] = sK[i] >= GAIN_MIN_SHARE && sB[i] > 1e-3 ? clampGain(sA[i] / sB[i]) : overall;
+  return { gain, overall };
+}
+
+/**
+ * The occluder score per pixel (1 is a clear difference): frame `A` against the clean plate `B` (same box), zero
+ * outside `inside`; `persist` (the surface's spots that differ in every frame) taken off when given.
+ */
+export function occluderScore(A: Lab, B: Lab, inside: Uint8Array, persist: Float32Array | null = null): Float32Array {
+  const { w, h } = A;
+  const n = w * h;
+  // The clean plate's lightness scaled to the frame's, measured where nothing is in front (0.7-1.4).
+  const { gain } = lightGain(A, B, inside);
+  const BL = new Float32Array(n);
+  for (let i = 0; i < n; i++) BL[i] = B.L[i] * gain[i];
+  const diff = new Float32Array(n).fill(Infinity);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let y = 0; y < h; y++) {
+        const ys = Math.min(h - 1, Math.max(0, y - dy));
+        for (let x = 0; x < w; x++) {
+          const xs = Math.min(w - 1, Math.max(0, x - dx));
+          const i = y * w + x;
+          const j = ys * w + xs;
+          const dL = A.L[i] - BL[j];
+          const da = A.a[i] - B.a[j];
+          const db = A.b[i] - B.b[j];
+          const d = Math.sqrt(WL * dL * dL + WAB * da * da + WAB * db * db);
+          if (d < diff[i]) diff[i] = d;
+        }
+      }
+    }
+  }
+  const lA = laplacian(gaussBlur(A.L, w, h, 1.2), w, h);
+  const lB = laplacian(gaussBlur(BL, w, h, 1.2), w, h);
+  const sd = new Float32Array(n);
+  for (let i = 0; i < n; i++) sd[i] = Math.abs(Math.abs(lA[i]) - Math.abs(lB[i]));
+  const s = gaussBlur(sd, w, h, 2);
+  const raw = new Float32Array(n);
+  for (let i = 0; i < n; i++) raw[i] = diff[i] / COLOUR_UNIT + s[i] / STRUCT_UNIT;
+  const score = gaussBlur(raw, w, h, 1);
+  for (let i = 0; i < n; i++) {
+    let v = inside[i] ? score[i] : 0;
+    if (persist) v = Math.max(0, v - PERSIST_WEIGHT * persist[i]);
+    score[i] = v;
+  }
+  return score;
+}
+
+/** 8-connected components of a mask: labels (0 = not in the mask) and each label's pixel count. */
+export function labelComponents(mask: Uint8Array, w: number, h: number): { labels: Int32Array; areas: number[] } {
+  const labels = new Int32Array(w * h);
+  const areas = [0];
+  const stack = new Int32Array(w * h);
+  let next = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || labels[i]) continue;
+    next++;
+    let area = 0;
+    let top = 0;
+    stack[top++] = i;
+    labels[i] = next;
+    while (top) {
+      const p = stack[--top];
+      area++;
+      const x = p % w;
+      const y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const X = x + dx;
+          const Y = y + dy;
+          if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          const q = Y * w + X;
+          if (mask[q] && !labels[q]) {
+            labels[q] = next;
+            stack[top++] = q;
+          }
+        }
+      }
+    }
+    areas.push(area);
+  }
+  return { labels, areas };
+}
+
+/** Square (Chebyshev) dilation or erosion by r px (separable running max / min). */
+function morph(mask: Uint8Array, w: number, h: number, r: number, grow: boolean): Uint8Array {
+  if (r <= 0) return mask.slice();
+  const tmp = new Uint8Array(w * h);
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) {
+        const m = mask[y * w + i];
+        if (grow ? m : !m) {
+          v = grow ? 1 : 0;
+          break;
+        }
+      }
+      tmp[y * w + x] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let i = Math.max(0, y - r); i <= Math.min(h - 1, y + r); i++) {
+        const m = tmp[i * w + x];
+        if (grow ? m : !m) {
+          v = grow ? 1 : 0;
+          break;
+        }
+      }
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+
+export const dilateMask = (m: Uint8Array, w: number, h: number, r: number) => morph(m, w, h, r, true);
+export const erodeMask = (m: Uint8Array, w: number, h: number, r: number) => morph(m, w, h, r, false);
+
+/** How far the matte is carried across the surface's edge band, px. */
+const EDGE_CARRY = 8;
+
+export interface MatteOptions {
+  /** Score that seeds a part (default 1.6) and that a part may run down to (default 0.7). */
+  high?: number;
+  low?: number;
+  /** Smallest seeded part, px (default 150). */
+  minArea?: number;
+  /** Opening radius that cuts thin necks, px (default 4). */
+  neckPx?: number;
+}
+
+export interface MatteResult {
+  fg: Uint8Array;
+  /** Parts dropped because they do not reach the surface's edge (print, reflections). */
+  dropped: number;
+  /** Holes filled inside the silhouette, px. */
+  filledPx: number;
+}
+
+/**
+ * The occluder from its score: hysteresis, parts that reach the surface's edge (`edge`: a band along the surface's
+ * outline) after an opening, the detail near them put back, enclosed holes filled (`region`: the surface; `border`:
+ * a narrower band along its outline, where a hole is open to the outside), a small closing.
+ */
+export function occluderMatte(score: Float32Array, w: number, h: number, region: Uint8Array, edge: Uint8Array, border: Uint8Array, o: MatteOptions = {}): MatteResult {
+  const high = o.high ?? 1.6;
+  const low = o.low ?? 0.7;
+  const minArea = o.minArea ?? 150;
+  const neck = o.neckPx ?? 4;
+  const n = w * h;
+  const lo = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lo[i] = score[i] > low ? 1 : 0;
+  const lc = labelComponents(lo, w, h);
+  const seeded = new Uint8Array(lc.areas.length);
+  for (let i = 0; i < n; i++) if (score[i] > high && lc.labels[i]) seeded[lc.labels[i]] = 1;
+  const full = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = lc.labels[i];
+    if (l && seeded[l] && lc.areas[l] > minArea) full[i] = 1;
+  }
+  // Opening: cut thin necks; then keep the parts that reach the edge band.
+  const opened = dilateMask(erodeMask(full, w, h, neck), w, h, neck);
+  const oc = labelComponents(opened, w, h);
+  const reach = new Uint8Array(oc.areas.length);
+  for (let i = 0; i < n; i++) if (edge[i] && oc.labels[i]) reach[oc.labels[i]] = 1;
+  let dropped = 0;
+  for (let l = 1; l < oc.areas.length; l++) if (!reach[l]) dropped++;
+  const kept = new Uint8Array(n);
+  for (let i = 0; i < n; i++) kept[i] = oc.labels[i] && reach[oc.labels[i]] ? 1 : 0;
+  // The detail within the neck radius of what was kept, back.
+  const near = dilateMask(kept, w, h, neck);
+  const fg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) fg[i] = full[i] && near[i] ? 1 : 0;
+  // Holes: parts of the surface not in the occluder that the surface's border band cannot reach.
+  const bg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) bg[i] = region[i] && !fg[i] ? 1 : 0;
+  const bc = labelComponents(bg, w, h);
+  const open = new Uint8Array(bc.areas.length);
+  for (let i = 0; i < n; i++) if (border[i] && bc.labels[i]) open[bc.labels[i]] = 1;
+  let filledPx = 0;
+  for (let i = 0; i < n; i++) {
+    const l = bc.labels[i];
+    if (l && !open[l]) {
+      fg[i] = 1;
+      filledPx++;
+    }
+  }
+  // A small closing smooths the outline.
+  const closed = erodeMask(dilateMask(fg, w, h, 2), w, h, 2);
+  for (let i = 0; i < n; i++) closed[i] = closed[i] && region[i] ? 1 : fg[i];
+  // Where it reaches the surface's edge it goes on past it (a person is not cut off at the truck's side), and the
+  // score's inset strip along the edge is not a gap: across the edge band it is grown by EDGE_CARRY px, so an insert
+  // whose mask reaches a little past the outline never shows through it (a thin line of it did, along a back).
+  const carried = dilateMask(closed, w, h, EDGE_CARRY);
+  for (let i = 0; i < n; i++) if (edge[i] && carried[i]) closed[i] = 1;
+  return { fg: closed, dropped, filledPx };
+}
+
+/**
+ * Per pixel, the median of the stack over the samples whose mask is 0 there, when at least `minCount` are; else
+ * `fallback`'s value. Planes of equal length.
+ */
+export function maskedMedian(stack: Array<ArrayLike<number>>, masks: Array<Uint8Array | null>, fallback: ArrayLike<number>, minCount = 3): Float32Array {
+  return maskedQuantile(stack, masks, fallback, minCount, 0.5);
+}
+
+/** As maskedMedian, at quantile q (0-1, linear between the two nearest values). */
+export function maskedQuantile(stack: Array<ArrayLike<number>>, masks: Array<Uint8Array | null>, fallback: ArrayLike<number>, minCount: number, q: number): Float32Array {
+  const n = fallback.length;
+  const out = new Float32Array(n);
+  const vals = new Float64Array(stack.length);
+  for (let i = 0; i < n; i++) {
+    let c = 0;
+    for (let s = 0; s < stack.length; s++) {
+      const m = masks[s];
+      if (m && m[i]) continue;
+      vals[c++] = stack[s][i];
+    }
+    if (c < minCount) {
+      out[i] = fallback[i];
+      continue;
+    }
+    const v = vals.subarray(0, c).sort();
+    const at = q * (c - 1);
+    const lo = Math.floor(at);
+    const hi = Math.min(c - 1, lo + 1);
+    out[i] = v[lo] + (v[hi] - v[lo]) * (at - lo);
+  }
+  return out;
+}
+
+/** A polygon's inside (pixel centres) and bands along its outline, in a box at (x0, y0), w x h. */
+export function polygonMasks(poly: Array<[number, number]>, x0: number, y0: number, w: number, h: number, bands: number[]): { inside: Uint8Array; bands: Uint8Array[] } {
+  const inside = new Uint8Array(w * h);
+  const segs = poly.map((p, i) => [p, poly[(i + 1) % poly.length]] as const);
+  for (let y = 0; y < h; y++) {
+    const cy = y0 + y + 0.5;
+    const xs: number[] = [];
+    for (const [a, b] of segs) {
+      if ((a[1] <= cy && b[1] > cy) || (b[1] <= cy && a[1] > cy)) xs.push(a[0] + ((cy - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const from = Math.max(0, Math.ceil(xs[k] - x0 - 0.5));
+      const to = Math.min(w - 1, Math.floor(xs[k + 1] - x0 - 0.5));
+      for (let x = from; x <= to; x++) inside[y * w + x] = 1;
+    }
+  }
+  const outBands = bands.map((r) => {
+    // A band of half-width r along the outline: inside and not more than r px from its edge, or outside within r.
+    const grown = dilateMask(inside, w, h, r);
+    const shrunk = erodeMask(inside, w, h, r);
+    const band = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) band[i] = grown[i] && !shrunk[i] ? 1 : 0;
+    return band;
+  });
+  return { inside, bands: outBands };
+}
+
+/** Linear-light RGB planes, 0-1. */
+export interface LinRgb {
+  w: number;
+  h: number;
+  r: Float32Array;
+  g: Float32Array;
+  b: Float32Array;
+}
+
+const toLinear = (v: number) => {
+  const s = Math.min(1, Math.max(0, v / 255));
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+};
+
+/** Linear 0-1 to an sRGB byte. */
+export function srgbByte(v: number): number {
+  const s = v <= 0 ? 0 : v >= 1 ? 1 : v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  return Math.round(s * 255);
+}
+
+/** sRGB 0-255 (interleaved bytes, `stride` a pixel) to linear planes. */
+export function linOf(rgb: ArrayLike<number>, w: number, h: number, stride = 3): LinRgb {
+  const n = w * h;
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    r[i] = LIN[rgb[i * stride] | 0];
+    g[i] = LIN[rgb[i * stride + 1] | 0];
+    b[i] = LIN[rgb[i * stride + 2] | 0];
+  }
+  return { w, h, r, g, b };
+}
+
+const yOfL = (L: number) => (L > 8 ? Math.pow((L + 16) / 116, 3) : L / 903.3);
+
+/**
+ * The clean look as linear planes from its sRGB planes (0-255, fractional after the warp), each pixel's light moved
+ * by `gain` on its lightness (lightGain), so it is the surface as lit in this frame.
+ */
+export function linOfLit(planes: Array<ArrayLike<number>>, L: Float32Array, gain: Float32Array, w: number, h: number): LinRgb {
+  const n = w * h;
+  const out = { w, h, r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n) };
+  for (let i = 0; i < n; i++) {
+    const y0 = yOfL(L[i]);
+    const k = y0 > 1e-6 ? yOfL(L[i] * gain[i]) / y0 : 1;
+    out.r[i] = toLinear(planes[0][i]) * k;
+    out.g[i] = toLinear(planes[1][i]) * k;
+    out.b[i] = toLinear(planes[2][i]) * k;
+  }
+  return out;
+}
+
+/** An alpha estimate under this, outside the detected occluder, is the plate's noise (grain, compression). */
+const EDGE_NOISE = 0.12;
+/** |F - B| (linear) under which the occluder's colour and the surface's cannot be told apart: the detected matte holds. */
+const EDGE_CONF_LO = 0.03;
+const EDGE_CONF_HI = 0.1;
+/** A fit whose miss is more than this share of |F - B| does not explain the pixel: the detected matte holds. */
+const EDGE_MAX_MISS = 0.35;
+/** Sample cells, px, and how many cells either way a pixel looks for the occluder's own colours. */
+const EDGE_CELL = 8;
+const EDGE_REACH = 4;
+/** The last px before the core where the edge is eased to solid, so it meets the core without a step. */
+const EDGE_EASE_PX = 3;
+/** What a see-through answer pays inside the detected matte, in shares of |F - B|. */
+const EDGE_SOLID_BIAS = 0.15;
+/** The smoothing of the edge's alpha, px (sigma): estimates against a contrasting surface weigh more. */
+const EDGE_SMOOTH_PX = 1.2;
+/** Linear light under which a share of the surface (or of the occluder) is the plate's noise, not evidence. */
+const EDGE_SNAP = 0.02;
+/** Linear distance within which a pixel counts as like the surface, or like a colour of the occluder. */
+const EDGE_AMBIG = 0.05;
+const EDGE_AMBIG_DEPTH = 3;
+/** What the detected matte weighs in the smoothing where colour could not decide: little, so trusted neighbours fill such a pixel, and only where none are near does the detected matte stand. */
+const EDGE_HOLD_WEIGHT = 0.005;
+/** The haze's reach (sigma, px), and the smallest solid part that stands on its own (px). */
+const EDGE_HAZE_PX = 2.5;
+const EDGE_SPECK_PX = 60;
+/** A pixel's own reading in this range counts as see-through (a veil), and joins the haze. */
+const EDGE_VEIL_LO = 0.1;
+const EDGE_VEIL_HI = 0.9;
+/** The reach (sigma, px) over which a see-through pixel's colour is taken. */
+const EDGE_COLOUR_PX = 2;
+
+export interface EdgeOptions {
+  /** How deep into the detected occluder the soft edge reaches, px (default 16: a veil of fine hair is that deep). */
+  inPx?: number;
+  /** How far outside it, px (default 4). */
+  outPx?: number;
+}
+
+export interface EdgeMatteResult {
+  /** The solid inside (0/1): the plate copy shows there, at the plate's own quality. */
+  core: Uint8Array;
+  /** The edge's alpha: 0 in the core and outside the band. */
+  alpha: Float32Array;
+  /** The edge's colour with the surface's share taken out (linear, straight). */
+  r: Float32Array;
+  g: Float32Array;
+  b: Float32Array;
+  /** Pixels in the band; those where a colour of the occluder explained the pixel; those left partly see-through. */
+  bandPx: number;
+  unmixedPx: number;
+  softPx: number;
+}
+
+/** Chessboard distance into a mask (0 outside, 1 on its outline ...), capped. */
+export function insideDistance(M: Uint8Array, w: number, h: number, cap: number): Uint16Array {
+  const d = new Uint16Array(w * h);
+  const big = cap + 1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!M[i]) continue;
+      let v = big;
+      if (x === 0 || y === 0) v = 1;
+      else {
+        v = Math.min(v, d[i - 1] + 1, d[i - w] + 1, d[i - w - 1] + 1);
+        if (x < w - 1) v = Math.min(v, d[i - w + 1] + 1);
+      }
+      d[i] = v;
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (!M[i]) continue;
+      let v = d[i];
+      if (x === w - 1 || y === h - 1) v = 1;
+      else {
+        v = Math.min(v, d[i + 1] + 1, d[i + w] + 1, d[i + w + 1] + 1);
+        if (x > 0) v = Math.min(v, d[i + w - 1] + 1);
+      }
+      d[i] = Math.min(v, big);
+    }
+  }
+  return d;
+}
+
+/**
+ * The occluder's edge as a soft alpha with the surface's colour taken out, from the clean look (the surface as it is
+ * behind the edge, known). A pixel of fine hair over white print is a mix, C = a F + (1 - a) B: a binary matte either
+ * cut the strand off or kept the print behind it (the old letters showed through a veil of hair). F is one of the
+ * occluder's own colours from its solid inside nearby (the deep part of the detected matte, in cells of a few px:
+ * the darkest, the brightest and the most typical), the one whose line from B passes closest to C; a is C's share
+ * along it; the colour is (C - (1 - a) B) / a, so the old surface does not ride along. One mean colour could not do
+ * it: blonde highlights brighter than the white panel came out see-through. Where F and B are alike (a dark sweater
+ * over a dark tyre) or no colour of the occluder explains the pixel, the detected matte holds. The edge is eased to
+ * solid over the last px before the core; outside the detected matte only what stands clear of the noise counts.
+ * `soft`: where the clean look holds (the surface's inside); elsewhere the edge is the detected matte. B: the clean
+ * look as lit in the frame, the same box as C.
+ */
+export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array, o: EdgeOptions = {}): EdgeMatteResult {
+  const { w, h } = C;
+  const n = w * h;
+  const inPx = Math.max(2, Math.round(o.inPx ?? 16));
+  const outPx = Math.max(1, Math.round(o.outPx ?? 4));
+  const depth = insideDistance(M, w, h, inPx + 1);
+  const core = new Uint8Array(n);
+  for (let i = 0; i < n; i++) core[i] = depth[i] > inPx ? 1 : 0;
+  const outer = dilateMask(M, w, h, outPx);
+  // The occluder's own colours, cell by cell, from its solid inside: the darkest, the brightest and the one nearest
+  // the cell's mean.
+  const cw = Math.ceil(w / EDGE_CELL);
+  const chh = Math.ceil(h / EDGE_CELL);
+  const samples = new Float32Array(cw * chh * 9);
+  const counts = new Uint8Array(cw * chh);
+  for (let cy = 0; cy < chh; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      let lo = -1;
+      let hi = -1;
+      let loY = Infinity;
+      let hiY = -Infinity;
+      let mr = 0;
+      let mg = 0;
+      let mb = 0;
+      let k = 0;
+      const x1 = Math.min(w, (cx + 1) * EDGE_CELL);
+      const y1 = Math.min(h, (cy + 1) * EDGE_CELL);
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!core[i]) continue;
+          const Y = 0.2126 * C.r[i] + 0.7152 * C.g[i] + 0.0722 * C.b[i];
+          if (Y < loY) {
+            loY = Y;
+            lo = i;
+          }
+          if (Y > hiY) {
+            hiY = Y;
+            hi = i;
+          }
+          mr += C.r[i];
+          mg += C.g[i];
+          mb += C.b[i];
+          k++;
+        }
+      }
+      if (!k) continue;
+      mr /= k;
+      mg /= k;
+      mb /= k;
+      let mid = lo;
+      let md = Infinity;
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!core[i]) continue;
+          const d = (C.r[i] - mr) ** 2 + (C.g[i] - mg) ** 2 + (C.b[i] - mb) ** 2;
+          if (d < md) {
+            md = d;
+            mid = i;
+          }
+        }
+      }
+      const c = cy * cw + cx;
+      const picks = lo === hi ? [lo] : mid === lo || mid === hi ? [lo, hi] : [lo, hi, mid];
+      picks.forEach((i, s) => {
+        samples[c * 9 + s * 3] = C.r[i];
+        samples[c * 9 + s * 3 + 1] = C.g[i];
+        samples[c * 9 + s * 3 + 2] = C.b[i];
+      });
+      counts[c] = picks.length;
+    }
+  }
+  const fallback = gaussBlur(Float32Array.from(M), w, h, 1);
+  const alpha = new Float32Array(n);
+  const weight = new Float32Array(n);
+  const cf = new Float32Array(n);
+  const fe = new Float32Array(n);
+  // Per band pixel: the occluder colour that fit, and the clean look at the shift that fit.
+  const sR = new Float32Array(n);
+  const sG = new Float32Array(n);
+  const sB = new Float32Array(n);
+  const bR = new Float32Array(n);
+  const bG = new Float32Array(n);
+  const bB = new Float32Array(n);
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  let bandPx = 0;
+  let unmixedPx = 0;
+  let softPx = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!outer[i] || core[i]) continue;
+      bandPx++;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      r[i] = cr;
+      g[i] = cg;
+      b[i] = cb;
+      if (!soft[i]) {
+        alpha[i] = M[i] ? 1 : 0;
+        continue;
+      }
+      // The clean look within a pixel's shift, the one closest to the frame (the track is not exact to the pixel).
+      let br = B.r[i];
+      let bg = B.g[i];
+      let bb = B.b[i];
+      let best = (cr - br) ** 2 + (cg - bg) ** 2 + (cb - bb) ** 2;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ys = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const j = ys * w + Math.min(w - 1, Math.max(0, x + dx));
+          const d = (cr - B.r[j]) ** 2 + (cg - B.g[j]) ** 2 + (cb - B.b[j]) ** 2;
+          if (d < best) {
+            best = d;
+            br = B.r[j];
+            bg = B.g[j];
+            bb = B.b[j];
+          }
+        }
+      }
+      bR[i] = br;
+      bG[i] = bg;
+      bB[i] = bb;
+      const dr = cr - br;
+      const dg = cg - bg;
+      const db = cb - bb;
+      // The occluder's colour that explains C best: the smallest miss from the line B -> F, as a share of |F - B|.
+      // Inside the detected matte a see-through answer pays a little: a light strand over a light panel is also a
+      // darker strand half see-through, and the solid answer is the likelier one.
+      let fit = -1;
+      let fitMiss = Infinity;
+      let fitScore = Infinity;
+      let fitE = 0;
+      // The nearest of the occluder's colours to the pixel itself (see the ambiguity below).
+      let nearF = Infinity;
+      const lambda = M[i] ? EDGE_SOLID_BIAS : 0;
+      const ccx = (x / EDGE_CELL) | 0;
+      const ccy = (y / EDGE_CELL) | 0;
+      for (let qy = Math.max(0, ccy - EDGE_REACH); qy <= Math.min(chh - 1, ccy + EDGE_REACH); qy++) {
+        for (let qx = Math.max(0, ccx - EDGE_REACH); qx <= Math.min(cw - 1, ccx + EDGE_REACH); qx++) {
+          const c = qy * cw + qx;
+          for (let s = 0; s < counts[c]; s++) {
+            const er = samples[c * 9 + s * 3] - br;
+            const eg = samples[c * 9 + s * 3 + 1] - bg;
+            const eb = samples[c * 9 + s * 3 + 2] - bb;
+            const nf = (samples[c * 9 + s * 3] - cr) ** 2 + (samples[c * 9 + s * 3 + 1] - cg) ** 2 + (samples[c * 9 + s * 3 + 2] - cb) ** 2;
+            if (nf < nearF) nearF = nf;
+            const ee = er * er + eg * eg + eb * eb;
+            if (ee < 1e-6) continue;
+            const a = Math.min(1, Math.max(0, (dr * er + dg * eg + db * eb) / ee));
+            const miss = Math.sqrt((dr - a * er) ** 2 + (dg - a * eg) ** 2 + (db - a * eb) ** 2) / Math.sqrt(ee);
+            const score = miss + lambda * (1 - a);
+            if (score < fitScore) {
+              fitScore = score;
+              fitMiss = miss;
+              fit = a;
+              fitE = Math.sqrt(ee);
+              sR[i] = samples[c * 9 + s * 3];
+              sG[i] = samples[c * 9 + s * 3 + 1];
+              sB[i] = samples[c * 9 + s * 3 + 2];
+            }
+          }
+        }
+      }
+      let conf = 0;
+      if (fit >= 0) conf = Math.min(1, Math.max(0, (fitE - EDGE_CONF_LO) / (EDGE_CONF_HI - EDGE_CONF_LO))) * (fitMiss <= EDGE_MAX_MISS ? 1 : 0);
+      // A pixel like both the surface behind it and one of the occluder's own colours (blonde hair over a tan boat)
+      // is either: colour cannot say, and the detected matte (which saw the hair's texture) holds. Only like the
+      // surface and like nothing of the occluder (a red fringe of the old panel) is it the surface.
+      const near = (d2: number) => {
+        const t = Math.min(1, Math.sqrt(d2) / EDGE_AMBIG);
+        return 1 - t * t * (3 - 2 * t);
+      };
+      // Only 2 px or more inside the detected matte: its outermost pixels are its least sure part (a light rim of
+      // a picture read as blonde hair stood as white flecks round a head).
+      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH) conf *= 1 - near(best) * near(nearF);
+      let a: number;
+      if (M[i]) {
+        a = conf * fit + (1 - conf) * fallback[i];
+        const t = (depth[i] - (inPx - EDGE_EASE_PX)) / EDGE_EASE_PX;
+        if (t > 0) {
+          const e = Math.min(1, t);
+          a += (1 - a) * e * e * (3 - 2 * e);
+        }
+      } else {
+        a = conf * Math.max(0, (fit - EDGE_NOISE) / (1 - EDGE_NOISE));
+      }
+      if (conf > 0.5) unmixedPx++;
+      alpha[i] = a;
+      cf[i] = conf;
+      fe[i] = fitE;
+      // How much this estimate counts in the smoothing: against a contrasting surface (hair over navy print) far
+      // more than against a like one (blonde over white, where any answer fits).
+      weight[i] = conf * Math.max(fitE * fitE, 1e-3) + (1 - conf) * EDGE_HOLD_WEIGHT;
+    }
+  }
+  // Smoothing, each estimate weighted by how much it can be trusted: one sample per pixel left grain, and in a veil
+  // of hair over print the answers against white (where any answer fits) took the letters' shapes. Not along the
+  // frame's own edges: those are the letters showing through. The core counts as solid and the outside as clear,
+  // so the edge meets both without a step; outside the surface the detected matte stands.
+  const wa = new Float32Array(n);
+  const ww = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const wt = core[i] || !outer[i] ? 0.05 : weight[i];
+    ww[i] = wt;
+    wa[i] = wt * (core[i] ? 1 : alpha[i]);
+  }
+  const sa = gaussBlur(wa, w, h, EDGE_SMOOTH_PX);
+  const sw2 = gaussBlur(ww, w, h, EDGE_SMOOTH_PX);
+  // The same over a wider reach: the haze that a see-through edge (a veil of hair, a ragged edge over a busy
+  // surface) becomes where single pixels cannot be read.
+  const sa3 = gaussBlur(wa, w, h, EDGE_HAZE_PX);
+  const sw3 = gaussBlur(ww, w, h, EDGE_HAZE_PX);
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  const fine = new Float32Array(n);
+  const haze = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (core[i] || !outer[i] || !soft[i]) continue;
+    fine[i] = sw2[i] > 1e-6 ? clamp01(sa[i] / sw2[i]) : alpha[i];
+    haze[i] = sw3[i] > 1e-6 ? clamp01(sa3[i] / sw3[i]) : fine[i];
+  }
+  // Solid bits that hang on nothing (a light rim of a picture behind the hair read as hair, a clump in a veil) came
+  // out as white flecks round a head: what reads solid but joins neither the core nor anything sizeable goes to the
+  // haze.
+  // Solid lines a px or two wide go to the haze too: a solid line at the edge is a print edge the track missed by a
+  // pixel, not hair (a real strand that fine is part see-through).
+  const solid0 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) solid0[i] = core[i] || (outer[i] && (soft[i] ? fine[i] >= 0.5 : alpha[i] >= 0.5)) ? 1 : 0;
+  const opened = dilateMask(erodeMask(solid0, w, h, 1), w, h, 1);
+  const solid = new Uint8Array(n);
+  for (let i = 0; i < n; i++) solid[i] = solid0[i] && (opened[i] || core[i] || !soft[i]) ? 1 : 0;
+  const lc = labelComponents(solid, w, h);
+  const held = new Uint8Array(lc.areas.length);
+  for (let l = 1; l < lc.areas.length; l++) if (lc.areas[l] >= EDGE_SPECK_PX) held[l] = 1;
+  for (let i = 0; i < n; i++) if (core[i] && lc.labels[i]) held[lc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) {
+    if (core[i] || !outer[i]) {
+      alpha[i] = 0;
+      continue;
+    }
+    if (!soft[i]) continue;
+    let a: number;
+    const l = lc.labels[i];
+    if ((l && !held[l]) || (solid0[i] && !solid[i])) a = Math.min(fine[i], haze[i]);
+    else if (alpha[i] > EDGE_VEIL_LO && alpha[i] < EDGE_VEIL_HI) {
+      // Read as see-through: the haze, sharpening back towards solid. A pixel read as clear or solid keeps its
+      // sharp value (the haze round every edge was a glow round a sweater).
+      const t = clamp01((fine[i] - 0.5) / 0.4);
+      a = haze[i] + (fine[i] - haze[i]) * t * t * (3 - 2 * t);
+    } else a = fine[i];
+    // Under the plate's noise the answer is solid or clear: 1.3% of white behind a dark sweater is no evidence of
+    // see-through, and taking it out darkened the sweater along the edge into a seam with the core.
+    const e = cf[i] * fe[i];
+    if ((1 - a) * e < EDGE_SNAP) a = 1;
+    else if (a * e < EDGE_SNAP && !M[i]) a = 0;
+    alpha[i] = a;
+    if (a > 0.02 && a < 0.98) softPx++;
+  }
+  // The colour for that alpha. P = C - (1 - a) B is the occluder's share (premultiplied), a colour once divided by
+  // a. Where a is small that division is mostly noise, and an error in a lets the surface ride along (faint letters
+  // in a veil of hair); one fitted colour per pixel came out in blocks of the sample cells. So under a ~ 0.55 the
+  // colour is P and a smoothed together round the pixel (the core counting as itself), unmixing per pixel only above.
+  const pr = new Float32Array(n);
+  const pg = new Float32Array(n);
+  const pb = new Float32Array(n);
+  const pa = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let a = 0;
+    if (core[i]) a = 1;
+    else if (outer[i]) a = alpha[i];
+    if (!(a > 0)) continue;
+    pa[i] = a;
+    if (core[i] || !soft[i] || !(cf[i] > 0)) {
+      pr[i] = C.r[i] * a;
+      pg[i] = C.g[i] * a;
+      pb[i] = C.b[i] * a;
+    } else {
+      pr[i] = Math.min(a, Math.max(0, C.r[i] - (1 - a) * bR[i]));
+      pg[i] = Math.min(a, Math.max(0, C.g[i] - (1 - a) * bG[i]));
+      pb[i] = Math.min(a, Math.max(0, C.b[i] - (1 - a) * bB[i]));
+    }
+  }
+  const spr = gaussBlur(pr, w, h, EDGE_COLOUR_PX);
+  const spg = gaussBlur(pg, w, h, EDGE_COLOUR_PX);
+  const spb = gaussBlur(pb, w, h, EDGE_COLOUR_PX);
+  const spa = gaussBlur(pa, w, h, EDGE_COLOUR_PX);
+  for (let i = 0; i < n; i++) {
+    if (core[i] || !outer[i] || !soft[i]) continue;
+    const a = alpha[i];
+    const conf = cf[i];
+    if (!(conf > 0) || !(a > 1 / 255)) continue;
+    let fr = sR[i];
+    let fg = sG[i];
+    let fb = sB[i];
+    if (spa[i] > 1e-3) {
+      fr = Math.min(1, spr[i] / spa[i]);
+      fg = Math.min(1, spg[i] / spa[i]);
+      fb = Math.min(1, spb[i] / spa[i]);
+    }
+    const k = Math.min(1, Math.max(0, (a - 0.55) / 0.4));
+    const ke = k * k * (3 - 2 * k);
+    const ur = fr + (pr[i] / a - fr) * ke;
+    const ug = fg + (pg[i] / a - fg) * ke;
+    const ub = fb + (pb[i] / a - fb) * ke;
+    // Where nothing fit (the detected matte holds) the plate's own colour is the colour.
+    r[i] = C.r[i] + (ur - C.r[i]) * conf;
+    g[i] = C.g[i] + (ug - C.g[i]) * conf;
+    b[i] = C.b[i] + (ub - C.b[i]) * conf;
+  }
+  return { core, alpha, r, g, b, bandPx, unmixedPx, softPx };
+}
+
