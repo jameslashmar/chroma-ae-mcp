@@ -50,7 +50,7 @@ Five families share their name with the member that was there before (`ae_captio
 | `ae_captions` | `build` (`ae_captions`, the default), `plan`, `read`, `export`, `qa` (`ae_captions_<action>`) |
 | `ae_rig` | `add_controls`, `link`, `unlink`, `rename`, `list` (`ae_rig_<action>`) |
 | `ae_path` | `read`, `write`, `operator`, `link`, `connector` (`ae_path_<action>`) |
-| `ae_track` | `point`, `multi`, `read`, `apply` (`ae_track_<action>`) |
+| `ae_track` | `point`, `multi`, `read`, `apply`, `join` (`ae_track_<action>`) |
 | `ae_patch` | `check`, `color_match`, `grain`, `finish` (`ae_patch_<action>`) |
 | `ae_checkpoint` | `create`, `list`, `revert` (`ae_checkpoint_<action>`) |
 | `ae_skill` | `list`, `save`, `run` (`ae_skill_<action>`) |
