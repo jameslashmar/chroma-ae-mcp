@@ -351,3 +351,38 @@ Hollywood Camera Work's Painting board is green with blue tape diamonds on it. K
   - The hand, arm and towel were kept in front: Clip Black 31.8, Clip White 84.3, 0.3% of the subject see-through, its colour shifted 0.1 levels.
   - The edge was swapped at strength 0.62: 116-124% of the old screen's share, a little more than measured.
   - The easel's clamp and the board's white foam edge, which are in front of the green face, stay in front.
+
+## Comps reviewed in AE: a cloud cut-out, the laptop, the U-Haul truck, the plate (AE 27.0x78, Windows, 2026-11-28)
+
+Emre looked at the finished HCW comps in AE and found green noise round the laptop's hand, the U-Haul insert not seated on the truck's side and the woman's key broken, and the license plate's insert cut off and jumping at both ends.
+
+- **The AREA never grew.** AE 27's Minimax `Channel` menu is 1 Color, 2 Alpha, 3-5 R/G/B, 6 Alpha and Color (probed on all seven). `ae_screen_foreground` set 1, which grows nothing a matte uses, so green showed wherever the insert's edge was soft or blurred. Channel 2 now, grown by at least the insert's motion blur (speed x shutter / 360 / 2 + 2 px at 1080 lines); a set call repairs an older build. The laptop's fingers and corners were clean on frames 104-172.
+- **The ends of a clip.** CC Force Motion Blur samples half a shutter outside the frame, so frame 0 of a still insert was half transparent: a still is padded a frame each way, and an insert cut to the track's frames reaches half a frame past its first and last key. A track that ends next to the frame's edge with the surface leaving is carried on with its last motion until the quad is out (`exit_frames`, default 6): the plate's insert no longer stops dead before the edge.
+- **A surface that is not a quad.** The cloud cut-out is tracked by its `outline`: 195/195 frames, 0.22 px mean expected error, 0.46 px worst; a disc fixes only 5 of a homography's 8 numbers, which its expected error shows. Its insert is masked to the outline (`shape: "track"`), the mask in the insert's own space so it follows the pin; the U-Haul insert is masked to the truck side without its wheel arch. The hands over the cloud's edge needed their outline stretches left out and bridged by curves: a straight bridge cut across the round lobes.
+- **Markers or fingertips.** A small blob of a non-key colour is a marker only when the screen's colour surrounds it (75% of a ring 3-5 px out, colour alone); fingertips over the cloud's edge had been taken for markers and greened.
+- **The cloud's light.** Its ring is not the surface, so `ae_patch_color_match` `measure: "inside"` reads one gain from the key-coloured pixels themselves, frame against reference: light error 0.0015 on the composite.
+
+### Keeping the woman in front of the truck side (`ae_occluder_matte`)
+
+A difference matte against a clean plate lost her dark sweater over the dark wheel well and her blonde hair over the boat picture. Each step below came from looking at the frames.
+
+| Step | What went wrong | What fixed it |
+|---|---|---|
+| Lightness scale | Lab from 0-100 L* against thresholds set on 8-bit Lab (L 0-255): her head lost at frame 80 | L weighted 2.55 x 2.55, structure unit 6 / 2.55 |
+| A plate render showing the old insert | the whole panel flagged from frame 55 in one run | the tool's own earlier layers left out of the plate copy (not reproduced since) |
+| The light gain | a 61 px box mean took in her dark sweater, the clean look was darkened next to her: a halo the box's width round her head | the gain measured only where nothing differs (the overall light first, then box sums over the rest) |
+| Fine print near the end | white letters on black flickered in and out of the matte on 15 frames of 151-187 (camera 1.2-1.3x closer than the reference, the frame's compression ringing round them) | the surface's own level of difference measured per sample in its own frame and carried back, its 80th percentile taken off (was: the median, in the reference box) |
+| A veil of hair | fine hair over the U-HAUL letters is a mix; a binary matte kept the letters inside her hair, and a 2-4 px red fringe of the old panel round her head | the edge as a soft alpha (below) |
+| A seam in the sweater | the edge layer 10 levels lighter than the plate copy next to it | what AE does to an imported PNG, measured and inverted (below) |
+
+**The soft edge** (`edgeMatte`), 16 px in and 4 out at 1080 lines. Each pixel is a mix of one of the occluder's own colours and the clean look behind it. The colours are sampled from the occluder's solid inside (per 8 px cell: the darkest, the brightest, the most typical), and the one whose line from the background passes closest to the pixel is taken: one mean colour made blonde highlights brighter than the white panel see-through. Rules that each came from a frame:
+- a see-through answer pays a little inside the detected matte (a light strand over a light panel is also a darker strand half see-through);
+- under the plate's noise the answer is solid or clear (1.3% of white behind the dark sweater darkened it into a seam);
+- a pixel like both the surface and one of the occluder's colours (blonde over the tan boat) keeps the detected matte, but only 2 px or more inside it: its outline is its least sure part;
+- the smoothing weighs each estimate by the contrast it was read against (the guided filter along the frame's own edges brought the letters back: they are edges in the frame);
+- solid bits that join nothing, and solid lines a pixel or two wide, go to a haze; only pixels read as see-through join the haze (a haze round every edge was a glow round the sweater);
+- the colour is unmixed only where alpha is over about 0.55, from the premultiplied colour smoothed over 2 px below it (one fitted colour per pixel came out in blocks of the sample cells).
+
+Result on the 189 frames: no letter patch above her head, no red fringe, the sweater's edge equal to the plate (0.08 levels), the panel's top clean from 150 to 188. Left: at 1:1 a few light flecks at her ear's and hair's edge on some frames (80, 95, 140).
+
+**Colour management on import.** On a Rec.709 Gamma 2.4 project AE takes a PNG without a profile as sRGB and converts it: 40 came back as 51 (+10.5 on the band's dark pixels). A 256 x 4 ramp (grey, red, green, blue) imported into a temporary comp and rendered gives the curve per channel; the sequences are written through its inverse (largest miss 4 levels, in the darkest values where the curve is steepest). With it the band was 0.08 levels from the plate. The scripting API exposes no footage colour profile, so measuring is the only way.

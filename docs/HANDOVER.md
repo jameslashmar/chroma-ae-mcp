@@ -1,5 +1,15 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## Outline tracking, shaped inserts, and keeping a person in front of a replaced surface, 2026-11-28 (`feat/planar-real-footage`, rebased on 0.8.0)
+
+- **Where it is.** #24 closed itself when its base branch (`feat/core-default`) was merged and deleted at 0.8.0. The branch is rebased onto `main` (only its own commits on top; the smoke commit Jay had already made dropped out) and goes up as a new PR. The measurements are in docs/CALIBRATION.md, last section. Unit: 6,339 tests, coverage 94.68 / 86.25 / 97.46 / 94.68.
+- **New tool `ae_occluder_matte`** (`occluder.ts`, `occluder-math.ts`, `panel/host/ext/occluder.jsx`, `import-lut.ts`): a person or object passing in front of a replaced surface with no key colour (a printed truck side, a screen showing a picture) kept in front, from the shot itself. Output: '<name> FG' (a plate copy luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (RGBA soft edge), directly above the insert, one undo step. Its pipeline is exported (`sampleOf`, `cleanLook`, `cropFrame`, `scoreFrame`) so an offline run on dumped renders uses the same code.
+- **`import-lut.ts`.** What AE does to an imported PNG, measured with a ramp in a temporary comp and cached per project settings. Anything that writes pixels for AE to import back (the clean plate and inpaint tools too) should go through it; they do not yet.
+- **`ae_track_multi` `outline`**, **`ae_screen_replace` `shape` / `exit_frames`**, **`ae_patch_color_match` `measure: "inside"`**, and the `ae_screen_foreground` fixes (Minimax channel 2 in AE 27, markers told from fingertips): see the commit messages and CALIBRATION.md.
+- **`plateRun`** (patchfit.ts): `prepare` can return `hideIds` to leave more layers out of the plate copy, and the body gets `note` and `expect` for steps that change the project.
+- **Smoke.** New steps for `ae_track_join` and `ae_occluder_matte`; the check that refused a non-square-pixel comp now only asks that it is not refused for its pixels.
+- **Open.** Live evidence on the PR's last commit (it means closing the HCW test project, so it comes after the remaining HCW tasks). Light flecks at an ear's or hair's edge on a few U-Haul frames at 1:1. HCW still to do: the picture frame's "Baby" matte, the Markers On Sticks removal, object tracking.
+
 ## Keeping a hand over a replaced screen, 2026-11-28 (`feat/planar-real-footage`)
 
 - **Why.** On the HCW laptop task the hand in front of the new screen was keyed with `ae_key_greenscreen`'s defaults: Emre saw the insert through the hand, a sliding halo round the fingers, spill and no screen light on the fingertip. Measured (docs/CALIBRATION.md, last section): the skin's matte was 0.86-0.92, 7-12% of the old screen stayed, Key Cleaner made a 10 px half-transparent ring, the spill suppressor moved skin with no spill on it, and the insert had no motion blur on a screen moving 5.5 px a frame.
