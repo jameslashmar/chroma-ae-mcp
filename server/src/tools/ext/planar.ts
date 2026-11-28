@@ -93,6 +93,7 @@ import {
 import { blit, createCanvas, cropImage, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, scaleNearest, strokeRect, type RgbaImage } from "./png-utils.js";
 import { checkPaths, type PathCheckResult } from "./path-check.js";
 import { compToImgH, imgToCompH, OccluderDetector, pyramid, RegionAligner, RegionTracker, underMatte, verdict, verdictWhy } from "./region-track.js";
+import { buildOutline, OutlineDirection, outlinePolygon, type OutlineModel } from "./outline-track.js";
 import { MIN_SURFACE_POINTS, SurfacePoints } from "./surface-points.js";
 import { fitScreenQuad, keyPresenceOf, keyStrength, sampleKey, type ScreenKey } from "./screen-track.js";
 import { beginInflight, endInflight, noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
@@ -358,6 +359,15 @@ export const AeTrackMultiSchema = z
       .describe(
         "Follow a keyable screen (a green or blue phone, laptop, monitor or board): the key colour is read inside the corners at ref_time and the corners are snapped to where it ends; then every frame the screen, its rim and the inside edge of its frame are aligned to the reference frame in their brightness and their key together (perspective; no edge is picked frame by frame, so the two parallel edges of a dark rim cannot make a corner flicker), and a hand or anything else in front of the key is found by its colour and left out of the fit with a margin, its edges with it. For a plain screen with nothing inside to track. Refused when the inside is not one saturated colour."
       ),
+    outline: z
+      .object({
+        area: RegionSchema.describe("Where the key-coloured surface is at ref_time, in comp pixels: all of it, with a margin round its whole edge (its outline must not touch the area's edge). The key colour is read in the area's middle."),
+        exclude: z.array(RegionSchema).max(8).optional().describe("Stretches of the surface's edge to leave out at ref_time: where hands hold it or a stand covers it (the outline points there would follow the hand). Something that only crosses later needs no exclude: its edge does not fit the plane and is voted out."),
+      })
+      .optional()
+      .describe(
+        "Follow a flat key-coloured surface of ANY shape by its outline (a green cut-out, a round or rounded sign, a card: no corners needed): the keyed shape's outline is traced at ref_time, and every frame it is fitted to the key's edge, measured half way between the surface's own key level and the background's, so light that changes on the surface as it turns does not pull the edge (perspective; Huber-weighted, so a hand over part of the edge is voted out). For a plain surface with no texture inside, where `region` has only its edge and drifts with the light, and `screen` needs four corners. The quad written is `quad`, by default the outline's bounding box at ref_time. Refused when the area's middle is not one saturated colour or the outline touches the area's edge."
+      ),
     continue_track_id: z.string().min(1).max(80).optional().describe("Resume a track that returned `next`: the tool carries on from the stored state."),
     ref_time: z.number().min(0).optional().describe("The reference frame in seconds, where `points` / `auto_points` apply. Default: the comp's current time if it is inside the range, else the middle of the work area."),
     start: z.number().min(0).optional().describe("First time to track back to. Default: the work area start."),
@@ -406,8 +416,8 @@ export const AeTrackMultiSchema = z
     apply: ApplyTargetSchema.optional().describe("Write the finished track like ae_track_apply, once the last chunk is done. Needs `expect`."),
     expect: ExpectSchema.optional().describe("Needed with isolate_layers or apply."),
   })
-  .refine((v) => [v.points, v.auto_points, v.region, v.screen, v.continue_track_id].filter((x) => x !== undefined).length === 1, {
-    message: "Give exactly one of points, auto_points, region, screen or continue_track_id.",
+  .refine((v) => [v.points, v.auto_points, v.region, v.screen, v.outline, v.continue_track_id].filter((x) => x !== undefined).length === 1, {
+    message: "Give exactly one of points, auto_points, region, screen, outline or continue_track_id.",
   })
   .refine((v) => (v.isolate_layers === undefined && v.apply === undefined && v.holdout_layers === undefined) || v.expect !== undefined, {
     message: "isolate_layers, holdout_layers and apply write to the project, so `expect` is required.",
@@ -1459,7 +1469,7 @@ function pathCheckOf(track: PlanarTrack): { res: PathCheckResult | null; quad: V
 }
 
 /** The bounded report of a path check. */
-function pathReport(res: PathCheckResult, nCorners: number, flagged: number | null): Record<string, unknown> {
+function pathReport(res: PathCheckResult, nCorners: number, flagged: number | null, offKept: number[] = []): Record<string, unknown> {
   const per: Record<string, unknown> = {};
   res.per_corner.forEach((c, k) => {
     per[cornerName(k, nCorners)] = { worst_jump_px: c.worst_jump_px, worst_jump_frame: c.worst_jump_frame, jumps: c.jumps, worst_off_px: c.worst_off_px, worst_off_frame: c.worst_off_frame, off_frames: c.off_frames };
@@ -1474,12 +1484,13 @@ function pathReport(res: PathCheckResult, nCorners: number, flagged: number | nu
     worst: res.flags.slice(0, 8).map((f) => ({ frame: f.frame, kind: f.kind, px: f.px })),
     ...(res.fast_frames ? { fast_turn_frames: res.fast_frames, fast_turn_ranges: res.fast_ranges.slice(0, 8) } : {}),
     ...(res.jumps_kept.length ? { jumps_kept: res.jumps_kept.slice(0, 16) } : {}),
+    ...(offKept.length ? { off_path_kept: offKept.slice(0, 16), off_path_kept_count: offKept.length } : {}),
     sharpest_move: res.whole,
   };
 }
 
 const PATH_CHECK_NOTE =
-  "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
+  "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
 
 /**
  * Once a track is finished: every corner's path checked for jumps (path-check.ts), whatever made the
@@ -1492,18 +1503,35 @@ export function flagPathJumps(track: PlanarTrack): number[] {
   if (!res) return [];
   const byFrame = new Map(res.flags.map((fl) => [fl.frame, fl]));
   const flagged: number[] = [];
+  // An outline track measures every frame's edge on its own (rms_px: how far the key's edge sits from the
+  // fitted outline). A frame whose edge fits as well as the track's typical frame is where the surface is,
+  // whatever its path looks like: off-path alone (a fit through the frames around it, one-sided at the
+  // track's ends) does not unwrite it. HCW's green cloud, still turning back as the shot ends, sat 10-17 px
+  // off that fit on its last four frames, steady, with the same edge fit as every other frame.
+  const outline = (track.tracking?.options as { method?: string } | undefined)?.method === "outline";
+  const rmsVals = outline ? track.frames.filter((f) => f.ok && typeof f.rms_px === "number").map((f) => f.rms_px as number).sort((a, b) => a - b) : [];
+  const typical = rmsVals.length ? rmsVals[rmsVals.length >> 1] : null;
+  const offKept: number[] = [];
   for (const f of track.frames) {
     if (!f.ok || Math.abs(f.time - track.ref_time) < 1e-6) continue;
     const fl = byFrame.get(Math.round(f.time * track.fps));
     if (!fl) continue;
+    if (outline && fl.kind === "off_path" && typical !== null && typeof f.rms_px === "number" && f.rms_px <= OUTLINE_KEEP_RMS * typical) {
+      f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but its outline sits on the key's edge as well as the track's typical frame (rms ${f.rms_px} px, typical ${r4(typical)}): kept and written`;
+      offKept.push(r4(f.time));
+      continue;
+    }
     f.ok = false;
     const what = fl.kind === "jump" ? `jumps ${fl.px} px against the frames on either side` : `is ${fl.px} px off the path of the frames around it`;
     f.note = `the surface's shape (its corners against each other, the camera's move taken out) ${what} (limit ${fl.limit_px} px): the track bent it on its own (an occluder's edge taken for the surface's, a second parallel edge, a reflection); not written`;
     flagged.push(f.time);
   }
-  if (track.tracking) track.tracking.path_check = pathReport(res, quad.length, flagged.length);
+  if (track.tracking) track.tracking.path_check = pathReport(res, quad.length, flagged.length, offKept);
   return flagged;
 }
+
+/** An outline frame flagged off its path only is kept when its edge's rms is within this many times the track's median. */
+export const OUTLINE_KEEP_RMS = 1.5;
 
 /**
  * Points that do not move with the plane the others define: per point, how far it sits from where
@@ -2298,6 +2326,45 @@ async function applyTrackTo(
   };
 }
 
+// ---------- outline tracks ----------
+
+/** Outline track settings, px at 1080 lines: scaled up with a taller frame, never down (the edge's profile needs about 6 px each side at any size). */
+export const OUTLINE_SEARCH_PX = 12;
+export const OUTLINE_WIDE_SEARCH_PX = 32;
+export const OUTLINE_REFINE_PX = 6;
+export const OUTLINE_SPACING_PX = 4;
+/** A frame whose edge is not within this of the fitted outline on 90% of the points is not ok (the real worst on HCW's Green Cloud, turning through 70 degrees, was 2.1). */
+export const OUTLINE_LIMIT_PX = 3;
+/** Share of the reference outline's points that must be measured on a frame. */
+export const OUTLINE_MIN_COVERAGE = 0.25;
+
+/**
+ * The outline track's reference outline from the rendered reference frame (image px): the key read in the
+ * middle of the area's box unless given, the outline traced inside the area, `exclude` (comp px) left out.
+ */
+export function outlineAt(png: RgbaImage, scale: number, area: Region, exclude: Region[], key: ScreenKey | null): { key: ScreenKey; model: OutlineModel } {
+  const rough = quadOfRegion(area).map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5] as Vec2);
+  const k = key ?? sampleKey(png, rough);
+  if (!k) {
+    throw new PlanarError(
+      "bad_args",
+      "The middle of the outline's area is not one saturated colour (a green or blue cut-out, card or sign), so there is no key edge to follow. Use region for a textured surface, or draw the area closer round the keyed surface."
+    );
+  }
+  const allowed = regionMask(png.width, png.height, scale, area, [], 0);
+  const f = Math.max(1, png.height / 1080);
+  try {
+    const model = buildOutline(png, k, allowed, {
+      spacingPx: OUTLINE_SPACING_PX * f,
+      searchPx: OUTLINE_REFINE_PX * f,
+      excluded: exclude.length ? (x, y) => exclude.some((e) => inRegion(e, (x + 0.5) / scale, (y + 0.5) / scale, 0)) : undefined,
+    });
+    return { key: k, model };
+  } catch (err) {
+    throw new PlanarError("bad_args", `The surface cannot be followed by its outline at ref_time: ${errMessage(err)}.`);
+  }
+}
+
 // ---------- ae_track_multi ----------
 
 interface TrackOptionsStored {
@@ -2315,9 +2382,11 @@ interface TrackOptionsStored {
   isolate_layers?: LayerSelector[];
   /** Layers whose matte is left out of the fit (region and screen tracks). */
   holdout_layers?: LayerSelector[];
-  /** points (the default, older tracks have none), region or screen. */
-  method?: "points" | "region" | "screen";
-  /** screen: the key read at ref_time. */
+  /** points (the default, older tracks have none), region, screen or outline. */
+  method?: "points" | "region" | "screen" | "outline";
+  /** outline: the traced outline at ref_time, comp px (stretches under a hand bridged), for an insert's mask. */
+  outline_ref?: Vec2[];
+  /** screen and outline: the key read at ref_time. */
   screen_key?: ScreenKey;
   /** region: the area followed; points: where frames are checked (null: not checked). */
   area?: Region | null;
@@ -2375,8 +2444,8 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
   if (isolate && !args.expect) throw new PlanarError("bad_args", "isolate_layers writes to the project (a temporary comp), so `expect` is required.");
   const holdout = args.holdout_layers ?? storedOpts?.holdout_layers;
   if (holdout && !args.expect) throw new PlanarError("bad_args", "holdout_layers writes to the project (temporary comps), so `expect` is required.");
-  const holdoutMethod = args.region ? "region" : args.screen ? "screen" : (storedOpts?.method ?? "points");
-  if (holdout && holdoutMethod === "points") throw new PlanarError("bad_args", "holdout_layers works with region and screen tracks: points are not fitted per pixel.");
+  const holdoutMethod = args.region ? "region" : args.screen ? "screen" : args.outline ? "outline" : (storedOpts?.method ?? "points");
+  if (holdout && holdoutMethod === "points") throw new PlanarError("bad_args", "holdout_layers works with region, screen and outline tracks: points are not fitted per pixel.");
   const expect: ExpectGuard | null = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
 
   // isolate_layers writes (a temporary comp), so it obeys the quarantine like every guarded write.
@@ -2429,10 +2498,14 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
           normalize_light: args.normalize_light ?? 0,
           ...(args.isolate_layers ? { isolate_layers: args.isolate_layers } : {}),
           ...(args.holdout_layers ? { holdout_layers: args.holdout_layers } : {}),
-          method: args.region ? "region" : args.screen ? "screen" : "points",
-          ...(args.region ? { area: args.region.area, exclude: args.region.exclude ?? [] } : { exclude: args.auto_points?.exclude ?? [] }),
+          method: args.region ? "region" : args.screen ? "screen" : args.outline ? "outline" : "points",
+          ...(args.region
+            ? { area: args.region.area, exclude: args.region.exclude ?? [] }
+            : args.outline
+              ? { area: args.outline.area, exclude: args.outline.exclude ?? [] }
+              : { exclude: args.auto_points?.exclude ?? [] }),
         };
-    if (!stored && (o.method === "region" || o.method === "screen")) {
+    if (!stored && (o.method === "region" || o.method === "screen" || o.method === "outline")) {
       if (args.model && args.model !== "perspective") notes.push(`A ${o.method} track is solved in perspective; model "${args.model}" was not used. Write it with ae_track_apply refit_model: "${args.model}" for fewer parameters.`);
       o.model = "perspective";
     }
@@ -2494,6 +2567,7 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       let refGray: GrayImage | null = null;
       let scale = 1;
       let refPoints: Vec2[];
+      let outlineModel: OutlineModel | null = null;
       let chosen: Array<{ x: number; y: number; score: number; std: number }> | null = null;
       if (!stored || !cached) {
         // Rebuilding a continued track's trackers is not tracking: it is not charged to max_frames, or a small budget could never move on.
@@ -2520,6 +2594,20 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
         refPoints = fit.corners.map((p) => [r4((p[0] + 0.5) / scale), r4((p[1] + 0.5) / scale)] as Vec2);
         o.area = { polygon: screenArea(refPoints, 6 / scale) };
         o.exclude = [];
+      } else if (args.outline) {
+        const built = outlineAt(refPng!, scale, args.outline.area, args.outline.exclude ?? [], null);
+        o.screen_key = built.key;
+        outlineModel = built.model;
+        o.outline_ref = outlinePolygon(built.model, scale);
+        const ptsComp = built.model.pts.map((p) => [(p[0] + 0.5) / scale, (p[1] + 0.5) / scale] as Vec2);
+        if (args.quad) {
+          refPoints = args.quad as Vec2[];
+        } else {
+          const xs = ptsComp.map((p) => p[0]);
+          const ys = ptsComp.map((p) => p[1]);
+          const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(r2);
+          refPoints = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        }
       } else if (args.points) {
         refPoints = args.points as Vec2[];
       } else {
@@ -2550,11 +2638,11 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
         fbCheckPx: ((o.fb_check_px ?? 0) * compSize[1]) / 1080,
       });
       let state: TrackingState;
-      const quad: Vec2[] = stored ? stored.tracking!.quad : o.method === "screen" ? refPoints : ((args.quad as Vec2[] | undefined) ?? (o.method === "region" ? refPoints : boundingQuad(refPoints)));
+      const quad: Vec2[] = stored ? stored.tracking!.quad : o.method === "screen" || o.method === "outline" ? refPoints : ((args.quad as Vec2[] | undefined) ?? (o.method === "region" ? refPoints : boundingQuad(refPoints)));
       let fwd: DirectionTracker | null = cached?.forward ?? null;
       let bwd: DirectionTracker | null = cached?.backward ?? null;
       let dropped: Array<{ index: number; reason: string }>;
-      if (!stored && (o.method === "region" || o.method === "screen")) {
+      if (!stored && (o.method === "region" || o.method === "screen" || o.method === "outline")) {
         dropped = [];
         const fw: number[] = refTime < end - 1e-9 ? trackTimes(refTime + 1 / fps, end, fps, MAX_TRACK_FRAMES) : [];
         const bw: number[] = refTime > start + 1e-9 ? trackTimes(refTime - 1 / fps, start, fps, MAX_TRACK_FRAMES) : [];
@@ -2603,7 +2691,11 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       let detector: OccluderDetector | null = null;
       let surfacePoints: SurfacePoints | null = null;
       if (o.method === "screen" && !o.area) throw new PlanarError("refused", "This screen track was made by an older version of the tool, which followed the screen's edges another way; it cannot be continued. Track it again.");
-      if (((!state.forward.done && !fwd) || (!state.backward.done && !bwd)) && o.area) {
+      if (o.method === "outline" && ((!state.forward.done && !fwd) || (!state.backward.done && !bwd))) {
+        if (!o.area) throw new PlanarError("refused", "This outline track has no stored area; it cannot be continued. Track it again.");
+        outlineModel ??= outlineAt(refPng!, scale, o.area, o.exclude ?? [], (o.screen_key as ScreenKey | undefined) ?? null).model;
+      }
+      if (((!state.forward.done && !fwd) || (!state.backward.done && !bwd)) && o.area && o.method !== "outline") {
         try {
           const mask = regionMask(refGray!.width, refGray!.height, scale, o.area, o.exclude ?? [], 0);
           if (o.method === "screen") {
@@ -2644,6 +2736,19 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       }
       const fresh = (dir: "forward" | "backward"): DirectionTracker => {
         const ds = state[dir];
+        if (o.method === "outline") {
+          const k = Math.max(1, refPng ? refPng.height / 1080 : scale * (compSize[1] / 1080));
+          const d = new OutlineDirection(outlineModel!, o.screen_key as ScreenKey, quad, scale, maxMisses, {
+            searchPx: OUTLINE_SEARCH_PX * k,
+            wideSearchPx: OUTLINE_WIDE_SEARCH_PX * k,
+            refinePx: OUTLINE_REFINE_PX * k,
+            limitPx: OUTLINE_LIMIT_PX * k,
+            minCoverage: OUTLINE_MIN_COVERAGE,
+            matteMarginPx: Math.max(4, Math.round(6 * scale)),
+          });
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          return d;
+        }
         if (o.method === "region") {
           const d = new RegionDirection(aligner!, quad, scale, maxMisses, (g) => g, null, surfacePoints, SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080));
           if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
@@ -2913,7 +3018,8 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
   const nextTime = nextDir === "forward" ? st.forward.next_time : nextDir === "backward" ? st.backward.next_time : null;
   const notes = [...ran.notes];
   const method = (st.options as unknown as TrackOptionsStored).method ?? "points";
-  if (method === "screen") notes.push("A screen track aligns the screen with its rim and the inside edge of its frame to the reference frame, in its brightness and its key together (no edge is picked frame by frame, so two parallel edges at the rim cannot make it flicker); a hand or anything else in front of the key is found by its colour and left out, its edges with it. A corner out of the frame or under a hand is placed by the rest of the screen. The ref_points are the snapped corners at ref_time.");
+  if (method === "outline") notes.push("An outline track fits the keyed surface's traced outline to the key's edge every frame, half way between the surface's own level and the background's (perspective). The edge alone places the surface: where it says little about a direction (a shape seen nearly edge on, a round one turning in its plane) `expected_error_px` grows, and the insert may slide along the edge there; a hand over part of the edge is voted out. The quad is the outline's bounding box at ref_time unless `quad` was given.");
+  else if (method === "screen") notes.push("A screen track aligns the screen with its rim and the inside edge of its frame to the reference frame, in its brightness and its key together (no edge is picked frame by frame, so two parallel edges at the rim cannot make it flicker); a hand or anything else in front of the key is found by its colour and left out, its edges with it. A corner out of the frame or under a hand is placed by the rest of the screen. The ref_points are the snapped corners at ref_time.");
   else if (method === "region") notes.push("The area must be one flat surface: whatever in it is at another depth (a frame's edge standing out, a shelf) moves differently and is pushed out of the fit, but a large part of it off the plane pulls the solve.");
   else notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
   const lostDir = [st.forward, st.backward].find((d) => d.stop?.reason === "lost");
@@ -2984,7 +3090,7 @@ export const planarTools: ToolDefinition<any>[] = [
     description:
       "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). " +
       "Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). " +
-      "For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. " +
+      "For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}; for a key-coloured surface of any other shape (a green cut-out, a round or rounded sign, a card: no corners to give), `outline` {area, exclude}: its traced outline is fitted to the key's edge every frame, half way between the surface's level and the background's, so light changing on it as it turns does not pull it (HCW's Green Cloud: every frame within 0.9 px of the edge (90%) where the region track refused 12 frames and sat 3-5 px off in the turn); a round shape cannot be placed by its edge alone and `expected_error_px` says so. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. " +
       "Every frame is checked against the surface (the region, `quad`, the auto_points region or the points' hull): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. " +
       "`isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). " +
       "Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. " +

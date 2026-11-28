@@ -215,7 +215,7 @@ export function unwrapDegrees(values: number[]): number[] {
 // ---------- solving ----------
 
 /** Gaussian elimination with partial pivoting. Null when (nearly) singular. */
-function solveLinear(a: number[][], b: number[]): number[] | null {
+export function solveLinear(a: number[][], b: number[]): number[] | null {
   const n = b.length;
   const m = a.map((row, i) => [...row, b[i]]);
   let maxPivot = 0;

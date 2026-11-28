@@ -2041,6 +2041,46 @@ describe("lens distortion seen through a track", () => {
 /** Mean distance of a quad's corners under two motions, px. */
 const quadErr = (a: Mat3, b: Mat3, q: Vec2[]) => q.reduce((t, c) => t + Math.hypot((applyH(a, c) as Vec2)[0] - (applyH(b, c) as Vec2)[0], (applyH(a, c) as Vec2)[1] - (applyH(b, c) as Vec2)[1]), 0) / q.length;
 
+/** A green cut-out (circles) on the moving plane, its light scaled by `light`, a hand over its lower edge; 4x supersampled. */
+const CLOUD_C: Array<[number, number, number]> = [
+  [105, 75, 22],
+  [130, 68, 20],
+  [150, 85, 17],
+  [128, 98, 22],
+  [100, 96, 15],
+];
+function cloudFrame(k: number, o: { hand?: boolean; light?: number } = {}): PNG {
+  const inv = invertH(motion(k))!;
+  const png = new PNG({ width: W, height: H });
+  const light = o.light ?? 1;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          const px = x + 0.125 + sx * 0.25;
+          const py = y + 0.125 + sy * 0.25;
+          const p = applyH(inv, [px, py]) as Vec2;
+          const inC = CLOUD_C.some(([cx, cy, rr]) => (p[0] - cx) ** 2 + (p[1] - cy) ** 2 < rr * rr);
+          let c = inC ? [55 * light, 185 * light, 50 * light] : [120 + 30 * Math.sin(px * 0.2), 110 + 20 * Math.cos(py * 0.15), 95];
+          if (o.hand && px > 118 && px < 134 && py > 108) c = [210, 160, 130];
+          r += c[0];
+          g += c[1];
+          b += c[2];
+        }
+      }
+      const i = (y * W + x) * 4;
+      png.data[i] = Math.round(r / 16);
+      png.data[i + 1] = Math.round(g / 16);
+      png.data[i + 2] = Math.round(b / 16);
+      png.data[i + 3] = 255;
+    }
+  }
+  return png;
+}
+
 /** A green screen in a dark bezel on the moving plane (comp px), 4x supersampled. */
 const SCREEN_Q: Vec2[] = [[70, 45], [170, 45], [170, 115], [70, 115]];
 function greenFrame(k: number, hand = false): PNG {
@@ -2147,7 +2187,7 @@ describe("ae_track_multi region, screen and the surface check", () => {
     const { ctx } = fakeAe();
     const out = (await tool("ae_track_multi").handler(multi({ holdout_layers: [{ id: 300 }], expect: expectArg }), ctx)) as Out;
     expect(out.ok).toBe(false);
-    expect(out.message).toMatch(/region and screen/);
+    expect(out.message).toMatch(/region, screen and outline/);
   });
 
   it("refuses a flat region with a way out", async () => {
@@ -2175,6 +2215,70 @@ describe("ae_track_multi region, screen and the surface check", () => {
       const truth = mulH(motion(k), invertH(motion(5))!);
       expect(quadErr(fr.H!, truth, truthAt5)).toBeLessThan(0.3);
     }
+  });
+
+  it("follows a green cut-out of any shape by its outline, through light changing on it and a hand on its edge", async () => {
+    const { ctx } = fakeAe({ frame: (k) => cloudFrame(k, { hand: k >= 7, light: 1 - 0.06 * Math.abs(k - 5) }) });
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { rect: [70, 35, 110, 98] } }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.complete).toBe(true);
+    expect(out.model).toBe("perspective");
+    expect(out.frames_ok).toBe(10);
+    // The quad written is the outline's bounding box at ref_time.
+    const box = [83, 48, 167, 120];
+    const got = out.points.map((p: any) => [p.x, p.y]);
+    expect(Math.abs(got[0][0] - box[0])).toBeLessThan(1);
+    expect(Math.abs(got[0][1] - box[1])).toBeLessThan(1);
+    expect(Math.abs(got[2][0] - box[2])).toBeLessThan(1);
+    expect(Math.abs(got[2][1] - box[3])).toBeLessThan(1);
+    const track = loadTrack(out.track_id)!;
+    const q = got as Vec2[];
+    for (const fr of track.frames) {
+      const k = Math.round(fr.time * 10);
+      expect(quadErr(fr.H!, mulH(motion(k), invertH(motion(5))!), q)).toBeLessThan(0.3);
+      if (k !== 5) expect(fr.inliers).toBeGreaterThan(40);
+    }
+    expect(out.notes.join(" ")).toMatch(/outline track fits/);
+    // The stored options carry what a continued call rebuilds from.
+    const o = track.tracking!.options as any;
+    expect(o.method).toBe("outline");
+    expect(o.area).toEqual({ rect: [70, 35, 110, 98] });
+    expect(o.screen_key.rgb[1]).toBeGreaterThan(150);
+    // ... and the outline it traced, for an insert's mask (ae_screen_replace shape "track").
+    expect(o.outline_ref.length).toBeGreaterThan(10);
+    for (const p of o.outline_ref) expect(Math.min(...CLOUD_C.map(([cx, cy, rr]) => Math.abs(Math.hypot(p[0] - cx, p[1] - cy) - rr)))).toBeLessThan(1.5);
+  }, 60000);
+
+  it("continues an outline track in chunks to the same result, and rebuilds it after a restart", async () => {
+    const frame = (k: number) => cloudFrame(k);
+    const area = { rect: [70, 35, 110, 98] };
+    const whole = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area }, preview: false }), fakeAe({ frame }).ctx)) as Out;
+    const a = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area }, preview: false, max_frames: 4 }), fakeAe({ frame }).ctx)) as Out;
+    expect(a.complete).toBe(false);
+    // A panel restart empties the cache: the outline is traced again from the reference frame.
+    vi.resetModules();
+    const fresh = await import("../src/tools/ext/planar.js");
+    const freshCtx = fakeAe({ frame });
+    let r = a;
+    while (r.ok && r.complete === false) r = (await fresh.planarTools[0].handler(fresh.AeTrackMultiSchema.parse({ comp_id: 1, continue_track_id: r.track_id, preview: false, max_frames: 4 }), freshCtx.ctx)) as Out;
+    expect(r.frames_ok).toBe(10);
+    const x = loadTrack(whole.track_id)!;
+    const y = loadTrack(r.track_id)!;
+    const q = x.tracking!.quad as Vec2[];
+    x.frames.forEach((f, i) => expect(quadErr(f.H!, y.frames[i].H!, q)).toBeLessThan(0.05));
+  }, 60000);
+
+  it("refuses an outline whose middle is not one colour, and one its area cuts", async () => {
+    const plain = fakeAe();
+    const bad = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { polygon: QUAD } }, preview: false }), plain.ctx)) as Out;
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toMatch(/not one saturated colour/);
+    const cut = fakeAe({ frame: (k) => cloudFrame(k) });
+    const out = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { rect: [90, 35, 60, 98] } }, preview: false }), cut.ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/runs into the edge of the area/);
+    expect(AeTrackMultiSchema.safeParse({ comp_id: 1, outline: { area: { rect: [0, 0, 10, 10] } }, region: { area: { rect: [0, 0, 10, 10] } } }).success).toBe(false);
   });
 
   it("refuses a screen whose inside is not one colour", async () => {
