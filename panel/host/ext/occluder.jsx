@@ -1,0 +1,303 @@
+// panel/host/ext/occluder.jsx
+//
+// Host functions for ae_occluder_matte. Every name starts with "occluder" because other groups add functions to
+// the same object.
+//
+// - occluderRead (read): the '<name> FG', '<name> MATTE' and '<name> EDGE' layers, the FG's track matte, and the
+//   sequences
+// - occluderApply (guarded write): imports the two sequences the server wrote, adds the solid inside as
+//   '<name> MATTE', a copy of the plate as '<name> FG' directly above the insert (luma-matted by it), and the soft
+//   edge (RGBA, straight alpha) as '<name> EDGE' above them; with replace_existing, the earlier layers (and their
+//   sequence items) go first
+//
+// Rules:
+// - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
+// - Reads never change time, selection, solo, resolution or the active item.
+// - Writes check the guard first, validate everything that can fail before A.withUndo, and open and close the
+//   undo group in the same call.
+
+(function (G) {
+  var A = G.__chromaAe;
+  if (!A) {
+    return;
+  }
+
+  function fail(kind, message) {
+    var e = new Error(message);
+    e.__kind = kind;
+    throw e;
+  }
+
+  function assertGuard(expect) {
+    if (!expect || expect.project_path === undefined) fail("guard", "Mutation refused: no expect.project_path given.");
+    var g = A.checkGuard({ expect: expect });
+    if (!g.ok) fail("guard", "Target guard refused mutation: the open project or comp does not match expect. Stop and re-read state.");
+  }
+
+  function requireComp(id) {
+    var item = null;
+    try {
+      item = app.project.itemByID(id);
+    } catch (e) {
+      item = null;
+    }
+    if (!item || !(item instanceof CompItem)) fail("not_found", "No CompItem with id " + id);
+    return item;
+  }
+
+  function layerById(comp, id) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      if (comp.layer(i).id === id) return comp.layer(i);
+    }
+    return null;
+  }
+
+  // By id, index, or a name only one layer has.
+  function findLayer(comp, sel) {
+    var i;
+    if (!sel) fail("bad_args", "layer selector missing");
+    if (sel.id !== undefined && sel.id !== null) {
+      var l = layerById(comp, sel.id);
+      if (!l) fail("not_found", "No layer with id " + sel.id + " in comp " + comp.id);
+      return l;
+    }
+    if (sel.index !== undefined && sel.index !== null) {
+      if (sel.index < 1 || sel.index > comp.numLayers) fail("not_found", "Layer index " + sel.index + " out of range");
+      return comp.layer(sel.index);
+    }
+    if (sel.name !== undefined && sel.name !== null) {
+      var count = 0;
+      var found = null;
+      for (i = 1; i <= comp.numLayers; i++) {
+        if (comp.layer(i).name === sel.name) {
+          count++;
+          if (!found) found = comp.layer(i);
+        }
+      }
+      if (count === 0) fail("not_found", "No layer named \"" + sel.name + "\"");
+      if (count > 1) fail("bad_args", count + " layers are named \"" + sel.name + "\"; select by id or index");
+      return found;
+    }
+    fail("bad_args", "layer selector needs id, index or name");
+    return null;
+  }
+
+  function layerByName(comp, name) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      if (comp.layer(i).name === name) return comp.layer(i);
+    }
+    return null;
+  }
+
+  function isNum(v) {
+    return typeof v === "number" && isFinite(v);
+  }
+
+  function describe(comp, name) {
+    var fg = layerByName(comp, name + " FG");
+    var mt = layerByName(comp, name + " MATTE");
+    var ed = layerByName(comp, name + " EDGE");
+    var out = { fg: null, matte: null, edge: null, sequence: null };
+    if (fg) {
+      var tm = null;
+      try {
+        tm = fg.trackMatteLayer ? fg.trackMatteLayer.id : null;
+      } catch (e1) {
+        tm = null;
+      }
+      out.fg = { index: fg.index, id: fg.id, name: fg.name, enabled: fg.enabled === true, track_matte_type: fg.trackMatteType, matte_layer_id: tm, source_id: fg.source ? fg.source.id : null };
+    }
+    if (mt) {
+      var src = mt.source;
+      out.matte = { index: mt.index, id: mt.id, name: mt.name, enabled: mt.enabled === true, start_time: mt.startTime, source_id: src ? src.id : null };
+      if (src) {
+        var path = null;
+        try {
+          path = src.mainSource && src.mainSource.file ? src.mainSource.file.fsName : null;
+        } catch (e2) {
+          path = null;
+        }
+        var fr = null;
+        try {
+          fr = src.frameRate;
+        } catch (e3) {
+          fr = null;
+        }
+        out.sequence = { id: src.id, name: src.name, duration: src.duration, frame_rate: fr, frames: fr ? Math.round(src.duration * fr) : null, file: path };
+      }
+    }
+    if (ed) {
+      var es = ed.source;
+      var efr = null;
+      try {
+        efr = es ? es.frameRate : null;
+      } catch (e4) {
+        efr = null;
+      }
+      out.edge = { index: ed.index, id: ed.id, name: ed.name, enabled: ed.enabled === true, source_id: es ? es.id : null, frames: es && efr ? Math.round(es.duration * efr) : null };
+    }
+    return out;
+  }
+
+  var PROBE_PREFIX = "_chroma_import_probe_";
+
+  // args: { file, expect }. Imports a ramp PNG into a temporary comp of its size (one undo group), so the server
+  // can render it and see what AE's colour management does to an imported PNG. occluderProbeEnd removes both.
+  A.occluderProbeBegin = function (args) {
+    assertGuard(args.expect);
+    var f = new File(String(args.file || ""));
+    if (!f.exists) fail("not_found", "The probe image is not on disk: " + args.file);
+    var made = null;
+    A.withUndo("Chroma AE MCP: import probe", function () {
+      var item = app.project.importFile(new ImportOptions(f));
+      item.name = PROBE_PREFIX + "image";
+      var comp = null;
+      try {
+        comp = app.project.items.addComp(PROBE_PREFIX + "comp", item.width, item.height, 1, 1 / 24, 24);
+        comp.layers.add(item);
+      } catch (e) {
+        try {
+          if (comp) comp.remove();
+        } catch (e2) {}
+        try {
+          item.remove();
+        } catch (e3) {}
+        throw e;
+      }
+      made = { comp_id: comp.id, item_id: item.id };
+    });
+    return made;
+  };
+
+  // args: { comp_id, item_id, expect }. Removes the probe's comp and image, and only those.
+  A.occluderProbeEnd = function (args) {
+    assertGuard(args.expect);
+    var removed = [];
+    A.withUndo("Chroma AE MCP: import probe (remove)", function () {
+      var ids = [args.comp_id, args.item_id];
+      for (var i = 0; i < ids.length; i++) {
+        var it = null;
+        try {
+          it = app.project.itemByID(ids[i]);
+        } catch (e) {
+          it = null;
+        }
+        if (it && String(it.name).indexOf(PROBE_PREFIX) === 0) {
+          it.remove();
+          removed.push(ids[i]);
+        }
+      }
+    });
+    return { removed: removed };
+  };
+
+  // args: { comp_id, name, insert_id? }
+  A.occluderRead = function (args) {
+    var comp = requireComp(args.comp_id);
+    var d = describe(comp, String(args.name));
+    d.num_layers = comp.numLayers;
+    var ins = args.insert_id !== undefined && args.insert_id !== null ? layerById(comp, args.insert_id) : null;
+    d.insert_index = ins ? ins.index : null;
+    return d;
+  };
+
+  // args: { comp_id, name, plate: selector, insert: { id }, first_file, edge_first_file?, fps, start_time, pixel_aspect, frames, replace_existing, expect }
+  A.occluderApply = function (args) {
+    assertGuard(args.expect);
+    var comp = requireComp(args.comp_id);
+    var name = String(args.name || "");
+    if (!name) fail("bad_args", "name is empty");
+    var plate = findLayer(comp, args.plate);
+    var insert = layerById(comp, args.insert && args.insert.id);
+    if (!insert) fail("not_found", "The insert layer (id " + (args.insert && args.insert.id) + ") is not in the comp.");
+    if (typeof plate.duplicate !== "function") fail("bad_args", "This AE has no Layer.duplicate.");
+    if (typeof plate.setTrackMatte !== "function") fail("bad_args", "Track mattes by layer need After Effects 23 or later.");
+    if (!isNum(args.fps) || args.fps <= 0) fail("bad_args", "fps is not a number > 0");
+    if (!isNum(args.start_time)) fail("bad_args", "start_time is not a number");
+    var first = new File(String(args.first_file || ""));
+    if (!first.exists) fail("not_found", "The first matte frame is not on disk: " + args.first_file);
+    var edgeFirst = null;
+    if (args.edge_first_file) {
+      edgeFirst = new File(String(args.edge_first_file));
+      if (!edgeFirst.exists) fail("not_found", "The first edge frame is not on disk: " + args.edge_first_file);
+    }
+    var oldFg = layerByName(comp, name + " FG");
+    var oldMt = layerByName(comp, name + " MATTE");
+    var oldEd = layerByName(comp, name + " EDGE");
+    if ((oldFg || oldMt || oldEd) && args.replace_existing !== true) fail("bad_args", "A '" + name + " FG', '" + name + " MATTE' or '" + name + " EDGE' layer is already in the comp: pass replace_existing, or another name.");
+    if (oldFg && oldFg.locked) fail("bad_args", "'" + oldFg.name + "' is locked.");
+    if (oldMt && oldMt.locked) fail("bad_args", "'" + oldMt.name + "' is locked.");
+    if (oldEd && oldEd.locked) fail("bad_args", "'" + oldEd.name + "' is locked.");
+    var result = null;
+    A.withUndo("Chroma AE MCP: occluder matte", function () {
+      var removedItems = [];
+      // The earlier sequences go too when nothing else uses them.
+      var dropLayer = function (l) {
+        if (!l) return;
+        var src = l.source;
+        l.remove();
+        if (src && src instanceof FootageItem && src.usedIn && src.usedIn.length === 0) {
+          removedItems.push(src.name);
+          src.remove();
+        }
+      };
+      dropLayer(oldEd);
+      dropLayer(oldMt);
+      if (oldFg) oldFg.remove();
+      var io = new ImportOptions(first);
+      io.sequence = true;
+      io.forceAlphabetical = true;
+      var seq = app.project.importFile(io);
+      try {
+        seq.mainSource.conformFrameRate = args.fps;
+      } catch (eFr) {}
+      // The matte is drawn in comp pixels: it must have the comp's pixel shape, or AE rescales it.
+      try {
+        if (isNum(args.pixel_aspect) && args.pixel_aspect > 0) seq.pixelAspect = args.pixel_aspect;
+      } catch (ePa) {}
+      seq.name = name + " matte";
+      var mt = comp.layers.add(seq);
+      mt.name = name + " MATTE";
+      mt.startTime = args.start_time;
+      var fg = plate.duplicate();
+      fg.name = name + " FG";
+      fg.enabled = true;
+      fg.moveBefore(insert);
+      mt.moveBefore(fg);
+      fg.setTrackMatte(mt, TrackMatteType.LUMA);
+      mt.enabled = false;
+      var edge = null;
+      if (edgeFirst) {
+        var eio = new ImportOptions(edgeFirst);
+        eio.sequence = true;
+        eio.forceAlphabetical = true;
+        var eseq = app.project.importFile(eio);
+        try {
+          eseq.mainSource.conformFrameRate = args.fps;
+        } catch (eFr2) {}
+        // Straight alpha (PNG): the colour is the occluder's own, not premultiplied.
+        try {
+          eseq.mainSource.alphaMode = AlphaMode.STRAIGHT;
+        } catch (eAm) {}
+        try {
+          if (isNum(args.pixel_aspect) && args.pixel_aspect > 0) eseq.pixelAspect = args.pixel_aspect;
+        } catch (ePa2) {}
+        eseq.name = name + " edge";
+        edge = comp.layers.add(eseq);
+        edge.name = name + " EDGE";
+        edge.startTime = args.start_time;
+        edge.moveBefore(mt);
+      }
+      result = {
+        fg: { index: fg.index, id: fg.id, name: fg.name },
+        matte: { index: mt.index, id: mt.id, name: mt.name },
+        edge: edge ? { index: edge.index, id: edge.id, name: edge.name } : null,
+        sequence: { id: seq.id, name: seq.name, frames: Math.round(seq.duration * args.fps) },
+        removed_items: removedItems,
+        replaced: !!(oldFg || oldMt || oldEd),
+        luma_type: TrackMatteType.LUMA
+      };
+    });
+    return result;
+  };
+})($.global);

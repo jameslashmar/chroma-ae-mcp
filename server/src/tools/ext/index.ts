@@ -37,6 +37,7 @@ import { patchfitTools } from "./patchfit.js";
 import { screenrepTools } from "./screenrep.js";
 import { screenfgTools } from "./screenfg.js";
 import { trackJoinTools } from "./track-join.js";
+import { occluderTools } from "./occluder.js";
 import { projectitemsTools } from "./projectitems.js";
 import { projectsettingsTools } from "./projectsettings.js";
 import { viewTools } from "./view.js";
@@ -154,6 +155,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...screenrepTools,
   ...screenfgTools,
   ...trackJoinTools,
+  ...occluderTools,
   ...projectitemsTools,
   ...projectsettingsTools,
   ...viewTools,
