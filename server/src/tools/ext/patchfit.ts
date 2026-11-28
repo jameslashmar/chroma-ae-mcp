@@ -480,6 +480,98 @@ export function fitFrame(ref: RgbaImage, frame: RgbaImage, ring: RingSet, H: Mat
 
 const LOST_REASON = "the track lost the plate at this time";
 
+// ---------- pure: the light on a keyed screen itself (measure "inside") ----------
+
+/** A key colour as the inside measure reads it: the dominant channel (1 green, 2 blue) and its excess over the larger other, 0-255. */
+export interface InsideKey {
+  dom: 1 | 2;
+  excess: number;
+}
+
+const lumaOf = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const excessIn = (r: number, g: number, b: number, dom: 1 | 2) => (dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g));
+
+/**
+ * The key colour inside the region at the reference frame: the dominant channel and the median excess of the
+ * pixels where it dominates. Null when under half of the region is that key colour (at half its excess or
+ * more) or the excess is under 25 levels: the region is not a key screen.
+ */
+export function insideKeyOf(ref: RgbaImage, set: RingSet): InsideKey | null {
+  let best: InsideKey | null = null;
+  for (const dom of [1, 2] as const) {
+    const ex: number[] = [];
+    for (const k of set.idx) {
+      const e = excessIn(ref.data[k * 4], ref.data[k * 4 + 1], ref.data[k * 4 + 2], dom);
+      if (e > 0) ex.push(e);
+    }
+    if (ex.length < 30) continue;
+    ex.sort((a, b) => a - b);
+    const m = ex[ex.length >> 1];
+    const keyed = ex.filter((e) => e >= 0.5 * m).length / set.idx.length;
+    if (m >= 25 && keyed >= 0.5 && (!best || m > best.excess)) best = { dom, excess: m };
+  }
+  return best;
+}
+
+/**
+ * The light on a key-coloured screen or board itself (measure "inside"), frame t against the reference: over
+ * the region's pixels that have the key colour in the reference frame and where they land in frame t (what
+ * crosses it is left out), the median ratio of their luma. One gain for the three channels, offset 0: a green
+ * board's red and blue are small and lie in the camera's toe, so they say little about the light; its luma is
+ * what an insert printed on it would follow (on HCW's green cloud it ran 0.68 turned from the sun to 1.37 facing it).
+ */
+export function fitInside(ref: RgbaImage, frame: RgbaImage, set: RingSet, H: Mat3 | null, scale: number, key: InsideKey, o: { minVisible: number }): FrameFit {
+  const bad = (reason: string, visible = 0): FrameFit => ({ ok: false, reason, gain: [1, 1, 1], offset: [0, 0, 0], rms: 0, pixels: 0, visible });
+  if (!H) return bad(LOST_REASON);
+  if (set.idx.length < 30) return bad("the region has fewer than 30 pixels");
+  if (ref.width !== set.width || ref.height !== set.height) return bad("the reference render has another size");
+  const warped = warpRgbaToRef(frame, H, scale, set);
+  const visible = warped.validCount / set.idx.length;
+  if (visible < o.minVisible) return bad(`only ${Math.round(visible * 100)}% of the region is in view`, visible);
+  const isKey = (r: number, g: number, b: number) => excessIn(r, g, b, key.dom) >= 0.5 * key.excess;
+  const ratios: number[] = [];
+  const w = warped.img.data;
+  for (const k of set.idx) {
+    if (!warped.valid[k]) continue;
+    const r0 = ref.data[k * 4];
+    const g0 = ref.data[k * 4 + 1];
+    const b0 = ref.data[k * 4 + 2];
+    if (!isKey(r0, g0, b0) || !isKey(w[k * 4], w[k * 4 + 1], w[k * 4 + 2])) continue;
+    const l0 = lumaOf(r0, g0, b0);
+    if (l0 < 8 || l0 > 250) continue;
+    ratios.push(lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
+  }
+  if (ratios.length < 30) return bad("too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
+  ratios.sort((a, b) => a - b);
+  const g = ratios[ratios.length >> 1];
+  const dev = ratios.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
+  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: ratios.length, visible };
+}
+
+/** The region's inside for measure "inside": the polygon, less `insetPx` from its edge. */
+export function makeInsideSet(width: number, height: number, polyPng: Pt[], insetPx: number): RingSet {
+  return makeRingSet(width, height, polyPng, -1e9, -Math.max(0, insetPx));
+}
+
+/**
+ * measure "inside", the check: the median ratio of the composite's luma inside the region at a frame to the
+ * reference frame's, through the track (a hand in front is outvoted). It should follow the measured gain.
+ */
+export function insideRatio(refImg: RgbaImage, img: RgbaImage, set: RingSet, H: Mat3, scale: number): number | null {
+  const warped = warpRgbaToRef(img, H, scale, set);
+  const ratios: number[] = [];
+  const w = warped.img.data;
+  for (const k of set.idx) {
+    if (!warped.valid[k]) continue;
+    const l0 = lumaOf(refImg.data[k * 4], refImg.data[k * 4 + 1], refImg.data[k * 4 + 2]);
+    if (l0 < 8 || l0 > 250) continue;
+    ratios.push(lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
+  }
+  if (ratios.length < 30) return null;
+  ratios.sort((a, b) => a - b);
+  return ratios[ratios.length >> 1];
+}
+
 export interface CurveSet {
   /** Per channel (r, g, b), per sample. */
   gain: number[][];
@@ -695,7 +787,7 @@ export function featherFor(score: number, seamMax: number, currentFeather: numbe
 
 // ---------- track ----------
 
-function hAt(track: PlanarTrack | null, t: number): Mat3 | null {
+export function hAt(track: PlanarTrack | null, t: number): Mat3 | null {
   if (!track) return identityH();
   const f = frameAt(track, t);
   if (!f || !f.ok || !f.H || f.H.length !== 9 || !f.H.every(Number.isFinite)) return null;
@@ -861,7 +953,7 @@ function projectNotes(info: HostInfo): string[] {
 
 // ---------- the plate session ----------
 
-interface PlateEnv {
+export interface PlateEnv {
   ctx: ToolContext;
   opId: string;
   toolName: string;
@@ -870,6 +962,9 @@ interface PlateEnv {
   /** The temporary comp with the patch (and `hide_layers`) off. */
   plateId: number;
   budget: ReturnType<typeof createRenderBudget>;
+  /** The guarded write the run is (for steps of the body that change the project too: register them under it). */
+  note: WriteInfo;
+  expect: ExpectGuard;
   /** Renders and decodes a frame of the plate copy or of the real comp, deleting the file. Counts against the budget. */
   snap(which: "plate" | "comp", time: number): Promise<RgbaImage>;
 }
@@ -893,7 +988,7 @@ interface TempComp {
   error?: string;
 }
 
-interface PlateRunSpec<P, T> {
+export interface PlateRunSpec<P, T> {
   toolName: string;
   label: string;
   compId: number;
@@ -902,17 +997,22 @@ interface PlateRunSpec<P, T> {
   hide?: LayerSelector[];
   maxRenders: number;
   maxSeconds: number;
+  /**
+   * The tool works in comp pixels whatever their shape (a colour fit: the region, the track and the renders all
+   * count comp pixels). Grain and blur sizes do depend on it, so the other tools stay on square pixels.
+   */
+  anyPixelAspect?: boolean;
   /** Read-only work before anything is written. `refuse` stops with that answer and no checkpoint, copy or undo step. */
-  prepare: (opId: string, info: HostInfo) => Promise<{ refuse: Record<string, unknown> } | { prep: P }>;
+  prepare: (opId: string, info: HostInfo) => Promise<{ refuse: Record<string, unknown> } | { prep: P; hideIds?: number[] }>;
   /** The renders and measuring with the plate copy in place. A throw is caught: the copy is removed either way. */
   body: (env: PlateEnv, prep: P) => Promise<T>;
 }
 
-type PlateRun<P, T> =
+export type PlateRun<P, T> =
   | { refused: Record<string, unknown> }
   | { refused?: undefined; opId: string; info: HostInfo; prep: P; value: T | null; bodyError: string | null; temp: TempComp | null; checkpoint: unknown; receipt: unknown; sessionFields: Record<string, unknown> };
 
-type PlateDone<P, T> = Exclude<PlateRun<P, T>, { refused: Record<string, unknown> }>;
+export type PlateDone<P, T> = Exclude<PlateRun<P, T>, { refused: Record<string, unknown> }>;
 
 /**
  * The guarded flow around a plate copy, in one queue lease: read, prepare,
@@ -920,7 +1020,7 @@ type PlateDone<P, T> = Exclude<PlateRun<P, T>, { refused: Record<string, unknown
  * the body's renders, removal of the copy (another undo group), receipt.
  * Once the copy exists nothing throws: failures go into the receipt and bodyError.
  */
-async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promise<PlateRun<P, T>> {
+export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promise<PlateRun<P, T>> {
   ctx.quarantine.assertClear();
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
@@ -929,7 +1029,7 @@ async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promi
     ctx.quarantine.assertClear();
     const info = await hostRead<HostInfo>(ctx, opId, "info", "patchfitInfo", { comp_id: spec.compId, layer: spec.layer, ...(spec.hide ? { hide_layers: spec.hide } : {}) }, spec.toolName);
     const comp = { id: info.comp.id, name: info.comp.name, width: info.comp.width, height: info.comp.height };
-    if (Number(info.comp.pixel_aspect) > 0 && Math.abs(Number(info.comp.pixel_aspect) - 1) > 1e-6) {
+    if (!spec.anyPixelAspect && Number(info.comp.pixel_aspect) > 0 && Math.abs(Number(info.comp.pixel_aspect) - 1) > 1e-6) {
       return { refused: { ok: false, error: "refused", message: `The comp's pixel aspect is ${info.comp.pixel_aspect}, not 1. The patch tools work on square pixels only.`, comp } };
     }
     if (!info.layer.has_video) return { refused: { ok: false, error: "bad_args", message: `Layer "${info.layer.name}" has no video, so it is not a patch.`, comp } };
@@ -941,6 +1041,12 @@ async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promi
     }
     const prepared = await spec.prepare(opId, info);
     if ("refuse" in prepared) return { refused: prepared.refuse };
+    // Layers the tool found to leave out of the plate too (its own earlier output).
+    if (prepared.hideIds?.length) {
+      const drop = new Set(prepared.hideIds);
+      info.show = info.show.filter((l) => !drop.has(l.id));
+      if (info.show.length === 0) return { refused: { ok: false, error: "not_found", message: "No other layer is on, so there is no plate under the patch to measure.", comp } };
+    }
 
     const guard = await verifyTargetGuard(ctx, expect, opId);
     const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
@@ -966,6 +1072,8 @@ async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promi
             info,
             plateId,
             budget,
+            note,
+            expect,
             snap: makeSnap(ctx, opId, spec.toolName, framesDir, budget, (which) => (which === "plate" ? plateId : spec.compId)),
           };
           try {
@@ -1005,7 +1113,7 @@ async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promi
 }
 
 /** What every plate-run result carries about the temporary comp and the write behind it. */
-function plateTail<P, T>(run: PlateDone<P, T>): Record<string, unknown> {
+export function plateTail<P, T>(run: PlateDone<P, T>): Record<string, unknown> {
   return {
     temp_comp: run.temp ? { copy_removed: run.temp.removed, ...(run.temp.error ? { error: run.temp.error } : {}) } : null,
     checkpoint: run.checkpoint,
@@ -1027,7 +1135,7 @@ async function compLease<T>(ctx: ToolContext, toolName: string, label: string, c
 }
 
 /** The region's track, resolved inside the lease and saved so a continued call uses the same one. */
-async function resolveTrack(ctx: ToolContext, opId: string, info: HostInfo, track: unknown, refTime: number): Promise<PlanarTrack | null> {
+export async function resolveTrack(ctx: ToolContext, opId: string, info: HostInfo, track: unknown, refTime: number): Promise<PlanarTrack | null> {
   if (track === undefined || track === null) return null;
   // A stored track is read, never written back here: the re-based copy below is a copy.
   const src = { ...(track as Record<string, unknown>), ref_time: refTime } as Parameters<typeof resolveTrackSource>[3];
@@ -1043,7 +1151,7 @@ async function resolveTrack(ctx: ToolContext, opId: string, info: HostInfo, trac
 }
 
 /** ref_time as given, else the stored track's own reference frame (the frame its motion is the identity at), else undefined (the first frame of the range). */
-function refTimeFor(track: unknown, refTime: number | undefined): number | undefined {
+export function refTimeFor(track: unknown, refTime: number | undefined): number | undefined {
   if (refTime !== undefined) return refTime;
   const nested = track && typeof track === "object" ? (track as { ref_time?: unknown }).ref_time : undefined;
   if (typeof nested === "number" && Number.isFinite(nested)) return nested;
@@ -1055,7 +1163,7 @@ function refTimeFor(track: unknown, refTime: number | undefined): number | undef
   return undefined;
 }
 
-function regionPolygon(region: unknown): Pt[] {
+export function regionPolygon(region: unknown): Pt[] {
   return regionToPolygon(region as RegionSpec);
 }
 
@@ -1131,7 +1239,13 @@ export const AePatchColorMatchSchema = z
     end: z.number().min(0).optional().describe("Last time of the range, seconds. Default the work area's end."),
     step: z.number().int().min(1).max(1000).default(1).describe("Measure every Nth frame (1 = every frame). The keys between are interpolated. At most 3000 frames in total."),
     ring_px: z.number().min(3).max(200).default(12).describe("Width in comp pixels of the ring around the patch that is fitted. Default 12."),
-    ring_gap_px: z.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring. Default 2."),
+    ring_gap_px: z.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring (with measure 'inside': how far inside the region's edge the measure starts). Default 2."),
+    measure: z
+      .enum(["ring", "inside"])
+      .default("ring")
+      .describe(
+        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out), and one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
+      ),
     smooth_frames: z.number().min(0).max(60).default(3).describe("Gaussian smoothing of the curves, in frames. Default 3; 0 keeps every wobble."),
     min_ring_visible: z.number().min(0.1).max(1).default(0.4).describe("A frame where less of the ring than this is in view gets no key (interpolated) and is listed. Default 0.4."),
     effect: z
@@ -1224,6 +1338,8 @@ interface ColorStored {
   range: [number, number];
   ring_px: number;
   ring_gap_px: number;
+  /** ring (older states have none) or inside. */
+  measure?: "ring" | "inside";
   smooth_frames: number;
   min_ring_visible: number;
   effect: "levels" | "exposure";
@@ -1264,9 +1380,51 @@ interface ColorBody {
 interface VerifyRow {
   time: number;
   diff?: [number, number, number];
+  /** ring: the seam's mean colour difference; inside: how far the composite's light ratio is off the measured gain. */
   mean_abs?: number;
   luma?: number;
+  /** measure "inside": the composite's luma inside the region over the reference frame's, and the gain it should follow. */
+  ratio?: number;
+  expected?: number;
   skipped?: string;
+}
+
+/** measure "inside": the composite's light ratio inside the region at each time (rendered), against the measured gain. */
+async function insideRows(
+  snap: (time: number) => Promise<RgbaImage>,
+  times: number[],
+  refTime: number,
+  poly: Pt[],
+  track: PlanarTrack | null,
+  o: { insetPx: number; compWidth: number; expected: (t: number) => number }
+): Promise<VerifyRow[]> {
+  let refImg: RgbaImage;
+  try {
+    refImg = await snap(refTime);
+  } catch (err) {
+    return times.map((t) => ({ time: r4(t), skipped: `the reference frame did not render: ${errMessage(err)}` }));
+  }
+  const s = refImg.width / o.compWidth;
+  const set = makeInsideSet(refImg.width, refImg.height, scalePoly(poly, s), o.insetPx * s);
+  const rows: VerifyRow[] = [];
+  for (const t of times) {
+    const H = hAt(track, t);
+    if (!H) {
+      rows.push({ time: r4(t), skipped: LOST_REASON });
+      continue;
+    }
+    try {
+      const img = await snap(t);
+      await yieldLoop();
+      const ratio = insideRatio(refImg, img, set, H, s);
+      const expected = o.expected(t);
+      rows.push(ratio === null ? { time: r4(t), skipped: "too little of the region in view" } : { time: r4(t), ratio: r4(ratio), expected: r4(expected), mean_abs: r4(Math.abs(ratio - expected)) });
+    } catch (err) {
+      rows.push({ time: r4(t), skipped: errMessage(err) });
+      if (isAeBlocked(err)) break;
+    }
+  }
+  return rows;
 }
 
 async function verifyRows(
@@ -1295,6 +1453,15 @@ async function verifyRows(
     }
   }
   return rows;
+}
+
+/** The smoothed green gain at a measured time (inside: the same gain for the three channels). */
+function expectedGain(times: number[], curves: CurveSet): (t: number) => number {
+  return (t: number) => {
+    let best = 0;
+    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
+    return curves.gain[1][best];
+  };
 }
 
 const meanAbsOf = (rows: VerifyRow[]): number | null => {
@@ -1416,6 +1583,7 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
 
   const run = await plateRun<ColorPrep, ColorBody>(ctx, {
     toolName,
+    anyPixelAspect: true,
     label,
     compId: args.comp_id,
     expect: args.expect,
@@ -1484,6 +1652,7 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
           range: plan.range,
           ring_px: args.ring_px,
           ring_gap_px: args.ring_gap_px,
+          measure: args.measure,
           smooth_frames: args.smooth_frames,
           min_ring_visible: args.min_ring_visible,
           effect: args.effect,
@@ -1506,7 +1675,15 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
       await yieldLoop();
       const scale = refPlate.width / comp.width;
       const polyPng = scalePoly(prep.poly, scale);
-      const ring = makeRingSet(refPlate.width, refPlate.height, polyPng, st.ring_gap_px * scale, (st.ring_gap_px + st.ring_px) * scale);
+      const inside = st.measure === "inside";
+      const ring = inside ? makeInsideSet(refPlate.width, refPlate.height, polyPng, Math.max(1, st.ring_gap_px) * scale) : makeRingSet(refPlate.width, refPlate.height, polyPng, st.ring_gap_px * scale, (st.ring_gap_px + st.ring_px) * scale);
+      const insideKey = inside ? insideKeyOf(refPlate, ring) : null;
+      if (inside && !insideKey) {
+        throw new PlanarError(
+          "refused",
+          "Inside the region the reference frame is not a green or blue key colour (under half of it, or too pale): measure 'inside' follows the light on a key-coloured screen or board. Use measure 'ring', or check the region and ref_time."
+        );
+      }
       await yieldLoop();
       const ringStats = maskedStats(refPlate, ring.mask);
       let skippedByBudget = 0;
@@ -1537,7 +1714,7 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
         try {
           const plateT = await env.snap("plate", t);
           await yieldLoop();
-          st.fits[i] = fitFrame(refPlate, plateT, ring, H, scale, { minVisible: st.min_ring_visible });
+          st.fits[i] = insideKey ? fitInside(refPlate, plateT, ring, H, scale, insideKey, { minVisible: st.min_ring_visible }) : fitFrame(refPlate, plateT, ring, H, scale, { minVisible: st.min_ring_visible });
           measuredNow++;
           await yieldLoop();
         } catch (err) {
@@ -1564,10 +1741,12 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
       let verifyTimes: number[] = [];
       if (complete && curves && !args.dry_run && st.verify) {
         const dev = st.times.map((_, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(curves.gain[c][i] - 1) + Math.abs(curves.offset[c][i]))));
-        verifyTimes = pickVerifyTimes(st.times, dev, st.ref_time, 8);
+        verifyTimes = pickVerifyTimes(st.times, dev, st.ref_time, inside ? 7 : 8);
         const vb = createRenderBudget({ maxRenders: 8, maxSeconds: 60 });
         const snapV = makeSnap(ctx, env.opId, toolName, env.framesDir, vb, () => args.comp_id);
-        before = await verifyRows((time) => snapV("comp", time), verifyTimes, prep.poly, prep.track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: comp.width });
+        before = inside
+          ? await insideRows((time) => snapV("comp", time), verifyTimes, st.ref_time, prep.poly, prep.track, { insetPx: Math.max(1, st.ring_gap_px), compWidth: comp.width, expected: expectedGain(st.times, curves) })
+          : await verifyRows((time) => snapV("comp", time), verifyTimes, prep.poly, prep.track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: comp.width });
       }
       return {
         complete,
@@ -1753,12 +1932,26 @@ async function finishColor(
   // The seam before and after, on the frames the correction moves most.
   if (st.verify && body.verifyTimes.length) {
     try {
+      const inside = st.measure === "inside";
       const after = await compLease(ctx, o.toolName, `${o.label} verify`, args.comp_id, { maxRenders: 8, maxSeconds: 60 }, async (snap) => {
-        return verifyRows(snap, body.verifyTimes, regionPolygon(st.region), st.track_id ? loadTrack(st.track_id) : null, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: info.comp.width });
+        const track = st.track_id ? loadTrack(st.track_id) : null;
+        return inside
+          ? insideRows(snap, body.verifyTimes, st.ref_time, regionPolygon(st.region), track, { insetPx: Math.max(1, st.ring_gap_px), compWidth: info.comp.width, expected: expectedGain(st.times, curves) })
+          : verifyRows(snap, body.verifyTimes, regionPolygon(st.region), track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: info.comp.width });
       });
       const b = meanAbsOf(body.before);
       const a = meanAbsOf(after);
-      result.verify = { frames: body.verifyTimes.map(r4), before: body.before, after, mean_seam_difference_before: b, mean_seam_difference_after: a, improved: b !== null && a !== null ? a < b : null };
+      result.verify = inside
+        ? {
+            frames: body.verifyTimes.map(r4),
+            before: body.before,
+            after,
+            light_error_before: b,
+            light_error_after: a,
+            improved: b !== null && a !== null ? a < b : null,
+            note: "Per frame: the composite's luma inside the region over the reference frame's (ratio), against the gain measured on the screen (expected); light_error is their mean difference. An insert brighter than the plate can show clips where the gain is over 1, so the ratio can stay a little under the gain there.",
+          }
+        : { frames: body.verifyTimes.map(r4), before: body.before, after, mean_seam_difference_before: b, mean_seam_difference_after: a, improved: b !== null && a !== null ? a < b : null };
     } catch (err) {
       result.verify = { error: errMessage(err), before: body.before };
     }
@@ -2625,6 +2818,7 @@ export const patchfitTools: ToolDefinition<any>[] = [
     name: "ae_patch_color_match",
     description:
       "Removes the light drift that gives a frozen or cloned patch away, and makes any element (a sign, a screen insert, a CG object) follow the plate's changing light (clouds, flicker): the layer's colour follows the ring around it, relative to `ref_time`, whatever its own content (an element with other content than the plate followed within 0.2 levels of 255 in calibration). Renders the plate (the patch layer and `hide_layers` switched off in a temporary copy of the comp, removed again) on every frame or every `step`th (at most 3000), takes a ring just outside the patch region (moved per frame by the optional `track`) and fits per channel the gain and offset that map the ring at `ref_time` onto the ring at each frame, pixel-aligned through the track (least squares, 10% trimmed so a person walking through the ring does not skew it, clipped pixels left out). " +
+      "With `measure: 'inside'` it follows the light on the region itself instead: for an insert on a key-coloured screen or board whose own light changes as it turns (to and from the sun, under a lamp) while what is round it does not; only pixels that have the key colour in both frames count (a hand in front is left out), one gain serves the three channels, and the check renders the composite and compares its own light ratio with the measured one (verify.light_error). On HCW's green cloud the board ran from 0.68 (turned away) to 1.37 (facing the sun) while the trees round it held still. " +
       "The curves are smoothed (`smooth_frames`), thinned to the keys linear interpolation needs (within 0.5/255) and keyed on a Levels (Individual Controls) effect (`effect: 'levels'`) or Exposure (`'exposure'`, gain in stops) named 'Chroma drift match' on the patch layer, placed before any pin. A frame with less than `min_ring_visible` of the ring in view, or the track lost, gets no key and is listed. " +
       "Long shots are measured in chunks: when the render budget runs out the result has `continue_id` and the measured ring statistics are saved; call again with it, and the call that finishes writes the keys (one undo step) and, with `verify`, renders the composite on up to 8 frames and reports the seam colour difference before and after. " +
       "`dry_run` returns the curves, the flicker of the shot (luma swing of the ring) and a gain graph PNG and writes nothing to the patch. The fits are on 8-bit colour-managed snapshots: in linear or 32 bpc projects the Levels mapping is approximate (the result says so and reports the project's bit depth and blending); prefer 'exposure' there. Curves and Color Stabilizer are not used (their data cannot be set by script). Parameter names are mapped at runtime and the table used is returned. " +

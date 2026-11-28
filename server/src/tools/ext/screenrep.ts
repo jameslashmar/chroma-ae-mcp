@@ -67,6 +67,7 @@ import {
   frameAt,
   goodFeatures,
   invertH,
+  jacobianAt,
   layerMatrix,
   mulH,
   quadCheck,
@@ -787,6 +788,96 @@ const round2 = (v: Vec2): Vec2 => [r4(v[0]), r4(v[1])];
  * take 1.33 comp px), so its matrix is M = T(position) . diag(1 / par, 1) . T(-anchor). Not with
  * `transform` (a similarity of the track on the layer transform), which is for square pixels only.
  */
+/**
+ * A surface leaving (or entering) the frame at an end of the track: the track loses it when too little is left in
+ * view, and an insert cut there pops off while part of the surface still shows (HCW's licence plate, whipped out
+ * of frame at 52 px a frame, half in view when the track gave up). Past the last solved frame the motion goes on
+ * at its last speed (the homography's step from the frame before, repeated) while the quad still overlaps the
+ * frame, and one frame more once it has left, at most `maxFrames`; the same before the first. Only when the quad
+ * is near the frame's edge and moving out of it at the last solved frame: a surface lost mid-frame is not guessed.
+ * The added frames are ok, with a note, so the keys and the layer follow the surface out.
+ */
+export function extrapolateExits(frames: PlanarFrame[], quad: Vec2[], compSize: Vec2, fps: number, maxFrames: number): { frames: PlanarFrame[]; lead: number; trail: number } {
+  const out = frames.map((f) => ({ ...f }));
+  if (maxFrames <= 0) return { frames: out, lead: 0, trail: 0 };
+  const key = (t: number) => Math.round(t * fps);
+  const byK = new Map(out.map((f, i) => [key(f.time), i]));
+  const solved = out.filter((f) => f.ok && f.H).sort((a, b) => a.time - b.time);
+  if (solved.length < 2) return { frames: out, lead: 0, trail: 0 };
+  const [W, H] = compSize;
+  const box = (Hm: Mat3) => {
+    const p = quad.map((c) => applyH(Hm, c));
+    if (p.some((q) => q === null)) return null;
+    const xs = (p as Vec2[]).map((q) => q[0]);
+    const ys = (p as Vec2[]).map((q) => q[1]);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  };
+  const inFrame = (b: { x0: number; x1: number; y0: number; y1: number }) => b.x1 > 0 && b.x0 < W && b.y1 > 0 && b.y0 < H;
+  const run = (dir: 1 | -1): number => {
+    const B = dir === 1 ? solved[solved.length - 1] : solved[0];
+    const A = dir === 1 ? solved[solved.length - 2] : solved[1];
+    if (Math.abs(key(B.time) - key(A.time)) !== 1) return 0;
+    const Ai = invertH(A.H!);
+    if (!Ai) return 0;
+    const V = mulH(B.H!, Ai);
+    const bB = box(B.H!);
+    const bA = box(A.H!);
+    if (!bB || !bA) return 0;
+    // Near an edge and heading out through it: the gap to that edge within three steps of the motion.
+    const dx = (bB.x0 + bB.x1 - bA.x0 - bA.x1) / 2;
+    const dy = (bB.y0 + bB.y1 - bA.y0 - bA.y1) / 2;
+    const step = Math.max(Math.hypot(dx, dy), 1);
+    const leaving = (dx < 0 && bB.x0 < 3 * step) || (dx > 0 && bB.x1 > W - 3 * step) || (dy < 0 && bB.y0 < 3 * step) || (dy > 0 && bB.y1 > H - 3 * step);
+    if (!leaving) return 0;
+    let Hc = B.H!;
+    let added = 0;
+    for (let k = 1; k <= maxFrames; k++) {
+      const idx = byK.get(key(B.time) + dir * k);
+      if (idx === undefined) break;
+      const f = out[idx];
+      if (f.ok && f.H) break;
+      Hc = mulH(V, Hc).map((v, _i, arr) => v / arr[8]);
+      const b = box(Hc);
+      if (!b) break;
+      out[idx] = { ...f, ok: true, H: Hc, note: `followed out of frame at the last solved frame's speed (the surface leaves the frame there; ${f.note ? `the track: ${f.note}` : "not solved by the track"})` };
+      added++;
+      if (!inFrame(b)) break;
+    }
+    return added;
+  };
+  const trail = run(1);
+  const lead = run(-1);
+  return { frames: out, lead, trail };
+}
+
+/** The name of the insert's mask made from `shape`. */
+export const SHAPE_MASK_NAME = "Screen shape";
+
+/**
+ * The screen's outline (comp px at ref_time) in the insert's own pixels: the pin maps the insert's rectangle onto
+ * the screen's corners pushed out by expansion_pct, so its inverse carries the outline back. The mask's expansion
+ * and feather are `growPx` comp px in the insert's px (by the pin's mean scale at the outline's centre). Null when a
+ * point lies past the horizon.
+ */
+export function shapeMaskOf(poly: Vec2[], insertSize: Vec2, corners: Vec2[], expansionPct: number, growPx: number): { vertices: Vec2[]; expansion: number; feather: number } | null {
+  const src: Vec2[] = [
+    [0, 0],
+    [insertSize[0], 0],
+    [insertSize[0], insertSize[1]],
+    [0, insertSize[1]],
+  ];
+  const G = solveModel("perspective", src, expandQuad(corners, expansionPct));
+  const Gi = G ? invertH(G.H) : null;
+  if (!Gi) return null;
+  const verts = poly.map((p) => applyH(Gi, p));
+  if (verts.some((p) => p === null)) return null;
+  const c: Vec2 = [poly.reduce((s, p) => s + p[0], 0) / poly.length, poly.reduce((s, p) => s + p[1], 0) / poly.length];
+  const J = jacobianAt(Gi, c);
+  const s = J ? Math.sqrt(Math.abs(J[0] * J[3] - J[1] * J[2])) : 1;
+  const grow = r2(growPx * s);
+  return { vertices: (verts as Vec2[]).map((p) => [r2(p[0]), r2(p[1])] as Vec2), expansion: grow, feather: grow };
+}
+
 export function insertLayerMatrix(insertSize: Vec2, compSize: Vec2, compPar = 1): Mat3 {
   const anchor: Vec2 = [insertSize[0] / 2, insertSize[1] / 2];
   const k = compPar > 0 ? 1 / compPar : 1;
@@ -1148,6 +1239,22 @@ export const AeScreenReplaceSchema = z
     plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
     pin: z.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
     expansion_pct: z.number().min(0).max(10).default(1).describe("Overscan under the bezel: each edge is pushed outward by this percent of the screen's width (left, right) or height (top, bottom). CC Power Pin: its Expansion (%) Top, Left, Right and Bottom are set to it, so it can be changed in the effect afterwards; Corner Pin (or a Power Pin without those parameters): the corners in the keys are pushed out by the same amount. 0 for none. Default 1."),
+    shape: z
+      .union([z.literal("track"), z.object({ polygon: z.array(z.array(z.number()).length(2)).min(3).max(2000).describe("The outline [[x, y], ...] in comp pixels at ref_time.") })])
+      .optional()
+      .describe(
+        "The screen's own outline when it is not the quad (a green cut-out, a round sign, a card): the insert gets a mask of it, in its own pixels so the mask moves with the pin, grown by shape_grow_px and feathered as much, so the key decides only the last pixels and nothing round the screen shows the insert (leaves the key leaves part see-through showed a straight line of it on HCW's green cloud). 'track': the outline an ae_track_multi outline track traced (stretches under a hand bridged), carried to ref_time; or a polygon in comp px at ref_time."
+      ),
+    exit_frames: z
+      .number()
+      .int()
+      .min(0)
+      .max(24)
+      .default(6)
+      .describe(
+        "When the screen leaves the frame as the track ends (or enters it as the track starts) and the track lost it with part of it still in view, follow it out at its last speed for up to this many frames, until it is wholly out of frame, instead of cutting the insert while some of the screen still shows. Only for a screen at the frame's edge moving out of it. Default 6; 0 turns it off."
+      ),
+    shape_grow_px: z.number().min(0).max(100).default(2).describe("How far the shape's mask reaches past the outline, and its feather, comp px at 1080 lines. Default 2: a sharp edge is 1-2 px wide, and a moving one spreads with the insert's own motion blur (the mask comes before it); more lets the insert tint whatever the key leaves part see-through round the screen (leaves: a dark halo on HCW's green cloud at 4)."),
     motion_blur: z
       .enum(["none", "transform_pin", "force"])
       .default("none")
@@ -1504,6 +1611,8 @@ export interface ReplacePlan {
   sourceLayerId: number | null;
   switchOffSource: boolean;
   fps: number;
+  /** The screen's outline as the insert's mask (shape): its point count, expansion and feather in the insert's px. */
+  shape?: { vertices: number; expansion: number; feather: number } | null;
 }
 
 const ROLES = ["ul", "ur", "ll", "lr"] as const;
@@ -1533,6 +1642,7 @@ interface LayerDetail {
   matte_layer_id: number | null;
   opacity?: number | null;
   effects: EffectRead[];
+  masks?: Array<{ name: string; vertices: number | null; feather: number[] | null; expansion: number | null }>;
 }
 
 interface ReplaceRead {
@@ -1589,6 +1699,15 @@ export function replaceMismatches(plan: ReplacePlan, beforeRaw: unknown, afterRa
   expectThat(m, insert.name === written.insert_layer?.name, "insert_layer.name", written.insert_layer?.name, insert.name, "The insert layer's name differs");
   expectThat(m, insert.enabled, "insert_layer.enabled", true, insert.enabled, "The insert layer is switched off");
   expectThat(m, near(insert.start_time, plan.insertStart, 1 / plan.fps + 1e-6), "insert_layer.start_time", plan.insertStart, insert.start_time, "The insert starts at another time");
+  if (plan.shape) {
+    const mk = (insert.masks ?? []).find((x) => x.name === SHAPE_MASK_NAME);
+    if (!mk) m.push({ path: "insert_layer.shape", expected: SHAPE_MASK_NAME, actual: undefined, message: "The screen-shape mask is not on the insert layer" });
+    else {
+      expectThat(m, mk.vertices === plan.shape.vertices, "insert_layer.shape.vertices", plan.shape.vertices, mk.vertices, "The shape mask has another number of points");
+      expectThat(m, mk.expansion !== null && near(mk.expansion, plan.shape.expansion, 0.01), "insert_layer.shape.expansion", plan.shape.expansion, mk.expansion, "The shape mask's expansion did not stick");
+      expectThat(m, !!mk.feather && near(mk.feather[0], plan.shape.feather, 0.01), "insert_layer.shape.feather", plan.shape.feather, mk.feather, "The shape mask's feather did not stick");
+    }
+  }
   const listCapped = after.truncated === true || after.num_layers > after.layers.length;
   if (plan.plateId !== null && !listCapped) {
     const plateNow = after.layers.find((l) => l.id === plan.plateId);
@@ -1963,10 +2082,29 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
         trimmed: planned.trimmed,
       });
     }
-    return { info, item, track: based, refTime, okFrames, aspect, est, insertSize, measure, sheet, keep };
+    let shapePoly: Vec2[] | null = null;
+    if (args.shape === "track") {
+      const stored = (track.tracking?.options as { outline_ref?: Vec2[] } | undefined)?.outline_ref;
+      if (!stored || stored.length < 3) {
+        throw new PlanarError("bad_args", "shape 'track' needs an outline track (ae_track_multi with outline), which stores the outline it traced; this track has none. Give the shape as a polygon in comp px at ref_time.");
+      }
+      const at = frameAt(track, refTime);
+      const moved = at && at.ok && at.H ? stored.map((p) => applyH(at.H as Mat3, p)) : null;
+      if (!moved || moved.some((p) => p === null)) throw new PlanarError("bad_args", `The track cannot carry its outline to ref_time ${r2(refTime)} s (not solved there).`);
+      shapePoly = moved as Vec2[];
+    } else if (args.shape) {
+      shapePoly = args.shape.polygon as Vec2[];
+    }
+    return { info, item, track: based, refTime, okFrames, aspect, est, insertSize, measure, sheet, keep, shapePoly };
   });
 
-  const { info, item, track: based, refTime, okFrames, insertSize, measure, sheet } = prep;
+  const { info, item, track: basedTrack, refTime, insertSize, measure, sheet, shapePoly } = prep;
+  // A screen leaving the frame at an end of the track: followed out instead of cut (exit_frames).
+  const exits = extrapolateExits(basedTrack.frames, corners, [info.comp.width, info.comp.height], info.comp.fps > 0 ? info.comp.fps : 25, args.exit_frames);
+  const based = exits.lead || exits.trail ? { ...basedTrack, frames: exits.frames } : basedTrack;
+  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H) : prep.okFrames;
+  if (exits.trail) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${exits.trail} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
+  if (exits.lead) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${exits.lead} frame(s) before it.`);
   const comp = info.comp;
   const name = args.name ?? item.name;
   // Blend Colors Using 1.0 Gamma only makes the blending linear; Levels sees linear values only when the working space is linearized.
@@ -2045,6 +2183,15 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     notes.push("The reflection layer is a duplicate of the plate: it also holds the old screen's own brightest content, which the Levels threshold only mostly removes. Look at it and lower reflection_opacity or raise reflection_threshold if the old picture ghosts through.");
   }
 
+  // ----- the screen's own outline, as a mask in the insert's own pixels -----
+  let shape: { vertices: Vec2[]; expansion: number; feather: number } | null = null;
+  if (shapePoly) {
+    shape = shapeMaskOf(shapePoly, insertSize, corners, args.expansion_pct, args.shape_grow_px * Math.max(1, comp.height / 1080));
+    if (!shape) throw new PlanarError("bad_args", "The shape could not be carried into the insert's own pixels (part of it lies past the screen's horizon in perspective).");
+    notes.push(
+      `The insert is masked to the screen's own outline (${shape.vertices.length} points${args.shape === "track" ? ", traced by the outline track" : ""}), grown ${r2(args.shape_grow_px * Math.max(1, comp.height / 1080))} px and feathered as much (${shape.expansion} in the insert's own pixels), so nothing round the screen shows the insert; the key decides the last pixels.`
+    );
+  }
   const keys = buildInsertKeys({
     frames: okFrames,
     refCorners: corners,
@@ -2102,6 +2249,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     sourceLayerId: item.from_layer ? item.from_layer.id : null,
     switchOffSource: args.insert.layer !== undefined && args.switch_off_source_layer,
     fps: comp.fps,
+    shape: shape ? { vertices: shape.vertices.length, expansion: shape.expansion, feather: shape.feather } : null,
   };
 
   // ----- the guarded write -----
@@ -2151,6 +2299,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
           ...(blurriness !== null ? { blurriness } : {}),
         },
         ...(reflections ? { reflections } : {}),
+        ...(shape ? { shape } : {}),
         switch_off_source: plan.switchOffSource,
       },
       timeoutMs: SLOW_TIMEOUT_MS,
@@ -2208,6 +2357,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     comp_id: args.comp_id,
     ref_time: r4(refTime),
     insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit },
+    ...(plan.shape ? { shape: plan.shape } : {}),
     aspect: { used: r3(prep.aspect), estimated: r3(prep.est.aspect), range: [r3(prep.est.range[0]), r3(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
     pin: w.pin,
     written: w.written,

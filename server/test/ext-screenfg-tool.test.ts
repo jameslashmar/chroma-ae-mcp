@@ -135,7 +135,7 @@ function fakeAe(opts: FakeOpts = {}) {
           { match: "Keylight 906", enabled: key.enabled, params: { "Keylight 906-0019": 2, "Keylight 906-0004": [...key.colour, 1], "Keylight 906-0012": key.cb, "Keylight 906-0013": key.cw, "Keylight 906-0018": key.despot ?? 0 } },
         ],
       }),
-      area: layerRead(71, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": grow } }] }),
+      area: layerRead(71, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": grow, "ADBE Minimax-0003": 2 } }] }),
       wrap: [layerRead(72, 1, { name: "alpha", blending_mode: "multiply" }), layerRead(73, 2, { effects: [{ match: "ADBE Invert", enabled: true, params: {} }, { match: "ADBE Box Blur2", enabled: true, params: { "ADBE Box Blur2-0001": wrap.map } }] })],
     },
     order: [61, 62, 63, 64, 65, 66],
@@ -324,6 +324,8 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(applies.map((c) => c.args.mode)).toEqual(["set", "set", "set"]);
     // The reset turns Keylight off and opens the clips, so the plate can be measured again.
     expect(applies[0].args.keylight).toMatchObject({ enabled: false, clip_black: 0, clip_white: 100 });
+    // ... and an earlier marker key comes off before the plate is measured.
+    expect(applies[0].args.markers).toBeNull();
     expect(out.wrap.strength).toBe(0.4);
     expect(out.insert_motion_blur.set).toBeNull();
   });
