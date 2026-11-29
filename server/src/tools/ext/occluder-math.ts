@@ -530,6 +530,8 @@ const EDGE_CELL = 8;
 const EDGE_REACH = 4;
 /** The last px before the core where the edge is eased to solid, so it meets the core without a step. */
 const EDGE_EASE_PX = 3;
+/** The alpha a pixel needs of its own before the ease to the core lifts it. */
+const EDGE_EASE_MIN = 0.25;
 /** What a see-through answer pays inside the detected matte, in shares of |F - B|. */
 const EDGE_SOLID_BIAS = 0.15;
 /** The smoothing of the edge's alpha, px (sigma): estimates against a contrasting surface weigh more. */
@@ -539,6 +541,10 @@ const EDGE_SNAP = 0.02;
 /** Linear distance within which a pixel counts as like the surface, or like a colour of the occluder. */
 const EDGE_AMBIG = 0.05;
 const EDGE_AMBIG_DEPTH = 3;
+/** How many px of a weakly detected outline are feathered. */
+const EDGE_WEAK_FEATHER_PX = 3;
+/** Mean distance from the surface over 5 x 5 (linear) under which the neighbourhood is the surface, not a coincidence. */
+const EDGE_AMBIG_PATCH = 0.04;
 /** What the detected matte weighs in the smoothing where colour could not decide: little, so trusted neighbours fill such a pixel, and only where none are near does the detected matte stand. */
 const EDGE_HOLD_WEIGHT = 0.005;
 /** The haze's reach (sigma, px), and the smallest solid part that stands on its own (px). */
@@ -555,6 +561,13 @@ export interface EdgeOptions {
   inPx?: number;
   /** How far outside it, px (default 4). */
   outPx?: number;
+  /**
+   * Where the detection's own evidence is strong (its score well over the seed level). When given, only such
+   * pixels deep in the detected matte are the core: a deep part with weak evidence (a tan boat's rim the matte
+   * grew into beside blonde hair) is read pixel by pixel like the edge, and the occluder's colours are sampled
+   * from the strong core only.
+   */
+  strong?: Uint8Array;
 }
 
 export interface EdgeMatteResult {
@@ -625,7 +638,17 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
   const outPx = Math.max(1, Math.round(o.outPx ?? 4));
   const depth = insideDistance(M, w, h, inPx + 1);
   const core = new Uint8Array(n);
-  for (let i = 0; i < n; i++) core[i] = depth[i] > inPx ? 1 : 0;
+  for (let i = 0; i < n; i++) core[i] = depth[i] > inPx && (!o.strong || o.strong[i]) ? 1 : 0;
+  // How far each pixel is from the core (1 .. EDGE_EASE_PX, 0 beyond): the edge is eased to solid as it nears it.
+  const toCore = new Uint8Array(n);
+  {
+    let ring: Uint8Array = core;
+    for (let d = 1; d <= EDGE_EASE_PX; d++) {
+      const grown = dilateMask(ring, w, h, 1);
+      for (let i = 0; i < n; i++) if (grown[i] && !ring[i] && !core[i] && !toCore[i]) toCore[i] = d;
+      ring = grown;
+    }
+  }
   const outer = dilateMask(M, w, h, outPx);
   // The occluder's own colours, cell by cell, from its solid inside: the darkest, the brightest and the one nearest
   // the cell's mean.
@@ -709,22 +732,17 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
   let bandPx = 0;
   let unmixedPx = 0;
   let softPx = 0;
+  // The clean look within a pixel's shift, the one closest to the frame (the track is not exact to the pixel), and
+  // how far the frame is from it there; then that distance averaged over 5 x 5 (see the ambiguity below).
+  const dist = new Float32Array(n);
+  const inBand = new Float32Array(n);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      if (!outer[i] || core[i]) continue;
-      bandPx++;
+      if (!outer[i] || core[i] || !soft[i]) continue;
       const cr = C.r[i];
       const cg = C.g[i];
       const cb = C.b[i];
-      r[i] = cr;
-      g[i] = cg;
-      b[i] = cb;
-      if (!soft[i]) {
-        alpha[i] = M[i] ? 1 : 0;
-        continue;
-      }
-      // The clean look within a pixel's shift, the one closest to the frame (the track is not exact to the pixel).
       let br = B.r[i];
       let bg = B.g[i];
       let bb = B.b[i];
@@ -746,6 +764,31 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
       bR[i] = br;
       bG[i] = bg;
       bB[i] = bb;
+      dist[i] = Math.sqrt(best);
+      inBand[i] = 1;
+    }
+  }
+  const dSum = boxBlur(dist, w, h, 2);
+  const dCount = boxBlur(inBand, w, h, 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!outer[i] || core[i]) continue;
+      bandPx++;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      r[i] = cr;
+      g[i] = cg;
+      b[i] = cb;
+      if (!soft[i]) {
+        alpha[i] = M[i] ? 1 : 0;
+        continue;
+      }
+      const br = bR[i];
+      const bg = bG[i];
+      const bb = bB[i];
+      const best = dist[i] * dist[i];
       const dr = cr - br;
       const dg = cg - bg;
       const db = cb - bb;
@@ -798,11 +841,17 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
       };
       // Only 2 px or more inside the detected matte: its outermost pixels are its least sure part (a light rim of
       // a picture read as blonde hair stood as white flecks round a head).
-      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH) conf *= 1 - near(best) * near(nearF);
+      // A whole neighbourhood that matches the surface, its texture with it, is the surface (a tan boat's rim taken
+      // into the matte beside blonde hair stood as solid chunks of boat); only a pixel that matches while its
+      // neighbours do not (strands of several shades over the boat) is the coincidence the detected matte decides.
+      const patch = dCount[i] > 1e-6 ? dSum[i] / dCount[i] : 0;
+      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH && patch > EDGE_AMBIG_PATCH) conf *= 1 - near(best) * near(nearF);
       let a: number;
       if (M[i]) {
         a = conf * fit + (1 - conf) * fallback[i];
-        const t = (depth[i] - (inPx - EDGE_EASE_PX)) / EDGE_EASE_PX;
+        // Eased to solid as it nears the core, where it is the occluder at all (the surface next to the core stays
+        // clear: a weak stretch of it beside a head had come out as a light rim).
+        const t = toCore[i] && a >= EDGE_EASE_MIN ? (EDGE_EASE_PX + 1 - toCore[i]) / EDGE_EASE_PX : 0;
         if (t > 0) {
           const e = Math.min(1, t);
           a += (1 - a) * e * e * (3 - 2 * e);
@@ -878,8 +927,33 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
     const e = cf[i] * fe[i];
     if ((1 - a) * e < EDGE_SNAP) a = 1;
     else if (a * e < EDGE_SNAP && !M[i]) a = 0;
+    // Where the detection is weak, its outline is ragged (light flyaway hair over a light boat picture stood as hard
+    // blocks): there the last px of the detected matte are feathered. A sure edge (a sweater over white) stays sharp.
+    if (o.strong && M[i] && !o.strong[i] && depth[i] <= EDGE_WEAK_FEATHER_PX) {
+      const t = depth[i] / (EDGE_WEAK_FEATHER_PX + 1);
+      a *= t * t * (3 - 2 * t);
+    }
     alpha[i] = a;
     if (a > 0.02 && a < 0.98) softPx++;
+  }
+  // Holes inside the silhouette are filled, as the detection fills them: a weakly detected inside read pixel by
+  // pixel left see-through specks in blonde hair over a tan boat (the new picture showed through her head). What
+  // reaches the detected matte's outline (2 px) stays open: that is its edge, not a hole.
+  const filled = new Uint8Array(n);
+  {
+    const low = new Uint8Array(n);
+    for (let i = 0; i < n; i++) low[i] = M[i] && !core[i] && soft[i] && alpha[i] < 0.5 ? 1 : 0;
+    const lc2 = labelComponents(low, w, h);
+    const open = new Uint8Array(lc2.areas.length);
+    for (let i = 0; i < n; i++) if (lc2.labels[i] && depth[i] <= 2) open[lc2.labels[i]] = 1;
+    for (let i = 0; i < n; i++) {
+      const l = lc2.labels[i];
+      if (l && !open[l]) {
+        if (alpha[i] > 0.02 && alpha[i] < 0.98) softPx--;
+        alpha[i] = 1;
+        filled[i] = 1;
+      }
+    }
   }
   // The colour for that alpha. P = C - (1 - a) B is the occluder's share (premultiplied), a colour once divided by
   // a. Where a is small that division is mostly noise, and an error in a lets the surface ride along (faint letters

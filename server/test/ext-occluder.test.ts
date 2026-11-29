@@ -330,6 +330,37 @@ describe("the soft edge", () => {
     expect(e.alpha[19 * 60 + 13]).toBeLessThan(0.5);
   });
 
+  it("with the detection's evidence given, a deep part where it is weak is read like the edge (the surface there goes)", () => {
+    // The detected matte grew over a stretch of the surface (x 50-119) beside the hair: deep in it, but weak there.
+    const Bw = lin(w, h, () => WHITE);
+    const Cw = lin(w, h, (x, y) => (y >= 40 && x < 50 ? hair(x) : WHITE));
+    const Mw = new Uint8Array(w * h);
+    for (let y = 40; y < h; y++) for (let x = 0; x < w; x++) Mw[y * w + x] = 1;
+    const strong = new Uint8Array(w * h);
+    for (let y = 40; y < h; y++) for (let x = 0; x < 50; x++) strong[y * w + x] = 1;
+    const plain = edgeMatte(Cw, Bw, Mw, new Uint8Array(w * h).fill(1), { inPx: 16, outPx: 4 });
+    const sure = edgeMatte(Cw, Bw, Mw, new Uint8Array(w * h).fill(1), { inPx: 16, outPx: 4, strong });
+    // Without the evidence the stretch is core (the plate copy shows the old surface there); with it, it goes.
+    expect(plain.core[70 * w + 75]).toBe(1);
+    expect(sure.core[70 * w + 75]).toBe(0);
+    expect(sure.alpha[70 * w + 75]).toBeLessThan(0.1);
+    // The hair stays: solid deep in, its sure part the core.
+    expect(sure.core[70 * w + 25]).toBe(1);
+    expect(sure.core[70 * w + 45]).toBe(1);
+    expect(sure.alpha[70 * w + 52]).toBeLessThan(0.15);
+  });
+
+  it("a hole the weak inside left in the silhouette is filled, where the outline stays open", () => {
+    // Hair over a surface of its own colour (weak evidence everywhere); one patch inside it matches the surface.
+    const Bt = lin(w, h, () => [0.45, 0.32, 0.2]);
+    const Ct = lin(w, h, (x, y) => (y >= 30 && !(x >= 58 && x < 63 && y >= 58 && y < 63) ? (x % 6 < 3 ? [0.6, 0.45, 0.3] : [0.2, 0.12, 0.06]) : [0.45, 0.32, 0.2]));
+    const Mt = new Uint8Array(w * h);
+    for (let y = 30; y < h; y++) for (let x = 0; x < w; x++) Mt[y * w + x] = 1;
+    const e = edgeMatte(Ct, Bt, Mt, new Uint8Array(w * h).fill(1), { inPx: 16, outPx: 4, strong: new Uint8Array(w * h) });
+    expect(e.alpha[60 * w + 60]).toBe(1);
+    expect(e.r[60 * w + 60]).toBeCloseTo(0.45, 3);
+  });
+
   it("outside the surface the detected matte stands as it is", () => {
     const noSoft = edgeMatte(C, B, M, new Uint8Array(w * h), { inPx: 16, outPx: 4 });
     expect(noSoft.alpha[25 * w + 80]).toBe(1);

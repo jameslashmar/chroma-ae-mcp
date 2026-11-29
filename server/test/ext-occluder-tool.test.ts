@@ -127,6 +127,20 @@ describe("the pipeline's pieces", () => {
     expect(cropFrame(img, [0, 0, 0, 0, 0, 0, 0, 0, 0] as Mat3, REGION, W, H)).toBeNull();
   });
 
+  it("frames said to be clean come first where someone stands over the same spot in most of the shot", async () => {
+    const rb = boxOf(REGION, 24, W, H);
+    // A dark block over x 90-120 from frame 3 on (7 of 10 frames); frames 0-2 show the surface clean.
+    const still = (k: number, x: number, y: number, c: number) => (k >= 3 && x >= 90 && x < 120 && y >= 60 ? 25 + 5 * c : tex(x - k, y, c));
+    const samples: Sample[] = [];
+    for (let k = 0; k < 10; k++) samples.push(sampleOf(imageOf(W, H, (x, y, c) => still(k, x, y, c)), translate(k, 0), rb, REGION, W, H)!);
+    const at = (clean: Float32Array[], x: number, y: number) => clean[0][(y - rb.y0) * rb.w + (x - rb.x0)];
+    const median = await cleanLook(samples, REGION, rb);
+    // Without them, the block is the look there (in the reference box, frame 0's place: x 90-120 at y 80).
+    expect(Math.abs(at(median.clean, 100, 80) - 25)).toBeLessThan(10);
+    const first = await cleanLook(samples, REGION, rb, async () => {}, samples.map((_, k) => k < 3));
+    expect(Math.abs(at(first.clean, 100, 80) - tex(100, 80, 0))).toBeLessThan(4);
+  });
+
   it("the clean look leaves out what passed in front, and the persistent level stays low on the surface", async () => {
     const rb = boxOf(REGION, 24, W, H);
     const samples: Sample[] = [];
@@ -294,6 +308,7 @@ describe("ae_occluder_matte", () => {
     expect(out.ok).toBe(true);
     expect(out.frames).toBe(10);
     expect(out.clean_look_from).toBe(5);
+    expect(out.clean_frames_samples).toBeUndefined();
     expect(out.occluder.frames_with_it).toBeGreaterThanOrEqual(6);
     expect(out.import_colour).toMatchObject({ measured: true, round_trip_unchanged: false });
     expect(out.write.receipt?.matches ?? out.write.applied).toBeTruthy();
@@ -369,6 +384,9 @@ describe("ae_occluder_matte", () => {
     expect(few.message).toMatch(/5 or more/);
     const none = (await tool.handler(argsFor(proj, { track: { track_id: "trk_missing" } }), fakeAe(proj).ctx)) as Out;
     expect(none.ok).toBe(false);
+    const fewClean = (await tool.handler(argsFor(proj, { clean_frames: [0, 0.1] }), fakeAe(proj).ctx)) as Out;
+    expect(fewClean.ok).toBe(false);
+    expect(fewClean.message).toMatch(/clean_frames takes in 1 sampled frame/);
   });
 });
 

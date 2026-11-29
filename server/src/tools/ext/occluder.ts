@@ -14,7 +14,7 @@ import { z } from "zod";
 import { SLOW_TIMEOUT_MS } from "../../host.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
-import { dilateMask, edgeMatte, erodeMask, labOf, lightGain, linOf, linOfLit, maskedMedian, maskedQuantile, occluderMatte, occluderScore, polygonMasks, srgbByte, type Lab } from "./occluder-math.js";
+import { dilateMask, edgeMatte, erodeMask, gaussBlur, labOf, lightGain, linOf, linOfLit, maskedMedian, maskedQuantile, occluderMatte, occluderScore, polygonMasks, srgbByte, type Lab } from "./occluder-math.js";
 import { buildJsxCall } from "../../jsx.js";
 import { measureImportLut, type ImportLut } from "./import-lut.js";
 import { hAt, plateRun, plateTail, planFrameTimes, refTimeFor, regionPolygon, resolveTrack } from "./patchfit.js";
@@ -30,6 +30,8 @@ const TOOL = "ae_occluder_matte";
 const EDGE_FOLDER = "edge";
 /** How deep into the occluder its soft edge reaches, and how far outside, px at 1080 lines (a veil of fine hair is that deep). */
 const EDGE_IN_PX = 16;
+/** The smoothed score over which the detection is sure enough for the core (the seed level of occluderMatte). */
+const STRONG_SCORE = 1.6;
 const EDGE_OUT_PX = 4;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -47,6 +49,10 @@ export const AeOccluderMatteSchema = z.object({
   start: z.number().min(0).optional().describe("First frame of the matte, seconds. Default: the work area's start."),
   end: z.number().min(0).optional().describe("Last frame, seconds. Default: the work area's end."),
   sample_every: z.number().int().min(1).max(30).default(4).describe("Every Nth frame goes into the clean look. Default 4."),
+  clean_frames: z
+    .tuple([z.number().min(0), z.number().min(0)])
+    .optional()
+    .describe("[start, end] in seconds: frames where nothing stands in front of the surface. The clean look is built from them first (the other frames fill only what they do not show). Give it when someone stands in front of the same part of the surface for more than half the shot: there the median of every frame is that person, and the matte has a hole (a sweater taken for the truck's corner)."),
   name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
   replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
   max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
@@ -242,12 +248,18 @@ export function sampleOf(img: RgbaImage, H: Mat3, rb: Box, polyRef: Pt[], cw: nu
  * scores, again without what was in front. Measured in the reference box it missed that: white letters on black
  * flickered in and out of the matte near the end of the U-Haul shot.
  */
-export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}): Promise<{ clean: Float32Array[]; persist: Float32Array }> {
+export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}, cleanSet: boolean[] | null = null): Promise<{ clean: Float32Array[]; persist: Float32Array }> {
   const n = rb.w * rb.h;
   const ref = surfaceMasks(polyRef, rb);
   const invalid = samples.map((s) => s.valid.map((v) => (v ? 0 : 1)) as Uint8Array);
   const zero = new Float32Array(n);
-  const clean1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero, 1));
+  // The frames said to be clean come first: where someone stands in front of a spot in more than half the shot,
+  // the median of every frame is that person (a sweater took the place of a truck's corner). Pixels those frames
+  // do not show (3 or fewer of them) take the median of every frame.
+  const primary = cleanSet && cleanSet.some(Boolean) ? samples.filter((_, k) => cleanSet[k]) : null;
+  const primaryOut = primary ? invalid.filter((_, k) => cleanSet![k]) : null;
+  const all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero, 1));
+  const clean1 = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), primaryOut!, all1[c], 3)) : all1;
   const lab1 = labOf(interleave(clean1, n), rb.w, rb.h);
   // Pass 1 mattes in the reference box, and what they cover (grown), to leave out of the clean look.
   const covers: Uint8Array[] = [];
@@ -259,7 +271,8 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
     covers.push(cov);
     await tick();
   }
-  const clean = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), covers, clean1[c], 3));
+  const cleanAll = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), covers, clean1[c], 3));
+  const clean = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), covers.filter((_, k) => cleanSet![k]), cleanAll[c], 3)) : cleanAll;
   const levels: Float32Array[] = [];
   const out: Uint8Array[] = [];
   const outAll: Uint8Array[] = [];
@@ -286,6 +299,8 @@ interface Prep {
   track: PlanarTrack;
   times: number[];
   samples: number[];
+  /** Per sample: inside clean_frames. Null when none were given. */
+  cleanSet: boolean[] | null;
   polyRef: Pt[];
   refBox: Box;
   refTime: number;
@@ -348,13 +363,16 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         const polyRef = regionPolygon(args.region) as Pt[];
         const refBox = boxOf(polyRef, 24, info.comp.width, info.comp.height);
         const samples = plan.times.filter((_, i) => i % args.sample_every === 0).filter((t) => hAt(track, t));
+        const cf = args.clean_frames;
+        const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
+        if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
         const name = args.name ?? `${info.layer.name.replace(/ INSERT$/, "")} occluder`;
         const dir = path.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
         // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out.
         const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
         const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id].filter((v): v is number => typeof v === "number");
-        return { prep: { track, times: plan.times, samples, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
+        return { prep: { track, times: plan.times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;
@@ -366,14 +384,19 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const n = rb.w * rb.h;
       // Pass A: the sampled frames, carried into the reference box and cropped as they are; the clean look.
       const sampled: Sample[] = [];
-      for (const t of prep.samples) {
+      const sampledClean: boolean[] = [];
+      for (let si = 0; si < prep.samples.length; si++) {
+        const t = prep.samples[si];
         const H = hAt(prep.track, t);
         if (!H) continue;
         const smp = sampleOf(await env.snap("plate", t), H, rb, prep.polyRef, comp.width, comp.height);
-        if (smp) sampled.push(smp);
+        if (smp) {
+          sampled.push(smp);
+          sampledClean.push(prep.cleanSet ? prep.cleanSet[si] : false);
+        }
         await yieldLoop();
       }
-      const { clean: clean2, persist } = await cleanLook(sampled, prep.polyRef, rb, yieldLoop);
+      const { clean: clean2, persist } = await cleanLook(sampled, prep.polyRef, rb, yieldLoop, prep.cleanSet ? sampledClean : null);
       // Pass B: every frame of the range. Two sequences: the solid inside (the plate copy's luma matte) and the edge
       // (RGBA: a soft alpha, the colour with the surface's share taken out).
       // What AE does to an imported PNG on this project (colour management): the sequences are written through its
@@ -414,7 +437,11 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
           const res = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border);
           // The edge: the clean look as lit in this frame, where it holds (the surface's inside).
           const { gain } = lightGain(A, B, m.inner);
-          const em = edgeMatte(linOf(crop, fb.w, fb.h), linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask(m.region, fb.w, fb.h, 2), edgeOpts);
+          // The core (the plate copy) only where the detection is sure: its score, smoothed, over the seed level.
+          const ss = gaussBlur(sc, fb.w, fb.h, 2);
+          const strong = new Uint8Array(fn);
+          for (let i = 0; i < fn; i++) strong[i] = ss[i] > STRONG_SCORE ? 1 : 0;
+          const em = edgeMatte(linOf(crop, fb.w, fb.h), linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask(m.region, fb.w, fb.h, 2), { ...edgeOpts, strong });
           let px = 0;
           const ed = edgePng.data;
           for (let y = 0; y < fb.h; y++) {
@@ -528,6 +555,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     range: [r4(prep.times[0]), r4(prep.times[prep.times.length - 1])],
     ref_time: r4(prep.refTime),
     clean_look_from: prep.samples.length,
+    ...(prep.cleanSet ? { clean_frames_samples: prep.cleanSet.filter(Boolean).length } : {}),
     occluder: {
       frames_with_it: covered.length,
       largest_px: covered.length ? Math.max(...covered.map((s) => s.px)) : 0,

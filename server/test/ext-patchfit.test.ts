@@ -315,8 +315,18 @@ describe("the ring fit", () => {
     const fit = fitInside(bref, handed, set, translate(5, 0), 1, key, { minVisible: 0.4 });
     near(fit.gain[1], 0.8, 0.02);
     expect(fit.pixels).toBeLessThan(0.75 * set.idx.length);
-    // Not a key colour; covered; lost.
-    expect(insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)).toBeNull();
+    // Not a key colour: a bright surface is read by its own brightest part (a white plate), a dark one not at all.
+    const faceKey = insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)!;
+    expect(faceKey.dom).toBe(0);
+    expect(faceKey.level).toBeGreaterThan(40);
+    expect(insideKeyOf(image(W, H, () => 20), set)).toBeNull();
+    // A white plate whose light drops to 0.8, read on its face, with dark letters on it that stay out of the count.
+    const plate = (x: number, y: number, c: number, g = 1) => (Math.abs((x % 12) - 6) < 2 ? 40 : 230) * g + 0 * y + 0 * c;
+    const pref = image(W, H, (x, y, c) => plate(x, y, c));
+    const pk = insideKeyOf(pref, set)!;
+    expect(pk.dom).toBe(0);
+    near(fitInside(pref, image(W, H, (x, y, c) => plate(x, y, c, 0.8)), set, translate(0, 0), 1, pk, { minVisible: 0.4 }).gain[0], 0.8, 0.02);
+    // Covered; lost.
     const covered = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? [200, 150, 120][c] : board(x, y, c)));
     expect(fitInside(bref, covered, set, translate(0, 0), 1, key, { minVisible: 0.4 }).reason).toMatch(/key colour in both frames/);
     expect(fitInside(bref, bref, set, null, 1, key, { minVisible: 0.4 }).reason).toMatch(/lost/);
@@ -871,10 +881,12 @@ describe("ae_patch_color_match", () => {
     expect(out.verify.light_error_after).toBeLessThan(0.03);
     expect(out.verify.improved).toBe(true);
     expect(out.verify.after.every((r: any) => typeof r.ratio === "number" && typeof r.expected === "number")).toBe(true);
-    // Refused where the region is not a key colour.
+    // A surface with no key colour is read by its own bright face; a dark one is refused.
     const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
-    expect(grey.ok).toBe(false);
-    expect(grey.message).toMatch(/not a green or blue key colour/);
+    expect(grey.ok).toBe(true);
+    const dark = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: { plate: () => 20, patch: () => 20 } }).ctx)) as Out;
+    expect(dark.ok).toBe(false);
+    expect(dark.message).toMatch(/neither a green or blue key colour nor a bright face/);
   });
 
   it("follows a moving shot through the track", async () => {

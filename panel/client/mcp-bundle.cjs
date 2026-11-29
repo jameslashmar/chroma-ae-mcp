@@ -60281,7 +60281,14 @@ function insideKeyOf(ref3, set2) {
     const keyed = ex.filter((e) => e >= 0.5 * m).length / set2.idx.length;
     if (m >= 25 && keyed >= 0.5 && (!best || m > best.excess)) best = { dom, excess: m };
   }
-  return best;
+  if (best) return best;
+  const lum2 = [];
+  for (const k of set2.idx) lum2.push(lumaOf(ref3.data[k * 4], ref3.data[k * 4 + 1], ref3.data[k * 4 + 2]));
+  if (lum2.length < 30) return null;
+  lum2.sort((p, q) => p - q);
+  const level = lum2[Math.floor(lum2.length * (1 - FACE_SHARE))];
+  if (level < 40) return null;
+  return { dom: 0, excess: 0, level };
 }
 function fitInside(ref3, frame, set2, H, scale, key, o) {
   const bad4 = (reason, visible2 = 0) => ({ ok: false, reason, gain: [1, 1, 1], offset: [0, 0, 0], rms: 0, pixels: 0, visible: visible2 });
@@ -60291,7 +60298,8 @@ function fitInside(ref3, frame, set2, H, scale, key, o) {
   const warped = warpRgbaToRef(frame, H, scale, set2);
   const visible = warped.validCount / set2.idx.length;
   if (visible < o.minVisible) return bad4(`only ${Math.round(visible * 100)}% of the region is in view`, visible);
-  const isKey = (r, g2, b) => excessIn(r, g2, b, key.dom) >= 0.5 * key.excess;
+  const face = key.dom === 0;
+  const isKey = (r, g2, b) => key.dom === 0 ? true : excessIn(r, g2, b, key.dom) >= 0.5 * key.excess;
   const ratios = [];
   const w = warped.img.data;
   for (const k of set2.idx) {
@@ -60302,7 +60310,10 @@ function fitInside(ref3, frame, set2, H, scale, key, o) {
     if (!isKey(r0, g0, b0) || !isKey(w[k * 4], w[k * 4 + 1], w[k * 4 + 2])) continue;
     const l0 = lumaOf(r0, g0, b0);
     if (l0 < 8 || l0 > 250) continue;
-    ratios.push(lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
+    if (face && l0 < (key.level ?? 0)) continue;
+    const ratio = lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0;
+    if (face && (ratio < 0.4 || ratio > 2.5)) continue;
+    ratios.push(ratio);
   }
   if (ratios.length < 30) return bad4("too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
   ratios.sort((a, b) => a - b);
@@ -60969,7 +60980,7 @@ async function colorMatchHandler(args, ctx) {
       if (inside && !insideKey) {
         throw new PlanarError(
           "refused",
-          "Inside the region the reference frame is not a green or blue key colour (under half of it, or too pale): measure 'inside' follows the light on a key-coloured screen or board. Use measure 'ring', or check the region and ref_time."
+          "Inside the region the reference frame has neither a green or blue key colour nor a bright face (its brightest 40% under luma 40): measure 'inside' follows the light on the surface itself. Use measure 'ring', or check the region and ref_time."
         );
       }
       await yieldLoop6();
@@ -61920,7 +61931,7 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto19, fs53, path50, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, SHARPNESS_SLACK, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto19, fs53, path50, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, SHARPNESS_SLACK, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
@@ -61979,6 +61990,7 @@ var init_patchfit = __esm({
     LOST_REASON = "the track lost the plate at this time";
     lumaOf = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
     excessIn = (r, g, b, dom) => dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
+    FACE_SHARE = 0.4;
     CHANNEL_KEYS = ["red", "green", "blue"];
     r4e = (v) => Math.round(v * 1e6) / 1e6;
     fail5 = (e) => ({ ok: false, error: e instanceof PlanarError ? e.code : "failed", message: errMessage11(e) });
@@ -62007,7 +62019,7 @@ var init_patchfit = __esm({
       ring_px: external_exports.number().min(3).max(200).default(12).describe("Width in comp pixels of the ring around the patch that is fitted. Default 12."),
       ring_gap_px: external_exports.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring (with measure 'inside': how far inside the region's edge the measure starts). Default 2."),
       measure: external_exports.enum(["ring", "inside"]).default("ring").describe(
-        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out), and one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
+        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections; one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
       ),
       smooth_frames: external_exports.number().min(0).max(60).default(3).describe("Gaussian smoothing of the curves, in frames. Default 3; 0 keeps every wobble."),
       min_ring_visible: external_exports.number().min(0.1).max(1).default(0.4).describe("A frame where less of the ring than this is in view gets no key (interpolated) and is listed. Default 0.4."),
@@ -65813,7 +65825,16 @@ function edgeMatte(C, B, M, soft, o = {}) {
   const outPx = Math.max(1, Math.round(o.outPx ?? 4));
   const depth = insideDistance(M, w, h, inPx + 1);
   const core2 = new Uint8Array(n);
-  for (let i = 0; i < n; i++) core2[i] = depth[i] > inPx ? 1 : 0;
+  for (let i = 0; i < n; i++) core2[i] = depth[i] > inPx && (!o.strong || o.strong[i]) ? 1 : 0;
+  const toCore = new Uint8Array(n);
+  {
+    let ring = core2;
+    for (let d = 1; d <= EDGE_EASE_PX; d++) {
+      const grown = dilateMask(ring, w, h, 1);
+      for (let i = 0; i < n; i++) if (grown[i] && !ring[i] && !core2[i] && !toCore[i]) toCore[i] = d;
+      ring = grown;
+    }
+  }
   const outer = dilateMask(M, w, h, outPx);
   const cw = Math.ceil(w / EDGE_CELL);
   const chh = Math.ceil(h / EDGE_CELL);
@@ -65894,21 +65915,15 @@ function edgeMatte(C, B, M, soft, o = {}) {
   let bandPx = 0;
   let unmixedPx = 0;
   let softPx = 0;
+  const dist = new Float32Array(n);
+  const inBand = new Float32Array(n);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      if (!outer[i] || core2[i]) continue;
-      bandPx++;
+      if (!outer[i] || core2[i] || !soft[i]) continue;
       const cr = C.r[i];
       const cg = C.g[i];
       const cb = C.b[i];
-      r[i] = cr;
-      g[i] = cg;
-      b[i] = cb;
-      if (!soft[i]) {
-        alpha[i] = M[i] ? 1 : 0;
-        continue;
-      }
       let br = B.r[i];
       let bg = B.g[i];
       let bb = B.b[i];
@@ -65930,6 +65945,31 @@ function edgeMatte(C, B, M, soft, o = {}) {
       bR[i] = br;
       bG[i] = bg;
       bB[i] = bb;
+      dist[i] = Math.sqrt(best);
+      inBand[i] = 1;
+    }
+  }
+  const dSum = boxBlur(dist, w, h, 2);
+  const dCount = boxBlur(inBand, w, h, 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!outer[i] || core2[i]) continue;
+      bandPx++;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      r[i] = cr;
+      g[i] = cg;
+      b[i] = cb;
+      if (!soft[i]) {
+        alpha[i] = M[i] ? 1 : 0;
+        continue;
+      }
+      const br = bR[i];
+      const bg = bG[i];
+      const bb = bB[i];
+      const best = dist[i] * dist[i];
       const dr = cr - br;
       const dg = cg - bg;
       const db = cb - bb;
@@ -65973,11 +66013,12 @@ function edgeMatte(C, B, M, soft, o = {}) {
         const t = Math.min(1, Math.sqrt(d2) / EDGE_AMBIG);
         return 1 - t * t * (3 - 2 * t);
       };
-      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH) conf *= 1 - near11(best) * near11(nearF);
+      const patch = dCount[i] > 1e-6 ? dSum[i] / dCount[i] : 0;
+      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH && patch > EDGE_AMBIG_PATCH) conf *= 1 - near11(best) * near11(nearF);
       let a;
       if (M[i]) {
         a = conf * fit + (1 - conf) * fallback[i];
-        const t = (depth[i] - (inPx - EDGE_EASE_PX)) / EDGE_EASE_PX;
+        const t = toCore[i] && a >= EDGE_EASE_MIN ? (EDGE_EASE_PX + 1 - toCore[i]) / EDGE_EASE_PX : 0;
         if (t > 0) {
           const e = Math.min(1, t);
           a += (1 - a) * e * e * (3 - 2 * e);
@@ -66036,8 +66077,28 @@ function edgeMatte(C, B, M, soft, o = {}) {
     const e = cf[i] * fe[i];
     if ((1 - a) * e < EDGE_SNAP) a = 1;
     else if (a * e < EDGE_SNAP && !M[i]) a = 0;
+    if (o.strong && M[i] && !o.strong[i] && depth[i] <= EDGE_WEAK_FEATHER_PX) {
+      const t = depth[i] / (EDGE_WEAK_FEATHER_PX + 1);
+      a *= t * t * (3 - 2 * t);
+    }
     alpha[i] = a;
     if (a > 0.02 && a < 0.98) softPx++;
+  }
+  const filled = new Uint8Array(n);
+  {
+    const low = new Uint8Array(n);
+    for (let i = 0; i < n; i++) low[i] = M[i] && !core2[i] && soft[i] && alpha[i] < 0.5 ? 1 : 0;
+    const lc2 = labelComponents(low, w, h);
+    const open = new Uint8Array(lc2.areas.length);
+    for (let i = 0; i < n; i++) if (lc2.labels[i] && depth[i] <= 2) open[lc2.labels[i]] = 1;
+    for (let i = 0; i < n; i++) {
+      const l = lc2.labels[i];
+      if (l && !open[l]) {
+        if (alpha[i] > 0.02 && alpha[i] < 0.98) softPx--;
+        alpha[i] = 1;
+        filled[i] = 1;
+      }
+    }
   }
   const pr = new Float32Array(n);
   const pg = new Float32Array(n);
@@ -66087,7 +66148,7 @@ function edgeMatte(C, B, M, soft, o = {}) {
   }
   return { core: core2, alpha, r, g, b, bandPx, unmixedPx, softPx };
 }
-var LIN2, fLab, WL, WAB, COLOUR_UNIT, STRUCT_UNIT, GAIN_RADIUS, PERSIST_WEIGHT, GAIN_CHROMA, GAIN_EXCLUDE, GAIN_MIN_SHARE, clampGain, dilateMask, erodeMask2, EDGE_CARRY, toLinear, yOfL, EDGE_NOISE, EDGE_CONF_LO, EDGE_CONF_HI, EDGE_MAX_MISS, EDGE_CELL, EDGE_REACH, EDGE_EASE_PX, EDGE_SOLID_BIAS, EDGE_SMOOTH_PX, EDGE_SNAP, EDGE_AMBIG, EDGE_AMBIG_DEPTH, EDGE_HOLD_WEIGHT, EDGE_HAZE_PX, EDGE_SPECK_PX, EDGE_VEIL_LO, EDGE_VEIL_HI, EDGE_COLOUR_PX;
+var LIN2, fLab, WL, WAB, COLOUR_UNIT, STRUCT_UNIT, GAIN_RADIUS, PERSIST_WEIGHT, GAIN_CHROMA, GAIN_EXCLUDE, GAIN_MIN_SHARE, clampGain, dilateMask, erodeMask2, EDGE_CARRY, toLinear, yOfL, EDGE_NOISE, EDGE_CONF_LO, EDGE_CONF_HI, EDGE_MAX_MISS, EDGE_CELL, EDGE_REACH, EDGE_EASE_PX, EDGE_EASE_MIN, EDGE_SOLID_BIAS, EDGE_SMOOTH_PX, EDGE_SNAP, EDGE_AMBIG, EDGE_AMBIG_DEPTH, EDGE_WEAK_FEATHER_PX, EDGE_AMBIG_PATCH, EDGE_HOLD_WEIGHT, EDGE_HAZE_PX, EDGE_SPECK_PX, EDGE_VEIL_LO, EDGE_VEIL_HI, EDGE_COLOUR_PX;
 var init_occluder_math = __esm({
   "src/tools/ext/occluder-math.ts"() {
     "use strict";
@@ -66125,11 +66186,14 @@ var init_occluder_math = __esm({
     EDGE_CELL = 8;
     EDGE_REACH = 4;
     EDGE_EASE_PX = 3;
+    EDGE_EASE_MIN = 0.25;
     EDGE_SOLID_BIAS = 0.15;
     EDGE_SMOOTH_PX = 1.2;
     EDGE_SNAP = 0.02;
     EDGE_AMBIG = 0.05;
     EDGE_AMBIG_DEPTH = 3;
+    EDGE_WEAK_FEATHER_PX = 3;
+    EDGE_AMBIG_PATCH = 0.04;
     EDGE_HOLD_WEIGHT = 5e-3;
     EDGE_HAZE_PX = 2.5;
     EDGE_SPECK_PX = 60;
@@ -66371,12 +66435,15 @@ function sampleOf(img, H, rb, polyRef, cw, ch) {
   return { planes: planesOf(w.rgb, rb.w * rb.h), valid: w.valid, fc };
 }
 async function cleanLook(samples, polyRef, rb, tick = async () => {
-}) {
+}, cleanSet = null) {
   const n = rb.w * rb.h;
   const ref3 = surfaceMasks(polyRef, rb);
   const invalid = samples.map((s) => s.valid.map((v) => v ? 0 : 1));
   const zero2 = new Float32Array(n);
-  const clean1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero2, 1));
+  const primary = cleanSet && cleanSet.some(Boolean) ? samples.filter((_, k) => cleanSet[k]) : null;
+  const primaryOut = primary ? invalid.filter((_, k) => cleanSet[k]) : null;
+  const all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero2, 1));
+  const clean1 = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), primaryOut, all1[c], 3)) : all1;
   const lab1 = labOf(interleave(clean1, n), rb.w, rb.h);
   const covers = [];
   for (let k = 0; k < samples.length; k++) {
@@ -66387,7 +66454,8 @@ async function cleanLook(samples, polyRef, rb, tick = async () => {
     covers.push(cov);
     await tick();
   }
-  const clean = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), covers, clean1[c], 3));
+  const cleanAll = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), covers, clean1[c], 3));
+  const clean = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), covers.filter((_, k) => cleanSet[k]), cleanAll[c], 3)) : cleanAll;
   const levels = [];
   const out = [];
   const outAll = [];
@@ -66445,12 +66513,15 @@ async function occluder(ctx, args) {
         const polyRef = regionPolygon2(args.region);
         const refBox = boxOf(polyRef, 24, info2.comp.width, info2.comp.height);
         const samples = plan2.times.filter((_, i) => i % args.sample_every === 0).filter((t) => hAt(track, t));
+        const cf = args.clean_frames;
+        const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
+        if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
         const name = args.name ?? `${info2.layer.name.replace(/ INSERT$/, "")} occluder`;
         const dir = path54.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
         const earlier = await readHost7(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info2.layer.id });
         const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id].filter((v) => typeof v === "number");
-        return { prep: { track, times: plan2.times, samples, polyRef, refBox, refTime: plan2.ref_time, dir, name }, hideIds };
+        return { prep: { track, times: plan2.times, samples, cleanSet, polyRef, refBox, refTime: plan2.ref_time, dir, name }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;
@@ -66461,14 +66532,19 @@ async function occluder(ctx, args) {
       const rb = prep2.refBox;
       const n = rb.w * rb.h;
       const sampled = [];
-      for (const t of prep2.samples) {
+      const sampledClean = [];
+      for (let si = 0; si < prep2.samples.length; si++) {
+        const t = prep2.samples[si];
         const H = hAt(prep2.track, t);
         if (!H) continue;
         const smp = sampleOf(await env.snap("plate", t), H, rb, prep2.polyRef, comp.width, comp.height);
-        if (smp) sampled.push(smp);
+        if (smp) {
+          sampled.push(smp);
+          sampledClean.push(prep2.cleanSet ? prep2.cleanSet[si] : false);
+        }
         await yieldLoop8();
       }
-      const { clean: clean2, persist: persist2 } = await cleanLook(sampled, prep2.polyRef, rb, yieldLoop8);
+      const { clean: clean2, persist: persist2 } = await cleanLook(sampled, prep2.polyRef, rb, yieldLoop8, prep2.cleanSet ? sampledClean : null);
       const ci = env.info.comp;
       const lutRun = await measureImportLut({ ctx: env.ctx, opId: env.opId, toolName: TOOL4, framesDir: env.framesDir, expect: env.expect, note: env.note, key: [args.expect.project_path, ci.working_space, ci.bits_per_channel, ci.linearize_working_space, ci.linear_blending].join("|") });
       const inv = lutRun.lut.inverse;
@@ -66504,7 +66580,10 @@ async function occluder(ctx, args) {
           const { m, A, B, clean: cl, score: sc } = scoreFrame(fc, clean2, persist2, rb);
           const res = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border);
           const { gain } = lightGain(A, B, m.inner);
-          const em = edgeMatte(linOf(crop, fb.w, fb.h), linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask2(m.region, fb.w, fb.h, 2), edgeOpts);
+          const ss = gaussBlur(sc, fb.w, fb.h, 2);
+          const strong = new Uint8Array(fn);
+          for (let i = 0; i < fn; i++) strong[i] = ss[i] > STRONG_SCORE ? 1 : 0;
+          const em = edgeMatte(linOf(crop, fb.w, fb.h), linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask2(m.region, fb.w, fb.h, 2), { ...edgeOpts, strong });
           let px = 0;
           const ed = edgePng.data;
           for (let y = 0; y < fb.h; y++) {
@@ -66616,6 +66695,7 @@ async function occluder(ctx, args) {
     range: [r413(prep.times[0]), r413(prep.times[prep.times.length - 1])],
     ref_time: r413(prep.refTime),
     clean_look_from: prep.samples.length,
+    ...prep.cleanSet ? { clean_frames_samples: prep.cleanSet.filter(Boolean).length } : {},
     occluder: {
       frames_with_it: covered.length,
       largest_px: covered.length ? Math.max(...covered.map((s) => s.px)) : 0,
@@ -66655,7 +66735,7 @@ function occluderMismatches(after, w, frames) {
   }
   return m;
 }
-var fs57, path54, import_pngjs6, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, r413, yieldLoop8, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, occluderTools;
+var fs57, path54, import_pngjs6, TOOL4, EDGE_FOLDER, EDGE_IN_PX, STRONG_SCORE, EDGE_OUT_PX, r413, yieldLoop8, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, occluderTools;
 var init_occluder = __esm({
   "src/tools/ext/occluder.ts"() {
     "use strict";
@@ -66677,6 +66757,7 @@ var init_occluder = __esm({
     TOOL4 = "ae_occluder_matte";
     EDGE_FOLDER = "edge";
     EDGE_IN_PX = 16;
+    STRONG_SCORE = 1.6;
     EDGE_OUT_PX = 4;
     r413 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop8 = () => new Promise((r) => setImmediate(r));
@@ -66691,6 +66772,7 @@ var init_occluder = __esm({
       start: external_exports.number().min(0).optional().describe("First frame of the matte, seconds. Default: the work area's start."),
       end: external_exports.number().min(0).optional().describe("Last frame, seconds. Default: the work area's end."),
       sample_every: external_exports.number().int().min(1).max(30).default(4).describe("Every Nth frame goes into the clean look. Default 4."),
+      clean_frames: external_exports.tuple([external_exports.number().min(0), external_exports.number().min(0)]).optional().describe("[start, end] in seconds: frames where nothing stands in front of the surface. The clean look is built from them first (the other frames fill only what they do not show). Give it when someone stands in front of the same part of the surface for more than half the shot: there the median of every frame is that person, and the matte has a hole (a sweater taken for the truck's corner)."),
       name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
       replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
       max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
