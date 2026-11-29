@@ -19,7 +19,7 @@ Planned on 2026-11-08 after reading premiere-pro-mcp's commits up to v1.30.0 (MI
   - a product's own `cancelled` at the deadline;
   - a product-side `busy` refusal;
   - a panel's event loop stalling during long ExtendScript on macOS.
-- [ ] **VoxMark's side:** manifest, listener and skills in the VoxMark repo, to the same contract (being built 2026-11-29: `get_transcript`, `transcribe`, `import_srt`, `export_srt`), then a joint live test.
+- [x] **VoxMark's side** (VoxMark `7eeb5bc`; it ships in VoxMark's next release): `get_transcript`, `transcribe`, `import_srt`, `export_srt` and a `voxmark-transcribe` skill. Joint live test with chroma-ae 0.9.0 on AE 26.3, 2026-11-29: the refusals, a dry run, one real Groq transcription (5 markers, 3 undo steps), an idempotent replay with no second provider call, and an SRT export and import.
 
 **0.8.0: reliability**
 - [x] **Write outcomes** (done in 0.8.0, #19; S/M; premiere-pro-mcp `src/workflows/mutation-receipt.ts`, 0716cc8d, 3cffd793). Today a throw part-way through a write leaves the partial changes (`A.withUndo` in `panel/host/core.jsx` closes the group in `finally`) and the server returns a bare `evalscript_error`. Add `A.refuse(code, msg)` for checks before anything is touched (`outcome: "not_applied"`), map any other write error to `outcome: "unknown"` with next steps (one Ctrl+Z, `ae_comp_diff`, the checkpoint), and put `outcome` on success too. Check whether a failure in a later chunk of `ae_batch_set`, `ae_render_batch` or `ae_multi_comp_apply` still reports the chunks that committed.
