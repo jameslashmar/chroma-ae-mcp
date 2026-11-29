@@ -176,7 +176,9 @@ Full details, including what can't be undone: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Tools
 
-184 tools in 55 groups (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+187 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+
+**Other Chroma products.** Products such as Gulp publish their own actions and skills; chroma-ae finds them, lists them with `ae_products` and runs them with `ae_product_call`, with the same guard, checkpoint, queue, receipt and quarantine as its own writes, and serves their skills over MCP next to its own. The contract a product follows: [docs/PRODUCT-AUTOMATION.md](docs/PRODUCT-AUTOMATION.md).
 
 **Output format and waiting.** Tool results are compact JSON (no indentation), which keeps them small for the model. To follow a render, call `ae_render_queue_render_status` or `ae_aerender_status` once with `wait_seconds` (0-30): it answers when the job changes or an output file appears, instead of you polling.
 
@@ -215,6 +217,7 @@ Building, the dev install, releasing and QA are in [docs/DEVELOP.md](docs/DEVELO
 
 - `docs/TOOLS.md`: every tool by group, the motion guidance, and where the MCP keeps its files.
 - `docs/SKILLS.md`: the skills served over MCP (MCP 2026-07-28), how Claude Code loads them, and how to add one.
+- `docs/PRODUCT-AUTOMATION.md`: the contract between chroma-ae and other Chroma products (Gulp, VoxMark): their manifest, the CEP events, deadlines, write outcomes and skills.
 - `docs/SAFETY.md`: the safety model in full.
 - `docs/DEVELOP.md`: building, releasing and QA.
 - `docs/LIVE-EVIDENCE.md`: the live After Effects report every pull request that changes AE code must carry.

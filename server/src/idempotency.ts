@@ -89,6 +89,8 @@ export function responseJson(r: StoredResponse | undefined): Record<string, unkn
 function changedNothing(r: StoredResponse): boolean {
   const j = responseJson(r);
   if (!j) return r.isError === true;
+  // A read (a product's read action) changes nothing: run it again, its answer may differ.
+  if (j.read_only === true) return true;
   if (j.outcome === "not_applied") return true;
   if (r.isError === true && typeof j.message === "string" && /^Invalid arguments for /.test(j.message)) return true;
   // Refused before the write was sent: quarantine (formatToolError's kind "quarantined"), a busy queue,
