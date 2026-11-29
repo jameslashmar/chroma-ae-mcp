@@ -515,7 +515,8 @@ async function readLayerSpace(
   compId: number,
   layer: { index: number; id: number },
   times: number[],
-  toolName: string
+  toolName: string,
+  anyPixelAspect = false
 ): Promise<{ samples: LayerSample[]; width: number; height: number }> {
   try {
     const res = await read<{ samples: HostLayerSample[]; width?: number; height?: number }>(
@@ -523,7 +524,7 @@ async function readLayerSpace(
       opId,
       tag,
       "planarLayerSpace",
-      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times },
+      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times, ...(anyPixelAspect ? { any_pixel_aspect: true } : {}) },
       toolName,
       times.length > 200
     );
@@ -540,8 +541,9 @@ async function readLayerSpace(
 }
 
 /** Layer px -> comp px per time, parents included. Call inside a queue lease. Throws a guard-kind BridgeError for 3D layers. */
-export async function layerSpaceMatrices(ctx: ToolContext, opId: string, compId: number, layer: { index: number; id: number }, times: number[]): Promise<Mat3[]> {
-  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices");
+/** `anyPixelAspect`: a comp of non-square pixels, for a layer whose pixels are its own (the host checks). */
+export async function layerSpaceMatrices(ctx: ToolContext, opId: string, compId: number, layer: { index: number; id: number }, times: number[], anyPixelAspect = false): Promise<Mat3[]> {
+  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices", anyPixelAspect);
   return got.samples.map((s) => s.full);
 }
 
@@ -2156,13 +2158,20 @@ async function applyTrackTo(
     if (comp.width !== based.comp_size[0] || comp.height !== based.comp_size[1]) {
       throw new PlanarError("refused", `The track was made in a ${based.comp_size[0]}x${based.comp_size[1]} comp and comp ${a.compId} is ${comp.width}x${comp.height}: the points are in comp pixels, so the sizes must match.`);
     }
-    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: undefined as Vec2[] | undefined };
+    // Comp pixels of another shape (DVCPRO HD's 1.5): a pin's points and a null's position are comp pixels as the
+    // track's are; a similarity on the layer transform is not one in non-square pixels.
+    const par = Number(comp.pixel_aspect);
+    const nonSquare = par > 0 && Math.abs(par - 1) > 1e-6;
+    if (nonSquare && (target.mode === "transform" || target.mode === "transform_pin")) {
+      throw new PlanarError("refused", `The comp's pixels are not square (pixel aspect ${par}): mode ${target.mode} puts a similarity of the track on the layer transform, which is worked out for square pixels only. Use corner_pin or power_pin: the pin's points are in the layer's own pixels.`);
+    }
+    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: undefined as Vec2[] | undefined, nonSquare };
     const layer = comp.layers[0] ?? null;
     if (!layer) throw new PlanarError("not_found", "The target layer was not found.");
     if (layer.locked) throw new PlanarError("refused", `Layer "${layer.name}" is locked.`);
     if (layer.three_d) throw new PlanarError("refused", `Layer "${layer.name}" is a 3D layer; planar tracks work in 2D only.`);
-    const ref = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName);
-    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName);
+    const ref = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName, nonSquare);
+    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName, nonSquare);
     // An existing pin already placed on the target: its points at ref_time are the placement to carry, not the layer's plain rectangle.
     let refPin: Vec2[] | undefined;
     if (target.mode === "corner_pin" || target.mode === "power_pin" || target.mode === "transform_pin") {
@@ -2185,7 +2194,7 @@ async function applyTrackTo(
         if (pts.length === 4) refPin = pts;
       }
     }
-    return { layer, ref: ref.samples[0], samples: got.samples, width: ref.width, height: ref.height, refPin };
+    return { layer, ref: ref.samples[0], samples: got.samples, width: ref.width, height: ref.height, refPin, nonSquare };
   });
 
   const notes: string[] = [];
@@ -2280,7 +2289,7 @@ async function applyTrackTo(
     },
     write: {
       host: "planarApply",
-      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true },
+      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true, ...(prep.nonSquare ? { any_pixel_aspect: true } : {}) },
       timeoutMs: SLOW_TIMEOUT_MS,
     },
     check: (_before, after, written) => keyMismatches(expected, written as unknown as HostWritten, after as KeysRead | null),

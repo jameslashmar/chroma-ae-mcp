@@ -49176,14 +49176,14 @@ function layerSampleOf(raw) {
   for (const p of raw.parent_chain) parents = mulH(layerMatrix({ anchor: p.anchor, position: p.position, scale_pct: p.scale, rotation_deg: p.rotation }), parents);
   return { time: raw.time, anchor: raw.anchor, position: raw.position, scale_pct: raw.scale, rotation_deg: raw.rotation, parents, full: mulH(parents, own) };
 }
-async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName) {
+async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName, anyPixelAspect = false) {
   try {
     const res = await read2(
       ctx,
       opId,
       tag,
       "planarLayerSpace",
-      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times },
+      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times, ...anyPixelAspect ? { any_pixel_aspect: true } : {} },
       toolName,
       times.length > 200
     );
@@ -49198,8 +49198,8 @@ async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName) {
     throw err;
   }
 }
-async function layerSpaceMatrices(ctx, opId, compId, layer, times) {
-  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices");
+async function layerSpaceMatrices(ctx, opId, compId, layer, times, anyPixelAspect = false) {
+  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices", anyPixelAspect);
   return got.samples.map((s) => s.full);
 }
 async function withIsolatedPlate(ctx, opId, a, fn) {
@@ -50110,13 +50110,18 @@ async function applyTrackTo(ctx, a) {
     if (comp.width !== based.comp_size[0] || comp.height !== based.comp_size[1]) {
       throw new PlanarError("refused", `The track was made in a ${based.comp_size[0]}x${based.comp_size[1]} comp and comp ${a.compId} is ${comp.width}x${comp.height}: the points are in comp pixels, so the sizes must match.`);
     }
-    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: void 0 };
+    const par = Number(comp.pixel_aspect);
+    const nonSquare = par > 0 && Math.abs(par - 1) > 1e-6;
+    if (nonSquare && (target.mode === "transform" || target.mode === "transform_pin")) {
+      throw new PlanarError("refused", `The comp's pixels are not square (pixel aspect ${par}): mode ${target.mode} puts a similarity of the track on the layer transform, which is worked out for square pixels only. Use corner_pin or power_pin: the pin's points are in the layer's own pixels.`);
+    }
+    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: void 0, nonSquare };
     const layer = comp.layers[0] ?? null;
     if (!layer) throw new PlanarError("not_found", "The target layer was not found.");
     if (layer.locked) throw new PlanarError("refused", `Layer "${layer.name}" is locked.`);
     if (layer.three_d) throw new PlanarError("refused", `Layer "${layer.name}" is a 3D layer; planar tracks work in 2D only.`);
-    const ref3 = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName);
-    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName);
+    const ref3 = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName, nonSquare);
+    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName, nonSquare);
     let refPin;
     if (target.mode === "corner_pin" || target.mode === "power_pin" || target.mode === "transform_pin") {
       const kind = target.mode === "power_pin" ? "power_pin" : "corner_pin";
@@ -50138,7 +50143,7 @@ async function applyTrackTo(ctx, a) {
         if (pts.length === 4) refPin = pts;
       }
     }
-    return { layer, ref: ref3.samples[0], samples: got.samples, width: ref3.width, height: ref3.height, refPin };
+    return { layer, ref: ref3.samples[0], samples: got.samples, width: ref3.width, height: ref3.height, refPin, nonSquare };
   });
   const notes = [];
   if (typeof based.comp_id === "number" && based.comp_id !== a.compId) {
@@ -50229,7 +50234,7 @@ async function applyTrackTo(ctx, a) {
     },
     write: {
       host: "planarApply",
-      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true },
+      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true, ...prep.nonSquare ? { any_pixel_aspect: true } : {} },
       timeoutMs: SLOW_TIMEOUT_MS
     },
     check: (_before, after, written) => keyMismatches(expected, written, after)
@@ -56549,9 +56554,13 @@ async function readHost3(ctx, opId, tag, host, args, toolName) {
   });
   return res.result;
 }
-function checkComp(info) {
+function nonSquareComp(info) {
   const pa = Number(info.comp.pixel_aspect);
-  if (pa > 0 && Math.abs(pa - 1) > 1e-6) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only.`);
+  return pa > 0 && Math.abs(pa - 1) > 1e-6;
+}
+function checkComp(info, cloneOk = false) {
+  const pa = Number(info.comp.pixel_aspect);
+  if (nonSquareComp(info) && !cloneOk) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only${cloneOk ? "" : " (ae_cleanplate_setup's clone_offset works in any)"}.`);
 }
 async function noteWritten(ctx, note) {
   try {
@@ -57044,7 +57053,8 @@ async function setupBuild(ctx, args) {
   if (mp.raised) notes.push(`expansion_px was raised to ${mp.expansion} (half the feather): the object's edge must not show through the soft rim.`);
   const prep = await queued4(ctx, `${label2} prepare`, opId, async () => {
     const info = await readHost3(ctx, opId, "read", "cleanplateRead", { comp_id: args.comp_id, plate: args.plate, ...args.holdout ? { holdout: args.holdout } : {}, ref_time: refTime }, toolName);
-    checkComp(info);
+    checkComp(info, args.source === "clone_offset");
+    if (nonSquareComp(info)) notes.push(`The comp's pixels are ${info.comp.pixel_aspect} times as wide as tall: the clone's pin, the mask and its feather are in comp pixels, so across they cover ${info.comp.pixel_aspect} times as much of the picture.`);
     const plate = info.plate;
     if (!plate) throw new PlanarError("not_found", "The plate layer was not found.");
     const c2 = info.comp;
@@ -57090,7 +57100,7 @@ async function setupBuild(ctx, args) {
     let plateSpace;
     if (args.source === "clone_offset" && track && args.offset) {
       try {
-        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime]);
+        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime], nonSquareComp(info));
         if (L && plate.width > 0 && plate.height > 0) plateSpace = { L, size: [plate.width, plate.height] };
       } catch {
       }
@@ -57269,6 +57279,7 @@ async function setupBuild(ctx, args) {
         source: args.source,
         ref_time: refTime,
         name: patchName,
+        ...nonSquareComp(prep.info) ? { any_pixel_aspect: true } : {},
         still_path: prep.stillPath,
         still_footage_id: args.still_footage_id,
         regions: shapes.map((s, i) => ({ shape: s, keys: prep.plan.maskKeys ? prep.plan.maskKeys[i] : null })),
