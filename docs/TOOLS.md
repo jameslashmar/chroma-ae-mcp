@@ -1,4 +1,4 @@
-# Tools (187)
+# Tools (190)
 
 Every tool the MCP serves, by group. Each tool's schema and description, as the agent sees them, live in `server/src/tools/`. The rules every write follows are in [SAFETY.md](SAFETY.md).
 
@@ -13,7 +13,7 @@ Why core is the default (measured 2026-11-27): Claude Code 2.1.332 over HTTP sen
 
 The counts in this file are for the tools themselves: the three meta-tools below are not in the 187.
 
-- **full** (on request: `X-Chroma-Toolset: full`): all 187 tools as 137 entries, because 19 [tool families](#tool-families) stand in for 69 of them; about 784,000 characters (807,000 before the families). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
+- **full** (on request: `X-Chroma-Toolset: full`): all 190 tools as 138 entries, because 19 [tool families](#tool-families) stand in for 71 of them; about 784,000 characters (807,000 before the families). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
 - **core** (the default): 34 everyday tools with shortened text, plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`. The list and the `instructions` that `initialize` returns (the safety text once, how to use the three tools, the group index) are held to 74,000 characters (about 18,500 tokens; measured 72,496 on 2026-11-27, down from 85,210) by a test. A large optional argument (`ae_set_text` style, paragraph, box, ranges and paragraphs; `ae_layer_ops` where; `ae_create_layer` light options and placement; `ae_multi_comp_apply` op; `ae_render_queue_edit` output modules; `ae_import_assets` interpret and rules) is listed as one line: every field with its type, optionality and enum values, and `ae_get_tool_schema` for the per-field text and bounds. Required arguments, `expect` and the edit payloads (`ae_batch_set` ops, effect params) stay whole, and the server checks every call against the full schema. We added it because it is **not confirmed** that Claude Desktop defers tool schemas the way Claude Code does, and 200,000 tokens of schemas per conversation is too much to risk.
 
 The shortened text keeps every property name, type, enum, `required` and nested structure; only descriptions shrink (the first clause; 28 of the 33 tools have a hand-written summary, and a few untyped values such as `ae_set_property.value`, `ae_batch_set` `ops[].value` and the effect `params[].value` keep up to 400-600 characters because their text is the only description of what they accept). Calls are always validated against the full schema.
