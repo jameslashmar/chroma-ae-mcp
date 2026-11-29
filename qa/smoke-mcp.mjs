@@ -1755,7 +1755,8 @@ async function main() {
   // ---------- wave 7b: keeping what passes in front of a replaced surface (ae_occluder_matte) ----------
   {
     const OC = WS.occ;
-    const trO = await call("ae_track_read", { comp_id: OC, source: { transform: { layer: { name: "Occ Ref" } } }, preview: false });
+    // A still null has no keys: its span is given (without it the read refused and the occluder steps never ran).
+    const trO = await call("ae_track_read", { comp_id: OC, source: { transform: { layer: { name: "Occ Ref" } }, start: 0, end: 0.8 }, preview: false });
     const occArgs = { comp_id: OC, insert: { name: "Occ INSERT" }, plate: { name: "Occ Plate" }, track: { track_id: trO.track_id }, region: { kind: "polygon", points: [[60, 40], [260, 40], [260, 140], [60, 140]] }, ref_time: 0, start: 0, end: 0.8, sample_every: 4, name: "Walker" };
     r = typeof trO.track_id === "string" ? await call("ae_occluder_matte", { ...occArgs, expect }) : trO;
     check(
