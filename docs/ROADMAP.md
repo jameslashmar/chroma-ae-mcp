@@ -13,18 +13,13 @@ Priorities and reasons are in `docs/FEATURES.md`; the "Atom" items come from `do
 
 Planned on 2026-11-08 after reading premiere-pro-mcp's commits up to v1.30.0 (MIT: port with its copyright notice). Sizes are rough: S small, M medium.
 
-**Next release: Chroma products** (`feat/product-actions`; the contract is `docs/PRODUCT-AUTOMATION.md`)
-- [x] **Product automation** (2026-11-28):
-  - installed Chroma products are discovered from their `mcp/actions.json`;
-  - their actions run through the product's own panel over CEP events (`ae_products`, `ae_product_call`), with the write rails;
-  - their skills are served over MCP next to ours.
-  Joint live test with Gulp (`fb60a00`) on AE 26.3 passed: scan, refusals, dry run, a real 13-layer import, idempotent replay. Gulp's side ships in Gulp 2.2.0.
+**After 0.9.0: Chroma products** (the contract is `docs/PRODUCT-AUTOMATION.md`)
 - [ ] Not yet run live, only against the fake bus:
   - opening a closed product panel and resending;
   - a product's own `cancelled` at the deadline;
   - a product-side `busy` refusal;
   - a panel's event loop stalling during long ExtendScript on macOS.
-- [ ] **VoxMark's side:** manifest, listener and skills in the VoxMark repo, to the same contract.
+- [ ] **VoxMark's side:** manifest, listener and skills in the VoxMark repo, to the same contract (being built 2026-11-29: `get_transcript`, `transcribe`, `import_srt`, `export_srt`), then a joint live test.
 
 **0.8.0: reliability**
 - [x] **Write outcomes** (done in 0.8.0, #19; S/M; premiere-pro-mcp `src/workflows/mutation-receipt.ts`, 0716cc8d, 3cffd793). Today a throw part-way through a write leaves the partial changes (`A.withUndo` in `panel/host/core.jsx` closes the group in `finally`) and the server returns a bare `evalscript_error`. Add `A.refuse(code, msg)` for checks before anything is touched (`outcome: "not_applied"`), map any other write error to `outcome: "unknown"` with next steps (one Ctrl+Z, `ae_comp_diff`, the checkpoint), and put `outcome` on success too. Check whether a failure in a later chunk of `ae_batch_set`, `ae_render_batch` or `ae_multi_comp_apply` still reports the chunks that committed.
@@ -34,7 +29,7 @@ Planned on 2026-11-08 after reading premiere-pro-mcp's commits up to v1.30.0 (MI
 - [ ] **zod 4.** `npm audit` reports a high-severity advisory in zod 3 (memory exhaustion on oversized constrained collections, fixed only in 4.6.6+). The server listens on localhost behind a token, so the exposure is small, but every tool schema has to move.
 - [ ] Dev tooling: vitest 2 and esbuild 0.24 carry advisories (dev only, not shipped in the panel); move to current majors.
 
-**0.9.0: delivery checks**
+**0.10.0: delivery checks**
 - [ ] **Sampled-frame render check** (M; `verify_temporal_render_artifact`). `ae_verify_render sample_frames: N` renders N frames of the imported output and of the comp and diffs them with the `ae_compare_frames` code.
 - [ ] **Broadcast-safe check** (M; `inspect_rendered_video_scopes`). `ae_broadcast_safe_check` on PNG samples: luma outside 16–235, chroma and saturation over EBU R103, share and position of the pixels, Broadcast Colors as the fix. 8-bit samples can't support HDR claims; say so.
 - [ ] **Codec and colour tags without ffprobe** (M). A pure-JS MP4/MOV atom reader: `stsd` fourcc (apch, ap4h, avc1), `colr` nclc, size, `mdhd` rate, bitrate, alpha. Closes `ae_check_delivery_file`'s codec gap.
@@ -92,6 +87,16 @@ Found by the live smoke run on AE 26.3x87 (Windows, `main` after PR #11, 2026-11
 - production: shape contents, Essential Graphics and MOGRT export, render templates, shot versioning, chunked batches;
 - P3: masks, text animators, purge unused, house style checks;
 - render verification by importing into AE instead of ffprobe.
+
+**Done in 0.9.0** (#30; live evidence on AE 26.3 on Windows, with a joint live test against Gulp):
+- **Chroma products through the MCP:**
+  - installed Chroma products are discovered from the `mcp/actions.json` in their CEP folder; a manifest with any problem is rejected whole, and the reason is reported;
+  - `ae_products` lists them with their actions, skills and a ping (licensed, ready, busy);
+  - `ae_product_call` runs an action in the product's own panel over CEP events, with the write rails: `expect`, the automatic checkpoint, the queue held for the whole action, a receipt, idempotency and the write outcomes. Read actions are never replayed or quarantined;
+  - each action is findable as `<product>.<action>` (`gulp.import_shot`) in a new `products` group;
+  - product skills are served over MCP next to ours (`/chroma-ae:gulp-import-shot` in Claude Code).
+- **Joint live test with Gulp** (`fb60a00`, AE 26.3): a scan, local and Gulp-side refusals, a dry run, a real 13-layer import with 5 undo steps, and an idempotent replay. Gulp's side ships in Gulp 2.2.0; until a product with a manifest is installed, the tools say none is.
+- **Skill folders on old Node:** Node before 22 (AE's 17.7.2 among them) reports a Windows junction as a plain folder, so every folder is resolved before it is walked.
 
 **Done in 0.8.0** (#19–#23 from Emre, #26 and #28; live evidence on AE 26.3 and 27.0 on Windows):
 - **reliability:**
