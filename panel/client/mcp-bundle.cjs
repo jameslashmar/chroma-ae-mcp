@@ -14629,16 +14629,19 @@ async function listFiles(skillReal, problems) {
       let isFile = ent.isFile();
       const full = path16.join(dirReal, ent.name);
       let realDir = full;
-      if (ent.isSymbolicLink()) {
+      const isLink = ent.isSymbolicLink();
+      if (isLink || isDir) {
         try {
           const target = await fs14.promises.realpath(full);
           if (!isInside(skillReal, target)) {
             problems.push(`${shown} skipped: it points outside the skill folder`);
             continue;
           }
-          const st = await fs14.promises.stat(target);
-          isDir = st.isDirectory();
-          isFile = st.isFile();
+          if (isLink) {
+            const st = await fs14.promises.stat(target);
+            isDir = st.isDirectory();
+            isFile = st.isFile();
+          }
           realDir = target;
         } catch {
           problems.push(`${shown} skipped: a broken link`);
@@ -14660,7 +14663,7 @@ async function listFiles(skillReal, problems) {
           continue;
         }
         seen.add(k);
-        await walk(full, relPath, depth + 1);
+        await walk(realDir, relPath, depth + 1);
       } else if (isFile) {
         if (!ent.name.endsWith(".md")) continue;
         if (!PATH_SEGMENT_RE.test(ent.name)) {

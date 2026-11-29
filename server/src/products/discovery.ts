@@ -372,17 +372,21 @@ async function listFiles(skillReal: string, problems: string[]): Promise<string[
       let isFile = ent.isFile();
       const full = path.join(dirReal, ent.name);
       let realDir = full;
-      if (ent.isSymbolicLink()) {
-        // A link (or a Windows junction) is followed only when it stays inside the skill folder.
+      const isLink = ent.isSymbolicLink();
+      if (isLink || isDir) {
+        // A link (or a Windows junction) is followed only when it stays inside the skill folder. Folders are
+        // resolved too: Node before 22 (CEP's 17.7.2 among them) reports a Windows junction as a plain folder.
         try {
           const target = await fs.promises.realpath(full);
           if (!isInside(skillReal, target)) {
             problems.push(`${shown} skipped: it points outside the skill folder`);
             continue;
           }
-          const st = await fs.promises.stat(target);
-          isDir = st.isDirectory();
-          isFile = st.isFile();
+          if (isLink) {
+            const st = await fs.promises.stat(target);
+            isDir = st.isDirectory();
+            isFile = st.isFile();
+          }
           realDir = target;
         } catch {
           problems.push(`${shown} skipped: a broken link`);
@@ -404,7 +408,7 @@ async function listFiles(skillReal: string, problems: string[]): Promise<string[
           continue;
         }
         seen.add(k);
-        await walk(full, relPath, depth + 1);
+        await walk(realDir, relPath, depth + 1);
       } else if (isFile) {
         if (!ent.name.endsWith(".md")) continue; // only Markdown is served
         if (!PATH_SEGMENT_RE.test(ent.name)) {

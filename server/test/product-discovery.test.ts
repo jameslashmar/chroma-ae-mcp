@@ -755,6 +755,64 @@ describe("skill reads stay bounded", () => {
     expect(d.skill_problems[0].problems.join(" ")).toMatch(/loop\/ skipped: it is a folder that is already listed/);
   });
 
+  // Node before 22 (CEP's 17.7.2, and Node 20 in CI) reports a Windows junction as a plain folder, not a link.
+  // Replay that on any Node: opendir hands back every link to a folder as a folder.
+  function asOldNode(): { mockRestore(): void } {
+    const realOpendir = fs.promises.opendir.bind(fs.promises);
+    return vi.spyOn(fs.promises, "opendir").mockImplementation((async (dir: fs.PathLike, opts?: fs.OpenDirOptions) => {
+      const handle = await realOpendir(dir, opts);
+      return {
+        close: () => handle.close(),
+        async *[Symbol.asyncIterator]() {
+          for await (const ent of handle) {
+            const linkToFolder = ent.isSymbolicLink() && fs.statSync(path.join(String(dir), ent.name), { throwIfNoEntry: false })?.isDirectory();
+            if (!linkToFolder) yield ent;
+            else yield { name: ent.name, isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
+          }
+        },
+      };
+    }) as unknown as typeof fs.promises.opendir);
+  }
+
+  it("on old Node, still walks a junction back to an ancestor once (it looks like a plain folder there)", async () => {
+    const base = copyFixture();
+    const skillDir = path.join(base, "mcp", "skills", SKILL);
+    try {
+      fs.symlinkSync(skillDir, path.join(skillDir, "loop"), "junction");
+    } catch {
+      return; // no privilege to create a link here
+    }
+    const spy = asOldNode();
+    try {
+      const d = await discoverProducts(busFor(base));
+      expect(d.products[0].skills[0].files.map((f) => f.path)).toEqual(["SKILL.md", "references/aovs.md"]);
+      expect(d.skill_problems[0].problems.join(" ")).toMatch(/loop\/ skipped: it is a folder that is already listed/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("on old Node, does not walk a junction that leads outside the skill folder", async () => {
+    const base = copyFixture();
+    const skillDir = path.join(base, "mcp", "skills", SKILL);
+    const outside = path.join(base, "elsewhere");
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, "secret.md"), "# not part of the skill\n");
+    try {
+      fs.symlinkSync(outside, path.join(skillDir, "out"), "junction");
+    } catch {
+      return; // no privilege to create a link here
+    }
+    const spy = asOldNode();
+    try {
+      const d = await discoverProducts(busFor(base));
+      expect(d.products[0].skills[0].files.map((f) => f.path)).toEqual(["SKILL.md", "references/aovs.md"]);
+      expect(d.skill_problems[0].problems.join(" ")).toMatch(/out skipped: it points outside the skill folder/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("never calls readdir: folders are read with opendir and a cap", async () => {
     const base = copyFixture();
     const spy = vi.spyOn(fs.promises, "readdir");
