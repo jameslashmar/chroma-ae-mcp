@@ -99,6 +99,8 @@ chroma-ae may check less than the schema says, never more. So where a schema nod
 
 chroma-ae's background service sends; the product's panel (or a background extension of the product) listens. Data is always sent as a JSON **string**. A listener must accept `event.data` either as a string (parse it) or as an object (some CEP builds parse JSON data before delivering it).
 
+**Send every event as a full CSEvent.** CEP silently drops an event whose `appId` is `""`, or whose `appId` or `extensionId` key is missing: no error, and the other side never sees it. Either build it with Adobe's `new CSEvent(type, "APPLICATION")` from `CSInterface.js` (both keys present and `undefined`), or set both: the host's `appId` (`"AEFT"`) and your own extension id. chroma-ae does the second. VoxMark's first pongs and acks vanished this way (2026-11-29).
+
 | Event type | Direction | Data |
 |---|---|---|
 | `london.chroma.automation.ping` | chroma-ae → all | `{ "v": 1, "id": "…" }` |
