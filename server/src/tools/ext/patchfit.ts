@@ -1133,7 +1133,9 @@ export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>)
 
 /** What every plate-run result carries about the temporary comp and the write behind it. */
 export function plateTail<P, T>(run: PlateDone<P, T>): Record<string, unknown> {
+  const pa = Number(run.info?.comp?.pixel_aspect);
   return {
+    ...(pa > 0 && Math.abs(pa - 1) > 1e-6 ? { pixel_aspect_note: `The comp's pixels are ${pa} times as wide as tall: sizes (grain, blur, ring and mask widths) are measured and set in comp pixels, so across they cover ${pa} times as much of the picture.` } : {}),
     temp_comp: run.temp ? { copy_removed: run.temp.removed, ...(run.temp.error ? { error: run.temp.error } : {}) } : null,
     checkpoint: run.checkpoint,
     receipt: run.receipt,
@@ -2129,6 +2131,7 @@ async function grainHandler(args: AePatchGrainArgs, ctx: ToolContext): Promise<R
 
   const run = await plateRun<GrainPrep, GrainBody>(ctx, {
     toolName,
+    anyPixelAspect: true,
     label,
     compId: args.comp_id,
     expect: args.expect,
@@ -2545,6 +2548,7 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
 
   const run = await plateRun<FinishPrep, FinishBody>(ctx, {
     toolName,
+    anyPixelAspect: true,
     label,
     compId: args.comp_id,
     expect: args.expect,
@@ -2742,7 +2746,12 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
         shutter_phase_note: "The comp's shutter phase is not changed and the plate's own phase cannot be measured; check it if the blur looks offset.",
       };
       if (stats.p95_px >= 0.5) {
-        if (info.layer.pinned) {
+        // Another CC Force Motion Blur already on the layer (ae_screen_replace adds one after its pin) is the blur:
+        // a second one doubled it on HCW's picture frame.
+        const foreignBlur = info.layer.pinned ? info.layer.effects.find((e) => e.matchName === "CC Force Motion Blur" && e.name !== "Chroma force motion blur") : undefined;
+        if (foreignBlur) {
+          notes.push(`The layer already has CC Force Motion Blur ('${foreignBlur.name}', effect ${foreignBlur.index}): it blurs the pinned patch, so no second one is added.`);
+        } else if (info.layer.pinned) {
           plan.force_motion_blur = { shutter_angle: shutter, replace_existing: args.replace_existing };
           notes.push("The patch is moved by a pin effect, which layer motion blur does not blur: CC Force Motion Blur is added after the pin (or re-apply the track with ae_track_apply mode transform_pin).");
         } else {

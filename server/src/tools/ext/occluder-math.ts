@@ -20,6 +20,12 @@
  * - holes inside the silhouette (the surface's border cannot reach them) are filled;
  * - the edge (edgeMatte): a soft alpha with the surface's share taken out of the colour, from the clean look, so
  *   fine hair over print is hair over the new picture, not the old print riding along.
+ * Behind glass (a picture frame, a shop window):
+ * - parts fixed to the surface in front of it all shot (a frame's letters, its rim) are the spots whose fine
+ *   structure moves exactly with the track in every sampled frame (rigidParts): the reflections slide over the glass,
+ *   and a plain surface has no structure; their matte is their coverage carried by the track (coverEdge);
+ * - the reflections are the frame less a smooth fit under the surface's darkest look over the shot (lowerEnvelope,
+ *   reflectionOf), added over the new picture.
  *
  * Images are bounding-box crops, row-major; Lab is three Float32Array planes.
  */
@@ -402,6 +408,234 @@ export function occluderMatte(score: Float32Array, w: number, h: number, region:
   const carried = dilateMask(closed, w, h, EDGE_CARRY);
   for (let i = 0; i < n; i++) if (edge[i] && carried[i]) closed[i] = 1;
   return { fg: closed, dropped, filledPx };
+}
+
+/**
+ * Fixed parts (in front of the surface all shot, moving with it: a picture frame's letters over its opening, the rim
+ * round it): a spot is rigid when its fine structure in each sampled frame matches the median look's (zero-mean
+ * correlation over a (2 RIGID_R + 1)² window, carried by the track), on average over the frames, above RIGID_NCC.
+ * Behind glass the reflections slide over the surface and its structure changes frame to frame; a plain surface has
+ * none (windows whose two looks vary less than RIGID_FLAT, the product of their deviations, are not compared). On
+ * HCW's picture frame the letters and the backing had the same colour in a single frame (antique pewter over brown
+ * card), and neither colour nor steadiness told them apart (the letters' shine moves with the camera too).
+ */
+const RIGID_R = 2;
+const RIGID_NCC = 0.9;
+const RIGID_FLAT = 4;
+/** A spot is judged only when this share of the samples could compare it. */
+const RIGID_MIN_SHARE = 0.5;
+/** Smallest fixed part, px; and how far the window's reach (RIGID_R) is taken back off the parts' outline, px: 2 lost the thin top of a letter's loop at pixel aspect 1.5. */
+const RIGID_MIN_PX = 40;
+const RIGID_ERODE = 1;
+/** The lower envelope: rounds, and the share of the pixels (the darkest against the fit) each round keeps. */
+const ENVELOPE_ROUNDS = 5;
+const ENVELOPE_KEEP = 0.3;
+
+export interface RigidResult {
+  /** The fixed parts (0/1). */
+  fg: Uint8Array;
+  /** The mean correlation per pixel (0 where it could not be judged). */
+  ncc: Float32Array;
+}
+
+/** Solves A x = b (n x n, row-major) by Gaussian elimination with partial pivoting; zeros where singular. */
+function solveSmall(A: Float64Array, b: Float64Array, n: number): Float64Array {
+  const M = A.slice();
+  const x = b.slice();
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r * n + c]) > Math.abs(M[p * n + c])) p = r;
+    if (Math.abs(M[p * n + c]) < 1e-12) return new Float64Array(n);
+    if (p !== c) {
+      for (let k = 0; k < n; k++) [M[c * n + k], M[p * n + k]] = [M[p * n + k], M[c * n + k]];
+      [x[c], x[p]] = [x[p], x[c]];
+    }
+    for (let r = c + 1; r < n; r++) {
+      const f = M[r * n + c] / M[c * n + c];
+      if (!f) continue;
+      for (let k = c; k < n; k++) M[r * n + k] -= f * M[c * n + k];
+      x[r] -= f * x[c];
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    let s = x[r];
+    for (let k = r + 1; k < n; k++) s -= M[r * n + k] * x[k];
+    x[r] = s / M[r * n + r];
+  }
+  return x;
+}
+
+/**
+ * A smooth quadratic over the box (1, u, v, u², uv, v² in coordinates scaled to ±1), fitted per plane by least
+ * squares over `set`, evaluated inside `where` (0-255). Null when the set has too few pixels.
+ */
+export function smoothFit(planes: Array<ArrayLike<number>>, w: number, h: number, set: Uint8Array, where: Uint8Array): Float32Array[] | null {
+  const n = w * h;
+  const K = 6;
+  const hw = Math.max(1, w / 2);
+  const hh = Math.max(1, h / 2);
+  const phi = new Float64Array(K);
+  const basis = (i: number) => {
+    const x = i % w;
+    const u = (x - hw) / hw;
+    const v = ((i - x) / w - hh) / hh;
+    phi[0] = 1;
+    phi[1] = u;
+    phi[2] = v;
+    phi[3] = u * u;
+    phi[4] = u * v;
+    phi[5] = v * v;
+  };
+  const A = new Float64Array(K * K);
+  const rhs = planes.map(() => new Float64Array(K));
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    if (!set[i]) continue;
+    count++;
+    basis(i);
+    for (let r = 0; r < K; r++) {
+      for (let c = 0; c < K; c++) A[r * K + c] += phi[r] * phi[c];
+      for (let p = 0; p < planes.length; p++) rhs[p][r] += phi[r] * planes[p][i];
+    }
+  }
+  if (count < K * 4) return null;
+  const coef = rhs.map((b) => solveSmall(A, b, K));
+  const out = planes.map(() => new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    if (!where[i]) continue;
+    basis(i);
+    for (let p = 0; p < planes.length; p++) {
+      let s = 0;
+      for (let k = 0; k < K; k++) s += coef[p][k] * phi[k];
+      out[p][i] = Math.max(0, Math.min(255, s));
+    }
+  }
+  return out;
+}
+
+/**
+ * The fixed parts in the reference box (see RIGID_R) from the sampled frames' luma (`lums`, carried into the box;
+ * `invalid`: 1 where a sample does not see the pixel) inside `region`: the rigid spots, opened by a pixel (a thin
+ * line of print or a scratch's glint is not a part), parts under RIGID_MIN_PX dropped, the window's reach taken back.
+ */
+export function rigidParts(lums: Float32Array[], invalid: Uint8Array[], w: number, h: number, region: Uint8Array): RigidResult {
+  const n = w * h;
+  const M = maskedMedian(lums, invalid, new Float32Array(n), 1);
+  const mM = boxBlur(M, w, h, RIGID_R);
+  const MM = boxBlur(M.map((v) => v * v), w, h, RIGID_R);
+  const varM = new Float32Array(n);
+  for (let i = 0; i < n; i++) varM[i] = Math.max(0, MM[i] - mM[i] * mM[i]);
+  const acc = new Float32Array(n);
+  const cnt = new Float32Array(n);
+  for (let k = 0; k < lums.length; k++) {
+    const S = lums[k];
+    const mS = boxBlur(S, w, h, RIGID_R);
+    const SS = boxBlur(S.map((v) => v * v), w, h, RIGID_R);
+    const SM = boxBlur(S.map((v, i) => v * M[i]), w, h, RIGID_R);
+    for (let i = 0; i < n; i++) {
+      if (invalid[k][i]) continue;
+      const den = Math.sqrt(Math.max(0, SS[i] - mS[i] * mS[i]) * varM[i]);
+      if (den < RIGID_FLAT) continue;
+      acc[i] += (SM[i] - mS[i] * mM[i]) / den;
+      cnt[i]++;
+    }
+  }
+  const ncc = new Float32Array(n);
+  let fg: Uint8Array = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (cnt[i] < Math.max(1, lums.length * RIGID_MIN_SHARE)) continue;
+    ncc[i] = acc[i] / cnt[i];
+    fg[i] = region[i] && ncc[i] > RIGID_NCC ? 1 : 0;
+  }
+  fg = dilateMask(erodeMask(fg, w, h, 1), w, h, 1);
+  const lc = labelComponents(fg, w, h);
+  for (let i = 0; i < n; i++) if (lc.labels[i] && lc.areas[lc.labels[i]] < RIGID_MIN_PX) fg[i] = 0;
+  return { fg: erodeMask(fg, w, h, RIGID_ERODE), ncc };
+}
+
+/** Coverage over which a fixed part is solid, and under which it is not there. */
+const COVER_SOLID = 0.98;
+const COVER_NONE = 0.02;
+
+/**
+ * A fixed part's matte in a frame from its coverage carried there by the track (`cover`: the reference mask warped
+ * bilinearly, so its outline is a pixel wide): solid where it covers the pixel, that share at the outline, the
+ * plate's own colour there. Unmixed against the surface (edgeMatte), pewter letters over a brown card of the same
+ * colour came out see-through: a rigid part's edge is where the track puts it.
+ */
+export function coverEdge(C: LinRgb, cover: ArrayLike<number>, region: Uint8Array): EdgeMatteResult {
+  const n = C.w * C.h;
+  const out: EdgeMatteResult = { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: 0, unmixedPx: 0, softPx: 0 };
+  for (let i = 0; i < n; i++) {
+    if (!region[i]) continue;
+    const a = Math.min(1, Math.max(0, cover[i]));
+    if (a >= COVER_SOLID) {
+      out.core[i] = 1;
+      continue;
+    }
+    if (a <= COVER_NONE) continue;
+    out.alpha[i] = a;
+    out.r[i] = C.r[i];
+    out.g[i] = C.g[i];
+    out.b[i] = C.b[i];
+    out.bandPx++;
+    out.softPx++;
+  }
+  return out;
+}
+
+/**
+ * The surface without what the glass over it reflects: a smooth quadratic under its darkest look over the shot
+ * (`floor`, sRGB planes), fitted to the darkest share of the pixels again and again, so it runs under the light the
+ * reflections add (a reflection only adds light). `set`: the surface's own pixels (not the parts in front).
+ */
+export function lowerEnvelope(floor: Array<ArrayLike<number>>, w: number, h: number, set: Uint8Array, where: Uint8Array): Float32Array[] | null {
+  const n = w * h;
+  const keep = set.slice();
+  let fit: Float32Array[] | null = null;
+  for (let round = 0; round < ENVELOPE_ROUNDS; round++) {
+    const f = smoothFit(floor, w, h, keep, where);
+    if (!f) break;
+    fit = f;
+    const res: number[] = [];
+    const r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!set[i]) continue;
+      r[i] = 0.299 * (floor[0][i] - f[0][i]) + 0.587 * (floor[1][i] - f[1][i]) + 0.114 * (floor[2][i] - f[2][i]);
+      res.push(r[i]);
+    }
+    res.sort((p, q) => p - q);
+    const cut = res[Math.min(res.length - 1, Math.floor(res.length * ENVELOPE_KEEP))];
+    for (let i = 0; i < n; i++) keep[i] = set[i] && r[i] <= cut ? 1 : 0;
+  }
+  return fit;
+}
+
+/**
+ * What the glass over a surface reflects, in a frame: the frame (smoothed over `sigma` px, the grain is not a
+ * reflection) less the surface's floor (its darkest look over the shot, carried into the frame), where that is light
+ * added (never below 0), inside `region` and off `hold` (the parts in front, whose own shine is theirs). Values are
+ * what the layer must carry for AE's Add: with `linear` (the project blends at gamma 1.0) the encoded value of the
+ * linear difference, else the encoded difference itself (exact where the new picture is as light as the old surface).
+ * `crop`: sRGB bytes, 3 a pixel; `floor`: sRGB planes, 0-255. Returns 3 bytes a pixel.
+ */
+export function reflectionOf(crop: Uint8Array, floor: Array<ArrayLike<number>>, region: Uint8Array, hold: Uint8Array | null, w: number, h: number, linear: boolean, sigma = 1): Uint8Array {
+  const n = w * h;
+  const out = new Uint8Array(n * 3);
+  for (let c = 0; c < 3; c++) {
+    const p = new Float32Array(n);
+    for (let i = 0; i < n; i++) p[i] = crop[i * 3 + c];
+    const s = sigma > 0 ? gaussBlur(p, w, h, sigma) : p;
+    for (let i = 0; i < n; i++) {
+      if (!region[i] || (hold && hold[i])) continue;
+      const f = floor[c][i];
+      let v: number;
+      if (linear) v = srgbByte(Math.max(0, toLinear(s[i]) - toLinear(f)));
+      else v = Math.round(Math.max(0, s[i] - f));
+      out[i * 3 + c] = Math.min(255, v);
+    }
+  }
+  return out;
 }
 
 /**

@@ -1005,11 +1005,14 @@ describe("ae_patch_color_match", () => {
     // dry_run does not care about either.
     const dry = (await h(colorArgs({ dry_run: true }), own.ctx)) as Out;
     expect(dry.ok).toBe(true);
-    // A colour fit counts comp pixels whatever their shape (DVCPRO HD's 1.5); grain sizes do not, so grain refuses.
+    // Comp pixels of any shape (DVCPRO HD's 1.5): a colour fit counts them as they are, and grain and blur are
+    // measured and set in them (the plate's own grain is in them too); the result says so.
     const pa = fakeAe({ scene: driftScene(), pixelAspect: 1.5 });
-    expect(((await h(colorArgs({ dry_run: true }), pa.ctx)) as Out).ok).toBe(true);
+    const paOut = (await h(colorArgs({ dry_run: true }), pa.ctx)) as Out;
+    expect(paOut.ok).toBe(true);
+    expect(paOut.pixel_aspect_note).toMatch(/1.5 times as wide/);
     const grainPa = (await tool("ae_patch_grain").handler(AePatchGrainSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg }), fakeAe({ scene: driftScene(), pixelAspect: 1.5 }).ctx)) as Out;
-    expect(grainPa.message).toMatch(/pixel aspect/);
+    expect(String(grainPa.message ?? "")).not.toMatch(/pixel aspect/);
     const part = (await h(colorArgs({ max_renders: 4 }), fakeAe({ scene: driftScene() }).ctx)) as Out;
     const wrongComp = (await h(AePatchColorMatchSchema.parse({ comp_id: 2, continue_id: part.continue_id, expect: expectArg }), ae.ctx)) as Out;
     expect(wrongComp.error).toBe("bad_args");
@@ -1222,6 +1225,13 @@ describe("ae_patch_finish", () => {
     expect(out.measured.motion_blur.mover).toBe("pin effect");
     expect(out.plan.force_motion_blur).toMatchObject({ shutter_angle: 180 });
     expect(out.plan.layer_switches?.motion_blur).toBeUndefined();
+  });
+
+  it("adds no second CC Force Motion Blur where the pin already has one (ae_screen_replace's)", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { pinned: true, effects: [{ index: 1, name: "CC Power Pin", matchName: "CC Power Pin" }, { index: 2, name: "CC Force Motion Blur", matchName: "CC Force Motion Blur" }] } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, track: movingTrack("trk_pf_fin3b", 4), sharpness: false, edge: false }), ae.ctx)) as Out;
+    expect(out.plan.force_motion_blur).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/already has CC Force Motion Blur/);
   });
 
   it("does not match motion blur without a track, or for a slow shot, and reports a layer with no masks", async () => {

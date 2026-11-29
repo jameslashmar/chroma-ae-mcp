@@ -21,17 +21,24 @@ import {
   lightGain,
   linOf,
   linOfLit,
+  lowerEnvelope,
   maskedMedian,
   maskedQuantile,
   occluderMatte,
   occluderScore,
   polygonMasks,
+  reflectionOf,
+  rigidParts,
+  smoothFit,
   srgbByte,
+  coverEdge,
+  type EdgeMatteResult,
   type Lab,
   type LinRgb,
 } from "../src/tools/ext/occluder-math.js";
 import {
   AeOccluderMatteSchema,
+  mergeEdges,
   boxOf,
   cleanLook,
   cropFrame,
@@ -366,6 +373,137 @@ describe("the soft edge", () => {
     expect(noSoft.alpha[25 * w + 80]).toBe(1);
     expect(noSoft.r[25 * w + 80]).toBeCloseTo(C.r[25 * w + 80], 6);
     expect(noSoft.alpha[10 * w + 80]).toBe(0);
+  });
+});
+
+// ---------- fixed parts and glass ----------
+
+describe("fixed parts and the glass's reflections", () => {
+  // A plain backing behind glass, a reflection (a soft bright band) sliding over it from sample to sample, and a
+  // striped letter fixed in front of the glass.
+  const BW = 120;
+  const BH = 90;
+  const inLetter = (x: number, y: number) => x >= 50 && x < 66 && y >= 30 && y < 46;
+  const looks = (k: number) => {
+    const L = new Float32Array(BW * BH);
+    const band = 15 + 18 * k;
+    for (let y = 0; y < BH; y++) {
+      for (let x = 0; x < BW; x++) {
+        const noise = ((x * 7 + y * 13 + k * 31) % 5) - 2;
+        L[y * BW + x] = inLetter(x, y) ? (Math.floor(x / 3) % 2 ? 200 : 60) + noise : 90 + 60 * Math.exp(-((x - band) ** 2) / 72) + noise;
+      }
+    }
+    return L;
+  };
+  const region = new Uint8Array(BW * BH);
+  for (let y = 5; y < BH - 5; y++) for (let x = 5; x < BW - 5; x++) region[y * BW + x] = 1;
+
+  it("the parts rigid with the track are fixed (to a pixel round them); a reflection sliding over the surface and plain backing are not", () => {
+    const lums = Array.from({ length: 6 }, (_, k) => looks(k));
+    const none = lums.map(() => new Uint8Array(BW * BH));
+    const r = rigidParts(lums, none, BW, BH, region);
+    let inside = 0;
+    let letter = 0;
+    let outside = 0;
+    for (let y = 0; y < BH; y++) {
+      for (let x = 0; x < BW; x++) {
+        const i = y * BW + x;
+        if (inLetter(x, y)) {
+          letter++;
+          inside += r.fg[i];
+        } else if (r.fg[i] && !inLetter(x - 1, y) && !inLetter(x + 1, y) && !inLetter(x, y - 1) && !inLetter(x, y + 1) && !inLetter(x - 1, y - 1) && !inLetter(x + 1, y + 1) && !inLetter(x - 1, y + 1) && !inLetter(x + 1, y - 1)) outside++;
+      }
+    }
+    expect(inside / letter).toBeGreaterThan(0.7);
+    expect(outside).toBeLessThan(20);
+    expect(r.ncc[40 * BW + 58]).toBeGreaterThan(0.9);
+    // a sample that does not see the letter leaves it to the others; too few left and the spot is not judged
+    const blind = lums.map((_, k) => {
+      const m = new Uint8Array(BW * BH);
+      if (k < 4) for (let i = 0; i < m.length; i++) m[i] = 1;
+      return m;
+    });
+    expect(rigidParts(lums, blind, BW, BH, region).fg.reduce((a, b) => a + b, 0)).toBe(0);
+  });
+
+  it("the lower envelope runs under the light the reflections add", () => {
+    const n = BW * BH;
+    const plane = (x: number, y: number) => 60 + 0.3 * x + 0.1 * y;
+    const floor = [0, 1, 2].map((c) => {
+      const p = new Float32Array(n);
+      for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) p[y * BW + x] = plane(x, y) - 10 * c + ((x * 3 + y * 5) % 7 < 3 ? 25 + 10 * Math.sin(x * 0.2) : 0);
+      return p;
+    });
+    const env = lowerEnvelope(floor, BW, BH, region, region)!;
+    for (const [x, y] of [[10, 10], [60, 45], [110, 80]]) {
+      expect(Math.abs(env[0][y * BW + x] - plane(x, y))).toBeLessThan(3);
+      expect(Math.abs(env[2][y * BW + x] - (plane(x, y) - 20))).toBeLessThan(3);
+    }
+    expect(lowerEnvelope(floor, BW, BH, new Uint8Array(n), region)).toBeNull();
+    const fit = smoothFit(floor, BW, BH, new Uint8Array(n), region);
+    expect(fit).toBeNull();
+  });
+
+  it("reflections are the frame less the surface's floor, never below 0, off the parts in front", () => {
+    const w = 40;
+    const h = 30;
+    const n = w * h;
+    const crop = new Uint8Array(n * 3);
+    const floor = [0, 1, 2].map(() => new Float32Array(n).fill(100));
+    const reg = new Uint8Array(n).fill(1);
+    const hold = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const v = x < 15 ? 140 : x < 25 ? 80 : 100;
+        crop[i * 3] = crop[i * 3 + 1] = crop[i * 3 + 2] = v;
+        if (x >= 34) hold[i] = 1;
+      }
+    }
+    reg[0] = 0;
+    const R = reflectionOf(crop, floor, reg, hold, w, h, false, 0);
+    expect(R[(10 * w + 5) * 3]).toBe(40);
+    expect(R[(10 * w + 20) * 3]).toBe(0);
+    expect(R[(10 * w + 36) * 3]).toBe(0);
+    expect(R[0]).toBe(0);
+    // gamma 1.0 blending: the encoded value of the linear difference
+    const lin = (v: number) => Math.pow((v / 255 + 0.055) / 1.055, 2.4);
+    const RL = reflectionOf(crop, floor, reg, null, w, h, true, 0);
+    expect(RL[(10 * w + 5) * 3]).toBe(srgbByte(lin(140) - lin(100)));
+    // smoothed: the grain is not a reflection
+    const RS = reflectionOf(crop, floor, reg, null, w, h, false, 1);
+    expect(RS[(10 * w + 5) * 3]).toBe(40);
+    expect(RS[(10 * w + 14) * 3]).toBeLessThan(40);
+  });
+
+  it("a fixed part's matte is its coverage: solid inside, the share at the outline, the plate's colour", () => {
+    const n = 4;
+    const C = { w: 4, h: 1, r: Float32Array.from([0.1, 0.2, 0.3, 0.4]), g: new Float32Array(n).fill(0.5), b: new Float32Array(n).fill(0.6) };
+    const e = coverEdge(C, [1, 0.4, 0.01, 0.9], Uint8Array.from([1, 1, 1, 0]));
+    expect(Array.from(e.core)).toEqual([1, 0, 0, 0]);
+    expect(e.alpha[1]).toBeCloseTo(0.4, 5);
+    expect(e.r[1]).toBeCloseTo(0.2, 5);
+    expect(e.alpha[2]).toBe(0);
+    expect(e.alpha[3]).toBe(0);
+    expect(e.softPx).toBe(1);
+  });
+
+  it("two edges merge: the core where either is solid, else the larger alpha with its colour", () => {
+    const n = 3;
+    const mk = (core: number[], alpha: number[], r: number): EdgeMatteResult => ({ core: Uint8Array.from(core), alpha: Float32Array.from(alpha), r: new Float32Array(n).fill(r), g: new Float32Array(n).fill(r), b: new Float32Array(n).fill(r), bandPx: 1, unmixedPx: 1, softPx: 0 });
+    const a = mk([1, 0, 0], [0, 0.3, 0.9], 0.1);
+    const b = mk([0, 0, 0], [0.5, 0.6, 0.2], 0.7);
+    const m = mergeEdges(a, b, n);
+    expect(Array.from(m.core)).toEqual([1, 0, 0]);
+    expect(m.alpha[0]).toBe(0);
+    expect(m.alpha[1]).toBeCloseTo(0.6, 5);
+    expect(m.r[1]).toBeCloseTo(0.7, 5);
+    expect(m.alpha[2]).toBeCloseTo(0.9, 5);
+    expect(m.r[2]).toBeCloseTo(0.1, 5);
+    expect(m.softPx).toBe(2);
+    expect(mergeEdges(a, null, n)).toBe(a);
+    expect(mergeEdges(null, b, n)).toBe(b);
+    expect(mergeEdges(null, null, n).core.length).toBe(n);
   });
 });
 

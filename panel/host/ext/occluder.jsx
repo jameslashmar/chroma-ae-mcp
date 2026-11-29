@@ -3,11 +3,12 @@
 // Host functions for ae_occluder_matte. Every name starts with "occluder" because other groups add functions to
 // the same object.
 //
-// - occluderRead (read): the '<name> FG', '<name> MATTE' and '<name> EDGE' layers, the FG's track matte, and the
-//   sequences
+// - occluderRead (read): the '<name> FG', '<name> MATTE', '<name> EDGE' and '<name> REFLECTIONS' layers, the
+//   FG's track matte, and the sequences
 // - occluderApply (guarded write): imports the two sequences the server wrote, adds the solid inside as
 //   '<name> MATTE', a copy of the plate as '<name> FG' directly above the insert (luma-matted by it), and the soft
-//   edge (RGBA, straight alpha) as '<name> EDGE' above them; with replace_existing, the earlier layers (and their
+//   edge (RGBA, straight alpha) as '<name> EDGE' above them; with a reflections sequence, '<name> REFLECTIONS'
+//   in Add mode directly above the insert, under the FG; with replace_existing, the earlier layers (and their
 //   sequence items) go first
 //
 // Rules:
@@ -97,7 +98,8 @@
     var fg = layerByName(comp, name + " FG");
     var mt = layerByName(comp, name + " MATTE");
     var ed = layerByName(comp, name + " EDGE");
-    var out = { fg: null, matte: null, edge: null, sequence: null };
+    var rf = layerByName(comp, name + " REFLECTIONS");
+    var out = { fg: null, matte: null, edge: null, reflections: null, sequence: null };
     if (fg) {
       var tm = null;
       try {
@@ -136,7 +138,45 @@
       }
       out.edge = { index: ed.index, id: ed.id, name: ed.name, enabled: ed.enabled === true, source_id: es ? es.id : null, frames: es && efr ? Math.round(es.duration * efr) : null };
     }
+    if (rf) {
+      var rs = rf.source;
+      var rfr = null;
+      try {
+        rfr = rs ? rs.frameRate : null;
+      } catch (e5) {
+        rfr = null;
+      }
+      var bm = null;
+      try {
+        bm = rf.blendingMode;
+      } catch (e6) {
+        bm = null;
+      }
+      out.reflections = { index: rf.index, id: rf.id, name: rf.name, enabled: rf.enabled === true, blending: bm, source_id: rs ? rs.id : null, frames: rs && rfr ? Math.round(rs.duration * rfr) : null };
+    }
     return out;
+  }
+
+  // A PNG sequence from its first frame, at the comp's frame rate and pixel shape.
+  function importSequence(first, fps, pixelAspect, straight) {
+    var io = new ImportOptions(first);
+    io.sequence = true;
+    io.forceAlphabetical = true;
+    var seq = app.project.importFile(io);
+    try {
+      seq.mainSource.conformFrameRate = fps;
+    } catch (eFr) {}
+    if (straight) {
+      // Straight alpha (PNG): the colour is the occluder's own, not premultiplied.
+      try {
+        seq.mainSource.alphaMode = AlphaMode.STRAIGHT;
+      } catch (eAm) {}
+    }
+    // Drawn in comp pixels: it must have the comp's pixel shape, or AE rescales it.
+    try {
+      if (isNum(pixelAspect) && pixelAspect > 0) seq.pixelAspect = pixelAspect;
+    } catch (ePa) {}
+    return seq;
   }
 
   var PROBE_PREFIX = "_chroma_import_probe_";
@@ -201,7 +241,7 @@
     return d;
   };
 
-  // args: { comp_id, name, plate: selector, insert: { id }, first_file, edge_first_file?, fps, start_time, pixel_aspect, frames, replace_existing, expect }
+  // args: { comp_id, name, plate: selector, insert: { id }, first_file, edge_first_file?, reflections_first_file?, fps, start_time, pixel_aspect, frames, replace_existing, expect }
   A.occluderApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
@@ -221,13 +261,21 @@
       edgeFirst = new File(String(args.edge_first_file));
       if (!edgeFirst.exists) fail("not_found", "The first edge frame is not on disk: " + args.edge_first_file);
     }
+    var reflFirst = null;
+    if (args.reflections_first_file) {
+      reflFirst = new File(String(args.reflections_first_file));
+      if (!reflFirst.exists) fail("not_found", "The first reflections frame is not on disk: " + args.reflections_first_file);
+      if (typeof BlendingMode === "undefined" || BlendingMode.ADD === undefined) fail("bad_args", "This AE has no BlendingMode.ADD.");
+    }
     var oldFg = layerByName(comp, name + " FG");
     var oldMt = layerByName(comp, name + " MATTE");
     var oldEd = layerByName(comp, name + " EDGE");
-    if ((oldFg || oldMt || oldEd) && args.replace_existing !== true) fail("bad_args", "A '" + name + " FG', '" + name + " MATTE' or '" + name + " EDGE' layer is already in the comp: pass replace_existing, or another name.");
+    var oldRf = layerByName(comp, name + " REFLECTIONS");
+    if ((oldFg || oldMt || oldEd || oldRf) && args.replace_existing !== true) fail("bad_args", "A '" + name + " FG', '" + name + " MATTE', '" + name + " EDGE' or '" + name + " REFLECTIONS' layer is already in the comp: pass replace_existing, or another name.");
     if (oldFg && oldFg.locked) fail("bad_args", "'" + oldFg.name + "' is locked.");
     if (oldMt && oldMt.locked) fail("bad_args", "'" + oldMt.name + "' is locked.");
     if (oldEd && oldEd.locked) fail("bad_args", "'" + oldEd.name + "' is locked.");
+    if (oldRf && oldRf.locked) fail("bad_args", "'" + oldRf.name + "' is locked.");
     var result = null;
     A.withUndo("Chroma AE MCP: occluder matte", function () {
       var removedItems = [];
@@ -243,18 +291,20 @@
       };
       dropLayer(oldEd);
       dropLayer(oldMt);
+      dropLayer(oldRf);
       if (oldFg) oldFg.remove();
-      var io = new ImportOptions(first);
-      io.sequence = true;
-      io.forceAlphabetical = true;
-      var seq = app.project.importFile(io);
-      try {
-        seq.mainSource.conformFrameRate = args.fps;
-      } catch (eFr) {}
-      // The matte is drawn in comp pixels: it must have the comp's pixel shape, or AE rescales it.
-      try {
-        if (isNum(args.pixel_aspect) && args.pixel_aspect > 0) seq.pixelAspect = args.pixel_aspect;
-      } catch (ePa) {}
+      // The reflections first, directly above the insert (added in Add mode: the glass's light over the picture).
+      var refl = null;
+      if (reflFirst) {
+        var rseq = importSequence(reflFirst, args.fps, args.pixel_aspect, false);
+        rseq.name = name + " reflections";
+        refl = comp.layers.add(rseq);
+        refl.name = name + " REFLECTIONS";
+        refl.startTime = args.start_time;
+        refl.blendingMode = BlendingMode.ADD;
+        refl.moveBefore(insert);
+      }
+      var seq = importSequence(first, args.fps, args.pixel_aspect, false);
       seq.name = name + " matte";
       var mt = comp.layers.add(seq);
       mt.name = name + " MATTE";
@@ -262,26 +312,13 @@
       var fg = plate.duplicate();
       fg.name = name + " FG";
       fg.enabled = true;
-      fg.moveBefore(insert);
+      fg.moveBefore(refl ? refl : insert);
       mt.moveBefore(fg);
       fg.setTrackMatte(mt, TrackMatteType.LUMA);
       mt.enabled = false;
       var edge = null;
       if (edgeFirst) {
-        var eio = new ImportOptions(edgeFirst);
-        eio.sequence = true;
-        eio.forceAlphabetical = true;
-        var eseq = app.project.importFile(eio);
-        try {
-          eseq.mainSource.conformFrameRate = args.fps;
-        } catch (eFr2) {}
-        // Straight alpha (PNG): the colour is the occluder's own, not premultiplied.
-        try {
-          eseq.mainSource.alphaMode = AlphaMode.STRAIGHT;
-        } catch (eAm) {}
-        try {
-          if (isNum(args.pixel_aspect) && args.pixel_aspect > 0) eseq.pixelAspect = args.pixel_aspect;
-        } catch (ePa2) {}
+        var eseq = importSequence(edgeFirst, args.fps, args.pixel_aspect, true);
         eseq.name = name + " edge";
         edge = comp.layers.add(eseq);
         edge.name = name + " EDGE";
@@ -292,9 +329,10 @@
         fg: { index: fg.index, id: fg.id, name: fg.name },
         matte: { index: mt.index, id: mt.id, name: mt.name },
         edge: edge ? { index: edge.index, id: edge.id, name: edge.name } : null,
+        reflections: refl ? { index: refl.index, id: refl.id, name: refl.name, blending: BlendingMode.ADD } : null,
         sequence: { id: seq.id, name: seq.name, frames: Math.round(seq.duration * args.fps) },
         removed_items: removedItems,
-        replaced: !!(oldFg || oldMt || oldEd),
+        replaced: !!(oldFg || oldMt || oldEd || oldRf),
         luma_type: TrackMatteType.LUMA
       };
     });

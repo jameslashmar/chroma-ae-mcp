@@ -72,6 +72,14 @@ const inFigure = (k: number, x: number, y: number) => {
 };
 const plate = (k: number, x: number, y: number, c: number) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x - k, y, c));
 const REGION: Pt[] = [[30, 15], [150, 15], [150, 110], [30, 110]];
+// Behind glass: a plain brown backing sliding with the surface (1 px a frame), a reflection (a soft bright band) that
+// slides 8 px a frame over it, and a striped letter fixed to the surface in front of the glass (no reflection on it).
+const inGlassLetter = (k: number, x: number, y: number) => x - k >= 70 && x - k < 86 && y >= 40 && y < 56;
+const bandAt = (k: number) => 20 + 8 * k;
+const glassPlate = (k: number, x: number, y: number, c: number) => {
+  if (inGlassLetter(k, x, y)) return Math.floor((x - k) / 3) % 2 ? 210 : 60;
+  return [110, 80, 50][c] + 60 * Math.exp(-((x - bandAt(k)) ** 2) / 72);
+};
 
 function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => number) {
   const data = Buffer.alloc(w * h * 4);
@@ -198,6 +206,17 @@ describe("occluderMismatches", () => {
     expect(paths({ ...good, edge: { ...good.edge, index: 3 } })).toContain("edge.index");
     expect(paths({ ...good, edge: { ...good.edge, enabled: false, frames: 8 } })).toEqual(["edge.enabled", "edge.frames"]);
   });
+
+  it("with reflections, the REFLECTIONS layer sits in Add mode between the insert and the FG", () => {
+    const gr = { ...good, fg: { ...good.fg, index: 3 }, reflections: { index: 4, id: 40, name: "W REFLECTIONS", enabled: true, blending: 5220, frames: 10 }, insert_index: 5 };
+    const wr = { ...w, reflections: { index: 4, id: 40, name: "W REFLECTIONS", blending: 5220 } };
+    expect(occluderMismatches(gr, wr, 10)).toEqual([]);
+    const paths = (o: any) => occluderMismatches(o, wr, 10).map((m) => m.path);
+    expect(paths({ ...gr, reflections: null })).toEqual(["reflections"]);
+    expect(paths({ ...gr, reflections: { ...gr.reflections, blending: 5212, enabled: false } })).toEqual(["reflections.enabled", "reflections.blending"]);
+    expect(paths({ ...gr, reflections: { ...gr.reflections, index: 2, frames: 9 } })).toEqual(["fg.index", "reflections.index", "reflections.frames"]);
+    expect(occluderMismatches({ ...gr, fg: { ...gr.fg, index: 2 } }, wr, 10).find((m) => m.path === "fg.index")?.message).toMatch(/REFLECTIONS/);
+  });
 });
 
 // ---------- the tool against a fake AE ----------
@@ -209,6 +228,8 @@ const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.9));
 
 interface FakeOpts {
   earlier?: boolean;
+  /** A plain backing behind glass: a reflection sliding over it, a striped letter fixed in front. */
+  glass?: boolean;
   failProbe?: boolean;
   failApply?: boolean;
 }
@@ -229,6 +250,17 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     total_layers: earlierIds ? 5 : 2,
   });
   const read = () => {
+    if (state.applied && opts.glass) {
+      return {
+        fg: { index: 3, id: 30, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: 20 },
+        matte: { index: 2, id: 20, name: "New side occluder MATTE", enabled: false },
+        edge: { index: 1, id: 10, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
+        sequence: { id: 5, frames: 10 },
+        num_layers: 6,
+        insert_index: 5,
+      };
+    }
     if (state.applied) {
       return {
         fg: { index: 3, id: 30, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: 20 },
@@ -259,6 +291,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       });
     }
     const k = Math.round(time * FPS);
+    if (opts.glass) return imageOf(W, H, (x, y, c) => glassPlate(k, x, y, c));
     return imageOf(W, H, (x, y, c) => plate(k, x, y, c));
   };
   const host = new PanelHost({
@@ -284,7 +317,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       if (fn === "occluderApply") {
         if (opts.failApply) throw new Error("The plate layer is locked.");
         state.applied = args;
-        return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
+        return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, ...(args.reflections_first_file ? { reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", blending: 5220 } } : {}), sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
       }
       throw new Error(`Unexpected script: ${script}`);
     },
@@ -373,6 +406,41 @@ describe("ae_occluder_matte", () => {
     expect(out.sequence_folder).toBeTruthy();
   });
 
+  it("behind glass: the fixed letter stays in front and the sliding reflection goes over the insert in Add mode", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { glass: true });
+    const out = (await tool.handler(argsFor(proj, { moving: false, fixed: true, reflections: true, sample_every: 1 }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.write.receipt?.matches ?? out.write.applied).toBeTruthy();
+    expect(out.fixed.px_at_ref).toBeGreaterThan(150);
+    expect(out.fixed.share_of_surface).toBeLessThan(0.05);
+    expect(out.reflections.peak_level).toBeGreaterThan(40);
+    expect(out.notes.join(" ")).toMatch(/REFLECTIONS.*Add mode/);
+    const apply = ae.state.applied;
+    expect(apply.reflections_first_file).toContain(path.sep + "reflections" + path.sep);
+    expect(fs.readdirSync(out.reflections.folder).length).toBe(10);
+    // frame 6: the letter (now at x 76-91) solid in the matte; the backing clear
+    const m6 = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, "New side occluder_00006.png")));
+    expect(m6.data[(47 * W + 83) * 4]).toBe(255);
+    expect(m6.data[(80 * W + 120) * 4]).toBe(0);
+    // the reflection where the band is, nothing where it is not, nothing on the letter; through the import curve
+    const r6 = PNG.sync.read(fs.readFileSync(path.join(out.reflections.folder, "New side occluder_refl_00006.png")));
+    const at = (x: number, y: number) => curve(r6.data[(y * W + x) * 4]);
+    expect(at(bandAt(6), 90)).toBeGreaterThan(45);
+    expect(at(130, 90)).toBeLessThanOrEqual(3);
+    expect(at(83, 47)).toBe(0);
+    expect(r6.data[(5 * W + 5) * 4 + 3]).toBe(0);
+  });
+
+  it("refuses when moving, fixed and reflections are all off", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const out = (await tool.handler(argsFor(proj, { moving: false }), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/Nothing to look for/);
+  });
+
   it("refuses an unsaved project, too few tracked samples, and a missing track", async () => {
     trackOf("trk_occ_test");
     const unsaved = (await tool.handler(argsFor("<unsaved>"), fakeAe("<unsaved>").ctx)) as Out;
@@ -424,14 +492,19 @@ describe("occluder.jsx", () => {
       comp.stack.splice(comp.stack.indexOf(plateLayer), 0, c);
       return c;
     };
-    const { A } = loadHost(project, ["occluder.jsx"]);
+    const h = loadHost(project, ["occluder.jsx"]);
+    h.G.BlendingMode = { NORMAL: 5212, ADD: 5220 };
+    const A = h.A;
     const seqDir = tmp("seq");
     fs.mkdirSync(path.join(seqDir, "edge"));
     const first = path.join(seqDir, "W_00000.png");
     const edgeFirst = path.join(seqDir, "edge", "W_edge_00000.png");
+    fs.mkdirSync(path.join(seqDir, "reflections"));
+    const reflFirst = path.join(seqDir, "reflections", "W_refl_00000.png");
     fs.writeFileSync(first, "x");
     fs.writeFileSync(edgeFirst, "x");
-    return { project, comp, A, insert, plateLayer, first, edgeFirst };
+    fs.writeFileSync(reflFirst, "x");
+    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst };
   }
   const applyArgs = (s: ReturnType<typeof scene>, extra: Record<string, unknown> = {}) => ({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" }, insert: { id: s.insert.id }, first_file: s.first, edge_first_file: s.edgeFirst, fps: FPS, start_time: 0, pixel_aspect: 1, frames: 10, replace_existing: false, expect: { project_path: "<unsaved>" }, ...extra });
 
@@ -449,6 +522,25 @@ describe("occluder.jsx", () => {
     expect(d.fg.matte_layer_id).toBe(d.matte.id);
     expect(d.edge.index).toBe(1);
     expect(d.insert_index).toBe(4);
+  });
+
+  it("with reflections: REFLECTIONS in Add mode directly above the insert, the FG on it", () => {
+    const s = scene();
+    const r = s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst }));
+    const names = s.comp.stack.map((l: FakeLayer) => l.name);
+    expect(names).toEqual(["W EDGE", "W MATTE", "W FG", "W REFLECTIONS", "New side INSERT", "Plate"]);
+    expect((s.comp.stack[3] as any).blendingMode).toBe(5220);
+    expect(r.reflections).toMatchObject({ name: "W REFLECTIONS", blending: 5220, index: 4 });
+    const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id });
+    expect(d.reflections).toMatchObject({ index: 4, blending: 5220, enabled: true });
+    expect(d.fg.index).toBe(3);
+    // replaced with the rest; a missing reflections frame is refused before anything changes
+    const again = s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst, replace_existing: true }));
+    expect(again.replaced).toBe(true);
+    expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(1);
+    expect(() => s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst + "x", replace_existing: true }))).toThrow(/reflections frame/);
+    s.A.occluderApply(applyArgs(s, { replace_existing: true }));
+    expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(0);
   });
 
   it("refuses a second pair without replace_existing, and replaces the earlier one with it", () => {

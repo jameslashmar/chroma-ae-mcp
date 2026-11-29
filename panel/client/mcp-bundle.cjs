@@ -46181,10 +46181,10 @@ function pyrDown(img) {
     const c = 2 * y;
     const r0 = refl(c - 2, h) * ow;
     const r14 = refl(c - 1, h) * ow;
-    const r216 = refl(c, h) * ow;
+    const r217 = refl(c, h) * ow;
     const r314 = refl(c + 1, h) * ow;
     const r414 = refl(c + 2, h) * ow;
-    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r14 + x] + 6 * tmp[r216 + x] + 4 * tmp[r314 + x] + tmp[r414 + x]) / 16;
+    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r14 + x] + 6 * tmp[r217 + x] + 4 * tmp[r314 + x] + tmp[r414 + x]) / 16;
   }
   return { width: ow, height: oh, data: out };
 }
@@ -46356,7 +46356,7 @@ function integralRgb(img, x0, y0, x1, y1) {
   for (let y = 0; y < h; y++) {
     let r0 = 0;
     let r14 = 0;
-    let r216 = 0;
+    let r217 = 0;
     const row = (y0 + y) * img.width;
     const o1 = (y + 1) * W;
     const o0 = y * W;
@@ -46364,10 +46364,10 @@ function integralRgb(img, x0, y0, x1, y1) {
       const i = (row + x0 + x) * 4;
       r0 += d[i];
       r14 += d[i + 1];
-      r216 += d[i + 2];
+      r217 += d[i + 2];
       s[0][o1 + x + 1] = s[0][o0 + x + 1] + r0;
       s[1][o1 + x + 1] = s[1][o0 + x + 1] + r14;
-      s[2][o1 + x + 1] = s[2][o0 + x + 1] + r216;
+      s[2][o1 + x + 1] = s[2][o0 + x + 1] + r217;
     }
   }
   return { x0, y0, w, h, s };
@@ -47289,11 +47289,11 @@ var init_region_track = __esm({
           if (changed || matte) {
             const from = Math.min(1, this.aligner.levels.length - 1);
             const ex2 = unionExclude(useAgain && det ? det.sampleMask(useAgain) : null, matteAt(best.H));
-            const r216 = this.aligner.align(pyr, best.H, prior, from, model, ex2);
-            if (!("failed" in r216) && accept(r216)) {
+            const r217 = this.aligner.align(pyr, best.H, prior, from, model, ex2);
+            if (!("failed" in r217) && accept(r217)) {
               const first = best;
-              r216.weights = r216.weights.map((w, l) => l > from ? first.weights[l] : w);
-              best = r216;
+              r217.weights = r217.weights.map((w, l) => l > from ? first.weights[l] : w);
+              best = r217;
               if (useAgain) occluded = useAgain.share;
             }
           }
@@ -48817,25 +48817,25 @@ var init_track = __esm({
             )
           );
           const conf = points.slice(1).map((p) => p.confidence);
-          const r216 = (v) => Math.round(v * 100) / 100;
+          const r217 = (v) => Math.round(v * 100) / 100;
           const result = {
             ok: true,
             comp_id: args.comp_id,
-            start: r216(tracked.start),
-            end: r216(tracked.end),
+            start: r217(tracked.start),
+            end: r217(tracked.end),
             frames_requested: tracked.times.length,
             frames_tracked: points.length,
             lost_at: lostAt,
-            mean_confidence: conf.length ? r216(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
-            min_confidence: conf.length ? r216(Math.min(...conf)) : null,
+            mean_confidence: conf.length ? r217(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
+            min_confidence: conf.length ? r217(Math.min(...conf)) : null,
             adapted_frames: points.filter((p) => p.adapted).length,
-            ...fbAt1080 > 0 ? { fb_check_px: fbAt1080, fb_max_px: points.some((p) => p.fb !== void 0) ? r216(Math.max(...points.filter((p) => p.fb !== void 0).map((p) => p.fb))) : null } : {},
-            pattern_contrast: r216(tracked.contrast),
+            ...fbAt1080 > 0 ? { fb_check_px: fbAt1080, fb_max_px: points.some((p) => p.fb !== void 0) ? r217(Math.max(...points.filter((p) => p.fb !== void 0).map((p) => p.fb))) : null } : {},
+            pattern_contrast: r217(tracked.contrast),
             pattern_size_used: tracked.pattern.size,
-            ...tracked.pattern.isotropy !== null ? { pattern_isotropy: r216(tracked.pattern.isotropy) } : {},
+            ...tracked.pattern.isotropy !== null ? { pattern_isotropy: r217(tracked.pattern.isotropy) } : {},
             ...tracked.pattern.note ? { pattern_note: tracked.pattern.note } : {},
             preview_path: previewPath,
-            path: points.map((p) => [Math.round(p.time * 1e4) / 1e4, r216(p.x), r216(p.y), r216(p.confidence)]),
+            path: points.map((p) => [Math.round(p.time * 1e4) / 1e4, r217(p.x), r217(p.y), r217(p.confidence)]),
             path_format: "[time_s, x_px, y_px, confidence]"
           };
           if (!args.apply) return result;
@@ -48878,7 +48878,7 @@ var init_track = __esm({
           if (write.made.numKeys !== points.length) {
             mismatches.push({ path: "numKeys", expected: points.length, actual: write.made.numKeys, message: "Key count differs from the tracked frames" });
           }
-          keys.forEach((k, i) => compareValues(values[i].map(r216), k.value.slice(0, 2).map(r216), `keyframes[${i + 1}].value`, mismatches));
+          keys.forEach((k, i) => compareValues(values[i].map(r217), k.value.slice(0, 2).map(r217), `keyframes[${i + 1}].value`, mismatches));
           const receipt = buildReceipt({ before: null, after: { null: write.made, keys_read: keys.length }, customMismatches: mismatches });
           return {
             ...result,
@@ -60650,7 +60650,9 @@ async function plateRun(ctx, spec) {
   });
 }
 function plateTail(run) {
+  const pa = Number(run.info?.comp?.pixel_aspect);
   return {
+    ...pa > 0 && Math.abs(pa - 1) > 1e-6 ? { pixel_aspect_note: `The comp's pixels are ${pa} times as wide as tall: sizes (grain, blur, ring and mask widths) are measured and set in comp pixels, so across they cover ${pa} times as much of the picture.` } : {},
     temp_comp: run.temp ? { copy_removed: run.temp.removed, ...run.temp.error ? { error: run.temp.error } : {} } : null,
     checkpoint: run.checkpoint,
     receipt: run.receipt,
@@ -61320,6 +61322,7 @@ async function grainHandler(args, ctx) {
   const framesDir = defaultFramesDir();
   const run = await plateRun(ctx, {
     toolName,
+    anyPixelAspect: true,
     label: label2,
     compId: args.comp_id,
     expect: args.expect,
@@ -61669,6 +61672,7 @@ async function finishHandler(args, ctx) {
   const framesDir = defaultFramesDir();
   const run = await plateRun(ctx, {
     toolName,
+    anyPixelAspect: true,
     label: label2,
     compId: args.comp_id,
     expect: args.expect,
@@ -61848,7 +61852,10 @@ async function finishHandler(args, ctx) {
         shutter_phase_note: "The comp's shutter phase is not changed and the plate's own phase cannot be measured; check it if the blur looks offset."
       };
       if (stats.p95_px >= 0.5) {
-        if (info.layer.pinned) {
+        const foreignBlur = info.layer.pinned ? info.layer.effects.find((e) => e.matchName === "CC Force Motion Blur" && e.name !== "Chroma force motion blur") : void 0;
+        if (foreignBlur) {
+          notes.push(`The layer already has CC Force Motion Blur ('${foreignBlur.name}', effect ${foreignBlur.index}): it blurs the pinned patch, so no second one is added.`);
+        } else if (info.layer.pinned) {
           plan2.force_motion_blur = { shutter_angle: shutter, replace_existing: args.replace_existing };
           notes.push("The patch is moved by a pin effect, which layer motion blur does not blur: CC Force Motion Blur is added after the pin (or re-apply the track with ae_track_apply mode transform_pin).");
         } else {
@@ -65708,6 +65715,167 @@ function occluderMatte(score, w, h, region, edge, border, o = {}) {
   for (let i = 0; i < n; i++) if (edge[i] && carried[i]) closed[i] = 1;
   return { fg: closed, dropped, filledPx };
 }
+function solveSmall(A, b, n) {
+  const M = A.slice();
+  const x = b.slice();
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r * n + c]) > Math.abs(M[p * n + c])) p = r;
+    if (Math.abs(M[p * n + c]) < 1e-12) return new Float64Array(n);
+    if (p !== c) {
+      for (let k = 0; k < n; k++) [M[c * n + k], M[p * n + k]] = [M[p * n + k], M[c * n + k]];
+      [x[c], x[p]] = [x[p], x[c]];
+    }
+    for (let r = c + 1; r < n; r++) {
+      const f = M[r * n + c] / M[c * n + c];
+      if (!f) continue;
+      for (let k = c; k < n; k++) M[r * n + k] -= f * M[c * n + k];
+      x[r] -= f * x[c];
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    let s = x[r];
+    for (let k = r + 1; k < n; k++) s -= M[r * n + k] * x[k];
+    x[r] = s / M[r * n + r];
+  }
+  return x;
+}
+function smoothFit(planes, w, h, set2, where) {
+  const n = w * h;
+  const K = 6;
+  const hw = Math.max(1, w / 2);
+  const hh = Math.max(1, h / 2);
+  const phi = new Float64Array(K);
+  const basis = (i) => {
+    const x = i % w;
+    const u = (x - hw) / hw;
+    const v = ((i - x) / w - hh) / hh;
+    phi[0] = 1;
+    phi[1] = u;
+    phi[2] = v;
+    phi[3] = u * u;
+    phi[4] = u * v;
+    phi[5] = v * v;
+  };
+  const A = new Float64Array(K * K);
+  const rhs = planes.map(() => new Float64Array(K));
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    if (!set2[i]) continue;
+    count++;
+    basis(i);
+    for (let r = 0; r < K; r++) {
+      for (let c = 0; c < K; c++) A[r * K + c] += phi[r] * phi[c];
+      for (let p = 0; p < planes.length; p++) rhs[p][r] += phi[r] * planes[p][i];
+    }
+  }
+  if (count < K * 4) return null;
+  const coef = rhs.map((b) => solveSmall(A, b, K));
+  const out = planes.map(() => new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    if (!where[i]) continue;
+    basis(i);
+    for (let p = 0; p < planes.length; p++) {
+      let s = 0;
+      for (let k = 0; k < K; k++) s += coef[p][k] * phi[k];
+      out[p][i] = Math.max(0, Math.min(255, s));
+    }
+  }
+  return out;
+}
+function rigidParts(lums, invalid, w, h, region) {
+  const n = w * h;
+  const M = maskedMedian(lums, invalid, new Float32Array(n), 1);
+  const mM = boxBlur(M, w, h, RIGID_R);
+  const MM = boxBlur(M.map((v) => v * v), w, h, RIGID_R);
+  const varM = new Float32Array(n);
+  for (let i = 0; i < n; i++) varM[i] = Math.max(0, MM[i] - mM[i] * mM[i]);
+  const acc = new Float32Array(n);
+  const cnt = new Float32Array(n);
+  for (let k = 0; k < lums.length; k++) {
+    const S = lums[k];
+    const mS = boxBlur(S, w, h, RIGID_R);
+    const SS = boxBlur(S.map((v) => v * v), w, h, RIGID_R);
+    const SM = boxBlur(S.map((v, i) => v * M[i]), w, h, RIGID_R);
+    for (let i = 0; i < n; i++) {
+      if (invalid[k][i]) continue;
+      const den = Math.sqrt(Math.max(0, SS[i] - mS[i] * mS[i]) * varM[i]);
+      if (den < RIGID_FLAT) continue;
+      acc[i] += (SM[i] - mS[i] * mM[i]) / den;
+      cnt[i]++;
+    }
+  }
+  const ncc = new Float32Array(n);
+  let fg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (cnt[i] < Math.max(1, lums.length * RIGID_MIN_SHARE)) continue;
+    ncc[i] = acc[i] / cnt[i];
+    fg[i] = region[i] && ncc[i] > RIGID_NCC ? 1 : 0;
+  }
+  fg = dilateMask(erodeMask2(fg, w, h, 1), w, h, 1);
+  const lc = labelComponents(fg, w, h);
+  for (let i = 0; i < n; i++) if (lc.labels[i] && lc.areas[lc.labels[i]] < RIGID_MIN_PX) fg[i] = 0;
+  return { fg: erodeMask2(fg, w, h, RIGID_ERODE), ncc };
+}
+function coverEdge(C, cover, region) {
+  const n = C.w * C.h;
+  const out = { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: 0, unmixedPx: 0, softPx: 0 };
+  for (let i = 0; i < n; i++) {
+    if (!region[i]) continue;
+    const a = Math.min(1, Math.max(0, cover[i]));
+    if (a >= COVER_SOLID) {
+      out.core[i] = 1;
+      continue;
+    }
+    if (a <= COVER_NONE) continue;
+    out.alpha[i] = a;
+    out.r[i] = C.r[i];
+    out.g[i] = C.g[i];
+    out.b[i] = C.b[i];
+    out.bandPx++;
+    out.softPx++;
+  }
+  return out;
+}
+function lowerEnvelope(floor, w, h, set2, where) {
+  const n = w * h;
+  const keep = set2.slice();
+  let fit = null;
+  for (let round6 = 0; round6 < ENVELOPE_ROUNDS; round6++) {
+    const f = smoothFit(floor, w, h, keep, where);
+    if (!f) break;
+    fit = f;
+    const res = [];
+    const r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!set2[i]) continue;
+      r[i] = 0.299 * (floor[0][i] - f[0][i]) + 0.587 * (floor[1][i] - f[1][i]) + 0.114 * (floor[2][i] - f[2][i]);
+      res.push(r[i]);
+    }
+    res.sort((p, q) => p - q);
+    const cut = res[Math.min(res.length - 1, Math.floor(res.length * ENVELOPE_KEEP))];
+    for (let i = 0; i < n; i++) keep[i] = set2[i] && r[i] <= cut ? 1 : 0;
+  }
+  return fit;
+}
+function reflectionOf(crop, floor, region, hold, w, h, linear, sigma = 1) {
+  const n = w * h;
+  const out = new Uint8Array(n * 3);
+  for (let c = 0; c < 3; c++) {
+    const p = new Float32Array(n);
+    for (let i = 0; i < n; i++) p[i] = crop[i * 3 + c];
+    const s = sigma > 0 ? gaussBlur(p, w, h, sigma) : p;
+    for (let i = 0; i < n; i++) {
+      if (!region[i] || hold && hold[i]) continue;
+      const f = floor[c][i];
+      let v;
+      if (linear) v = srgbByte(Math.max(0, toLinear(s[i]) - toLinear(f)));
+      else v = Math.round(Math.max(0, s[i] - f));
+      out[i * 3 + c] = Math.min(255, v);
+    }
+  }
+  return out;
+}
 function maskedMedian(stack, masks, fallback, minCount = 3) {
   return maskedQuantile(stack, masks, fallback, minCount, 0.5);
 }
@@ -66148,7 +66316,7 @@ function edgeMatte(C, B, M, soft, o = {}) {
   }
   return { core: core2, alpha, r, g, b, bandPx, unmixedPx, softPx };
 }
-var LIN2, fLab, WL, WAB, COLOUR_UNIT, STRUCT_UNIT, GAIN_RADIUS, PERSIST_WEIGHT, GAIN_CHROMA, GAIN_EXCLUDE, GAIN_MIN_SHARE, clampGain, dilateMask, erodeMask2, EDGE_CARRY, toLinear, yOfL, EDGE_NOISE, EDGE_CONF_LO, EDGE_CONF_HI, EDGE_MAX_MISS, EDGE_CELL, EDGE_REACH, EDGE_EASE_PX, EDGE_EASE_MIN, EDGE_SOLID_BIAS, EDGE_SMOOTH_PX, EDGE_SNAP, EDGE_AMBIG, EDGE_AMBIG_DEPTH, EDGE_WEAK_FEATHER_PX, EDGE_AMBIG_PATCH, EDGE_HOLD_WEIGHT, EDGE_HAZE_PX, EDGE_SPECK_PX, EDGE_VEIL_LO, EDGE_VEIL_HI, EDGE_COLOUR_PX;
+var LIN2, fLab, WL, WAB, COLOUR_UNIT, STRUCT_UNIT, GAIN_RADIUS, PERSIST_WEIGHT, GAIN_CHROMA, GAIN_EXCLUDE, GAIN_MIN_SHARE, clampGain, dilateMask, erodeMask2, EDGE_CARRY, RIGID_R, RIGID_NCC, RIGID_FLAT, RIGID_MIN_SHARE, RIGID_MIN_PX, RIGID_ERODE, ENVELOPE_ROUNDS, ENVELOPE_KEEP, COVER_SOLID, COVER_NONE, toLinear, yOfL, EDGE_NOISE, EDGE_CONF_LO, EDGE_CONF_HI, EDGE_MAX_MISS, EDGE_CELL, EDGE_REACH, EDGE_EASE_PX, EDGE_EASE_MIN, EDGE_SOLID_BIAS, EDGE_SMOOTH_PX, EDGE_SNAP, EDGE_AMBIG, EDGE_AMBIG_DEPTH, EDGE_WEAK_FEATHER_PX, EDGE_AMBIG_PATCH, EDGE_HOLD_WEIGHT, EDGE_HAZE_PX, EDGE_SPECK_PX, EDGE_VEIL_LO, EDGE_VEIL_HI, EDGE_COLOUR_PX;
 var init_occluder_math = __esm({
   "src/tools/ext/occluder-math.ts"() {
     "use strict";
@@ -66174,6 +66342,16 @@ var init_occluder_math = __esm({
     dilateMask = (m, w, h, r) => morph(m, w, h, r, true);
     erodeMask2 = (m, w, h, r) => morph(m, w, h, r, false);
     EDGE_CARRY = 8;
+    RIGID_R = 2;
+    RIGID_NCC = 0.9;
+    RIGID_FLAT = 4;
+    RIGID_MIN_SHARE = 0.5;
+    RIGID_MIN_PX = 40;
+    RIGID_ERODE = 1;
+    ENVELOPE_ROUNDS = 5;
+    ENVELOPE_KEEP = 0.3;
+    COVER_SOLID = 0.98;
+    COVER_NONE = 0.02;
     toLinear = (v) => {
       const s = Math.min(1, Math.max(0, v / 255));
       return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
@@ -66477,6 +66655,25 @@ async function cleanLook(samples, polyRef, rb, tick = async () => {
   const persistAll = maskedQuantile(levels, outAll, zero2, 1, PERSIST_QUANTILE);
   return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE) };
 }
+function mergeEdges(a, b, n) {
+  if (a && !b) return a;
+  if (b && !a) return b;
+  if (!a || !b) return { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: 0, unmixedPx: 0, softPx: 0 };
+  const out = { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: a.bandPx + b.bandPx, unmixedPx: a.unmixedPx + b.unmixedPx, softPx: 0 };
+  for (let i = 0; i < n; i++) {
+    if (a.core[i] || b.core[i]) {
+      out.core[i] = 1;
+      continue;
+    }
+    const s = a.alpha[i] >= b.alpha[i] ? a : b;
+    out.alpha[i] = s.alpha[i];
+    out.r[i] = s.r[i];
+    out.g[i] = s.g[i];
+    out.b[i] = s.b[i];
+    if (s.alpha[i] > 0.02 && s.alpha[i] < 0.98) out.softPx++;
+  }
+  return out;
+}
 async function readHost7(ctx, opId, tag, host, args) {
   const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL4} ${tag}`, mutates: false, toolName: TOOL4 });
   return res.result;
@@ -66497,6 +66694,7 @@ async function occluder(ctx, args) {
     prepare: async (opId, info2) => {
       const comp = { id: info2.comp.id, name: info2.comp.name, width: info2.comp.width, height: info2.comp.height };
       try {
+        if (!args.moving && !args.fixed && !args.reflections) throw new PlanarError("bad_args", "Nothing to look for: moving, fixed and reflections are all off.");
         const plan2 = planFrameTimes({
           fps: info2.comp.fps,
           duration: info2.comp.duration,
@@ -66544,22 +66742,51 @@ async function occluder(ctx, args) {
         }
         await yieldLoop8();
       }
-      const { clean: clean2, persist: persist2 } = await cleanLook(sampled, prep2.polyRef, rb, yieldLoop8, prep2.cleanSet ? sampledClean : null);
+      const invalid = sampled.map((s) => s.valid.map((v) => v ? 0 : 1));
+      let clean2;
+      let persist2 = null;
+      if (args.moving) ({ clean: clean2, persist: persist2 } = await cleanLook(sampled, prep2.polyRef, rb, yieldLoop8, prep2.cleanSet ? sampledClean : null));
+      else clean2 = [0, 1, 2].map((c) => maskedMedian(sampled.map((s) => s.planes[c]), invalid, new Float32Array(n), 1));
+      const ref3 = surfaceMasks(prep2.polyRef, rb);
+      let rigid = null;
+      if (args.fixed) {
+        const lums = sampled.map((s) => {
+          const o = new Float32Array(n);
+          for (let i = 0; i < n; i++) o[i] = 0.299 * s.planes[0][i] + 0.587 * s.planes[1][i] + 0.114 * s.planes[2][i];
+          return o;
+        });
+        rigid = rigidParts(lums, invalid, rb.w, rb.h, ref3.region).fg;
+        await yieldLoop8();
+      }
+      let envelope2 = null;
+      if (args.reflections) {
+        const blurred = sampled.map((s) => [0, 1, 2].map((c) => gaussBlur(Float32Array.from(s.planes[c]), rb.w, rb.h, 1)));
+        const floor = [0, 1, 2].map((c) => maskedQuantile(blurred.map((b) => b[c]), invalid, clean2[c], 3, FLOOR_QUANTILE));
+        const near11 = rigid ? dilateMask(rigid, rb.w, rb.h, 3) : null;
+        const set2 = new Uint8Array(n);
+        for (let i = 0; i < n; i++) set2[i] = ref3.inner[i] && !(near11 && near11[i]) ? 1 : 0;
+        envelope2 = lowerEnvelope(floor, rb.w, rb.h, set2, ref3.region);
+        await yieldLoop8();
+      }
       const ci = env.info.comp;
       const lutRun = await measureImportLut({ ctx: env.ctx, opId: env.opId, toolName: TOOL4, framesDir: env.framesDir, expect: env.expect, note: env.note, key: [args.expect.project_path, ci.working_space, ci.bits_per_channel, ci.linearize_working_space, ci.linear_blending].join("|") });
       const inv = lutRun.lut.inverse;
       const edgeDir = path54.join(prep2.dir, EDGE_FOLDER);
-      for (const d of [prep2.dir, edgeDir]) {
+      const reflDir = path54.join(prep2.dir, REFLECTION_FOLDER);
+      for (const d of [prep2.dir, edgeDir, reflDir]) {
         fs57.mkdirSync(d, { recursive: true });
         for (const f of fs57.readdirSync(d)) if (/\.png$/i.test(f)) fs57.rmSync(path54.join(d, f), { force: true });
       }
       const files = [];
       const edgeFiles = [];
+      const reflFiles = [];
       const stats = [];
       const cw = comp.width;
       const ch = comp.height;
       const k = Math.min(4, Math.max(0.5, ch / 1080));
       const edgeOpts = { inPx: Math.round(EDGE_IN_PX * k), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)) };
+      const linearBlend = ci.linear_blending === true;
+      const rigidF = rigid ? Float32Array.from(rigid) : null;
       const base = prep2.name.replace(/[\\/:*?"<>|]/g, "_");
       let best = null;
       for (let fi = 0; fi < prep2.times.length; fi++) {
@@ -66570,6 +66797,10 @@ async function occluder(ctx, args) {
         for (let i = 3; i < out.length; i += 4) out[i] = 255;
         const edgePng = new import_pngjs6.PNG({ width: cw, height: ch });
         edgePng.data.fill(0);
+        const reflPng = envelope2 ? new import_pngjs6.PNG({ width: cw, height: ch }) : null;
+        if (reflPng) reflPng.data.fill(0);
+        let reflMean = 0;
+        let reflPeak = 0;
         const H = hAt(prep2.track, t);
         const fc = H ? cropFrame2(await env.snap("plate", t), H, prep2.polyRef, cw, ch) : null;
         if (!fc) {
@@ -66578,12 +66809,43 @@ async function occluder(ctx, args) {
           const { fb, rgb: crop } = fc;
           const fn = fb.w * fb.h;
           const { m, A, B, clean: cl, score: sc } = scoreFrame(fc, clean2, persist2, rb);
-          const res = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border);
-          const { gain } = lightGain(A, B, m.inner);
-          const ss = gaussBlur(sc, fb.w, fb.h, 2);
-          const strong = new Uint8Array(fn);
-          for (let i = 0; i < fn; i++) strong[i] = ss[i] > STRONG_SCORE ? 1 : 0;
-          const em = edgeMatte(linOf(crop, fb.w, fb.h), linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask2(m.region, fb.w, fb.h, 2), { ...edgeOpts, strong });
+          const Cl = linOf(crop, fb.w, fb.h);
+          let res = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
+          let emMoving = null;
+          if (args.moving) {
+            res = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border);
+            const { gain } = lightGain(A, B, m.inner);
+            const ss = gaussBlur(sc, fb.w, fb.h, 2);
+            const strong = new Uint8Array(fn);
+            for (let i = 0; i < fn; i++) strong[i] = ss[i] > STRONG_SCORE ? 1 : 0;
+            emMoving = edgeMatte(Cl, linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask2(m.region, fb.w, fb.h, 2), { ...edgeOpts, strong });
+          }
+          let emFixed = null;
+          if (rigidF) {
+            const wf = warpRefToFrame([rigidF], rb, fc.Hinv, fb)[0];
+            emFixed = coverEdge(Cl, wf, m.region);
+            for (let i = 0; i < fn; i++) if (wf[i] > 0.5 && m.region[i]) res.fg[i] = 1;
+          }
+          const em = mergeEdges(emMoving, emFixed, fn);
+          if (reflPng && envelope2) {
+            const R = reflectionOf(crop, warpRefToFrame(envelope2, rb, fc.Hinv, fb), m.region, em.core, fb.w, fb.h, linearBlend, 1);
+            const rd = reflPng.data;
+            let count = 0;
+            for (let y = 0; y < fb.h; y++) {
+              for (let x = 0; x < fb.w; x++) {
+                const i = y * fb.w + x;
+                if (!m.region[i]) continue;
+                const o = ((fb.y0 + y) * cw + fb.x0 + x) * 4;
+                for (let c = 0; c < 3; c++) rd[o + c] = inv[c][R[i * 3 + c]];
+                rd[o + 3] = 255;
+                const Y = 0.299 * R[i * 3] + 0.587 * R[i * 3 + 1] + 0.114 * R[i * 3 + 2];
+                reflMean += Y;
+                if (Y > reflPeak) reflPeak = Y;
+                count++;
+              }
+            }
+            reflMean = count ? reflMean / count : 0;
+          }
           let px = 0;
           const ed = edgePng.data;
           for (let y = 0; y < fb.h; y++) {
@@ -66605,7 +66867,7 @@ async function occluder(ctx, args) {
               }
             }
           }
-          stats.push({ time: r413(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx });
+          stats.push({ time: r413(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, ...reflPng ? { refl_mean: r216(reflMean), refl_peak: Math.round(reflPeak) } : {} });
           if (!best || px > best.px) {
             const prevPng = new import_pngjs6.PNG({ width: fb.w, height: fb.h });
             const prev = prevPng.data;
@@ -66630,6 +66892,11 @@ async function occluder(ctx, args) {
         const edgeFile = path54.join(edgeDir, `${base}_edge_${stem2}`);
         fs57.writeFileSync(edgeFile, encodePng(edgePng));
         edgeFiles.push(edgeFile);
+        if (reflPng) {
+          const reflFile = path54.join(reflDir, `${base}_refl_${stem2}`);
+          fs57.writeFileSync(reflFile, encodePng(reflPng));
+          reflFiles.push(reflFile);
+        }
         await yieldLoop8();
       }
       let preview = null;
@@ -66637,7 +66904,7 @@ async function occluder(ctx, args) {
         preview = path54.join(env.framesDir, `occluder_c${comp.id}_${Date.now().toString(36)}.png`);
         fs57.writeFileSync(preview, encodePng(best.img));
       }
-      return { files, edgeFiles, stats, preview, lut: lutRun };
+      return { files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
     }
   });
   if (run.refused) return run.refused;
@@ -66664,6 +66931,7 @@ async function occluder(ctx, args) {
           insert: { id: info.layer.id },
           first_file: body.files[0],
           edge_first_file: body.edgeFiles[0],
+          ...body.reflFiles.length ? { reflections_first_file: body.reflFiles[0] } : {},
           fps: info.comp.fps,
           start_time: prep.times[0],
           pixel_aspect: info.comp.pixel_aspect,
@@ -66678,15 +66946,21 @@ async function occluder(ctx, args) {
     return { ok: false, error: err instanceof PlanarError ? err.code : "write_failed", message: err instanceof Error ? err.message : String(err), sequence_folder: prep.dir, ...tail };
   }
   const covered = body.stats.filter((s) => s.px > 0);
+  const reflStats = body.stats.filter((s) => s.refl_mean !== void 0);
   const notes = [];
   const skipped = body.stats.filter((s) => s.skipped).length;
   if (skipped) notes.push(`${skipped} frame(s) have no track: their matte is empty (nothing in front there).`);
-  notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
+  if (args.moving) notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
   const lr = body.lut;
   if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
   else if (!lr.lut.identity) notes.push(`AE converts imported PNGs on this project (working space ${info.comp.working_space ?? "?"}): the sequences were written through the measured inverse (largest miss ${lr.lut.maxError} level(s))${lr.lut.mixing > 3 ? `; the working space also mixes the channels (up to ${lr.lut.mixing} levels), which a curve per channel cannot undo` : ""}.`);
   if (lr.leftover) notes.push(lr.leftover);
   notes.push(`'${prep.name} EDGE' is the soft edge (fine hair, motion blur): an alpha from the clean look, the colour with the old surface taken out, so print behind a veil of hair does not ride along. '${prep.name} FG' is the plate itself inside it.`);
+  if (body.fixedPx !== null) notes.push(body.fixedPx ? `Fixed parts: ${body.fixedPx} px of the surface's ${body.surfacePx} at ref_time (${Math.round(100 * body.fixedPx / Math.max(1, body.surfacePx))}%), the spots rigid with the track in every sampled frame. Print on a plain surface counts too: look at the preview.` : "No fixed parts were found: nothing in the region moves exactly with the track while the surface does not.");
+  if (args.reflections) {
+    if (!body.envelope) notes.push("The surface without reflections could not be fitted (too few of its pixels): no reflections layer was written.");
+    else notes.push(`'${prep.name} REFLECTIONS' adds the glass's reflections over the insert (Add mode): the plate less the surface's darkest look, never below 0. ${info.comp.linear_blending ? "The project blends at gamma 1.0: the reflections add as light does." : "The project blends encoded values: exact where the new picture is as light as the old surface, a little weaker over a darker picture than glass would show them ('Blend colors using 1.0 gamma' makes them add as light does)."}`);
+  }
   return {
     ok: true,
     tool: TOOL4,
@@ -66703,6 +66977,14 @@ async function occluder(ctx, args) {
       holes_filled_px: body.stats.reduce((t, s) => t + s.filled, 0),
       soft_edge_px_mean: covered.length ? Math.round(covered.reduce((t, s) => t + s.soft, 0) / covered.length) : 0
     },
+    ...body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r413(body.fixedPx / Math.max(1, body.surfacePx)) } } : {},
+    ...body.reflFiles.length ? {
+      reflections: {
+        folder: path54.join(prep.dir, REFLECTION_FOLDER),
+        mean_level: r216(reflStats.reduce((t, s) => t + (s.refl_mean ?? 0), 0) / Math.max(1, reflStats.length)),
+        peak_level: Math.max(0, ...reflStats.map((s) => s.refl_peak ?? 0))
+      }
+    } : {},
     sequence_folder: prep.dir,
     edge_folder: path54.join(prep.dir, EDGE_FOLDER),
     import_colour: { measured: body.lut.measured, round_trip_unchanged: body.lut.lut.identity, largest_miss_levels: body.lut.lut.maxError, channel_mixing_levels: body.lut.lut.mixing, ...body.lut.error ? { error: body.lut.error } : {} },
@@ -66722,7 +67004,17 @@ function occluderMismatches(after, w, frames) {
     if (w.luma_type !== void 0) expectThat(m, after.fg.track_matte_type === w.luma_type, "fg.track_matte_type", w.luma_type, after.fg.track_matte_type, "The FG layer's track matte is not luma");
     expectThat(m, after.fg.enabled, "fg.enabled", true, after.fg.enabled, "The FG layer is switched off");
     expectThat(m, after.matte.index === after.fg.index - 1, "matte.index", after.fg.index - 1, after.matte.index, "The MATTE layer is not directly above the FG layer");
-    if (typeof after.insert_index === "number") expectThat(m, after.fg.index === after.insert_index - 1, "fg.index", after.insert_index - 1, after.fg.index, "The FG layer is not directly above the insert");
+    const under = w.reflections ? after.reflections ? after.reflections.index : null : after.insert_index;
+    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : "The FG layer is not directly above the insert");
+  }
+  if (w.reflections) {
+    if (!after.reflections) m.push({ path: "reflections", expected: w.reflections.name, actual: void 0, message: "The REFLECTIONS layer is not in the comp" });
+    else {
+      expectThat(m, after.reflections.enabled, "reflections.enabled", true, after.reflections.enabled, "The REFLECTIONS layer is switched off");
+      if (typeof w.reflections.blending === "number") expectThat(m, after.reflections.blending === w.reflections.blending, "reflections.blending", w.reflections.blending, after.reflections.blending, "The REFLECTIONS layer is not in Add mode");
+      if (typeof after.insert_index === "number") expectThat(m, after.reflections.index === after.insert_index - 1, "reflections.index", after.insert_index - 1, after.reflections.index, "The REFLECTIONS layer is not directly above the insert");
+      if (typeof after.reflections.frames === "number") expectThat(m, after.reflections.frames === frames, "reflections.frames", frames, after.reflections.frames, "The reflections sequence has another number of frames");
+    }
   }
   if (after.sequence) expectThat(m, after.sequence.frames === frames, "sequence.frames", frames, after.sequence.frames, "The imported sequence has another number of frames");
   if (w.edge) {
@@ -66735,7 +67027,7 @@ function occluderMismatches(after, w, frames) {
   }
   return m;
 }
-var fs57, path54, import_pngjs6, TOOL4, EDGE_FOLDER, EDGE_IN_PX, STRONG_SCORE, EDGE_OUT_PX, r413, yieldLoop8, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, occluderTools;
+var fs57, path54, import_pngjs6, TOOL4, EDGE_FOLDER, EDGE_IN_PX, STRONG_SCORE, EDGE_OUT_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r216, r413, yieldLoop8, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, occluderTools;
 var init_occluder = __esm({
   "src/tools/ext/occluder.ts"() {
     "use strict";
@@ -66759,6 +67051,9 @@ var init_occluder = __esm({
     EDGE_IN_PX = 16;
     STRONG_SCORE = 1.6;
     EDGE_OUT_PX = 4;
+    REFLECTION_FOLDER = "reflections";
+    FLOOR_QUANTILE = 0.1;
+    r216 = (v) => Math.round(v * 100) / 100;
     r413 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop8 = () => new Promise((r) => setImmediate(r));
     AeOccluderMatteSchema = external_exports.object({
@@ -66773,6 +67068,9 @@ var init_occluder = __esm({
       end: external_exports.number().min(0).optional().describe("Last frame, seconds. Default: the work area's end."),
       sample_every: external_exports.number().int().min(1).max(30).default(4).describe("Every Nth frame goes into the clean look. Default 4."),
       clean_frames: external_exports.tuple([external_exports.number().min(0), external_exports.number().min(0)]).optional().describe("[start, end] in seconds: frames where nothing stands in front of the surface. The clean look is built from them first (the other frames fill only what they do not show). Give it when someone stands in front of the same part of the surface for more than half the shot: there the median of every frame is that person, and the matte has a hole (a sweater taken for the truck's corner)."),
+      moving: external_exports.boolean().default(true).describe("Look for what passes in front during the shot (a person, a hand). Default true. false when nothing does, and always with `reflections` unless something does: the reflections sliding over a glass are taken for something in front."),
+      fixed: external_exports.boolean().default(false).describe("Also keep in front what is fixed to the surface and stands before it all shot: a picture frame's letters or ornaments over its opening, the rim round it, a sticker on a screen's glass. Those are the spots whose fine structure moves exactly with the track in every sampled frame; the surface behind a glass does not (its reflections slide over it), and a plain surface has no structure. So the surface must be plain or behind glass: print on it is fixed too. A fixed part's outline is where the track carries it (anti-aliased, the plate's own colour): its colour is not unmixed, since a rigid part may have the surface's colour. Default false."),
+      reflections: external_exports.boolean().default(false).describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
       name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
       replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
       max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
@@ -66793,7 +67091,7 @@ var init_occluder = __esm({
     occluderTools = [
       {
         name: TOOL4,
-        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (switched to only the plate in a temporary comp copy, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not), thin necks cut, holes inside the silhouette filled. The edge (16 px in and 4 out at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. Writes two PNG sequences in '<project> chroma plates/<name>/' (the solid inside, and the edge in 'edge/') and, directly above `insert`, '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers are left out of the plate it measures. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " + AGENT_SAFETY_GUIDANCE,
+        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (switched to only the plate in a temporary comp copy, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not), thin necks cut, holes inside the silhouette filled. The edge (16 px in and 4 out at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Writes PNG sequences in '<project> chroma plates/<name>/' (the solid inside, the edge in 'edge/', the reflections in 'reflections/') and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers are left out of the plate it measures. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " + AGENT_SAFETY_GUIDANCE,
         schema: AeOccluderMatteSchema,
         handler: async (args, ctx) => {
           try {
