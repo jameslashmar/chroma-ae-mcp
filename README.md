@@ -177,7 +177,7 @@ Full details, including what can't be undone: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Tools
 
-187 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+190 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
 
 **Other Chroma products.** Products such as Gulp publish their own actions and skills; chroma-ae finds them, lists them with `ae_products` and runs them with `ae_product_call`, with the same guard, checkpoint, queue, receipt and quarantine as its own writes, and serves their skills over MCP next to its own. The contract a product follows: [docs/PRODUCT-AUTOMATION.md](docs/PRODUCT-AUTOMATION.md).
 
