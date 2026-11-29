@@ -866,8 +866,12 @@ export interface HostInfo {
     own_effects?: { color: number | null; blur: number | null; force_motion_blur: number | null; grain: number | null; degrain: number | null };
     masks: Array<{ index: number; name: string; mode: number | null; feather: number[] | number | null; expansion: number | null; feather_keyed: boolean; expansion_keyed: boolean }>;
     pinned: boolean;
-    /** Scale of the layer's own pixels in the comp through its transform Scale and its parents' (1 = unscaled), at the comp's current time. A pin effect's own scale is not in it. */
-    comp_scale?: { x: number; y: number; keyed: boolean; pinned: boolean };
+    /**
+     * Comp pixels per layer pixel through the transform Scale and its parents', the source's pixel shape against the
+     * comp's, and an enabled pin's own scale (`pin_scale`: its quad's area against the layer's; `pin_keyed` when its
+     * points are animated), at the comp's current time.
+     */
+    comp_scale?: { x: number; y: number; keyed: boolean; pinned: boolean; pin_scale?: number; pin_keyed?: boolean };
   };
   hidden: Array<{ index: number; id: number; name: string }>;
   show: Array<{ index: number; id: number }>;
@@ -879,11 +883,13 @@ export interface HostInfo {
  * Comp pixels per layer pixel for the patch layer (geometric mean of the two axes), so a size measured in comp
  * pixels can be turned into the layer pixels that Gaussian Blur and Mask Feather work in. 1 when the host did not say.
  */
-export function layerCompScale(layer: HostInfo["layer"]): { scale: number; pinned: boolean; keyed: boolean } {
+export function layerCompScale(layer: HostInfo["layer"]): { scale: number; pinned: boolean; keyed: boolean; pinScale: number | null; pinKeyed: boolean } {
   const cs = layer.comp_scale;
   const pinned = Boolean(cs?.pinned ?? layer.pinned);
-  if (!cs || !(cs.x > 1e-3) || !(cs.y > 1e-3) || !Number.isFinite(cs.x) || !Number.isFinite(cs.y)) return { scale: 1, pinned, keyed: Boolean(cs?.keyed) };
-  return { scale: Math.sqrt(cs.x * cs.y), pinned, keyed: cs.keyed };
+  const pinScale = typeof cs?.pin_scale === "number" && Number.isFinite(cs.pin_scale) && cs.pin_scale > 0 ? cs.pin_scale : null;
+  const pinKeyed = cs?.pin_keyed === true;
+  if (!cs || !(cs.x > 1e-3) || !(cs.y > 1e-3) || !Number.isFinite(cs.x) || !Number.isFinite(cs.y)) return { scale: 1, pinned, keyed: Boolean(cs?.keyed), pinScale, pinKeyed };
+  return { scale: Math.sqrt(cs.x * cs.y), pinned, keyed: cs.keyed, pinScale, pinKeyed };
 }
 
 /** The index of one of this group's own effects on the patch layer, or null. Uses the host's full scan when it has one. */
@@ -2662,7 +2668,8 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
   const ls = layerCompScale(info.layer);
   if (args.sharpness || args.edge) {
     if (Math.abs(ls.scale - 1) > 0.02) notes.push(`The patch layer is scaled to ${r3(ls.scale)}x in the comp (transform and parents), so the comp-pixel sigma and mask feather are divided by it before they are written (a part that is not planned, or a dry_run, writes nothing).`);
-    if (ls.pinned) notes.push("The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, and the pin's own scale (source quad to destination quad) is not measured, so the blur may be too strong or too weak by that scale. Check it by eye or use a transform-based placement.");
+    if (ls.pinned && ls.pinScale !== null) notes.push(`The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, so the pin's own scale (${r3(ls.pinScale)}: its quad's area against the layer's, at the comp's current time) is counted${ls.pinKeyed ? "; its points are animated, so a pin that shrinks or grows a lot over the shot gets one blur for all of it" : ""}.`);
+    else if (ls.pinned) notes.push("The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, and the pin's own scale (source quad to destination quad) could not be read, so the blur may be too strong or too weak by that scale. Check it by eye or use a transform-based placement.");
     if (ls.keyed) notes.push("The patch layer's Scale (or a parent's) is animated or expression-driven: the scale at the comp's current time was used for the whole shot.");
   }
 
@@ -2885,7 +2892,7 @@ export const patchfitTools: ToolDefinition<any>[] = [
       "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: compares the Laplacian energy of the patch interior with the plate's in the ring on sampled frames and finds the Gaussian sigma that brings the patch to the plate's detail; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). " +
       "Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. " +
       "Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. " +
-      "Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents' (the scale at the comp's current time); a pin effect's own scale and 3D or camera scale are not measured, and the result warns for a pinned layer. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " +
+      "Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AePatchFinishSchema,
     handler: async (args: AePatchFinishArgs, ctx) => {

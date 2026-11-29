@@ -1388,6 +1388,35 @@ describe("patchfit.jsx: patchfitInfo", () => {
     expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.keyed).toBe(true);
   });
 
+  it("counts a pin's own scale (its quad's area) and the source's pixel shape against the comp's", () => {
+    const s = scene();
+    const w = Number((s.patch.source as any).width);
+    const h = Number((s.patch.source as any).height);
+    const fx = s.patch.property("ADBE Effect Parade") as any;
+    const pt = (n: string, v: number[]) => new FakeProperty(n, "CC Power Pin-" + n, PropertyValueType.TwoD_SPATIAL, v, true);
+    // A quad of half the layer's width and height: a quarter of its area, scale 0.5.
+    const pin = new FakeGroup("CC Power Pin", "CC Power Pin", [pt("Top Left", [0, 0]), pt("Top Right", [w / 2, 0]), pt("Bottom Left", [0, h / 2]), pt("Bottom Right", [w / 2, h / 2]), new FakeProperty("Perspective", "CC Power Pin-0005", PropertyValueType.OneD, 1)]) as any;
+    pin.parentProperty = fx;
+    fx.props.push(pin);
+    let cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.pinned).toBe(true);
+    expect(cs.pin_scale).toBeCloseTo(0.5, 6);
+    expect(cs.x).toBeCloseTo(0.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // A square-pixel source in a comp of 1.5-wide pixels is 1/1.5 as wide in comp pixels.
+    (s.comp as any).pixelAspect = 1.5;
+    (s.patch.source as any).pixelAspect = 1;
+    cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.x).toBeCloseTo(0.5 / 1.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // Animated points are flagged; a switched-off pin is not counted.
+    (pin.props[0] as FakeProperty).setValueAtTime(0, [0, 0]);
+    (pin.props[0] as FakeProperty).setValueAtTime(1, [5, 5]);
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_keyed).toBe(true);
+    pin.enabled = false;
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_scale).toBeUndefined();
+  });
+
   it("switches more layers off with hide_layers", () => {
     const s = scene();
     const out = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id }, hide_layers: [{ id: s.plate.id }] });
@@ -2447,6 +2476,14 @@ describe("wave 4 review fixes: patchfit", () => {
     // The comp-pixel sigma does not depend on the layer's scale.
     expect(small.measured.sharpness.sigma_px[0].sigma).toBeCloseTo(one.measured.sharpness.sigma_px[0].sigma, 3);
     expect(big.measured.sharpness.sigma_px[0].sigma).toBeCloseTo(one.measured.sharpness.sigma_px[0].sigma, 3);
+  });
+
+  it("divides by a pin's own scale when the host read it, and says so", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { masks: [MASK], comp_scale: { x: 0.4, y: 0.4, keyed: false, pinned: true, pin_scale: 0.4, pin_keyed: true } } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, sharpness: false, edge: true, track: movingTrack("trk_pf_pinscale", 2) }), ae.ctx)) as Out;
+    expect(out.notes.join(" ")).toMatch(/pin's own scale \(0\.4: its quad's area/);
+    expect(out.notes.join(" ")).toMatch(/points are animated/);
+    expect(out.measured.edge.layer_scale).toBe(0.4);
   });
 
   it("still reports the scale notes when only the edge is matched", async () => {
