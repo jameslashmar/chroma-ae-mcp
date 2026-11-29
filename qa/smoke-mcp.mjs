@@ -1767,6 +1767,13 @@ async function main() {
     if (r.ok === true) {
       r = await call("ae_occluder_matte", { ...occArgs, replace_existing: true, expect });
       check("ae_occluder_matte (replace_existing: its own layers left out of the plate, then replaced)", r.ok === true && r.write?.replaced === true && r.write?.receipt?.matches === true, `${js(r.occluder, 120)}; ${why(r)}`);
+      // Behind glass: the parts rigid with the track kept in front, the reflections as a layer in Add mode, nothing searched for in passing.
+      r = await call("ae_occluder_matte", { ...occArgs, name: "Glass", moving: false, fixed: true, reflections: true, expect });
+      check(
+        "ae_occluder_matte (behind glass: fixed parts, a REFLECTIONS layer in Add mode, moving off)",
+        r.ok === true && r.write?.receipt?.matches === true && typeof r.fixed?.px_at_ref === "number" && fs.existsSync(String(r.reflections?.folder)),
+        `${js(r.fixed, 80)}; ${js(r.reflections, 160)}; ${why(r)}`
+      );
     }
   }
 
