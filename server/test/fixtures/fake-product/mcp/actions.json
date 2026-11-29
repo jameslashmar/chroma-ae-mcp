@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "product": "fake_gulp",
+  "name": "Fake Gulp",
+  "version": "2.2.0",
+  "panel_extension_id": "com.chroma.test.fakegulp.panel",
+  "actions": [
+    {
+      "name": "scan_folder",
+      "title": "Scan a render folder",
+      "description": "Reads a render folder and reports the shots, passes and frame ranges it holds. Changes nothing.",
+      "writes": false,
+      "timeout_ms": 120000,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "folder": { "type": "string", "description": "Absolute path of the render folder." },
+          "depth": { "type": "integer", "minimum": 0, "maximum": 6, "description": "How many folder levels to search." },
+          "read_headers": { "type": "boolean", "description": "Open each file to read its header." }
+        },
+        "required": ["folder"],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "shots": { "type": "array", "items": { "type": "object" } },
+          "passes": { "type": "array", "items": { "type": "string" } },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "import_shot",
+      "title": "Import a shot",
+      "description": "Imports a rendered shot as a comp with one layer per pass. Changes the project.",
+      "writes": true,
+      "timeout_ms": 300000,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "folder": { "type": "string", "description": "Absolute path of the shot folder." },
+          "depth": { "type": "integer", "minimum": 0, "maximum": 6 },
+          "passes": { "type": "array", "items": { "type": "string" } },
+          "comp_name": { "type": "string" },
+          "bin_name": { "type": "string" },
+          "bin_mode": { "type": "string", "enum": ["shot", "flat"] },
+          "fps": { "type": "number", "exclusiveMinimum": 0 },
+          "start_frame": { "type": "integer", "minimum": 0 },
+          "duration_frames": { "type": "integer", "minimum": 1 },
+          "bit_depth": { "enum": ["recommended", "keep", 8, 16, 32] },
+          "depth_range": {
+            "type": "object",
+            "properties": { "near": { "type": "number" }, "far": { "type": "number" } },
+            "additionalProperties": false
+          },
+          "make_proxies": { "type": "boolean" },
+          "open_comp": { "type": "boolean" },
+          "online_only": { "type": "string", "enum": ["skip_check", "download", "fail"] },
+          "dry_run": { "type": "boolean", "description": "Report what would happen without changing the project." }
+        },
+        "required": ["folder"],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "comp_id": { "type": "integer" },
+          "comp_name": { "type": "string" },
+          "folder_id": { "type": "integer" },
+          "layers": { "type": "array", "items": { "type": "object" } },
+          "items": { "type": "array", "items": { "type": "object" } },
+          "passes": { "type": "array", "items": { "type": "string" } },
+          "aovs": { "type": "array", "items": { "type": "string" } },
+          "options": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  ]
+}

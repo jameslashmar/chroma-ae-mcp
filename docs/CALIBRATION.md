@@ -362,6 +362,35 @@ Emre looked at the finished HCW comps in AE and found green noise round the lapt
 - **Markers or fingertips.** A small blob of a non-key colour is a marker only when the screen's colour surrounds it (75% of a ring 3-5 px out, colour alone); fingertips over the cloud's edge had been taken for markers and greened.
 - **The cloud's light.** Its ring is not the surface, so `ae_patch_color_match` `measure: "inside"` reads one gain from the key-coloured pixels themselves, frame against reference: light error 0.0015 on the composite.
 
+### A photo behind a picture frame's glass (`ae_occluder_matte` `fixed`, `reflections`)
+
+HCW's picture frame: an antique pewter frame with "Baby" letters over the bottom of its opening, a brown card behind glass, the room reflected in the glass (a lamp, a door, the camera operator), the camera moving round it. The frame's border tracked 187/193 frames from frame 96; frames 0-6 (correlation 0.83-0.84 against 0.85) from frame 24, joined: 193/193, 0.13 px apart where both had a frame.
+
+| Try | What happened |
+|---|---|
+| The letters as what is far from the card's colour (a robust smooth fit, Lab) | the letters' pewter and the card are the same colour in a frame ((100, 79, 56) against (108, 78, 50)); half a letter missed |
+| ... with shading taken out (chromaticity) and only steady pixels | the letters' shine moves with the camera too (their spread over the shot up to 60 levels, the card's 55): the top of the B's loop missed |
+| ... and a pixel near the card without reflections counts as card | the card's always-reflected parts (the door) taken for letters: 70,000 px of "letters" |
+| The spots whose fine structure matches the median look in every frame (rigidity) | the letters, rim and scrolls rigid; the card behind the glass not (its reflections slide), a plain card has no structure |
+| Each frame's letter edge unmixed against the card round it | pewter over brown card came out half see-through: the edge is now the reference mask carried by the track |
+| Erosion of the rigid mask by the window's reach (2 px) | lost the thin top of the B's loop at pixel aspect 1.5; 1 px kept it |
+
+The reflections: the card's darkest look over 49 samples still had the door in it (the camera does not move far enough to clear every spot), so the surface without reflections is a smooth quadratic under that look, fitted to its darkest 30% five times. Mean reflection 33 levels, peak 242 (the lamp). The photo's exposure was set from the same fit: the card without reflections averaged 0.022 linear luma, the photo 0.084, so -1.9 stops (set to -1.5 for a print lighter than card). Left: a 1-2 px outline of the old card round the tops of the B and b on some frames (the letters' shadow on the card is rigid too).
+
+### Removing marker cards on sticks with parallax clones (HCW Markers On Sticks)
+
+Two white cards on black sticks on a lawn; the camera trucks, so the lawn behind a card shows in other frames. Per marker: the card tracked (similarity, 90 and 119 frames), a matte (card and stick, 10 px margin) on a solid larger than the comp, pinned to the card's track, and the lawn cloned from other frames through the lawn's planar track. How far the card moves against the lawn behind it over D frames decided D (the card is about 70 px wide): M1 61-226 px at +20 (too little at the start), 124-337 at +30; M2 99-173 at +20.
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The lawn track failed after frame 100 (2-6 px off its path) | the whole lawn is not one plane from there | a local lawn track round the second marker for the last stretch (75/83 frames) |
+| A stub of stick at the bottom of the frame | the matte solid was comp-sized, so its mask was cut at the layer's edge when the pin shrank it | a solid 160 px wider each side and 520 px taller |
+| The stub again, on fewer frames | the bottom 30-40 rows near the stick come from below the frame at both +30 and -20 frames: never revealed | a side clone (the same frame, 100 px over) under the time clones |
+| A card's edge as a thin line | clones stacked under one feathered matte: the lower clone shows through the upper in the feather | all of a marker's clones in one precomp, the matte applied once |
+| The clone shifted only, no perspective | `ae_cleanplate_setup` could not read the plate's matrix in a 1.5 comp | read with `any_pixel_aspect`: the Corner Pin follows the lawn's whole motion |
+
+Result: both markers gone on all checked frames (0-141), no stub, no line.
+
 ### Keeping the woman in front of the truck side (`ae_occluder_matte`)
 
 A difference matte against a clean plate lost her dark sweater over the dark wheel well and her blonde hair over the boat picture. Each step below came from looking at the frames.

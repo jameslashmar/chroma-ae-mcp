@@ -15,6 +15,7 @@ import type { ToolContext } from "./tools/common.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { captionsSkillBody, listGuidanceResources, readGuidance, reviewBody, skillBody } from "./guidance/index.js";
 import { getMcpSkill, listMcpSkillResources, listMcpSkills, readMcpSkillFile, SKILL_URI_SCHEME } from "./guidance/mcp-skills.js";
+import { getProductSkill, productSkillEntries, productSkillResources, readProductSkillFile } from "./products/skills.js";
 import {
   ALL_PROTOCOL_VERSIONS,
   cacheable,
@@ -89,7 +90,7 @@ export const SUPPORTED_PROTOCOL_VERSIONS = LEGACY_PROTOCOL_VERSIONS;
 export const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 export const SERVER_NAME = "chroma-ae-mcp";
 // Kept equal to the repo's VERSION file (test/version.test.ts checks).
-export const SERVER_VERSION = "0.8.0";
+export const SERVER_VERSION = "0.9.0";
 
 export type JsonRpcId = string | number | null;
 
@@ -223,6 +224,9 @@ async function toolsCall(
   return { result };
 }
 
+/** ttlMs of a skills answer that includes product skills: products can be installed or updated while AE runs. */
+const PRODUCT_SKILLS_TTL_MS = 10_000;
+
 const SERVER_INFO: ServerInfo = { name: SERVER_NAME, version: SERVER_VERSION };
 
 /**
@@ -279,7 +283,18 @@ async function handleModern(
     case "resources/list":
       // The skill files, named from their frontmatter (ext-skills "Resource Metadata"). The chroma-ae://guidance
       // URIs are still readable through resources/read; the legacy list keeps them.
-      return done(cacheable({ resources: listMcpSkillResources() }, "public"));
+      // Product skills (modern revision only) follow the built-in ones. They can change while AE runs, so a list
+      // that carries any is cached briefly.
+      {
+        const product = await productSkillResources(ctx);
+        return done(
+          cacheable(
+            { resources: [...listMcpSkillResources(), ...product] },
+            "public",
+            product.length > 0 ? PRODUCT_SKILLS_TTL_MS : undefined
+          )
+        );
+      }
 
     case "resources/templates/list":
       return done(cacheable({ resourceTemplates: [] }, "public"));
@@ -289,26 +304,44 @@ async function handleModern(
       if (typeof uri !== "string") {
         return respond(id, { code: -32602, message: "Invalid params: `uri` must be a string" });
       }
-      const file = uri.startsWith(SKILL_URI_SCHEME) ? readMcpSkillFile(uri) : readGuidance(uri);
+      let fromProduct = false;
+      let file: { uri: string; mimeType: string; text: string } | undefined;
+      if (uri.startsWith(SKILL_URI_SCHEME)) {
+        file = readMcpSkillFile(uri);
+        if (!file) {
+          file = await readProductSkillFile(ctx, uri);
+          fromProduct = file !== undefined;
+        }
+      } else {
+        file = readGuidance(uri);
+      }
       if (!file) {
         return respond(id, { code: -32602, message: `Resource not found: ${JSON.stringify(uri)}`, data: { uri } });
       }
-      return done(cacheable({ contents: [{ uri: file.uri, mimeType: file.mimeType, text: file.text }] }, "public"));
+      return done(
+        cacheable({ contents: [{ uri: file.uri, mimeType: file.mimeType, text: file.text }] }, "public", fromProduct ? PRODUCT_SKILLS_TTL_MS : undefined)
+      );
     }
 
     case "skills/list":
-      return done(cacheable({ skills: listMcpSkills() }, "public"));
+      {
+        const product = await productSkillEntries(ctx);
+        const skills = [...listMcpSkills(), ...product];
+        if (product.length > 0) skills.sort((a, b) => (a.frontmatter.name < b.frontmatter.name ? -1 : a.frontmatter.name > b.frontmatter.name ? 1 : 0));
+        return done(cacheable({ skills }, "public", product.length > 0 ? PRODUCT_SKILLS_TTL_MS : undefined));
+      }
 
     case "skills/get": {
       const uri = params.uri;
       if (typeof uri !== "string") {
         return respond(id, { code: -32602, message: "Invalid params: `uri` must be a string" });
       }
-      const skill = getMcpSkill(uri);
+      const builtin = getMcpSkill(uri);
+      const skill = builtin ?? (await getProductSkill(ctx, uri));
       if (!skill) {
         return respond(id, { code: -32602, message: `No skill is served at ${uri}`, data: { uri } });
       }
-      return done(cacheable({ skill }, "public"));
+      return done(cacheable({ skill }, "public", builtin ? undefined : PRODUCT_SKILLS_TTL_MS));
     }
 
     default:

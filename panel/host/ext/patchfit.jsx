@@ -238,7 +238,67 @@
     }
   }
 
-  // Comp pixels per layer pixel through the layer's Scale and its parents' (the pin effect's own scale is not in it).
+  // A pin effect's own scale at time t: the area of its four points (UL, UR, LL, LR: the effect's first four 2D
+  // points, in the layer's pixels) against the layer's, square-rooted. null without an enabled pin or a quad.
+  function pinScale(layer, t) {
+    var fxs = effectGroup(layer);
+    if (!fxs) return null;
+    var w = Number(layer.width);
+    var h = Number(layer.height);
+    if (!(w > 0 && h > 0) && layer.source) {
+      w = Number(layer.source.width);
+      h = Number(layer.source.height);
+    }
+    if (!(w > 0 && h > 0)) return null;
+    for (var i = 1; i <= fxs.numProperties; i++) {
+      var fx = fxs.property(i);
+      if (fx.matchName !== "ADBE Corner Pin" && fx.matchName !== "CC Power Pin") continue;
+      var on = true;
+      try {
+        on = fx.enabled !== false;
+      } catch (eOn) {
+        on = true;
+      }
+      if (!on) continue;
+      var pts = [];
+      var keyed = false;
+      for (var j = 1; j <= fx.numProperties && pts.length < 4; j++) {
+        var p = fx.property(j);
+        var pvt = null;
+        try {
+          pvt = p.propertyValueType;
+        } catch (ePvt) {
+          pvt = null;
+        }
+        if (pvt !== PropertyValueType.TwoD_SPATIAL && pvt !== PropertyValueType.TwoD) continue;
+        var v;
+        try {
+          v = p.valueAtTime(t, false);
+        } catch (eV) {
+          v = undefined;
+        }
+        if (!isArr(v) || !isNum(v[0]) || !isNum(v[1])) return null;
+        pts.push([v[0], v[1]]);
+        if (p.numKeys > 0 || p.expressionEnabled === true) keyed = true;
+      }
+      if (pts.length < 4) return null;
+      var q = [pts[0], pts[1], pts[3], pts[2]];
+      var a = 0;
+      for (var k = 0; k < 4; k++) {
+        var p0 = q[k];
+        var p1 = q[(k + 1) % 4];
+        a += p0[0] * p1[1] - p1[0] * p0[1];
+      }
+      a = Math.abs(a) / 2;
+      if (!(a > 0)) return null;
+      return { scale: Math.sqrt(a / (w * h)), keyed: keyed };
+    }
+    return null;
+  }
+
+  // Comp pixels per layer pixel through the layer's Scale and its parents', the pin effect's own scale (the area of
+  // its quad), and the source's pixel shape against the comp's (a square-pixel still in a comp of 1.5-wide pixels is
+  // 1/1.5 as wide in comp pixels).
   function compScale(layer) {
     var sx = 1;
     var sy = 1;
@@ -275,7 +335,28 @@
       l = par;
       depth++;
     }
-    return { x: sx, y: sy, keyed: keyed, pinned: pinned(layer) };
+    var cpa = 1;
+    var lpa = null;
+    try {
+      cpa = Number(layer.containingComp.pixelAspect) || 1;
+    } catch (eCpa) {
+      cpa = 1;
+    }
+    try {
+      lpa = layer.source && isNum(Number(layer.source.pixelAspect)) && Number(layer.source.pixelAspect) > 0 ? Number(layer.source.pixelAspect) : null;
+    } catch (eLpa) {
+      lpa = null;
+    }
+    if (lpa !== null) sx = (sx * lpa) / cpa;
+    var out = { x: sx, y: sy, keyed: keyed, pinned: pinned(layer) };
+    var ps = out.pinned ? pinScale(layer, t) : null;
+    if (ps) {
+      out.x = out.x * ps.scale;
+      out.y = out.y * ps.scale;
+      out.pin_scale = ps.scale;
+      if (ps.keyed) out.pin_keyed = true;
+    }
+    return out;
   }
 
   function removeQuietly(layer, name) {

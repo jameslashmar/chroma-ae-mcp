@@ -315,8 +315,18 @@ describe("the ring fit", () => {
     const fit = fitInside(bref, handed, set, translate(5, 0), 1, key, { minVisible: 0.4 });
     near(fit.gain[1], 0.8, 0.02);
     expect(fit.pixels).toBeLessThan(0.75 * set.idx.length);
-    // Not a key colour; covered; lost.
-    expect(insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)).toBeNull();
+    // Not a key colour: a bright surface is read by its own brightest part (a white plate), a dark one not at all.
+    const faceKey = insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)!;
+    expect(faceKey.dom).toBe(0);
+    expect(faceKey.level).toBeGreaterThan(40);
+    expect(insideKeyOf(image(W, H, () => 20), set)).toBeNull();
+    // A white plate whose light drops to 0.8, read on its face, with dark letters on it that stay out of the count.
+    const plate = (x: number, y: number, c: number, g = 1) => (Math.abs((x % 12) - 6) < 2 ? 40 : 230) * g + 0 * y + 0 * c;
+    const pref = image(W, H, (x, y, c) => plate(x, y, c));
+    const pk = insideKeyOf(pref, set)!;
+    expect(pk.dom).toBe(0);
+    near(fitInside(pref, image(W, H, (x, y, c) => plate(x, y, c, 0.8)), set, translate(0, 0), 1, pk, { minVisible: 0.4 }).gain[0], 0.8, 0.02);
+    // Covered; lost.
     const covered = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? [200, 150, 120][c] : board(x, y, c)));
     expect(fitInside(bref, covered, set, translate(0, 0), 1, key, { minVisible: 0.4 }).reason).toMatch(/key colour in both frames/);
     expect(fitInside(bref, bref, set, null, 1, key, { minVisible: 0.4 }).reason).toMatch(/lost/);
@@ -871,10 +881,12 @@ describe("ae_patch_color_match", () => {
     expect(out.verify.light_error_after).toBeLessThan(0.03);
     expect(out.verify.improved).toBe(true);
     expect(out.verify.after.every((r: any) => typeof r.ratio === "number" && typeof r.expected === "number")).toBe(true);
-    // Refused where the region is not a key colour.
+    // A surface with no key colour is read by its own bright face; a dark one is refused.
     const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
-    expect(grey.ok).toBe(false);
-    expect(grey.message).toMatch(/not a green or blue key colour/);
+    expect(grey.ok).toBe(true);
+    const dark = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: { plate: () => 20, patch: () => 20 } }).ctx)) as Out;
+    expect(dark.ok).toBe(false);
+    expect(dark.message).toMatch(/neither a green or blue key colour nor a bright face/);
   });
 
   it("follows a moving shot through the track", async () => {
@@ -993,11 +1005,14 @@ describe("ae_patch_color_match", () => {
     // dry_run does not care about either.
     const dry = (await h(colorArgs({ dry_run: true }), own.ctx)) as Out;
     expect(dry.ok).toBe(true);
-    // A colour fit counts comp pixels whatever their shape (DVCPRO HD's 1.5); grain sizes do not, so grain refuses.
+    // Comp pixels of any shape (DVCPRO HD's 1.5): a colour fit counts them as they are, and grain and blur are
+    // measured and set in them (the plate's own grain is in them too); the result says so.
     const pa = fakeAe({ scene: driftScene(), pixelAspect: 1.5 });
-    expect(((await h(colorArgs({ dry_run: true }), pa.ctx)) as Out).ok).toBe(true);
+    const paOut = (await h(colorArgs({ dry_run: true }), pa.ctx)) as Out;
+    expect(paOut.ok).toBe(true);
+    expect(paOut.pixel_aspect_note).toMatch(/1.5 times as wide/);
     const grainPa = (await tool("ae_patch_grain").handler(AePatchGrainSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg }), fakeAe({ scene: driftScene(), pixelAspect: 1.5 }).ctx)) as Out;
-    expect(grainPa.message).toMatch(/pixel aspect/);
+    expect(String(grainPa.message ?? "")).not.toMatch(/pixel aspect/);
     const part = (await h(colorArgs({ max_renders: 4 }), fakeAe({ scene: driftScene() }).ctx)) as Out;
     const wrongComp = (await h(AePatchColorMatchSchema.parse({ comp_id: 2, continue_id: part.continue_id, expect: expectArg }), ae.ctx)) as Out;
     expect(wrongComp.error).toBe("bad_args");
@@ -1212,6 +1227,13 @@ describe("ae_patch_finish", () => {
     expect(out.plan.layer_switches?.motion_blur).toBeUndefined();
   });
 
+  it("adds no second CC Force Motion Blur where the pin already has one (ae_screen_replace's)", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { pinned: true, effects: [{ index: 1, name: "CC Power Pin", matchName: "CC Power Pin" }, { index: 2, name: "CC Force Motion Blur", matchName: "CC Force Motion Blur" }] } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, track: movingTrack("trk_pf_fin3b", 4), sharpness: false, edge: false }), ae.ctx)) as Out;
+    expect(out.plan.force_motion_blur).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/already has CC Force Motion Blur/);
+  });
+
   it("does not match motion blur without a track, or for a slow shot, and reports a layer with no masks", async () => {
     const ae = fakeAe({ scene: finishScene() });
     const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true }), ae.ctx)) as Out;
@@ -1364,6 +1386,35 @@ describe("patchfit.jsx: patchfitInfo", () => {
     (s.plate.property("ADBE Transform Group") as any).property("ADBE Scale").setValueAtTime(0, [80, 80, 100]);
     (s.plate.property("ADBE Transform Group") as any).property("ADBE Scale").setValueAtTime(1, [90, 90, 100]);
     expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.keyed).toBe(true);
+  });
+
+  it("counts a pin's own scale (its quad's area) and the source's pixel shape against the comp's", () => {
+    const s = scene();
+    const w = Number((s.patch.source as any).width);
+    const h = Number((s.patch.source as any).height);
+    const fx = s.patch.property("ADBE Effect Parade") as any;
+    const pt = (n: string, v: number[]) => new FakeProperty(n, "CC Power Pin-" + n, PropertyValueType.TwoD_SPATIAL, v, true);
+    // A quad of half the layer's width and height: a quarter of its area, scale 0.5.
+    const pin = new FakeGroup("CC Power Pin", "CC Power Pin", [pt("Top Left", [0, 0]), pt("Top Right", [w / 2, 0]), pt("Bottom Left", [0, h / 2]), pt("Bottom Right", [w / 2, h / 2]), new FakeProperty("Perspective", "CC Power Pin-0005", PropertyValueType.OneD, 1)]) as any;
+    pin.parentProperty = fx;
+    fx.props.push(pin);
+    let cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.pinned).toBe(true);
+    expect(cs.pin_scale).toBeCloseTo(0.5, 6);
+    expect(cs.x).toBeCloseTo(0.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // A square-pixel source in a comp of 1.5-wide pixels is 1/1.5 as wide in comp pixels.
+    (s.comp as any).pixelAspect = 1.5;
+    (s.patch.source as any).pixelAspect = 1;
+    cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.x).toBeCloseTo(0.5 / 1.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // Animated points are flagged; a switched-off pin is not counted.
+    (pin.props[0] as FakeProperty).setValueAtTime(0, [0, 0]);
+    (pin.props[0] as FakeProperty).setValueAtTime(1, [5, 5]);
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_keyed).toBe(true);
+    pin.enabled = false;
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_scale).toBeUndefined();
   });
 
   it("switches more layers off with hide_layers", () => {
@@ -2425,6 +2476,14 @@ describe("wave 4 review fixes: patchfit", () => {
     // The comp-pixel sigma does not depend on the layer's scale.
     expect(small.measured.sharpness.sigma_px[0].sigma).toBeCloseTo(one.measured.sharpness.sigma_px[0].sigma, 3);
     expect(big.measured.sharpness.sigma_px[0].sigma).toBeCloseTo(one.measured.sharpness.sigma_px[0].sigma, 3);
+  });
+
+  it("divides by a pin's own scale when the host read it, and says so", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { masks: [MASK], comp_scale: { x: 0.4, y: 0.4, keyed: false, pinned: true, pin_scale: 0.4, pin_keyed: true } } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, sharpness: false, edge: true, track: movingTrack("trk_pf_pinscale", 2) }), ae.ctx)) as Out;
+    expect(out.notes.join(" ")).toMatch(/pin's own scale \(0\.4: its quad's area/);
+    expect(out.notes.join(" ")).toMatch(/points are animated/);
+    expect(out.measured.edge.layer_scale).toBe(0.4);
   });
 
   it("still reports the scale notes when only the edge is matched", async () => {

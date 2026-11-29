@@ -19,6 +19,7 @@ import { familyTool, listedTools } from "./tool-families.js";
 import { AGENT_SAFETY_GUIDANCE, formatToolError, formatToolResponse, toolInputSchema, type ToolContext, type ToolDefinition } from "./tools/common.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { recordUsage, resultCharsOf } from "./usage-log.js";
+import { findProductActionTool, isProductActionName, productActionTools, productCallArguments, type ProductActionTool } from "./products/action-entries.js";
 
 /**
  * The three meta-tools of the core toolset. ae_search_tools and ae_get_tool_schema run in Node
@@ -109,7 +110,7 @@ export function nameMatcher(pattern: string): (name: string) => boolean {
 
 // ---------- ae_search_tools ----------
 
-async function runSearch(args: z.infer<typeof SearchArgs>, usage: MetaUsage): Promise<ToolCallResult> {
+async function runSearch(args: z.infer<typeof SearchArgs>, ctx: ToolContext, usage: MetaUsage): Promise<ToolCallResult> {
   const detail = args.detail ?? "summary";
   const limit = args.limit ?? 8;
   const offset = args.offset ?? 0;
@@ -117,11 +118,13 @@ async function runSearch(args: z.infer<typeof SearchArgs>, usage: MetaUsage): Pr
   const pattern = (args.pattern ?? "").trim();
   const group = (args.group ?? "").trim();
 
+  const productTools = await productActionTools(ctx);
   if (!query && !pattern && !group) {
     return formatToolResponse({
       total_tools: listedTools().length,
       listed_directly: CORE_TOOL_NAMES.length,
-      groups: groupCounts(),
+      groups: groupCounts(productTools.length),
+      ...(productTools.length > 0 ? { product_actions: productTools.length } : {}),
       next: "Call again with `query` (keywords), `pattern` (a name fragment, ^ and $ anchor it) and/or `group`. Then ae_get_tool_schema { name }, then ae_invoke_tool { name, arguments }.",
     });
   }
@@ -133,11 +136,12 @@ async function runSearch(args: z.infer<typeof SearchArgs>, usage: MetaUsage): Pr
   const matches = pattern ? nameMatcher(pattern) : null;
   // A family matches a name pattern through its own name or any of its actions' old names (^ae_track_ finds ae_track).
   const nameMatches = (t: ToolDefinition<any>) => !matches || matches(t.name) || !!familyTool(t.name)?.members.some((m) => matches(m.tool.name));
-  const candidates = listedTools().filter((t) => (!group || groupOf(t.name) === group) && nameMatches(t));
+  const candidates: ToolDefinition<any>[] = [...listedTools(), ...productTools].filter((t) => (!group || groupOf(t.name) === group) && nameMatches(t));
+  const productNames = new Set(productTools.map((t) => t.name));
   let ordered: Array<{ name: string; tool: ToolDefinition<any>; score?: number }>;
   if (query) {
     const allowed = new Set(candidates.map((t) => t.name));
-    ordered = rankTools(query, allowed).map((r) => ({ name: r.tool.name, tool: r.tool, score: Math.round(r.score * 100) / 100 }));
+    ordered = rankTools(query, allowed, productTools).map((r) => ({ name: r.tool.name, tool: r.tool, score: Math.round(r.score * 100) / 100 }));
   } else {
     ordered = candidates.map((t) => ({ name: t.name, tool: t }));
   }
@@ -154,10 +158,12 @@ async function runSearch(args: z.infer<typeof SearchArgs>, usage: MetaUsage): Pr
 
   const page: Array<Record<string, unknown>> = [];
   for (const o of ordered.slice(offset, offset + limit)) {
+    const isProduct = productNames.has(o.name);
     const entry: Record<string, unknown> = {
       name: o.name,
       group: groupOf(o.name) ?? null,
       call: CORE_SET.has(o.name) ? "direct" : "ae_invoke_tool",
+      ...(isProduct ? { runs: "ae_product_call", writes: (o.tool as ProductActionTool).writes } : {}),
       summary: firstSentences(stripSafety(o.tool.description), 220),
     };
     const fam = familyTool(o.name);
@@ -208,7 +214,7 @@ async function runSearch(args: z.infer<typeof SearchArgs>, usage: MetaUsage): Pr
 
 // ---------- ae_get_tool_schema ----------
 
-async function runGetSchema(args: z.infer<typeof SchemaArgs>): Promise<ToolCallResult> {
+async function runGetSchema(args: z.infer<typeof SchemaArgs>, ctx: ToolContext): Promise<ToolCallResult> {
   const wanted: string[] = [];
   if (args.name) wanted.push(args.name);
   if (args.names) for (const n of args.names) if (!wanted.includes(n)) wanted.push(n);
@@ -222,6 +228,17 @@ async function runGetSchema(args: z.infer<typeof SchemaArgs>): Promise<ToolCallR
   for (const name of wanted) {
     const t = findTool(name);
     if (!t) {
+      const pa = await findProductActionTool(ctx, name);
+      if (pa) {
+        if (total > SCHEMA_OUTPUT_SOFT_MAX) {
+          omitted.push(pa.name);
+          continue;
+        }
+        const entry = { name: pa.name, group: "products", call: "ae_invoke_tool", runs: "ae_product_call", description: pa.description, inputSchema: toolInputSchema(pa) };
+        total += JSON.stringify(entry).length;
+        tools.push(entry);
+        continue;
+      }
       notFound.push({ name: oneLine(name, NAME_MAX), closest: closestToolNames(name) });
       continue;
     }
@@ -269,7 +286,21 @@ async function runInvoke(args: z.infer<typeof InvokeArgs>, ctx: ToolContext, opt
     return response;
   }
   if (!findTool(args.name)) {
-    const why = `Unknown tool: ${name}. Closest names: ${closestToolNames(args.name).join(", ")}. Use ae_search_tools to find a tool.`;
+    const pa = await findProductActionTool(ctx, args.name);
+    if (pa) {
+      const mapped = productCallArguments(pa, args.arguments);
+      if (!mapped.ok) {
+        ctx.log?.("err", `tool ae_invoke_tool failed (0ms): ${oneLine(mapped.message, 200)}`);
+        const response = formatToolError(new Error(mapped.message));
+        recordUsage(ctx, { tool: "ae_product_call", ms: 0, ok: false, errorKind: "invalid_args", error: mapped.message, resultChars: resultCharsOf(response), ...base });
+        return response;
+      }
+      return callTool("ae_product_call", mapped.args, ctx, { toolset: opts.toolset, client: opts.client, via: "ae_invoke_tool" });
+    }
+    const productShaped = isProductActionName(args.name);
+    const why = productShaped
+      ? `Unknown tool: ${name}. No installed Chroma product has that action; ae_products lists them.`
+      : `Unknown tool: ${name}. Closest names: ${closestToolNames(args.name).join(", ")}. Use ae_search_tools to find a tool.`;
     ctx.log?.("err", `tool ae_invoke_tool failed (0ms): ${why}`);
     const response = formatToolError(new Error(why));
     recordUsage(ctx, { tool: name, ms: 0, ok: false, errorKind: "unknown_tool", error: why, resultChars: resultCharsOf(response), ...base });
@@ -284,6 +315,7 @@ async function runInvoke(args: z.infer<typeof InvokeArgs>, ctx: ToolContext, opt
 const SEARCH_DESCRIPTION =
   `Find tools: ${listedTools().length} After Effects tools exist but only ${CORE_TOOL_NAMES.length} are listed, so search the rest here. ` +
   "Give `query` (keywords, e.g. 'remove object from shot', 'captions', 'track'), `pattern` (a name fragment, not a regex: ^ anchors the start and $ the end, e.g. ^ae_track) and/or `group`; an empty call lists the groups; `offset` pages. " +
+  "Also finds the actions of installed Chroma products (gulp.scan_folder), run with ae_invoke_tool. " +
   "Then ae_get_tool_schema { name } for the full schema and ae_invoke_tool { name, arguments } to call it. Never touches After Effects.";
 
 const GET_SCHEMA_DESCRIPTION =
@@ -316,7 +348,7 @@ export const META_TOOLS: MetaTool[] = [
     schema: SearchArgs,
     unknownFieldHint: "Allowed fields: query, pattern, group, limit, offset, detail.",
     logsItself: true,
-    run: (a, _ctx, _o, u) => runSearch(a, u),
+    run: (a, ctx, _o, u) => runSearch(a, ctx, u),
   },
   {
     name: "ae_get_tool_schema",
@@ -332,7 +364,7 @@ export const META_TOOLS: MetaTool[] = [
     schema: SchemaArgs,
     unknownFieldHint: "Allowed fields: name, names.",
     logsItself: true,
-    run: (a) => runGetSchema(a),
+    run: (a, ctx) => runGetSchema(a, ctx),
   },
   {
     name: "ae_invoke_tool",

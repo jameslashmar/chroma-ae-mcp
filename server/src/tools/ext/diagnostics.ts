@@ -18,6 +18,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { renderGate, renderGateMessage } from "../../render-gate.js";
 import { dataDirOf, type ToolContext, type ToolDefinition } from "../common.js";
 import { formatBackupTimestamp } from "../mutate.js";
+import { productDiagnostics } from "../../products/action-entries.js";
 import { describeBlockingDialogs, locateToolScript } from "./dialogs.js";
 
 export type ServiceInfo = Record<string, unknown> & {
@@ -225,6 +226,7 @@ export async function writeDiagnostics(
   const ae = await aeStatusWithin(ctx, opts.aeWaitMs ?? AE_STATUS_WAIT_MS);
   const dialogs = opts.includeDialogs === false ? [] : await describeBlockingDialogs();
   const quarantine = ctx.quarantine.list();
+  const products = await productDiagnostics(ctx);
   const logText = readIfExists(serviceInfo?.rotatedLogPath) + readIfExists(serviceInfo?.logPath);
   const log = redact(tailLines(logText, opts.logLines ?? DEFAULT_LOG_LINES), token);
   const { tokenPath: _omit, ...service } = serviceInfo ?? {};
@@ -238,6 +240,8 @@ export async function writeDiagnostics(
     service_in_flight: (service as { inFlight?: unknown }).inFlight ?? null,
     write_queue: { depth: ctx.queue.depth, in_flight: ctx.queue.inFlight },
     quarantined: quarantine.length,
+    products: Array.isArray(products.products) ? products.products.length : 0,
+    product_manifests_rejected: Array.isArray(products.rejected) ? products.rejected.length : 0,
     open_dialogs: dialogs.length,
     render_gate: renderGate.active(),
     startup_code: startupCode,
@@ -248,6 +252,7 @@ export async function writeDiagnostics(
     ["Startup", startup],
     ["After Effects", ae],
     ["Quarantine", quarantine],
+    ["Products", products],
     ["Settings", ctx.settings?.get() ?? null],
     ["Open popups", dialogs.map((d) => ({ ...(d as object), screenshot_path: (d as { screenshot_path?: string }).screenshot_path }))],
     ["System", { platform: process.platform, release: os.release(), arch: process.arch, node: process.version }],

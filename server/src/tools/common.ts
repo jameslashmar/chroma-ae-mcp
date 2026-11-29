@@ -63,12 +63,17 @@ export interface CepExtensionInfo {
   id: string;
   name: string;
   mainPath?: string;
+  basePath?: string;
   type?: string;
 }
 
 export interface CepBridge {
   listExtensions(): Promise<CepExtensionInfo[]> | CepExtensionInfo[];
   openExtension(id: string): Promise<boolean> | boolean;
+  /** Dispatches a CEP event in APPLICATION scope with `data` (a JSON string). Absent on an older panel service. */
+  dispatchEvent?(type: string, data: string): boolean;
+  /** Listens for a CEP event type; the handler gets event.data as CEP delivers it. Returns a function that removes the listener. */
+  addEventListener?(type: string, handler: (data: unknown) => void): () => void;
 }
 
 export interface ToolContext {

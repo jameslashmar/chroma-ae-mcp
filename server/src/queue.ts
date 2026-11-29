@@ -68,10 +68,39 @@ export class SingleWriterQueue {
   private waiting: Waiter[] = [];
   private readonly maxWaitMs: number;
   private guard: QueueWaitGuard | null = null;
+  private extraGuards: QueueWaitGuard[] = [];
 
   /** The panel host sets it: a waiter is refused while a popup blocks AE (see ae-activity.describePopupBlock). */
   setWaitGuard(guard: QueueWaitGuard | null): void {
     this.guard = guard;
+  }
+
+  /**
+   * Adds a wait guard next to the primary one (setWaitGuard keeps its own meaning). Every guard is asked
+   * in turn (the primary first, then these in the order they were added); the first refusal wins.
+   * Returns the function that removes this guard again.
+   */
+  addWaitGuard(guard: QueueWaitGuard): () => void {
+    this.extraGuards.push(guard);
+    return () => {
+      const i = this.extraGuards.indexOf(guard);
+      if (i >= 0) this.extraGuards.splice(i, 1);
+    };
+  }
+
+  /** The first refusal of the guards in force now, or null. A guard that throws or rejects counts as "keep waiting". */
+  private async askGuards(op: string): Promise<Error | null> {
+    const all = this.guard ? [this.guard, ...this.extraGuards] : [...this.extraGuards];
+    for (const g of all) {
+      let refusal: Error | null = null;
+      try {
+        refusal = await g(op);
+      } catch {
+        refusal = null;
+      }
+      if (refusal) return refusal;
+    }
+    return null;
   }
 
   constructor(opts: { maxWaitMs?: number } = {}) {
@@ -140,14 +169,12 @@ export class SingleWriterQueue {
 
       this.waiting.push(waiter);
 
-      const guard = this.guard;
-      if (guard) {
+      if (this.guard || this.extraGuards.length > 0) {
         let checking = false;
         const check = (): void => {
           if (waiter.done || checking) return;
           checking = true;
-          guard(op)
-            .catch(() => null)
+          this.askGuards(op)
             .then((refusal) => {
               checking = false;
               if (!refusal || waiter.done) return;

@@ -44,10 +44,12 @@ This is an internal Chroma tool, not a consumer product.
 
 ## Status
 
-**v0.7.4, released 2026-11-21** (signed ZXP on the [v0.7.4 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.7.4)). The panel updates itself from GitHub releases (see [Updates](#updates)).
+**v0.9.0, released 2026-11-29** (signed ZXP on the [v0.9.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.9.0)). The panel updates itself from GitHub releases (see [Updates](#updates)).
 
-- **188 tools** (listed as 136: 19 families with an `action` field stand in for 71 of them, and the old names still answer), all through the build, 6,339 unit tests and the ExtendScript lint; CI also runs the in-panel MCP end to end on AE's own Node (17.7.2).
-- Live-tested on AE 26.2.1 and 26.3 on Windows; the 0.6.0 motion guidance and captions the core of 0.7.0 (render in AE, busy handling, dialogs, batch import, layouts) and the 0.7.1 changes (rendering chosen queue items, following a render, the core toolset per client, the Media Encoder warnings) were checked live on AE 26.3, and the 0.7.4 changes (the Store token fix and the new panel layout) on AE 26.2.1. macOS should work but is untested in After Effects; the unit tests pass on macOS in CI.
+- **138 tools** in all. Every client gets the core list of 37 by default: 34 everyday tools plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`, which reach the rest. All of it passes the build, 6,906 unit tests and the ExtendScript lint; CI also runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **New in 0.9.0:** other Chroma products, Gulp first, plug in with their own actions and skills (`ae_products`, `ae_product_call`; see [Other Chroma products](#tools)). Gulp's side ships in Gulp 2.2.0.
+- **In 0.8.0:** write outcomes and idempotency keys, `ae_plan`, popups answered as they appear, MCP 2026-07-28 with Skills over MCP (`/chroma-ae:<skill>` in Claude Code), and a Code Mode switch.
+- **Live-tested:** each release on AE 26.3 on Windows (0.8.0 also on AE 27.0), with the full smoke run as live evidence; 0.9.0 also in a joint test against Gulp. macOS should work but is untested in After Effects; the unit tests pass on macOS in CI.
 - Known issue: some background `aerender` jobs never start rendering; they now fail cleanly after 3 attempts. With 6 or more CEP extensions that start by themselves in AE, the aerender tools refuse straight away instead (see [Troubleshooting](#troubleshooting)). `ae_render_queue_render` then renders inside After Effects (which locks its UI until the render ends), or, if you say yes when asked, queues the saved project in Adobe Media Encoder (`engine: media_encoder`; After Effects stays free, you check the preset in Media Encoder and press Start, and Media Encoder reports no progress back).
 
 Test details, what is open and what each release added: [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -56,14 +58,13 @@ Test details, what is open and what each release added: [docs/ROADMAP.md](docs/R
 
 Several items come from [premiere-pro-mcp](https://github.com/leancoderkavy/premiere-pro-mcp) (MIT), which solved the same problems for Premiere; details and reasons are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-**0.8.0: reliability**
-- [ ] Every write reports an outcome: `not_applied` when it was refused before touching the project, `unknown` when it failed part-way, with the safe next step (one Ctrl+Z, `ae_comp_diff`, the checkpoint).
-- [ ] Idempotency keys, so a client that times out and resends doesn't make a second layer or precomp; `ae_recent_ops` lists recent writes and how each ended.
-- [ ] Tool groups: `CHROMA_AE_MCP_TOOLSET=core,render,captions` and an explicit tool list, refusing unknown names at startup.
+**Next**
+- [ ] VoxMark through `ae_product_call` (transcribe, import and export SRT), to the same contract as Gulp.
+- [ ] Tool groups by name: `CHROMA_AE_MCP_TOOLSET=core,render,captions` and an explicit tool list, refusing unknown names at startup.
 - [ ] A render started inside AE that can be stopped, and a guard against long H.264 renders in AE (both seen in the 0.7.0 live check).
 - [ ] zod 4 (a high-severity zod 3 advisory), and the rest of the 0.7.0 live checklist.
 
-**0.9.0: delivery checks**
+**0.10.0: delivery checks**
 - [ ] `ae_verify_render` compares sampled frames of the render with the comp (black or stale frames, lost alpha, gamma shifts, wrong output module).
 - [ ] A broadcast-safe check: luma outside 16–235, chroma over EBU R103, and where in the frame.
 - [ ] Codec and colour tags read from MP4/MOV files without ffprobe (ProRes 4444 vs 422, `colr` primaries and transfer).
@@ -176,7 +177,9 @@ Full details, including what can't be undone: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Tools
 
-188 tools in 55 groups (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+190 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+
+**Other Chroma products.** Products such as Gulp publish their own actions and skills; chroma-ae finds them, lists them with `ae_products` and runs them with `ae_product_call`, with the same guard, checkpoint, queue, receipt and quarantine as its own writes, and serves their skills over MCP next to its own. The contract a product follows: [docs/PRODUCT-AUTOMATION.md](docs/PRODUCT-AUTOMATION.md).
 
 **Output format and waiting.** Tool results are compact JSON (no indentation), which keeps them small for the model. To follow a render, call `ae_render_queue_render_status` or `ae_aerender_status` once with `wait_seconds` (0-30): it answers when the job changes or an output file appears, instead of you polling.
 
@@ -215,6 +218,7 @@ Building, the dev install, releasing and QA are in [docs/DEVELOP.md](docs/DEVELO
 
 - `docs/TOOLS.md`: every tool by group, the motion guidance, and where the MCP keeps its files.
 - `docs/SKILLS.md`: the skills served over MCP (MCP 2026-07-28), how Claude Code loads them, and how to add one.
+- `docs/PRODUCT-AUTOMATION.md`: the contract between chroma-ae and other Chroma products (Gulp, VoxMark): their manifest, the CEP events, deadlines, write outcomes and skills.
 - `docs/SAFETY.md`: the safety model in full.
 - `docs/DEVELOP.md`: building, releasing and QA.
 - `docs/LIVE-EVIDENCE.md`: the live After Effects report every pull request that changes AE code must carry.

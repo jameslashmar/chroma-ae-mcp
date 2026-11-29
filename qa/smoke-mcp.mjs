@@ -1755,7 +1755,8 @@ async function main() {
   // ---------- wave 7b: keeping what passes in front of a replaced surface (ae_occluder_matte) ----------
   {
     const OC = WS.occ;
-    const trO = await call("ae_track_read", { comp_id: OC, source: { transform: { layer: { name: "Occ Ref" } } }, preview: false });
+    // A still null has no keys: its span is given (without it the read refused and the occluder steps never ran).
+    const trO = await call("ae_track_read", { comp_id: OC, source: { transform: { layer: { name: "Occ Ref" } }, start: 0, end: 0.8 }, preview: false });
     const occArgs = { comp_id: OC, insert: { name: "Occ INSERT" }, plate: { name: "Occ Plate" }, track: { track_id: trO.track_id }, region: { kind: "polygon", points: [[60, 40], [260, 40], [260, 140], [60, 140]] }, ref_time: 0, start: 0, end: 0.8, sample_every: 4, name: "Walker" };
     r = typeof trO.track_id === "string" ? await call("ae_occluder_matte", { ...occArgs, expect }) : trO;
     check(
@@ -1767,6 +1768,13 @@ async function main() {
     if (r.ok === true) {
       r = await call("ae_occluder_matte", { ...occArgs, replace_existing: true, expect });
       check("ae_occluder_matte (replace_existing: its own layers left out of the plate, then replaced)", r.ok === true && r.write?.replaced === true && r.write?.receipt?.matches === true, `${js(r.occluder, 120)}; ${why(r)}`);
+      // Behind glass: the parts rigid with the track kept in front, the reflections as a layer in Add mode, nothing searched for in passing.
+      r = await call("ae_occluder_matte", { ...occArgs, name: "Glass", moving: false, fixed: true, reflections: true, expect });
+      check(
+        "ae_occluder_matte (behind glass: fixed parts, a REFLECTIONS layer in Add mode, moving off)",
+        r.ok === true && r.write?.receipt?.matches === true && typeof r.fixed?.px_at_ref === "number" && fs.existsSync(String(r.reflections?.folder)),
+        `${js(r.fixed, 80)}; ${js(r.reflections, 160)}; ${why(r)}`
+      );
     }
   }
 

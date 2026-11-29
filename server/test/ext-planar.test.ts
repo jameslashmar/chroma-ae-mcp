@@ -725,6 +725,8 @@ interface AeOpts {
   copyStays?: boolean;
   /** A holdout matte: the copy that shows layer id 300 renders this instead of `frame`. */
   matte?: (k: number) => PNG;
+  /** The comp's pixel aspect (default 1). */
+  pixelAspect?: number;
 }
 
 function fakeAe(opts: AeOpts = {}) {
@@ -749,7 +751,7 @@ function fakeAe(opts: AeOpts = {}) {
           name: "Main",
           width: W,
           height: H,
-          pixel_aspect: 1,
+          pixel_aspect: opts.pixelAspect ?? 1,
           fps: 10,
           frame_duration: 0.1,
           duration: 1,
@@ -1226,6 +1228,24 @@ describe("ae_track_apply", () => {
     expect(out.track_id).not.toBe("trk_apply_refit");
   });
 
+  it("non-square comp pixels: pins and nulls are written (the host checks the layer's pixels), a similarity on the transform is refused", async () => {
+    stored("trk_apply_par");
+    const pin = fakeAe({ pixelAspect: 1.5 });
+    const out = (await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "corner_pin", layer: { index: 1 }, expect: expectArg }), pin.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(pin.calls.filter((c) => c.fn === "planarLayerSpace").every((c) => c.args.any_pixel_aspect === true)).toBe(true);
+    expect(pin.calls.find((c) => c.fn === "planarApply")!.args.any_pixel_aspect).toBe(true);
+    const tr = fakeAe({ pixelAspect: 1.5 });
+    const refused = (await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "transform", layer: { index: 1 }, expect: expectArg }), tr.ctx)) as Out;
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toMatch(/not square .*corner_pin or power_pin/);
+    expect(tr.fns()).not.toContain("planarApply");
+    // square pixels: the flag is not sent
+    const sq = fakeAe();
+    await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "corner_pin", layer: { index: 1 }, expect: expectArg }), sq.ctx);
+    expect(sq.calls.find((c) => c.fn === "planarApply")!.args.any_pixel_aspect).toBeUndefined();
+  });
+
   it("pins a layer: guard, read, write, separate read-back, and a receipt that matches", async () => {
     stored("trk_apply_pin");
     const { ctx, fns, calls } = fakeAe();
@@ -1540,6 +1560,26 @@ describe("planar.jsx", () => {
     child.threeDLayer = false;
     parent.threeDLayer = true;
     expect(() => A.planarLayerSpace({ comp_id: comp.id, layer: { index: child.index, id: child.id }, times: [0] })).toThrow(/3D layer/);
+  });
+
+  it("in a comp of non-square pixels, gives the space only of a layer with the comp's pixels and no rotation", () => {
+    const { project, comp, layer } = scene();
+    const l = layer("Matte");
+    comp.pixelAspect = 1.5;
+    const { A } = loadHost(project, ["planar.jsx"]);
+    const ask = () => A.planarLayerSpace({ comp_id: comp.id, layer: { index: l.index, id: l.id }, times: [0, 1], any_pixel_aspect: true });
+    expect(() => A.planarLayerSpace({ comp_id: comp.id, layer: { index: l.index, id: l.id }, times: [0] })).toThrow(/pixel aspect/);
+    (l.source as any).pixelAspect = 1;
+    expect(ask).toThrow(/its pixels are not the comp's/);
+    (l.source as any).pixelAspect = 1.5;
+    expect(ask().samples.length).toBe(2);
+    (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
+    (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
+    expect(ask).toThrow(/rotated/);
+    // the write follows the read: any_pixel_aspect lets it through, without it the comp is refused
+    expect(() => A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], expect: GUARD })).toThrow(/pixel aspect/);
+    const out = A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], any_pixel_aspect: true, expect: GUARD });
+    expect(out.written.length).toBe(1);
   });
 
   describe("planarRead", () => {

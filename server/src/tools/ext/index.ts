@@ -71,6 +71,7 @@ import { panelsTools } from "./panels.js";
 import { placementTools } from "./placement.js";
 import { preflightTools } from "./preflight.js";
 import { productionTools } from "./production.js";
+import { productsTools } from "./products.js";
 import { receiptsTools } from "./receipts.js";
 import { reframeTools } from "./reframe.js";
 import { sessionTools } from "./session.js";
@@ -160,4 +161,5 @@ export const extTools: ToolDefinition<any>[] = [
   ...projectsettingsTools,
   ...viewTools,
   ...timelineTools,
+  ...productsTools,
 ];

@@ -250,6 +250,24 @@
     }
   }
 
+  // A comp of any pixel shape, for a layer whose own pixels are comp pixels moved by its transform: its source has
+  // the comp's pixel aspect and it is not rotated at these times (AE rotates in square pixels, which the matrix here
+  // does not). Then a pin's points in the layer's pixels land where the track's comp pixels say.
+  function requireLayerPixels(comp, layer, times) {
+    var pa = Number(comp.pixelAspect);
+    if (!(pa > 0 && Math.abs(pa - 1) > 1e-6)) return;
+    var lpa = null;
+    try {
+      lpa = layer.source ? Number(layer.source.pixelAspect) : null;
+    } catch (e) {
+      lpa = null;
+    }
+    if (lpa === null || !(Math.abs(lpa - pa) <= 1e-6)) fail("bad_args", "The comp's pixel aspect is " + pa + " and layer \"" + layer.name + "\"'s is " + lpa + ": its pixels are not the comp's, so a track in comp pixels cannot be written in them. Use a layer with the comp's pixel aspect (a solid made in this comp, or footage interpreted so).");
+    for (var i = 0; i < times.length; i++) {
+      if (Math.abs(transformAt(layer, Number(times[i])).rotation) > 1e-6) fail("bad_args", "Layer \"" + layer.name + "\" is rotated in a comp whose pixel aspect is " + pa + ": AE rotates in square pixels, so a track in comp pixels cannot be written in its own.");
+    }
+  }
+
   // ---------- comp info ----------
 
   // args: { comp_id, layers?: [selector] }
@@ -377,7 +395,8 @@
     if (!isArr(times) || times.length < 1) fail("bad_args", "times must be a non-empty array");
     if (times.length > MAX_FRAMES) fail("bad_args", "At most " + MAX_FRAMES + " times");
     if (isThreeD(layer)) fail("bad_args", "Layer \"" + layer.name + "\" is a 3D layer; planar tracks work in 2D only.");
-    requireSquarePixels(comp);
+    if (args.any_pixel_aspect === true) requireLayerPixels(comp, layer, times);
+    else requireSquarePixels(comp);
     var out = [];
     for (var i = 0; i < times.length; i++) {
       var t = Number(times[i]);
@@ -1180,7 +1199,8 @@
   A.planarApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
-    requireSquarePixels(comp);
+    // A comp of another pixel shape only for pins and nulls whose layers planarLayerSpace checked (any_pixel_aspect).
+    if (args.any_pixel_aspect !== true) requireSquarePixels(comp);
     var nulls = args.new_nulls;
     if (nulls === undefined || nulls === null) nulls = [];
     if (!isArr(nulls) || nulls.length > MAX_POINTS + 1) fail("bad_args", "At most " + (MAX_POINTS + 1) + " new nulls");
