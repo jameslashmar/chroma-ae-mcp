@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
-import { saveTrack } from "../src/tools/ext/planar.js";
+import { loadTrack, saveTrack } from "../src/tools/ext/planar.js";
 import { AeTrackJoinSchema, joinQuad, joinTracks, trackJoinTools } from "../src/tools/ext/track-join.js";
 import type { ToolContext } from "../src/tools/common.js";
 
@@ -126,7 +126,8 @@ describe("ae_track_join (the tool)", () => {
     expect(out.path_check.frames_checked).toBeGreaterThan(9);
     // The close-up came from the add: the note says to swap.
     expect(out.notes.join(" ")).toMatch(/other way round/);
-    const stored = JSON.parse(fs.readFileSync(path.join(dataDir, fs.readdirSync(dataDir).includes("chroma-ae-mcp") ? "chroma-ae-mcp" : "", "tracks", `${out.track_id}.json`), "utf8"));
+    // Read back through the store itself: its folder is under Library/Application Support on macOS and .local/share elsewhere.
+    const stored = loadTrack(out.track_id)!;
     expect(stored.source).toMatch(/join of trk_join_base \(base\) and trk_join_add/);
     expect(stored.frames.find((f: PlanarFrame) => Math.abs(f.time - 1.5) < 1e-6).H).toEqual(identityH());
   });
