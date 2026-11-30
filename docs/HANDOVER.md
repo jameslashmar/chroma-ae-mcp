@@ -1,5 +1,13 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## The HD plates composited in AE 26.2, 2026-11-30 (`feat/planar-real-footage`)
+
+- The HD project had been saved by AE 27.0, which AE 26.2 cannot open: it was rebuilt in 26.2 (`hd_plates_26.aep`, one comp per clip at its own rate) and the stored tracks applied to the new comps (a track applies to any comp of its size).
+- **Done, looked at frame by frame:** 01 phone (25 fps: tracked here, 226/237; thumb in front; the screen runs out of frame at the top and bottom, so its corners were set from the + markers' places, and CC Power Pin's Expansion raised to 3%), 02 phone (59.94: thumb in front, its checker held out on all 787 frames), 03 laptop, 04 TV (the man in front, 4 of 5 checkers held out), 05 painting on an easel, 06 neon (the letters replaced inside the blue tubes with `shape`: a mask from the letters and an ellipse, less the tubes; a board of the sign's own grey), 07 billboard on a drone shot of a facade, 08 licence plate (the white matched to the old plate's 0.796 by itself), 10 tablet (5 of 5 black crosses held out, the hands at the end in front), 11 poster on a wall that window light passes over (the reflections duplicate of the plate in Multiply, its Levels taking the lit wall to white: the patches light the poster and the shade darkens it).
+- **Not done:** 09 (the car ahead is too far for its plate), 12 (a white box turned by hands: nothing on it a planar track holds).
+- **Left on the done ones:** 04: the checker inside a glare, thin lines along some white quarters, a door frame crossing the screen at the start cut where it matches a white quarter. 01: the + markers are 2 px lines, too thin for the finder (they stay as faint crosses), and a sliver of green on a few frames at the top left. 10: the last 52 frames (the tablet lifted) have no track, so no insert. 05: the tool took the painting for a key-coloured screen and kept the insert's levels.
+- Two parts named alike in one project collide: ae_screen_foreground found "Phone screen" parts of clip 02 when keying clip 01, and refused; give each build its own `name`.
+
 ## The U-Haul matte rebuilt, black-and-white markers, the plate's white and its blur, 2026-11-30 (`feat/planar-real-footage`)
 
 - **Why.** Emre judged the woman's matte on U-Haul "very bad" at 1:1: half her head missing on frame 80, the ear see-through, holes in the hair, pieces of the old poster round her head, a strip of the old red panel along her hair, "uhaul.com" from the print near the wheel arch in front of the new side late in the shot. An offline harness (`server/.harness`, not committed: the tool's own exported passes run on the extracted plate PNGs) reproduced each one, and each fix below was looked at there and then on renders in AE.
