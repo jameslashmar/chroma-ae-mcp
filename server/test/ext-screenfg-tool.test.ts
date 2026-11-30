@@ -62,10 +62,22 @@ const MARKERS: Array<[number, number]> = [[110, 25], [125, 90], [40, 95], [100, 
 const BLUE = [52, 84, 230];
 const onMarker = (x: number, y: number) => MARKERS.some(([mx, my]) => x >= mx && x < mx + 6 && y >= my && y < my + 6);
 
+/** Black-and-white checker markers fixed to the screen (they ride its pin, 3 px a frame): 8 x 8 px, quarters alternating. */
+const PLAIN: Array<[number, number]> = [[0.15, 0.2], [0.6, 0.2], [0.15, 0.75], [0.5, 0.5]];
+function plainAt(x: number, y: number, t: number): number[] | null {
+  const f = Math.round(t * 10);
+  for (const [u, v] of PLAIN) {
+    const mx = 20 + 3 * f + u * 120;
+    const my = 15 + v * 90;
+    if (x >= mx && x < mx + 8 && y >= my && y < my + 8) return (x - mx < 4) === (y - my < 4) ? [12, 12, 14] : [240, 240, 236];
+  }
+  return null;
+}
+
 /** The plate's pixel; a screen that is no key colour (`grey`) for the refusal test; with or without markers. */
-function platePx(x: number, y: number, t: number, grey: boolean, markers = false): number[] {
+function platePx(x: number, y: number, t: number, grey: boolean, markers = false, plain = false): number[] {
   const a = cover(x, y, t);
-  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : GREEN;
+  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : plain && inArea(x, y) ? (plainAt(x, y, t) ?? GREEN) : GREEN;
   if (!inArea(x, y)) return [40, 40, 45];
   // The old screen bleeds into the subject's edge: its colour mixed in where the coverage is under 1.
   return [0, 1, 2].map((c) => a * SKIN[c] + (1 - a) * screen[c]);
@@ -96,6 +108,8 @@ function png(f: (x: number, y: number) => number[]): PNG {
 interface FakeOpts {
   grey?: boolean;
   markers?: boolean;
+  plain?: boolean;
+  projectPath?: string;
   existing?: "all" | "some";
   info?: Record<string, any>;
   insert?: Record<string, any>;
@@ -116,6 +130,14 @@ function fakeAe(opts: FakeOpts = {}) {
   let grow = 2;
   let mb: { angle: number; phase: number } | null = null;
   let ctc: { from: number[]; to: number[] } | null = null;
+  // The plain markers' hold-out: its first file and where it starts (the MARKERS layer in the KEY comp).
+  let holdout: { first: string; start: number } | null = null;
+  const holdoutAt = (t: number): PNG | null => {
+    if (!holdout) return null;
+    const i = Math.round((t - holdout.start) * 10);
+    const file = holdout.first.replace(/_00000.png$/, `_${String(i).padStart(5, "0")}.png`);
+    return fs.existsSync(file) ? PNG.sync.read(fs.readFileSync(file)) : null;
+  };
   let built = opts.existing === "all";
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
   const layerRead = (id: number, index: number, o: Record<string, unknown> = {}) => ({ index, id, name: `L${id}`, enabled: true, blending_mode: "normal", matte_id: null, matte_type: "none", opacity: 100, source_id: null, effects: [], ...o });
@@ -137,6 +159,7 @@ function fakeAe(opts: FakeOpts = {}) {
       }),
       area: layerRead(71, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": grow, "ADBE Minimax-0003": 2 } }] }),
       wrap: [layerRead(72, 1, { name: "alpha", blending_mode: "multiply" }), layerRead(73, 2, { effects: [{ match: "ADBE Invert", enabled: true, params: {} }, { match: "ADBE Box Blur2", enabled: true, params: { "ADBE Box Blur2-0001": wrap.map } }] })],
+      markers: holdout ? { ...layerRead(80, 1, { name: "Phone MARKERS", blending_mode: "silhouette_alpha" }), start: holdout.start, frames: fs.readdirSync(path.dirname(holdout.first)).filter((n) => n.endsWith(".png")).length, layer_index: 1 } : null,
     },
     order: [61, 62, 63, 64, 65, 66],
     comps: { key: { id: IDS.key }, area: { id: IDS.area }, wrap: { id: IDS.wrap } },
@@ -172,7 +195,7 @@ function fakeAe(opts: FakeOpts = {}) {
       const fn = script.slice("__chromaAe.".length, script.indexOf("("));
       const args = JSON.parse(script.slice(script.indexOf("(") + 1, script.lastIndexOf(")")));
       calls.push({ fn, args });
-      if (fn === "checkGuard") return ok({ ok: true, project_path: "<unsaved>", comp_id: 1, comp_is_valid: true });
+      if (fn === "checkGuard") return ok({ ok: true, project_path: opts.projectPath ?? "<unsaved>", comp_id: 1, comp_is_valid: true });
       if (fn === "screenfgInfo") {
         return ok({
           comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90 },
@@ -216,7 +239,12 @@ function fakeAe(opts: FakeOpts = {}) {
           if (args.insert_mb) mb = args.insert_mb;
           if (args.markers === null) ctc = null;
           else if (args.markers) ctc = { from: args.markers.from, to: args.markers.to };
+          if (args.plain_markers === null) holdout = null;
           return ok({ set: ["done"], insert_mb: args.insert_mb ?? null });
+        }
+        if (args.mode === "markers") {
+          holdout = { first: args.plain_markers.first_file, start: args.plain_markers.start };
+          return ok({ replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
         }
         if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: ["K", "A", "W"] } });
       }
@@ -231,9 +259,13 @@ function fakeAe(opts: FakeOpts = {}) {
         let pic: PNG;
         if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
         else if (args.comp_id === IDS.key) {
+          const ho = holdoutAt(t);
           pic = png((x, y) => {
-            const p = platePx(x, y, t, !!opts.grey, !!opts.markers);
-            return key.enabled ? [...p, keyAlpha(x, y, t, key, !!opts.markers, !!ctc)] : [...p, 1];
+            const p = platePx(x, y, t, !!opts.grey, !!opts.markers, !!opts.plain);
+            const cut = ho ? 1 - ho.data[(y * W + x) * 4 + 3] / 255 : 1;
+            const plainOpaque = !!opts.plain && plainAt(x, y, t) !== null && inArea(x, y) && cover(x, y, t) < 0.5;
+            const a = plainOpaque ? 1 : keyAlpha(x, y, t, key, !!opts.markers, !!ctc);
+            return key.enabled ? [...p, a * cut] : [...p, cut];
           });
         } else {
           pic = png((x, y) => {
@@ -293,6 +325,33 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.check.edge.length).toBeGreaterThan(0);
     expect(fs.existsSync(out.sheet_path)).toBe(true);
     expect(out.measured_on.length).toBe(4);
+  });
+
+  it("finds black-and-white checker markers by shape, writes their hold-out on every frame, and cuts them out of the key", async () => {
+    const proj = path.join(dataDir, "proj.aep");
+    const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.found).toBe(4);
+    expect(pm.frames).toBe(10);
+    expect(pm.of).toBe(10);
+    expect(pm.held_out_px_mean).toBeGreaterThan(4 * 40);
+    // A fourth guarded write puts the hold-out on top of the KEY comp; its receipt matches.
+    const applies = ae.calls.filter((c) => c.fn === "screenfgApply");
+    expect(applies.map((c) => c.args.mode)).toEqual(["build", "markers", "set", "set"]);
+    expect(applies[1].args.plain_markers).toMatchObject({ fps: 10, start: 0 });
+    for (const r of out.receipts) expect(r.matches).toBe(true);
+    // Frame 3's hold-out: a marker's quarter is cut, the screen round it and the subject are not.
+    const f3 = PNG.sync.read(fs.readFileSync(path.join(pm.folder, "Phone_markers_00003.png")));
+    const at = (x: number, y: number) => f3.data[(y * W + x) * 4 + 3];
+    const mx = 20 + 9 + 0.6 * 120;
+    expect(at(Math.floor(mx + 1), 15 + 18 + 1)).toBe(255);
+    expect(at(64, 60)).toBe(0);
+    expect(at(120, 50)).toBe(0);
+    // The markers do not count as subject when the clips are judged: Clip White stays the subject's.
+    expect(out.key.clip_white).toBeCloseTo(86, 0);
+    expect(out.notes.join(" ")).toContain("plain (black-and-white) marker(s) on the screen");
   });
 
   it("finds blue tracking markers on the screen, changes them to the key colour before Keylight, and checks they are gone", async () => {

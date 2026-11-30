@@ -29,6 +29,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { PNG } from "pngjs";
 import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
@@ -38,8 +39,8 @@ import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGu
 import { verifyTargetGuard } from "../mutate.js";
 import { defaultFramesDir } from "../render.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
-import type { Vec2 } from "./planar-math.js";
-import { createRenderBudget, PlanarError } from "./planar.js";
+import type { Mat3, Vec2 } from "./planar-math.js";
+import { createRenderBudget, PlanarError, platesFolderFor } from "./planar.js";
 import { encodePng, type RgbaImage } from "./png-utils.js";
 import {
   alphaOf,
@@ -56,6 +57,10 @@ import {
   maskFromAlpha,
   resizeMask,
   findMarkers,
+  findPlainMarkers,
+  plainMarkerHoldout,
+  unitToQuad,
+  type PlainMarker,
   hueSat,
   markerMask,
   type Markers,
@@ -108,8 +113,9 @@ export const AeScreenForegroundSchema = z.object({
     ])
     .default("auto")
     .describe(
-      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are not a colour (black or white tape) are not handled."
+      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span cuts out of the key only the pixels that still match it (a hold-out sequence in Silhouette Alpha on top of the KEY comp, '<name> MARKERS'), so a face or hand over a marker stays."
     ),
+  markers_max_seconds: z.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
   wrap_radius_px: z.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
   light_radius_px: z.number().min(0).max(200).optional().describe("Fast Box Blur radius of the screen light (the insert blurred), comp px. Default 8 per 1080 lines."),
   grow_px: z.number().min(0).max(100).optional().describe("How far the key's area reaches beyond the insert's own alpha (Minimax), comp px. Default 6 per 1080 lines."),
@@ -160,6 +166,9 @@ interface FgInfo {
     force_mb: { enabled: boolean; override: number | null; angle: number | null; phase: number | null } | null;
     /** The insert is masked to the screen's own outline (ae_screen_replace shape). */
     shape_mask?: boolean;
+    /** The layer's Anchor Point and Scale (%) at its first frame. */
+    anchor?: number[] | null;
+    scale?: number[] | null;
     frames: Array<{ t: number; c: number[][]; p: number[] }>;
     frames_truncated: boolean;
   };
@@ -191,7 +200,7 @@ interface ReadLayer {
 
 interface FgRead {
   layers: Record<string, ReadLayer | null>;
-  inner: { key: ReadLayer | null; area: ReadLayer | null; wrap: Array<ReadLayer | null> };
+  inner: { key: ReadLayer | null; area: ReadLayer | null; wrap: Array<ReadLayer | null>; markers?: (ReadLayer & { start?: number; frames?: number; layer_index?: number }) | null };
   order: number[];
   comps: { key: { id: number } | null; area: { id: number } | null; wrap: { id: number } | null };
 }
@@ -364,11 +373,122 @@ export interface SetPlan {
   insert_mb?: { angle: number; phase: number } | null;
   /** Change To Color before Keylight (the markers to the key colour); null removes it. */
   markers?: { from: number[]; to: number[]; hue_tolerance: number; softness: number } | null;
+  /** null: the plain markers' hold-out (the MARKERS layer in the KEY comp) is taken off. */
+  plain_markers?: null;
+}
+
+/** The plain markers' hold-out as written: on top of the KEY comp, on, in Silhouette Alpha, from `start`, `frames` long. */
+export function plainMarkerMismatches(read: FgRead, frames: number, start: number): ReceiptMismatch[] {
+  const m: ReceiptMismatch[] = [];
+  const l = read.inner.markers ?? null;
+  expectThat(m, !!l, "plain_markers.layer", "present", null, "The MARKERS layer is not in the KEY comp after the write");
+  if (!l) return m;
+  expectThat(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
+  expectThat(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  expectThat(m, l.layer_index === 1, "plain_markers.index", 1, l.layer_index, "The MARKERS layer is not on top of the KEY comp");
+  expectThat(m, l.frames === frames, "plain_markers.frames", frames, l.frames, "The hold-out sequence has a different number of frames than were written");
+  expectThat(m, typeof l.start === "number" && Math.abs(l.start - start) < 1e-3, "plain_markers.start", start, l.start, "The MARKERS layer does not start where the insert's span does");
+  return m;
+}
+
+/**
+ * The plain markers' hold-out: rendered on every frame of the insert's span (the KEY comp, Keylight still off),
+ * written as a PNG sequence (white, its alpha the markers' clean pixels) next to the project, and put on top of the KEY
+ * comp in Silhouette Alpha in one guarded write.
+ */
+async function plainMarkerPass(p: {
+  ctx: ToolContext;
+  opId: string;
+  label: string;
+  args: AeScreenForegroundArgs;
+  comp: FgInfo["comp"];
+  name: string;
+  parts: Parts;
+  key: KeyColour;
+  plain: PlainMarker[];
+  span: FgInfo["insert"]["frames"];
+  toFrameAt: (t: number, img: RgbaImage) => Mat3 | null;
+  framesDir: string;
+  expect: ExpectGuard;
+  readFor: () => ReturnType<typeof readFor>;
+}): Promise<{ receipt: unknown; out: Record<string, unknown>; notes: string[] }> {
+  const notes: string[] = [];
+  const base = p.name.replace(/[\/:*?"<>|]/g, "_");
+  const markersOut0 = p.plain.map((mk) => ({ u: r4(mk.u), v: r4(mk.v), r: r4(mk.r), seen: mk.seen }));
+  let plates: string;
+  try {
+    plates = platesFolderFor(p.args.expect.project_path);
+  } catch {
+    notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but the project is not saved, so their hold-out has no folder to go in: they stay in the key. Save the project and call again.`);
+    return { receipt: null, out: { found: p.plain.length, markers: markersOut0, frames: 0 }, notes };
+  }
+  const dir = path.join(plates, `${base} markers`);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of fs.readdirSync(dir)) if (/.png$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+  const budget = createRenderBudget({ maxRenders: 3000, maxSeconds: p.args.markers_max_seconds });
+  const files: string[] = [];
+  let px = 0;
+  let kept = 0;
+  let sizeOff: string | null = null;
+  await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
+    for (let i = 0; i < p.span.length; i++) {
+      if (budget.exhausted()) break;
+      const t = p.span[i].t;
+      const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2000 + i, p.framesDir);
+      budget.spend();
+      if (img.width !== p.comp.width || img.height !== p.comp.height) {
+        sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
+        break;
+      }
+      const H = p.toFrameAt(t, img);
+      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key) : null;
+      const n = img.width * img.height;
+      const png = new PNG({ width: img.width, height: img.height });
+      for (let k = 0; k < n; k++) {
+        png.data[k * 4] = 255;
+        png.data[k * 4 + 1] = 255;
+        png.data[k * 4 + 2] = 255;
+        png.data[k * 4 + 3] = ho ? ho.alpha[k] : 0;
+      }
+      const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+      fs.writeFileSync(file, encodePng(png));
+      files.push(file);
+      if (ho) {
+        px += ho.px;
+        kept += ho.kept;
+      }
+    }
+  });
+  const markersOut = markersOut0;
+  if (sizeOff || files.length === 0) {
+    notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but their hold-out was not made: ${sizeOff ?? "no frame could be rendered within markers_max_seconds"}. They stay in the key.`);
+    return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
+  }
+  const start = p.span[0].t;
+  const res = await runGuardedWrite(p.ctx, {
+    toolName: TOOL,
+    label: `${p.label} markers`,
+    expect: p.expect,
+    compId: p.args.comp_id,
+    read: (phase) => (phase === "before" ? null : p.readFor()),
+    write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
+    check: (_b, after) => plainMarkerMismatches(after as FgRead, files.length, start),
+  });
+  notes.push(
+    `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp); where something stands in front of one, it stays (${kept} px over the shot).`
+  );
+  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  return {
+    receipt: (res as { receipt?: unknown }).receipt ?? null,
+    out: { found: p.plain.length, markers: markersOut, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    notes,
+  };
 }
 
 export function setMismatches(read: FgRead, plan: SetPlan): ReceiptMismatch[] {
   const m: ReceiptMismatch[] = [];
   const key = read.inner.key;
+  if (plan.plain_markers === null) expectThat(m, !read.inner.markers, "plain_markers.removed", "absent", read.inner.markers?.name ?? null, "An earlier MARKERS layer is still in the KEY comp");
   const kl = plan.keylight;
   if (kl) {
     const e = key?.effects.filter((x) => x.match === "Keylight 906").pop();
@@ -432,11 +552,12 @@ function partsFromExisting(ex: FgInfo["existing"], insert: { index: number; id: 
   };
 }
 
-function readFor(args: { comp_id: number }, parts: Parts) {
+function readFor(args: { comp_id: number }, parts: Parts, name?: string) {
   return {
     host: "screenfgRead",
     args: {
       comp_id: args.comp_id,
+      ...(name !== undefined ? { name } : {}),
       layer_ids: Object.fromEntries(Object.entries(parts.layers).map(([k, v]) => [k, v.id])),
       comps: parts.comps,
     },
@@ -524,14 +645,15 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     mode = "retuned";
     // An earlier call's marker key (Change To Color) comes off too: left on, it would recolour the plate the
     // key colour is measured on (a wrong one turned a hand green on HCW's green cloud and skewed the clips).
-    const plan: SetPlan = { keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: radii[0], light_radius: lightRadius }, grow_px: grow, insert_mb: mb.set, markers: null };
+    // An earlier plain markers' hold-out comes off as well: it would cut holes in the plate measured here.
+    const plan: SetPlan = { keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: radii[0], light_radius: lightRadius }, grow_px: grow, insert_mb: mb.set, markers: null, plain_markers: null };
     const res = await runGuardedWrite(ctx, {
       toolName: TOOL,
       label: `${label} reset`,
       expect,
       compId: args.comp_id,
       read: (phase) => (phase === "before" ? null : readFor(args, parts)),
-      write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "set", parts, ...plan }, timeoutMs: SLOW_TIMEOUT_MS },
+      write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "set", name, parts, ...plan }, timeoutMs: SLOW_TIMEOUT_MS },
       check: (_b, after) => setMismatches(after as FgRead, plan),
     });
     receipts.push((res as { receipt?: unknown }).receipt);
@@ -661,6 +783,42 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       );
     }
 
+    // ----- plain (black-and-white) markers: found by shape, cut out of the key on every frame -----
+    // The insert's pin quad at a time, in a render's pixels: the layer's corners carried by its anchor, scale and Position.
+    const anchor = info.insert.anchor ?? [0, 0];
+    const lscale = info.insert.scale ?? [100, 100];
+    const pinFrames = info.insert.frames;
+    const toFrameAt = (t: number, img: RgbaImage): Mat3 | null => {
+      if (!pinFrames.length) return null;
+      let best = pinFrames[0];
+      for (const fr of pinFrames) if (Math.abs(fr.t - t) < Math.abs(best.t - t)) best = fr;
+      if (Math.abs(best.t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || best.c.length !== 4) return null;
+      const s = img.width / comp.width;
+      const quad = best.c.map((c) => [(best.p[0] + ((c[0] - anchor[0]) * (lscale[0] / 100) * srcPar) / par) * s, (best.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s] as Vec2);
+      return unitToQuad(quad);
+    };
+    let plain: PlainMarker[] = [];
+    let plainOut: Record<string, unknown> | null = null;
+    const plainDisks = new Map<number, Uint8Array>();
+    if (args.markers === "auto" && !markers) {
+      const sampled = frames.flatMap((f) => {
+        const H = toFrameAt(f.time, f.plate);
+        return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
+      });
+      plain = findPlainMarkers(sampled, key);
+    }
+    if (plain.length) {
+      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      receipts.push(run.receipt);
+      plainOut = run.out;
+      notes.push(...run.notes);
+      // The measured frames' markers count as neither screen nor subject when the clips are judged (their hold-out cuts them out of the raw matte).
+      for (const f of frames) {
+        const H = toFrameAt(f.time, f.plate);
+        if (H) plainDisks.set(f.time, plainMarkerHoldout(f.plate, H, plain, key).alpha);
+      }
+    }
+
     // ----- write 2: Keylight on with the colour, clips open -----
     const clipsGiven = args.clip_black !== undefined && args.clip_white !== undefined;
     const plan2: SetPlan = {
@@ -693,7 +851,19 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       }
     });
     const used = frames.slice(0, raws.length);
-    const classes = used.map((f) => classify(f.plate, f.inside, key!, 3, markers));
+    const classes = used.map((f) => {
+      const c = classify(f.plate, f.inside, key!, 3, markers);
+      const disk = plainDisks.get(f.time);
+      if (disk) {
+        const near = dilate(disk.map((v) => (v ? 1 : 0)) as Uint8Array, f.plate.width, f.plate.height, 2);
+        for (let i = 0; i < near.length; i++) {
+          if (!near[i]) continue;
+          c.screen[i] = 0;
+          c.fg[i] = 0;
+        }
+      }
+      return c;
+    });
     const clipPlan: ClipPlan = clipsFrom(used.map((f, i) => ({ alpha: raws[i], screen: classes[i].screen, fg: classes[i].fg })));
     let clipBlack = args.clip_black ?? clipPlan.black;
     let clipWhite = args.clip_white ?? clipPlan.white ?? DEFAULT_CLIP_WHITE;
@@ -844,6 +1014,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         clip_white: clipWhite,
         measured: clipPlan,
         replace_method: "Source (the subject keeps the plate's colour where the clip made it solid)",
+        plain_markers: plainOut,
         markers: markers ? { colour_8bit: markers.rgb.map((v) => Math.round(v * 255)), hue_deg: r2(markers.hue), spread_deg: r2(markers.spread_deg), blobs: markers.blobs, hue_tolerance: markerPlan?.hue_tolerance ?? null, left_pct: markersLeft } : null,
       },
       wrap: { strength: r4(strength), map_radius_px: mapRadius, light_radius_px: lightRadius, fit: wrapFit },

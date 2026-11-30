@@ -64,8 +64,43 @@
     area: " AREA",
     wrap: " WRAP",
     wrap_in: " wrap IN (new screen)",
-    wrap_out: " wrap OUT (old screen)"
+    wrap_out: " wrap OUT (old screen)",
+    // Plain (black-and-white) markers: a hold-out sequence on top of the KEY comp in Silhouette Alpha.
+    markers: " MARKERS"
   };
+
+  // Silhouette Alpha (the scripting enum is spelt SILHOUETE on most versions).
+  function silhouetteAlpha() {
+    if (typeof BlendingMode === "undefined") return null;
+    if (BlendingMode.SILHOUETE_ALPHA !== undefined) return BlendingMode.SILHOUETE_ALPHA;
+    if (BlendingMode.SILHOUETTE_ALPHA !== undefined) return BlendingMode.SILHOUETTE_ALPHA;
+    return null;
+  }
+
+  // The KEY comp's keyed plate: the layer with Keylight (a MARKERS layer may sit above it).
+  function keyInnerOf(keyComp) {
+    if (!keyComp) return null;
+    for (var i = 1; i <= keyComp.numLayers; i++) if (lastEffect(keyComp.layer(i), KEYLIGHT)) return keyComp.layer(i);
+    return keyComp.numLayers >= 1 ? keyComp.layer(1) : null;
+  }
+
+  function markersLayerOf(keyComp, name) {
+    if (!keyComp) return null;
+    for (var i = 1; i <= keyComp.numLayers; i++) if (keyComp.layer(i).name === name + SUFFIX.markers) return keyComp.layer(i);
+    return null;
+  }
+
+  // Removes the MARKERS layer from the KEY comp, and its sequence when nothing else uses it.
+  function dropMarkers(keyComp, name) {
+    var l = markersLayerOf(keyComp, name);
+    if (!l) return false;
+    var src = l.source;
+    l.remove();
+    try {
+      if (src && src instanceof FootageItem && src.usedIn.length === 0) src.remove();
+    } catch (eR) {}
+    return true;
+  }
 
   function fail(kind, message, extra) {
     var e = new Error(message);
@@ -389,6 +424,15 @@
     return false;
   }
 
+  function layerVec(l, match, t) {
+    try {
+      var v = l.property("ADBE Transform Group").property(match).valueAtTime(t, false);
+      return [Number(v[0]), Number(v[1])];
+    } catch (e) {
+      return null;
+    }
+  }
+
   // args: { comp_id, insert: selector, plate?: selector, name? }
   A.screenfgInfo = function (args) {
     var comp = requireComp(args.comp_id);
@@ -406,6 +450,7 @@
     var pin = pinOf(ins);
     var frames = [];
     var truncated = false;
+    var t0Info = Math.max(0, ins.inPoint);
     if (pin) {
       var props = pinCornerProps(pin.effect);
       var pos = ins.property("ADBE Transform Group").property("ADBE Position");
@@ -473,6 +518,10 @@
         pin: pin ? pin.kind : null,
         force_mb: forceMbFacts(ins),
         shape_mask: hasShapeMask(ins),
+        // The layer's anchor and scale (at its first frame): with the Position per frame they carry the pin's corners
+        // from the layer's own pixels into the comp's.
+        anchor: layerVec(ins, "ADBE Anchor Point", t0Info),
+        scale: layerVec(ins, "ADBE Scale", t0Info),
         frames: frames,
         frames_truncated: truncated
       },
@@ -690,7 +739,8 @@
     var keyComp = requireComp(p.comps.key);
     var areaComp = requireComp(p.comps.area);
     var wrapComp = requireComp(p.comps.wrap);
-    out.key_inner = keyComp.numLayers >= 1 ? keyComp.layer(1) : null;
+    out.key_inner = keyInnerOf(keyComp);
+    out.key_comp = keyComp;
     out.area_inner = areaComp.numLayers >= 1 ? areaComp.layer(1) : null;
     out.wrap_blur = null;
     for (var w = 1; w <= wrapComp.numLayers; w++) {
@@ -785,6 +835,9 @@
         setParam(parts.area_inner, MINIMAX, "ADBE Minimax-0003", MINIMAX_ALPHA);
         done.push("grow_px");
       }
+      if (a.plain_markers === null && a.name !== undefined) {
+        if (dropMarkers(parts.key_comp, String(a.name))) done.push("plain_markers.removed");
+      }
       if (mk === null) {
         if (removeEffects(parts.key_inner, CTC) > 0) done.push("markers.removed");
       } else if (mk) {
@@ -844,6 +897,9 @@
         layers[r].remove();
       }
       for (var q = 0; q < comps.length; q++) {
+        if (comps[q].name === n.key) {
+          if (dropMarkers(comps[q], name)) gone.layers.push(name + SUFFIX.markers);
+        }
         gone.comps.push(comps[q].name);
         comps[q].remove();
       }
@@ -851,14 +907,58 @@
     });
   }
 
-  // args: { comp_id, expect, mode: "build" | "set" | "remove", ... }
+  // The plain markers' hold-out: a PNG sequence (white, its alpha the markers' clean pixels) on top of the KEY comp in
+  // Silhouette Alpha, so the markers key out with the screen. args: { parts, name, plain_markers: { first_file, fps,
+  // start, pixel_aspect } }; an earlier MARKERS layer is replaced.
+  function markersApply(comp, a) {
+    var parts = resolveParts(comp, a.parts);
+    var name = String(a.name);
+    var pm = a.plain_markers;
+    if (!pm) fail("bad_args", "plain_markers missing");
+    var first = new File(String(pm.first_file || ""));
+    if (!first.exists) fail("not_found", "The markers' hold-out sequence is not on disk: " + pm.first_file);
+    checkNumber(pm.fps, 1, 240, "plain_markers.fps");
+    checkNumber(pm.start, -100000, 100000, "plain_markers.start");
+    var mode = silhouetteAlpha();
+    if (mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
+    if (parts.key_inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");
+    return A.withUndo("ae_screen_foreground: markers", function () {
+      var replaced = dropMarkers(parts.key_comp, name);
+      var io = new ImportOptions(first);
+      io.sequence = true;
+      io.forceAlphabetical = true;
+      var seq = app.project.importFile(io);
+      try {
+        seq.mainSource.conformFrameRate = pm.fps;
+      } catch (eFr) {}
+      try {
+        seq.mainSource.alphaMode = AlphaMode.STRAIGHT;
+      } catch (eAm) {}
+      try {
+        if (isNum(pm.pixel_aspect) && pm.pixel_aspect > 0) seq.pixelAspect = pm.pixel_aspect;
+      } catch (ePa) {}
+      seq.name = name + " markers hold-out";
+      try {
+        seq.parentFolder = parts.key_comp.parentFolder;
+      } catch (eF) {}
+      var l = parts.key_comp.layers.add(seq);
+      l.name = name + SUFFIX.markers;
+      l.startTime = pm.start;
+      l.moveToBeginning();
+      l.blendingMode = mode;
+      return { replaced: replaced, layer: { index: l.index, id: l.id, name: l.name }, sequence: { id: seq.id, name: seq.name, duration: seq.duration, frame_rate: seq.frameRate } };
+    });
+  }
+
+  // args: { comp_id, expect, mode: "build" | "set" | "markers" | "remove", ... }
   A.screenfgApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
     if (args.mode === "build") return build(comp, args);
     if (args.mode === "set") return setParams(comp, args);
+    if (args.mode === "markers") return markersApply(comp, args);
     if (args.mode === "remove") return removeParts(comp, args);
-    fail("bad_args", "mode must be build, set or remove");
+    fail("bad_args", "mode must be build, set, markers or remove");
     return null;
   };
 
@@ -924,6 +1024,7 @@
     if (m === BlendingMode.ADD) return "add";
     if (m === BlendingMode.SUBTRACT) return "subtract";
     if (m === BlendingMode.MULTIPLY) return "multiply";
+    if (m === silhouetteAlpha()) return "silhouette_alpha";
     return "other";
   }
 
@@ -945,7 +1046,16 @@
       area = cs.area ? app.project.itemByID(cs.area) : null;
       wrap = cs.wrap ? app.project.itemByID(cs.wrap) : null;
     } catch (eI) {}
-    out.inner.key = key && key.numLayers >= 1 ? describe(key.layer(1)) : null;
+    out.inner.key = key && key.numLayers >= 1 ? describe(keyInnerOf(key)) : null;
+    var ml = key && args.name !== undefined ? markersLayerOf(key, String(args.name)) : null;
+    out.inner.markers = ml ? describe(ml) : null;
+    if (ml) {
+      try {
+        out.inner.markers.start = ml.startTime;
+        out.inner.markers.frames = Math.round(ml.source.duration * ml.source.frameRate);
+        out.inner.markers.layer_index = ml.index;
+      } catch (eMk) {}
+    }
     out.inner.area = area && area.numLayers >= 1 ? describe(area.layer(1)) : null;
     out.inner.wrap = [];
     if (wrap) {

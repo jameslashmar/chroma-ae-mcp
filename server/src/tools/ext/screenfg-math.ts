@@ -20,7 +20,7 @@
  */
 
 import type { RgbaImage } from "./png-utils.js";
-import type { Vec2 } from "./planar-math.js";
+import { applyH, invertH, solveModel, type Mat3, type Vec2 } from "./planar-math.js";
 
 export type Rgb = [number, number, number];
 
@@ -376,6 +376,219 @@ export function findMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array }
   const hue = hueSat(rgb[0], rgb[1], rgb[2]).hue;
   const spread = quantile(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
   return { rgb, hue: round2(hue), spread_deg: round2(spread), blobs, px: kept };
+}
+
+// ---------- plain (black-and-white) markers ----------
+
+/** A plain marker's pixel: under this saturation (black, grey or white tape, a printed black-and-white checker). */
+const PLAIN_MAX_SAT = 0.22;
+/** The canonical patch a plain marker's clean look is kept in (px a side), and its reach round the marker (radii). */
+const PLAIN_PATCH = 48;
+const PLAIN_PATCH_REACH = 1.6;
+/** The disk the hold-out covers round a marker (radii: its antialiased rim), and how close (0..255, the largest channel) a pixel must be to the clean look there. */
+const PLAIN_DISK = 1.3;
+const PLAIN_MATCH = 42;
+
+/** The insert's pin quad (UL, UR, LL, LR in frame px) as the map from the screen's unit square (u, v in 0..1). */
+export function unitToQuad(quad: Vec2[]): Mat3 | null {
+  if (quad.length !== 4) return null;
+  const sol = solveModel(
+    "perspective",
+    [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ],
+    quad,
+  );
+  return sol ? sol.H : null;
+}
+
+export interface PlainMarker {
+  /** Centre and radius in the screen's own unit square (u, v across the insert's pin quad). */
+  u: number;
+  v: number;
+  r: number;
+  /** Measured frames it was seen on with the screen all round it. */
+  seen: number;
+  /** Its clean look: PLAIN_PATCH x PLAIN_PATCH RGB (0..255) over u, v +- PLAIN_PATCH_REACH r, the median over those frames. */
+  patch: Uint8Array;
+}
+
+/**
+ * Tracking markers that are no colour (black or white tape, printed black-and-white checkers): Change To Color cannot
+ * turn them to the key colour (black hair and a white shirt are the same "colour"). On each measured frame, the
+ * achromatic blobs inside the area (joined across a pixel, so a checker's black and white quarters make one) that are
+ * marker-sized and have the screen all round them (enclosedByScreen); their centres carried into the screen's unit
+ * square by the frame's pin quad (`toFrame`: unit square to frame px), and gathered over the frames. A marker seen on
+ * one frame of three or more is dropped (a button, a fleck). Each marker's clean look is the median of its patch over
+ * the frames it was seen whole on.
+ */
+export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array; toFrame: Mat3 }>, key: KeyColour): PlainMarker[] {
+  type Seen = { u: number; v: number; r: number; frames: number[] };
+  const found: Seen[] = [];
+  frames.forEach(({ img, inside, toFrame }, fi) => {
+    const { width: w, height: h, data: d } = img;
+    const toUnit = invertH(toFrame);
+    if (!toUnit) return;
+    const cand = new Uint8Array(w * h);
+    let area = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      area++;
+      const r = d[i * 4] / 255;
+      const g = d[i * 4 + 1] / 255;
+      const b = d[i * 4 + 2] / 255;
+      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT && excessOf(r, g, b, key.dom) < 0.3 * key.excess) cand[i] = 1;
+    }
+    const joined = dilate(cand, w, h, 1);
+    for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
+    const near = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    for (const blob of blobsOf(joined, w, h)) {
+      if (blob.length < 12 || blob.length > 0.03 * area) continue;
+      if (!enclosedByScreen(blob, img, key, near, ringSeen, ++id)) continue;
+      let sx = 0;
+      let sy = 0;
+      for (const j of blob) {
+        sx += j % w;
+        sy += Math.floor(j / w);
+      }
+      const cx = sx / blob.length + 0.5;
+      const cy = sy / blob.length + 0.5;
+      const rPx = Math.sqrt(blob.length / Math.PI) * 1.1;
+      const c = applyH(toUnit, [cx, cy]);
+      const ex = applyH(toUnit, [cx + rPx, cy]);
+      const ey = applyH(toUnit, [cx, cy + rPx]);
+      if (!c || !ex || !ey) continue;
+      const r = Math.max(Math.hypot(ex[0] - c[0], ex[1] - c[1]), Math.hypot(ey[0] - c[0], ey[1] - c[1]));
+      const same = found.find((m) => Math.hypot(m.u - c[0], m.v - c[1]) < Math.max(m.r, r));
+      if (same) {
+        const k = same.frames.length;
+        same.u = (same.u * k + c[0]) / (k + 1);
+        same.v = (same.v * k + c[1]) / (k + 1);
+        same.r = Math.max(same.r, r);
+        if (!same.frames.includes(fi)) same.frames.push(fi);
+      } else found.push({ u: c[0], v: c[1], r, frames: [fi] });
+    }
+  });
+  const minSeen = frames.length >= 3 ? 2 : 1;
+  return found
+    .filter((m) => m.frames.length >= minSeen)
+    .map((m) => {
+      const n = PLAIN_PATCH * PLAIN_PATCH;
+      const stacks: number[][] = Array.from({ length: n * 3 }, () => []);
+      for (const fi of m.frames) {
+        const { img, toFrame } = frames[fi];
+        for (let py = 0; py < PLAIN_PATCH; py++) {
+          for (let px = 0; px < PLAIN_PATCH; px++) {
+            const p = applyH(toFrame, patchToUnit(m, px, py));
+            if (!p) continue;
+            const rgb = sampleRgb(img, p[0] - 0.5, p[1] - 0.5);
+            if (!rgb) continue;
+            for (let c = 0; c < 3; c++) stacks[(py * PLAIN_PATCH + px) * 3 + c].push(rgb[c]);
+          }
+        }
+      }
+      const patch = new Uint8Array(n * 3);
+      for (let k = 0; k < n * 3; k++) {
+        const v = stacks[k].sort((a, b) => a - b);
+        patch[k] = v.length ? Math.round(v[v.length >> 1]) : 0;
+      }
+      return { u: m.u, v: m.v, r: m.r, seen: m.frames.length, patch };
+    });
+}
+
+/** A patch pixel's place in the screen's unit square. */
+function patchToUnit(m: { u: number; v: number; r: number }, px: number, py: number): Vec2 {
+  const span = 2 * PLAIN_PATCH_REACH * m.r;
+  return [m.u - PLAIN_PATCH_REACH * m.r + ((px + 0.5) / PLAIN_PATCH) * span, m.v - PLAIN_PATCH_REACH * m.r + ((py + 0.5) / PLAIN_PATCH) * span];
+}
+
+/** Bilinear RGB (0..255) of an image at pixel-index coordinates; null outside. */
+function sampleRgb(img: RgbaImage, x: number, y: number): [number, number, number] | null {
+  const { width: w, height: h, data: d } = img;
+  if (!(x >= 0 && y >= 0 && x <= w - 1 && y <= h - 1)) return null;
+  const x0 = Math.min(w - 2, Math.floor(x));
+  const y0 = Math.min(h - 2, Math.floor(y));
+  const fx = x - x0;
+  const fy = y - y0;
+  const out: [number, number, number] = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const a = d[(y0 * w + x0) * 4 + c];
+    const b = d[(y0 * w + x0 + 1) * 4 + c];
+    const e = d[((y0 + 1) * w + x0) * 4 + c];
+    const f = d[((y0 + 1) * w + x0 + 1) * 4 + c];
+    out[c] = (a * (1 - fx) + b * fx) * (1 - fy) + (e * (1 - fx) + f * fx) * fy;
+  }
+  return out;
+}
+
+/**
+ * The plain markers' hold-out on one frame (0/255 per pixel): inside each marker's disk (PLAIN_DISK radii round it,
+ * carried by the frame's pin quad), the pixels that match its clean look (within PLAIN_MATCH on every channel). What
+ * stands in front of a marker (a face, a hand, black hair over a white quarter) does not match and is kept, and so is
+ * the pixel next to it, so its edge is not eaten. Cut out of the key (Silhouette Alpha in the KEY comp), the markers
+ * key out with the screen.
+ */
+export function plainMarkerHoldout(img: RgbaImage, toFrame: Mat3, markers: PlainMarker[], key: KeyColour): { alpha: Uint8Array; px: number; kept: number } {
+  const { width: w, height: h, data: d } = img;
+  const alpha = new Uint8Array(w * h);
+  const front = new Uint8Array(w * h);
+  const toUnit = invertH(toFrame);
+  let kept = 0;
+  if (!toUnit) return { alpha, px: 0, kept };
+  for (const m of markers) {
+    const span = 2 * PLAIN_PATCH_REACH * m.r;
+    const corners = [
+      [m.u - PLAIN_DISK * m.r, m.v - PLAIN_DISK * m.r],
+      [m.u + PLAIN_DISK * m.r, m.v - PLAIN_DISK * m.r],
+      [m.u - PLAIN_DISK * m.r, m.v + PLAIN_DISK * m.r],
+      [m.u + PLAIN_DISK * m.r, m.v + PLAIN_DISK * m.r],
+    ].map((p) => applyH(toFrame, p as Vec2));
+    if (corners.some((p) => p === null)) continue;
+    const xs = corners.map((p) => p![0]);
+    const ys = corners.map((p) => p![1]);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 1);
+    const x1 = Math.min(w - 1, Math.ceil(Math.max(...xs)) + 1);
+    const y0 = Math.max(0, Math.floor(Math.min(...ys)) - 1);
+    const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys)) + 1);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const q = applyH(toUnit, [x + 0.5, y + 0.5]);
+        if (!q) continue;
+        if (Math.hypot(q[0] - m.u, q[1] - m.v) > PLAIN_DISK * m.r) continue;
+        const pu = ((q[0] - (m.u - PLAIN_PATCH_REACH * m.r)) / span) * PLAIN_PATCH - 0.5;
+        const pv = ((q[1] - (m.v - PLAIN_PATCH_REACH * m.r)) / span) * PLAIN_PATCH - 0.5;
+        const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
+        const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
+        const fx = Math.min(1, Math.max(0, pu - pu0));
+        const fy = Math.min(1, Math.max(0, pv - pv0));
+        const i = y * w + x;
+        let worst = 0;
+        for (let c = 0; c < 3; c++) {
+          const at = (a: number, b: number) => m.patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
+          const ref = (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+          worst = Math.max(worst, Math.abs(d[i * 4 + c] - ref));
+        }
+        if (worst <= PLAIN_MATCH) alpha[i] = 255;
+        else if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) < 0.5 * key.excess) front[i] = 1;
+      }
+    }
+  }
+  // What stands in front keeps its own edge: no hold-out within a pixel of it.
+  const guard = dilate(front, w, h, 1);
+  let px = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (alpha[i] && guard[i]) {
+      alpha[i] = 0;
+      kept++;
+    }
+    if (alpha[i]) px++;
+  }
+  return { alpha, px, kept };
 }
 
 /** 1 where a pixel is the markers' colour (within their spread and 8 degrees, saturated), else 0. */

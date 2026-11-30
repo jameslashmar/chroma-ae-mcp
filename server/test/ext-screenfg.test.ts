@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AeScreenForegroundSchema,
@@ -5,6 +8,7 @@ import {
   planInsertMb,
   planTimes,
   setMismatches,
+  plainMarkerMismatches,
   structureMismatches,
 } from "../src/tools/ext/screenfg.js";
 import {
@@ -20,6 +24,9 @@ import {
   erode,
   excessOf,
   findMarkers,
+  findPlainMarkers,
+  plainMarkerHoldout,
+  unitToQuad,
   fitWrap,
   hueDist,
   hueSat,
@@ -344,6 +351,84 @@ describe("screenfg-math", () => {
 
 // ---------- planning and receipts ----------
 
+describe("plain (black-and-white) markers", () => {
+  const w = 160;
+  const h = 120;
+  const k = keyOf(GREEN);
+  // A screen seen in perspective (the insert's pin quad), and a black-and-white checker marker in each corner and the middle.
+  const quad: Array<[number, number]> = [
+    [20, 14],
+    [142, 20],
+    [16, 104],
+    [146, 98],
+  ];
+  const toFrame = unitToQuad(quad)!;
+  const marks = [
+    [0.12, 0.15],
+    [0.88, 0.15],
+    [0.5, 0.5],
+    [0.12, 0.85],
+    [0.88, 0.85],
+  ];
+  const R = 0.055;
+  // The plate: green, the checkers drawn in the screen's own plane, and a fingertip (skin) over the middle one's left half.
+  const plate = (finger: boolean) => {
+    return image(w, h, (x, y) => {
+      if (finger && Math.hypot(x - 72, y - 60) < 9) return SKIN;
+      // Each marker as an ellipse in the frame (the pin's map is near affine over a marker this small).
+      for (const [mu, mv] of marks) {
+        const c = applyFwd(mu, mv);
+        const ex = applyFwd(mu + R, mv);
+        const ey = applyFwd(mu, mv + R);
+        const ax = [ex[0] - c[0], ex[1] - c[1]];
+        const ay = [ey[0] - c[0], ey[1] - c[1]];
+        const dx = x + 0.5 - c[0];
+        const dy = y + 0.5 - c[1];
+        const den = ax[0] * ay[1] - ax[1] * ay[0];
+        const a = (dx * ay[1] - dy * ay[0]) / den;
+        const b = (ax[0] * dy - ax[1] * dx) / den;
+        if (a * a + b * b <= 1) return (a >= 0) === (b >= 0) ? [0.04, 0.04, 0.05] : [0.93, 0.93, 0.92];
+      }
+      return GREEN;
+    });
+  };
+  const applyFwd = (u: number, v: number) => {
+    const H = toFrame;
+    const X = H[0] * u + H[1] * v + H[2];
+    const Y = H[3] * u + H[4] * v + H[5];
+    const W = H[6] * u + H[7] * v + H[8];
+    return [X / W, Y / W];
+  };
+
+  it("finds them in the screen's own plane, with their clean look", () => {
+    const found = findPlainMarkers([{ img: plate(false), inside: ones(w, h), toFrame }, { img: plate(false), inside: ones(w, h), toFrame }, { img: plate(true), inside: ones(w, h), toFrame }], k);
+    expect(found).toHaveLength(5);
+    for (const [mu, mv] of marks) expect(found.some((m) => Math.hypot(m.u - mu, m.v - mv) < 0.02)).toBe(true);
+    // The middle one, half covered on one frame of three, is still found.
+    const mid = found.find((m) => Math.hypot(m.u - 0.5, m.v - 0.5) < 0.02)!;
+    expect(mid.seen).toBeGreaterThanOrEqual(2);
+  });
+
+  it("holds out the markers' own pixels and keeps a finger over one, with its edge", () => {
+    const found = findPlainMarkers([{ img: plate(false), inside: ones(w, h), toFrame }, { img: plate(false), inside: ones(w, h), toFrame }], k);
+    const img = plate(true);
+    const ho = plainMarkerHoldout(img, toFrame, found, k);
+    // Inside a quarter of a corner marker (not on its crossing, where a pixel is half black, half white).
+    const c = applyFwd(0.12 + 0.5 * R, 0.15 + 0.5 * R);
+    expect(ho.alpha[Math.floor(c[1]) * w + Math.floor(c[0])]).toBe(255);
+    // The finger over the middle marker stays (and its rim), the marker's uncovered right half goes.
+    expect(ho.alpha[60 * w + 72]).toBe(0);
+    expect(ho.alpha[60 * w + 64]).toBe(0);
+    const mid = applyFwd(0.5 + 0.6 * R, 0.5 + 0.4 * R);
+    expect(ho.alpha[Math.floor(mid[1]) * w + Math.floor(mid[0])]).toBe(255);
+    expect(ho.kept).toBeGreaterThan(0);
+    // Nothing outside the markers' disks.
+    expect(ho.alpha[60 * w + 120]).toBe(0);
+    // A coloured marker or a hand is not a plain marker: none on a plain green screen with a skin blob.
+    expect(findPlainMarkers([{ img: image(w, h, (x, y) => (Math.hypot(x - 80, y - 60) < 8 ? SKIN : GREEN)), inside: ones(w, h), toFrame }], k)).toHaveLength(0);
+  });
+});
+
 describe("ae_screen_foreground planning", () => {
   it("plans frames inside the insert's span, snapped", () => {
     // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s.
@@ -664,6 +749,44 @@ describe("screenfg.jsx", () => {
     expect(() => A.screenfgApply(buildArgs(s))).toThrow(/Minimax could not be added/);
     expect(names(s.comp)).toEqual(["Phone INSERT", "Plate"]);
     expect(s.project.numItems).toBe(before);
+  });
+
+  it("puts the plain markers' hold-out on top of the KEY comp in Silhouette Alpha, replaces it, and takes it off", () => {
+    const s = fgScene();
+    const { A, G } = s.hostLoad() as any;
+    G.BlendingMode.SILHOUETE_ALPHA = 5226;
+    G.AlphaMode = { STRAIGHT: 1 };
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fg-mk-"));
+    const first = path.join(dir, "Phone_markers_00000.png");
+    fs.writeFileSync(first, "x");
+    const pm = { first_file: first, fps: 10, start: 0, pixel_aspect: 1 };
+    const res = A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD });
+    expect(res.layer).toMatchObject({ index: 1, name: "Phone MARKERS" });
+    const keyComp = s.project.itemByID(r.comps.key.id) as FakeComp;
+    expect(names(keyComp)[0]).toBe("Phone MARKERS");
+    expect((keyComp.layer(1) as any).blendingMode).toBe(5226);
+    // The keyed plate is found by its Keylight, not by its index: a set still reaches it.
+    A.screenfgApply({ comp_id: s.comp.id, mode: "set", name: "Phone", parts, keylight: { clip_black: 20 }, expect: GUARD });
+    expect(pv(keyComp.layer(2)!, "Keylight 906", "Keylight 906-0012")).toBe(20);
+    const read = A.screenfgRead({ comp_id: s.comp.id, name: "Phone", layer_ids: Object.fromEntries(Object.entries(r.layers).map(([k, v]: any) => [k, v.id])), comps: parts.comps });
+    expect(read.inner.markers).toMatchObject({ name: "Phone MARKERS", blending_mode: "silhouette_alpha", enabled: true, layer_index: 1 });
+    expect(read.inner.key.effects.map((e: any) => e.match)).toContain("Keylight 906");
+    expect(plainMarkerMismatches(read, read.inner.markers.frames, 0)).toEqual([]);
+    // Again: replaced, one MARKERS layer.
+    const again = A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD });
+    expect(again.replaced).toBe(true);
+    expect(names(keyComp).filter((n) => n === "Phone MARKERS")).toHaveLength(1);
+    // A missing sequence is refused before anything changes.
+    expect(() => A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: { ...pm, first_file: path.join(dir, "nope.png") }, expect: GUARD })).toThrow(/not on disk/);
+    // Off with a set (a re-tune measures the plate without it).
+    const off = A.screenfgApply({ comp_id: s.comp.id, mode: "set", name: "Phone", parts, plain_markers: null, expect: GUARD });
+    expect(off.set).toContain("plain_markers.removed");
+    expect(names(keyComp)).not.toContain("Phone MARKERS");
+    const readOff = A.screenfgRead({ comp_id: s.comp.id, name: "Phone", layer_ids: {}, comps: parts.comps });
+    expect(setMismatches(readOff, { plain_markers: null })).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("removes the parts by id and leaves the insert", () => {
