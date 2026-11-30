@@ -1,5 +1,11 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+
+## Questions in the chat, never in the panel, 2026-11-30 (`fix/questions-in-chat`)
+
+- Emre's rule: no question appears in the Chroma panel. James (AEC4D Pro sending C4D data, no AI in use) got AE's "second script was not run" warning as an "After Effects asks" card. `ae_ask_user` returns `ask_in_chat` (or asks through elicitation); popups no call of ours raised are left to the user; `ae_plan` asks in the chat as question blocks. The service runs no script in AE while idle (asset watch and the timed save are off by default), so the warning was most likely AEC4D's own; a popup left open blocks AE's scripting, which fits "script still running".
+- Live: 591/591 on AE 26.2.1 (qa/evidence/a6739aa866c6.json).
+
 ## macOS and Windows live checks, 2026-11-22 (`mac/live-fixes-2026-11-22`)
 
 ### Where it is
