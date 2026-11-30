@@ -2477,6 +2477,13 @@ async function main() {
       const lumaOf = (res, n) => res.regions?.find((g) => g.name === n)?.frames?.[0]?.luma?.mean;
       r = await call("ae_cryptomatte_list", { comp_id: CR, layer: lay });
       check("ae_cryptomatte_list", r.ok === true && r.cryptomatte_layers?.[0]?.name === "CryptoObject" && js(r.cryptomatte_layers?.[0]?.names) === js(["box", "ball"]), js(r.cryptomatte_layers ?? r, 200));
+      // The family answers as its member does.
+      const crFam = await call("ae_cryptomatte", { action: "list", comp_id: CR, layer: lay });
+      check(
+        "ae_cryptomatte (family: action list = ae_cryptomatte_list)",
+        crFam.ok === true && js(crFam.cryptomatte_layers?.[0]?.names) === js(r.cryptomatte_layers?.[0]?.names),
+        js(crFam.cryptomatte_layers ?? crFam, 160)
+      );
       r = await call("ae_cryptomatte_select", { comp_id: CR, layer: lay, select: ["ball"], expect });
       check("ae_cryptomatte_select", r.applied === true && r.receipt?.matches === true && js(r.selected) === js(["ball"]), `${r.effect?.name}; ${why(r)}`);
       let st = await call("ae_region_stats", { comp_id: CR, regions, times: [0, 0.04], max_samples: 2 });
