@@ -39,7 +39,7 @@ This is an internal Chroma tool, not a consumer product.
 - **Build** layers of every kind, precomps, track mattes (AE 23+ layer mattes), shape contents, masks and text animators, align and distribute, and set hundreds of properties in one undo step.
 - **Work to sound**: render a comp's audio in the background and read its level, hits, tempo and beats; put markers or pulses on the beats; turn a transcript into VO markers.
 - **Deliver**: check a render by importing it back, version shots up to the latest file on disk, build Essential Graphics templates and export MOGRTs, purge unused items, and check a comp against the brief's fonts, brand colours and safe areas.
-- **Ask the user** in the panel, with buttons, pictures or ease curves they can reshape, and remember the project brief and their motion taste.
+- **Ask the user** in the chat (never in the panel), with buttons, pictures or ease curves, and remember the project brief and their motion taste.
 - **Render** through the render queue or `aerender` in the background (or, only when you agree to it for that render, in Adobe Media Encoder so After Effects stays free), **read and answer popups**, and **save a diagnostics file** when something is stuck.
 
 ## Status
@@ -153,7 +153,7 @@ This gives the core toolset: 34 everyday tools, plus three tools that find and r
 Claude Code ───────────HTTP /mcp (Bearer)──► london.chroma.aemcp.service   (hidden CEP extension, starts with AE)
 Claude Desktop, Cursor,                       ├─ MCP endpoint (stateless JSON-RPC, no SDK: AE's Node 17 is too old for it)
 Codex ──stdio──► tools/stdio-relay.cjs ───┘   ├─ single-writer queue · guard · quarantine · receipts · checkpoints
-                                              ├─ questions for the user (ae_ask_user), served to the panel on /ask
+                                              ├─ questions for the user (ae_ask_user), asked in the chat
                                               ├─ Node side: PNG and audio decode and analysis, aerender jobs, popups, asset watcher
                                               └─ evalScript ──► host/core.jsx + host/ext/*.jsx (ExtendScript)
                                             london.chroma.aemcp.panel   (Window > Extensions: status, log, register, questions, diagnostics)

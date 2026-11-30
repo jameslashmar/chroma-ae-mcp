@@ -96,7 +96,7 @@ describe("buildPlan", () => {
     expect(lq.options.map((o: any) => o.label)).toEqual(["Logo", "Title", "BG"]);
     expect(p.questions.find((q: any) => q.id === "duration").options[1]).toMatchObject({ value: "1", detail: "25 frames at 25 fps" });
     expect(p.questions.find((q: any) => q.id === "feel").kind).toBe("ease");
-    expect(p.next).toMatch(/one at a time.*ae_ask_user.*call ae_plan again with answers/);
+    expect(p.next).toMatch(/in the chat.*never in the Chroma panel.*question blocks.*AskUserQuestion.*call ae_plan again with answers/);
     const again: any = buildPlan({ request: "make it bounce in", intent: "animate", answers: { layer: "1", duration: "2", feel: "snappy" } }, project(), true);
     expect(again.questions).toEqual([]);
     expect(again.answered).toEqual({ layer: "1", duration: "2", feel: "snappy" });

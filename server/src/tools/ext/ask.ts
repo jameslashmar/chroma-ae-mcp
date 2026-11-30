@@ -2,20 +2,20 @@ import { currentCall } from "../../call-context.js";
 /**
  * server/src/tools/ext/ask.ts
  *
- * ae_ask_user: asks the user a question in the Chroma AE MCP panel and waits
- * for the answer. With kind "ease", each option is a cubic-bezier the panel
- * draws and previews, and the user can drag its handles before answering.
+ * ae_ask_user: a question for the user, asked in the chat and never in the
+ * After Effects panel (the user's rule: no questions in the panel). A client
+ * that handles MCP elicitation asks a plain single choice in its own UI and the
+ * answer comes back here; anything else comes back as `ask_in_chat`, the
+ * question ready for the agent to ask as a question block in the chat.
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
 import type { AskAnswer, AskQuestion } from "../../asks.js";
-import { renderGate } from "../../render-gate.js";
 import type { ToolDefinition } from "../common.js";
 import { EASE_CURVE_ARRAY_SCHEMA } from "./animate.js";
 
-export const PANEL_EXTENSION_ID = "london.chroma.aemcp.panel";
 export const DEFAULT_WAIT_SECONDS = 120;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -41,13 +41,13 @@ export const AeAskUserSchema = z
       .string()
       .min(1)
       .optional()
-      .describe("Keep waiting for a question asked earlier (its ask_id) instead of asking a new one."),
+      .describe("No longer used: questions are not kept in the panel to wait for. Kept so an older call gets a clear answer."),
     question: z.string().min(1).max(500).optional(),
     kind: z
       .enum(["choice", "ease"])
       .optional()
       .describe(
-        "'choice' (default) shows buttons. 'ease' draws each option's curve with a moving preview and lets the user drag the handles; the answer then carries the final curve."
+        "'choice' (default): pick among the options. 'ease': each option is a cubic-bezier curve, shown with its numbers so the user can compare them."
       ),
     options: z.array(AskOptionSchema).min(2).max(8).optional(),
     multi_select: z.boolean().optional().describe("Allow several options. Default false."),
@@ -64,7 +64,7 @@ export const AeAskUserSchema = z
       .max(600)
       .optional()
       .describe(
-        `How long to wait for the answer (default ${DEFAULT_WAIT_SECONDS}). If it runs out, the result is status 'waiting' with the ask_id; the question stays in the panel.`
+        `How long the client's own question UI (MCP elicitation) waits for the answer (default ${DEFAULT_WAIT_SECONDS}). Questions asked in the chat do not wait.`
       ),
   })
   .refine((v) => v.ask_id !== undefined || (v.question !== undefined && v.options !== undefined), {
@@ -95,7 +95,7 @@ type ElicitArgs = { question: string; options: Array<{ id: string; label: string
 
 /**
  * Asks through the client (MCP elicitation/create): an enum of the options, plus a free-text field when
- * allow_other. Null when the client refuses the request, so the panel asks instead.
+ * allow_other. Null when the client refuses the request, so the question is asked in the chat instead.
  */
 export async function askByElicitation(
   request: (method: string, params: Record<string, unknown>, timeoutMs: number) => Promise<Record<string, unknown> | null>,
@@ -149,7 +149,7 @@ export function presentAnswer(q: AskQuestion, a: AskAnswer | undefined | null) {
       ask_id: q.id,
       question: q.question,
       message:
-        "No answer yet; the question stays in the panel. Call ae_ask_user with this ask_id to keep waiting, or carry on and check back later.",
+        "No answer yet. Ask it in the chat, or carry on with a sensible default and say which.",
     };
   }
   if (a.status === "dismissed") {
@@ -182,71 +182,79 @@ function sameCurve(a: number[] | undefined, b: number[] | undefined): boolean {
   return !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
 }
 
+/** How an option is shown in the chat: its label, what it means, and (for an ease) its curve in numbers. */
+function chatOption(o: { id: string; label: string; description?: string; curve?: number[]; image_path?: string }) {
+  return {
+    id: o.id,
+    label: o.label,
+    ...(o.description ? { description: o.description } : {}),
+    ...(o.curve ? { curve: o.curve } : {}),
+    ...(o.image_path ? { image_path: o.image_path } : {}),
+  };
+}
+
+/** The question handed back for the agent to ask in the chat. */
+export function askInChat(args: {
+  question: string;
+  options: Array<{ id: string; label: string; description?: string; curve?: number[]; image_path?: string }>;
+  kind?: "choice" | "ease";
+  multi_select?: boolean;
+  allow_other?: boolean;
+  context?: string;
+}) {
+  const ease = args.kind === "ease";
+  const pictures = args.options.some((o) => o.image_path);
+  const how = [
+    "Ask this in the chat, not in After Effects (the user's rule: no questions in the Chroma panel).",
+    "Use your client's question tool if it has one (in Claude Code, AskUserQuestion): one question block with this question, these options as its choices (label and description; multiSelect as given), in the user's language; the user can always type their own answer. Without such a tool, ask it as a short numbered list.",
+    ...(ease ? ["Each option is an ease: put its cubic-bezier numbers in the option's description so the user can compare them; the picked curve (or the numbers the user types) goes straight into ae_set_keyframe_ease { ease: { curve } }."] : []),
+    ...(pictures ? ["Show each option's picture (image_path) before asking, if you can show images; otherwise say where they are."] : []),
+    "Then go on with the answer: there is no need to call ae_ask_user again for it.",
+  ];
+  return {
+    status: "ask_in_chat" as const,
+    question: args.question,
+    ...(args.context ? { context: args.context } : {}),
+    kind: args.kind ?? "choice",
+    options: args.options.map(chatOption),
+    multi_select: args.multi_select ?? false,
+    allow_other: args.allow_other ?? true,
+    message: how.join(" "),
+  };
+}
+
 export const askTools: ToolDefinition<any>[] = [
   {
     name: "ae_ask_user",
     description:
-      "Ask the user a question in the Chroma AE MCP panel inside After Effects and wait for the answer. Opens the panel if it is closed (not while ae_render_queue_render holds After Effects: the question then waits for a panel that is already open). " +
+      "Ask the user a question in the chat. Questions never appear in the Chroma panel inside After Effects (the user's rule). " +
+      "When the client handles MCP elicitation and the question is a plain single choice without pictures, it is asked in the client's own UI and the answer comes back here (via: 'elicitation'; 'no_answer' when it was not answered in time; 'dismissed'). " +
+      "Otherwise the result is status 'ask_in_chat' with the question ready to ask: ask it in the chat as a question block (your client's question tool, such as AskUserQuestion, with the options as its choices), or as a short numbered list without one, then go on with the answer. " +
       "Use it when a choice is the user's to make (a look, a timing, which variant), and show rather than describe: give each option an image (an ae_contact_sheet of that variant) or, with kind 'ease', a curve. " +
-      "For eases, offer 3 or 4 distinct curves (for example gentle [0.25,0.1,0.25,1], snappy [0.2,0,0,1], expo out [0.16,1,0.3,1], anticipate [0.6,-0.28,0.74,0.05] on non-spatial properties); the user can also drag the handles, and the answer's curve goes straight into ae_set_keyframe_ease. " +
-      "Ask one thing at a time. Results: 'answered' (chosen options, free text, curve), 'dismissed', or 'waiting' (call again with ask_id). Never touches the project. " +
-      "When the client handles MCP elicitation, a plain single choice without pictures is asked in the client's own UI instead (via: 'elicitation'; 'no_answer' when it was not answered in time); ease curves, several answers and pictures always use the panel.",
+      "For eases, offer 3 or 4 distinct curves (for example gentle [0.25,0.1,0.25,1], snappy [0.2,0,0,1], expo out [0.16,1,0.3,1], anticipate [0.6,-0.28,0.74,0.05] on non-spatial properties); the chosen curve goes straight into ae_set_keyframe_ease. " +
+      "Ask one thing at a time. Never touches the project.",
     schema: AeAskUserSchema,
-    handler: async (args, ctx) => {
-      // A client that handles elicitation asks in its own UI: a plain choice, one answer, no pictures.
-      const call = currentCall();
-      if (!args.ask_id && call?.request && args.question && args.options && (args.kind ?? "choice") === "choice" && !args.multi_select && !args.options.some((o: { image_path?: string }) => o.image_path)) {
-        const viaClient = await askByElicitation(call.request, { ...args, question: args.question, options: args.options }, (args.wait_seconds ?? DEFAULT_WAIT_SECONDS) * 1000);
-        if (viaClient) return viaClient;
-      }
-      const asks = ctx.asks;
-      if (!asks) {
+    handler: async (args) => {
+      if (args.ask_id) {
         return {
           ok: false,
-          error: "panel_unavailable",
-          message: "ae_ask_user needs the MCP that runs inside the After Effects panel; ask in the chat instead.",
+          error: "unknown_ask_id",
+          message: "Questions are no longer kept in the Chroma panel, so there is nothing to wait for under an ask_id. Ask the question in the chat instead.",
         };
       }
-      const waitMs = (args.wait_seconds ?? DEFAULT_WAIT_SECONDS) * 1000;
-
-      if (args.ask_id) {
-        const found = asks.get(args.ask_id);
-        if (!found) {
-          return {
-            ok: false,
-            error: "unknown_ask_id",
-            message: "No such question. Answered questions are kept for an hour, and restarting AE clears them.",
-          };
-        }
-        const answer = found.answer ?? (await asks.wait(args.ask_id, waitMs));
-        return presentAnswer(found.question, answer);
-      }
-
       for (const o of args.options) {
         if (o.image_path) {
           const problem = checkImagePath(o.image_path);
           if (problem) return { ok: false, error: "bad_image", message: problem };
         }
       }
-
-      const question = asks.ask({
-        question: args.question,
-        kind: args.kind ?? "choice",
-        options: args.options,
-        multi_select: args.multi_select ?? false,
-        allow_other: args.allow_other ?? true,
-        ...(args.context ? { context: args.context } : {}),
-      });
-      // Opening the panel calls CEP, which may block while a render holds After Effects: the question is queued either way and the open panel polls for it.
-      if (ctx.cep && !renderGate.active()) {
-        try {
-          await ctx.cep.openExtension(PANEL_EXTENSION_ID);
-        } catch {
-          // The panel may already be open; the question is queued either way.
-        }
+      // A client that handles elicitation asks in its own UI: a plain choice, one answer, no pictures.
+      const call = currentCall();
+      if (call?.request && (args.kind ?? "choice") === "choice" && !args.multi_select && !args.options.some((o: { image_path?: string }) => o.image_path)) {
+        const viaClient = await askByElicitation(call.request, { ...args, question: args.question, options: args.options }, (args.wait_seconds ?? DEFAULT_WAIT_SECONDS) * 1000);
+        if (viaClient) return viaClient;
       }
-      const answer = await asks.wait(question.id, waitMs);
-      return presentAnswer(question, answer);
+      return askInChat({ ...args, question: args.question, options: args.options });
     },
   },
 ];

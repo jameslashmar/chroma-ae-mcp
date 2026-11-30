@@ -38,7 +38,8 @@ listed; some appear there as one tool with an `action` field (`ae_checkpoint { a
 1. Start a new task with `ae_plan { request, intent?, comp_id?, layers?, answers? }`. It reads the open
    project once and returns what it took the request to mean, questions whose answers change the work,
    a plan with a tool per step and hazards. Whether you ask the questions or use its stated defaults
-   follows the user's "Ask first" button in the panel; the result says which.
+   follows the user's "Ask first" button in the panel; the result says which. Questions are asked in
+   the chat as question blocks, never in the panel.
 2. `ae_status` gives the open project's path (a marker if never saved: copy it exactly), the dirty flag, the active
    comp, selected layers and the quarantine list. `detail: true` adds the Project panel selection, the
    time, selected properties and warnings. Selection can change between this read and your write, so
@@ -140,8 +141,11 @@ thread. Popups are never suppressed.
 
 - **The watcher.** The panel service watches for them. A popup raised by your own call with one OK-like
   button is pressed at once, because your call would wait on it. Progress windows (Cancel or Stop only)
-  are left alone. Any other popup is put to the user in the panel ("After Effects asks", with a
-  screenshot and its buttons), and in the client too when the client takes questions (section 7).
+  are left alone. Any other popup your call raised is put to the user in the chat, never in the panel:
+  in the client's own prompt when it takes questions (section 7), otherwise by you, as a question block
+  with its buttons as the options, after it shows up under `popups`. A popup no call of ours raised
+  (the user's own work, another script or plug-in) is left to the user: do not ask about it, and only
+  say that After Effects is waiting on it if it holds up your work.
 - **Reports.** What happened is added once to your next tool result as `popups`: `pressed_for_you`,
   `answered_by_user`, `closed_in_after_effects` or `open` (with `handle`, `buttons`, and buttons marked
   `only_in_after_effects` that the user must click). Tell the user in a line what each popup said and
@@ -168,17 +172,18 @@ thread. Popups are never suppressed.
 
 - `ae_plan` says up front which choices are the user's. Ask when a choice changes the look, the timing
   or the files (which variant, which easing, where to save), not for routine ones.
+- Questions are asked in the chat, never in the Chroma panel inside After Effects (the user's rule).
 - `ae_ask_user { question, options (2 to 8, each id and label), kind?, multi_select?, allow_other?,
-  context?, wait_seconds? }` asks in the Chroma AE MCP panel and waits (default 120 s, at most 600). Show
-  rather than describe: give each option an `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or
-  `kind: "ease"` with a `curve` per option. Results: `answered`, `dismissed`, or `waiting` with an
-  `ask_id`. For `waiting`, call again with `{ ask_id }` to keep waiting; the question stays in the panel.
-  If dismissed, go on with a sensible default and say which. Ask one thing at a time.
+  context?, wait_seconds? }` builds the question. Show rather than describe: give each option an
+  `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or `kind: "ease"` with a `curve` per option.
+  Its result is `ask_in_chat` with the question ready: ask it in the chat as a question block (your
+  client's question tool, such as AskUserQuestion, with the options as its choices), or as a short
+  numbered list without one, and go on with the answer. If the user waves it off, go on with a sensible
+  default and say which. Ask one thing at a time.
 - If the client declared the `elicitation` capability at `initialize` (MCP revisions up to 2025-06-18),
-  a plain single choice with no pictures is asked in the client's own prompt (`via: "elicitation"`).
-  A client on MCP 2026-07-28 is never asked in its own prompt (that revision has no server-to-client
-  requests), and ease curves, several answers and pictures are always asked in the panel. Do not
-  assume the user sees it in the chat: say in the chat that you have asked in the After Effects panel.
+  a plain single choice with no pictures is asked in the client's own prompt and the answer comes back
+  (`via: "elicitation"`: `answered`, `dismissed` or `no_answer`). A client on MCP 2026-07-28 has no
+  server-to-client requests, so its questions always come back as `ask_in_chat`.
 
 ## 8. Long renders
 

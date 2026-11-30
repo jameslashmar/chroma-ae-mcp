@@ -1089,7 +1089,7 @@ describe("other tools that call CEP directly are gated during a render", () => {
     await storeFor(r.ctx).done(out.job_id);
   });
 
-  it("ae_ask_user still queues its question but does not ask CEP to open the panel", async () => {
+  it("ae_ask_user hands its question back for the chat and never asks CEP to open the panel", async () => {
     let cepCalls = 0;
     const d = deferred<unknown>();
     const r = rig({ render: () => d.promise });
@@ -1108,14 +1108,15 @@ describe("other tools that call CEP directly are gated during a render", () => {
     } as unknown as ToolContext;
     const ask = askTools.find((t) => t.name === "ae_ask_user")!;
     const args = { question: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], wait_seconds: 0 };
-    await ask.handler(args, ctx);
-    expect(asks.open()).toHaveLength(1);
+    const asked = (await ask.handler(args, ctx)) as { status?: string };
+    expect(asked.status).toBe("ask_in_chat");
+    expect(asks.open()).toHaveLength(0);
     expect(cepCalls).toBe(0);
     d.resolve({});
     await storeFor(r.ctx).done(out.job_id);
-    // After the render the panel is opened again.
+    // After the render it still never opens the panel.
     await ask.handler({ ...args, question: "Again?" }, ctx);
-    expect(cepCalls).toBe(1);
+    expect(cepCalls).toBe(0);
   });
 });
 

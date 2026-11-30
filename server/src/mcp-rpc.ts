@@ -271,7 +271,7 @@ async function handleModern(
       return done(cacheable({ tools: listTools(toolset) }, "private"));
 
     case "tools/call":
-      // No elicitation: this revision has no server-to-client requests, so ae_ask_user falls back to the panel.
+      // No elicitation: this revision has no server-to-client requests, so ae_ask_user hands its question back to be asked in the chat.
       return settle(await toolsCall(id, params, ctx, toolset, label, notify, false, onCallStart));
 
     case "prompts/list":

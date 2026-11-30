@@ -8,19 +8,23 @@
  * - One OK-like button, raised by an operation of ours (caused_by_op): there is nothing to decide, so it is
  *   pressed at once (the operation would otherwise wait on it) and reported.
  * - A progress window (only Cancel / Stop / Abort): left alone.
- * - Anything else: the user is asked, with the popup's own buttons as the options: in the panel ("After
- *   Effects asks", with its screenshot) and, when a running call's client handles elicitation, in the client
- *   too. Their pick is pressed through ae_dialog_respond's checks, quoting it as the user's instruction.
- *   Buttons Claude cannot press without focusing AE (on a popup AE painted itself) are named, not offered.
+ * - Anything else raised by an operation of ours: the user is asked in the chat, never in the panel (the
+ *   user's rule: no questions in the Chroma panel). When the running call's client handles elicitation it
+ *   asks with the popup's own buttons as the options and the pick is pressed through ae_dialog_respond's
+ *   checks, quoting it as the user's instruction; otherwise the agent's next tool result carries the popup
+ *   and the agent asks in the chat. Buttons Claude cannot press without focusing AE (on a popup AE painted
+ *   itself, one whose place in its screenshot could not be read) are named, not offered.
+ * - A popup no call of ours raised (the user's own work, another script or plug-in such as a Cinema 4D
+ *   bridge): left to the user. Nobody is asked; the log says it was seen, and the agent hears of it only
+ *   while it is still open (it holds up After Effects), with the advice to leave it to the user.
  *
  * Popups are never suppressed (the user's rule) and never answered without the user, except that one OK.
- * Whatever happened is reported once on the agent's next tool result (`popups`), so the agent tells the
- * user what AE said ("the font Inter-Bold is missing") and offers the next step; the service log shows it
- * in the panel's Log at once.
+ * What happened to popups of ours is reported once on the agent's next tool result (`popups`), so the agent
+ * tells the user what AE said ("the font Inter-Bold is missing") and offers the next step; the service log
+ * shows it in the panel's Log at once.
  */
 
 import { askByElicitation } from "./tools/ext/ask.js";
-import type { AskStore } from "./asks.js";
 import {
   DESTRUCTIVE_BODY_PATTERN,
   isDestructiveButton,
@@ -29,7 +33,7 @@ import {
   type EnrichedDialog,
 } from "./tools/ext/dialogs.js";
 
-export type PopupAnsweredBy = "auto" | "panel" | "client" | "agent";
+export type PopupAnsweredBy = "auto" | "client" | "agent";
 
 export interface PopupButton {
   name: string;
@@ -53,7 +57,7 @@ export interface PopupRecord {
   answered?: { by: PopupAnsweredBy; button: string; at: number };
   /** Why a press did not happen or did not close the popup. */
   problem?: string;
-  /** Where the user was asked. */
+  /** Where the user was asked ("client": the client's own question UI, in the chat). */
   asked_in: string[];
   /** A key is being posted to it: its window going away is that press, not the user in After Effects. */
   pressing?: boolean;
@@ -73,7 +77,6 @@ export interface PopupDeps {
   /** Records the popup as shown, so ae_dialog_respond's fresh read is compared with what the user saw. */
   markShown: (dialogs: EnrichedDialog[]) => void;
   respond: (args: { handle: number; button: string; reason: string; allow_destructive?: boolean; user_instruction?: string }) => Promise<Record<string, unknown>>;
-  asks?: AskStore;
   /** A running tools/call whose client takes questions (elicitation/create), or null. */
   clientChannel?: () => ClientRequest | null;
   now?: () => number;
@@ -274,6 +277,11 @@ export class PopupCenter {
       void p.finally(() => this.pending.delete(p));
       return;
     }
+    if (d.caused_by_op === null) {
+      // Not ours: the user's own work, or another script or plug-in. Left to the user; nobody is asked.
+      if (buttons.length > 0) this.deps.log?.("info", `After Effects popup "${rec.title || "untitled"}" (no Chroma call raised it; left to you): ${said}`);
+      return;
+    }
     if (buttons.length > 0) this.deps.log?.("info", `After Effects popup "${rec.title || "untitled"}": ${said}`);
     void this.ask(rec);
   }
@@ -281,7 +289,6 @@ export class PopupCenter {
   /** The popup closed without an answer of ours: the user answered it in After Effects (or AE closed it). */
   private closed(rec: PopupRecord): void {
     rec.state = "closed";
-    if (rec.ask_id && this.deps.asks) this.deps.asks.answer(rec.ask_id, { dismissed: true });
   }
 
   /** ae_dialog_respond closed it (the agent answered): reported as such, not as closed in After Effects. */
@@ -292,7 +299,6 @@ export class PopupCenter {
     rec.state = "answered";
     rec.answered = { by, button, at: this.now() };
     if (by === "agent") rec.reported = reportKey(rec); // the agent knows what it pressed
-    if (rec.ask_id && this.deps.asks) this.deps.asks.answer(rec.ask_id, { dismissed: true });
   }
 
   private async press(rec: PopupRecord, button: string, by: PopupAnsweredBy, userWords?: string): Promise<void> {
@@ -307,7 +313,7 @@ export class PopupCenter {
         reason:
           by === "auto"
             ? "A one-button popup raised by our own operation: nothing to decide, pressed so the operation can go on; reported to the user."
-            : `The user chose "${button}" when asked about this popup (${by === "panel" ? "in the Chroma panel" : "in the client"}).`,
+            : `The user chose "${button}" when asked about this popup in the chat.`,
         ...(userWords ? { user_instruction: userWords } : {}),
         ...(b?.destructive && userWords ? { allow_destructive: true } : {}),
       })
@@ -321,7 +327,7 @@ export class PopupCenter {
       rec.answered = { by, button: res.pressed ?? button, at: this.now() };
       rec.problem = undefined;
       const said = popupSaid(rec.title, rec.text);
-      this.deps.log?.("ok", `After Effects popup "${rec.title || "untitled"}": pressed "${rec.answered.button}" (${by === "auto" ? "automatically: one button, our own operation" : by === "panel" ? "the user's choice in the panel" : "the user's choice"}). It said: ${said}`);
+      this.deps.log?.("ok", `After Effects popup "${rec.title || "untitled"}": pressed "${rec.answered.button}" (${by === "auto" ? "automatically: one button, our own operation" : "the user's choice"}). It said: ${said}`);
       return;
     }
     rec.problem =
@@ -333,9 +339,13 @@ export class PopupCenter {
     if (by === "auto") void this.ask(rec);
   }
 
+  /** Asks the user in the client (elicitation) about a popup of ours; without such a client the agent asks in the chat. */
   private async ask(rec: PopupRecord): Promise<void> {
+    if (rec.caused_by_op === null) return;
     const pressable = rec.buttons.filter((b) => b.pressable);
     if (pressable.length === 0) return; // reported; the user answers it in After Effects
+    const channel = this.deps.clientChannel?.() ?? null;
+    if (!channel) return; // reported on the agent's next tool result: it asks in the chat
     const others = rec.buttons.filter((b) => !b.pressable).map((b) => `"${b.name}"`);
     const options = [
       ...pressable.map((b, i) => ({
@@ -358,53 +368,19 @@ export class PopupCenter {
       .filter(Boolean)
       .join(" ");
     const waitMs = this.deps.askWaitMs ?? 10 * 60 * 1000;
-    const pick = (id: string): string | null => (id === LEAVE_ID ? null : pressable[Number(id.slice(1))]?.name ?? null);
-
-    const waits: Array<Promise<{ via: "panel" | "client"; id: string } | null>> = [];
-    if (this.deps.asks) {
-      try {
-        const q = this.deps.asks.ask({
-          question,
-          kind: "choice",
-          options,
-          multi_select: false,
-          allow_other: false,
-          context,
-          source: "popup",
-          ...(rec.screenshot ? { image_path: rec.screenshot } : {}),
-        });
-        rec.ask_id = q.id;
-        rec.asked_in.push("panel");
-        waits.push(
-          this.deps.asks.wait(q.id, waitMs).then((a) => (a && a.status === "answered" && a.choice_ids[0] ? { via: "panel" as const, id: a.choice_ids[0] } : null))
-        );
-      } catch {
-        // The panel's question list is full; the agent is still told.
-      }
-    }
-    const channel = this.deps.clientChannel?.() ?? null;
-    if (channel) {
-      rec.asked_in.push("client");
-      waits.push(
-        askByElicitation(channel, { question: `After Effects asks: ${question}`, options, context, allow_other: false }, waitMs)
-          .then((r) => {
-            const chosen = (r as { status?: string; chosen?: Array<{ id: string }> } | null)?.chosen;
-            return r && (r as { status?: string }).status === "answered" && chosen?.[0] ? { via: "client" as const, id: chosen[0].id } : null;
-          })
-          .catch(() => null)
-      );
-    }
-    if (waits.length === 0) return;
-    const first = await firstNonNull(waits);
-    if (!first || rec.state !== "open") return;
-    if (first.via === "client" && rec.ask_id && this.deps.asks) this.deps.asks.answer(rec.ask_id, { dismissed: true });
-    const button = pick(first.id);
+    rec.asked_in.push("client");
+    const r = (await askByElicitation(channel, { question: `After Effects asks: ${question}`, options, context, allow_other: false }, waitMs).catch(() => null)) as {
+      status?: string;
+      chosen?: Array<{ id: string }>;
+    } | null;
+    const id = r && r.status === "answered" ? r.chosen?.[0]?.id : undefined;
+    if (!id || rec.state !== "open") return;
+    const button = id === LEAVE_ID ? null : pressable[Number(id.slice(1))]?.name ?? null;
     if (!button) {
       rec.problem = "The user chose to answer it in After Effects.";
       return;
     }
-    const where = first.via === "panel" ? "in the Chroma panel" : "in the client";
-    await this.press(rec, button, first.via, `The user chose "${button}" ${where} when asked about the After Effects popup "${rec.title || "untitled"}".`);
+    await this.press(rec, button, "client", `The user chose "${button}" in the chat when asked about the After Effects popup "${rec.title || "untitled"}".`);
   }
 
   /** Popups still open, oldest first (for ae_status and the panel). */
@@ -418,6 +394,10 @@ export class PopupCenter {
    */
   takeReport(): Record<string, unknown> | null {
     const now = this.now();
+    // A popup no call of ours raised is the user's: told only while it is open (it holds up After Effects).
+    for (const r of this.records.values()) {
+      if (r.caused_by_op === null && r.state !== "open") r.reported = reportKey(r);
+    }
     const fresh = [...this.records.values()]
       .filter((r) => r.reported !== reportKey(r))
       // A press under way is told once it is done.
@@ -436,7 +416,7 @@ export class PopupCenter {
       const base = { title: r.title || "untitled", said, ...(r.screenshot ? { screenshot: r.screenshot } : {}) };
       if (r.state === "answered" && r.answered) {
         const key = r.answered.by === "auto" ? "pressed_for_you" : "answered_by_user";
-        (out[key] ??= []).push({ ...base, pressed: r.answered.button, ...(r.answered.by === "auto" ? {} : { where: r.answered.by === "panel" ? "panel" : "client" }) });
+        (out[key] ??= []).push({ ...base, pressed: r.answered.button, ...(r.answered.by === "auto" ? {} : { where: "chat" }) });
       } else if (r.state === "closed") {
         (out.closed_in_after_effects ??= []).push(base);
       } else {
@@ -452,11 +432,17 @@ export class PopupCenter {
     }
     const next: string[] = ["Tell the user in a line what each After Effects popup said and what was pressed."];
     if (out.open) {
-      next.push(
-        out.open.some((o) => (o as { asked_in?: string[] }).asked_in)
-          ? "An open popup is being asked about in the panel: wait for the user's answer there, or ask in the chat with its buttons as the options and press their pick with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button)."
-          : "For an open popup ask the user which button (its buttons are the options), then press it with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button)."
-      );
+      const ours = out.open.filter((o) => (o as { caused_by_us?: boolean }).caused_by_us);
+      if (ours.length) {
+        next.push(
+          ours.some((o) => (o as { asked_in?: string[] }).asked_in)
+            ? "An open popup is being asked about in the client's own question UI: wait for the user's answer there."
+            : "For an open popup ask the user in the chat which button, as a question block (your question tool, such as AskUserQuestion, with its buttons as the options; never in the Chroma panel), then press their pick with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button)."
+        );
+      }
+      if (ours.length < out.open.length) {
+        next.push("A popup with caused_by_us false did not come from a Chroma call (the user's own work, or another script or plug-in): leave it to the user and do not ask about it; if it holds up your work, say in a line that After Effects is waiting on it.");
+      }
       const onlyInAe = out.open.some((o) => ((o as { buttons?: Array<{ only_in_after_effects?: boolean }> }).buttons ?? []).some((b) => b.only_in_after_effects));
       if (onlyInAe) next.push("Buttons marked only_in_after_effects cannot be pressed from here: the user clicks them in After Effects.");
     }
@@ -491,19 +477,4 @@ export function popupSaid(title: string, text: string): string {
     while (body.toLowerCase().startsWith(t.toLowerCase())) body = body.slice(t.length).replace(/^[\s:.-]+/, "");
   }
   return body || t;
-}
-
-/** The first promise that resolves to something other than null; null when all of them do. */
-function firstNonNull<T>(promises: Array<Promise<T | null>>): Promise<T | null> {
-  return new Promise((resolve) => {
-    let left = promises.length;
-    for (const p of promises) {
-      p.then((v) => {
-        if (v !== null) resolve(v);
-        else if (--left === 0) resolve(null);
-      }).catch(() => {
-        if (--left === 0) resolve(null);
-      });
-    }
-  });
 }

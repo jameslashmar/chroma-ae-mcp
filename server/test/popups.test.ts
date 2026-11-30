@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { AskStore } from "../src/asks.js";
 import { followUpFor, PopupCenter, popupButtons, popupSaid, type PopupDeps } from "../src/popups.js";
 import { callTool } from "../src/tool-call.js";
 import type { ToolContext } from "../src/tools/common.js";
@@ -27,13 +26,24 @@ function dlg(over: Partial<EnrichedDialog> = {}): EnrichedDialog {
   };
 }
 
+type Channel = NonNullable<PopupDeps["clientChannel"]>;
+
+/** A client that answers every question with `answer` (or never, with null), recording what it was asked. */
+function client(answer: Record<string, unknown> | null) {
+  const requests: Array<Record<string, unknown>> = [];
+  const channel: Channel = () => async (method: string, params: Record<string, unknown>) => {
+    requests.push({ method, ...params });
+    return answer;
+  };
+  return { channel, requests };
+}
+
 /** A popup center with a scripted list and a respond that closes whatever it is asked to press. */
 function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDeps["clientChannel"] } = {}) {
   let current: EnrichedDialog[] = [];
   const responded: Array<Record<string, unknown>> = [];
   const shown: number[] = [];
   const logs: string[] = [];
-  const asks = new AskStore();
   const center = new PopupCenter({
     list: async () => ({ ok: true, dialogs: current }),
     markShown: (ds) => shown.push(...ds.map((d) => d.handle)),
@@ -43,13 +53,11 @@ function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDep
       if (r.ok === true && r.closed === true) current = current.filter((d) => d.handle !== args.handle);
       return r;
     },
-    asks,
     clientChannel: opts.channel,
     log: (level, msg) => logs.push(`${level} ${msg}`),
   });
   return {
     center,
-    asks,
     responded,
     shown,
     logs,
@@ -63,7 +71,19 @@ function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDep
   };
 }
 
-describe("popups: every After Effects popup is seen, asked about, and reported", () => {
+const yesNo = (over: Partial<EnrichedDialog> = {}) =>
+  dlg({
+    text: "Apply the change to 3 layers?",
+    buttons: [
+      { name: "Yes", automationId: "6", enabled: true },
+      { name: "No", automationId: "7", enabled: true },
+    ],
+    kind: "question",
+    caused_by_op: "op_8",
+    ...over,
+  });
+
+describe("popups: seen, asked about in the chat only, and reported", () => {
   it("presses a one-button popup our own operation raised at once, and reports what it said (a missing font: check_files)", async () => {
     const r = rig();
     r.set([dlg({ caused_by_op: "op_7" })]);
@@ -72,7 +92,6 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
     expect(r.responded[0]).toMatchObject({ handle: 100, button: "OK" });
     expect(r.responded[0].user_instruction).toBeUndefined();
     expect(r.shown).toEqual([100]);
-    expect(r.asks.open()).toHaveLength(0);
     const report = r.center.takeReport() as any;
     expect(report.pressed_for_you).toEqual([expect.objectContaining({ pressed: "OK", said: expect.stringContaining("Inter-Bold is missing") })]);
     expect(report.next).toContain("Tell the user");
@@ -82,32 +101,27 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
     expect(r.center.takeReport()).toBeNull();
   });
 
-  it("asks the user about a one-button popup that is not ours (in the panel, with its screenshot), and presses their pick", async () => {
-    const r = rig();
-    r.set([dlg()]);
+  it("leaves a popup no call of ours raised to the user: nobody is asked, nothing is pressed, and it is told only while open", async () => {
+    // The user's own work or another plug-in (a Cinema 4D bridge running its script): the Chroma panel and the client stay out of it.
+    const c = client({ result: { action: "accept", content: { choice: "b0" } } });
+    const r = rig({ channel: c.channel });
+    r.set([dlg({ text: "Attempt was made to run a second script while another script was already running. Second script was not run." })]);
     await r.refresh();
+    expect(c.requests).toHaveLength(0);
     expect(r.responded).toHaveLength(0);
-    const q = r.asks.open()[0];
-    expect(q).toMatchObject({
-      source: "popup",
-      question: "The font Inter-Bold is missing. It was replaced with a default font.",
-      context: '"After Effects"',
-      image_path: "C:\\data\\dialogs\\dialog_100.png",
-      allow_other: false,
-    });
-    expect(q.options.map((o) => o.label)).toEqual(["OK", "Leave it"]);
-    // The agent hears about it before the user answers.
-    const before = r.center.takeReport() as any;
-    expect(before.open[0]).toMatchObject({ handle: 100, asked_in: ["panel"], caused_by_us: false });
-    r.asks.answer(q.id, { choice_ids: ["b0"] });
-    await flush();
-    expect(r.responded[0]).toMatchObject({ handle: 100, button: "OK" });
-    expect(String(r.responded[0].user_instruction)).toContain('chose "OK" in the Chroma panel');
-    const after = r.center.takeReport() as any;
-    expect(after.answered_by_user).toEqual([expect.objectContaining({ pressed: "OK", where: "panel" })]);
+    expect(r.logs.some((l) => l.includes("no Chroma call raised it; left to you"))).toBe(true);
+    const open = r.center.takeReport() as any;
+    expect(open.open[0]).toMatchObject({ handle: 100, caused_by_us: false });
+    expect(open.open[0].asked_in).toBeUndefined();
+    expect(open.next).toContain("leave it to the user and do not ask about it");
+    expect(open.next).not.toContain("question block");
+    // The user answers it in After Effects: not worth a word to the agent.
+    r.set([]);
+    await r.refresh();
+    expect(r.center.takeReport()).toBeNull();
   });
 
-  it("offers every button of a Save question, marks Don't Save as destructive, and presses it only with the user's pick", async () => {
+  it("asks about a popup of ours in the chat only: without a client that takes questions, the report says to ask with a question block", async () => {
     const r = rig();
     const save = dlg({
       title: "After Effects",
@@ -122,23 +136,47 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
     });
     r.set([save]);
     await r.refresh();
-    // Ours, but a question: never pressed by the rule.
+    // Ours, but a question: never pressed by the rule, and never put in the panel.
     expect(r.responded).toHaveLength(0);
-    const q = r.asks.open()[0];
-    expect(q.options.map((o) => [o.label, o.description ?? ""])).toEqual([
-      ["Save", "Loses or replaces something."],
-      ["Don't Save", "Loses or replaces something."],
-      ["Cancel", ""],
-      ["Leave it", "I'll answer it in After Effects myself."],
+    const report = r.center.takeReport() as any;
+    expect(report.open[0]).toMatchObject({ handle: 100, caused_by_us: true });
+    expect(report.open[0].buttons.map((b: { name: string; destructive?: boolean }) => [b.name, b.destructive === true])).toEqual([
+      ["Save", true],
+      ["Don't Save", true],
+      ["Cancel", false],
     ]);
-    r.asks.answer(q.id, { choice_ids: ["b1"] });
-    await flush();
+    expect(report.next).toContain("question block");
+    expect(report.next).toContain("never in the Chroma panel");
+    expect(report.next).toContain("ae_dialog_respond");
+  });
+
+  it("asks in the client's own UI while a call can take questions, and presses the user's pick (Don't Save only with their word)", async () => {
+    const c = client({ result: { action: "accept", content: { choice: "b1" } } });
+    const r = rig({ channel: c.channel });
+    r.set([
+      dlg({
+        text: "Save changes to Untitled Project.aep before closing?",
+        buttons: [
+          { name: "Save", automationId: "6", enabled: true },
+          { name: "Don't Save", automationId: "7", enabled: true },
+          { name: "Cancel", automationId: "2", enabled: true },
+        ],
+        kind: "destructive",
+        caused_by_op: "op_9",
+      }),
+    ]);
+    await r.refresh();
+    expect(c.requests[0]).toMatchObject({ method: "elicitation/create" });
+    expect(String(c.requests[0].message)).toContain("After Effects asks");
+    expect((c.requests[0].requestedSchema as any).properties.choice.enumNames).toEqual(["Save", "Don't Save", "Cancel", "Leave it"]);
     expect(r.responded[0]).toMatchObject({ button: "Don't Save", allow_destructive: true });
-    expect(String(r.responded[0].user_instruction)).toContain("Don't Save");
+    expect(String(r.responded[0].user_instruction)).toContain("in the chat");
+    expect((r.center.takeReport() as any).answered_by_user[0]).toMatchObject({ pressed: "Don't Save", where: "chat" });
   });
 
   it("offers only the buttons Claude can press on a popup AE painted itself, and names the others", async () => {
-    const r = rig();
+    const c = client(null); // the user does not answer in the client
+    const r = rig({ channel: c.channel });
     const crash = dlg({
       title: "",
       text: "Crash Repair Options We detected a crash in your last session.",
@@ -149,31 +187,31 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
       unattended: { answerable: ["Continue"], default_button: "Continue", note: "" },
       default_button: "Continue",
       kind: "question",
+      caused_by_op: "op_4",
     });
     r.set([crash]);
     await r.refresh();
-    const q = r.asks.open()[0];
-    expect(q.options.map((o) => o.label)).toEqual(["Continue", "Leave it"]);
-    expect(q.context).toContain('Click "Start in Safe Mode" in After Effects yourself');
+    expect((c.requests[0].requestedSchema as any).properties.choice.enumNames).toEqual(["Continue", "Leave it"]);
+    expect(String(c.requests[0].message)).toContain('Click "Start in Safe Mode" in After Effects yourself');
+    expect(r.responded).toHaveLength(0);
     const report = r.center.takeReport() as any;
     expect(report.open[0].buttons).toEqual([
       { name: "Start in Safe Mode", only_in_after_effects: true },
       { name: "Continue", default: true },
     ]);
+    expect(report.open[0].asked_in).toEqual(["client"]);
     expect(report.next).toContain("only_in_after_effects");
   });
 
-  it("reports a popup that closed before anyone answered here (the user clicked it in After Effects) and drops its question", async () => {
+  it("reports a popup of ours that closed before anyone answered here (the user clicked it in After Effects)", async () => {
     const r = rig();
-    r.set([dlg()]);
+    r.set([yesNo()]);
     await r.refresh();
-    expect(r.asks.open()).toHaveLength(1);
     r.center.takeReport();
     r.set([]);
     await r.refresh();
-    expect(r.asks.open()).toHaveLength(0);
     const report = r.center.takeReport() as any;
-    expect(report.closed_in_after_effects).toEqual([expect.objectContaining({ said: expect.stringContaining("Inter-Bold") })]);
+    expect(report.closed_in_after_effects).toEqual([expect.objectContaining({ said: expect.stringContaining("3 layers") })]);
     expect(r.responded).toHaveLength(0);
   });
 
@@ -184,69 +222,47 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
     r.set([dlg({ title: "Saving", text: "Saving project 87%", buttons: [{ name: "Cancel", automationId: "2", enabled: true }], caused_by_op: "op_1" })]);
     await r.refresh();
     expect(r.responded).toHaveLength(0);
-    expect(r.asks.open()).toHaveLength(0);
     expect(r.center.takeReport()).toBeNull();
-  });
-
-  it("asks in the client too while a call can take questions, and the first answer wins", async () => {
-    const requests: Array<Record<string, unknown>> = [];
-    const channel = () => async (method: string, params: Record<string, unknown>) => {
-      requests.push({ method, ...params });
-      return { result: { action: "accept", content: { choice: "b0" } } };
-    };
-    const r = rig({ channel });
-    r.set([dlg()]);
-    await r.refresh();
-    expect(requests[0]).toMatchObject({ method: "elicitation/create" });
-    expect(String(requests[0].message)).toContain("After Effects asks");
-    expect(r.responded[0]).toMatchObject({ button: "OK" });
-    expect(String(r.responded[0].user_instruction)).toContain("in the client");
-    // The panel's copy of the question is withdrawn.
-    expect(r.asks.open()).toHaveLength(0);
-    expect((r.center.takeReport() as any).answered_by_user[0]).toMatchObject({ where: "client" });
   });
 
   it("does not report a popup the agent answered itself with ae_dialog_respond", async () => {
     const r = rig();
-    r.set([dlg()]);
+    r.set([yesNo()]);
     await r.refresh();
     r.center.takeReport();
-    r.center.noteAnswered(100, "OK", "agent");
-    expect(r.asks.open()).toHaveLength(0);
+    r.center.noteAnswered(100, "Yes", "agent");
     r.set([]);
     await r.refresh();
     expect(r.center.takeReport()).toBeNull();
   });
 
-  it("asks the user after all when the one-button press fails, and says why", async () => {
+  it("puts the question in the chat after all when the one-button press fails, and says why", async () => {
     const r = rig({ respondResult: { ok: false, error: "dialog_changed", message: "this dialog is not the one shown" } });
     r.set([dlg({ caused_by_op: "op_3" })]);
     await r.refresh();
     expect(r.responded).toHaveLength(1);
-    expect(r.asks.open()).toHaveLength(1);
     const report = r.center.takeReport() as any;
     expect(report.open[0].problem).toContain("could not be pressed");
+    expect(report.next).toContain("question block");
   });
 
   it("treats new content behind the same window as a new popup", async () => {
     const r = rig();
-    r.set([dlg({ text: "First warning about a missing effect plug-in." })]);
+    r.set([yesNo({ text: "First warning about a missing effect plug-in. Go on?" })]);
     await r.refresh();
-    r.set([dlg({ text: "Second warning: 3 files are missing." })]);
+    r.set([yesNo({ text: "Second warning: 3 files are missing. Go on?" })]);
     await r.refresh();
     const report = r.center.takeReport() as any;
     expect(report.closed_in_after_effects).toHaveLength(1);
     expect(report.open).toHaveLength(1);
     expect(report.open[0].said).toContain("3 files are missing");
     expect(report.next).toContain("ae_collect_relink");
-    expect(r.asks.open()).toHaveLength(1);
   });
 
   it("ignores a window with no button while an operation of ours runs, and one of the user's that comes and goes", async () => {
     let t = 1_000_000;
-    const asks = new AskStore();
     let current: EnrichedDialog[] = [];
-    const center = new PopupCenter({ list: async () => ({ ok: true, dialogs: current }), markShown: () => {}, respond: async () => ({ ok: true, closed: true }), asks, now: () => t });
+    const center = new PopupCenter({ list: async () => ({ ok: true, dialogs: current }), markShown: () => {}, respond: async () => ({ ok: true, closed: true }), now: () => t });
     current = [dlg({ title: "Save Project", text: "Saving project complete", buttons: [], caused_by_op: "op_5" })];
     await center.refresh();
     current = [dlg({ handle: 101, title: "Save Project", text: "Saving project", buttons: [], caused_by_op: null })];
@@ -256,12 +272,11 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
     current = [];
     await center.refresh();
     expect(center.takeReport()).toBeNull();
-    // One that stays is reported (the user answers it in After Effects).
+    // One that stays is reported while it is open (the user answers it in After Effects).
     current = [dlg({ handle: 102, title: "Something", text: "A message AE painted whose buttons OCR missed", buttons: [] })];
     await center.refresh();
     t += 3000;
-    expect((center.takeReport() as any).open[0]).toMatchObject({ handle: 102, buttons: [] });
-    expect(asks.open()).toHaveLength(0);
+    expect((center.takeReport() as any).open[0]).toMatchObject({ handle: 102, buttons: [], caused_by_us: false });
   });
 
   it("lets the result of the call that raised a one-button popup carry its report (waits for the press under way)", async () => {
@@ -277,7 +292,6 @@ describe("popups: every After Effects popup is seen, asked about, and reported",
             resolve({ ok: true, closed: true, pressed: "OK" });
           };
         }),
-      asks: new AskStore(),
     });
     await center.refresh();
     expect(center.takeReport()).toBeNull(); // the press has not landed yet
