@@ -429,6 +429,24 @@ describe("plain (black-and-white) markers", () => {
     expect(found).toHaveLength(4);
   });
 
+  it("finds black crosses tinted by the screen's glow (a tablet's + markers)", () => {
+    const q = invertH(toFrame)!;
+    const cross = image(w, h, (x, y) => {
+      const ww = q[6] * (x + 0.5) + q[7] * (y + 0.5) + q[8];
+      const u = (q[0] * (x + 0.5) + q[1] * (y + 0.5) + q[2]) / ww;
+      const v = (q[3] * (x + 0.5) + q[4] * (y + 0.5) + q[5]) / ww;
+      for (const [mu, mv] of marks) {
+        const du = Math.abs(u - mu);
+        const dv = Math.abs(v - mv);
+        if ((du < R && dv < 0.25 * R) || (dv < R && du < 0.25 * R)) return [0.07, 0.15, 0.07];
+      }
+      return GREEN;
+    });
+    const found = findPlainMarkers([{ img: cross, inside: ones(w, h), toFrame }, { img: cross, inside: ones(w, h), toFrame }, { img: cross, inside: ones(w, h), toFrame }], k);
+    expect(found).toHaveLength(5);
+    for (const [mu, mv] of marks) expect(found.some((m) => Math.hypot(m.u - mu, m.v - mv) < 0.02)).toBe(true);
+  });
+
   it("holds out the markers' own pixels and keeps a finger over one, with its edge", () => {
     const found = findPlainMarkers([{ img: plate(false), inside: ones(w, h), toFrame }, { img: plate(false), inside: ones(w, h), toFrame }], k);
     const img = plate(true);

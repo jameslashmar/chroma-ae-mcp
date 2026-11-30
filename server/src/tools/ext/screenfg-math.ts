@@ -402,8 +402,10 @@ const PLAIN_MAX_CHROMA = 0.12;
 const PLAIN_EDGE_PX = 3;
 /** A checker's dark and light parts are each at least this share of its plain pixels. */
 const PLAIN_TWO_TONE_SHARE = 0.15;
+/** A black cross's pixels are at least this share dark. */
+const PLAIN_ALL_DARK_SHARE = 0.8;
 
-/** A blob with both a dark and a light part, each at least PLAIN_TWO_TONE_SHARE of its plain pixels (a checker). */
+/** A marker's tones: a dark and a light part, each at least PLAIN_TWO_TONE_SHARE of its plain pixels (a checker), or dark nearly all through (a black cross). */
 function isTwoTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8ClampedArray): boolean {
   let n = 0;
   let dark = 0;
@@ -415,7 +417,8 @@ function isTwoTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8Clampe
     if (v < 0.3) dark++;
     else if (v > 0.6) light++;
   }
-  return n > 0 && dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n;
+  // A checker (dark and light), or a cross or dot printed in black (dark nearly all through, tinted by the screen's glow).
+  return n > 0 && ((dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) || dark >= PLAIN_ALL_DARK_SHARE * n);
 }
 
 /** Black, white or grey: low saturation, or a dark pixel whose channels differ little (a checker's maroon-black). */
