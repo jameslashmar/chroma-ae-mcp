@@ -1,5 +1,13 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## Cryptomatte with After Effects' own effect, 2026-11-30 (`feat/cryptomatte`)
+
+- **Why.** Emre asked to pick objects in rendered passes by name ("select the screen, matte only") with AE's built-in Cryptomatte effect.
+- **The obstacle.** The effect (matchName `Cryptomatte`, fnord's plug-in from openexrAE, bundled with AE) keeps its layer, selection and manifest in one parameter, "Settings" (`Cryptomatte-0001`, CUSTOM_VALUE): scripts can neither read nor set it. Output (`Cryptomatte-0002`: Colors, Matted Colors, Matted RGBA, Matte Only) and the hidden Selection Mode checkbox are ordinary.
+- **The route.** A preset carries custom data, so `ae_cryptomatte_select` writes a one-effect .ffx for the call: AE's preset container (RIFX `FaFX`, the head and beso blocks of AE's own modern presets) around the effect's parameter block measured from a project AE 26.2 saved (`LIST sspc`, base64 in `cryptomatte-math.ts`), with the custom data written in the plug-in's layout (`CryptomatteArbitraryData` in openexrAE's `src/Cryptomatte_AE.h`): `cry1`, 28 reserved bytes, the layer name in 64, manifest size and MurmurHash3, selection size and hash (little-endian, sizes with the NUL), the two strings, 2 bytes of padding. AE re-hashes on load. The selection text is the plug-in's: every name in double quotes, `\"` inside, joined by `, `; names in the manifest map to their ids, others are hashed by the plug-in. The preset is applied with the layer selected alone (`applyPreset` acts on the comp's selection and makes a solid when nothing is selected, which the first probe did), then Output and the name are set; the preset file is deleted after the call.
+- **Names.** `ae_cryptomatte_list` reads the EXR header in Node (single and multi-part; a header bigger than the first 1 MB is read again larger; `manif_file` sidecars), merging the first, middle and last frame of a sequence. `select` takes whole names, `*`/`?` patterns, a part of a name between `.` `/` `:` (a renderer's `@<hex>` suffix ignored) or any piece of it; a term that matches nothing is refused with the closest names, before anything is written.
+- **Measured.** A C4D/Redshift CryptoMesh frame (3000 px, 6 objects): the probe's preset gave a clean Matte Only of the device screen. `app.effects` must be read once into a variable: indexing it in a loop rebuilt the 911-entry list on every access and held AE for about 15 minutes.
+- **Smoke.** `qa/smoke-mcp.mjs` writes a 64x32 uncompressed Cryptomatte EXR (box left, ball right, a half-and-half seam), selects the ball, measures the render with `ae_region_stats`, replaces it with the box, and checks a refusal.
 
 ## Questions in the chat, never in the panel, 2026-11-30 (`fix/questions-in-chat`)
 

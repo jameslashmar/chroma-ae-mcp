@@ -145,7 +145,7 @@ export const AeListPresetsSchema = z.object({
 
 // ---------- read-back checks ----------
 
-interface ParamSnapshot {
+export interface ParamSnapshot {
   index: number;
   name: string;
   matchName: string;
@@ -171,7 +171,7 @@ interface WrittenParam {
   label?: string;
 }
 
-interface EffectSnapshot {
+export interface EffectSnapshot {
   index: number;
   name: string;
   matchName: string;
@@ -179,7 +179,7 @@ interface EffectSnapshot {
   params: ParamSnapshot[];
 }
 
-interface LayerEffects {
+export interface LayerEffects {
   effects: EffectSnapshot[];
   truncated?: boolean;
   layer_styles?: { slot: string; enabled: boolean | null }[];
@@ -292,18 +292,18 @@ export function stackMismatches(
   return m;
 }
 
-function effectAt(snapshot: unknown, index: number | undefined): EffectSnapshot | undefined {
+export function effectAt(snapshot: unknown, index: number | undefined): EffectSnapshot | undefined {
   const effects = (snapshot as LayerEffects | null)?.effects ?? [];
   return effects.find((e) => e.index === index);
 }
 
-function effectCount(snapshot: unknown): number {
+export function effectCount(snapshot: unknown): number {
   return ((snapshot as LayerEffects | null)?.effects ?? []).length;
 }
 
 // ---------- shared write runner ----------
 
-interface WriteSpec<A> {
+export interface WriteSpec<A> {
   toolName: string;
   label: string;
   host: string;
@@ -312,7 +312,7 @@ interface WriteSpec<A> {
   present: (args: A, before: unknown, after: unknown, written: Record<string, unknown>) => Record<string, unknown>;
 }
 
-async function runEffectWrite<A extends { comp_id: number; layer: unknown; expect: ExpectGuard }>(
+export async function runEffectWrite<A extends { comp_id: number; layer: unknown; expect: ExpectGuard }>(
   args: A,
   ctx: ToolContext,
   spec: WriteSpec<A>

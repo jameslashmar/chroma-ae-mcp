@@ -53,6 +53,7 @@ export const FAMILIES: FamilySpec[] = [
   { name: "ae_loudness", title: "Loudness: measure, then change the level.", actions: [["check", "ae_loudness_check"], ["apply", "ae_loudness_apply"]] },
   { name: "ae_stabilize", title: "Stabilizing a plate: apply from a track, or the stabilize-fix-unstabilize rig.", actions: [["apply", "ae_stabilize"], ["roundtrip", "ae_stabilize_roundtrip"]], default: "apply" },
   { name: "ae_cleanplate", title: "Clean plates for removals: pick the reference frame, build the patch rig.", actions: [["pick", "ae_cleanplate_pick"], ["setup", "ae_cleanplate_setup"]] },
+  { name: "ae_cryptomatte", title: "Cryptomatte in EXR renders: list the objects, select them with After Effects' own Cryptomatte effect.", actions: [["list", "ae_cryptomatte_list"], ["select", "ae_cryptomatte_select"]] },
   { name: "ae_screen", title: "Screen replacement: snap the corners, replace the screen.", actions: [["corners", "ae_screen_corners"], ["replace", "ae_screen_replace"]] },
 ];
 

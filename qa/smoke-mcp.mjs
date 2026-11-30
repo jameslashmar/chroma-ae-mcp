@@ -123,6 +123,81 @@ function clickWav(bpm, seconds) {
 }
 
 const results = [];
+// A 64x32 Cryptomatte EXR (uncompressed scanlines) for the Cryptomatte steps: "box" fills the left of the
+// frame, "ball" the right, and columns 30-33 are half of each (two ranks). The picture is red over the box
+// and blue over the ball. The ids are MurmurHash3_32 of the names (their exponents are neither 0 nor 255).
+const CRYPTO_IDS = { box: 0x0a4a777b, ball: 0x645d3bc4 };
+function writeCryptoExr(file) {
+  const W = 64;
+  const H = 32;
+  const cstr = (t) => Buffer.concat([Buffer.from(t, "latin1"), Buffer.alloc(1)]);
+  const i32 = (...v) => {
+    const b = Buffer.alloc(4 * v.length);
+    v.forEach((x, k) => b.writeInt32LE(x, 4 * k));
+    return b;
+  };
+  const f32 = (...v) => {
+    const b = Buffer.alloc(4 * v.length);
+    v.forEach((x, k) => b.writeFloatLE(x, 4 * k));
+    return b;
+  };
+  const attr = (name, type, value) => Buffer.concat([cstr(name), cstr(type), i32(value.length), value]);
+  // Channels in the order EXR keeps them (sorted by name): FLOAT, linear 0, sampling 1x1.
+  const names = ["A", "B", "CryptoObject00.A", "CryptoObject00.B", "CryptoObject00.G", "CryptoObject00.R", "G", "R"];
+  const chlist = Buffer.concat([...names.map((n) => Buffer.concat([cstr(n), i32(2, 0, 1, 1)])), Buffer.alloc(1)]);
+  const hex = (id) => id.toString(16).padStart(8, "0");
+  const header = Buffer.concat([
+    i32(20000630, 2),
+    attr("channels", "chlist", chlist),
+    attr("compression", "compression", Buffer.from([0])),
+    attr("dataWindow", "box2i", i32(0, 0, W - 1, H - 1)),
+    attr("displayWindow", "box2i", i32(0, 0, W - 1, H - 1)),
+    attr("lineOrder", "lineOrder", Buffer.from([0])),
+    attr("pixelAspectRatio", "float", f32(1)),
+    attr("screenWindowCenter", "v2f", f32(0, 0)),
+    attr("screenWindowWidth", "float", f32(1)),
+    attr("cryptomatte/3ae39a5/name", "string", Buffer.from("CryptoObject")),
+    attr("cryptomatte/3ae39a5/hash", "string", Buffer.from("MurmurHash3_32")),
+    attr("cryptomatte/3ae39a5/conversion", "string", Buffer.from("uint32_to_float32")),
+    attr("cryptomatte/3ae39a5/manifest", "string", Buffer.from(JSON.stringify({ box: hex(CRYPTO_IDS.box), ball: hex(CRYPTO_IDS.ball) }))),
+    Buffer.alloc(1),
+  ]);
+  const idFloat = (id) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(id >>> 0, 0);
+    return b.readFloatLE(0);
+  };
+  const lineBytes = names.length * W * 4;
+  const table = Buffer.alloc(8 * H);
+  const blocks = [];
+  let at = header.length + table.length;
+  for (let y = 0; y < H; y++) {
+    table.writeBigUInt64LE(BigInt(at), 8 * y);
+    const line = Buffer.alloc(8 + lineBytes);
+    line.writeInt32LE(y, 0);
+    line.writeInt32LE(lineBytes, 4);
+    const px = (c, x, v) => line.writeFloatLE(v, 8 + (c * W + x) * 4);
+    for (let x = 0; x < W; x++) {
+      const ball = x >= 34 ? 1 : x >= 30 ? 0.5 : 0;
+      const box = 1 - ball;
+      const ballFirst = ball >= 0.5;
+      const r0 = Math.max(ball, box);
+      const r1 = Math.min(ball, box);
+      px(0, x, 1); // A
+      px(1, x, ball); // B
+      px(2, x, r1); // rank 1 coverage
+      px(3, x, r1 > 0 ? idFloat(ballFirst ? CRYPTO_IDS.box : CRYPTO_IDS.ball) : 0); // rank 1 id
+      px(4, x, r0); // rank 0 coverage
+      px(5, x, idFloat(ballFirst ? CRYPTO_IDS.ball : CRYPTO_IDS.box)); // rank 0 id
+      px(6, x, 0); // G
+      px(7, x, box); // R
+    }
+    blocks.push(line);
+    at += line.length;
+  }
+  fs.writeFileSync(file, Buffer.concat([header, table, ...blocks]));
+}
+
 function check(tool, ok, note = "") {
   results.push({ tool, ok: Boolean(ok), note });
   console.log(`${ok ? "PASS" : "FAIL"}  ${tool.padEnd(30)} ${note}`);
@@ -2382,6 +2457,44 @@ async function main() {
   check("ae_snapshot_frame", r.ok && r.width === 320 && fs.existsSync(String(r.full_path)), `${r.width}x${r.height}`);
   r = await call("ae_compare_frames", { comp_id: COMP, times: [0, 1.5] });
   check("ae_compare_frames", !r.__isError && !r.__error, "two frames compared");
+
+  // ---------- wave 7: Cryptomatte (ae_cryptomatte_list, ae_cryptomatte_select) on an EXR written here ----------
+  {
+    const exr = path.join(MEDIA, "crypto_qa.exr");
+    writeCryptoExr(exr);
+    const imp = await call("ae_import_footage", { paths: [exr], expect });
+    const exrItem = imp.item_ids?.[0];
+    check("ae_import_footage (a Cryptomatte EXR written here)", imp.applied === true && typeof exrItem === "number", why(imp));
+    const made = typeof exrItem === "number" ? await call("ae_create_comp", { mode: "from_footage", item_id: exrItem, name: "Wave Crypto", fps: 25, duration: 1, add_layer: true, unique_name: true, expect }) : null;
+    const CR = made?.comps?.[0]?.id;
+    if (typeof CR === "number") {
+      const lay = { index: 1 };
+      const regions = [
+        { name: "box", shape: { kind: "rect", rect: [4, 4, 26, 28] } },
+        { name: "ball", shape: { kind: "rect", rect: [38, 4, 60, 28] } },
+        { name: "seam", shape: { kind: "rect", rect: [31, 4, 33, 28] } },
+      ];
+      const lumaOf = (res, n) => res.regions?.find((g) => g.name === n)?.frames?.[0]?.luma?.mean;
+      r = await call("ae_cryptomatte_list", { comp_id: CR, layer: lay });
+      check("ae_cryptomatte_list", r.ok === true && r.cryptomatte_layers?.[0]?.name === "CryptoObject" && js(r.cryptomatte_layers?.[0]?.names) === js(["box", "ball"]), js(r.cryptomatte_layers ?? r, 200));
+      r = await call("ae_cryptomatte_select", { comp_id: CR, layer: lay, select: ["ball"], expect });
+      check("ae_cryptomatte_select", r.applied === true && r.receipt?.matches === true && js(r.selected) === js(["ball"]), `${r.effect?.name}; ${why(r)}`);
+      let st = await call("ae_region_stats", { comp_id: CR, regions, times: [0, 0.04], max_samples: 2 });
+      check(
+        "ae_cryptomatte_select (Matte Only on a render: white on the ball, black on the box, half on the seam)",
+        lumaOf(st, "ball") > 0.95 && lumaOf(st, "box") < 0.05 && Math.abs(lumaOf(st, "seam") - 0.5) < 0.15,
+        `ball ${lumaOf(st, "ball")}, box ${lumaOf(st, "box")}, seam ${lumaOf(st, "seam")}; ${st.message ?? ""}`
+      );
+      r = await call("ae_cryptomatte_select", { comp_id: CR, layer: lay, select: ["box"], replace: { index: 1 }, expect });
+      check("ae_cryptomatte_select (replace: the box in its place)", r.applied === true && r.receipt?.matches === true && r.replaced?.index === 1, why(r));
+      st = await call("ae_region_stats", { comp_id: CR, regions, times: [0, 0.04], max_samples: 2 });
+      check("ae_cryptomatte_select (the box is white now)", lumaOf(st, "box") > 0.95 && lumaOf(st, "ball") < 0.05, `ball ${lumaOf(st, "ball")}, box ${lumaOf(st, "box")}`);
+      r = await call("ae_cryptomatte_select", { comp_id: CR, layer: lay, select: ["teapot"], expect });
+      check("ae_cryptomatte_select (a name that matches nothing is refused, nothing changes)", r.ok === false && r.error === "names_not_found" && r.applied === false, brief(r).slice(0, 120));
+    } else {
+      skip("ae_cryptomatte_list / ae_cryptomatte_select", "the Cryptomatte EXR could not be put in a comp: " + why(made ?? imp));
+    }
+  }
   r = await call("ae_contact_sheet", { comp_id: COMP, count: 6 });
   check("ae_contact_sheet", r.ok && r.frames?.length === 6 && r.flagged_frames?.length === 0, `${r.width}x${r.height}`);
   r = await call("ae_motion_graph", { comp_id: COMP, layer: dot, path: ["ADBE Transform Group", "ADBE Position"] });

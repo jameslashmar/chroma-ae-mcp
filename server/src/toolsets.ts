@@ -79,8 +79,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     ],
   },
   effects: {
-    blurb: "Add, change and remove effects, apply presets, key a green screen.",
-    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen"],
+    blurb: "Add, change, remove effects, apply presets, key a green screen, Cryptomatte selections.",
+    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_cryptomatte_list", "ae_cryptomatte_select"],
   },
   text: {
     blurb: "Text layers: content and styling, animators, fitting, measuring, backdrops, fonts, legibility.",
@@ -185,6 +185,8 @@ export function groupOf(toolName: string): string | undefined {
 
 /** Extra search words for tools whose description does not use the words people reach for. */
 export const SEARCH_HINTS: Record<string, string> = {
+  ae_cryptomatte_list: "cryptomatte crypto matte id mask object material asset exr render pass aov names manifest redshift arnold vray octane cinema 4d blender",
+  ae_cryptomatte_select: "cryptomatte crypto matte id mask select isolate object material asset exr render pass aov matte only holdout cut out redshift arnold vray octane",
   ae_matte_check: "matte alpha key roto check holes garbage specks veil edge width chatter flicker clean key quality",
   ae_color_match_element: "colour color match element cg render keyed person to plate levels black white gamma shadow highlight integrate comp",
   ae_camera_solve_check: "3d camera tracker solve check reprojection error sliding nulls stick matchmove camera track quality mocha synthEyes",

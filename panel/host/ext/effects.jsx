@@ -857,6 +857,166 @@
     });
   };
 
+  // ---------- Cryptomatte (ae_cryptomatte_list / ae_cryptomatte_select) ----------
+  // AE's own Cryptomatte effect reads the channels of its own layer's source, and keeps
+  // its layer, selection and manifest in a custom parameter scripts cannot set. The
+  // server writes them into a one-effect preset (.ffx); this applies it with the layer
+  // selected alone, then sets the Output menu (settable) and the name.
+
+  var CRYPTOMATTE = "Cryptomatte";
+  var CRYPTO_OUTPUT = "Cryptomatte-0002";
+
+  function cryptoEffects(parade) {
+    var out = [];
+    for (var i = 1; i <= parade.numProperties; i++) {
+      var fx = parade.property(i);
+      if (fx.matchName !== CRYPTOMATTE) continue;
+      var outVal = null;
+      try {
+        outVal = fx.property(CRYPTO_OUTPUT).value;
+      } catch (eOut) {
+        outVal = null;
+      }
+      out.push({ index: i, name: fx.name, enabled: fx.enabled, output: outVal });
+    }
+    return out;
+  }
+
+  // Read: the layer's footage file and its Cryptomatte effects.
+  A.cryptomatteSource = function (args) {
+    var c = requireComp(args.comp_id);
+    var l = findLayer(c, args.layer);
+    var out = {
+      comp_id: c.id,
+      layer_id: l.id,
+      layer_index: l.index,
+      layer_name: l.name,
+      locked: l.locked,
+      source_kind: "none",
+      footage: null,
+      effects: [],
+      effect_count: 0
+    };
+    var src = null;
+    try {
+      src = l.source;
+    } catch (eSrc) {
+      src = null;
+    }
+    if (src && src instanceof FootageItem) {
+      out.source_kind = "footage";
+      var f = null;
+      try {
+        f = src.file;
+      } catch (eFile) {
+        f = null;
+      }
+      var still = false;
+      try {
+        still = src.mainSource.isStill === true;
+      } catch (eStill) {
+        still = false;
+      }
+      var missing = false;
+      try {
+        missing = src.footageMissing === true;
+      } catch (eMiss) {
+        missing = false;
+      }
+      var p = null;
+      if (f) p = f.fsName;
+      out.footage = { id: src.id, name: src.name, path: p, still: still, missing: missing };
+    } else if (src && src instanceof CompItem) {
+      out.source_kind = "comp";
+    } else if (src) {
+      out.source_kind = "other";
+    }
+    var parade = null;
+    try {
+      parade = l.property("ADBE Effect Parade");
+    } catch (ePar) {
+      parade = null;
+    }
+    if (parade) {
+      out.effects = cryptoEffects(parade);
+      out.effect_count = parade.numProperties;
+    }
+    return out;
+  };
+
+  // Guarded write: apply the server's preset to this layer alone, set Output and the
+  // name, and (with `replace`) take the old Cryptomatte effect's place in the stack.
+  A.cryptomatteApply = function (args) {
+    assertGuard(args.expect);
+    var c = requireComp(args.comp_id);
+    var l = findLayer(c, args.layer);
+    if (l.locked) fail("bad_args", "Layer \"" + l.name + "\" is locked; unlock it first");
+    var parade = effectParade(l);
+    var f = new File(args.ffx_path);
+    if (!f.exists) fail("not_found", "No preset file at " + args.ffx_path);
+    var output = args.output;
+    if (typeof output !== "number" || output < 1 || output > 4) fail("bad_args", "output must be 1 to 4");
+    var replaceAt = 0;
+    if (args.replace) {
+      var old = findEffect(parade, args.replace);
+      if (old.matchName !== CRYPTOMATTE) fail("bad_args", "Effect \"" + old.name + "\" is not a Cryptomatte effect");
+      replaceAt = old.propertyIndex;
+    }
+    var before = parade.numProperties;
+    var layersBefore = c.numLayers;
+    return A.withUndo("Chroma AE MCP: Cryptomatte selection", function () {
+      var selected = [];
+      var i;
+      for (i = 1; i <= c.numLayers; i++) {
+        if (c.layer(i).selected) selected.push(c.layer(i));
+      }
+      for (i = 0; i < selected.length; i++) selected[i].selected = false;
+      l.selected = true;
+      try {
+        l.applyPreset(f);
+      } finally {
+        l.selected = false;
+        for (i = 0; i < selected.length; i++) {
+          try {
+            selected[i].selected = true;
+          } catch (eSel) {}
+        }
+      }
+      var p2 = effectParade(l);
+      if (p2.numProperties !== before + 1 || p2.property(p2.numProperties).matchName !== CRYPTOMATTE) {
+        while (p2.numProperties > before) {
+          p2.property(p2.numProperties).remove();
+          p2 = effectParade(l);
+        }
+        fail("runtime", "The Cryptomatte preset did not add one Cryptomatte effect to \"" + l.name + "\"");
+      }
+      var fx = p2.property(p2.numProperties);
+      fx.property(CRYPTO_OUTPUT).setValue(output);
+      if (args.name) fx.name = args.name;
+      var at = before + 1;
+      var replaced = null;
+      if (replaceAt > 0) {
+        var oldFx = effectParade(l).property(replaceAt);
+        replaced = { index: replaceAt, name: oldFx.name };
+        oldFx.remove();
+        var p3 = effectParade(l);
+        if (replaceAt < p3.numProperties) p3.property(p3.numProperties).moveTo(replaceAt);
+        at = replaceAt;
+      }
+      var made = effectParade(l).property(at);
+      return {
+        comp_id: c.id,
+        layer_id: l.id,
+        index: at,
+        name: made.name,
+        matchName: made.matchName,
+        output: made.property(CRYPTO_OUTPUT).value,
+        replaced: replaced,
+        layers_added: c.numLayers - layersBefore
+      };
+    });
+  };
+
   // ---------- Green screen keying (ae_key_greenscreen) ----------
   // Keylight's parameters are addressed by match name: several share a
   // display name (two "Replace Method", two "Saturation").
