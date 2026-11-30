@@ -364,7 +364,8 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
       if (!out.ok) expect(["no_frames"]).toContain(out.error);
     }
     expect(seen.has("no_frames")).toBe(true);
-  });
+    // Ten runs of the tool: about 9 s alone, more on a busy machine.
+  }, 90_000);
 
   it("finds blue tracking markers on the screen, changes them to the key colour before Keylight, and checks they are gone", async () => {
     const { out, ae } = await run({}, fakeAe({ markers: true }));
