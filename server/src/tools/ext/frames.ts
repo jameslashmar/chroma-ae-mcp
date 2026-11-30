@@ -12,6 +12,7 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from "../common.js";
+import { bpcOf, restoreFloatGrab } from "../frame-depth.js";
 import { defaultFramesDir, frameCaptureDeps, isFreshPngFile, pngComplete, mayStillBeRendering, noteUnwrittenFrame, renderHangOf, staleFrameOnDisk, unwrittenFrameHold, unwrittenFrameMessage, waitForFreshPng } from "../render.js";
 
 export type FrameFlag = "blank" | "black" | "transparent";
@@ -453,13 +454,18 @@ export async function captureCompFrame(params: {
   const hang = renderHangOf(first?.result);
   if (hang) throw new Error(hang.message);
   const check1 = await waitForFreshPng(pngPath1, reqStart1, params.waitMs);
+  // A 32 bpc grab holds a tenth of each colour channel: restored once the frame is known to be fresh.
+  const done = (p: string, t: number, res: unknown) => {
+    restoreFloatGrab(p, bpcOf(res));
+    return { path: p, time: t };
+  };
   if (check1.fresh) {
-    return { path: pngPath1, time };
+    return done(pngPath1, time, first?.result);
   }
   // Never start a second render while the first may still be rendering (no file yet) or writing.
   if (mayStillBeRendering(pngPath1, check1)) {
     const late1 = await waitForFreshPng(pngPath1, reqStart1, frameCaptureDeps.lateWriteMs);
-    if (late1.fresh) return { path: pngPath1, time };
+    if (late1.fresh) return done(pngPath1, time, first?.result);
   }
 
   // Retry once with a slight +0.001s time nudge, only for a stale frame (a whole PNG older than the request).
@@ -476,7 +482,7 @@ export async function captureCompFrame(params: {
   );
   const reqStart2 = Date.now();
 
-  await ctx.bridge.evalRaw<Record<string, unknown>>({
+  const second = await ctx.bridge.evalRaw<Record<string, unknown>>({
     id: `${opId}_f${frameIndex}_try2`,
     script: buildJsxCall("snapshotFrame", {
       comp_id: compId,
@@ -492,14 +498,14 @@ export async function captureCompFrame(params: {
 
   const check2 = await waitForFreshPng(pngPath2, reqStart2, params.waitMs);
   if (check2.fresh) {
-    return { path: pngPath2, time: nudgedTime };
+    return done(pngPath2, nudgedTime, second?.result);
   }
 
   // Both failed. If AE is still writing either file, let it finish before anything else is sent.
   let settled = "";
   const pending = [
-    { p: pngPath2, start: reqStart2, last: check2, t: nudgedTime },
-    { p: pngPath1, start: reqStart1, last: isFreshPngFile(pngPath1, reqStart1), t: time },
+    { p: pngPath2, start: reqStart2, last: check2, t: nudgedTime, res: second?.result },
+    { p: pngPath1, start: reqStart1, last: isFreshPngFile(pngPath1, reqStart1), t: time, res: first?.result },
   ].filter((x) => mayStillBeRendering(x.p, x.last));
   if (pending.length > 0) {
     const t0 = Date.now();
@@ -507,7 +513,7 @@ export async function captureCompFrame(params: {
       const left = frameCaptureDeps.settleAfterFailMs - (Date.now() - t0);
       if (left <= 0) break;
       const late = await waitForFreshPng(x.p, x.start, left);
-      if (late.fresh) return { path: x.p, time: x.t };
+      if (late.fresh) return done(x.p, x.t, x.res);
     }
     settled = ` After Effects was still writing the frame; waited ${Math.round((Date.now() - t0) / 1000)} s for it to finish before returning. Call ae_status before the next call.`;
   }

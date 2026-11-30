@@ -1,6 +1,12 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
 
+## Frames from 32 bpc projects, 2026-11-30 (`fix/32bpc-frames`, issue #25)
+
+- At 32 bpc, `saveFrameToPng` writes each colour channel at a tenth of its value; alpha is right. Measured on AE 26.2.1 on Windows with known solids: 0.5 grey 0.0500, white 0.1000, (0.10, 0.72, 0.22) exactly a tenth, with and without a working space; an Exposure +2 white reads 0.1782 (0.4000 with a linearized working space), so values above 1.0 fit under the factor up to 10. Reported on AE 26.3 on Windows and macOS.
+- `snapshotFrame` now reports the project's `bpc`; once a grab is known to be fresh, `tools/frame-depth.ts` multiplies its colour channels by 10 in place (6553 and up to full white, clipped at 1.0 as a 16 bpc render clips), in both paths every frame grab takes (`captureCompFrame` and `ae_snapshot_frame`), so the PNG an agent looks at and every measurement on it (key, colour match, annotate, grain fit) see the comp's values. `ae_snapshot_frame` says so in `range_restored`. A smoke step grabs the same frame at the project's depth and at 32 bpc and compares them.
+- Not changed: a comp's background colour is still not in the grab (alpha 0 there), as before at every depth.
+
 ## Questions in the chat, never in the panel, 2026-11-30 (`fix/questions-in-chat`)
 
 - Emre's rule: no question appears in the Chroma panel. James (AEC4D Pro sending C4D data, no AI in use) got AE's "second script was not run" warning as an "After Effects asks" card. `ae_ask_user` returns `ask_in_chat` (or asks through elicitation); popups no call of ours raised are left to the user; `ae_plan` asks in the chat as question blocks. The service runs no script in AE while idle (asset watch and the timed save are off by default), so the warning was most likely AEC4D's own; a popup left open blocks AE's scripting, which fits "script still running".
