@@ -21,7 +21,8 @@ How the MCP keeps a live After Effects session safe while a person is editing in
   - `ae_dialog_respond` answers only popups our own operation caused, and refuses Save, Don't Save, Replace, Delete or Discard without an explicit instruction from the user. Every answer is logged.
   - The panel service watches for popups as they appear (`server/src/popups.ts`).
     - A popup our own operation raised with one OK-like button is pressed at once, so the operation goes on. There is nothing to decide.
-    - Every other popup is asked about: in the panel ("After Effects asks", with its screenshot and its buttons as the options), and in the client too when it takes questions. The user's pick is pressed through `ae_dialog_respond`'s checks, quoting the pick as the user's instruction.
+    - Every other popup our own operation raised is asked about in the chat, never in the panel: in the client's own prompt when it takes questions (the user's pick is pressed through `ae_dialog_respond`'s checks, quoting the pick as the user's instruction), otherwise by the agent once the next tool result reports it.
+    - A popup no call of ours raised (the user's own work, another script or plug-in such as a Cinema 4D bridge) is left to the user: nobody is asked, nothing is pressed, and the agent hears of it only while it is open.
     - Buttons that cannot be pressed without focusing AE are named, not offered: the user clicks those in AE.
     - Progress windows (only Cancel / Stop, or no button while our operation runs) are left alone.
     - Whatever happened is reported once on the agent's next tool result (`popups`): what the popup said, what was pressed and by whom, or that it closed in AE. The agent tells the user. For a missing font it offers `ae_fonts check_files`; for missing files, `ae_collect_relink`.

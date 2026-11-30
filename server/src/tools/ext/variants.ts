@@ -6,7 +6,8 @@
  * - ae_variants: duplicates the comp once per variant into a "chroma variants"
  *   folder, applies that variant's ops to the copy (all in one undo group),
  *   renders a few frames of each, tiles them into labelled contact sheets and
- *   (by default) asks the user through ae_ask_user with a picture per option.
+ *   (by default) builds the question through ae_ask_user with a picture per option, for the agent to ask in
+ *   the chat (never in the panel).
  *   `dry_run` only checks the ops against the comp.
  * - ae_variants_pick: replays the chosen variant's ops on the original as one
  *   undo step, after a digest check that the comp didn't change while the user
@@ -200,9 +201,9 @@ export const AeVariantsSchema = z
       .max(3)
       .optional()
       .describe("Comp times (seconds) to render of each variant, 1 to 3. Default: the middle of the work area. Pick moments that show the change."),
-    ask: z.boolean().optional().describe("Ask the user which variant through ae_ask_user, with a picture per option (default true). Needs the panel; without it the result says so and you ask in the chat."),
+    ask: z.boolean().optional().describe("Build the question which variant through ae_ask_user, with a picture per option (default true): it comes back as `ask` (ask_in_chat) for you to ask in the chat."),
     question: z.string().min(1).max(500).optional().describe("The question to ask. Default names the comp."),
-    wait_seconds: z.number().int().min(0).max(600).optional().describe("How long to wait for the user's answer (default 120). On a timeout the ask_id comes back for ae_ask_user."),
+    wait_seconds: z.number().int().min(0).max(600).optional().describe("How long a client's own question UI waits for the answer (default 120). Questions with pictures are asked in the chat and do not wait."),
     tile_size: z.number().int().min(64).max(800).optional().describe("Longest edge in pixels of each rendered frame on the sheets. Default 360."),
     dry_run: z.boolean().optional().describe("Only check the ops against the comp and list what each variant would change. Creates and renders nothing."),
     folder_name: z.string().min(1).max(80).optional().describe(`Project folder for the copies. Default '${VARIANTS_FOLDER}'.`),
@@ -676,7 +677,7 @@ export const variantsTools: ToolDefinition<any>[] = [
     name: "ae_variants",
     description:
       "Try 2 to 6 versions of a change without touching the user's comp, and let them pick. Each variant is a list of ops (colour, set value, offset, shift or stagger start times, re-ease keyframes with a preset or curve, comp duration) applied to its own COPY of the comp, made in one undo group and parked in a 'chroma variants' folder. " +
-      "The tool then renders 1 to 3 frames of each copy, tiles them into labelled contact sheets and, by default, asks the user with ae_ask_user (a picture per button). The answer comes back as `chosen_variant_id`; apply it with ae_variants_pick, or throw the copies away with ae_variants_discard. " +
+      "The tool then renders 1 to 3 frames of each copy, tiles them into labelled contact sheets and, by default, hands back the question (`ask`, status ask_in_chat, a picture per option) for you to ask in the chat as a question block. Apply the user's pick with ae_variants_pick, or throw the copies away with ae_variants_discard. " +
       "Use it when the choice is a matter of taste (an ease, a palette, a layout, a timing) rather than guessing one version. Ops change only the layers of the comp itself: the contents of a nested precomp are shared with the copy and are never edited, and an expression that names another comp keeps pointing at the original (both are listed under `warnings`). " +
       "`dry_run` checks the ops and lists what each variant would change without creating anything. Every frame is a render, so keep `times` to 1 or 2 on heavy comps. The read-back (a separate evalScript) checks the copies exist with the original's layer count, that every property holds what its op set, and that the original is unchanged. " +
       AGENT_SAFETY_GUIDANCE,
@@ -766,7 +767,7 @@ export const variantsTools: ToolDefinition<any>[] = [
           ? `The variant record could not be stored, so ae_variants_pick and ae_variants_discard will not find set ${setId}. The copies exist in the '${folder}' folder: ${copies.map((c) => `${c.name} (comp ${c.comp_id})`).join(", ") || "none listed"}. Tell the user, and have them keep one by hand and delete the rest in After Effects (one undo removes them all).`
           : picked
           ? `The user chose "${picked}". Apply it with ae_variants_pick { comp_id: ${args.comp_id}, set_id: "${setId}", variant_id: "${picked}" }.`
-          : `Show the sheet (renders.sheet_path) or ask the user, then ae_variants_pick { comp_id: ${args.comp_id}, set_id: "${setId}", variant_id } to apply one, or ae_variants_discard { comp_id: ${args.comp_id}, set_id: "${setId}" } to drop them all.`,
+          : `Show the sheet (renders.sheet_path) and ask the user in the chat which variant (\`ask\` holds the question with a picture per option, ready as a question block), then ae_variants_pick { comp_id: ${args.comp_id}, set_id: "${setId}", variant_id } to apply one, or ae_variants_discard { comp_id: ${args.comp_id}, set_id: "${setId}" } to drop them all.`,
       };
     },
   },

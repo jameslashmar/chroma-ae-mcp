@@ -345,7 +345,7 @@ describe("modern dispatch over handleRpc", () => {
     expect(asked.some((m) => m.method === "elicitation/create")).toBe(false);
     const body = JSON.parse(ask.result.content[0].text);
     expect(body.via).toBeUndefined();
-    expect(body.status).toBe("waiting");
+    expect(body.status).toBe("ask_in_chat");
   });
 
   it("prompts/get errors are the legacy errors", async () => {

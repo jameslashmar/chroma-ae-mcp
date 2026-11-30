@@ -40,8 +40,9 @@ export interface CreatePanelMcpOptions {
   /** Track what the user changes between the agent's writes (ae_session_changes). Default true. */
   sessionTracking?: boolean;
   /**
-   * Watch After Effects' popups as they appear (popups.ts): ask the user about them, press a one-button popup
-   * our own operation raised, report each on the next tool result. Default false; the service turns it on.
+   * Watch After Effects' popups as they appear (popups.ts): press a one-button popup our own operation raised,
+   * ask in the chat (never in the panel) about other popups of ours, leave the rest to the user, and report on
+   * the next tool result. Default false; the service turns it on.
    */
   watchPopups?: boolean;
 }
@@ -177,7 +178,6 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     list: listDialogsForWatcher,
     markShown,
     respond: respondToDialog,
-    asks: ctx.asks,
     clientChannel: clientRequestChannel,
     log,
   });
