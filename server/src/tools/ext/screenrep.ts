@@ -584,6 +584,35 @@ export function lumaQuantiles(img: RgbaImage, mask: Float32Array, qs: number[], 
   return { values, pixels: total };
 }
 
+/** A white of its own: pixels this near the measured white (a share of it) and this close to neutral (chroma over value) ... */
+const WHITE_NEAR = 0.85;
+const WHITE_NEUTRAL = 0.18;
+/** ... over this share of the surface, and the surface is lit print (a plate's ground, a sign's, paper), not a picture. */
+export const WHITE_SHARE_MIN = 0.15;
+
+/**
+ * The share of the masked pixels that are the surface's own white: near-neutral (a lit white takes the light's tint
+ * a little) and within WHITE_NEAR of the measured white (luma, 0..1). A licence plate's ground or a sign's is most of
+ * it; a picture on a screen, whose brightest pixels are a few highlights, has little.
+ */
+export function whiteShare(img: RgbaImage, mask: Float32Array, white: number): number {
+  let n = 0;
+  let k = 0;
+  for (let p = 0; p < img.width * img.height; p++) {
+    if (mask[p] < 0.5) continue;
+    const i = p * 4;
+    const r = img.data[i];
+    const g = img.data[i + 1];
+    const b = img.data[i + 2];
+    n++;
+    const y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    if (y >= WHITE_NEAR * white && mx > 0 && (mx - mn) / mx <= WHITE_NEUTRAL) k++;
+  }
+  return n ? k / n : 0;
+}
+
 export interface EdgeSigma {
   /** Gaussian sigma of the edge in comp pixels, after taking out the snapshot's own softening. Null when it could not be measured. */
   sigma_px: number | null;
@@ -1262,7 +1291,12 @@ export const AeScreenReplaceSchema = z
         "none: the pin alone (pin effects get no layer motion blur). transform_pin: the similarity part of the track on the layer's Position, Rotation and Scale plus the residual perspective in the pin, with the layer's motion blur switch on (and the comp's, if it was off). force: CC Force Motion Blur on the layer, at the comp's shutter angle and centred on the frame (phase -angle / 2; the effect's own default 0 puts the blur ahead of the track)."
       ),
     match_look: z.boolean().default(true).describe("Measure the plate and match it: Levels so the insert's blacks sit at the screen's black, and a 0-2 px Gaussian Blur from the bezel's softness. Needs renders. Default true."),
-    white_mode: z.enum(["keep", "match"]).default("keep").describe("Levels Output White: keep it at white (default; the old picture's brightest pixels say nothing about the screen's limit) or match the plate's measured white."),
+    white_mode: z
+      .enum(["auto", "keep", "match"])
+      .default("auto")
+      .describe(
+        "Levels Output White. auto (default): match the old surface's measured white when it has a white of its own (lit print: a licence plate's or a sign's ground, paper; 15% or more of it near-neutral and near its brightest), else keep white (a picture on a screen, whose brightest pixels say nothing about how bright the screen can go). keep: always white. match: always the measured white."
+      ),
     insert_black: z.number().min(0).max(1).optional().describe("The insert's own black level (0..1, encoded), used as Levels Input Black. Measured when the insert is a comp; footage is taken as 0 unless you give it."),
     insert_white: z.number().min(0).max(1).optional().describe("The insert's own white level (0..1, encoded), used as Levels Input White. Measured when the insert is a comp; footage is taken as 1."),
     blur_px: z.number().min(0).max(4).optional().describe("Gaussian sigma as it should look on screen, in comp pixels, instead of the measured one (0 for none). The measured value is capped at 2. It is converted to the insert's own pixels (the blur runs before the pin) before it is written."),
@@ -1584,6 +1618,8 @@ interface PlateMeasure {
   key_frames?: number;
   black: number | null;
   white: number | null;
+  /** The share of the old surface that is its own white (see whiteShare), median over the frames. */
+  white_share: number | null;
   p95: number | null;
   edge: EdgeSigma | null;
   insert: { black: number | null; white: number | null; frames: number; source: "measured" | "given" | "assumed" };
@@ -1848,6 +1884,7 @@ async function measureLook(
     frames_planned: p.times.length,
     black: null,
     white: null,
+    white_share: null,
     p95: null,
     edge: null,
     insert: { black: p.insertGiven.black ?? null, white: p.insertGiven.white ?? null, frames: 0, source: p.insertGiven.black !== undefined || p.insertGiven.white !== undefined ? "given" : "assumed" },
@@ -1860,6 +1897,7 @@ async function measureLook(
   const p02s: number[] = [];
   const p98s: number[] = [];
   const p95s: number[] = [];
+  const whiteShares: number[] = [];
   let keyFrames = 0;
   let edgeDone = false;
   const refNearest = p.times.reduce((b, t) => (Math.abs(t - p.refTime) < Math.abs(b - p.refTime) ? t : b), p.times[0]);
@@ -1901,6 +1939,7 @@ async function measureLook(
       p02s.push(stats.values[0]);
       p95s.push(stats.values[2]);
       p98s.push(stats.values[3]);
+      whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
       if (sampleKey(snap.image, (quad as Vec2[]).map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2))) keyFrames++;
       out.per_frame.push({ time: r4(t), p02: r4(stats.values[0]), p50: r4(stats.values[1]), p98: r4(stats.values[3]), visible_share: r3(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
@@ -1917,6 +1956,7 @@ async function measureLook(
   if (p02s.length > 0) {
     out.black = median(p02s);
     out.white = median(p98s);
+    out.white_share = median(whiteShares);
     out.p95 = median(p95s);
   }
 
@@ -2132,12 +2172,22 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     if (keyScreen) {
       // No Levels: see the note above.
     } else if (measure && measure.black !== null && measure.white !== null) {
+      // auto: lit print has a white of its own (a new licence plate came out brighter than the old one with white kept).
+      const ws = measure.white_share ?? 0;
+      const whiteMode: "keep" | "match" = args.white_mode === "auto" ? (ws >= WHITE_SHARE_MIN ? "match" : "keep") : args.white_mode;
+      if (args.white_mode === "auto") {
+        notes.push(
+          whiteMode === "match"
+            ? `The old surface has a white of its own (${Math.round(ws * 100)}% of it near-neutral and near its brightest, luma ${r3(measure.white)}): lit print, so the insert's white was put on it (Levels Output White). Pass white_mode "keep" for a screen.`
+            : `The old surface has little white of its own (${Math.round(ws * 100)}%): a picture, so the insert keeps its full white. Pass white_mode "match" if it is lit print.`
+        );
+      }
       levels = planLevels({
         plateBlack: measure.black,
         plateWhite: measure.white,
         insertBlack: measure.insert.black ?? 0,
         insertWhite: measure.insert.white ?? 1,
-        whiteMode: args.white_mode,
+        whiteMode: whiteMode,
         linear,
       });
       if (levels.skip) {
@@ -2375,6 +2425,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
             frames_measured: measure.frames_measured,
             plate_black: measure.black === null ? null : r4(measure.black),
             plate_white: measure.white === null ? null : r4(measure.white),
+            plate_white_share: measure.white_share === null ? null : r3(measure.white_share),
             plate_p95: measure.p95 === null ? null : r4(measure.p95),
             edge: measure.edge,
             insert: measure.insert,
@@ -2422,7 +2473,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
     description:
       "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). " +
       "It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 2%) of overscan under the bezel; " +
-      "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
+      "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
       "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). " +
       "Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. " +

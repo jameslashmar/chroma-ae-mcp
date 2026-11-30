@@ -68,6 +68,7 @@ import {
 import {
   cropToBounds,
   fitGainOffset,
+  edgeSpread,
   gaussianBlurGray,
   laplacianEnergy,
   lumaPercentiles,
@@ -289,6 +290,23 @@ describe("region-math: statistics", () => {
     // A few pixels that moved do not move the estimate.
     const moved = grayOf(image(w, h, (x, y) => grey(128 + noise(x, y, 2, 4) + (x < 4 ? 80 : 0))));
     expect(temporalNoise(a, moved, full(w, h))).toBeLessThan(4.6);
+  });
+
+  it("reads blur from the spread of clean step edges, not from texture", () => {
+    // Bars of print (a plate's letters) blurred by a known sigma: the edges give it back.
+    const bars = (sigma: number) => gaussianBlurGray(grayOf(image(160, 120, (x) => grey(Math.floor(x / 20) % 2 ? 210 : 40))), sigma);
+    for (const sigma of [0.8, 1.5, 2.5]) {
+      const r = edgeSpread(bars(sigma), full(160, 120));
+      expect(r.edges).toBeGreaterThanOrEqual(12);
+      expect(r.sigma!).toBeGreaterThan(sigma * 0.85);
+      expect(r.sigma!).toBeLessThan(Math.hypot(sigma, 0.45) * 1.1);
+    }
+    // A smooth, glossy surface (a slow gradient with a soft highlight) has no step to read: no answer, not a big blur.
+    const gloss = grayOf(image(160, 120, (x, y) => grey(90 + 40 * Math.sin(x / 30) + 60 * Math.exp(-((x - 80) ** 2 + (y - 60) ** 2) / 800))));
+    expect(edgeSpread(gloss, full(160, 120)).sigma).toBeNull();
+    // Fine texture (noise) is not an edge either.
+    const noisy = grayOf(image(160, 120, (x, y) => grey(128 + noise(x, y, 3, 30))));
+    expect(edgeSpread(noisy, full(160, 120)).sigma).toBeNull();
   });
 
   it("measures fine detail by Laplacian energy and blurs separably", () => {

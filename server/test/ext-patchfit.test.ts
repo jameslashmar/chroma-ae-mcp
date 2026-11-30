@@ -1166,10 +1166,12 @@ describe("ae_patch_grain", () => {
 
 // ---------- ae_patch_finish ----------
 
+/** Bars of print 24 px apart whose edges rise over about 3.4 px (soft) or 0.4 px (sharp): blur read from edges, as the finish reads it. */
+const bars = (x: number, steep: number) => 40 + 170 * (0.5 + 0.5 * Math.tanh(steep * Math.sin((2 * Math.PI * x) / 24)));
 const finishScene = (): Scene => ({
-  plate: (k, x, y, c) => tex(x - 2 * k, y, c) + 8 * Math.sin(0.4 * x + 0.5 * y + c),
-  // Sharper than the plate (extra fine detail) and brighter: a visible edge.
-  patch: (k, x, y, c) => tex(x - 2 * k, y, c) + 8 * Math.sin(0.4 * x + 0.5 * y + c) + 25 * Math.sin(1.7 * x + 1.3 * y) + 35,
+  plate: (k, x) => bars(x - 2 * k, 2.5),
+  // Sharper than the plate (its edges rise in under a pixel) and brighter: a visible edge.
+  patch: (k, x) => bars(x - 2 * k, 20) + 35,
 });
 const finishArgs = (extra: Record<string, unknown> = {}) => AePatchFinishSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg, ...extra });
 const movingTrack = (id: string, dx: number) => {
@@ -1217,6 +1219,30 @@ describe("ae_patch_finish", () => {
     const iA = fns.indexOf("patchfitFinishApply");
     expect(fns.slice(iA - 2, iA + 2)).toEqual(["checkGuard", "patchfitFinishState", "patchfitFinishApply", "patchfitFinishState"]);
     expect(out.crops_path).toMatch(/patchfit_finish/);
+  });
+
+  it("a sharp plate on a smooth, glossy body gets no blur: the body has no edge to read its blur from", async () => {
+    // The HD licence plate: crisp print inside, a car body round it that is all slow gradients and a soft highlight.
+    const gloss: Scene = {
+      plate: (_k, x, y) => 90 + 40 * Math.sin(x / 30) + 60 * Math.exp(-((x - 40) ** 2 + (y - 30) ** 2) / 900),
+      patch: (k, x) => bars(x - 2 * k, 20),
+    };
+    const ae = fakeAe({ scene: gloss });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.measured.sharpness.method).toBe("edge_spread");
+    expect(out.measured.sharpness.patch_edge_sigma_px).not.toBeNull();
+    expect(out.measured.sharpness.ring_edge_sigma_px.every((r: Out) => r.sigma === null)).toBe(true);
+    expect(out.plan.blur).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/No sharpness blur was added: the plate round the patch has no clean edge/);
+  });
+
+  it("a patch already as soft as the plate gets no more blur (the insert's own blur counts)", async () => {
+    const soft: Scene = { plate: (k, x) => bars(x - 2 * k, 2.5), patch: (k, x) => bars(x - 2 * k, 2.5) + 35 };
+    const ae = fakeAe({ scene: soft });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false }), ae.ctx)) as Out;
+    expect(out.measured.sharpness.patch_edge_sigma_px).toBeGreaterThan(1);
+    expect(out.plan.blur).toBeUndefined();
   });
 
   it("adds CC Force Motion Blur for a pinned patch and leaves layer motion blur alone", async () => {

@@ -24,6 +24,8 @@ import {
   nearestCommonRatio,
   pickSheetFrames,
   planLevels,
+  whiteShare,
+  WHITE_SHARE_MIN,
   planSampleTimes,
   quadEdgeSigma,
   quadMetrics,
@@ -395,6 +397,29 @@ describe("measurements", () => {
     expect(lumaQuantiles(img, new Float32Array(100), [0.5]).values[0]).toBe(0);
   });
 
+  it("tells lit print with a white of its own from a picture on a screen", () => {
+    const img = (w: number, h: number, f: (x: number, y: number) => [number, number, number]) => {
+      const data = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const [r, g, b] = f(x, y);
+          data.set([r, g, b, 255], (y * w + x) * 4);
+        }
+      }
+      return { width: w, height: h, data };
+    };
+    const all = new Float32Array(80 * 40).fill(1);
+    // A licence plate: a warm-lit white ground (201 / 197 / 188), dark letters on a fifth of it.
+    const plate = img(80, 40, (x, y) => (x % 16 < 3 && y > 8 && y < 32 ? [30, 30, 34] : [201, 197, 188]));
+    expect(whiteShare(plate, all, 0.78)).toBeGreaterThan(0.7);
+    // A picture on a screen: mostly mid and dark colours, a few highlights.
+    const pic = img(80, 40, (x, y) => (x === 40 && y < 4 ? [250, 250, 250] : [40 + x, 60, 120 - y]));
+    expect(whiteShare(pic, all, 0.98)).toBeLessThan(WHITE_SHARE_MIN);
+    // A saturated colour as bright as the white is not white.
+    const red = img(80, 40, () => [240, 60, 60]);
+    expect(whiteShare(red, all, 0.4)).toBe(0);
+  });
+
   it("plans Levels from the measurements", () => {
     const p = planLevels({ plateBlack: 0.06, plateWhite: 0.7, insertBlack: 0.02, insertWhite: 0.98, whiteMode: "keep", linear: false });
     expect(p.skip).toBe(false);
@@ -696,7 +721,7 @@ describe("schemas", () => {
   it("ae_screen_replace has its defaults, one insert, a plate for reflections, and an expect", () => {
     const base = { comp_id: 1, corners, track: { track_id: "t" }, insert: { item_id: 5 }, expect: expectArg };
     const a = AeScreenReplaceSchema.parse(base);
-    expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 1, motion_blur: "none", match_look: true, white_mode: "keep", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
+    expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 1, motion_blur: "none", match_look: true, white_mode: "auto", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: {} }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { item_id: 5, layer: { index: 1 } } }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { layer: { name: "Clip" } } }).success).toBe(true);

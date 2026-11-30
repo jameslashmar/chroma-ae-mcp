@@ -83,6 +83,7 @@ import { blit, createCanvas, encodePng, scaleNearest, type RgbaImage } from "./p
 import {
   cropToBounds,
   fitGainOffset,
+  edgeSpread,
   gaussianBlurGray,
   laplacianEnergy,
   maskedStats,
@@ -1331,7 +1332,7 @@ export const AePatchFinishSchema = z.object({
   samples: z.number().int().min(1).max(8).default(5).describe("Frames measured (two renders each: the composite and the plate). Default 5."),
   ring_px: z.number().min(6).max(200).default(24).describe("Width in comp pixels of the plate ring the sharpness is measured in. Default 24."),
   ring_gap_px: z.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring. Default 2."),
-  sharpness: z.boolean().default(true).describe("Match the patch's sharpness to the plate's with a keyed or static Gaussian Blur."),
+  sharpness: z.boolean().default(true).describe("Match the patch's sharpness to the plate's with a keyed or static Gaussian Blur, read from the clean edges on both sides (none is added where either side has no edge to read)."),
   edge: z.boolean().default(true).describe("Raise the patch layer's mask feather (and keep expansion at half of it) when the seam is visible. Needs masks on the patch layer."),
   motion_blur: z.boolean().default(true).describe("Match motion blur from the track's speed and the shutter: layer motion blur for a patch moved by its transform, CC Force Motion Blur for one moved by a pin."),
   quality: z.boolean().default(true).describe("Set the patch layer's sampling quality to bicubic, frame blending off and quality best."),
@@ -2455,6 +2456,9 @@ interface FinishPrep {
 
 interface FinishBody {
   blurSigmaComp: Array<{ time: number; sigma: number }>;
+  /** The blur of the patch (in the composite at the reference frame) and of the plate's ring, read from their edges (comp px), and how many edges each was read from. */
+  patchSpread: { sigma: number | null; edges: number };
+  ringSpread: Array<{ time: number; sigma: number | null; edges: number }>;
   patchEnergy: number;
   ringEnergy: Array<{ time: number; energy: number }>;
   seam: Array<{ time: number; score: number }>;
@@ -2624,6 +2628,10 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
       const interior = ringMask(crop.img.width, crop.img.height, cropPoly, -1e5, -ERODE_PX * s);
       const patchGray = toGray(crop.img);
       const patchEnergy = laplacianEnergy(patchGray, interior);
+      // The blur is read from edges on both sides (texture said a plate's sharp print was too sharp for the glossy body round it).
+      const ps0 = edgeSpread(patchGray, interior);
+      const patchSpread = { sigma: ps0.sigma === null ? null : ps0.sigma / s, edges: ps0.edges };
+      const ringSpread: FinishBody["ringSpread"] = [];
       let renderedSamples = 0;
       for (const sample of prep.samples) {
         if (env.budget.exhausted()) {
@@ -2638,17 +2646,21 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
         const ps = scalePoly(sample.poly, plate.width / comp.width);
         const ringSet = makeRingSet(plate.width, plate.height, ps, args.ring_gap_px * s, (args.ring_gap_px + args.ring_px) * s);
         if (ringSet.idx.length >= 60) {
-          const e = laplacianEnergy(toGray(plate), ringSet.mask);
-          ringEnergy.push({ time: sample.time, energy: e });
-          const sigmaPng = sigmaForEnergy(patchGray, interior, e * SHARPNESS_SLACK, args.max_blur_sigma * s);
-          blurSigmaComp.push({ time: sample.time, sigma: sigmaPng / s });
+          const plateGray = toGray(plate);
+          const ps = plate.width / comp.width;
+          ringEnergy.push({ time: sample.time, energy: laplacianEnergy(plateGray, ringSet.mask) });
+          const rs = edgeSpread(plateGray, ringSet.mask);
+          const ringSigma = rs.sigma === null ? null : rs.sigma / ps;
+          ringSpread.push({ time: sample.time, sigma: ringSigma, edges: rs.edges });
+          // The extra blur the patch needs: the two combine as independent Gaussians.
+          if (ringSigma !== null && patchSpread.sigma !== null) blurSigmaComp.push({ time: sample.time, sigma: Math.min(args.max_blur_sigma, Math.sqrt(Math.max(0, ringSigma ** 2 - patchSpread.sigma ** 2))) });
         } else skipped.push(`${r4(sample.time)}s: the ring holds too few pixels`);
         const sm = seamScore(toGray(comp2), ps, args.ring_px * s);
         if (sm.chunks > 0) seam.push({ time: sample.time, score: sm.score });
         await yieldLoop();
       }
       if (renderedSamples === 0) throw new Error("no frame could be rendered within the budget");
-      return { blurSigmaComp, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
+      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
     },
   });
 
@@ -2673,7 +2685,7 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
     if (ls.keyed) notes.push("The patch layer's Scale (or a parent's) is animated or expression-driven: the scale at the comp's current time was used for the whole shot.");
   }
 
-  // Sharpness: the Gaussian sigma that brings the patch to the ring's detail, per sampled frame.
+  // Sharpness: the Gaussian sigma that brings the patch's edges to the ring's, per sampled frame.
   if (args.sharpness) {
     const own = ownEffectIndex(info.layer, "blur", BLUR_EFFECT_NAME) !== null;
     const sig = body.blurSigmaComp;
@@ -2686,6 +2698,10 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
     const blurrinessAt = sigLayer.map((x) => blurrinessFromSigma(Math.hypot(oldSigma, x)));
     const spread = blurrinessAt.length ? Math.max(...blurrinessAt) - Math.min(...blurrinessAt) : 0;
     report.sharpness = {
+      method: "edge_spread",
+      patch_edge_sigma_px: body.patchSpread.sigma === null ? null : r3(body.patchSpread.sigma),
+      patch_edges: body.patchSpread.edges,
+      ring_edge_sigma_px: body.ringSpread.map((x) => ({ time: r4(x.time), sigma: x.sigma === null ? null : r3(x.sigma), edges: x.edges })),
       patch_detail: r2(body.patchEnergy),
       ring_detail: body.ringEnergy.map((x) => ({ time: r4(x.time), energy: r2(x.energy) })),
       sigma_px: sig.map((x) => ({ time: r4(x.time), sigma: r3(x.sigma) })),
@@ -2705,6 +2721,10 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
       } else if (own) {
         notes.push("The earlier sit-in blur was in the composite when the patch was measured and its amount could not be read, so only the extra blur was written: the patch ends up sharper than needed. Run again to add more.");
       }
+    } else if (body.patchSpread.sigma === null || !body.ringSpread.some((x) => x.sigma !== null)) {
+      const why = body.patchSpread.sigma === null ? `the patch has no clean edge to read its blur from (${body.patchSpread.edges} found)` : "the plate round the patch has no clean edge to read its blur from (a smooth or glossy surface, or texture only)";
+      report.sharpness = { ...(report.sharpness as object), result: `No blur: ${why}.` };
+      notes.push(`No sharpness blur was added: ${why}; texture alone cannot tell blur from a smoother surface. Look at it, or give the blur by hand.`);
     } else {
       report.sharpness = { ...(report.sharpness as object), result: "The patch is not sharper than the plate's ring: no blur needed." };
     }
@@ -2889,7 +2909,7 @@ export const patchfitTools: ToolDefinition<any>[] = [
   {
     name: "ae_patch_finish",
     description:
-      "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: compares the Laplacian energy of the patch interior with the plate's in the ring on sampled frames and finds the Gaussian sigma that brings the patch to the plate's detail; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). " +
+      "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). " +
       "Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. " +
       "Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. " +
       "Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " +
