@@ -155,6 +155,21 @@ describe("ae_ask_user", () => {
     expect(opened).toEqual([]);
   });
 
+  // AskUserQuestion takes 2 to 4 options; ae_ask_user allows 8 and ae_variants 6.
+  it("asks more than 4 options as a numbered list, keeping every option", async () => {
+    const { ctx } = ctxWith(new AskStore());
+    const four = Array.from({ length: 4 }, (_, i) => ({ id: `o${i}`, label: `Option ${i}` }));
+    const six = Array.from({ length: 6 }, (_, i) => ({ id: `o${i}`, label: `Option ${i}` }));
+    const fits = await tool.handler(AeAskUserSchema.parse({ question: "Which?", options: four }), ctx);
+    expect(fits.message).toMatch(/one question block/);
+    expect(fits.message).not.toMatch(/more than a question block takes/);
+    const many = await tool.handler(AeAskUserSchema.parse({ question: "Which?", options: six }), ctx);
+    expect(many.options).toHaveLength(6);
+    expect(many.message).toMatch(/It has 6 options, more than a question block takes \(AskUserQuestion: 2 to 4\), so ask it as a short numbered list/);
+    expect(many.message).toMatch(/Do not cut options/);
+    expect(many.message).not.toMatch(/one question block/);
+  });
+
   it("answers an old ask_id call clearly: nothing is kept to wait for", async () => {
     const { ctx } = ctxWith(new AskStore());
     await expect(tool.handler(AeAskUserSchema.parse({ ask_id: "ask_missing" }), ctx)).resolves.toMatchObject({

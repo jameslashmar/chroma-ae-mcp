@@ -178,7 +178,8 @@ thread. Popups are never suppressed.
   `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or `kind: "ease"` with a `curve` per option.
   Its result is `ask_in_chat` with the question ready: ask it in the chat as a question block (your
   client's question tool, such as AskUserQuestion, with the options as its choices), or as a short
-  numbered list without one, and go on with the answer. If the user waves it off, go on with a sensible
+  numbered list without one, and go on with the answer. A question block takes 2 to 4 options: with
+  more (its `message` says so), ask as a numbered list rather than cutting options. If the user waves it off, go on with a sensible
   default and say which. Ask one thing at a time.
 - If the client declared the `elicitation` capability at `initialize` (MCP revisions up to 2025-06-18),
   a plain single choice with no pictures is asked in the client's own prompt and the answer comes back

@@ -17,6 +17,8 @@ import type { ToolDefinition } from "../common.js";
 import { EASE_CURVE_ARRAY_SCHEMA } from "./animate.js";
 
 export const DEFAULT_WAIT_SECONDS = 120;
+/** The most options a client's question block takes (Claude Code's AskUserQuestion: 2 to 4). */
+export const QUESTION_BLOCK_MAX_OPTIONS = 4;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const AskOptionSchema = z.object({
@@ -204,9 +206,12 @@ export function askInChat(args: {
 }) {
   const ease = args.kind === "ease";
   const pictures = args.options.some((o) => o.image_path);
+  const fitsBlock = args.options.length <= QUESTION_BLOCK_MAX_OPTIONS;
   const how = [
     "Ask this in the chat, not in After Effects (the user's rule: no questions in the Chroma panel).",
-    "Use your client's question tool if it has one (in Claude Code, AskUserQuestion): one question block with this question, these options as its choices (label and description; multiSelect as given), in the user's language; the user can always type their own answer. Without such a tool, ask it as a short numbered list.",
+    fitsBlock
+      ? "Use your client's question tool if it has one (in Claude Code, AskUserQuestion): one question block with this question, these options as its choices (label and description; multiSelect as given), in the user's language; the user can always type their own answer. Without such a tool, ask it as a short numbered list."
+      : `It has ${args.options.length} options, more than a question block takes (AskUserQuestion: 2 to ${QUESTION_BLOCK_MAX_OPTIONS}), so ask it as a short numbered list (label and description, in the user's language; several picks allowed when multi_select is true) and let the user answer by number or in their own words. Do not cut options to fit a question block.`,
     ...(ease ? ["Each option is an ease: put its cubic-bezier numbers in the option's description so the user can compare them; the picked curve (or the numbers the user types) goes straight into ae_set_keyframe_ease { ease: { curve } }."] : []),
     ...(pictures ? ["Show each option's picture (image_path) before asking, if you can show images; otherwise say where they are."] : []),
     "Then go on with the answer: there is no need to call ae_ask_user again for it.",
