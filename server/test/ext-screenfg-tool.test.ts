@@ -354,6 +354,18 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.notes.join(" ")).toContain("plain (black-and-white) marker(s) on the screen");
   });
 
+  it("with checker markers, stops with a clear message (never a crash) when the budget leaves no frame for Keylight's matte", async () => {
+    const proj = path.join(dataDir, "proj.aep");
+    const seen = new Set<string>();
+    for (const n of [6, 7, 8, 9, 10, 11, 12, 14, 16, 20]) {
+      const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
+      const { out } = await run({ expect: { project_path: proj }, max_renders: n }, ae);
+      seen.add(out.ok ? "ok" : String(out.error));
+      if (!out.ok) expect(["no_frames"]).toContain(out.error);
+    }
+    expect(seen.has("no_frames")).toBe(true);
+  });
+
   it("finds blue tracking markers on the screen, changes them to the key colour before Keylight, and checks they are gone", async () => {
     const { out, ae } = await run({}, fakeAe({ markers: true }));
     expect(out.ok).toBe(true);

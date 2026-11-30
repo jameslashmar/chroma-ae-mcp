@@ -269,7 +269,7 @@ const RING_SCREEN_SHARE = 0.75;
  * skin-coloured blobs too, but with the background or the rest of the hand on one side (HCW's green cloud: they
  * voted as markers, and keying their colour out would have made the hands see-through).
  */
-function enclosedByScreen(blob: number[], img: RgbaImage, key: KeyColour, near: Int32Array, ringSeen: Int32Array, id: number): boolean {
+function enclosedByScreen(blob: number[], img: RgbaImage, key: KeyColour, near: Int32Array, ringSeen: Int32Array, id: number, inside?: Uint8Array, share = RING_SCREEN_SHARE): boolean {
   const { width: w, height: h, data: d } = img;
   for (const j of blob) {
     const x = j % w;
@@ -292,11 +292,13 @@ function enclosedByScreen(blob: number[], img: RgbaImage, key: KeyColour, near: 
         const X = x + dx;
         const Y = y + dy;
         if (X < 0 || Y < 0 || X >= w || Y >= h) {
-          ring++;
+          if (!inside) ring++;
           continue;
         }
         const k = Y * w + X;
         if (near[k] === id || ringSeen[k] === id) continue;
+        // With the area given, what lies outside it (a screen's bezel next to a corner marker) is not judged.
+        if (inside && !inside[k]) continue;
         ringSeen[k] = id;
         ring++;
         // By colour alone: the measuring area stops short of the screen's edge, a marker near it still has the screen round it.
@@ -304,7 +306,7 @@ function enclosedByScreen(blob: number[], img: RgbaImage, key: KeyColour, near: 
       }
     }
   }
-  return ring > 0 && screen >= RING_SCREEN_SHARE * ring;
+  return ring > 0 && screen >= share * ring;
 }
 
 /**
@@ -382,12 +384,52 @@ export function findMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array }
 
 /** A plain marker's pixel: under this saturation (black, grey or white tape, a printed black-and-white checker). */
 const PLAIN_MAX_SAT = 0.22;
+/** A plain marker's blob is at most this share of the area (a TV's checkers are about 2% of its screen). */
+const PLAIN_MAX_AREA_SHARE = 0.06;
+/** A frame contradicts a marker when at least this share of its disk shows the clean screen there. */
+const PLAIN_CLEAN_SHARE = 0.7;
+/** With three markers or more, one smaller than this share of their median size is not one (a silver earring). */
+const PLAIN_MIN_SIZE_SHARE = 0.5;
+/** How far (degrees) from the screen's hue a saturated pixel may be and still be a marker's rim on the screen. */
+const PLAIN_HUE_SLACK = 45;
+/** How far apart a plain marker's own pieces may be and still make one blob (px). */
+const PLAIN_JOIN_PX = 3;
+/** A plain marker's ring (inside the area) is at least this share the screen (lower let a silver earring through on the TV plate). */
+const PLAIN_RING_SHARE = 0.75;
+/** Dark pixels have a high HSV saturation from little colour: a near-black with less than this spread (0..1) is plain too. */
+const PLAIN_MAX_CHROMA = 0.12;
+/** The tinted-black look keeps this far (px) inside the area: a screen's bezel is near-black. */
+const PLAIN_EDGE_PX = 3;
+/** A checker's dark and light parts are each at least this share of its plain pixels. */
+const PLAIN_TWO_TONE_SHARE = 0.15;
+
+/** A blob with both a dark and a light part, each at least PLAIN_TWO_TONE_SHARE of its plain pixels (a checker). */
+function isTwoTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8ClampedArray): boolean {
+  let n = 0;
+  let dark = 0;
+  let light = 0;
+  for (const j of blob) {
+    if (!cand[j]) continue;
+    n++;
+    const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]) / 255;
+    if (v < 0.3) dark++;
+    else if (v > 0.6) light++;
+  }
+  return n > 0 && dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n;
+}
+
+/** Black, white or grey: low saturation, or a dark pixel whose channels differ little (a checker's maroon-black). */
+function isPlain(r: number, g: number, b: number): boolean {
+  return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
+}
 /** The canonical patch a plain marker's clean look is kept in (px a side), and its reach round the marker (radii). */
-const PLAIN_PATCH = 48;
+const PLAIN_PATCH = 128;
 const PLAIN_PATCH_REACH = 1.6;
 /** The disk the hold-out covers round a marker (radii: its antialiased rim), and how close (0..255, the largest channel) a pixel must be to the clean look there. */
 const PLAIN_DISK = 1.3;
 const PLAIN_MATCH = 42;
+/** Where in the clean look a pixel is also compared (patch px, about 1.4 frame px each on the HD TV): up to 1.5 either way. */
+const PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
 
 /** The insert's pin quad (UL, UR, LL, LR in frame px) as the map from the screen's unit square (u, v in 0..1). */
 export function unitToQuad(quad: Vec2[]): Mat3 | null {
@@ -432,51 +474,102 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
     const { width: w, height: h, data: d } = img;
     const toUnit = invertH(toFrame);
     if (!toUnit) return;
-    const cand = new Uint8Array(w * h);
+    // Two looks: grey pixels by saturation (a checker whose black is neutral, a cross), and grey or near-black
+    // pixels (a checker whose black has a tint), kept off the area's edge (a screen's bezel is near-black too)
+    // and taken only where a blob is two-tone, dark and light, as a checker is (hair is dark only).
     let area = 0;
+    for (let i = 0; i < w * h; i++) if (inside[i]) area++;
+    const away = erode(inside, w, h, PLAIN_EDGE_PX);
+    const bySat = new Uint8Array(w * h);
+    const byDark = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
       if (!inside[i]) continue;
-      area++;
       const r = d[i * 4] / 255;
       const g = d[i * 4 + 1] / 255;
       const b = d[i * 4 + 2] / 255;
-      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT && excessOf(r, g, b, key.dom) < 0.3 * key.excess) cand[i] = 1;
+      if (excessOf(r, g, b, key.dom) >= 0.3 * key.excess) continue;
+      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT) bySat[i] = 1;
+      if (away[i] && isPlain(r, g, b)) byDark[i] = 1;
     }
-    const joined = dilate(cand, w, h, 1);
-    for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
     const near = new Int32Array(w * h);
     const ringSeen = new Int32Array(w * h);
     let id = 0;
-    for (const blob of blobsOf(joined, w, h)) {
-      if (blob.length < 12 || blob.length > 0.03 * area) continue;
-      if (!enclosedByScreen(blob, img, key, near, ringSeen, ++id)) continue;
-      let sx = 0;
-      let sy = 0;
-      for (const j of blob) {
-        sx += j % w;
-        sy += Math.floor(j / w);
+    for (const [cand, twoTone] of [
+      [bySat, false],
+      [byDark, true],
+    ] as Array<[Uint8Array, boolean]>) {
+      // A checker's quarters can meet only at a point (and a cross's arms thin out): joined across a few px, so one
+      // marker is one blob and its own other half is not taken for something round it.
+      const joined = dilate(cand, w, h, PLAIN_JOIN_PX);
+      for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
+      for (const blob of blobsOf(joined, w, h)) {
+        if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
+        if (twoTone && !isTwoTone(blob, cand, d)) continue;
+        if (!enclosedByScreen(blob, img, key, near, ringSeen, ++id, inside, PLAIN_RING_SHARE)) continue;
+        // Centre and size from the marker's own pixels, not the joined blob (the join grows it by PLAIN_JOIN_PX all
+        // round). The size is how far its pixels reach (a checker whose black did not count is still its full size).
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        for (const j of blob) {
+          if (!cand[j]) continue;
+          sx += j % w;
+          sy += Math.floor(j / w);
+          n++;
+        }
+        if (n < 12) continue;
+        const cx = sx / n + 0.5;
+        const cy = sy / n + 0.5;
+        const reach: number[] = [];
+        for (const j of blob) if (cand[j]) reach.push(Math.hypot((j % w) + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
+        reach.sort((p, q) => p - q);
+        // Capped at twice the radius of a disc of its pixels: a thin run of grey joined to it does not make it huge.
+        const rPx = Math.min(reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))] * 1.05 + 0.5, 2 * Math.sqrt(n / Math.PI));
+        const c = applyH(toUnit, [cx, cy]);
+        const ex = applyH(toUnit, [cx + rPx, cy]);
+        const ey = applyH(toUnit, [cx, cy + rPx]);
+        if (!c || !ex || !ey) continue;
+        const r = Math.max(Math.hypot(ex[0] - c[0], ex[1] - c[1]), Math.hypot(ey[0] - c[0], ey[1] - c[1]));
+        const same = found.find((m) => Math.hypot(m.u - c[0], m.v - c[1]) < Math.max(m.r, r));
+        if (same) {
+          const k = same.frames.length;
+          same.u = (same.u * k + c[0]) / (k + 1);
+          same.v = (same.v * k + c[1]) / (k + 1);
+          same.r = Math.max(same.r, r);
+          if (!same.frames.includes(fi)) same.frames.push(fi);
+        } else found.push({ u: c[0], v: c[1], r, frames: [fi] });
       }
-      const cx = sx / blob.length + 0.5;
-      const cy = sy / blob.length + 0.5;
-      const rPx = Math.sqrt(blob.length / Math.PI) * 1.1;
-      const c = applyH(toUnit, [cx, cy]);
-      const ex = applyH(toUnit, [cx + rPx, cy]);
-      const ey = applyH(toUnit, [cx, cy + rPx]);
-      if (!c || !ex || !ey) continue;
-      const r = Math.max(Math.hypot(ex[0] - c[0], ex[1] - c[1]), Math.hypot(ey[0] - c[0], ey[1] - c[1]));
-      const same = found.find((m) => Math.hypot(m.u - c[0], m.v - c[1]) < Math.max(m.r, r));
-      if (same) {
-        const k = same.frames.length;
-        same.u = (same.u * k + c[0]) / (k + 1);
-        same.v = (same.v * k + c[1]) / (k + 1);
-        same.r = Math.max(same.r, r);
-        if (!same.frames.includes(fi)) same.frames.push(fi);
-      } else found.push({ u: c[0], v: c[1], r, frames: [fi] });
     }
   });
   const minSeen = frames.length >= 3 ? 2 : 1;
+  // Markers on one screen are printed the same size: one far smaller than the rest is something else.
+  const sizes = found.filter((m) => m.frames.length >= minSeen).map((m) => m.r).sort((p, q) => p - q);
+  const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
+  // A marker is fixed on the screen: on a frame where it was not found, something stands in front of its place. A
+  // glint that passed for one (a silver earring in hair on the TV plate) leaves the clean screen there on other frames.
+  const contradicted = (m: Seen): boolean =>
+    frames.some(({ img, toFrame }, fi) => {
+      if (m.frames.includes(fi)) return false;
+      const { width: w, height: h, data: d } = img;
+      let n = 0;
+      let screen = 0;
+      for (const rr of [0, 0.25, 0.5, 0.7]) {
+        for (let k = 0; k < (rr === 0 ? 1 : 8); k++) {
+          const a = (2 * Math.PI * k) / 8;
+          const p = applyH(toFrame, [m.u + rr * m.r * Math.cos(a), m.v + rr * m.r * Math.sin(a)]);
+          if (!p) continue;
+          const x = Math.floor(p[0]);
+          const y = Math.floor(p[1]);
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = y * w + x;
+          n++;
+          if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+        }
+      }
+      return n >= 12 && screen >= PLAIN_CLEAN_SHARE * n;
+    });
   return found
-    .filter((m) => m.frames.length >= minSeen)
+    .filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !contradicted(m))
     .map((m) => {
       const n = PLAIN_PATCH * PLAIN_PATCH;
       const stacks: number[][] = Array.from({ length: n * 3 }, () => []);
@@ -540,6 +633,7 @@ export function plainMarkerHoldout(img: RgbaImage, toFrame: Mat3, markers: Plain
   const toUnit = invertH(toFrame);
   let kept = 0;
   if (!toUnit) return { alpha, px: 0, kept };
+  const keyHue = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
   for (const m of markers) {
     const span = 2 * PLAIN_PATCH_REACH * m.r;
     const corners = [
@@ -562,19 +656,38 @@ export function plainMarkerHoldout(img: RgbaImage, toFrame: Mat3, markers: Plain
         if (Math.hypot(q[0] - m.u, q[1] - m.v) > PLAIN_DISK * m.r) continue;
         const pu = ((q[0] - (m.u - PLAIN_PATCH_REACH * m.r)) / span) * PLAIN_PATCH - 0.5;
         const pv = ((q[1] - (m.v - PLAIN_PATCH_REACH * m.r)) / span) * PLAIN_PATCH - 0.5;
-        const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
-        const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
-        const fx = Math.min(1, Math.max(0, pu - pu0));
-        const fy = Math.min(1, Math.max(0, pv - pv0));
         const i = y * w + x;
-        let worst = 0;
-        for (let c = 0; c < 3; c++) {
-          const at = (a: number, b: number) => m.patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
-          const ref = (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
-          worst = Math.max(worst, Math.abs(d[i * 4 + c] - ref));
+        // The clean look is a median of frames whose pins are off by a fraction of a pixel: an edge inside the marker
+        // (its outline, the line between its quarters) is matched against the clean look a little either way.
+        let best = Infinity;
+        for (const ou of PLAIN_SLACK) {
+          for (const ov of PLAIN_SLACK) {
+            const su = pu + ou;
+            const sv = pv + ov;
+            const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(su)));
+            const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(sv)));
+            const fx = Math.min(1, Math.max(0, su - pu0));
+            const fy = Math.min(1, Math.max(0, sv - pv0));
+            let worst = 0;
+            for (let c = 0; c < 3; c++) {
+              const at = (a: number, b: number) => m.patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
+              const ref = (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+              worst = Math.max(worst, Math.abs(d[i * 4 + c] - ref));
+            }
+            best = Math.min(best, worst);
+          }
         }
-        if (worst <= PLAIN_MATCH) alpha[i] = 255;
-        else if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) < 0.5 * key.excess) front[i] = 1;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const screenish = excessOf(r, g, b, key.dom) >= 0.5 * key.excess;
+        // A colour of its own (a jacket, skin: saturated, its hue away from the screen's) always stays, even when it
+        // comes close to a clean look taken partly over it (a shoulder beside a marker on some frames). Grey, black,
+        // white and the marker's rim, a mix of them and the screen, go.
+        const hs = hueSat(r, g, b);
+        const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue) > PLAIN_HUE_SLACK;
+        if (best <= PLAIN_MATCH && !ownColour) alpha[i] = 255;
+        else if (!screenish) front[i] = 1;
       }
     }
   }

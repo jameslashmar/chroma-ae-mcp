@@ -51622,11 +51622,14 @@ function platesFolderFor(projectPath) {
   return path46.join(dir, `${name} chroma plates`) + path46.sep;
 }
 function createRenderBudget(opts) {
-  const started = Date.now();
+  let started = Date.now();
   let renders = 0;
   return {
     spend() {
       renders++;
+    },
+    exclude(ms) {
+      if (Number.isFinite(ms) && ms > 0) started += ms;
     },
     exhausted() {
       return renders >= opts.maxRenders || (Date.now() - started) / 1e3 >= opts.maxSeconds;
@@ -66731,7 +66734,7 @@ function blobsOf(mask, w, h) {
   }
   return out;
 }
-function enclosedByScreen(blob, img, key, near11, ringSeen, id) {
+function enclosedByScreen(blob, img, key, near11, ringSeen, id, inside, share = RING_SCREEN_SHARE) {
   const { width: w, height: h, data: d } = img;
   for (const j of blob) {
     const x = j % w;
@@ -66754,18 +66757,19 @@ function enclosedByScreen(blob, img, key, near11, ringSeen, id) {
         const X = x + dx;
         const Y = y + dy;
         if (X < 0 || Y < 0 || X >= w || Y >= h) {
-          ring++;
+          if (!inside) ring++;
           continue;
         }
         const k = Y * w + X;
         if (near11[k] === id || ringSeen[k] === id) continue;
+        if (inside && !inside[k]) continue;
         ringSeen[k] = id;
         ring++;
         if (excessOf(d[k * 4] / 255, d[k * 4 + 1] / 255, d[k * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
       }
     }
   }
-  return ring > 0 && screen >= RING_SCREEN_SHARE * ring;
+  return ring > 0 && screen >= share * ring;
 }
 function findMarkers(frames, key) {
   const kh = keyHue(key);
@@ -66828,6 +66832,22 @@ function findMarkers(frames, key) {
   const spread = quantile2(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
   return { rgb, hue: round27(hue), spread_deg: round27(spread), blobs, px: kept };
 }
+function isTwoTone(blob, cand, d) {
+  let n = 0;
+  let dark = 0;
+  let light = 0;
+  for (const j of blob) {
+    if (!cand[j]) continue;
+    n++;
+    const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]) / 255;
+    if (v < 0.3) dark++;
+    else if (v > 0.6) light++;
+  }
+  return n > 0 && dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n;
+}
+function isPlain(r, g, b) {
+  return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
+}
 function unitToQuad(quad) {
   if (quad.length !== 4) return null;
   const sol = solveModel(
@@ -66848,50 +66868,89 @@ function findPlainMarkers(frames, key) {
     const { width: w, height: h, data: d } = img;
     const toUnit = invertH(toFrame);
     if (!toUnit) return;
-    const cand = new Uint8Array(w * h);
     let area = 0;
+    for (let i = 0; i < w * h; i++) if (inside[i]) area++;
+    const away = erode(inside, w, h, PLAIN_EDGE_PX);
+    const bySat = new Uint8Array(w * h);
+    const byDark = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
       if (!inside[i]) continue;
-      area++;
       const r = d[i * 4] / 255;
       const g = d[i * 4 + 1] / 255;
       const b = d[i * 4 + 2] / 255;
-      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT && excessOf(r, g, b, key.dom) < 0.3 * key.excess) cand[i] = 1;
+      if (excessOf(r, g, b, key.dom) >= 0.3 * key.excess) continue;
+      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT) bySat[i] = 1;
+      if (away[i] && isPlain(r, g, b)) byDark[i] = 1;
     }
-    const joined = dilate(cand, w, h, 1);
-    for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
     const near11 = new Int32Array(w * h);
     const ringSeen = new Int32Array(w * h);
     let id = 0;
-    for (const blob of blobsOf(joined, w, h)) {
-      if (blob.length < 12 || blob.length > 0.03 * area) continue;
-      if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id)) continue;
-      let sx = 0;
-      let sy = 0;
-      for (const j of blob) {
-        sx += j % w;
-        sy += Math.floor(j / w);
+    for (const [cand, twoTone] of [
+      [bySat, false],
+      [byDark, true]
+    ]) {
+      const joined = dilate(cand, w, h, PLAIN_JOIN_PX);
+      for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
+      for (const blob of blobsOf(joined, w, h)) {
+        if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
+        if (twoTone && !isTwoTone(blob, cand, d)) continue;
+        if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id, inside, PLAIN_RING_SHARE)) continue;
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        for (const j of blob) {
+          if (!cand[j]) continue;
+          sx += j % w;
+          sy += Math.floor(j / w);
+          n++;
+        }
+        if (n < 12) continue;
+        const cx = sx / n + 0.5;
+        const cy = sy / n + 0.5;
+        const reach = [];
+        for (const j of blob) if (cand[j]) reach.push(Math.hypot(j % w + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
+        reach.sort((p, q) => p - q);
+        const rPx = Math.min(reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))] * 1.05 + 0.5, 2 * Math.sqrt(n / Math.PI));
+        const c = applyH(toUnit, [cx, cy]);
+        const ex = applyH(toUnit, [cx + rPx, cy]);
+        const ey = applyH(toUnit, [cx, cy + rPx]);
+        if (!c || !ex || !ey) continue;
+        const r = Math.max(Math.hypot(ex[0] - c[0], ex[1] - c[1]), Math.hypot(ey[0] - c[0], ey[1] - c[1]));
+        const same = found.find((m) => Math.hypot(m.u - c[0], m.v - c[1]) < Math.max(m.r, r));
+        if (same) {
+          const k = same.frames.length;
+          same.u = (same.u * k + c[0]) / (k + 1);
+          same.v = (same.v * k + c[1]) / (k + 1);
+          same.r = Math.max(same.r, r);
+          if (!same.frames.includes(fi)) same.frames.push(fi);
+        } else found.push({ u: c[0], v: c[1], r, frames: [fi] });
       }
-      const cx = sx / blob.length + 0.5;
-      const cy = sy / blob.length + 0.5;
-      const rPx = Math.sqrt(blob.length / Math.PI) * 1.1;
-      const c = applyH(toUnit, [cx, cy]);
-      const ex = applyH(toUnit, [cx + rPx, cy]);
-      const ey = applyH(toUnit, [cx, cy + rPx]);
-      if (!c || !ex || !ey) continue;
-      const r = Math.max(Math.hypot(ex[0] - c[0], ex[1] - c[1]), Math.hypot(ey[0] - c[0], ey[1] - c[1]));
-      const same = found.find((m) => Math.hypot(m.u - c[0], m.v - c[1]) < Math.max(m.r, r));
-      if (same) {
-        const k = same.frames.length;
-        same.u = (same.u * k + c[0]) / (k + 1);
-        same.v = (same.v * k + c[1]) / (k + 1);
-        same.r = Math.max(same.r, r);
-        if (!same.frames.includes(fi)) same.frames.push(fi);
-      } else found.push({ u: c[0], v: c[1], r, frames: [fi] });
     }
   });
   const minSeen = frames.length >= 3 ? 2 : 1;
-  return found.filter((m) => m.frames.length >= minSeen).map((m) => {
+  const sizes = found.filter((m) => m.frames.length >= minSeen).map((m) => m.r).sort((p, q) => p - q);
+  const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
+  const contradicted = (m) => frames.some(({ img, toFrame }, fi) => {
+    if (m.frames.includes(fi)) return false;
+    const { width: w, height: h, data: d } = img;
+    let n = 0;
+    let screen = 0;
+    for (const rr of [0, 0.25, 0.5, 0.7]) {
+      for (let k = 0; k < (rr === 0 ? 1 : 8); k++) {
+        const a = 2 * Math.PI * k / 8;
+        const p = applyH(toFrame, [m.u + rr * m.r * Math.cos(a), m.v + rr * m.r * Math.sin(a)]);
+        if (!p) continue;
+        const x = Math.floor(p[0]);
+        const y = Math.floor(p[1]);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const i = y * w + x;
+        n++;
+        if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      }
+    }
+    return n >= 12 && screen >= PLAIN_CLEAN_SHARE * n;
+  });
+  return found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !contradicted(m)).map((m) => {
     const n = PLAIN_PATCH * PLAIN_PATCH;
     const stacks = Array.from({ length: n * 3 }, () => []);
     for (const fi of m.frames) {
@@ -66942,6 +67001,7 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
   const toUnit = invertH(toFrame);
   let kept = 0;
   if (!toUnit) return { alpha, px: 0, kept };
+  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
   for (const m of markers) {
     const span = 2 * PLAIN_PATCH_REACH * m.r;
     const corners = [
@@ -66964,19 +67024,33 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
         if (Math.hypot(q[0] - m.u, q[1] - m.v) > PLAIN_DISK * m.r) continue;
         const pu = (q[0] - (m.u - PLAIN_PATCH_REACH * m.r)) / span * PLAIN_PATCH - 0.5;
         const pv = (q[1] - (m.v - PLAIN_PATCH_REACH * m.r)) / span * PLAIN_PATCH - 0.5;
-        const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
-        const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
-        const fx = Math.min(1, Math.max(0, pu - pu0));
-        const fy = Math.min(1, Math.max(0, pv - pv0));
         const i = y * w + x;
-        let worst = 0;
-        for (let c = 0; c < 3; c++) {
-          const at = (a, b) => m.patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
-          const ref3 = (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
-          worst = Math.max(worst, Math.abs(d[i * 4 + c] - ref3));
+        let best = Infinity;
+        for (const ou of PLAIN_SLACK) {
+          for (const ov of PLAIN_SLACK) {
+            const su = pu + ou;
+            const sv = pv + ov;
+            const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(su)));
+            const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(sv)));
+            const fx = Math.min(1, Math.max(0, su - pu0));
+            const fy = Math.min(1, Math.max(0, sv - pv0));
+            let worst = 0;
+            for (let c = 0; c < 3; c++) {
+              const at = (a, b2) => m.patch[((pv0 + b2) * PLAIN_PATCH + pu0 + a) * 3 + c];
+              const ref3 = (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+              worst = Math.max(worst, Math.abs(d[i * 4 + c] - ref3));
+            }
+            best = Math.min(best, worst);
+          }
         }
-        if (worst <= PLAIN_MATCH) alpha[i] = 255;
-        else if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) < 0.5 * key.excess) front[i] = 1;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const screenish = excessOf(r, g, b, key.dom) >= 0.5 * key.excess;
+        const hs = hueSat(r, g, b);
+        const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
+        if (best <= PLAIN_MATCH && !ownColour) alpha[i] = 255;
+        else if (!screenish) front[i] = 1;
       }
     }
   }
@@ -67313,7 +67387,7 @@ function round27(v) {
 function round42(v) {
   return Math.round(v * 1e4) / 1e4;
 }
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, MIN_FG_PX, MAX_WRAP_FIT;
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_SLACK, MIN_FG_PX, MAX_WRAP_FIT;
 var init_screenfg_math = __esm({
   "src/tools/ext/screenfg-math.ts"() {
     "use strict";
@@ -67325,10 +67399,20 @@ var init_screenfg_math = __esm({
     RING_TO = 5;
     RING_SCREEN_SHARE = 0.75;
     PLAIN_MAX_SAT = 0.22;
-    PLAIN_PATCH = 48;
+    PLAIN_MAX_AREA_SHARE = 0.06;
+    PLAIN_CLEAN_SHARE = 0.7;
+    PLAIN_MIN_SIZE_SHARE = 0.5;
+    PLAIN_HUE_SLACK = 45;
+    PLAIN_JOIN_PX = 3;
+    PLAIN_RING_SHARE = 0.75;
+    PLAIN_MAX_CHROMA = 0.12;
+    PLAIN_EDGE_PX = 3;
+    PLAIN_TWO_TONE_SHARE = 0.15;
+    PLAIN_PATCH = 128;
     PLAIN_PATCH_REACH = 1.6;
     PLAIN_DISK = 1.3;
     PLAIN_MATCH = 42;
+    PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
     MIN_FG_PX = 300;
     MAX_WRAP_FIT = 1.1;
   }
@@ -67835,7 +67919,9 @@ async function screenForeground(ctx, args) {
       plain2 = findPlainMarkers(sampled, key);
     }
     if (plain2.length) {
+      const plainStarted = Date.now();
       const run = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, toFrameAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      budget.exclude(Date.now() - plainStarted);
       receipts.push(run.receipt);
       plainOut = run.out;
       notes.push(...run.notes);
@@ -67872,6 +67958,9 @@ async function screenForeground(ctx, args) {
         raws.push(img.width === f.plate.width && img.height === f.plate.height ? alphaOf2(img) : new Float32Array(f.plate.width * f.plate.height));
       }
     });
+    if (raws.length === 0) {
+      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+    }
     const used = frames.slice(0, raws.length);
     const classes = used.map((f) => {
       const c = classify(f.plate, f.inside, key, 3, markers);

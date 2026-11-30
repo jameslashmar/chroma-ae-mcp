@@ -216,13 +216,18 @@ export function platesFolderFor(projectPath: string): string {
 export function createRenderBudget(opts: { maxRenders: number; maxSeconds: number }): {
   spend(): void;
   exhausted(): boolean;
+  /** Leaves `ms` out of this budget's clock: time spent on work with a budget of its own. */
+  exclude(ms: number): void;
   readonly used: { renders: number; seconds: number };
 } {
-  const started = Date.now();
+  let started = Date.now();
   let renders = 0;
   return {
     spend() {
       renders++;
+    },
+    exclude(ms: number) {
+      if (Number.isFinite(ms) && ms > 0) started += ms;
     },
     exhausted() {
       return renders >= opts.maxRenders || (Date.now() - started) / 1000 >= opts.maxSeconds;

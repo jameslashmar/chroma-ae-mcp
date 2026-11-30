@@ -385,6 +385,12 @@ describe("helpers other groups share", () => {
       const t = createRenderBudget({ maxRenders: 100, maxSeconds: 5 });
       vi.setSystemTime(Date.now() + 6000);
       expect(t.exhausted()).toBe(true);
+      // Time spent on work with a budget of its own is left out of this one.
+      const e = createRenderBudget({ maxRenders: 100, maxSeconds: 5 });
+      vi.setSystemTime(Date.now() + 60_000);
+      e.exclude(58_000);
+      expect(e.exhausted()).toBe(false);
+      expect(e.used.seconds).toBe(2);
     } finally {
       vi.useRealTimers();
     }

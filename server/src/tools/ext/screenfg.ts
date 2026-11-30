@@ -808,7 +808,11 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       plain = findPlainMarkers(sampled, key);
     }
     if (plain.length) {
+      // The pass renders every frame of the span under its own limit (markers_max_seconds): its time is left out of
+      // the measuring budget, which would otherwise run out before Keylight's matte is rendered.
+      const plainStarted = Date.now();
       const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      budget.exclude(Date.now() - plainStarted);
       receipts.push(run.receipt);
       plainOut = run.out;
       notes.push(...run.notes);
@@ -850,6 +854,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         raws.push(img.width === f.plate.width && img.height === f.plate.height ? alphaOf(img) : new Float32Array(f.plate.width * f.plate.height));
       }
     });
+    if (raws.length === 0) {
+      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+    }
     const used = frames.slice(0, raws.length);
     const classes = used.map((f) => {
       const c = classify(f.plate, f.inside, key!, 3, markers);
