@@ -467,6 +467,154 @@ describe("plain (black-and-white) markers", () => {
   });
 });
 
+describe("plain markers' hold-out on real footage: pins off, a lens's fringe, hair beside them, the screen's edge", () => {
+  const w = 160;
+  const h = 160;
+  const k = keyOf(GREEN);
+  // The screen inset in the frame with a bezel round it, square: u = (x - 20) / 120, v = (y - 20) / 120.
+  const toFrame = unitToQuad([
+    [20, 20],
+    [140, 20],
+    [20, 140],
+    [140, 140],
+  ])!;
+  const inside = new Uint8Array(w * h);
+  for (let y = 20; y < 140; y++) for (let x = 20; x < 140; x++) inside[y * w + x] = 1;
+  const R = 0.12;
+  const BEZEL: [number, number, number] = [0.16, 0.16, 0.16];
+  const HAIR: [number, number, number] = [0.13, 0.1, 0.08];
+  // A lens's fringe on a checker's inner edges: a blue grey, a colour of its own taken alone.
+  const FRINGE: [number, number, number] = [0.35, 0.45, 0.55];
+  /** Checkers at marks; the whole picture moved by dx, dy px against the pins; a fringe; a lock of hair beside each. */
+  const scene = (marks: Array<[number, number]>, o: { dx?: number; dy?: number; fringe?: boolean; hair?: boolean } = {}) =>
+    image(w, h, (x, y) => {
+      const u = (x + 0.5 - (o.dx ?? 0) - 20) / 120;
+      const v = (y + 0.5 - (o.dy ?? 0) - 20) / 120;
+      if (u < 0 || u > 1 || v < 0 || v > 1) return BEZEL;
+      for (const [mu, mv] of marks) {
+        const a = (u - mu) / R;
+        const b = (v - mv) / R;
+        if (o.hair && Math.hypot(a - 1.22, b) < 0.1) return HAIR;
+        if (Math.hypot(a, b) > 1) continue;
+        if (o.fringe && (Math.abs(a) < 0.05 || Math.abs(b) < 0.05)) return FRINGE;
+        return (a >= 0) === (b >= 0) ? [0.04, 0.04, 0.05] : [0.93, 0.93, 0.92];
+      }
+      return GREEN;
+    });
+  const marks: Array<[number, number]> = [
+    [0.3, 0.3],
+    [0.7, 0.7],
+  ];
+  const find = (imgs: RgbaImage[]) => findPlainMarkers(imgs.map((img) => ({ img, inside, toFrame })), k);
+  /** The frame pixel at a marker's local (a, b) (radii), the picture moved by dx, dy. */
+  const px = (mu: number, mv: number, a: number, b: number, dx = 0, dy = 0) => Math.floor(20 + 120 * (mv + b * R) + dy) * w + Math.floor(20 + 120 * (mu + a * R) + dx);
+
+  it("holds a marker out where it is on a frame whose pins are a few px off", () => {
+    const found = find([scene(marks), scene(marks), scene(marks)]);
+    expect(found).toHaveLength(2);
+    const still = plainMarkerHoldout(scene(marks), toFrame, found, k);
+    const off = plainMarkerHoldout(scene(marks, { dx: 3, dy: -2 }), toFrame, found, k);
+    expect(off.shifts).toEqual([
+      [3, -2],
+      [3, -2],
+    ]);
+    expect(off.px).toBeGreaterThanOrEqual(0.97 * still.px);
+    expect(off.kept).toBe(0);
+    // Just inside a white quarter's inner edge, where the pins put the black one.
+    expect(off.alpha[px(0.3, 0.3, -0.1, 0.5, 3, -2)]).toBe(255);
+  });
+
+  it("holds out a lens's tinted fringe on a checker's inner edges with the rest of it", () => {
+    const imgs = [0, 1, 2].map(() => scene(marks, { fringe: true }));
+    const found = find(imgs);
+    expect(found).toHaveLength(2);
+    const ho = plainMarkerHoldout(imgs[0], toFrame, found, k);
+    for (const [mu, mv] of marks) {
+      for (const [a, b] of [
+        [0.02, 0.5],
+        [0.02, -0.5],
+        [0.5, 0.02],
+        [-0.5, 0.02],
+      ]) {
+        expect(ho.alpha[px(mu, mv, a, b)]).toBe(255);
+      }
+    }
+    expect(ho.kept).toBe(0);
+  });
+
+  it("never holds out what stood beside a marker on every frame it was seen on (hair): its clean look there is not known", () => {
+    const imgs = [0, 1, 2].map(() => scene(marks, { hair: true }));
+    const found = find(imgs);
+    expect(found).toHaveLength(2);
+    const ho = plainMarkerHoldout(imgs[0], toFrame, found, k);
+    for (const [mu, mv] of marks) {
+      expect(ho.alpha[px(mu, mv, 1.22, 0.02)]).toBe(0);
+      // The checker itself still goes.
+      expect(ho.alpha[px(mu, mv, 0.5, 0.5)]).toBe(255);
+    }
+    const m = found[0];
+    expect(m.known.some((v) => v === 0)).toBe(true);
+    expect(m.known.filter((v) => v === 1).length).toBeGreaterThan(0.9 * m.known.length);
+  });
+
+  it("finds a corner cross joined to the bezel at the others' size, and holds out its print, not the bezel", () => {
+    const crosses: Array<[number, number]> = [
+      [0.15, 0.15],
+      [0.85, 0.15],
+      [0.5, 0.5],
+      [0.15, 0.85],
+      [0.85, 0.85],
+    ];
+    const C = 0.08;
+    // The pins' quad takes in a strip of the bezel along the top-right corner, and that cross's arm runs into it.
+    const inStrip = (u: number, v: number) => u > 0.93 && v < 0.3;
+    const img = image(w, h, (x, y) => {
+      const u = (x + 0.5 - 20) / 120;
+      const v = (y + 0.5 - 20) / 120;
+      if (u < 0 || u > 1 || v < 0 || v > 1) return BEZEL;
+      if (inStrip(u, v)) return [0.08, 0.08, 0.08];
+      for (const [mu, mv] of crosses) {
+        const du = Math.abs(u - mu);
+        const dv = Math.abs(v - mv);
+        if ((du <= C && dv < 0.2 * C) || (dv <= C && du < 0.2 * C)) return [0.05, 0.05, 0.05];
+      }
+      return GREEN;
+    });
+    const found = find([img, img, img]);
+    expect(found).toHaveLength(5);
+    const sizes = found.map((m) => m.r).sort((a, b) => a - b);
+    expect(sizes[4]).toBeLessThan(1.3 * sizes[2]);
+    expect(found.some((m) => Math.abs(m.u - 0.85) < 0.02 && Math.abs(m.v - 0.15) < 0.02)).toBe(true);
+    const ho = plainMarkerHoldout(img, toFrame, found, k);
+    let strip = 0;
+    let held = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!inStrip((x + 0.5 - 20) / 120, (y + 0.5 - 20) / 120) || x >= 140 || y < 20) continue;
+        strip++;
+        if (ho.alpha[y * w + x]) held++;
+      }
+    }
+    expect(held).toBeLessThan(0.1 * strip);
+    // The cross itself goes, arm and all.
+    expect(ho.alpha[Math.floor(20 + 120 * 0.15) * w + Math.floor(20 + 120 * (0.85 + 0.6 * C))]).toBe(255);
+  });
+
+  it("holds nothing out off the screen, near a marker by its edge", () => {
+    const edge: Array<[number, number]> = [
+      [0.14, 0.5],
+      [0.7, 0.3],
+      [0.7, 0.7],
+    ];
+    const imgs = [0, 1, 2].map(() => scene(edge));
+    const found = find(imgs);
+    expect(found.some((m) => Math.abs(m.u - 0.14) < 0.02)).toBe(true);
+    const ho = plainMarkerHoldout(imgs[0], toFrame, found, k);
+    for (let y = 0; y < h; y++) for (let x = 0; x < 20; x++) expect(ho.alpha[y * w + x]).toBe(0);
+    expect(ho.alpha[px(0.14, 0.5, 0.5, 0.5)]).toBe(255);
+  });
+});
+
 describe("ae_screen_foreground planning", () => {
   it("plans frames inside the insert's span, snapped", () => {
     // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s.
