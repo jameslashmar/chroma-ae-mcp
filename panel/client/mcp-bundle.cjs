@@ -67124,6 +67124,9 @@ function cleanPatch(m, frames, shifts, key) {
       const screen = got.filter(([r, g, b]) => excessOf(r / 255, g / 255, b / 255, key.dom) >= 0.3 * key.excess);
       if (screen.length) got = screen;
       else known[k] = 0;
+    } else {
+      const plain2 = got.filter(([r, g, b]) => !isOwnColour(r / 255, g / 255, b / 255, keyHue2));
+      if (plain2.length) got = plain2;
     }
     for (let c = 0; c < 3; c++) {
       const v = got.map((x) => x[c]).sort((a, b) => a - b);
@@ -67337,6 +67340,10 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
   const { width: w, height: h, data: d } = img;
   const alpha = new Uint8Array(w * h);
   const front = new Uint8Array(w * h);
+  const zone = new Uint8Array(w * h);
+  let zoneMin = Infinity;
+  const byFringe = new Uint8Array(w * h);
+  const speckable = new Uint8Array(w * h);
   const toUnit = invertH(toFrame);
   const shifts = [];
   let kept = 0;
@@ -67349,6 +67356,7 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
     const box = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
     if (!box) continue;
     const [x0, x1, y0, y1] = box;
+    let zoneHere = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
@@ -67375,9 +67383,33 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
         const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
         const pe = Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pv))) * PLAIN_PATCH + Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pu)));
         const marker = best <= PLAIN_MATCH && m.known[pe] === 1 && (!ownColour || edges[pe] === 1);
-        if (marker && rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1) alpha[i] = 255;
-        else if (!marker && !screenish) front[i] = 1;
+        const inZone = rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1;
+        if (inZone && !zone[i]) {
+          zone[i] = 1;
+          zoneHere++;
+        }
+        if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
+        if (marker && inZone) {
+          alpha[i] = 255;
+          if (ownColour) byFringe[i] = 1;
+        } else if (!marker && !screenish) front[i] = 1;
       }
+    }
+    if (zoneHere > 0) zoneMin = Math.min(zoneMin, zoneHere);
+  }
+  const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  for (const blob of blobsOf(front, w, h)) {
+    if (blob.length > speckMax || blob.some((i) => !zone[i] || !speckable[i])) continue;
+    for (const i of blob) {
+      front[i] = 0;
+      alpha[i] = 255;
+    }
+  }
+  const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
+  for (let i = 0; i < w * h; i++) {
+    if (byFringe[i] && alpha[i] && nearFront[i]) {
+      alpha[i] = 0;
+      kept++;
     }
   }
   const guard = dilate(front, w, h, 1);
@@ -67390,6 +67422,154 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
     if (alpha[i]) px++;
   }
   return { alpha, px, kept, shifts };
+}
+function plainMarkerPaint(img, alpha, key) {
+  const { width: w, height: h, data: d } = img;
+  const out = new Uint8Array(w * h * 4);
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (!alpha[i]) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return out;
+  const M = 12;
+  x0 = Math.max(0, x0 - M);
+  y0 = Math.max(0, y0 - M);
+  x1 = Math.min(w - 1, x1 + M);
+  y1 = Math.min(h - 1, y1 + M);
+  const near11 = dilate(alpha, w, h, PAINT_CLEAR_PX);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const l0 = { w: bw, h: bh, c: new Float32Array(bw * bh * 3), k: new Float32Array(bw * bh) };
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (near11[i]) continue;
+      const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+      const k = Math.min(1, Math.max(0, (e - PAINT_FROM) / (PAINT_FULL - PAINT_FROM)));
+      if (k <= 0) continue;
+      const j = y * bw + x;
+      l0.k[j] = k;
+      for (let c = 0; c < 3; c++) l0.c[j * 3 + c] = d[i * 4 + c] * k;
+    }
+  }
+  const levels = [l0];
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const f = levels[levels.length - 1];
+    const cw = Math.ceil(f.w / 2);
+    const ch = Math.ceil(f.h / 2);
+    const g = { w: cw, h: ch, c: new Float32Array(cw * ch * 3), k: new Float32Array(cw * ch) };
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const t = (y >> 1) * cw + (x >> 1);
+        g.k[t] += f.k[j];
+        for (let c = 0; c < 3; c++) g.c[t * 3 + c] += f.c[j * 3 + c];
+      }
+    }
+    levels.push(g);
+  }
+  for (const l of levels) {
+    for (let j = 0; j < l.w * l.h; j++) {
+      const k = l.k[j];
+      if (k > 0) for (let c = 0; c < 3; c++) l.c[j * 3 + c] /= k;
+      l.k[j] = Math.min(1, k);
+    }
+  }
+  const top = levels[levels.length - 1];
+  if (top.k[0] <= 0) {
+    for (let c = 0; c < 3; c++) top.c[c] = key.rgb[c] * 255;
+    top.k[0] = 1;
+  }
+  for (let li = levels.length - 2; li >= 0; li--) {
+    const f = levels[li];
+    const g = levels[li + 1];
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const k = f.k[j];
+        if (k >= 1) continue;
+        const gx = Math.min(g.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+        const gy = Math.min(g.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
+        const ax = Math.floor(gx);
+        const ay = Math.floor(gy);
+        const bx = Math.min(g.w - 1, ax + 1);
+        const by = Math.min(g.h - 1, ay + 1);
+        const fx = gx - ax;
+        const fy = gy - ay;
+        for (let c = 0; c < 3; c++) {
+          const v = (g.c[(ay * g.w + ax) * 3 + c] * (1 - fx) + g.c[(ay * g.w + bx) * 3 + c] * fx) * (1 - fy) + (g.c[(by * g.w + ax) * 3 + c] * (1 - fx) + g.c[(by * g.w + bx) * 3 + c] * fx) * fy;
+          f.c[j * 3 + c] = f.c[j * 3 + c] * k + v * (1 - k);
+        }
+        f.k[j] = 1;
+      }
+    }
+  }
+  const unknown = new Uint8Array(bw * bh);
+  const good = new Uint8Array(bw * bh);
+  const cur = new Float32Array(bw * bh * 3);
+  const list2 = [];
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      const j = y * bw + x;
+      if (near11[i]) {
+        unknown[j] = 1;
+        list2.push(j);
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
+      } else {
+        const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+        if (e >= PAINT_FROM) good[j] = 1;
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = d[i * 4 + c];
+      }
+    }
+  }
+  const OMEGA = 1.85;
+  for (let it = 0; it < PAINT_ITERATIONS; it++) {
+    let moved = 0;
+    for (const j of list2) {
+      const x = j % bw;
+      const y = (j - x) / bw;
+      let n = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const q of [x > 0 ? j - 1 : -1, x < bw - 1 ? j + 1 : -1, y > 0 ? j - bw : -1, y < bh - 1 ? j + bw : -1]) {
+        if (q < 0 || !(unknown[q] || good[q])) continue;
+        r += cur[q * 3];
+        g += cur[q * 3 + 1];
+        b += cur[q * 3 + 2];
+        n++;
+      }
+      if (!n) continue;
+      const dr = r / n - cur[j * 3];
+      const dg = g / n - cur[j * 3 + 1];
+      const db = b / n - cur[j * 3 + 2];
+      cur[j * 3] += OMEGA * dr;
+      cur[j * 3 + 1] += OMEGA * dg;
+      cur[j * 3 + 2] += OMEGA * db;
+      moved = Math.max(moved, Math.abs(dr), Math.abs(dg), Math.abs(db));
+    }
+    if (moved < 0.25) break;
+  }
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (!alpha[i]) continue;
+      const j = y * bw + x;
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(Math.min(255, Math.max(0, cur[j * 3 + c])));
+      out[i * 4 + 3] = alpha[i];
+    }
+  }
+  return out;
 }
 function markerMask(img, inside, mk) {
   const n = img.width * img.height;
@@ -67713,7 +67893,7 @@ function round27(v) {
 function round42(v) {
   return Math.round(v * 1e4) / 1e4;
 }
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, MIN_FG_PX, MAX_WRAP_FIT;
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
 var init_screenfg_math = __esm({
   "src/tools/ext/screenfg-math.ts"() {
     "use strict";
@@ -67744,15 +67924,21 @@ var init_screenfg_math = __esm({
     PLAIN_PRINT_IN = 0.9;
     PLAIN_PRINT_OUT = 1.3;
     PLAIN_RIM_PX = 2;
+    PLAIN_SPECK_SHARE = 0.02;
     PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
     PLAIN_ALIGN_PX = 4;
     PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
     PLAIN_ALIGN_GAIN = 0.05;
     PLAIN_ALIGN_DISK = 1.15;
     PLAIN_FRINGE_DIST = 50;
+    PLAIN_FRINGE_GUARD_PX = 3;
     PLAIN_FRINGE_PX = 3;
     PLAIN_LIKE_NCC = 0.7;
     PLAIN_LIKE_SCREEN = 0.1;
+    PAINT_FROM = 0.15;
+    PAINT_FULL = 0.6;
+    PAINT_CLEAR_PX = 3;
+    PAINT_ITERATIONS = 400;
     MIN_FG_PX = 300;
     MAX_WRAP_FIT = 1.1;
   }
@@ -67886,13 +68072,25 @@ function structureMismatches(read3, parts, grow) {
   expectThat2(m, wrapBlend?.blending_mode === "multiply", "wrap_comp.alpha.blending_mode", "multiply", wrapBlend?.blending_mode, "The WRAP comp's alpha layer is not in Multiply");
   return m;
 }
-function plainMarkerMismatches(read3, frames, start) {
+function plainMarkerMismatches(read3, frames, start, mode = "cut") {
   const m = [];
   const l = read3.inner.markers ?? null;
   expectThat2(m, !!l, "plain_markers.layer", "present", null, "The MARKERS layer is not in the KEY comp after the write");
   if (!l) return m;
-  expectThat2(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
-  expectThat2(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  if (mode === "paint") {
+    const p = l.paint ?? null;
+    expectThat2(m, !l.enabled, "plain_markers.enabled", false, l.enabled, "The MARKERS layer is on: it would cover the plate as it is, not through the paint");
+    expectThat2(m, !!p, "plain_markers.paint", "present", null, "The markers' paint (Calculations) is not on the KEY comp's plate");
+    if (p) {
+      expectThat2(m, p.enabled, "plain_markers.paint.enabled", true, p.enabled, "The markers' paint is off");
+      expectThat2(m, p.second_layer === l.layer_index, "plain_markers.paint.layer", l.layer_index, p.second_layer, "The markers' paint does not read the MARKERS layer");
+      expectThat2(m, near8(p.opacity, 1, 1e-3), "plain_markers.paint.opacity", 1, p.opacity, "The markers' paint is not at full opacity");
+      expectThat2(m, p.keylight_index === null || p.index < p.keylight_index, "plain_markers.paint.order", "before Keylight", { paint: p.index, keylight: p.keylight_index }, "The markers' paint is not before Keylight");
+    }
+  } else {
+    expectThat2(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
+    expectThat2(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  }
   expectThat2(m, l.layer_index === 1, "plain_markers.index", 1, l.layer_index, "The MARKERS layer is not on top of the KEY comp");
   expectThat2(m, l.frames === frames, "plain_markers.frames", frames, l.frames, "The hold-out sequence has a different number of frames than were written");
   expectThat2(m, typeof l.start === "number" && Math.abs(l.start - start) < 1e-3, "plain_markers.start", start, l.start, "The MARKERS layer does not start where the insert's span does");
@@ -67929,14 +68127,8 @@ async function plainMarkerPass(p) {
       }
       const H = p.toFrameAt(t, img);
       const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key) : null;
-      const n = img.width * img.height;
       const png = new import_pngjs5.PNG({ width: img.width, height: img.height });
-      for (let k = 0; k < n; k++) {
-        png.data[k * 4] = 255;
-        png.data[k * 4 + 1] = 255;
-        png.data[k * 4 + 2] = 255;
-        png.data[k * 4 + 3] = ho ? ho.alpha[k] : 0;
-      }
+      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
       const file = path53.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
       fs56.writeFileSync(file, encodePng(png));
       files.push(file);
@@ -67959,15 +68151,16 @@ async function plainMarkerPass(p) {
     compId: p.args.comp_id,
     read: (phase) => phase === "before" ? null : p.readFor(),
     write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
-    check: (_b, after) => plainMarkerMismatches(after, files.length, start)
+    check: (_b, after, written) => plainMarkerMismatches(after, files.length, start, written?.mode === "paint" ? "paint" : "cut")
   });
+  const mode = (res.result?.mode ?? res.mode) === "paint" ? "paint" : "cut";
   notes.push(
-    `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp); where something stands in front of one, it stays (${kept} px over the shot).`
+    mode === "paint" ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).` : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
   );
   if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
   return {
     receipt: res.receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
     notes
   };
 }
@@ -68515,7 +68708,7 @@ var init_screenfg = __esm({
           hue_tolerance_deg: external_exports.number().min(2).max(45).default(15).describe("How far round its hue (degrees) still counts as the markers'. Default 15.")
         })
       ]).default("auto").describe(
-        "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span cuts out of the key only the pixels that still match it (a hold-out sequence in Silhouette Alpha on top of the KEY comp, '<name> MARKERS'), so a face or hand over a marker stays."
+        "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
       ),
       markers_max_seconds: external_exports.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
       wrap_radius_px: external_exports.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),

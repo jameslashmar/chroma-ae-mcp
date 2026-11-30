@@ -109,6 +109,8 @@ interface FakeOpts {
   grey?: boolean;
   markers?: boolean;
   plain?: boolean;
+  /** The host lays the plain markers' sequence over the plate (Calculations) instead of cutting them out. */
+  paint?: boolean;
   projectPath?: string;
   existing?: "all" | "some";
   info?: Record<string, any>;
@@ -159,7 +161,15 @@ function fakeAe(opts: FakeOpts = {}) {
       }),
       area: layerRead(71, 1, { effects: [{ match: "ADBE Minimax", enabled: true, params: { "ADBE Minimax-0002": grow, "ADBE Minimax-0003": 2 } }] }),
       wrap: [layerRead(72, 1, { name: "alpha", blending_mode: "multiply" }), layerRead(73, 2, { effects: [{ match: "ADBE Invert", enabled: true, params: {} }, { match: "ADBE Box Blur2", enabled: true, params: { "ADBE Box Blur2-0001": wrap.map } }] })],
-      markers: holdout ? { ...layerRead(80, 1, { name: "Phone MARKERS", blending_mode: "silhouette_alpha" }), start: holdout.start, frames: fs.readdirSync(path.dirname(holdout.first)).filter((n) => n.endsWith(".png")).length, layer_index: 1 } : null,
+      markers: holdout
+        ? {
+            ...layerRead(80, 1, opts.paint ? { name: "Phone MARKERS", enabled: false } : { name: "Phone MARKERS", blending_mode: "silhouette_alpha" }),
+            start: holdout.start,
+            frames: fs.readdirSync(path.dirname(holdout.first)).filter((n) => n.endsWith(".png")).length,
+            layer_index: 1,
+            paint: opts.paint ? { enabled: true, index: ctc ? 2 : 1, keylight_index: ctc ? 3 : 2, second_layer: 1, opacity: 1 } : null,
+          }
+        : null,
     },
     order: [61, 62, 63, 64, 65, 66],
     comps: { key: { id: IDS.key }, area: { id: IDS.area }, wrap: { id: IDS.wrap } },
@@ -244,7 +254,7 @@ function fakeAe(opts: FakeOpts = {}) {
         }
         if (args.mode === "markers") {
           holdout = { first: args.plain_markers.first_file, start: args.plain_markers.start };
-          return ok({ replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
+          return ok({ mode: opts.paint ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
         }
         if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: ["K", "A", "W"] } });
       }
@@ -352,6 +362,25 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     // The markers do not count as subject when the clips are judged: Clip White stays the subject's.
     expect(out.key.clip_white).toBeCloseTo(86, 0);
     expect(out.notes.join(" ")).toContain("plain (black-and-white) marker(s) on the screen");
+  });
+
+  it("paints the checker markers out with the screen round them, over the plate just before Keylight, when the plate is laid 1:1", async () => {
+    const proj = path.join(dataDir, "proj.aep");
+    const ae = fakeAe({ plain: true, paint: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.mode).toBe("paint");
+    for (const r of out.receipts) expect(r.matches).toBe(true);
+    // Frame 3: a marker's quarter carries the screen's colour (green over red and blue), not white, at full alpha.
+    const f3 = PNG.sync.read(fs.readFileSync(path.join(pm.folder, "Phone_markers_00003.png")));
+    const px = (x: number, y: number) => Array.from(f3.data.slice((y * W + x) * 4, (y * W + x) * 4 + 4));
+    const [r, g, b, a] = px(Math.floor(20 + 9 + 0.6 * 120 + 1), 15 + 18 + 1);
+    expect(a).toBe(255);
+    expect(g).toBeGreaterThan(r + 40);
+    expect(g).toBeGreaterThan(b + 40);
+    expect(px(64, 60)[3]).toBe(0);
+    expect(out.notes.join(" ")).toContain("painted out with the screen round them");
   });
 
   it("with checker markers, stops with a clear message (never a crash) when the budget leaves no frame for Keylight's matte", async () => {

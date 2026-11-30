@@ -26,6 +26,7 @@ import {
   findMarkers,
   findPlainMarkers,
   plainMarkerHoldout,
+  plainMarkerPaint,
   unitToQuad,
   fitWrap,
   hueDist,
@@ -598,6 +599,26 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(held).toBeLessThan(0.1 * strip);
     // The cross itself goes, arm and all.
     expect(ho.alpha[Math.floor(20 + 120 * 0.15) * w + Math.floor(20 + 120 * (0.85 + 0.6 * C))]).toBe(255);
+  });
+
+  it("paints a held-out marker with the screen round it, a glare's gradient included, not the subject beside it", () => {
+    const w2 = 80;
+    const h2 = 60;
+    // The screen pales to the right (a glare's haze); a subject (skin) stands just left of the marker.
+    const screenAt = (x: number): [number, number, number] => [0.38 + (0.5 * x) / w2, 0.71 + (0.25 * x) / w2, 0.22 + (0.6 * x) / w2];
+    const hole = (x: number, y: number) => Math.hypot(x - 40, y - 30) < 10;
+    const img = image(w2, h2, (x, y) => (x < 26 && Math.abs(y - 30) < 12 ? SKIN : hole(x, y) ? [0.9, 0.9, 0.9] : screenAt(x + 0.5)));
+    const held = new Uint8Array(w2 * h2);
+    for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) if (hole(x, y)) held[y * w2 + x] = 255;
+    const paint = plainMarkerPaint(img, held, k);
+    const at = (x: number, y: number) => Array.from(paint.slice((y * w2 + x) * 4, (y * w2 + x) * 4 + 4));
+    for (const x of [33, 40, 47]) {
+      const p = at(x, 30);
+      expect(p[3]).toBe(255);
+      screenAt(x + 0.5).forEach((v, c) => expect(Math.abs(p[c] / 255 - v)).toBeLessThan(0.05));
+    }
+    expect(at(5, 5)[3]).toBe(0);
+    expect(at(20, 30)[3]).toBe(0);
   });
 
   it("holds nothing out off the screen, near a marker by its edge", () => {

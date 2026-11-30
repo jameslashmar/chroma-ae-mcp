@@ -59,6 +59,7 @@ import {
   findMarkers,
   findPlainMarkers,
   plainMarkerHoldout,
+  plainMarkerPaint,
   unitToQuad,
   type PlainMarker,
   hueSat,
@@ -113,7 +114,7 @@ export const AeScreenForegroundSchema = z.object({
     ])
     .default("auto")
     .describe(
-      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span cuts out of the key only the pixels that still match it (a hold-out sequence in Silhouette Alpha on top of the KEY comp, '<name> MARKERS'), so a face or hand over a marker stays."
+      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
     ),
   markers_max_seconds: z.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
   wrap_radius_px: z.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
@@ -198,9 +199,18 @@ interface ReadLayer {
   effects: Array<{ match: string; enabled: boolean; params: Record<string, unknown> }>;
 }
 
+/** The markers' paint as read back: Calculations on the KEY comp's plate. */
+interface MarkersPaintRead {
+  enabled: boolean;
+  index: number;
+  keylight_index: number | null;
+  second_layer: number;
+  opacity: number;
+}
+
 interface FgRead {
   layers: Record<string, ReadLayer | null>;
-  inner: { key: ReadLayer | null; area: ReadLayer | null; wrap: Array<ReadLayer | null>; markers?: (ReadLayer & { start?: number; frames?: number; layer_index?: number }) | null };
+  inner: { key: ReadLayer | null; area: ReadLayer | null; wrap: Array<ReadLayer | null>; markers?: (ReadLayer & { start?: number; frames?: number; layer_index?: number; paint?: MarkersPaintRead | null }) | null };
   order: number[];
   comps: { key: { id: number } | null; area: { id: number } | null; wrap: { id: number } | null };
 }
@@ -377,14 +387,29 @@ export interface SetPlan {
   plain_markers?: null;
 }
 
-/** The plain markers' hold-out as written: on top of the KEY comp, on, in Silhouette Alpha, from `start`, `frames` long. */
-export function plainMarkerMismatches(read: FgRead, frames: number, start: number): ReceiptMismatch[] {
+/**
+ * The plain markers as written, from `start`, `frames` long. paint: the sequence's layer off on top of the KEY comp, and
+ * Calculations on the plate laying it over, on, just before Keylight. cut: the layer on top, on, in Silhouette Alpha.
+ */
+export function plainMarkerMismatches(read: FgRead, frames: number, start: number, mode: "paint" | "cut" = "cut"): ReceiptMismatch[] {
   const m: ReceiptMismatch[] = [];
   const l = read.inner.markers ?? null;
   expectThat(m, !!l, "plain_markers.layer", "present", null, "The MARKERS layer is not in the KEY comp after the write");
   if (!l) return m;
-  expectThat(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
-  expectThat(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  if (mode === "paint") {
+    const p = l.paint ?? null;
+    expectThat(m, !l.enabled, "plain_markers.enabled", false, l.enabled, "The MARKERS layer is on: it would cover the plate as it is, not through the paint");
+    expectThat(m, !!p, "plain_markers.paint", "present", null, "The markers' paint (Calculations) is not on the KEY comp's plate");
+    if (p) {
+      expectThat(m, p.enabled, "plain_markers.paint.enabled", true, p.enabled, "The markers' paint is off");
+      expectThat(m, p.second_layer === l.layer_index, "plain_markers.paint.layer", l.layer_index, p.second_layer, "The markers' paint does not read the MARKERS layer");
+      expectThat(m, near(p.opacity, 1, 1e-3), "plain_markers.paint.opacity", 1, p.opacity, "The markers' paint is not at full opacity");
+      expectThat(m, p.keylight_index === null || p.index < p.keylight_index, "plain_markers.paint.order", "before Keylight", { paint: p.index, keylight: p.keylight_index }, "The markers' paint is not before Keylight");
+    }
+  } else {
+    expectThat(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
+    expectThat(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  }
   expectThat(m, l.layer_index === 1, "plain_markers.index", 1, l.layer_index, "The MARKERS layer is not on top of the KEY comp");
   expectThat(m, l.frames === frames, "plain_markers.frames", frames, l.frames, "The hold-out sequence has a different number of frames than were written");
   expectThat(m, typeof l.start === "number" && Math.abs(l.start - start) < 1e-3, "plain_markers.start", start, l.start, "The MARKERS layer does not start where the insert's span does");
@@ -392,9 +417,10 @@ export function plainMarkerMismatches(read: FgRead, frames: number, start: numbe
 }
 
 /**
- * The plain markers' hold-out: rendered on every frame of the insert's span (the KEY comp, Keylight still off),
- * written as a PNG sequence (white, its alpha the markers' clean pixels) next to the project, and put on top of the KEY
- * comp in Silhouette Alpha in one guarded write.
+ * The plain markers: on every frame of the insert's span (the KEY comp rendered, Keylight still off), the pixels that
+ * still match each marker's clean look, painted out with the screen round them (plainMarkerPaint), written as a PNG
+ * sequence next to the project and laid over the plate just before Keylight (or, when the plate is not laid 1:1 in
+ * the KEY comp, cut out of the key in Silhouette Alpha) in one guarded write.
  */
 async function plainMarkerPass(p: {
   ctx: ToolContext;
@@ -442,14 +468,8 @@ async function plainMarkerPass(p: {
       }
       const H = p.toFrameAt(t, img);
       const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key) : null;
-      const n = img.width * img.height;
       const png = new PNG({ width: img.width, height: img.height });
-      for (let k = 0; k < n; k++) {
-        png.data[k * 4] = 255;
-        png.data[k * 4 + 1] = 255;
-        png.data[k * 4 + 2] = 255;
-        png.data[k * 4 + 3] = ho ? ho.alpha[k] : 0;
-      }
+      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
       const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
       fs.writeFileSync(file, encodePng(png));
       files.push(file);
@@ -472,15 +492,18 @@ async function plainMarkerPass(p: {
     compId: p.args.comp_id,
     read: (phase) => (phase === "before" ? null : p.readFor()),
     write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
-    check: (_b, after) => plainMarkerMismatches(after as FgRead, files.length, start),
+    check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
   });
+  const mode = ((res as { result?: { mode?: string } }).result?.mode ?? (res as { mode?: string }).mode) === "paint" ? "paint" : "cut";
   notes.push(
-    `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp); where something stands in front of one, it stays (${kept} px over the shot).`
+    mode === "paint"
+      ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).`
+      : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
   );
   if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
   return {
     receipt: (res as { receipt?: unknown }).receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
     notes,
   };
 }

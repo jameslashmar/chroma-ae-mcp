@@ -449,6 +449,8 @@ const PLAIN_PRINT_IN = 0.9;
 const PLAIN_PRINT_OUT = 1.3;
 /** The rim round a print the hold-out also takes (frame px): its antialiased edge, and a pin a pixel off. */
 const PLAIN_RIM_PX = 2;
+/** A mismatch inside a print up to this share of the smallest marker is a speck of it, not something in front. */
+const PLAIN_SPECK_SHARE = 0.02;
 /** Where in the clean look a pixel is also compared (patch px, about 1.4 frame px each on the HD TV): up to 1.5 either way. */
 const PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
 /**
@@ -469,6 +471,8 @@ const PLAIN_ALIGN_DISK = 1.15;
  * that matches the clean look is the print, not a colour in front; skin is no mix of them.
  */
 const PLAIN_FRINGE_DIST = 50;
+/** A fringe pixel is held out only with nothing in front within this many px. */
+const PLAIN_FRINGE_GUARD_PX = 3;
 const PLAIN_FRINGE_PX = 3;
 
 /** The insert's pin quad (UL, UR, LL, LR in frame px) as the map from the screen's unit square (u, v in 0..1). */
@@ -843,6 +847,11 @@ function cleanPatch(
       const screen = got.filter(([r, g, b]) => excessOf(r / 255, g / 255, b / 255, key.dom) >= 0.3 * key.excess);
       if (screen.length) got = screen;
       else known[k] = 0;
+    } else {
+      // On the print, a frame with a colour of its own there (a denim shoulder against the checker on one of the two
+      // frames the TV's bottom-right one was seen on) is left out when another frame shows the print.
+      const plain = got.filter(([r, g, b]) => !isOwnColour(r / 255, g / 255, b / 255, keyHue));
+      if (plain.length) got = plain;
     }
     for (let c = 0; c < 3; c++) {
       const v = got.map((x) => x[c]).sort((a, b) => a - b);
@@ -1110,6 +1119,14 @@ export function plainMarkerHoldout(
   const { width: w, height: h, data: d } = img;
   const alpha = new Uint8Array(w * h);
   const front = new Uint8Array(w * h);
+  // The markers' own reach on this frame (print and rim), and how many px the smallest one covers.
+  const zone = new Uint8Array(w * h);
+  let zoneMin = Infinity;
+  // Pixels held out only as a fringe (a colour of their own on the print's edge).
+  const byFringe = new Uint8Array(w * h);
+  // Pixels that could be a speck of a marker: on its print, its clean look known there, grey (no colour of their own)
+  // and near that look.
+  const speckable = new Uint8Array(w * h);
   const toUnit = invertH(toFrame);
   const shifts: Array<[number, number]> = [];
   let kept = 0;
@@ -1123,6 +1140,7 @@ export function plainMarkerHoldout(
     const box = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
     if (!box) continue;
     const [x0, x1, y0, y1] = box;
+    let zoneHere = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         // Only on the screen: a marker near its edge has the bezel and what is beyond it (a door frame) in its disk,
@@ -1158,9 +1176,39 @@ export function plainMarkerHoldout(
         const pe = Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pv))) * PLAIN_PATCH + Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pu)));
         // Where no frame showed the clean look (a face beside the marker on all of them), nothing is the marker's.
         const marker = best <= PLAIN_MATCH && m.known[pe] === 1 && (!ownColour || edges[pe] === 1);
-        if (marker && rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1) alpha[i] = 255;
+        const inZone = rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1;
+        if (inZone && !zone[i]) {
+          zone[i] = 1;
+          zoneHere++;
+        }
+        if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
+        if (marker && inZone) {
+          alpha[i] = 255;
+          if (ownColour) byFringe[i] = 1;
+        }
         else if (!marker && !screenish) front[i] = 1;
       }
+    }
+    if (zoneHere > 0) zoneMin = Math.min(zoneMin, zoneHere);
+  }
+  // A speck that did not match, inside a marker's print, small beside it and grey near its clean look (a quarter's
+  // edge a pixel off, a fleck of dust), is the marker's: what stands in front of one reaches past its print, is
+  // bigger, or has a colour (a sliver of skin cut off by the print's edge was painted out on the TV plate).
+  const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  for (const blob of blobsOf(front, w, h)) {
+    if (blob.length > speckMax || blob.some((i) => !zone[i] || !speckable[i])) continue;
+    for (const i of blob) {
+      front[i] = 0;
+      alpha[i] = 255;
+    }
+  }
+  // A fringe is the print's only with the print round it: denim or skin can be the very blue-grey a lens lays on a
+  // checker's edges (a shoulder over the TV's bottom-right checker took green lines where its quarters meet).
+  const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
+  for (let i = 0; i < w * h; i++) {
+    if (byFringe[i] && alpha[i] && nearFront[i]) {
+      alpha[i] = 0;
+      kept++;
     }
   }
   // What stands in front keeps its own edge: no hold-out within a pixel of it.
@@ -1174,6 +1222,184 @@ export function plainMarkerHoldout(
     if (alpha[i]) px++;
   }
   return { alpha, px, kept, shifts };
+}
+
+/** A pixel round the markers counts toward their paint by how much of the screen it is: from this share of the key's excess (a glare's haze is a pale screen) ... */
+const PAINT_FROM = 0.15;
+/** ... fully from this share up. */
+const PAINT_FULL = 0.6;
+/** The paint's samples keep this far (px) from what is held out: its rim is a mix of the print and the screen. */
+const PAINT_CLEAR_PX = 3;
+/** The membrane's relaxation passes at most (it stops once no pixel moves a quarter of a level). */
+const PAINT_ITERATIONS = 400;
+
+/**
+ * The plain markers painted out (RGBA, 0..255): each held-out pixel takes the colour the screen has round it on this
+ * frame, filled in from the pixels about it that are the screen (a glare's pale haze included, a subject not), smoothly
+ * (pull-push over a pyramid), alpha 255 there and 0 elsewhere. Laid over the plate just before Keylight, the markers
+ * key exactly as the screen beside them does: cut out of the key instead, a marker inside a glare left a clean disc in
+ * the glare's haze on the HD TV plate.
+ */
+export function plainMarkerPaint(img: RgbaImage, alpha: Uint8Array, key: KeyColour): Uint8Array {
+  const { width: w, height: h, data: d } = img;
+  const out = new Uint8Array(w * h * 4);
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (!alpha[i]) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return out;
+  const M = 12;
+  x0 = Math.max(0, x0 - M);
+  y0 = Math.max(0, y0 - M);
+  x1 = Math.min(w - 1, x1 + M);
+  y1 = Math.min(h - 1, y1 + M);
+  // The marker's own rim round what is held out (a mix of its print and the screen) is no sample of the screen.
+  const near = dilate(alpha, w, h, PAINT_CLEAR_PX);
+  // Level 0: the box's pixels, weighted by how much of the screen each is (held-out pixels weigh nothing).
+  type Level = { w: number; h: number; c: Float32Array; k: Float32Array };
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const l0: Level = { w: bw, h: bh, c: new Float32Array(bw * bh * 3), k: new Float32Array(bw * bh) };
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (near[i]) continue;
+      const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+      const k = Math.min(1, Math.max(0, (e - PAINT_FROM) / (PAINT_FULL - PAINT_FROM)));
+      if (k <= 0) continue;
+      const j = y * bw + x;
+      l0.k[j] = k;
+      for (let c = 0; c < 3; c++) l0.c[j * 3 + c] = d[i * 4 + c] * k;
+    }
+  }
+  // Pull: halve until one pixel, summing weights and weighted colours (then each level as colour and a weight up to 1).
+  const levels: Level[] = [l0];
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const f = levels[levels.length - 1];
+    const cw = Math.ceil(f.w / 2);
+    const ch = Math.ceil(f.h / 2);
+    const g: Level = { w: cw, h: ch, c: new Float32Array(cw * ch * 3), k: new Float32Array(cw * ch) };
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const t = (y >> 1) * cw + (x >> 1);
+        g.k[t] += f.k[j];
+        for (let c = 0; c < 3; c++) g.c[t * 3 + c] += f.c[j * 3 + c];
+      }
+    }
+    levels.push(g);
+  }
+  // Each level as a colour (the weighted mean) with a weight up to 1.
+  for (const l of levels) {
+    for (let j = 0; j < l.w * l.h; j++) {
+      const k = l.k[j];
+      if (k > 0) for (let c = 0; c < 3; c++) l.c[j * 3 + c] /= k;
+      l.k[j] = Math.min(1, k);
+    }
+  }
+  const top = levels[levels.length - 1];
+  if (top.k[0] <= 0) {
+    // Nothing round the markers is the screen: the key colour itself.
+    for (let c = 0; c < 3; c++) top.c[c] = key.rgb[c] * 255;
+    top.k[0] = 1;
+  }
+  // Push: from the coarsest level down, each pixel's colour blended with its parent's (bilinear) by its own weight.
+  for (let li = levels.length - 2; li >= 0; li--) {
+    const f = levels[li];
+    const g = levels[li + 1];
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const k = f.k[j];
+        if (k >= 1) continue;
+        const gx = Math.min(g.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+        const gy = Math.min(g.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
+        const ax = Math.floor(gx);
+        const ay = Math.floor(gy);
+        const bx = Math.min(g.w - 1, ax + 1);
+        const by = Math.min(g.h - 1, ay + 1);
+        const fx = gx - ax;
+        const fy = gy - ay;
+        for (let c = 0; c < 3; c++) {
+          const v =
+            (g.c[(ay * g.w + ax) * 3 + c] * (1 - fx) + g.c[(ay * g.w + bx) * 3 + c] * fx) * (1 - fy) +
+            (g.c[(by * g.w + ax) * 3 + c] * (1 - fx) + g.c[(by * g.w + bx) * 3 + c] * fx) * fy;
+          f.c[j * 3 + c] = f.c[j * 3 + c] * k + v * (1 - k);
+        }
+        f.k[j] = 1;
+      }
+    }
+  }
+  // The pyramid's fill is a start: across a marker's width its coarse levels average a wide patch (a shadow, the
+  // screen's darker corner) and left the middle darker than the screen round it. A membrane (each unknown pixel the
+  // mean of its neighbours, relaxed) fills from the edge alone: the screen next to the marker, not what is beside it
+  // (a subject, the bezel) and not its rim.
+  const unknown = new Uint8Array(bw * bh);
+  const good = new Uint8Array(bw * bh);
+  const cur = new Float32Array(bw * bh * 3);
+  const list: number[] = [];
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      const j = y * bw + x;
+      if (near[i]) {
+        unknown[j] = 1;
+        list.push(j);
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
+      } else {
+        const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+        if (e >= PAINT_FROM) good[j] = 1;
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = d[i * 4 + c];
+      }
+    }
+  }
+  const OMEGA = 1.85;
+  for (let it = 0; it < PAINT_ITERATIONS; it++) {
+    let moved = 0;
+    for (const j of list) {
+      const x = j % bw;
+      const y = (j - x) / bw;
+      let n = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const q of [x > 0 ? j - 1 : -1, x < bw - 1 ? j + 1 : -1, y > 0 ? j - bw : -1, y < bh - 1 ? j + bw : -1]) {
+        if (q < 0 || !(unknown[q] || good[q])) continue;
+        r += cur[q * 3];
+        g += cur[q * 3 + 1];
+        b += cur[q * 3 + 2];
+        n++;
+      }
+      if (!n) continue;
+      const dr = r / n - cur[j * 3];
+      const dg = g / n - cur[j * 3 + 1];
+      const db = b / n - cur[j * 3 + 2];
+      cur[j * 3] += OMEGA * dr;
+      cur[j * 3 + 1] += OMEGA * dg;
+      cur[j * 3 + 2] += OMEGA * db;
+      moved = Math.max(moved, Math.abs(dr), Math.abs(dg), Math.abs(db));
+    }
+    if (moved < 0.25) break;
+  }
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (!alpha[i]) continue;
+      const j = y * bw + x;
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(Math.min(255, Math.max(0, cur[j * 3 + c])));
+      out[i * 4 + 3] = alpha[i];
+    }
+  }
+  return out;
 }
 
 /** 1 where a pixel is the markers' colour (within their spread and 8 degrees, saturated), else 0. */

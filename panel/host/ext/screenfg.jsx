@@ -65,9 +65,14 @@
     wrap: " WRAP",
     wrap_in: " wrap IN (new screen)",
     wrap_out: " wrap OUT (old screen)",
-    // Plain (black-and-white) markers: a hold-out sequence on top of the KEY comp in Silhouette Alpha.
-    markers: " MARKERS"
+    // Plain (black-and-white) markers: a sequence of them painted out, laid over the plate just before Keylight
+    // (Calculations; the layer itself off), or a hold-out on top of the KEY comp in Silhouette Alpha.
+    markers: " MARKERS",
+    markers_paint: " MARKERS paint"
   };
+  var CALC = "ADBE Calculations";
+  var CALC_LAYER = "ADBE Calculations-0006";
+  var CALC_OPACITY = "ADBE Calculations-0008";
 
   // Silhouette Alpha (the scripting enum is spelt SILHOUETE on most versions).
   function silhouetteAlpha() {
@@ -90,10 +95,53 @@
     return null;
   }
 
-  // Removes the MARKERS layer from the KEY comp, and its sequence when nothing else uses it.
+  // The markers' paint on the KEY comp's plate: Calculations named '<name> MARKERS paint'.
+  function markersPaintOf(inner, name) {
+    if (!inner) return null;
+    var fx = fxOf(inner);
+    if (!fx) return null;
+    for (var i = 1; i <= fx.numProperties; i++) {
+      var e = fx.property(i);
+      if (e.matchName === CALC && e.name === name + SUFFIX.markers_paint) return e;
+    }
+    return null;
+  }
+
+  // Whether a layer's own pixels are the comp's: its source the comp's size and pixel shape, laid at the centre at 100%,
+  // unrotated, 2D, nothing keyed or driven. Calculations reads a second layer in the first layer's own pixels, so the
+  // paint (made from the KEY comp's renders) lines up only then.
+  function layerIsComp(l, comp) {
+    try {
+      if (l.threeDLayer) return false;
+      var src = l.source;
+      if (!src || src.width !== comp.width || src.height !== comp.height) return false;
+      if (Math.abs((src.pixelAspect || 1) - comp.pixelAspect) > 1e-3) return false;
+      var tg = l.property("ADBE Transform Group");
+      var names = ["ADBE Anchor Point", "ADBE Position", "ADBE Scale", "ADBE Rotate Z"];
+      for (var i = 0; i < names.length; i++) {
+        var p = tg.property(names[i]);
+        if (!p || p.numKeys > 0 || p.expressionEnabled) return false;
+        if (p.dimensionsSeparated) return false;
+      }
+      var a = tg.property("ADBE Anchor Point").value;
+      var pos = tg.property("ADBE Position").value;
+      var sc = tg.property("ADBE Scale").value;
+      var rot = tg.property("ADBE Rotate Z").value;
+      var near = function (x, y) {
+        return Math.abs(x - y) < 0.01;
+      };
+      return near(a[0], src.width / 2) && near(a[1], src.height / 2) && near(pos[0], comp.width / 2) && near(pos[1], comp.height / 2) && near(sc[0], 100) && near(sc[1], 100) && near(rot, 0);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Removes the MARKERS layer from the KEY comp (and the paint on its plate), and its sequence when nothing else uses it.
   function dropMarkers(keyComp, name) {
+    var paint = markersPaintOf(keyInnerOf(keyComp), name);
+    if (paint) paint.remove();
     var l = markersLayerOf(keyComp, name);
-    if (!l) return false;
+    if (!l) return !!paint;
     var src = l.source;
     l.remove();
     try {
@@ -907,9 +955,11 @@
     });
   }
 
-  // The plain markers' hold-out: a PNG sequence (white, its alpha the markers' clean pixels) on top of the KEY comp in
-  // Silhouette Alpha, so the markers key out with the screen. args: { parts, name, plain_markers: { first_file, fps,
-  // start, pixel_aspect } }; an earlier MARKERS layer is replaced.
+  // The plain markers: a PNG sequence (the markers painted out with the screen round them, its alpha their clean
+  // pixels). When the KEY comp's plate is laid 1:1 in it, the sequence's layer is off and Calculations lays it over
+  // the plate just before Keylight, so the markers key exactly as the screen beside them (a glare's haze included);
+  // otherwise it goes on top of the KEY comp in Silhouette Alpha and cuts them out of the key. args: { parts, name,
+  // plain_markers: { first_file, fps, start, pixel_aspect } }; an earlier MARKERS layer and paint are replaced.
   function markersApply(comp, a) {
     var parts = resolveParts(comp, a.parts);
     var name = String(a.name);
@@ -919,9 +969,11 @@
     if (!first.exists) fail("not_found", "The markers' hold-out sequence is not on disk: " + pm.first_file);
     checkNumber(pm.fps, 1, 240, "plain_markers.fps");
     checkNumber(pm.start, -100000, 100000, "plain_markers.start");
+    var inner = parts.key_inner;
+    var paint = layerIsComp(inner, parts.key_comp);
     var mode = silhouetteAlpha();
-    if (mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
-    if (parts.key_inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");
+    if (!paint && mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
+    if (inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");
     return A.withUndo("ae_screen_foreground: markers", function () {
       var replaced = dropMarkers(parts.key_comp, name);
       var io = new ImportOptions(first);
@@ -945,8 +997,21 @@
       l.name = name + SUFFIX.markers;
       l.startTime = pm.start;
       l.moveToBeginning();
-      l.blendingMode = mode;
-      return { replaced: replaced, layer: { index: l.index, id: l.id, name: l.name }, sequence: { id: seq.id, name: seq.name, duration: seq.duration, frame_rate: seq.frameRate } };
+      var how = "cut";
+      if (paint) {
+        l.enabled = false;
+        var e = addEffect(inner, CALC);
+        e.name = name + SUFFIX.markers_paint;
+        param(e, CALC_LAYER, "Calculations").setValue(l.index);
+        param(e, CALC_OPACITY, "Calculations").setValue(1);
+        // Just before Keylight: the plate's own effects (and Change To Color) first, as the paint was rendered.
+        var kl = lastEffect(inner, KEYLIGHT);
+        if (kl) markersPaintOf(inner, name).moveTo(kl.propertyIndex);
+        how = "paint";
+      } else {
+        l.blendingMode = mode;
+      }
+      return { mode: how, replaced: replaced, layer: { index: l.index, id: l.id, name: l.name }, sequence: { id: seq.id, name: seq.name, duration: seq.duration, frame_rate: seq.frameRate } };
     });
   }
 
@@ -1055,6 +1120,16 @@
         out.inner.markers.frames = Math.round(ml.source.duration * ml.source.frameRate);
         out.inner.markers.layer_index = ml.index;
       } catch (eMk) {}
+      try {
+        var kin = keyInnerOf(key);
+        var pfx = markersPaintOf(kin, String(args.name));
+        var klx = kin ? lastEffect(kin, KEYLIGHT) : null;
+        out.inner.markers.paint = pfx
+          ? { enabled: pfx.enabled === true, index: pfx.propertyIndex, keylight_index: klx ? klx.propertyIndex : null, second_layer: pfx.property(CALC_LAYER).value, opacity: pfx.property(CALC_OPACITY).value }
+          : null;
+      } catch (ePt) {
+        out.inner.markers.paint = null;
+      }
     }
     out.inner.area = area && area.numLayers >= 1 ? describe(area.layer(1)) : null;
     out.inner.wrap = [];
