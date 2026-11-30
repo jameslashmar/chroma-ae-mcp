@@ -471,6 +471,8 @@ const PLAIN_ALIGN_DISK = 1.15;
  * that matches the clean look is the print, not a colour in front; skin is no mix of them.
  */
 const PLAIN_FRINGE_DIST = 50;
+/** What stands in front runs on over a marker's matching pixels while the frame steps by at most this much (0..255) between neighbours. */
+const PLAIN_SMOOTH_STEP = 8;
 /** A fringe pixel is held out only with nothing in front within this many px. */
 const PLAIN_FRINGE_GUARD_PX = 3;
 const PLAIN_FRINGE_PX = 3;
@@ -1200,6 +1202,26 @@ export function plainMarkerHoldout(
     for (const i of blob) {
       front[i] = 0;
       alpha[i] = 255;
+    }
+  }
+  // What stands in front runs on over the print where the frame runs on smoothly from it: a white door frame over a
+  // checker matches its white quarters and mismatches only its black ones, so on the TV plate the door frame was cut
+  // where it crossed a white quarter. The print's own edges are steps in the frame; a door frame's are not.
+  const queue: number[] = [];
+  // From what stands over a print only (a glare's haze or the bezel beside one is no seed).
+  for (let i = 0; i < w * h; i++) if (front[i] && zone[i]) queue.push(i);
+  for (let qi = 0; qi < queue.length; qi++) {
+    const p = queue[qi];
+    const x = p % w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
+      let step = 0;
+      for (let c = 0; c < 3; c++) step = Math.max(step, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+      if (step > PLAIN_SMOOTH_STEP) continue;
+      front[q] = 1;
+      alpha[q] = 0;
+      kept++;
+      queue.push(q);
     }
   }
   // A fringe is the print's only with the print round it: denim or skin can be the very blue-grey a lens lays on a

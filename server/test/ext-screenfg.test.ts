@@ -621,6 +621,25 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(at(20, 30)[3]).toBe(0);
   });
 
+  it("keeps a white door frame crossing a checker whole, over its white quarter too", () => {
+    const found = find([scene(marks), scene(marks), scene(marks)]);
+    expect(found).toHaveLength(2);
+    // A blurred white bar down the frame over the first checker's right half: it mismatches the black quarter only.
+    const bar = (x: number) => x >= 20 + 120 * 0.315 && x < 20 + 120 * 0.385;
+    const clean = scene(marks);
+    const door = image(w, h, (x, y) => {
+      if (bar(x)) return [0.94, 0.94, 0.93];
+      const i = (y * w + x) * 4;
+      return [clean.data[i] / 255, clean.data[i + 1] / 255, clean.data[i + 2] / 255];
+    });
+    const ho = plainMarkerHoldout(door, toFrame, found, k);
+    let held = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (bar(x) && ho.alpha[y * w + x]) held++;
+    expect(held).toBe(0);
+    // The other checker still goes.
+    expect(ho.alpha[px(0.7, 0.7, 0.5, 0.5)]).toBe(255);
+  });
+
   it("holds nothing out off the screen, near a marker by its edge", () => {
     const edge: Array<[number, number]> = [
       [0.14, 0.5],

@@ -67405,6 +67405,22 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
       alpha[i] = 255;
     }
   }
+  const queue2 = [];
+  for (let i = 0; i < w * h; i++) if (front[i] && zone[i]) queue2.push(i);
+  for (let qi = 0; qi < queue2.length; qi++) {
+    const p = queue2[qi];
+    const x = p % w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
+      let step3 = 0;
+      for (let c = 0; c < 3; c++) step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+      if (step3 > PLAIN_SMOOTH_STEP) continue;
+      front[q] = 1;
+      alpha[q] = 0;
+      kept++;
+      queue2.push(q);
+    }
+  }
   const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
   for (let i = 0; i < w * h; i++) {
     if (byFringe[i] && alpha[i] && nearFront[i]) {
@@ -67893,7 +67909,7 @@ function round27(v) {
 function round42(v) {
   return Math.round(v * 1e4) / 1e4;
 }
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
 var init_screenfg_math = __esm({
   "src/tools/ext/screenfg-math.ts"() {
     "use strict";
@@ -67931,6 +67947,7 @@ var init_screenfg_math = __esm({
     PLAIN_ALIGN_GAIN = 0.05;
     PLAIN_ALIGN_DISK = 1.15;
     PLAIN_FRINGE_DIST = 50;
+    PLAIN_SMOOTH_STEP = 8;
     PLAIN_FRINGE_GUARD_PX = 3;
     PLAIN_FRINGE_PX = 3;
     PLAIN_LIKE_NCC = 0.7;
