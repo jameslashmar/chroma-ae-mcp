@@ -65063,6 +65063,10 @@ function lumaQuantiles(img, mask, qs, opts = {}) {
   });
   return { values, pixels: total2 };
 }
+function isKeyHue(rgb) {
+  const [r, g, b] = rgb;
+  return g >= b && g > 1.15 * r || b > g && b > 1.15 * r;
+}
 function whiteShare(img, mask, white) {
   let n = 0;
   let k = 0;
@@ -65926,7 +65930,8 @@ async function measureLook(ctx, p) {
       p95s.push(stats.values[2]);
       p98s.push(stats.values[3]);
       whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
-      if (sampleKey(snap.image, quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]))) keyFrames++;
+      const sk = sampleKey(snap.image, quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]));
+      if (sk && isKeyHue(sk.rgb)) keyFrames++;
       out.per_frame.push({ time: r410(t), p02: r410(stats.values[0]), p50: r410(stats.values[1]), p98: r410(stats.values[3]), visible_share: r312(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
@@ -66832,7 +66837,7 @@ function findMarkers(frames, key) {
   const spread = quantile2(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
   return { rgb, hue: round27(hue), spread_deg: round27(spread), blobs, px: kept };
 }
-function isTwoTone(blob, cand, d) {
+function markerTone(blob, cand, d) {
   let n = 0;
   let dark = 0;
   let light = 0;
@@ -66843,7 +66848,9 @@ function isTwoTone(blob, cand, d) {
     if (v < 0.3) dark++;
     else if (v > 0.6) light++;
   }
-  return n > 0 && (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n || dark >= PLAIN_ALL_DARK_SHARE * n);
+  if (n === 0) return null;
+  if (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) return "checker";
+  return dark >= PLAIN_ALL_DARK_SHARE * n ? "dark" : null;
 }
 function isPlain(r, g, b) {
   return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
@@ -66893,7 +66900,8 @@ function findPlainMarkers(frames, key) {
       for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
       for (const blob of blobsOf(joined, w, h)) {
         if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
-        if (twoTone && !isTwoTone(blob, cand, d)) continue;
+        const tone = twoTone ? markerTone(blob, cand, d) : "plain";
+        if (!tone) continue;
         if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id, inside, PLAIN_RING_SHARE)) continue;
         let sx = 0;
         let sy = 0;
@@ -66910,7 +66918,9 @@ function findPlainMarkers(frames, key) {
         const reach = [];
         for (const j of blob) if (cand[j]) reach.push(Math.hypot(j % w + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
         reach.sort((p, q) => p - q);
-        const rPx = Math.min(reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))] * 1.05 + 0.5, 2 * Math.sqrt(n / Math.PI));
+        const p95 = reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))];
+        const cap2 = tone === "dark" ? 2.2 * reach[reach.length >> 1] + 0.5 : 2 * Math.sqrt(n / Math.PI);
+        const rPx = Math.min(p95 * 1.05 + 0.5, cap2);
         const c = applyH(toUnit, [cx, cy]);
         const ex = applyH(toUnit, [cx + rPx, cy]);
         const ey = applyH(toUnit, [cx, cy + rPx]);

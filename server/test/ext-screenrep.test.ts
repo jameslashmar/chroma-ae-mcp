@@ -24,7 +24,7 @@ import {
   nearestCommonRatio,
   pickSheetFrames,
   planLevels,
-  whiteShare,
+  whiteShare, isKeyHue,
   WHITE_SHARE_MIN,
   planSampleTimes,
   quadEdgeSigma,
@@ -2106,5 +2106,15 @@ describe("ae_screen_replace", () => {
     expect(w.exact).toEqual(w.expanded);
     expect(out.pin).toMatchObject({ kind: "corner_pin", values_used: "exact" });
     expect(out.receipt.mismatches).toEqual([]);
+  });
+});
+
+describe("isKeyHue", () => {
+  it("takes green and blue screens, not a red or pink surface", () => {
+    expect(isKeyHue([138, 254, 111])).toBe(true);
+    expect(isKeyHue([40, 90, 230])).toBe(true);
+    expect(isKeyHue([230, 150, 140])).toBe(false);
+    expect(isKeyHue([200, 60, 50])).toBe(false);
+    expect(isKeyHue([120, 120, 125])).toBe(false);
   });
 });

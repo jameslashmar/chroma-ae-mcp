@@ -591,6 +591,16 @@ const WHITE_NEUTRAL = 0.18;
 export const WHITE_SHARE_MIN = 0.15;
 
 /**
+ * Whether a surface's one colour is a keying screen's: green or blue over red. sampleKey takes any one saturated
+ * colour (a red card can be tracked); a painting with a wide pink sky passed it on the HD easel plate and lost its
+ * level match.
+ */
+export function isKeyHue(rgb: [number, number, number]): boolean {
+  const [r, g, b] = rgb;
+  return (g >= b && g > 1.15 * r) || (b > g && b > 1.15 * r);
+}
+
+/**
  * The share of the masked pixels that are the surface's own white: near-neutral (a lit white takes the light's tint
  * a little) and within WHITE_NEAR of the measured white (luma, 0..1). A licence plate's ground or a sign's is most of
  * it; a picture on a screen, whose brightest pixels are a few highlights, has little.
@@ -1940,7 +1950,8 @@ async function measureLook(
       p95s.push(stats.values[2]);
       p98s.push(stats.values[3]);
       whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
-      if (sampleKey(snap.image, (quad as Vec2[]).map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2))) keyFrames++;
+      const sk = sampleKey(snap.image, (quad as Vec2[]).map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5] as Vec2));
+      if (sk && isKeyHue(sk.rgb)) keyFrames++;
       out.per_frame.push({ time: r4(t), p02: r4(stats.values[0]), p50: r4(stats.values[1]), p98: r4(stats.values[3]), visible_share: r3(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;

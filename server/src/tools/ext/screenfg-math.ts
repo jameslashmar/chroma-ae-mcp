@@ -406,7 +406,7 @@ const PLAIN_TWO_TONE_SHARE = 0.15;
 const PLAIN_ALL_DARK_SHARE = 0.8;
 
 /** A marker's tones: a dark and a light part, each at least PLAIN_TWO_TONE_SHARE of its plain pixels (a checker), or dark nearly all through (a black cross). */
-function isTwoTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8ClampedArray): boolean {
+function markerTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8ClampedArray): "checker" | "dark" | null {
   let n = 0;
   let dark = 0;
   let light = 0;
@@ -418,7 +418,9 @@ function isTwoTone(blob: number[], cand: Uint8Array, d: Uint8Array | Uint8Clampe
     else if (v > 0.6) light++;
   }
   // A checker (dark and light), or a cross or dot printed in black (dark nearly all through, tinted by the screen's glow).
-  return n > 0 && ((dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) || dark >= PLAIN_ALL_DARK_SHARE * n);
+  if (n === 0) return null;
+  if (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) return "checker";
+  return dark >= PLAIN_ALL_DARK_SHARE * n ? "dark" : null;
 }
 
 /** Black, white or grey: low saturation, or a dark pixel whose channels differ little (a checker's maroon-black). */
@@ -507,7 +509,8 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
       for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
       for (const blob of blobsOf(joined, w, h)) {
         if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
-        if (twoTone && !isTwoTone(blob, cand, d)) continue;
+        const tone = twoTone ? markerTone(blob, cand, d) : "plain";
+        if (!tone) continue;
         if (!enclosedByScreen(blob, img, key, near, ringSeen, ++id, inside, PLAIN_RING_SHARE)) continue;
         // Centre and size from the marker's own pixels, not the joined blob (the join grows it by PLAIN_JOIN_PX all
         // round). The size is how far its pixels reach (a checker whose black did not count is still its full size).
@@ -526,8 +529,12 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
         const reach: number[] = [];
         for (const j of blob) if (cand[j]) reach.push(Math.hypot((j % w) + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
         reach.sort((p, q) => p - q);
-        // Capped at twice the radius of a disc of its pixels: a thin run of grey joined to it does not make it huge.
-        const rPx = Math.min(reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))] * 1.05 + 0.5, 2 * Math.sqrt(n / Math.PI));
+        // Capped so a thin run of grey joined to one side (a bezel strip) does not make it huge: a disc or checker at
+        // twice the radius of a disc of its pixels; a black cross, whose thin arms reach far for their pixels, at 2.2
+        // times its median reach (half its arm).
+        const p95 = reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))];
+        const cap = tone === "dark" ? 2.2 * reach[reach.length >> 1] + 0.5 : 2 * Math.sqrt(n / Math.PI);
+        const rPx = Math.min(p95 * 1.05 + 0.5, cap);
         const c = applyH(toUnit, [cx, cy]);
         const ex = applyH(toUnit, [cx + rPx, cy]);
         const ey = applyH(toUnit, [cx, cy + rPx]);
