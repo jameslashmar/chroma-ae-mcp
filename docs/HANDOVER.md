@@ -1,6 +1,12 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
 
+## Source Text enum fields by name, 2026-11-30 (`fix/source-text-enums`, issue #27)
+
+- Jay's report: `ae_set_property` on Source Text with `justification: "center"` gave `matches: false`, expected `"center"`, got `"7415"`. Two causes. The read-back (`textDocSerialise` in `core.jsx`) gave every TextDocument enum field as `String()` of AE's number. And the write never set justification at all: `toPropValue` took only text, font, fontSize and fillColor, so "applied correctly" was the layer already being centred; on a left-justified layer the field was dropped without a word.
+- Fix: one name table in `core.jsx` (`TEXT_ENUMS`) for all 14 TextDocument enum fields core reads (justification, fontCapsOption, fontBaselineOption, autoKernType, lineJoinType, direction and the rest), with the names `ae_set_text` uses (justification left / center / right / full_left / full_center / full_right / full). The read-back gives those fields by name (a value the table does not name still reads as the number), and `ae_set_property` / `ae_batch_set` write them by name. An unknown name, a field this AE's TextDocument lacks or a constant it does not have is refused before the undo group (`ae_batch_set` checks in its read-only pass). `ae_get_layer_full`'s justification is a name too. A justification AE does not keep is still a mismatch, now `"center"` against `"left"`.
+- Tested: unit tests in `w5-core.test.ts` (host read and write against AE-like enum numbers, the refusals, and `ae_set_property` end to end over the real host code: a matching receipt from a left-justified start, and a mismatch when the justification does not stick) and `ext-props-w5.test.ts` (batch). Host (ExtendScript) change: not run live yet; it needs a check in After Effects (write `justification: "center"` and `fontCapsOption: "all"` on a left-justified layer, the receipt matches).
+
 ## Questions in the chat, never in the panel, 2026-11-30 (`fix/questions-in-chat`)
 
 - Emre's rule: no question appears in the Chroma panel. James (AEC4D Pro sending C4D data, no AI in use) got AE's "second script was not run" warning as an "After Effects asks" card. `ae_ask_user` returns `ask_in_chat` (or asks through elicitation); popups no call of ours raised are left to the user; `ae_plan` asks in the chat as question blocks. The service runs no script in AE while idle (asset watch and the timed save are off by default), so the warning was most likely AEC4D's own; a popup left open blocks AE's scripting, which fits "script still running".

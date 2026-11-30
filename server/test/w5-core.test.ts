@@ -1617,3 +1617,116 @@ describe("ae_set_property read-back", () => {
     expect(normaliseExpectedValue({ comment: "x" }, { comment: "x", duration: 0 })).toEqual({ comment: "x" });
   });
 });
+
+// ---------- Source Text enum fields by name (issue #27) ----------
+
+/**
+ * AE's TextDocument enums are numbers: AE 26.3 read CENTER_JUSTIFY back as 7415 in issue #27. The fake has no
+ * enums, so they go on the host's global, with numbers like AE's.
+ */
+const AE_TEXT_ENUMS = {
+  ParagraphJustification: {
+    LEFT_JUSTIFY: 7413, RIGHT_JUSTIFY: 7414, CENTER_JUSTIFY: 7415, FULL_JUSTIFY_LASTLINE_LEFT: 7416,
+    FULL_JUSTIFY_LASTLINE_RIGHT: 7417, FULL_JUSTIFY_LASTLINE_CENTER: 7418, FULL_JUSTIFY_LASTLINE_FULL: 7419,
+  },
+  FontCapsOption: { FONT_NORMAL_CAPS: 8012, FONT_SMALL_CAPS: 8013, FONT_ALL_CAPS: 8014, FONT_ALL_SMALL_CAPS: 8015 },
+  LineJoinType: { LINE_JOIN_MITER: 8212, LINE_JOIN_ROUND: 8213, LINE_JOIN_BEVEL: 8214 },
+};
+const TEXT_PATH = ["ADBE Text Properties", "ADBE Text Document"];
+
+/** A text layer whose document holds AE's numbers (left, normal caps, miter joins), and the host with AE's enums. */
+function enumTextScene() {
+  const { project, comp } = scene();
+  const layer = comp.layers.addText("Hi");
+  asRealRoot(layer);
+  const prop = (layer.group.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+  // AE's TextDocument always has these members; the fake's has them once a test gives them.
+  Object.assign(prop.staticValue as object, { justification: 7413, fontCapsOption: 8012, lineJoinType: 8212 });
+  const host = loadHost(project, []);
+  Object.assign(host.G, AE_TEXT_ENUMS);
+  return { ...host, comp, doc: () => prop.staticValue as any };
+}
+
+describe("Source Text enum fields by name (issue #27)", () => {
+  it("textDocSerialise reads enum fields back by name, and a value the table does not name as before", () => {
+    const { A, doc } = enumTextScene();
+    const d = doc();
+    d.justification = 7415;
+    d.fontCapsOption = 8014;
+    expect(A.textDocSerialise(d, { full: false }).justification).toBe("center");
+    expect(A.textDocSerialise(d, { full: true })).toMatchObject({ justification: "center", fontCapsOption: "all", lineJoinType: "miter" });
+    d.justification = 9999;
+    expect(A.textDocSerialise(d).justification).toBe("9999");
+    expect(A.textEnumName("justification", 7419)).toBe("full");
+  });
+
+  it("setProperty writes enum fields given by name as AE's values, and the read-back names them again", () => {
+    const { A, comp, doc, undo } = enumTextScene();
+    const value = { text: "Skills over MCP", justification: "center", fontCapsOption: "all", lineJoinType: "round" };
+    A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, value, expect: GUARD });
+    expect(doc()).toMatchObject({ text: "Skills over MCP", justification: 7415, fontCapsOption: 8014, lineJoinType: 8213 });
+    expect(undo.begun).toBe(1);
+    const res = A.getLayerProps({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, depth: 1, shape_values: true, text_full: true, value_only: true });
+    expect(res.property.value).toMatchObject(value);
+  });
+
+  it("refuses an unknown name, a constant name, a member or an enum this AE lacks, before the undo group", () => {
+    const { A, G, comp, doc, undo } = enumTextScene();
+    const write = (extra: Record<string, unknown>) => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, expect: GUARD, ...extra });
+    expect(() => write({ value: { justification: "middle" } })).toThrow(
+      'value.justification must be one of left, center, right, full_left, full_center, full_right, full, got "middle"'
+    );
+    expect(() => write({ value: { text: "x", justification: "CENTER_JUSTIFY" } })).toThrow(/value\.justification must be one of/);
+    expect(() => write({ keyframes: [{ time: 0, value: { fontCapsOption: "shouting" } }] })).toThrow(
+      /keyframes\[0\]\.value\.fontCapsOption must be one of normal, small, all, all_small/
+    );
+    delete doc().lineJoinType;
+    expect(() => write({ value: { lineJoinType: "round" } })).toThrow(/TextDocument has no lineJoinType/);
+    delete G.FontCapsOption;
+    expect(() => write({ value: { fontCapsOption: "all" } })).toThrow(/FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/);
+    expect(undo.begun).toBe(0);
+    expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
+  /** ae_set_property over the real host code: the fake AE holds AE's numbers, as AE does. */
+  function liveSet(afterWrite: (doc: any) => void = () => {}) {
+    const scene_ = enumTextScene();
+    const { A } = scene_;
+    const clone = (v: unknown) => JSON.parse(JSON.stringify(v));
+    const ae = fakeAe(
+      {
+        getLayerProps: (args) => clone(A.getLayerProps(args)),
+        setProperty: (args) => {
+          const r = A.setProperty(args);
+          afterWrite(scene_.doc());
+          return clone(r);
+        },
+      },
+      tmp()
+    );
+    const set = byName("ae_set_property");
+    const value = { text: "Skills over MCP", font: "ArialMT", fontSize: 120, fillColor: [1, 1, 1], justification: "center", fontCapsOption: "all" };
+    return {
+      ...scene_,
+      run: () => set.handler(set.schema.parse({ comp_id: scene_.comp.id, layer: { index: 1 }, path: TEXT_PATH, value, expect: { project_path: "<unsaved>" } }), ae.ctx) as Promise<any>,
+    };
+  }
+
+  it("ae_set_property: justification and caps written by name, read back from AE's numbers, give a matching receipt", async () => {
+    const t = liveSet();
+    const out = await t.run();
+    // The layer started left-justified, so the match is the write, not a coincidence.
+    expect(t.doc()).toMatchObject({ justification: 7415, fontCapsOption: 8014 });
+    expect(out.receipt.mismatches).toEqual([]);
+    expect(out.receipt.matches).toBe(true);
+  });
+
+  it("ae_set_property: a justification that did not stick is still a mismatch, by name", async () => {
+    const t = liveSet((doc) => {
+      doc.justification = 7413;
+    });
+    const out = await t.run();
+    expect(out.receipt.matches).toBe(false);
+    expect(out.receipt.mismatches).toEqual([expect.objectContaining({ path: "expected.value.justification", expected: "center", actual: "left" })]);
+  });
+});
