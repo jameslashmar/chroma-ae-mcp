@@ -88,6 +88,11 @@ Found by the live smoke run on AE 26.3x87 (Windows, `main` after PR #11, 2026-11
 - P3: masks, text animators, purge unused, house style checks;
 - render verification by importing into AE instead of ffprobe.
 
+**Done in 0.9.1** (#31 with Emre's live evidence on AE 26.2.1, 591/591; the render-queue fix checked live on AE 26.3 on Windows):
+- **Questions in the chat, never in the panel (#31):** `ae_ask_user` hands its question back as `ask_in_chat` (or asks a plain choice through the client's own prompt), and `ae_plan`, `ae_variants` and `ae_learn_taste` ask in the chat too. A question with more than 4 options is asked as a numbered list, since a question block takes 2 to 4.
+- **Popups no Chroma call raised are left to the user (#31):** nobody is asked and nothing is pressed; the agent hears of one only while it is open. Prompted by an AEC4D Pro session whose "second script was not run" warning showed as a panel card.
+- **Render queue add:** a template the machine lacks is refused (`template_not_found`, naming the installed templates) with nothing added; before, the item stayed queued with AE's default output module (found on the Mac, 0.9.0).
+
 **Done in 0.9.0** (#30; live evidence on AE 26.3 on Windows, with a joint live test against Gulp):
 - **Chroma products through the MCP:**
   - installed Chroma products are discovered from the `mcp/actions.json` in their CEP folder; a manifest with any problem is rejected whole, and the reason is reported;
