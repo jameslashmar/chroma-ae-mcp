@@ -667,12 +667,16 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
   // marker that stands clear: markers on one screen are printed alike.
   const prints = out.map((m) => printOf(m, key));
   const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
-  out.forEach((m, i) => {
+  // With none standing clear, a print that runs on is no marker whose shape is known (on the HD phone plate, two
+  // wedges of white background along the phone's edge passed, and their paint keyed the background out).
+  const kept = out.filter((_, i) => prints[i].clear || clearOne);
+  kept.forEach((m) => {
+    const i = out.indexOf(m);
     const rimPx = Math.max(1, Math.ceil(PLAIN_RIM_PX / patchScale(m, frames)));
-    const print = prints[i].clear || !clearOne ? prints[i].mask : clearOne.p.mask;
+    const print = prints[i].clear ? prints[i].mask : clearOne!.p.mask;
     m.hold = holdOf(m, print, rimPx);
   });
-  return out;
+  return kept;
 }
 
 /** A marker as it was gathered: unit-square centre, radius in v, the frames it was seen on and the aspect each saw. */

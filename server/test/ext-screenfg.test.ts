@@ -640,6 +640,16 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(ho.alpha[px(0.7, 0.7, 0.5, 0.5)]).toBe(255);
   });
 
+  it("takes no plain blob for a marker when its shape runs on past it and no marker stands clear (background along a phone's edge)", () => {
+    const strip = image(w, h, (x, y) => {
+      const u = (x + 0.5 - 20) / 120;
+      const v = (y + 0.5 - 20) / 120;
+      if (u < 0 || u > 1 || v < 0 || v > 1) return BEZEL;
+      return u > 0.48 && u < 0.52 && v > 0.25 && v < 0.75 ? [0.95, 0.95, 0.95] : GREEN;
+    });
+    expect(find([strip, strip, strip])).toHaveLength(0);
+  });
+
   it("holds nothing out off the screen, near a marker by its edge", () => {
     const edge: Array<[number, number]> = [
       [0.14, 0.5],

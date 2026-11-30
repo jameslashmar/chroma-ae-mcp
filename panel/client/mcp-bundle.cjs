@@ -66984,12 +66984,14 @@ function findPlainMarkers(frames, key) {
   for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
   const prints = out.map((m) => printOf(m, key));
   const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
-  out.forEach((m, i) => {
+  const kept = out.filter((_, i) => prints[i].clear || clearOne);
+  kept.forEach((m) => {
+    const i = out.indexOf(m);
     const rimPx = Math.max(1, Math.ceil(PLAIN_RIM_PX / patchScale(m, frames)));
-    const print = prints[i].clear || !clearOne ? prints[i].mask : clearOne.p.mask;
+    const print = prints[i].clear ? prints[i].mask : clearOne.p.mask;
     m.hold = holdOf(m, print, rimPx);
   });
-  return out;
+  return kept;
 }
 function discDist(m, q) {
   return Math.hypot((q[0] - m.u) * m.ax, q[1] - m.v);
