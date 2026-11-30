@@ -256,6 +256,259 @@ export function occluderScore(A: Lab, B: Lab, inside: Uint8Array, persist: Float
   return score;
 }
 
+/** The blurs tried on the sharper of the frame and the clean look (sigma, px), and the gain a blur must bring. */
+const SHARP_SIGMAS = [0.6, 1, 1.4, 1.9, 2.5];
+const SHARP_GAIN = 0.97;
+/** The share of the surface's most textured pixels the match is measured on. */
+const SHARP_TEXTURE_SHARE = 0.3;
+
+/**
+ * How much to blur the frame (sigmaA) or the clean look (sigmaB) so their sharpness matches, before they are compared.
+ * The clean look is a median of many frames carried twice through the track, softer than a sharp frame: late in the
+ * U-Haul shot the camera was closer and the print crisper, and the edges of large blue letters read as an occluder.
+ * A frame with motion blur is softer than the look. Measured on the surface's most textured pixels (where it matters),
+ * as the median lightness difference, so what stands in front of part of it does not decide; a blur is kept only when
+ * it brings the difference down by 3% or more.
+ */
+export function sharpnessMatch(AL: Float32Array, BL: Float32Array, w: number, h: number, inside: Uint8Array): { sigmaA: number; sigmaB: number } {
+  const n = w * h;
+  const gx = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      gx[i] = Math.abs(BL[i + 1] - BL[i - 1]) + Math.abs(BL[i + w] - BL[i - w]);
+    }
+  }
+  const cand: number[] = [];
+  for (let i = 0; i < n; i++) if (inside[i] && gx[i] > 0) cand.push(gx[i]);
+  if (cand.length < 200) return { sigmaA: 0, sigmaB: 0 };
+  const sorted = Float32Array.from(cand).sort();
+  const cut = sorted[Math.floor(sorted.length * (1 - SHARP_TEXTURE_SHARE))];
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) if (inside[i] && gx[i] >= cut && gx[i] > 2) idx.push(i);
+  if (idx.length < 100) return { sigmaA: 0, sigmaB: 0 };
+  const vals = new Float32Array(idx.length);
+  const medDiff = (a: Float32Array, b: Float32Array): number => {
+    for (let k = 0; k < idx.length; k++) vals[k] = Math.abs(a[idx[k]] - b[idx[k]]);
+    vals.sort();
+    return vals[vals.length >> 1];
+  };
+  let best = medDiff(AL, BL);
+  let out = { sigmaA: 0, sigmaB: 0 };
+  const base = best;
+  for (const s of SHARP_SIGMAS) {
+    const dA = medDiff(gaussBlur(AL, w, h, s), BL);
+    if (dA < best) {
+      best = dA;
+      out = { sigmaA: s, sigmaB: 0 };
+    }
+    const dB = medDiff(AL, gaussBlur(BL, w, h, s));
+    if (dB < best) {
+      best = dB;
+      out = { sigmaA: 0, sigmaB: s };
+    }
+  }
+  return best <= base * SHARP_GAIN ? out : { sigmaA: 0, sigmaB: 0 };
+}
+
+/** Residual alignment: block size (px), how far a block is searched (px), the match it needs (zero-mean correlation). */
+const ALIGN_BLOCK = 32;
+const ALIGN_REACH = 6;
+const ALIGN_NCC = 0.85;
+/** A block needs this much lightness variation (L*, standard deviation) to be matched, and this share of surface. */
+const ALIGN_MIN_STD = 2.5;
+const ALIGN_MIN_INSIDE = 0.5;
+/** What a block's shift costs in correlation per px², so a far shift has to match clearly better (print repeats). */
+const ALIGN_SHIFT_COST = 0.001;
+
+export interface ResidualShift {
+  /** Per pixel: where the clean look is sampled for it, as an offset (px). */
+  dx: Float32Array;
+  dy: Float32Array;
+  blocks: number;
+  /** Blocks that matched (the rest took their neighbours' shift). */
+  matched: number;
+  /** The largest shift over the matched blocks after the median, px. */
+  maxPx: number;
+}
+
+/**
+ * What the track leaves over: the clean look carried into a frame is off by a pixel or two where the surface is not
+ * quite a plane or the lens bends it (late in the U-Haul shot the print at the bottom of the truck's side sat 2 px
+ * off, and its letters read as an occluder that reached the wheel arch). Per block of the surface: the whole-pixel
+ * shift within ALIGN_REACH that best matches the frame's lightness to the clean look's (zero-mean correlation, so a
+ * change of light does not count), refined to a fraction by a parabola. Blocks with too little texture or surface, or
+ * no good match (something stands in front), take their neighbours' shift; the field is median-filtered over 3 x 3
+ * blocks and spread to the pixels between the block centres.
+ */
+export function residualShift(AL: ArrayLike<number>, BL: ArrayLike<number>, w: number, h: number, inside: Uint8Array, blockPx = ALIGN_BLOCK): ResidualShift {
+  const bs = Math.max(8, Math.round(blockPx));
+  const R = ALIGN_REACH;
+  const nbx = Math.max(1, Math.ceil(w / bs));
+  const nby = Math.max(1, Math.ceil(h / bs));
+  const nb = nbx * nby;
+  const sx = new Float32Array(nb);
+  const sy = new Float32Array(nb);
+  const ok = new Uint8Array(nb);
+  const side = 2 * R + 1;
+  const ncc = new Float64Array(side * side);
+  let matched = 0;
+  let maxPx = 0;
+  const idx: number[] = [];
+  for (let by = 0; by < nby; by++) {
+    for (let bx = 0; bx < nbx; bx++) {
+      const x0 = bx * bs;
+      const y0 = by * bs;
+      const x1 = Math.min(w, x0 + bs);
+      const y1 = Math.min(h, y0 + bs);
+      idx.length = 0;
+      for (let y = Math.max(R, y0); y < Math.min(h - R, y1); y++) for (let x = Math.max(R, x0); x < Math.min(w - R, x1); x++) if (inside[y * w + x]) idx.push(y * w + x);
+      if (idx.length < ALIGN_MIN_INSIDE * (x1 - x0) * (y1 - y0) || idx.length < 16) continue;
+      let ma = 0;
+      for (const i of idx) ma += AL[i];
+      ma /= idx.length;
+      let va = 0;
+      for (const i of idx) va += (AL[i] - ma) ** 2;
+      if (Math.sqrt(va / idx.length) < ALIGN_MIN_STD) continue;
+      let best = -2;
+      let bestAdj = -Infinity;
+      let bi = 0;
+      for (let oy = -R; oy <= R; oy++) {
+        for (let ox = -R; ox <= R; ox++) {
+          const off = oy * w + ox;
+          let mb = 0;
+          for (const i of idx) mb += BL[i + off];
+          mb /= idx.length;
+          let vb = 0;
+          let cov = 0;
+          for (const i of idx) {
+            const d = BL[i + off] - mb;
+            vb += d * d;
+            cov += (AL[i] - ma) * d;
+          }
+          const c = vb > 1e-9 ? cov / Math.sqrt(va * vb) : -1;
+          const k = (oy + R) * side + (ox + R);
+          ncc[k] = c;
+          const ca = c - ALIGN_SHIFT_COST * (ox * ox + oy * oy);
+          if (ca > bestAdj) {
+            bestAdj = ca;
+            best = c;
+            bi = k;
+          }
+        }
+      }
+      if (best < ALIGN_NCC) continue;
+      const kx = (bi % side) - R;
+      const ky = Math.floor(bi / side) - R;
+      // A parabola through the best and its neighbours, along each axis.
+      const frac = (m: number, c0: number, p: number): number => {
+        const den = m - 2 * c0 + p;
+        return den < -1e-9 ? Math.max(-0.5, Math.min(0.5, (0.5 * (m - p)) / den)) : 0;
+      };
+      const at = (ox: number, oy: number) => ncc[(oy + R) * side + (ox + R)];
+      const fx = kx > -R && kx < R ? frac(at(kx - 1, ky), best, at(kx + 1, ky)) : 0;
+      const fy = ky > -R && ky < R ? frac(at(kx, ky - 1), best, at(kx, ky + 1)) : 0;
+      const b = by * nbx + bx;
+      sx[b] = kx + fx;
+      sy[b] = ky + fy;
+      ok[b] = 1;
+      matched++;
+    }
+  }
+  const dx = new Float32Array(w * h);
+  const dy = new Float32Array(w * h);
+  if (!matched) return { dx, dy, blocks: nb, matched: 0, maxPx: 0 };
+  // Unmatched blocks from their matched neighbours, ring by ring.
+  const have = ok.slice();
+  for (let pass = 0; pass < nbx + nby; pass++) {
+    const add: Array<[number, number, number]> = [];
+    for (let by = 0; by < nby; by++) {
+      for (let bx = 0; bx < nbx; bx++) {
+        const b = by * nbx + bx;
+        if (have[b]) continue;
+        let tx = 0;
+        let ty = 0;
+        let k = 0;
+        for (let qy = Math.max(0, by - 1); qy <= Math.min(nby - 1, by + 1); qy++) {
+          for (let qx = Math.max(0, bx - 1); qx <= Math.min(nbx - 1, bx + 1); qx++) {
+            const q = qy * nbx + qx;
+            if (!have[q]) continue;
+            tx += sx[q];
+            ty += sy[q];
+            k++;
+          }
+        }
+        if (k) add.push([b, tx / k, ty / k]);
+      }
+    }
+    if (!add.length) break;
+    for (const [b, tx, ty] of add) {
+      sx[b] = tx;
+      sy[b] = ty;
+      have[b] = 1;
+    }
+  }
+  // A 3 x 3 median over the blocks: one block that matched the wrong way (a sweater over dark print) is out-voted.
+  const med = (src: Float32Array): Float32Array => {
+    const out = new Float32Array(nb);
+    const v: number[] = [];
+    for (let by = 0; by < nby; by++) {
+      for (let bx = 0; bx < nbx; bx++) {
+        v.length = 0;
+        for (let qy = Math.max(0, by - 1); qy <= Math.min(nby - 1, by + 1); qy++) for (let qx = Math.max(0, bx - 1); qx <= Math.min(nbx - 1, bx + 1); qx++) v.push(src[qy * nbx + qx]);
+        v.sort((p, q) => p - q);
+        out[by * nbx + bx] = v[v.length >> 1];
+      }
+    }
+    return out;
+  };
+  const mx = med(sx);
+  const my = med(sy);
+  for (let b = 0; b < nb; b++) if (ok[b]) maxPx = Math.max(maxPx, Math.hypot(mx[b], my[b]));
+  // Bilinear between block centres.
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(nby - 1, Math.max(0, (y + 0.5) / bs - 0.5));
+    const y0 = Math.floor(gy);
+    const y1 = Math.min(nby - 1, y0 + 1);
+    const ty = gy - y0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(nbx - 1, Math.max(0, (x + 0.5) / bs - 0.5));
+      const x0 = Math.floor(gx);
+      const x1 = Math.min(nbx - 1, x0 + 1);
+      const tx = gx - x0;
+      const i = y * w + x;
+      const a = y0 * nbx;
+      const c = y1 * nbx;
+      dx[i] = (mx[a + x0] * (1 - tx) + mx[a + x1] * tx) * (1 - ty) + (mx[c + x0] * (1 - tx) + mx[c + x1] * tx) * ty;
+      dy[i] = (my[a + x0] * (1 - tx) + my[a + x1] * tx) * (1 - ty) + (my[c + x0] * (1 - tx) + my[c + x1] * tx) * ty;
+    }
+  }
+  return { dx, dy, blocks: nb, matched, maxPx };
+}
+
+/** Planes resampled at each pixel's offset (bilinear, clamped at the box's edges). */
+export function shiftPlanes(planes: Array<ArrayLike<number>>, s: ResidualShift, w: number, h: number): Float32Array[] {
+  return planes.map((p) => {
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const u = Math.min(Math.max(x + s.dx[i], 0), w - 1.001);
+        const v = Math.min(Math.max(y + s.dy[i], 0), h - 1.001);
+        const x0 = Math.floor(u);
+        const y0 = Math.floor(v);
+        const fx = u - x0;
+        const fy = v - y0;
+        const j = y0 * w + x0;
+        const x1 = Math.min(w - 1, x0 + 1) - x0;
+        const k = Math.min(h - 1, y0 + 1) * w + x0;
+        out[i] = (p[j] * (1 - fx) + p[j + x1] * fx) * (1 - fy) + (p[k] * (1 - fx) + p[k + x1] * fx) * fy;
+      }
+    }
+    return out;
+  });
+}
+
 /** 8-connected components of a mask: labels (0 = not in the mask) and each label's pixel count. */
 export function labelComponents(mask: Uint8Array, w: number, h: number): { labels: Int32Array; areas: number[] } {
   const labels = new Int32Array(w * h);
@@ -565,7 +818,16 @@ const COVER_NONE = 0.02;
  */
 export function coverEdge(C: LinRgb, cover: ArrayLike<number>, region: Uint8Array): EdgeMatteResult {
   const n = C.w * C.h;
-  const out: EdgeMatteResult = { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: 0, unmixedPx: 0, softPx: 0 };
+  const out: EdgeMatteResult = {
+    core: new Uint8Array(n),
+    alpha: new Float32Array(n),
+    r: new Float32Array(n),
+    g: new Float32Array(n),
+    b: new Float32Array(n),
+    bandPx: 0,
+    unmixedPx: 0,
+    softPx: 0,
+  };
   for (let i = 0; i < n; i++) {
     if (!region[i]) continue;
     const a = Math.min(1, Math.max(0, cover[i]));
@@ -741,7 +1003,13 @@ const yOfL = (L: number) => (L > 8 ? Math.pow((L + 16) / 116, 3) : L / 903.3);
  */
 export function linOfLit(planes: Array<ArrayLike<number>>, L: Float32Array, gain: Float32Array, w: number, h: number): LinRgb {
   const n = w * h;
-  const out = { w, h, r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n) };
+  const out = {
+    w,
+    h,
+    r: new Float32Array(n),
+    g: new Float32Array(n),
+    b: new Float32Array(n),
+  };
   for (let i = 0; i < n; i++) {
     const y0 = yOfL(L[i]);
     const k = y0 > 1e-6 ? yOfL(L[i] * gain[i]) / y0 : 1;
@@ -802,6 +1070,11 @@ export interface EdgeOptions {
    * from the strong core only.
    */
   strong?: Uint8Array;
+  /**
+   * Where the occluder's colours may be sampled (within the core): deep inside it, where the mixed fringe along its
+   * outline (blonde strands over a red panel) cannot become one of its colours.
+   */
+  sampleFrom?: Uint8Array;
 }
 
 export interface EdgeMatteResult {
@@ -853,6 +1126,225 @@ export function insideDistance(M: Uint8Array, w: number, h: number, cap: number)
 }
 
 /**
+ * The occluder's own colours, cell by cell (EDGE_CELL px), from `inside` (its solid inside): the darkest, the
+ * brightest and the one nearest the cell's mean, up to 3 per cell (linear RGB, 9 floats a cell).
+ */
+export function occluderColours(C: LinRgb, inside: Uint8Array): { cw: number; chh: number; samples: Float32Array; counts: Uint8Array } {
+  const { w, h } = C;
+  const cw = Math.ceil(w / EDGE_CELL);
+  const chh = Math.ceil(h / EDGE_CELL);
+  const samples = new Float32Array(cw * chh * 9);
+  const counts = new Uint8Array(cw * chh);
+  for (let cy = 0; cy < chh; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      let lo = -1;
+      let hi = -1;
+      let loY = Infinity;
+      let hiY = -Infinity;
+      let mr = 0;
+      let mg = 0;
+      let mb = 0;
+      let k = 0;
+      const x1 = Math.min(w, (cx + 1) * EDGE_CELL);
+      const y1 = Math.min(h, (cy + 1) * EDGE_CELL);
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!inside[i]) continue;
+          const Y = 0.2126 * C.r[i] + 0.7152 * C.g[i] + 0.0722 * C.b[i];
+          if (Y < loY) {
+            loY = Y;
+            lo = i;
+          }
+          if (Y > hiY) {
+            hiY = Y;
+            hi = i;
+          }
+          mr += C.r[i];
+          mg += C.g[i];
+          mb += C.b[i];
+          k++;
+        }
+      }
+      if (!k) continue;
+      mr /= k;
+      mg /= k;
+      mb /= k;
+      let mid = lo;
+      let md = Infinity;
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!inside[i]) continue;
+          const d = (C.r[i] - mr) ** 2 + (C.g[i] - mg) ** 2 + (C.b[i] - mb) ** 2;
+          if (d < md) {
+            md = d;
+            mid = i;
+          }
+        }
+      }
+      const c = cy * cw + cx;
+      const picks = lo === hi ? [lo] : mid === lo || mid === hi ? [lo, hi] : [lo, hi, mid];
+      picks.forEach((i, s) => {
+        samples[c * 9 + s * 3] = C.r[i];
+        samples[c * 9 + s * 3 + 1] = C.g[i];
+        samples[c * 9 + s * 3 + 2] = C.b[i];
+      });
+      counts[c] = picks.length;
+    }
+  }
+  return { cw, chh, samples, counts };
+}
+
+/** How deep (px at 1080 lines) a fringe of the surface is peeled off the detected matte. */
+const PEEL_PX = 10;
+/** A pixel reads as the surface within this distance (linear RGB) of the clean look, at a pixel's shift ... */
+const PEEL_NEAR = 0.06;
+/** ... and when it is closer to the clean look than this share of its distance to the occluder's nearest colour. */
+const PEEL_RATIO = 0.5;
+/**
+ * The occluder's colours are taken from this deep inside the detected matte, px (where none is that deep within reach,
+ * from PEEL_SAMPLE_DEPTH_MIN): the mixed fringe along the outline (blonde strands over a red panel) is up to 8 px deep,
+ * and taken as a colour of the occluder it kept itself.
+ */
+const PEEL_SAMPLE_DEPTH = 12;
+const PEEL_SAMPLE_DEPTH_MIN = 6;
+/** A mix with less of the occluder than this is peeled, when its colour and the surface's differ by PEEL_CONTRAST (linear). */
+const PEEL_MIX = 0.5;
+const PEEL_CONTRAST = 0.15;
+
+/**
+ * The detected matte without the fringe of surface it took in along its outline. The score is blurred and taken
+ * over a pixel's shift, so the matte stands a few px proud of the occluder where the surface behind contrasts with it
+ * (a strip of a red panel along blonde hair, the stroke of a dark letter beside a head); with the inside of the matte
+ * solid, that strip rode along as the old surface. A pixel that matches the clean look and none of the occluder's own
+ * colours (sampled deep inside the matte, where the detection is sure: `sampleFrom`) is the surface; such pixels are peeled from the outline inwards, up to
+ * `depthPx`, and only while they join up with it: a pixel inside that happens to match the surface (blonde hair over a
+ * tan boat) is left for the matte, since the peel cannot reach it through the hair round it. `soft`: where the clean
+ * look holds (the surface's inside).
+ */
+export function peelSurface(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array, o: { depthPx?: number; sampleFrom?: Uint8Array } = {}): { fg: Uint8Array; peeledPx: number } {
+  const { w, h } = C;
+  const n = w * h;
+  const maxD = Math.max(2, Math.round(o.depthPx ?? PEEL_PX));
+  const depth = insideDistance(M, w, h, Math.max(maxD, PEEL_SAMPLE_DEPTH) + 1);
+  const deep = new Uint8Array(n);
+  const shallow = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    deep[i] = depth[i] > PEEL_SAMPLE_DEPTH && (!o.sampleFrom || o.sampleFrom[i]) ? 1 : 0;
+    shallow[i] = depth[i] > PEEL_SAMPLE_DEPTH_MIN && (!o.sampleFrom || o.sampleFrom[i]) ? 1 : 0;
+  }
+  // The occluder's colours from deep inside; where none of those is near, from nearer its outline.
+  const sets = [occluderColours(C, deep), occluderColours(C, shallow)];
+  const { cw, chh } = sets[0];
+  const like = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!M[i] || !soft[i] || depth[i] > maxD) continue;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      // The clean look at the shift nearest the pixel (the track is not exact to the pixel).
+      let jB = i;
+      let dB = Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ys = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          const j = ys * w + Math.min(w - 1, Math.max(0, x + dx));
+          const d = (cr - B.r[j]) ** 2 + (cg - B.g[j]) ** 2 + (cb - B.b[j]) ** 2;
+          if (d < dB) {
+            dB = d;
+            jB = j;
+          }
+        }
+      }
+      dB = Math.sqrt(dB);
+      const br = B.r[jB];
+      const bg = B.g[jB];
+      const bb = B.b[jB];
+      // The pixel as a mix of the surface and one of the occluder's colours (the one whose line from B passes
+      // closest), and its nearest colour of the occluder.
+      let dF = Infinity;
+      let fitA = -1;
+      let fitMiss = Infinity;
+      let fitScore = Infinity;
+      let fitE = 0;
+      const ccx = (x / EDGE_CELL) | 0;
+      const ccy = (y / EDGE_CELL) | 0;
+      for (const { samples, counts } of sets) {
+        if (Number.isFinite(dF)) break;
+        for (let qy = Math.max(0, ccy - EDGE_REACH); qy <= Math.min(chh - 1, ccy + EDGE_REACH); qy++) {
+          for (let qx = Math.max(0, ccx - EDGE_REACH); qx <= Math.min(cw - 1, ccx + EDGE_REACH); qx++) {
+            const c = qy * cw + qx;
+            for (let s = 0; s < counts[c]; s++) {
+              const fr = samples[c * 9 + s * 3];
+              const fgc = samples[c * 9 + s * 3 + 1];
+              const fbc = samples[c * 9 + s * 3 + 2];
+              const d = (fr - cr) ** 2 + (fgc - cg) ** 2 + (fbc - cb) ** 2;
+              if (d < dF) dF = d;
+              const er = fr - br;
+              const eg = fgc - bg;
+              const eb = fbc - bb;
+              const ee = er * er + eg * eg + eb * eb;
+              if (ee < EDGE_CONF_HI * EDGE_CONF_HI) continue;
+              const a = Math.min(1, Math.max(0, ((cr - br) * er + (cg - bg) * eg + (cb - bb) * eb) / ee));
+              const miss = Math.sqrt((cr - br - a * er) ** 2 + (cg - bg - a * eg) ** 2 + (cb - bb - a * eb) ** 2) / Math.sqrt(ee);
+              // As in the edge, a see-through answer pays a little: a mid-brown strand over a navy letter is also a
+              // blonde one a third see-through, and the solid answer is the likelier one.
+              const sc = miss + EDGE_SOLID_BIAS * (1 - a);
+              if (sc < fitScore) {
+                fitScore = sc;
+                fitMiss = miss;
+                fitA = a;
+                fitE = Math.sqrt(ee);
+              }
+            }
+          }
+        }
+      }
+      // No colour of the occluder nearby: nothing to tell the surface from, the matte holds.
+      if (!Number.isFinite(dF)) continue;
+      // The surface itself, or a mix that is more surface than occluder against a colour of it that contrasts
+      // (strands of blonde hair over a red panel): the occluder's edge lies further in.
+      // A pixel that is itself one of the occluder's colours (blonde hair over a white panel) is not peeled as a mix.
+      const mix = fitA >= 0 && fitA < PEEL_MIX && fitMiss <= EDGE_MAX_MISS && fitE >= PEEL_CONTRAST && Math.sqrt(dF) > PEEL_NEAR;
+      if ((dB < PEEL_NEAR && dB < PEEL_RATIO * Math.sqrt(dF)) || mix) like[i] = 1;
+    }
+  }
+  // From the outline inwards, through such pixels only.
+  const fg = M.slice();
+  const queue = new Int32Array(n);
+  let qh = 0;
+  let qt = 0;
+  for (let i = 0; i < n; i++) {
+    if (like[i] && depth[i] === 1) {
+      queue[qt++] = i;
+      fg[i] = 0;
+    }
+  }
+  while (qh < qt) {
+    const p = queue[qh++];
+    const x = p % w;
+    const y = (p - x) / w;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X;
+        if (like[q] && fg[q]) {
+          fg[q] = 0;
+          queue[qt++] = q;
+        }
+      }
+    }
+  }
+  return { fg, peeledPx: qt };
+}
+
+/**
  * The occluder's edge as a soft alpha with the surface's colour taken out, from the clean look (the surface as it is
  * behind the edge, known). A pixel of fine hair over white print is a mix, C = a F + (1 - a) B: a binary matte either
  * cut the strand off or kept the print behind it (the old letters showed through a veil of hair). F is one of the
@@ -884,70 +1376,13 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
     }
   }
   const outer = dilateMask(M, w, h, outPx);
-  // The occluder's own colours, cell by cell, from its solid inside: the darkest, the brightest and the one nearest
-  // the cell's mean.
-  const cw = Math.ceil(w / EDGE_CELL);
-  const chh = Math.ceil(h / EDGE_CELL);
-  const samples = new Float32Array(cw * chh * 9);
-  const counts = new Uint8Array(cw * chh);
-  for (let cy = 0; cy < chh; cy++) {
-    for (let cx = 0; cx < cw; cx++) {
-      let lo = -1;
-      let hi = -1;
-      let loY = Infinity;
-      let hiY = -Infinity;
-      let mr = 0;
-      let mg = 0;
-      let mb = 0;
-      let k = 0;
-      const x1 = Math.min(w, (cx + 1) * EDGE_CELL);
-      const y1 = Math.min(h, (cy + 1) * EDGE_CELL);
-      for (let y = cy * EDGE_CELL; y < y1; y++) {
-        for (let x = cx * EDGE_CELL; x < x1; x++) {
-          const i = y * w + x;
-          if (!core[i]) continue;
-          const Y = 0.2126 * C.r[i] + 0.7152 * C.g[i] + 0.0722 * C.b[i];
-          if (Y < loY) {
-            loY = Y;
-            lo = i;
-          }
-          if (Y > hiY) {
-            hiY = Y;
-            hi = i;
-          }
-          mr += C.r[i];
-          mg += C.g[i];
-          mb += C.b[i];
-          k++;
-        }
-      }
-      if (!k) continue;
-      mr /= k;
-      mg /= k;
-      mb /= k;
-      let mid = lo;
-      let md = Infinity;
-      for (let y = cy * EDGE_CELL; y < y1; y++) {
-        for (let x = cx * EDGE_CELL; x < x1; x++) {
-          const i = y * w + x;
-          if (!core[i]) continue;
-          const d = (C.r[i] - mr) ** 2 + (C.g[i] - mg) ** 2 + (C.b[i] - mb) ** 2;
-          if (d < md) {
-            md = d;
-            mid = i;
-          }
-        }
-      }
-      const c = cy * cw + cx;
-      const picks = lo === hi ? [lo] : mid === lo || mid === hi ? [lo, hi] : [lo, hi, mid];
-      picks.forEach((i, s) => {
-        samples[c * 9 + s * 3] = C.r[i];
-        samples[c * 9 + s * 3 + 1] = C.g[i];
-        samples[c * 9 + s * 3 + 2] = C.b[i];
-      });
-      counts[c] = picks.length;
-    }
+  // The occluder's own colours, cell by cell, from its solid inside (where sampleFrom allows, when given).
+  let sampleMask = core;
+  if (o.sampleFrom) {
+    sampleMask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) sampleMask[i] = core[i] && o.sampleFrom[i] ? 1 : 0;
   }
+  const { cw, chh, samples, counts } = occluderColours(C, sampleMask);
   const fallback = gaussBlur(Float32Array.from(M), w, h, 1);
   const alpha = new Float32Array(n);
   const weight = new Float32Array(n);
@@ -1242,4 +1677,3 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
   }
   return { core, alpha, r, g, b, bandPx, unmixedPx, softPx };
 }
-

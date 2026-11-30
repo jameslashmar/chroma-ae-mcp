@@ -14,7 +14,7 @@ import { z } from "zod";
 import { SLOW_TIMEOUT_MS } from "../../host.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
-import { coverEdge, dilateMask, edgeMatte, erodeMask, gaussBlur, labOf, lightGain, linOf, linOfLit, lowerEnvelope, maskedMedian, maskedQuantile, occluderMatte, occluderScore, polygonMasks, reflectionOf, rigidParts, srgbByte, type EdgeMatteResult, type Lab } from "./occluder-math.js";
+import { coverEdge, dilateMask, edgeMatte, erodeMask, gaussBlur, labOf, lightGain, linOf, linOfLit, lowerEnvelope, maskedMedian, maskedQuantile, occluderMatte, occluderScore, peelSurface, polygonMasks, reflectionOf, residualShift, rigidParts, sharpnessMatch, shiftPlanes, srgbByte, insideDistance, type EdgeMatteResult, type Lab, type LinRgb, type MatteResult } from "./occluder-math.js";
 import { buildJsxCall } from "../../jsx.js";
 import { measureImportLut, type ImportLut } from "./import-lut.js";
 import { hAt, plateRun, plateTail, planFrameTimes, refTimeFor, regionPolygon, resolveTrack } from "./patchfit.js";
@@ -28,11 +28,19 @@ import { expectThat, runGuardedWrite } from "./write-runner.js";
 const TOOL = "ae_occluder_matte";
 /** The edge sequence's folder inside the matte's. */
 const EDGE_FOLDER = "edge";
-/** How deep into the occluder its soft edge reaches, and how far outside, px at 1080 lines (a veil of fine hair is that deep). */
-const EDGE_IN_PX = 16;
-/** The smoothed score over which the detection is sure enough for the core (the seed level of occluderMatte). */
-const STRONG_SCORE = 1.6;
+/**
+ * How deep into the occluder its soft edge reaches, and how far outside, px at 1080 lines. Inside that the occluder is
+ * solid: read pixel by pixel deeper in, blonde hair over a tan boat and an ear over a skin-coloured poster came out
+ * see-through (holes in a head, half of it missing on the U-Haul shot), since colour alone cannot tell them from the
+ * surface. The surface the matte took in along its outline is peeled off first (peelSurface).
+ */
+const EDGE_IN_PX = 3;
 const EDGE_OUT_PX = 4;
+/** How deep the surface's fringe is peeled off the matte's outline (a moving head's blurred top is that deep), and the widest gap closed in it, px at 1080 lines. */
+const PEEL_DEPTH_PX = 16;
+const CLOSE_PX = 5;
+/** The edge samples the occluder's colours this deep inside it, px. */
+const DEEP_SAMPLE_PX = 10;
 /** The reflections sequence's folder inside the matte's. */
 const REFLECTION_FOLDER = "reflections";
 /** The surface's darkest look over the shot, as a quantile of the sampled frames (each smoothed by a pixel). */
@@ -178,6 +186,12 @@ export function surfaceMasks(poly: Pt[], box: Box) {
 
 /** The quantile of a spot's score over the shot that counts as the surface's own level of difference there. */
 const PERSIST_QUANTILE = 0.8;
+/**
+ * Seconds either side of a frame whose samples give that frame's own level: the camera's distance and focus change
+ * over a shot (late in the U-Haul shot the camera is closer, the print is sharper than the clean look, and a line of
+ * small type over the wheel arch read as an occluder against the level of the whole shot).
+ */
+const PERSIST_WINDOW_S = 1.5;
 
 /** A frame's crop round the surface (comp px), with the track's map for that frame. */
 export interface FrameCrop {
@@ -207,16 +221,34 @@ export interface FrameScore {
   /** The clean look in the frame box (sRGB planes, 0-255). */
   clean: Float32Array[];
   score: Float32Array;
+  /** The largest residual shift the clean look took to meet the frame, px. */
+  shiftPx: number;
+  /** The blur put on the frame (sigmaA) or on the clean look (sigmaB) to match their sharpness, px. */
+  sharpen: { sigmaA: number; sigmaB: number };
 }
 
 /** A frame against the clean look (reference-box planes) carried into it, less the persistent level when given. */
 export function scoreFrame(fc: FrameCrop, clean: Array<ArrayLike<number>>, persist: Float32Array | null, rb: Box): FrameScore {
-  const warped = warpRefToFrame(persist ? [...clean, persist] : clean, rb, fc.Hinv, fc.fb);
+  let warped = warpRefToFrame(persist ? [...clean, persist] : clean, rb, fc.Hinv, fc.fb);
   const fn = fc.fb.w * fc.fb.h;
   const m = surfaceMasks(fc.polyT, fc.fb);
-  const A = labOf(fc.rgb, fc.fb.w, fc.fb.h);
-  const B = labOf(interleave(warped.slice(0, 3), fn), fc.fb.w, fc.fb.h);
-  return { m, A, B, clean: warped.slice(0, 3), score: occluderScore(A, B, m.inner, persist ? warped[3] : null) };
+  const { w, h } = fc.fb;
+  let A = labOf(fc.rgb, w, h);
+  let B = labOf(interleave(warped.slice(0, 3), fn), w, h);
+  // What the track leaves over (a px or two where the surface is not quite a plane), block by block.
+  const shift = residualShift(A.L, B.L, w, h, m.inner);
+  if (shift.matched > 0) {
+    warped = shiftPlanes(warped, shift, w, h);
+    B = labOf(interleave(warped.slice(0, 3), fn), w, h);
+  }
+  // The sharper of the two blurred to the other's sharpness, for the comparison only (the edge takes the frame as it is).
+  const sharp = sharpnessMatch(A.L, B.L, w, h, m.inner);
+  if (sharp.sigmaA > 0) {
+    const rgb = planesOf(fc.rgb, fn).map((p) => gaussBlur(Float32Array.from(p), w, h, sharp.sigmaA));
+    A = labOf(interleave(rgb, fn), w, h);
+  }
+  if (sharp.sigmaB > 0) B = labOf(interleave(warped.slice(0, 3).map((p) => gaussBlur(Float32Array.from(p), w, h, sharp.sigmaB)), fn), w, h);
+  return { m, A, B, clean: warped.slice(0, 3), score: occluderScore(A, B, m.inner, persist ? warped[3] : null), shiftPx: shift.maxPx, sharpen: sharp };
 }
 
 /** A frame-box map carried back into the reference box: each reference pixel takes the value at H(p); valid where that lands in the frame box. */
@@ -261,7 +293,24 @@ export function sampleOf(img: RgbaImage, H: Mat3, rb: Box, polyRef: Pt[], cw: nu
  * scores, again without what was in front. Measured in the reference box it missed that: white letters on black
  * flickered in and out of the matte near the end of the U-Haul shot.
  */
-export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}, cleanSet: boolean[] | null = null): Promise<{ clean: Float32Array[]; persist: Float32Array }> {
+export interface CleanLook {
+  clean: Float32Array[];
+  /** The surface's own level of difference over the whole shot. */
+  persist: Float32Array;
+  /** Per sample: its score against the clean look in the reference box, and where it does not count (covered, off-frame). */
+  levels: Float32Array[];
+  out: Uint8Array[];
+}
+
+/** The surface's own level near time t: the PERSIST_QUANTILE of the samples within PERSIST_WINDOW_S that show the spot (3 or more), else the shot's. */
+export function persistNear(look: CleanLook, times: number[], t: number): Float32Array {
+  const pick: number[] = [];
+  for (let k = 0; k < times.length && k < look.levels.length; k++) if (Math.abs(times[k] - t) <= PERSIST_WINDOW_S) pick.push(k);
+  if (pick.length < 3) return look.persist;
+  return maskedQuantile(pick.map((k) => look.levels[k]), pick.map((k) => look.out[k]), look.persist, 3, PERSIST_QUANTILE);
+}
+
+export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}, cleanSet: boolean[] | null = null): Promise<CleanLook> {
   const n = rb.w * rb.h;
   const ref = surfaceMasks(polyRef, rb);
   const invalid = samples.map((s) => s.valid.map((v) => (v ? 0 : 1)) as Uint8Array);
@@ -305,7 +354,7 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
     await tick();
   }
   const persistAll = maskedQuantile(levels, outAll, zero, 1, PERSIST_QUANTILE);
-  return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE) };
+  return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
 }
 
 interface Prep {
@@ -328,6 +377,11 @@ interface FrameStat {
   filled: number;
   /** Edge pixels left partly see-through. */
   soft: number;
+  /** The surface's fringe peeled off the matte's outline, px. */
+  peeled?: number;
+  /** The largest residual shift the clean look took to meet the frame, and the blur that matched their sharpness (+ on the frame, - on the look), px. */
+  align_px?: number;
+  sharpen_px?: number;
   /** With `reflections`: the reflections' mean and peak level over the surface (luma, 0-255). */
   refl_mean?: number;
   refl_peak?: number;
@@ -346,6 +400,33 @@ interface Body {
   surfacePx: number;
   /** Whether the surface without reflections could be fitted (with `reflections`). */
   envelope: boolean;
+}
+
+/**
+ * The moving occluder in one frame: the matte from its score, closed over gaps up to `closePx` wide (the light,
+ * thin hair at the top of a head over a white panel came and went in notches); the surface's fringe peeled off its
+ * outline (peelSurface); then the edge, a thin soft band round a solid inside, against the clean look as lit in this
+ * frame where it holds (the surface's inside). The occluder's colours for the peel and the edge come from deep inside
+ * it, where the mixed fringe along the outline cannot reach.
+ */
+export function movingMatte(fs: Pick<FrameScore, "m" | "A" | "B" | "clean" | "score">, Cl: LinRgb, o: { inPx: number; outPx: number; peelPx: number; closePx: number }): { res: MatteResult; em: EdgeMatteResult; peeledPx: number } {
+  const { m, A, B, clean: cl, score: sc } = fs;
+  const { w, h } = A;
+  const n = w * h;
+  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border);
+  if (o.closePx > 0) {
+    const closed = erodeMask(dilateMask(res.fg, w, h, o.closePx), w, h, o.closePx);
+    for (let i = 0; i < n; i++) if (closed[i] && m.region[i]) res.fg[i] = 1;
+  }
+  const { gain } = lightGain(A, B, m.inner);
+  const Bl = linOfLit(cl, B.L, gain, w, h);
+  const soft = erodeMask(m.region, w, h, 2);
+  const peel = peelSurface(Cl, Bl, res.fg, soft, { depthPx: o.peelPx });
+  const depth = insideDistance(peel.fg, w, h, DEEP_SAMPLE_PX + 1);
+  const deep = new Uint8Array(n);
+  for (let i = 0; i < n; i++) deep[i] = depth[i] > DEEP_SAMPLE_PX ? 1 : 0;
+  const em = edgeMatte(Cl, Bl, peel.fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom: deep });
+  return { res: { ...res, fg: peel.fg }, em, peeledPx: peel.peeledPx };
 }
 
 /**
@@ -432,6 +513,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       // Pass A: the sampled frames, carried into the reference box and cropped as they are; the clean look.
       const sampled: Sample[] = [];
       const sampledClean: boolean[] = [];
+      const sampledTimes: number[] = [];
       for (let si = 0; si < prep.samples.length; si++) {
         const t = prep.samples[si];
         const H = hAt(prep.track, t);
@@ -440,14 +522,17 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         if (smp) {
           sampled.push(smp);
           sampledClean.push(prep.cleanSet ? prep.cleanSet[si] : false);
+          sampledTimes.push(t);
         }
         await yieldLoop();
       }
       const invalid = sampled.map((s) => s.valid.map((v) => (v ? 0 : 1)) as Uint8Array);
       let clean2: Float32Array[];
-      let persist: Float32Array | null = null;
-      if (args.moving) ({ clean: clean2, persist } = await cleanLook(sampled, prep.polyRef, rb, yieldLoop, prep.cleanSet ? sampledClean : null));
-      else clean2 = [0, 1, 2].map((c) => maskedMedian(sampled.map((s) => s.planes[c]), invalid, new Float32Array(n), 1));
+      let look: CleanLook | null = null;
+      if (args.moving) {
+        look = await cleanLook(sampled, prep.polyRef, rb, yieldLoop, prep.cleanSet ? sampledClean : null);
+        clean2 = look.clean;
+      } else clean2 = [0, 1, 2].map((c) => maskedMedian(sampled.map((s) => s.planes[c]), invalid, new Float32Array(n), 1));
       const ref = surfaceMasks(prep.polyRef, rb);
       // The parts fixed to the surface, in the reference box: rigid with the track in every sampled frame.
       let rigid: Uint8Array | null = null;
@@ -491,7 +576,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const cw = comp.width;
       const ch = comp.height;
       const k = Math.min(4, Math.max(0.5, ch / 1080));
-      const edgeOpts = { inPx: Math.round(EDGE_IN_PX * k), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)) };
+      const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)) };
       const linearBlend = ci.linear_blending === true;
       const rigidF = rigid ? Float32Array.from(rigid) : null;
       const base = prep.name.replace(/[\\/:*?"<>|]/g, "_");
@@ -515,19 +600,16 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         } else {
           const { fb, rgb: crop } = fc;
           const fn = fb.w * fb.h;
-          const { m, A, B, clean: cl, score: sc } = scoreFrame(fc, clean2, persist, rb);
+          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb);
+          let peeled = 0;
           const Cl = linOf(crop, fb.w, fb.h);
           let res: { fg: Uint8Array; dropped: number; filledPx: number } = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
           let emMoving: EdgeMatteResult | null = null;
           if (args.moving) {
-            res = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border);
-            // The edge: the clean look as lit in this frame, where it holds (the surface's inside).
-            const { gain } = lightGain(A, B, m.inner);
-            // The core (the plate copy) only where the detection is sure: its score, smoothed, over the seed level.
-            const ss = gaussBlur(sc, fb.w, fb.h, 2);
-            const strong = new Uint8Array(fn);
-            for (let i = 0; i < fn; i++) strong[i] = ss[i] > STRONG_SCORE ? 1 : 0;
-            emMoving = edgeMatte(Cl, linOfLit(cl, B.L, gain, fb.w, fb.h), res.fg, erodeMask(m.region, fb.w, fb.h, 2), { ...edgeOpts, strong });
+            const mv = movingMatte({ m, A, B, clean: cl, score: sc }, Cl, edgeOpts);
+            res = mv.res;
+            emMoving = mv.em;
+            peeled = mv.peeledPx;
           }
           // The fixed parts carried into this frame by the track, their outline where it puts it.
           let emFixed: EdgeMatteResult | null = null;
@@ -577,7 +659,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
               }
             }
           }
-          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}) });
+          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r2(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}) });
           if (!best || px > best.px) {
             // The busiest frame for the preview: the occluder as it will sit, magenta where the new surface shows.
             const prevPng = new PNG({ width: fb.w, height: fb.h });
@@ -688,6 +770,12 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       parts_dropped: body.stats.reduce((t, s) => t + s.dropped, 0),
       holes_filled_px: body.stats.reduce((t, s) => t + s.filled, 0),
       soft_edge_px_mean: covered.length ? Math.round(covered.reduce((t, s) => t + s.soft, 0) / covered.length) : 0,
+      fringe_peeled_px: body.stats.reduce((t, s) => t + (s.peeled ?? 0), 0),
+    },
+    // What the track left over and the sharpness the clean look was matched to, over the frames.
+    alignment: {
+      residual_shift_px_max: r2(Math.max(0, ...body.stats.map((s) => s.align_px ?? 0))),
+      frames_sharpened: body.stats.filter((s) => (s.sharpen_px ?? 0) !== 0).length,
     },
     ...(body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r4(body.fixedPx / Math.max(1, body.surfacePx)) } } : {}),
     ...(body.reflFiles.length

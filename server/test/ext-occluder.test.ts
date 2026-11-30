@@ -26,9 +26,13 @@ import {
   maskedQuantile,
   occluderMatte,
   occluderScore,
+  peelSurface,
   polygonMasks,
   reflectionOf,
+  residualShift,
   rigidParts,
+  sharpnessMatch,
+  shiftPlanes,
   smoothFit,
   srgbByte,
   coverEdge,
@@ -39,6 +43,8 @@ import {
 import {
   AeOccluderMatteSchema,
   mergeEdges,
+  movingMatte,
+  persistNear,
   boxOf,
   cleanLook,
   cropFrame,
@@ -373,6 +379,163 @@ describe("the soft edge", () => {
     expect(noSoft.alpha[25 * w + 80]).toBe(1);
     expect(noSoft.r[25 * w + 80]).toBeCloseTo(C.r[25 * w + 80], 6);
     expect(noSoft.alpha[10 * w + 80]).toBe(0);
+  });
+});
+
+// ---------- the U-Haul failures: a solid inside, the fringe peeled, the track's and the look's leftovers ----------
+
+describe("a person in front of busy print (U-Haul)", () => {
+  it("each frame's level of difference comes from the samples near it, else the shot's", () => {
+    const n = 4;
+    const look = {
+      clean: [new Float32Array(n), new Float32Array(n), new Float32Array(n)],
+      persist: Float32Array.from([9, 9, 9, 9]),
+      levels: [0, 1, 2, 3, 4, 5].map((k) => Float32Array.from([k, k, k, 10 * k])),
+      out: [0, 1, 2, 3, 4, 5].map((k) => Uint8Array.from([0, 0, 0, k === 1 ? 1 : 0])),
+    };
+    const times = [0, 1, 2, 3, 10, 11];
+    // Near t = 1: samples 0-2 (and 3 at 2 s off... within 1.5 s: 0, 1, 2); spot 3 has only 0 and 2 left: the shot's.
+    const p = persistNear(look, times, 1);
+    expect(p[0]).toBeCloseTo(1.6, 5);
+    expect(p[3]).toBe(9);
+    // Far from any 3 samples: the shot's level.
+    expect(persistNear(look, times, 6)).toBe(look.persist);
+  });
+
+  const w = 120;
+  const h = 90;
+  const RED = [0.6, 0.03, 0.03];
+  const BLONDE = [0.62, 0.45, 0.25];
+  const BROWN = [0.3, 0.18, 0.09];
+  const hair = (x: number, y: number) => ((x + y) % 5 < 2 ? BROWN : BLONDE);
+  const mix = (a: number[], b: number[], t: number) => a.map((v, c) => t * v + (1 - t) * b[c]);
+
+  it("the surface's fringe the matte took in is peeled off its outline; hair that matches the surface inside stays", () => {
+    // A red panel; hair from x 40 on, a mixed strip (blonde strands over red) at x 37-39, pure red at x 30-36. The
+    // detected matte stands proud of the hair from x 30. Deep inside the hair, at x 100-103, it looks like the panel
+    // (far enough from the fringe that the panel's red is not one of the hair's colours there).
+    const B = lin(w, h, () => RED);
+    const C = lin(w, h, (x, y) => (x >= 40 ? (x >= 100 && x < 104 && y >= 40 && y < 44 ? RED : hair(x, y)) : x >= 37 ? mix(BLONDE, RED, 0.3) : RED));
+    const M = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 30; x < w; x++) M[y * w + x] = 1;
+    const p = peelSurface(C, B, M, new Uint8Array(w * h).fill(1), { depthPx: 16 });
+    expect(p.peeledPx).toBeGreaterThan(0);
+    for (const x of [30, 33, 36, 38]) expect(p.fg[45 * w + x]).toBe(0);
+    for (const x of [41, 55, 101]) expect(p.fg[45 * w + x]).toBe(1);
+  });
+
+  it("a mid-tone strand over dark print is not peeled as a mix of a light strand and the print", () => {
+    const NAVY = [0.02, 0.03, 0.09];
+    const LIGHT = [0.85, 0.7, 0.45];
+    const MID = mix(LIGHT, NAVY, 0.45);
+    const B = lin(w, h, () => NAVY);
+    // Light and mid-tone hair over navy letters; the mid tone is one of the hair's own colours deep inside.
+    const C = lin(w, h, (x, y) => (x >= 30 ? ((x + y) % 4 < 2 ? LIGHT : MID) : NAVY));
+    const M = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 30; x < w; x++) M[y * w + x] = 1;
+    const p = peelSurface(C, B, M, new Uint8Array(w * h).fill(1), { depthPx: 16 });
+    for (const x of [30, 31, 33, 36]) expect(p.fg[45 * w + x]).toBe(1);
+  });
+
+  it("the residual shift the track leaves is found per block and spread; a covered block takes its neighbours'", () => {
+    const W = 160;
+    const H = 128;
+    const f = (x: number, y: number) => 50 + 20 * Math.sin(0.35 * x) * Math.cos(0.29 * y) + 10 * Math.sin(0.13 * x + 0.21 * y);
+    const BL = new Float32Array(W * H);
+    const AL = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        BL[y * W + x] = f(x, y);
+        // The frame is the look moved by (-2, +1): the look is sampled 2 px right, 1 px up of each frame pixel.
+        AL[y * W + x] = x >= 64 && x < 96 && y >= 32 && y < 64 ? 20 : f(x + 2, y - 1);
+      }
+    }
+    const inside = new Uint8Array(W * H).fill(1);
+    const s = residualShift(AL, BL, W, H, inside, 32);
+    expect(s.matched).toBeGreaterThan(s.blocks / 2);
+    const at = (x: number, y: number) => [s.dx[y * W + x], s.dy[y * W + x]];
+    for (const [x, y] of [[40, 40], [120, 100], [80, 48]] as Array<[number, number]>) {
+      expect(at(x, y)[0]).toBeCloseTo(2, 0);
+      expect(at(x, y)[1]).toBeCloseTo(-1, 0);
+    }
+    const moved = shiftPlanes([BL], s, W, H)[0];
+    let err = 0;
+    let k = 0;
+    for (let y = 8; y < H - 8; y++) for (let x = 8; x < W - 8; x++) if (!(x >= 60 && x < 100 && y >= 28 && y < 68)) {
+      err += Math.abs(moved[y * W + x] - AL[y * W + x]);
+      k++;
+    }
+    expect(err / k).toBeLessThan(1);
+  });
+
+  it("a head over print that matches it in places stays solid inside; only its outline is soft", () => {
+    // The U-Haul failure: hair over a poster of the same tans, so colour alone read most of the head as see-through.
+    const W = 140;
+    const H = 110;
+    const n = W * H;
+    const TAN = [0.42, 0.3, 0.18];
+    const poster = (x: number, y: number) => ((x >> 3) + (y >> 3)) % 2 ? TAN : [0.2, 0.25, 0.5];
+    const inHead = (x: number, y: number) => (x - 70) ** 2 + (y - 75) ** 2 < 40 * 40;
+    // The hair: tan where the poster is tan (the coincidence), striped elsewhere.
+    const head = (x: number, y: number) => (poster(x, y) === TAN ? TAN : (x + y) % 4 < 2 ? [0.6, 0.45, 0.26] : [0.3, 0.2, 0.1]);
+    const Cl = lin(W, H, (x, y) => (inHead(x, y) ? head(x, y) : poster(x, y)));
+    const Bl = lin(W, H, poster);
+    const toSrgb = (L: LinRgb) => Array.from({ length: 3 }, (_, c) => Float32Array.from((c === 0 ? L.r : c === 1 ? L.g : L.b), (v) => srgbByte(v)));
+    const cl = toSrgb(Bl);
+    const rgbC = toSrgb(Cl);
+    const inter = (p: Float32Array[]) => {
+      const o = new Uint8Array(n * 3);
+      for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) o[i * 3 + c] = p[c][i];
+      return o;
+    };
+    const A = labOf(inter(rgbC), W, H);
+    const B = labOf(inter(cl), W, H);
+    // The surface inside the box, as the tool crops it; the head comes in over its bottom edge.
+    const m = surfaceMasks([[10, 10], [W - 10, 10], [W - 10, H - 10], [10, H - 10]], { x0: 0, y0: 0, w: W, h: H });
+    // The score: high over the head where it differs, low where it matches the poster (as the real one is).
+    const score = new Float32Array(n);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) score[y * W + x] = inHead(x, y) ? (poster(x, y) === TAN ? 0.9 : 3) : 0;
+    const mv = movingMatte({ m, A, B, clean: cl, score }, Cl, { inPx: 3, outPx: 4, peelPx: 16, closePx: 5 });
+    let holes = 0;
+    let inside = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if ((x - 70) ** 2 + (y - 75) ** 2 >= 34 * 34 || y >= H - 16) continue;
+        inside++;
+        const a = mv.em.core[y * W + x] ? 1 : mv.em.alpha[y * W + x];
+        if (a < 0.9) holes++;
+      }
+    }
+    expect(inside).toBeGreaterThan(1200);
+    expect(holes / inside).toBeLessThan(0.01);
+    // Outside the head the poster stays clear.
+    expect(mv.em.core[20 * W + 10]).toBe(0);
+    expect(mv.em.alpha[20 * W + 10]).toBe(0);
+  });
+
+  it("a flat surface has nothing to align on: no shift", () => {
+    const n = 64 * 64;
+    const s = residualShift(new Float32Array(n).fill(70), new Float32Array(n).fill(70), 64, 64, new Uint8Array(n).fill(1));
+    expect(s.matched).toBe(0);
+    expect(s.maxPx).toBe(0);
+  });
+
+  it("the sharper of the frame and the clean look is blurred to the other's sharpness", () => {
+    const W = 96;
+    const H = 96;
+    const sharp = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) sharp[y * W + x] = ((x >> 2) + (y >> 3)) % 2 ? 80 : 30;
+    const soft = gaussBlur(sharp, W, H, 1.4);
+    const inside = new Uint8Array(W * H).fill(1);
+    const a = sharpnessMatch(sharp, soft, W, H, inside);
+    expect(a.sigmaB).toBe(0);
+    expect(a.sigmaA).toBeGreaterThanOrEqual(1);
+    expect(a.sigmaA).toBeLessThanOrEqual(1.9);
+    const b = sharpnessMatch(soft, sharp, W, H, inside);
+    expect(b.sigmaA).toBe(0);
+    expect(b.sigmaB).toBeGreaterThanOrEqual(1);
+    const same = sharpnessMatch(sharp, sharp, W, H, inside);
+    expect(same).toEqual({ sigmaA: 0, sigmaB: 0 });
   });
 });
 
