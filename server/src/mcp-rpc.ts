@@ -90,7 +90,7 @@ export const SUPPORTED_PROTOCOL_VERSIONS = LEGACY_PROTOCOL_VERSIONS;
 export const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 export const SERVER_NAME = "chroma-ae-mcp";
 // Kept equal to the repo's VERSION file (test/version.test.ts checks).
-export const SERVER_VERSION = "0.9.0";
+export const SERVER_VERSION = "0.9.1";
 
 export type JsonRpcId = string | number | null;
 
@@ -271,7 +271,7 @@ async function handleModern(
       return done(cacheable({ tools: listTools(toolset) }, "private"));
 
     case "tools/call":
-      // No elicitation: this revision has no server-to-client requests, so ae_ask_user falls back to the panel.
+      // No elicitation: this revision has no server-to-client requests, so ae_ask_user hands its question back to be asked in the chat.
       return settle(await toolsCall(id, params, ctx, toolset, label, notify, false, onCallStart));
 
     case "prompts/list":

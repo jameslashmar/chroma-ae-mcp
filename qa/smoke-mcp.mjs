@@ -415,8 +415,8 @@ async function main() {
   r = await call("ae_motion_review", { comp_id: COMP });
   check("ae_motion_review (after)", r.ok && r.counts?.medium === 0, `${r.counts?.medium} medium, ${r.counts?.low} low`);
 
-  // Ask for an ease the way an agent would, answer it the way the panel does
-  // (POST /ask/answer), collect the answer, and apply the curve.
+  // Ask for an ease the way an agent would: the question comes back to be asked in the chat
+  // (never in the panel), with each option's curve; the chosen curve is then applied.
   r = await call("ae_ask_user", {
     question: "QA smoke: which ease?",
     kind: "ease",
@@ -426,16 +426,14 @@ async function main() {
     ],
     wait_seconds: 0,
   });
-  const askId = r.ask_id;
-  const answered = await postMcp({ id: askId, choice_ids: ["in_out"], curve: [0.42, 0, 0.58, 1] }, "/ask/answer");
-  r = await call("ae_ask_user", { ask_id: askId, wait_seconds: 0 });
+  const askedCurve = r.options?.find((o) => o.id === "in_out")?.curve;
   check(
     "ae_ask_user",
-    answered?.ok === true && r.status === "answered" && r.chosen?.[0]?.id === "in_out" && r.edited === false,
-    `${r.status}, curve ${JSON.stringify(r.curve)}`
+    r.status === "ask_in_chat" && JSON.stringify(askedCurve) === JSON.stringify([0.42, 0, 0.58, 1]) && /question block/.test(String(r.message)) && r.ask_id === undefined,
+    `${r.status}, curve ${JSON.stringify(askedCurve)}`
   );
 
-  r = await call("ae_set_keyframe_ease", { comp_id: COMP, layer: dot, path: ["ADBE Transform Group", "ADBE Position"], ease: { curve: r.curve ?? [0.42, 0, 0.58, 1] }, expect });
+  r = await call("ae_set_keyframe_ease", { comp_id: COMP, layer: dot, path: ["ADBE Transform Group", "ADBE Position"], ease: { curve: askedCurve ?? [0.42, 0, 0.58, 1] }, expect });
   check(
     "ae_set_keyframe_ease (curve)",
     r.applied && r.receipt?.matches === true && r.segments?.length === 2 && r.checkpoint?.status === want("reused"),

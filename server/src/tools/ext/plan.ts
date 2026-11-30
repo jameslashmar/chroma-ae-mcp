@@ -11,8 +11,8 @@
  * passes the intent and the layer names it mentions; this tool adds what only the project knows.
  *
  * Questions follow the user's choice in the panel ("Ask first", off by default): off, no question
- * is asked and the defaults are used and listed as assumptions; on, the agent asks them (choices
- * through ae_ask_user, open ones in the chat), one at a time, and calls ae_plan again with answers.
+ * is asked and the defaults are used and listed as assumptions; on, the agent asks them in the chat
+ * as question blocks (never in the panel: the user's rule) and calls ae_plan again with answers.
  */
 
 import { z } from "zod";
@@ -451,7 +451,7 @@ export function buildPlan(args: AePlanArgs, ctx: PlanContext, askFirst: boolean)
 
   const next = askFirst
     ? open.length
-      ? "Ask these in the user's language, one at a time: choice and ease questions with ae_ask_user (question and options as given, kind 'ease' for feel), open ones in the chat. Skip any the request already answers. Then call ae_plan again with answers {id: value}, or go ahead with the defaults for the ones left."
+      ? "Ask these in the chat, in the user's language, never in the Chroma panel: as question blocks with your client's question tool if it has one (in Claude Code, AskUserQuestion, up to 4 questions per call: each question with its options as the choices, its default first and marked as recommended; for an ease question put each curve's numbers in its option's description), otherwise as a short numbered list; a question with more than 4 options does not fit a question block, so ask that one as a short numbered list in the same message, default first, without cutting options; open questions (no options) as plain questions in the same message. Skip any the request already answers. Then call ae_plan again with answers {id: value}, or go ahead with the defaults for the ones left."
       : "Nothing left to ask: go ahead with the plan."
     : "Ask first is off (the user's choice in the Chroma panel): ask nothing. Go ahead with the plan; where the request already says what an assumption covers (a feel, a length), follow the request. Tell the user the assumptions you kept in one short line, so they can correct you.";
 
@@ -481,7 +481,7 @@ export const planTools: ToolDefinition<any>[] = [
     name: "ae_plan",
     description:
       "Call it first for a new task. Pass the user's request (their words and language), the intent you read in it, and the layer names it mentions. It reads the open project once and returns: what it took the request to mean (comp and layers resolved from the active comp and the selection), a plan of steps with the tool for each, extras worth offering (marked try: safe to run, or ask: offer first), and hazards. " +
-      "Pass `answers` for anything the request already settles (a feel, a length: {feel: 'snappy'}). Questions follow the user's choice in the Chroma panel (Ask first, off by default). Off: questions is empty and the defaults are listed as assumptions; go ahead and tell the user them in one line. On: questions lists what would change the work, each with options from the project and a default; ask them one at a time (ae_ask_user for choices, the chat for open ones), then call again with answers to get the plan with them. Read-only: it never changes the project.",
+      "Pass `answers` for anything the request already settles (a feel, a length: {feel: 'snappy'}). Questions follow the user's choice in the Chroma panel (Ask first, off by default). Off: questions is empty and the defaults are listed as assumptions; go ahead and tell the user them in one line. On: questions lists what would change the work, each with options from the project and a default; ask them in the chat as question blocks (your question tool, such as AskUserQuestion; never in the panel), then call again with answers to get the plan with them. Read-only: it never changes the project.",
     schema: AePlanSchema,
     handler: async (args: AePlanArgs, ctx: ToolContext) => {
       const answered = args.answers?.comp;

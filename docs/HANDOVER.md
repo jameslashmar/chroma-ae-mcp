@@ -55,6 +55,16 @@
 - **CI.** The push of `ae_screen_foreground` failed the coverage gate (lines 93.98% of 94). Its whole flow is now tested through a fake bridge: lines at 94.47%, functions at 97.43%.
 - **Live evidence for #24** still needs a run of `qa/live-evidence.mjs` in an empty, unsaved project. That means closing the HCW test project, so it waits for Emre's OK.
 
+## Questions in the chat, never in the panel, 2026-11-30 (`fix/questions-in-chat`)
+
+- Emre's rule: no question appears in the Chroma panel. James (AEC4D Pro sending C4D data, no AI in use) got AE's "second script was not run" warning as an "After Effects asks" card. `ae_ask_user` returns `ask_in_chat` (or asks through elicitation); popups no call of ours raised are left to the user; `ae_plan` asks in the chat as question blocks. The service runs no script in AE while idle (asset watch and the timed save are off by default), so the warning was most likely AEC4D's own; a popup left open blocks AE's scripting, which fits "script still running".
+- Live: 591/591 on AE 26.2.1 (qa/evidence/280178f6022f.json).
+- Follow-up on main (Jay's review, merged as `a796557`): a question block takes 2 to 4 options (Claude Code's AskUserQuestion), but `ae_ask_user` allows 8, `ae_variants` 6, and `ae_plan` / `ae_learn_taste` can hand back more. `ask_in_chat` now says to ask more than 4 options as a numbered list without cutting any, and `ae_plan`'s ask-first instruction and ae-live-session §7 say the same. Text only; not run live.
+
+## Render queue: a failed template no longer leaves an item behind, 2026-11-30
+
+- Found on the Mac (0.9.0, AE 26.3): `ae_render_queue_add` with an Output Module template the machine lacks ("*EXR RGBA +DWAA") returned outcome `unknown` and left a queued item with AE's default output module (H.264). `rqAdd` added the item before applying the templates. It now checks `item.templates` / `om.templates` first, and on any failure removes the item and refuses: `template_not_found` (naming the installed templates) or `rq_add_failed`, outcome `not_applied`. If the item cannot be removed, the outcome stays `unknown`. Unit tests in `host-jsx.test.ts` (fake AE's `applyTemplate` now throws like AE's); not run live yet.
+
 ## macOS and Windows live checks, 2026-11-22 (`mac/live-fixes-2026-11-22`)
 
 ### Where it is

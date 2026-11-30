@@ -1,6 +1,6 @@
 /**
  * ae_ask_user through the client's own UI (MCP elicitation/create) when the client handles it,
- * and the panel otherwise.
+ * and otherwise handed back to be asked in the chat (never in the panel).
  */
 
 import { describe, expect, it } from "vitest";
@@ -58,18 +58,18 @@ describe("ae_ask_user through elicitation", () => {
     expect(body).toMatchObject({ status: "no_answer", via: "elicitation" });
   });
 
-  it("a client that refuses the request falls back to the panel", async () => {
-    // The refusal arrives at once; the panel then waits wait_seconds (1 s here) and reports the question as queued.
+  it("a client that refuses the request gets the question back to ask in the chat", async () => {
     const { body } = await run(() => ({ error: { code: -32601, message: "no elicitation here" } }), { wait_seconds: 1 });
     expect(body.via).toBeUndefined();
-    expect(body.status).toBe("waiting"); // queued in the panel
+    expect(body.status).toBe("ask_in_chat");
+    expect(body.options.map((o: { id: string }) => o.id)).toEqual(["a", "b"]);
   });
 
-  it("multi_select, pictures and clients without elicitation use the panel and send no request", async () => {
+  it("multi_select and clients without elicitation send no request and come back to be asked in the chat", async () => {
     for (const [extra, el] of [[{ multi_select: true, wait_seconds: 0 }, true], [{ wait_seconds: 0 }, false]] as const) {
       const { body, sent } = await run(() => ({ result: { action: "accept", content: { choice: "a" } } }), extra, el);
       expect(sent.some((m) => m.method === "elicitation/create")).toBe(false);
-      expect(body.status).toBe("waiting");
+      expect(body.status).toBe("ask_in_chat");
     }
   });
 });

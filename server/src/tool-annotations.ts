@@ -27,7 +27,7 @@ export interface ToolAnnotations {
 const SIDE_EFFECTS = new Set([
   "ae_acknowledge", // clears a quarantine entry
   "ae_auto_checkpoint", // changes the setting when given values
-  "ae_ask_user", // opens the panel and waits for the user
+  "ae_ask_user", // asks the user (in the client or, through the agent, in the chat)
   "ae_taste",
   "ae_taste_baseline",
   "ae_learn_taste",

@@ -171,9 +171,9 @@ The popup **names no font**. Known causes, none of which this server can see dir
 The popup blocks scripts: until it is answered, AE-touching tools wait, or fail with "After Effects
 is busy: a popup is open ..." and tell you to read `ae_dialogs`. The panel's watcher also reads new
 popups. A one-button OK popup raised by one of our own operations is pressed at once and reported on
-the next tool result under `popups`; anything else is put to the user in the panel (and in the
-client too, for a client on an older MCP revision that declared elicitation). Popups are never
-suppressed.
+the next tool result under `popups`; anything else one of our calls raised is put to the user in the
+chat (in the client's own prompt for a client on an older MCP revision that declared elicitation,
+otherwise by you as a question block), never in the panel. Popups are never suppressed.
 
 What you do:
 1. Do not retry in a loop. Call `ae_status` (it answers at once) and `ae_dialogs` (read-only).

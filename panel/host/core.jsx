@@ -2010,17 +2010,60 @@
     return { path: f.fsName, time: t, width: c.width, height: c.height };
   };
 
+  // Throws template_not_found when `owner.templates` (a render queue item's or an output module's) lacks
+  // `name`. When the list cannot be read, it says nothing and applyTemplate decides.
+  function requireTemplate(owner, name, what) {
+    var list = [];
+    try {
+      var names = owner.templates;
+      for (var i = 0; i < names.length; i++) list.push(String(names[i]));
+    } catch (eList) {
+      return;
+    }
+    for (var j = 0; j < list.length; j++) {
+      if (list[j] === name) return;
+    }
+    var shown = [];
+    for (var k = 0; k < list.length; k++) {
+      if (list[k].indexOf("_HIDDEN") !== 0) shown.push(list[k]);
+    }
+    var e = new Error("After Effects has no " + what + " template named \"" + name + "\" on this machine. Installed: " + shown.join(", ") + ".");
+    e.__code = "template_not_found";
+    throw e;
+  }
+
   A.rqAdd = function (args) {
     assertGuard(args.expect);
     var c = requireComp(args.comp_id);
     var rq = app.project.renderQueue;
-    // Outside an undo group: say the project is being touched, so a failing template is not reported as not_applied.
+    var before = rq.numItems;
+    // Outside an undo group: say the project is being touched, so a failure that leaves the item in is reported as unknown.
     A.touch();
     var item = rq.items.add(c);
-    if (args.render_settings_template) item.applyTemplate(args.render_settings_template);
-    var om = item.outputModule(1);
-    if (args.output_module_template) om.applyTemplate(args.output_module_template);
-    om.file = new File(args.output_path);
+    var om;
+    try {
+      if (args.render_settings_template) {
+        requireTemplate(item, args.render_settings_template, "Render Settings");
+        item.applyTemplate(args.render_settings_template);
+      }
+      om = item.outputModule(1);
+      if (args.output_module_template) {
+        requireTemplate(om, args.output_module_template, "Output Module");
+        om.applyTemplate(args.output_module_template);
+      }
+      om.file = new File(args.output_path);
+    } catch (e) {
+      // Take the half-made item out again: left in, it would render with AE's default output module.
+      var removed = false;
+      try {
+        item.remove();
+        removed = rq.numItems === before;
+      } catch (eRemove) {
+        removed = false;
+      }
+      if (removed) A.refuse(e.__code || "rq_add_failed", String(e.message || e) + " The new Render Queue item was removed again; nothing was added.");
+      throw e;
+    }
     return { index: rq.numItems, comp_id: c.id, output: om.file.fsName };
   };
 

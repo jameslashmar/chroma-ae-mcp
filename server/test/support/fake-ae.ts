@@ -862,12 +862,21 @@ function makeRenderQueue() {
   return {
     items: Object.assign(items, {
       add(comp: FakeComp) {
-        const item = {
+        // Like AE: applyTemplate throws on a name it doesn't have, after the item is already in the queue.
+        const apply = (list: string[], target: { applied: string | null }) => (name: string) => {
+          if (!list.includes(name)) throw new Error(`Unable to apply template "${name}"`);
+          target.applied = name;
+        };
+        const om: any = { templates: OM_TEMPLATES, applied: null, file: null };
+        om.applyTemplate = apply(OM_TEMPLATES, om);
+        const item: any = {
           comp,
           templates: RS_TEMPLATES,
-          outputModule: () => ({ templates: OM_TEMPLATES }),
+          applied: null,
+          outputModule: () => om,
           remove: () => items.splice(items.indexOf(item), 1),
         };
+        item.applyTemplate = apply(RS_TEMPLATES, item);
         items.push(item);
         return item;
       },

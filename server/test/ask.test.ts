@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AskStore, validCurve } from "../src/asks.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { AeAskUserSchema, askTools, checkImagePath, PANEL_EXTENSION_ID } from "../src/tools/ext/ask.js";
+import { AeAskUserSchema, askTools, checkImagePath } from "../src/tools/ext/ask.js";
 import { ALL_TOOLS } from "../src/tools/registry.js";
 
 const tool = askTools.find((t) => t.name === "ae_ask_user")!;
@@ -115,68 +115,74 @@ describe("ae_ask_user", () => {
     expect(ALL_TOOLS.some((t) => t.name === "ae_ask_user")).toBe(true);
   });
 
-  it("opens the panel, waits, and reports the chosen ease with its final curve", async () => {
+  it("never puts a question in the panel: an ease comes back to be asked in the chat, with its curves", async () => {
     const store = new AskStore();
     const { ctx, opened } = ctxWith(store);
     const args = AeAskUserSchema.parse({ question: "Ease?", kind: "ease", options: EASE_OPTIONS, context: "Box > Position" });
-    const pending = tool.handler(args, ctx);
-    await new Promise((r) => setTimeout(r, 5));
-    const [q] = store.open();
-    expect(q).toMatchObject({ question: "Ease?", kind: "ease", context: "Box > Position", multi_select: false, allow_other: true });
-    expect(opened).toEqual([PANEL_EXTENSION_ID]);
-
-    store.answer(q.id, { choice_ids: ["snappy"], curve: [0.2, 0, 0.1, 1.1] });
-    const out = await pending;
+    const out = await tool.handler(args, ctx);
+    expect(store.open()).toHaveLength(0);
+    expect(opened).toEqual([]);
     expect(out).toMatchObject({
-      status: "answered",
-      ask_id: q.id,
-      chosen: [{ id: "snappy", label: "Snappy" }],
-      curve: [0.2, 0, 0.1, 1.1],
-      edited: true,
+      status: "ask_in_chat",
+      question: "Ease?",
+      context: "Box > Position",
+      kind: "ease",
+      multi_select: false,
+      allow_other: true,
+      options: [
+        { id: "gentle", label: "Gentle", curve: [0.25, 0.1, 0.25, 1] },
+        { id: "snappy", label: "Snappy", curve: [0.2, 0, 0, 1] },
+      ],
     });
-    expect(out.next).toMatch(/ae_set_keyframe_ease/);
+    expect(out.message).toMatch(/question block/);
+    expect(out.message).toMatch(/not in After Effects/);
+    expect(out.message).toMatch(/ae_set_keyframe_ease/);
   });
 
-  it("says when the curve is the option's own", async () => {
+  it("hands back a plain choice, several answers or pictures to ask in the chat when the client takes no questions", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ask-"));
+    tmpDirs.push(dir);
+    const png = path.join(dir, "variant.png");
+    fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     const store = new AskStore();
-    const { ctx } = ctxWith(store);
-    const pending = tool.handler(AeAskUserSchema.parse({ question: "Ease?", kind: "ease", options: EASE_OPTIONS }), ctx);
-    await new Promise((r) => setTimeout(r, 5));
-    store.answer(store.open()[0].id, { choice_ids: ["gentle"], curve: [0.25, 0.1, 0.25, 1] });
-    await expect(pending).resolves.toMatchObject({ edited: false });
+    const { ctx, opened } = ctxWith(store);
+    const plain = await tool.handler(AeAskUserSchema.parse({ question: "How long?", options: [{ id: "a", label: "2 s", description: "Short" }, { id: "b", label: "3 s" }] }), ctx);
+    expect(plain).toMatchObject({ status: "ask_in_chat", kind: "choice", options: [{ id: "a", label: "2 s", description: "Short" }, { id: "b", label: "3 s" }] });
+    const multi = await tool.handler(AeAskUserSchema.parse({ question: "Which?", multi_select: true, options: [{ id: "a", label: "A" }, { id: "b", label: "B", image_path: png }] }), ctx);
+    expect(multi).toMatchObject({ status: "ask_in_chat", multi_select: true, options: [{ id: "a" }, { id: "b", image_path: png }] });
+    expect(multi.message).toMatch(/picture/);
+    expect(store.open()).toHaveLength(0);
+    expect(opened).toEqual([]);
   });
 
-  it("returns 'waiting' when the wait runs out, and collects the answer later by ask_id", async () => {
-    const store = new AskStore();
-    const { ctx } = ctxWith(store);
-    const first = await tool.handler(
-      AeAskUserSchema.parse({ question: "How long?", options: [{ id: "a", label: "2 s" }, { id: "b", label: "3 s" }], wait_seconds: 0 }),
-      ctx
-    );
-    expect(first).toMatchObject({ status: "waiting" });
-    store.answer(first.ask_id, { choice_ids: ["a"] });
-    const later = await tool.handler(AeAskUserSchema.parse({ ask_id: first.ask_id, wait_seconds: 0 }), ctx);
-    expect(later).toMatchObject({ status: "answered", chosen: [{ id: "a", label: "2 s" }] });
+  // AskUserQuestion takes 2 to 4 options; ae_ask_user allows 8 and ae_variants 6.
+  it("asks more than 4 options as a numbered list, keeping every option", async () => {
+    const { ctx } = ctxWith(new AskStore());
+    const four = Array.from({ length: 4 }, (_, i) => ({ id: `o${i}`, label: `Option ${i}` }));
+    const six = Array.from({ length: 6 }, (_, i) => ({ id: `o${i}`, label: `Option ${i}` }));
+    const fits = await tool.handler(AeAskUserSchema.parse({ question: "Which?", options: four }), ctx);
+    expect(fits.message).toMatch(/one question block/);
+    expect(fits.message).not.toMatch(/more than a question block takes/);
+    const many = await tool.handler(AeAskUserSchema.parse({ question: "Which?", options: six }), ctx);
+    expect(many.options).toHaveLength(6);
+    expect(many.message).toMatch(/It has 6 options, more than a question block takes \(AskUserQuestion: 2 to 4\), so ask it as a short numbered list/);
+    expect(many.message).toMatch(/Do not cut options/);
+    expect(many.message).not.toMatch(/one question block/);
+  });
+
+  it("answers an old ask_id call clearly: nothing is kept to wait for", async () => {
+    const { ctx } = ctxWith(new AskStore());
     await expect(tool.handler(AeAskUserSchema.parse({ ask_id: "ask_missing" }), ctx)).resolves.toMatchObject({
       ok: false,
       error: "unknown_ask_id",
     });
   });
 
-  it("reports a dismissal", async () => {
-    const store = new AskStore();
-    const { ctx } = ctxWith(store);
-    const pending = tool.handler(AeAskUserSchema.parse({ question: "How long?", options: [{ id: "a", label: "2 s" }, { id: "b", label: "3 s" }] }), ctx);
-    await new Promise((r) => setTimeout(r, 5));
-    store.answer(store.open()[0].id, { dismissed: true });
-    await expect(pending).resolves.toMatchObject({ status: "dismissed" });
-  });
-
-  it("needs the panel-hosted MCP", async () => {
+  it("works without the panel-hosted MCP too", async () => {
     const { ctx } = ctxWith(undefined);
     await expect(
       tool.handler(AeAskUserSchema.parse({ question: "Q?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }), ctx)
-    ).resolves.toMatchObject({ ok: false, error: "panel_unavailable" });
+    ).resolves.toMatchObject({ status: "ask_in_chat", question: "Q?" });
   });
 
   it("validates the arguments", () => {

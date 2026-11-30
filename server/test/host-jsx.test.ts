@@ -323,6 +323,69 @@ describe("inventory.jsx", () => {
   });
 });
 
+describe("core.jsx rqAdd", () => {
+  const caught = (fn: () => unknown): any => {
+    try {
+      fn();
+    } catch (e) {
+      return e;
+    }
+    throw new Error("expected a throw");
+  };
+
+  it("adds the comp with both templates and the output file", () => {
+    const { project, comp } = scene();
+    const { A } = loadHost(project, []);
+    const r = A.rqAdd({ comp_id: comp.id, output_path: "C:/r/main.mov", render_settings_template: "Best Settings", output_module_template: "Lossless", expect: GUARD });
+    expect(r).toMatchObject({ index: 1, comp_id: comp.id, output: "C:/r/main.mov" });
+    const item = project.renderQueue.item(1) as any;
+    expect(item.applied).toBe("Best Settings");
+    expect(item.outputModule().applied).toBe("Lossless");
+  });
+
+  // macOS 2026-11-30: a template the Mac lacked left a queued item behind with AE's default output module.
+  it("refuses a template AE doesn't have, names the installed ones, and leaves no item behind", () => {
+    const { project, comp } = scene();
+    const { A } = loadHost(project, []);
+    const om = caught(() => A.rqAdd({ comp_id: comp.id, output_path: "C:/r/x.exr", output_module_template: "*EXR RGBA +DWAA", expect: GUARD }));
+    expect(om.__refused).toBe(true);
+    expect(om.__code).toBe("template_not_found");
+    expect(om.message).toMatch(/no Output Module template named "\*EXR RGBA \+DWAA".*Installed: Lossless, AIFF 48kHz, High Quality with Alpha\..*removed again/);
+    expect(project.renderQueue.numItems).toBe(0);
+    const rs = caught(() => A.rqAdd({ comp_id: comp.id, output_path: "C:/r/x.mov", render_settings_template: "Nope", expect: GUARD }));
+    expect(rs.__code).toBe("template_not_found");
+    expect(rs.message).toMatch(/no Render Settings template named "Nope"/);
+    expect(project.renderQueue.numItems).toBe(0);
+  });
+
+  it("removes the item when applyTemplate fails though the list can't be read, and reports unknown when removal fails", () => {
+    const { project, comp } = scene();
+    const { A } = loadHost(project, []);
+    const add = project.renderQueue.items.add.bind(project.renderQueue.items);
+    (project.renderQueue.items as any).add = (c: FakeComp) => {
+      const item = add(c);
+      const om = item.outputModule();
+      Object.defineProperty(om, "templates", { get: () => { throw new Error("unreadable"); } });
+      return item;
+    };
+    const e1 = caught(() => A.rqAdd({ comp_id: comp.id, output_path: "C:/r/x.exr", output_module_template: "Missing", expect: GUARD }));
+    expect(e1.__refused).toBe(true);
+    expect(e1.__code).toBe("rq_add_failed");
+    expect(e1.message).toMatch(/Unable to apply template "Missing".*removed again/);
+    expect(project.renderQueue.numItems).toBe(0);
+
+    (project.renderQueue.items as any).add = (c: FakeComp) => {
+      const item = add(c);
+      item.remove = () => { throw new Error("locked"); };
+      return item;
+    };
+    const e2 = caught(() => A.rqAdd({ comp_id: comp.id, output_path: "C:/r/x.exr", output_module_template: "Missing", expect: GUARD }));
+    expect(e2.__refused).toBeUndefined();
+    expect(A.formatError(e2)).toMatchObject({ touched: true });
+    expect(project.renderQueue.numItems).toBe(1);
+  });
+});
+
 describe("core.jsx paged reads", () => {
   it("filters project items by kind, name and missing footage, sorted and paged", () => {
     const project = new FakeProject();

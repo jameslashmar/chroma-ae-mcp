@@ -867,11 +867,11 @@ export const AeTasteRulesSchema = z
       .string()
       .min(1)
       .optional()
-      .describe("For 'save': the ask_id of the answered ae_ask_user question built from ae_learn_taste's `ask`. Each rule_id must be among the options the user chose."),
+      .describe("For 'save', an older route: the ask_id of an answered question the server kept. Questions are now asked in the chat and none are kept, so pass confirmed_in_chat instead."),
     confirmed_in_chat: z
       .boolean()
       .optional()
-      .describe("For 'save' when the question could not go through ae_ask_user: true only if the user said yes to exactly these rules in the chat."),
+      .describe("For 'save': true only if the user chose exactly these rules when asked in the chat (ae_ask_user hands the question back as ask_in_chat)."),
   })
   .refine((v) => v.action === "list" || (v.rule_ids !== undefined && v.rule_ids.length > 0), { message: "save and forget need rule_ids." })
   .refine((v) => v.action !== "save" || v.ask_id !== undefined || v.confirmed_in_chat === true, {
@@ -1039,7 +1039,7 @@ async function learnHandler(args: z.infer<typeof AeLearnTasteSchema>, ctx: ToolC
   } else if (!record && proposals.some((r) => r.worth_asking)) {
     next = "This review was not recorded (record false), so its rules cannot be saved. Review again with record true, then ask the user.";
   } else if (askable.length > 0) {
-    next = "Pass `ask` to ae_ask_user. Then save the chosen rules with ae_taste_rules { action: 'save', rule_ids, ask_id }. Do not save anything the user did not choose.";
+    next = "Put `ask` to the user in the chat (ae_ask_user hands it back ready to ask as a question block, several answers allowed). Then save the rules they chose with ae_taste_rules { action: 'save', rule_ids, confirmed_in_chat: true }. Do not save anything the user did not choose.";
   } else {
     next = "No rule is confident enough to ask about yet. Rules marked low are kept as evidence and gain confidence when more reviews agree. Don't act on them.";
   }
@@ -1246,7 +1246,7 @@ export const learntasteTools: ToolDefinition<any>[] = [
     name: "ae_learn_taste",
     description:
       "Learn from what the user changed after you finished. Compares the comp now with the baseline from ae_taste_baseline and sorts the edits: ease influence (in and out), layer lengths, animation timing, overshoot removed, titles pulled in from the edge, font size, text colour. " +
-      "It proposes rules with a confidence (low, medium, high) and returns `ask`, a question for ae_ask_user. Saves nothing: call ae_taste_rules to keep what the user picks. " +
+      "It proposes rules with a confidence (low, medium, high) and returns `ask`, a question to put to the user in the chat (through ae_ask_user). Saves nothing: call ae_taste_rules to keep what the user picks. " +
       "Confidence needs several edits that agree, and 'high' several reviews. After Effects cannot say who made a change (other tools, expressions and an undo look the same), so never act on a rule the user did not confirm. " +
       "If you wrote to the project after the baseline (the session ledger shows it), nothing is counted: take a new baseline after your own writes. " +
       "Reads After Effects without changing anything. With record false it also leaves its own files alone, and then returns no `ask` (review again with record true before asking).",
@@ -1257,7 +1257,7 @@ export const learntasteTools: ToolDefinition<any>[] = [
     name: "ae_taste_rules",
     description:
       "List the taste rules proposed by the last ae_learn_taste and the ones already saved, save the ones the user chose, or forget saved ones. " +
-      "Saving needs the user's yes: the ask_id of the answered ae_ask_user question (each rule_id must be among their choices), or confirmed_in_chat true if they agreed in the chat. " +
+      "Saving needs the user's yes in the chat: confirmed_in_chat true for exactly the rules they chose (an older ask_id route remains for questions the server kept). " +
       "Saved rules go to settings.json under taste.rules (ae_taste shows them); an ease rule with both an in and an out also sets preferred_ease, and the overshoot rule sets avoid_overshoot. Forgetting also clears the evidence so the rule is not proposed again at once, and puts preferred_ease / avoid_overshoot back if the rule had set them. Never touches the AE project.",
     schema: AeTasteRulesSchema,
     handler: rulesHandler,

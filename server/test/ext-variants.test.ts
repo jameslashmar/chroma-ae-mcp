@@ -489,42 +489,28 @@ describe("ae_variants", () => {
     expect(out2.receipt.mismatches[0].message).toContain("Do not resend");
   });
 
-  it("asks with a picture per option and returns the chosen variant", async () => {
+  it("hands back the question with a picture per option, to be asked in the chat (never in the panel)", async () => {
     const asks = new AskStore();
     const { ctx } = fakeAe({ ...createScript(), snapshotFrame: [snapshot(), snapshot()] }, { asks });
-    const running = tool("ae_variants").handler(createArgs({ wait_seconds: 20 }), ctx);
-    let open = asks.open();
-    for (let i = 0; i < 200 && open.length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 25));
-      open = asks.open();
-    }
-    expect(open).toHaveLength(1);
-    const q = open[0];
-    expect(q.question).toContain("Main");
-    expect(q.options.map((o) => o.id)).toEqual(["a", "b"]);
-    expect(q.options.every((o) => o.image_path && fs.existsSync(o.image_path))).toBe(true);
-    expect(q.options[0].description).toContain("shift 1 layer");
-    asks.answer(q.id, { choice_ids: ["b"] });
-    const out = await running;
-    expect(out.ask).toMatchObject({ status: "answered" });
-    expect(out.chosen_variant_id).toBe("b");
-    expect(out.next).toContain('variant_id: "b"');
+    const out = await tool("ae_variants").handler(createArgs({ wait_seconds: 20 }), ctx);
+    expect(asks.open()).toHaveLength(0);
+    expect(out.ask).toMatchObject({ status: "ask_in_chat" });
+    expect(out.ask.question).toContain("Main");
+    expect(out.ask.options.map((o: { id: string }) => o.id)).toEqual(["a", "b"]);
+    expect(out.ask.options.every((o: { image_path?: string }) => o.image_path && fs.existsSync(o.image_path))).toBe(true);
+    expect(out.ask.options[0].description).toContain("shift 1 layer");
+    expect(out.chosen_variant_id).toBeUndefined();
+    expect(out.next).toContain("ask the user in the chat which variant");
+    expect(out.next).toContain("ae_variants_pick");
   });
 
   it("names the folder the copies are really in when asking", async () => {
-    const asks = new AskStore();
-    const { ctx } = fakeAe({ ...createScript(), snapshotFrame: [snapshot(), snapshot()] }, { asks });
-    const running = tool("ae_variants").handler(createArgs({ wait_seconds: 20, folder_name: "my tries" }), ctx);
-    let open = asks.open();
-    for (let i = 0; i < 200 && open.length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 25));
-      open = asks.open();
-    }
-    expect(open[0].context).toContain("'my tries'");
-    expect(open[0].context).not.toContain("chroma variants");
-    asks.answer(open[0].id, { choice_ids: ["a"] });
-    await running;
+    const { ctx } = fakeAe({ ...createScript(), snapshotFrame: [snapshot(), snapshot()] });
+    const out = await tool("ae_variants").handler(createArgs({ wait_seconds: 20, folder_name: "my tries" }), ctx);
+    expect(out.ask.context).toContain("'my tries'");
+    expect(out.ask.context).not.toContain("chroma variants");
   });
+
 
   it("does not point at pick or discard when the record could not be stored", async () => {
     const { ctx, dir } = fakeAe({ ...createScript(), snapshotFrame: [snapshot(), snapshot()] });
@@ -537,10 +523,10 @@ describe("ae_variants", () => {
     expect(out.next).not.toContain("ae_variants_pick {");
   });
 
-  it("says so when there is no panel to ask in", async () => {
+  it("asks in the chat without the panel-hosted MCP too", async () => {
     const { ctx } = fakeAe({ ...createScript(), snapshotFrame: [snapshot(), snapshot()] });
     const out = await tool("ae_variants").handler(createArgs(), ctx);
-    expect(out.ask).toMatchObject({ ok: false, error: "panel_unavailable" });
+    expect(out.ask).toMatchObject({ status: "ask_in_chat" });
     expect(out.chosen_variant_id).toBeUndefined();
     expect(out.applied).toBe(true);
   });
