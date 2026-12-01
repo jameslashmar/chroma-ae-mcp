@@ -64840,9 +64840,9 @@ function solvePerspective2(quads, principal, frameWidth, knownAspect) {
     focal = bestF;
     source = "frames";
   } else if (knownAspect && knownAspect > 0) {
-    const fs72 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
-    if (fs72.length) {
-      focal = fs72[fs72.length >> 1];
+    const fs70 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs70.length) {
+      focal = fs70[fs70.length >> 1];
       source = "known_aspect";
     } else {
       focal = Math.max(1, frameWidth);
