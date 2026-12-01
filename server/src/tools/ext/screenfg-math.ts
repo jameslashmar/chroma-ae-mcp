@@ -543,11 +543,23 @@ export interface PlainMarker {
  * one frame of three or more is dropped (a button, a fleck). Each marker's clean look is the median of its patch over
  * the frames it was seen whole on.
  */
-export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Array; toFrame: Mat3 }>, key: KeyColour): PlainMarker[] {
+export function findPlainMarkers(
+  frames: Array<{ img: RgbaImage; inside: Uint8Array; toFrame: Mat3 }>,
+  key: KeyColour,
+  /** Markers given by place (unit square, radius in v): no search, every frame counts as seeing them (thin crosses by the corners the search misses). */
+  given?: Array<{ u: number; v: number; r: number }>,
+): PlainMarker[] {
   const found: Seen[] = [];
+  if (given?.length) {
+    for (const g of given) {
+      const axs = frames.map(({ toFrame }) => unitScale(toFrame, [g.u, g.v])).filter((x): x is [number, number] => !!x).map((x) => x[0] / x[1]);
+      found.push({ u: g.u, v: g.v, r: g.r, frames: frames.map((_, i) => i), ax: axs.length ? axs : [1] });
+    }
+  }
   // Blobs that were all a marker should be but the screen all round (a glare joined to one, hair or the bezel beside it).
   const besideSomething: Array<{ fi: number; u: number; v: number }> = [];
   frames.forEach(({ img, inside, toFrame }, fi) => {
+    if (given?.length) return;
     const { width: w, height: h, data: d } = img;
     const toUnit = invertH(toFrame);
     if (!toUnit) return;
@@ -680,10 +692,10 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
   // tablet plate, which made its hold-out a quarter of the screen): its place is looked at again, by likeness.
   const swollen = (m: Seen) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
   for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const out = found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  const out = given?.length ? found.map(lookOf) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
   // Where a blob had something plain beside it (a glare joined to a checker on the TV plate), a marker printed like the
   // ones found.
-  for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
+  if (!given?.length) for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
   // Where each hold-out may reach: the marker's print and rim. A print joined to something that runs on (the bezel
   // along a corner cross on the HD tablet plate, the glare round a checker on the TV) takes the shape of the best-seen
   // marker that stands clear: markers on one screen are printed alike.

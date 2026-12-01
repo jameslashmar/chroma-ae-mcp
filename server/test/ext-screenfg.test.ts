@@ -513,6 +513,18 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
   /** The frame pixel at a marker's local (a, b) (radii), the picture moved by dx, dy. */
   const px = (mu: number, mv: number, a: number, b: number, dx = 0, dy = 0) => Math.floor(20 + 120 * (mv + b * R) + dy) * w + Math.floor(20 + 120 * (mu + a * R) + dx);
 
+  it("takes markers given by place, where the search would miss them, and holds them out", () => {
+    const frames3 = [scene(marks), scene(marks), scene(marks)].map((img) => ({ img, inside, toFrame }));
+    const given = findPlainMarkers(frames3, k, [{ u: 0.3, v: 0.3, r: 1.1 * R }]);
+    expect(given).toHaveLength(1);
+    expect(Math.hypot(given[0].u - 0.3, given[0].v - 0.3)).toBeLessThan(1e-9);
+    const ho = plainMarkerHoldout(scene(marks), toFrame, given, k);
+    expect(ho.px).toBeGreaterThan(0);
+    expect(ho.alpha[px(0.3, 0.3, -0.1, 0.5)]).toBe(255);
+    // The other marker, not given, is left alone.
+    expect(ho.alpha[px(0.7, 0.7, -0.1, 0.5)]).toBe(0);
+  });
+
   it("holds a marker out where it is on a frame whose pins are a few px off", () => {
     const found = find([scene(marks), scene(marks), scene(marks)]);
     expect(found).toHaveLength(2);

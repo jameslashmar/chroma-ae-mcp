@@ -39,7 +39,7 @@ import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGu
 import { verifyTargetGuard } from "../mutate.js";
 import { defaultFramesDir } from "../render.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
-import type { Mat3, Vec2 } from "./planar-math.js";
+import { applyH, invertH, type Mat3, type Vec2 } from "./planar-math.js";
 import { createRenderBudget, PlanarError, platesFolderFor } from "./planar.js";
 import { encodePng, type RgbaImage } from "./png-utils.js";
 import {
@@ -110,6 +110,11 @@ export const AeScreenForegroundSchema = z.object({
       z.object({
         colour: z.array(z.number().min(0).max(1)).length(3).describe("The markers' colour [r, g, b], 0..1."),
         hue_tolerance_deg: z.number().min(2).max(45).default(15).describe("How far round its hue (degrees) still counts as the markers'. Default 15."),
+      }),
+      z.object({
+        at: z.array(z.array(z.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
+        time: z.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
+        radius_px: z.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20."),
       }),
     ])
     .default("auto")
@@ -793,7 +798,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
 
     // ----- tracking markers on the screen: their colour changed to the key's before Keylight -----
     let markers: Markers | null = null;
-    if (typeof args.markers === "object") {
+    if (typeof args.markers === "object" && "colour" in args.markers) {
       const c = args.markers.colour;
       markers = { rgb: [c[0], c[1], c[2]], hue: hueSat(c[0], c[1], c[2]).hue, spread_deg: args.markers.hue_tolerance_deg, blobs: 0, px: 0 };
     } else if (args.markers === "auto") {
@@ -846,6 +851,25 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
       });
       plain = findPlainMarkers(sampled, key);
+    } else if (typeof args.markers === "object" && "at" in args.markers) {
+      // Given by place: carried into the screen's unit square by the pins at their frame.
+      const given = args.markers;
+      const sampled = frames.flatMap((f) => {
+        const H = toFrameAt(f.time, f.plate);
+        return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
+      });
+      const t0 = given.time ?? (pinFrames.length ? pinFrames[0].t : 0);
+      const at = sampled[0] ? toFrameAt(t0, sampled[0].img) : null;
+      const s0 = sampled[0] ? sampled[0].img.width / comp.width : 1;
+      const back = at ? invertH(at) : null;
+      if (back) {
+        const places = given.at.flatMap((p) => {
+          const q = applyH(back, [p[0] * s0, p[1] * s0]);
+          const e = applyH(back, [p[0] * s0, (p[1] + given.radius_px) * s0]);
+          return q && e ? [{ u: q[0], v: q[1], r: Math.max(0.005, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
+        });
+        plain = findPlainMarkers(sampled, key, places);
+      } else notes.push(`The insert has no pins at ${r2(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain.length) {
       // The pass renders every frame of the span under its own limit (markers_max_seconds): its time is left out of
