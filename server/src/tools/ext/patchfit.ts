@@ -1838,7 +1838,7 @@ async function finishColor(
     ...tail,
   };
   if (st.rebased_from && st.track_id) {
-    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the newest 200 stored tracks, and older tracks are pruned past that). This measurement uses the copy.`);
+    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the 500 stored tracks kept, the ones used most recently). This measurement uses the copy.`);
   }
   if (!body.complete) {
     const id = run.prep.continueId;

@@ -51592,8 +51592,14 @@ function saveTrack(track) {
 function loadTrack(trackId) {
   if (!TRACK_ID.test(trackId)) return null;
   try {
-    const t = JSON.parse(fs46.readFileSync(path46.join(tracksDir(), `${trackId}.json`), "utf8"));
+    const file = path46.join(tracksDir(), `${trackId}.json`);
+    const t = JSON.parse(fs46.readFileSync(file, "utf8"));
     if (t.version !== 1 || !Array.isArray(t.frames) || !Array.isArray(t.ref_points)) return null;
+    try {
+      const now = /* @__PURE__ */ new Date();
+      fs46.utimesSync(file, now, now);
+    } catch {
+    }
     return t;
   } catch {
     return null;
@@ -51830,7 +51836,7 @@ async function resolveTrackSource(ctx, opId, compId, src) {
 async function resolveTrackSourceWithInfo(ctx, opId, compId, src) {
   if (src.track_id) {
     const t = loadTrack(src.track_id);
-    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the newest ${KEEP_TRACKS}).`);
+    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the ${KEEP_TRACKS} used most recently).`);
     return { track: src.ref_time !== void 0 ? relativeTo(t, src.ref_time) : t, info: null };
   }
   const { source, label: label2 } = hostSourceOf(src);
@@ -53441,7 +53447,7 @@ var init_planar = __esm({
     r42 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop = () => new Promise((r) => setImmediate(r));
     TRACK_ID = /^[A-Za-z0-9_-]{1,80}$/;
-    KEEP_TRACKS = 200;
+    KEEP_TRACKS = 500;
     MAX_TRACK_FRAMES2 = 3e3;
     MAX_KEYS = 3e3;
     trackFilePath = (trackId) => path46.join(tracksDir(), `${trackId}.json`);
@@ -63692,7 +63698,7 @@ async function finishColor(ctx, args, run, body, tail, o) {
     ...tail
   };
   if (st.rebased_from && st.track_id) {
-    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the newest 200 stored tracks, and older tracks are pruned past that). This measurement uses the copy.`);
+    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the 500 stored tracks kept, the ones used most recently). This measurement uses the copy.`);
   }
   if (!body.complete) {
     const id = run.prep.continueId;

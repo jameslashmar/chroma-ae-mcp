@@ -18,7 +18,7 @@
  *   the target layer's own space, layer transform keys, or a motion-blur
  *   friendly transform + residual pin, in one guarded undo step
  *
- * The tracks live in the MCP's own store (JSON files, newest 200 kept) and are
+ * The tracks live in the MCP's own store (JSON files, the 500 used most recently kept) and are
  * addressed by `track_id`, so the other wave-4 tools can use them. This file
  * also holds what those tools share: loadTrack/saveTrack, resolveTrackSource,
  * withIsolatedPlate, resolveEffectParams, blurrinessFromSigma,
@@ -122,7 +122,8 @@ const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 // ---------- the track store ----------
 
 const TRACK_ID = /^[A-Za-z0-9_-]{1,80}$/;
-const KEEP_TRACKS = 200;
+/** Tracks kept: the ones saved or read most recently (a read touches the file, so a track in use stays). */
+const KEEP_TRACKS = 500;
 /** Frames per track, in total. */
 export const MAX_TRACK_FRAMES = 3000;
 /** Keys per property one apply call writes. */
@@ -136,7 +137,7 @@ export function newTrackId(): string {
   return `trk_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
 }
 
-/** Writes the track as <track_id>.json and drops all but the newest 200. Returns the file path. */
+/** Writes the track as <track_id>.json and drops all but the KEEP_TRACKS used most recently. Returns the file path. */
 export function saveTrack(track: PlanarTrack): string {
   if (!TRACK_ID.test(track.track_id)) throw new Error(`Bad track id "${track.track_id}"`);
   const dir = tracksDir();
@@ -161,8 +162,17 @@ export function saveTrack(track: PlanarTrack): string {
 export function loadTrack(trackId: string): PlanarTrack | null {
   if (!TRACK_ID.test(trackId)) return null;
   try {
-    const t = JSON.parse(fs.readFileSync(path.join(tracksDir(), `${trackId}.json`), "utf8")) as PlanarTrack;
+    const file = path.join(tracksDir(), `${trackId}.json`);
+    const t = JSON.parse(fs.readFileSync(file, "utf8")) as PlanarTrack;
     if (t.version !== 1 || !Array.isArray(t.frames) || !Array.isArray(t.ref_points)) return null;
+    // Used now: the store prunes by this time, so a track in use is not pushed out by newer ones (a day of smoke
+    // runs pushed out the HD tablet's track, and its insert could not be rebuilt).
+    try {
+      const now = new Date();
+      fs.utimesSync(file, now, now);
+    } catch {
+      // a read-only store still reads
+    }
     return t;
   } catch {
     return null;
@@ -772,7 +782,7 @@ export async function resolveTrackSourceWithInfo(
 ): Promise<{ track: PlanarTrack; info: Record<string, unknown> | null }> {
   if (src.track_id) {
     const t = loadTrack(src.track_id);
-    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the newest ${KEEP_TRACKS}).`);
+    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the ${KEEP_TRACKS} used most recently).`);
     return { track: src.ref_time !== undefined ? relativeTo(t, src.ref_time) : t, info: null };
   }
   const { source, label } = hostSourceOf(src);

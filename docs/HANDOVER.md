@@ -498,7 +498,7 @@ Each wave 4 group has the usual three files (`panel/host/ext/<group>.jsx`, `serv
 
 ## What the tools keep on disk
 
-- Data dir `tracks/`: the planar track store, `<track_id>.json`, newest 200 kept. Re-basing never overwrites a stored track (a track re-based on another `ref_time` is saved under a new id); `continue_track_id` adds frames to its own file.
+- Data dir `tracks/`: the planar track store, `<track_id>.json`, the 500 saved or read most recently kept. Re-basing never overwrites a stored track (a track re-based on another `ref_time` is saved under a new id); `continue_track_id` adds frames to its own file.
 - Data dir `patchfit/`: the state of a chunked `ae_patch_color_match` (`continue_id`), newest 50 kept.
 - Data dir `frames/`: the contact sheets, previews and graphs the compositing tools render (as the older frame tools do).
 - Next to a saved project, `<name> chroma plates/`: the stills `ae_cleanplate_setup` renders and the PNGs `ae_inpaint_plate` writes (and its preview). Never over an existing file (` 2`, `_2` is added). Needs a saved project; the folder is made only after the guard has passed.

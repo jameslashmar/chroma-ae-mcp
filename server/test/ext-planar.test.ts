@@ -466,6 +466,24 @@ describe("the track store", () => {
     expect(fs.readdirSync(tracksDir()).some((n) => n.endsWith(".tmp"))).toBe(false);
   });
 
+  it("keeps the 500 tracks used most recently: a track read again outlives newer ones never read", () => {
+    const dir = tracksDir();
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n), { force: true });
+    // 500 stored, oldest first (their times set apart), then the oldest is read: it is in use.
+    const base = Date.now() / 1000 - 10000;
+    for (let i = 0; i < 500; i++) {
+      const f = saveTrack(mk(`trk_lru_${i}`));
+      fs.utimesSync(f, base + i, base + i);
+    }
+    expect(loadTrack("trk_lru_0")).not.toBeNull();
+    // One more saved: the least recently used goes (trk_lru_1), not the one just read.
+    saveTrack(mk("trk_lru_new"));
+    expect(fs.existsSync(path.join(dir, "trk_lru_0.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "trk_lru_1.json"))).toBe(false);
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith(".json")).length).toBe(500);
+  });
+
   it("refuses ids that could leave the folder, and files that are not tracks", () => {
     expect(loadTrack("../quarantine")).toBeNull();
     expect(loadTrack("a/b")).toBeNull();

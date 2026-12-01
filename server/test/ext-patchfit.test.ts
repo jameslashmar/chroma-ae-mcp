@@ -2555,7 +2555,7 @@ describe("wave 4 review fixes: patchfit", () => {
     expect(done.rebased_track.track_id).toMatch(/^trk_/);
     expect(done.rebased_track.track_id).not.toBe("trk_pf_rep1");
     expect(done.notes.join(" ")).not.toMatch(/delete copies/);
-    expect(done.notes.join(" ")).toMatch(/newest 200/);
+    expect(done.notes.join(" ")).toMatch(/500 stored tracks kept/);
 
     // A chunked run: the copy is reported on the unfinished return too, and on the call that finishes.
     saveTrack(trackAt("trk_pf_rep2", 2));
