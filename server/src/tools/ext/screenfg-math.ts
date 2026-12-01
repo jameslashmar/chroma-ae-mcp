@@ -487,6 +487,8 @@ const PLAIN_SMOOTH_STEP = 8;
 const PLAIN_EDGE_BAND = 0.015;
 /** (see above) */
 const PLAIN_SEED_OUT_PX = 12;
+/** The run-on reaches only pixels within this (0..255, the largest channel) of the colour of what seeded it. */
+const PLAIN_SEED_COLOUR = 48;
 /**
  * A frame whose pins move this many patch px (about 1.4 frame px each on the HD TV) while the shutter is open has its
  * markers smeared: they are matched against the clean look averaged at PLAIN_SMEAR_SAMPLES points along the path (the
@@ -1308,25 +1310,51 @@ export function plainMarkerHoldout(
   // checker matches its white quarters and mismatches only its black ones, so on the TV plate the door frame was cut
   // where it crossed a white quarter. The print's own edges are steps in the frame; a door frame's are not.
   const queue: number[] = [];
+  // Each seed carries the colour of what it came from (its median off the print): the run-on stays in that colour.
+  // A face's soft edge steps smoothly into a checker's even white quarter too, and ran on through the whole of it on
+  // the HD TV plate, a frame in two or three as the man's forehead touched the middle checker.
+  const seedColour: Array<[number, number, number]> = [];
+  const colourOf = new Int32Array(w * h).fill(-1);
   // From what stands over a print and reaches past it (a door frame, a finger, hair): a glare's haze or the bezel
   // beside one never touches the print, and a print's own edge a pixel off stays inside it, and once seeded ran on
   // through the whole of a cross's even black on the HD tablet.
   for (const blob of blobsOf(front, w, h)) {
     let out = 0;
-    for (const i of blob) if (!zone[i] && !band[i]) out++;
+    const off: number[][] = [[], [], []];
+    for (const i of blob) {
+      if (!zone[i] && !band[i]) {
+        out++;
+        for (let c = 0; c < 3; c++) off[c].push(d[i * 4 + c]);
+      }
+    }
     if (out < PLAIN_SEED_OUT_PX) continue;
-    for (const i of blob) if (zone[i]) queue.push(i);
+    const med = off.map((v) => {
+      v.sort((a2, b2) => a2 - b2);
+      return v[v.length >> 1];
+    }) as [number, number, number];
+    const ci = seedColour.push(med) - 1;
+    for (const i of blob) {
+      if (!zone[i]) continue;
+      queue.push(i);
+      colourOf[i] = ci;
+    }
   }
   for (let qi = 0; qi < queue.length; qi++) {
     const p = queue[qi];
     const x = p % w;
+    const col = seedColour[colourOf[p]];
     for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
       if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
       let step = 0;
-      for (let c = 0; c < 3; c++) step = Math.max(step, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
-      if (step > PLAIN_SMOOTH_STEP) continue;
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        step = Math.max(step, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+        far = Math.max(far, Math.abs(d[q * 4 + c] - col[c]));
+      }
+      if (step > PLAIN_SMOOTH_STEP || far > PLAIN_SEED_COLOUR) continue;
       front[q] = 1;
       alpha[q] = 0;
+      colourOf[q] = colourOf[p];
       kept++;
       queue.push(q);
     }
