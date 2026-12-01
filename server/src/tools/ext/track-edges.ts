@@ -476,6 +476,13 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
           } else if (n === 1) {
             r.got = shiftOntoSide(pred, r.used.indexOf(true), lastLines!);
             r.how = "shifted";
+            // One side of a smeared key screen leaving the frame can be a false one (the tablet's last frame took one
+            // and left 100 px of green beside the insert): moved onto the key instead where that shows less of it.
+            cov = key && lastImage ? coverKey(lastImage.image, key, r.got, lastImage.scale) : null;
+            if (cov) {
+              r.got = cov.quad;
+              r.how = "covered";
+            }
           } else if (n === 0 && key && lastImage && (cov = coverKey(lastImage.image, key, pred, lastImage.scale))) {
             // No side and no marker: a key screen leaving the frame, smeared. The prediction moved onto the key it shows.
             r.got = cov.quad;
