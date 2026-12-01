@@ -2690,7 +2690,14 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
       );
     }
     if (cc.length && nearT !== null && !args.allow_corner_offset) {
-      const near = cc.find((x) => x.time === nearT);
+      // The frame nearest the reference, or when it could not be checked (no outline, edge or line family read there)
+      // the checked frame nearest it, if most checked frames are off: on the HD facade the floors were not read at the
+      // reference, the columns were, and four other frames said 17-18 px; the insert was written leaning.
+      // Only the surface's lines say this off the reference: they are the plane's, so a quad that leans on most
+      // frames leans at the reference too; an outline or an edge missed elsewhere may be the track's slip there.
+      const byLines = cc.filter((x) => x.source === "lines");
+      const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX).length >= 0.5 * byLines.length;
+      const near = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => (Math.abs(x.time - refTime) < Math.abs(m.time - refTime) ? x : m), byLines[0]) : undefined);
       if (near && near.max_px > CORNER_OFF_PX) {
         const H = frameAt(based, near.time)?.H;
         const Hi = H ? invertH(H as Mat3) : null;

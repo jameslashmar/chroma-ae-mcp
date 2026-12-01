@@ -33,7 +33,7 @@ const EDGEL_MIN = 12;
 const REACH = 0.25;
 /** A family needs this many edgels, and this share of them on its point, to be read. */
 const MIN_EDGELS = 150;
-const MIN_SUPPORT = 0.35;
+const MIN_SUPPORT = 0.3;
 /** Edgels a family is read from, at most (sampled evenly). */
 const MAX_EDGELS = 6000;
 

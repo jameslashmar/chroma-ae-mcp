@@ -1647,7 +1647,7 @@ function fakeAe(opts: AeOpts = {}) {
   tmpDirs.push(dir);
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(path.join(dir, "quarantine.json"));
-  const picture = opts.picture ?? (() => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: (x, y) => 14 + (y - 50) * 1.2 + 8 * Math.sin(x * 0.2) }));
+  const picture = opts.picture ?? (() => scene(W, H, SCREEN, { sigma: 0.7, outside: 10, inside: (x, y) => 14 + (y - 50) * 1.2 + 8 * Math.sin(x * 0.2) }));
   let renders = 0;
   let wrote: any = null;
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
