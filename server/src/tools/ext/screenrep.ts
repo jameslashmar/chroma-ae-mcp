@@ -668,8 +668,11 @@ export function quadSideEdges(gray: GrayImage, quad: Vec2[], band: number): { si
 
 /** Corners further than this (comp px) from a key screen's own, on the measured frame nearest the reference, are refused. */
 export const CORNER_OFF_PX = 4;
-/** Corners within this (comp px) of the quad the surface's line families give run with the surface (vanish.ts). */
-const LINES_AGREE_PX = 1.5;
+/**
+ * Corners run with the surface's lines (vanish.ts) when no side turns more than this to meet its family's vanishing
+ * point: a point read twice moves about half a degree (a 534 px side's ends 2.3 px on the HD facade).
+ */
+const LINES_AGREE_DEG = 0.75;
 
 /** Frames of a track the perspective is solved over (the reference one among them). */
 const PERSPECTIVE_FRAMES = 9;
@@ -2128,7 +2131,7 @@ interface PlateMeasure {
    * edge, and is only bounded (measured null) where one has. lines: a surface with no edge of its own but lines on
    * it (a facade's floors and columns, vanish.ts): the quad with its sides through their vanishing points.
    */
-  corner_check?: Array<{ time: number; source: "outline" | "edges" | "lines"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[]; lines_px?: number }>;
+  corner_check?: Array<{ time: number; source: "outline" | "edges" | "lines"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[]; lines_px?: number; lines_turn_deg?: number }>;
   /** Frames on which the surface (not a key colour) has too few sides on clear edges of their own to check its corners. */
   edges_unjudged?: number;
 }
@@ -2463,9 +2466,13 @@ async function measureLook(
           // On the frame nearest the reference, the sides against the surface's line families too: an edge "missed"
           // by pins that run with the floors and columns is a row of windows, not the surface's outline.
           let linesPx: number | undefined;
+          let linesTurn: number | undefined;
           if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX) {
             const L = quadLines(toGray(snap.image), quadImg);
-            if (L.aligned) linesPx = r2(Math.max(...L.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - (quad as Vec2[])[k][0], (p[1] + 0.5) / scale - (quad as Vec2[])[k][1]))));
+            if (L.aligned) {
+              linesPx = r2(Math.max(...L.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - (quad as Vec2[])[k][0], (p[1] + 0.5) / scale - (quad as Vec2[])[k][1]))));
+              linesTurn = Math.max(...L.turn_deg!);
+            }
           }
           (out.corner_check ??= []).push({
             time: r4(t),
@@ -2474,7 +2481,7 @@ async function measureLook(
             per_corner: per,
             measured: se.corners.map((c) => (c.at ? ([r2((c.at[0] + 0.5) / scale), r2((c.at[1] + 0.5) / scale)] as Vec2) : null)),
             sides: se.sides.map((x) => (x.status === "none" ? `none (${x.reason})` : x.status)),
-            ...(linesPx !== undefined ? { lines_px: linesPx } : {}),
+            ...(linesPx !== undefined ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}),
           });
         } else {
           out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
@@ -2723,8 +2730,8 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
           );
         }
         const sides = (near.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
-        if (near.lines_px !== undefined && near.lines_px <= LINES_AGREE_PX) {
-          notes.push(`The corners are up to ${near.max_px} px off the nearest straight edges at ${r2(near.time)} s (${sides}), but they run with the surface's own lines (within ${near.lines_px} px of their vanishing points): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+        if (near.lines_turn_deg !== undefined && near.lines_turn_deg <= LINES_AGREE_DEG) {
+          notes.push(`The corners are up to ${near.max_px} px off the nearest straight edges at ${r2(near.time)} s (${sides}), but they run with the surface's own lines (no side turns more than ${r2(near.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
         } else {
         const known = atRef.map((p, i) => (p && (near.per_corner[i] ?? 0) > CORNER_OFF_PX ? `${CORNER_NAMES[i]} [${r2(p[0])}, ${r2(p[1])}]` : null)).filter((v) => v !== null);
         throw new PlanarError(
