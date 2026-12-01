@@ -454,11 +454,18 @@
       if (l && l.many) out.layers[keys[k]] = { many: true };
       else out.layers[keys[k]] = l ? { index: l.index, id: l.id, source_id: l.source ? l.source.id : null } : null;
     }
+    // A part comp is this comp's: the source of its own part layer, or one of that name no comp uses (left by a
+    // removed layer). Another screen's parts can carry the same names (two phones, both "Phone screen"): found by
+    // name alone, the HD phone 01's call took phone 02's KEY, AREA and WRAP comps and removed them.
     var cks = ["key", "area", "wrap"];
     for (var c = 0; c < cks.length; c++) {
-      var it = compByName(n[cks[c]]);
-      if (it && it.many) out.comps[cks[c]] = { many: true };
-      else out.comps[cks[c]] = it ? { id: it.id } : null;
+      var own = layerByName(comp, n[cks[c]]);
+      var src = own && !own.many && own.source instanceof CompItem && own.source.name === n[cks[c]] ? own.source : null;
+      if (!src) {
+        var it = compByName(n[cks[c]]);
+        if (it && !it.many && it.usedIn.length === 0) src = it;
+      }
+      out.comps[cks[c]] = src ? { id: src.id } : null;
     }
     return out;
   }

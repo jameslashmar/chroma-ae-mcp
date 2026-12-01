@@ -632,6 +632,10 @@ export class FakeComp extends CompItem {
   /** Names in `controllers` that are text properties (their Essential Property holds a TextDocument). */
   textControllers = new Set<string>();
   layers: Record<string, (...a: any[]) => any>;
+  /** The comps with a layer of this comp in them, as AE's CompItem.usedIn. */
+  get usedIn(): FakeComp[] {
+    return (this.project?.all ?? []).filter((c): c is FakeComp => c instanceof FakeComp && c.stack.some((l) => l.source === this));
+  }
   constructor(public project: FakeProject, public name: string, public width = 640, public height = 360, public duration = 3) {
     super();
     this.workAreaDuration = duration;

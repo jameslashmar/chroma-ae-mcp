@@ -924,6 +924,23 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(0);
   });
 
+  it("takes as its own parts only another screen's comps that no comp uses, never a second screen's of the same name", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    // A second comp with its own "Phone INSERT" (two phones, both named alike): the first comp's parts are not its own.
+    const other = s.project.addComp("Second", 320, 200, 4);
+    const pl2 = other.layers.add(s.clip) as FakeLayer;
+    pl2.name = "Plate";
+    const ins2 = other.layers.add(s.ins.source) as FakeLayer;
+    ins2.name = "Phone INSERT";
+    const info2 = A.screenfgInfo({ comp_id: other.id, insert: { name: "Phone INSERT" } });
+    expect(info2.existing.comps).toEqual({ key: null, area: null, wrap: null });
+    // In the first comp they are its own.
+    const info1 = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info1.existing.comps.key).not.toBeNull();
+  });
+
   it("builds KEY, AREA, WRAP and the two wrap layers above the insert in one undo group", () => {
     const s = fgScene();
     const { A, undo } = s.hostLoad();
