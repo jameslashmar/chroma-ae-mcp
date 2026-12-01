@@ -43,7 +43,7 @@ import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type Pla
 import { installSessionTracking, resetSessionTracking } from "../src/tools/ext/session.js";
 import { RegionAligner } from "../src/tools/ext/region-track.js";
 import { toGray } from "../src/tools/ext/track.js";
-import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyType, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
+import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, keyChanges, keyDefaults, loadHost, PropertyType, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
 // The track store and the frame folder live under the data dir: keep them out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-planar-"));
@@ -1421,7 +1421,8 @@ describe("ae_track_multi apply", () => {
 
 // ---------- planar.jsx under node:vm ----------
 
-const P2 = (name: string, matchName: string, v: number[]) => new FakeProperty(name, matchName, PropertyValueType.TwoD, v);
+/** A pin point: spatial, as AE's are (keys have a path between them). */
+const P2 = (name: string, matchName: string, v: number[]) => new FakeProperty(name, matchName, PropertyValueType.TwoD_SPATIAL, v, true);
 
 function decorate(g: any, fx: any) {
   Object.defineProperty(g, "propertyIndex", { get: () => fx.props.indexOf(g) + 1 });
@@ -1842,7 +1843,14 @@ describe("planar.jsx", () => {
       p.setSpatialContinuousAtKey = (k: number, v: boolean) => log.push(`ct${k}=${v}`);
       p.setSpatialTangentsAtKey = (k: number, a: number[], b: number[]) => log.push(`tg${k}=${a.join(",")}|${b.join(",")}`);
       const { A } = loadHost(project, ["planar.jsx"]);
-      A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0, 0.04], values: { position: [[1, 2], [3, 4]] } }], expect: GUARD });
+      // AE's own default (Auto Bezier): with "Default Spatial Interpolation to Linear" on, the keys come straight
+      // and are left alone (see "leaves pin keys alone").
+      keyDefaults.spatial = "auto";
+      try {
+        A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0, 0.04], values: { position: [[1, 2], [3, 4]] } }], expect: GUARD });
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
       const zeros = (n: number) => new Array(n).fill(0).join(",");
       const dims = (p.valueAtTime(0, false) as number[]).length;
       expect(log).toEqual(["ab1=false", "ct1=false", `tg1=${zeros(dims)}|${zeros(dims)}`, "ab2=false", "ct2=false", `tg2=${zeros(dims)}|${zeros(dims)}`]);
@@ -1958,6 +1966,53 @@ describe("planar.jsx", () => {
       expect(out.written[0].props[0].numKeys).toBe(3);
       expect(undo.begun).toBe(0);
       expect(() => A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times, values: { position: [[1, 2], [3, 4], [5, 6]] } }] })).toThrow(/already has/);
+    });
+
+    it("leaves pin keys alone that After Effects made straight, and straightens Auto Bezier ones", () => {
+      // AE 26.2.1 with "Default Spatial Interpolation to Linear" on: the keys come linear with zero tangents, and
+      // changing them again key by key is what stalled AE in a heavy project.
+      const { project, comp, layer } = scene();
+      const a = layer("A");
+      const b = layer("B");
+      withEffects(a, ["CC Power Pin"]);
+      withEffects(b, ["CC Power Pin"]);
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const write = (l: FakeLayer) => A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "power_pin", times, values: pinValues }] });
+      keyChanges.count = 0;
+      write(a);
+      expect(keyChanges.count).toBe(0);
+      keyDefaults.spatial = "auto";
+      try {
+        keyChanges.count = 0;
+        write(b);
+        expect(keyChanges.count).toBeGreaterThan(0);
+        const br = ((b.property("ADBE Effect Parade") as FakeGroup).property(1) as FakeGroup).property("Bottom Right") as FakeProperty;
+        for (let k = 1; k <= br.numKeys; k++) {
+          expect(br.keySpatialAutoBezier(k)).toBe(false);
+          expect(br.keyInSpatialTangent(k)).toEqual([0, 0]);
+          expect(br.keyOutSpatialTangent(k)).toEqual([0, 0]);
+          expect(br.keyInInterpolationType(k)).toBe(6612);
+        }
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
+    });
+
+    it("makes keys linear only where they are not: keysLinearAt and linearizeKeys", () => {
+      const { project, comp, layer } = scene();
+      const l = layer("Card");
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const p = pos(l);
+      p.setValuesAtTimes([0, 0.04, 0.08, 0.12], [[1, 1, 0], [2, 2, 0], [3, 3, 0], [4, 4, 0]]);
+      expect(A.keysLinearAt(p, 1, 4)).toBe(true);
+      p.setInterpolationTypeAtKey(2, 6613, 6613);
+      // Only the first, middle and last are read: a run one setValuesAtTimes made shares its interpolation.
+      expect(A.keysLinearAt(p, 1, 4)).toBe(false);
+      keyChanges.count = 0;
+      A.linearizeKeys(p, 1, 4);
+      expect(keyChanges.count).toBe(1);
+      expect(p.keyInInterpolationType(2)).toBe(6612);
+      expect(A.keysLinearAt(p, 3, 2)).toBe(true);
     });
 
     it("keys an existing CC Power Pin by its index and refuses one that is not a pin", () => {

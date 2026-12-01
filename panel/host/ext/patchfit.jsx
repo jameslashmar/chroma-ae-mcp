@@ -464,6 +464,9 @@
     prop.setValuesAtTimes(times, values);
     var n = prop.numKeys;
     if (n > MAX_KEYS) n = MAX_KEYS;
+    // A new parameter's keys from one setValuesAtTimes: already linear on AE, then nothing to change (core.jsx
+    // A.keysLinearAt; core loads once an AE session, so a panel reloaded on an older core goes the long way).
+    if (typeof A.keysLinearAt === "function" && A.keysLinearAt(prop, 1, n)) return;
     for (var k = 1; k <= n; k++) {
       try {
         prop.setInterpolationTypeAtKey(k, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);

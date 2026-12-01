@@ -1051,7 +1051,7 @@
     if (width === 1) return values;
     var cur = null;
     try {
-      cur = prop.valueAtTime(0, false);
+      cur = prop.valueAtTime(0, true);
     } catch (e) {
       cur = null;
     }
@@ -1068,7 +1068,7 @@
   function tangentZero(prop) {
     var n = 2;
     try {
-      var v = prop.valueAtTime(0, false);
+      var v = prop.valueAtTime(0, true);
       if (isArr(v) && v.length === 3) n = 3;
     } catch (e) {
       n = 2;
@@ -1078,6 +1078,30 @@
     return z;
   }
 
+  function isZero(v) {
+    if (!isArr(v)) return false;
+    for (var i = 0; i < v.length; i++) if (Math.abs(v[i]) > 1e-9) return false;
+    return true;
+  }
+
+  // Linear in time, and for a spatial property a straight path (no Auto Bezier, zero tangents).
+  function keyIsStraight(prop, k, spatial) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    try {
+      if (prop.keyInInterpolationType(k) !== lin || prop.keyOutInterpolationType(k) !== lin) return false;
+      if (!spatial) return true;
+      return prop.keySpatialAutoBezier(k) === false && isZero(prop.keyInSpatialTangent(k)) && isZero(prop.keyOutSpatialTangent(k));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Keys set by script take the defaults: linear in time, and in space Auto Bezier unless Preferences > General >
+  // "Default Spatial Interpolation to Linear" is on (it was on the machine measured, AE 26.2.1, 2026-12-01). The keys
+  // of one setValuesAtTimes share them, so when the first, middle and last key are already straight, none is touched.
+  // Straightening costs four calls a key, and in a heavy project After Effects stalled on thousands of them in one
+  // script (the HD plates, 2026-12-01: a 563-frame pin waited minutes between keys with the CPU idle; four 354-key
+  // pins wrote in a second each in an empty project).
   function writeSeries(prop, times, values, width, replace) {
     var k;
     if (replace) {
@@ -1091,18 +1115,22 @@
     } catch (eSp) {
       spatial = false;
     }
-    for (k = 1; k <= prop.numKeys; k++) {
+    var n = prop.numKeys;
+    if (n === 0) return 0;
+    if (keyIsStraight(prop, 1, spatial) && keyIsStraight(prop, Math.ceil(n / 2), spatial) && keyIsStraight(prop, n, spatial)) return n;
+    var zero = tangentZero(prop);
+    for (k = 1; k <= n; k++) {
       prop.setInterpolationTypeAtKey(k, lin, lin);
       // A spatial property (Position, the pin points) also has a path between keys: zero tangents make it straight.
       if (spatial) {
         try {
           prop.setSpatialAutoBezierAtKey(k, false);
           prop.setSpatialContinuousAtKey(k, false);
-          prop.setSpatialTangentsAtKey(k, tangentZero(prop), tangentZero(prop));
+          prop.setSpatialTangentsAtKey(k, zero, zero);
         } catch (eTan) {}
       }
     }
-    return prop.numKeys;
+    return n;
   }
 
   // The writing half: assumes planWrite passed. Opens no undo group.

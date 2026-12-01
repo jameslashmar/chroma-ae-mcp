@@ -102,7 +102,23 @@ interface Key {
   inEase: KeyframeEase[];
   outEase: KeyframeEase[];
   roving: boolean;
+  /** Spatial only: Auto Bezier, Continuous and the tangents, as AE keeps them per key. */
+  spatialAuto?: boolean;
+  spatialContinuous?: boolean;
+  inTangent?: number[];
+  outTangent?: number[];
 }
+
+/**
+ * The spatial interpolation AE gives keys set by script: "linear" when Preferences > General > "Default Spatial
+ * Interpolation to Linear" is on (it was on the machine measured, AE 26.2.1), else "auto" (Auto Bezier, tangents
+ * pointing along the path). Temporal interpolation is linear either way. Tests that need the other default set this
+ * and put it back.
+ */
+export const keyDefaults = { spatial: "linear" as "linear" | "auto" };
+
+/** Changes made to keys' interpolation (setInterpolationTypeAtKey and the spatial setters), for tests that count them. */
+export const keyChanges = { count: 0 };
 
 /**
  * Arrays the host code builds come from the vm's realm, where `instanceof
@@ -173,6 +189,14 @@ export class FakeProperty {
     const at = this.keys.findIndex((k) => Math.abs(k.time - t) < 1e-9);
     const ease = [new KeyframeEase(0, 16.666667)];
     const key: Key = { time: t, value: v, inI: KeyframeInterpolationType.LINEAR, outI: KeyframeInterpolationType.LINEAR, inEase: ease, outEase: ease, roving: false };
+    if (this.isSpatial) {
+      const dims = Array.isArray(v) ? v.length : 1;
+      const auto = keyDefaults.spatial === "auto";
+      key.spatialAuto = auto;
+      key.spatialContinuous = true;
+      key.inTangent = Array.from({ length: dims }, () => (auto ? -1 : 0));
+      key.outTangent = Array.from({ length: dims }, () => (auto ? 1 : 0));
+    }
     if (at >= 0) this.keys[at] = { ...this.keys[at], value: v };
     else {
       this.keys.push(key);
@@ -213,6 +237,7 @@ export class FakeProperty {
     return ks[ks.length - 1].value;
   }
   setInterpolationTypeAtKey(i: number, inI: number, outI?: number) {
+    keyChanges.count++;
     this.k(i).inI = inI;
     this.k(i).outI = outI ?? inI;
   }
@@ -240,11 +265,30 @@ export class FakeProperty {
     if (i === 1 || i === this.keys.length) throw new Error("The first and last keys can't rove");
     this.k(i).roving = on;
   }
-  keySpatialContinuous() {
-    return false;
+  keySpatialContinuous(i?: number) {
+    return i === undefined ? false : (this.k(i).spatialContinuous ?? false);
   }
-  keySpatialAutoBezier() {
-    return false;
+  keySpatialAutoBezier(i?: number) {
+    return i === undefined ? false : (this.k(i).spatialAuto ?? false);
+  }
+  private spatialOnly(what: string) {
+    if (!this.isSpatial) throw new Error(`${what}: not a spatial property`);
+  }
+  setSpatialAutoBezierAtKey(i: number, on: boolean) {
+    this.spatialOnly("setSpatialAutoBezierAtKey");
+    keyChanges.count++;
+    this.k(i).spatialAuto = on;
+  }
+  setSpatialContinuousAtKey(i: number, on: boolean) {
+    this.spatialOnly("setSpatialContinuousAtKey");
+    keyChanges.count++;
+    this.k(i).spatialContinuous = on;
+  }
+  setSpatialTangentsAtKey(i: number, inT: number[], outT?: number[]) {
+    this.spatialOnly("setSpatialTangentsAtKey");
+    keyChanges.count++;
+    this.k(i).inTangent = local(inT) as number[];
+    this.k(i).outTangent = local(outT ?? inT) as number[];
   }
   keyTemporalContinuous() {
     return false;
@@ -252,8 +296,8 @@ export class FakeProperty {
   keyTemporalAutoBezier() {
     return false;
   }
-  keyInSpatialTangent() {
-    return [0, 0, 0];
+  keyInSpatialTangent(i?: number) {
+    return i === undefined ? [0, 0, 0] : (this.k(i).inTangent ?? [0, 0, 0]);
   }
   remove() {
     this.live();
@@ -268,8 +312,8 @@ export class FakeProperty {
   addToMotionGraphicsTemplateAs(comp: FakeComp, name: string) {
     comp.controllers.push(name);
   }
-  keyOutSpatialTangent() {
-    return [0, 0, 0];
+  keyOutSpatialTangent(i?: number) {
+    return i === undefined ? [0, 0, 0] : (this.k(i).outTangent ?? [0, 0, 0]);
   }
 }
 
