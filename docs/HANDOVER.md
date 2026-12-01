@@ -1,5 +1,63 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## Every surface held to its own outline, edges or lines; tracks put on them; Photoshop's fill, 2026-12-01 (`feat/planar-real-footage`)
+
+- **Why.** After the HD tablet's angle, Emre went through every clip again:
+  - phone 01 was wrong;
+  - the TV had a small mask fault by the man's head;
+  - the neon's fill looked wrong (he suggested Photoshop);
+  - the facade's perspective was "completely wrong";
+  - the tablet had trouble at its edges, and its track slid away.
+
+  Only key screens had a corner check.
+- **Corners on any surface (`quadSideEdges`, screenrep.ts).**
+  - **How it reads a side.** Every straight line within a band of each side (8% of the shortest side, 6-32 px) is scored by the gradient across it, over two thirds of the side, one polarity. The clear edge nearest the side is its edge (a frame's inner edge it lies on, not the stronger outer one). Two as clear apart from it, or none, leave the side unjudged.
+  - **When the quad is judged.** One side on its edge and three with a clear one.
+  - **What `ae_screen_replace` does.** It refuses more than 4 px off on the frame nearest ref_time, names where the edges meet, and notes other frames that leave them.
+  - **Measured.** Tuned on HCW painting and plate. On the HD plates (held out) the licence plate passes at 0.9 px and 6-13 px errors are caught; the facade and the wall are not judged.
+- **Plate 08's top edge.** That note found it: the plate's top edge sits 7-9 px below the track's for the first three seconds. The print and screw holes track to a pixel; the top strip is bent, or a lip covers it. `ae_occluder_matte` did not fix it: its block re-alignment absorbed the edge and left blocks, so the result was discarded. Rebuilt on `ae_track_edges`, the plate is within 0.35-1.75 px of its own edges on every measured frame (it was 9.3 px at 0 s).
+- **`ae_track_edges` (new, family `ae_track`, action `edges`).**
+  - **Measuring.** Every frame is rendered (the plate alone) and each side of the predicted quad measured on the surface: a key screen's outline (the key taken once), or any other surface's straight edges. Two sides meet at a corner, one moves it across, none keeps the track.
+  - **Smoothing.** A 7-frame median, symmetric at the ends, then a local linear fit (sigma 5 frames). On plate 08 the corners' second differences stayed the source track's (p95 0.37 px, worst 0.64 px), where each frame's own measure gave 1.9 px.
+  - **Gaps.** Frames the track did not solve between two it did are predicted between them and measured (the tablet's at 6.72-6.92 s, where AE had interpolated).
+  - **Reference corners.** The track maps the reference corners as put on the sides, and returns them. The reference frame's own correction had left the track's reference H off the identity, and `ae_screen_replace`, re-basing on ref_time, moved every frame by it (phone 01: about 4 px).
+  - **Past the track's end.** A surface leaving the frame is followed from the frames before: on two sides or more, shifted onto one, or predicted for two frames at most. A key side counts there with 30% of its outline on a line (the tablet's left side above the fingers).
+  - **`outside: drop`.** Leaves frames outside the range unsolved, for a join where one track is wrong (phone 01's main track was off by up to 95 px in its first half second).
+- **`keyQuadFit`.**
+  - A screen partly out of frame takes its key level and seed from the part shown.
+  - Rays that start off the frame count from where they come in. They had stopped at once, so a screen half out of frame had no bottom or left side.
+  - Each side's line is returned.
+  - With one side unseen (phone 01's bottom, below the frame), the other three are the screen's own and the unseen side's corners are the guesses moved onto the sides beside them. Before, the guesses were kept, the insert's right side sat 30-60 px off and nothing checked it.
+- **Facade perspective (`vanish.ts`).**
+  - **What it does.** A region with no outline of its own (a billboard drawn on a facade) is held to the surface's lines. Edgels round the quad (smoothed first, because the 3 x 3 Sobel's direction is off 1-2 degrees on a sharp edge; line-like by the structure tensor) are split into the family along the top and bottom and the one along the sides. Each family's vanishing point comes from RANSAC and a search on the Gaussian sphere (a least-squares fit had weighed edgels by their distance to the point; a family is read at 30% support). The aligned quad keeps each side's middle.
+  - **Measured.** On the HD facade the billboard's sides turn 4.4 and 10.3 degrees (5.1 and 11.0 at the reference). On the licence plate they turn 0.3 at most; the painting and the wall have no families.
+  - **`ae_screen_corners`.** `edge: "lines"`.
+  - **`ae_screen_replace`.** It refuses more than 4 px off where no two sides lie on single clear edges, and does so when most checked frames lean even if the reference could not be read. An edge refusal is waived when no side turns over 0.75 degrees to meet the lines (a row of windows taken for an outline).
+  - **The facade was also tracked from a reference near each end and joined.** The main track lost it before 2.97 s and after 14.45 s; now 563 of 567 frames, 0.17-0.26 px median disagreement.
+- **Markers.**
+  - **Run-on colour.** What stands in front runs on over a print only in its own colour: the TV man's soft forehead edge had run on through the middle checker's white quarter on a frame in two or three, and the checker flickered by his head (hold-out 470 px against 1,500).
+  - **Dropping.** A marker is dropped only when its place shows the screen on two frames and half as many as it was seen on. One blurred frame of the tablet lifted away had dropped the middle cross, left on the insert.
+  - **Smear.** A marker smeared by a fast move is matched against its clean look averaged along the shutter's path (the comp's angle). The tablet's crosses had stayed as dark streaks.
+  - **Given by place.** `markers: { at, time, radius_px }` gives plain markers by place, looked for 16 px round where the pins put them. Phone 01's thin crosses by its corners, which the search misses.
+- **`ae_photoshop_fill` (new).** Photoshop's Content-Aware Fill on a still, by script, when Photoshop is installed and the user agrees (user_confirmed).
+  - The selection is the polygons, or one colour inside them, grown for a glow; the mask is written here and loaded as the selection.
+  - The result is saved over untagged, with the original kept. Windows by COM, macOS by AppleScript.
+  - It works on `ae_cleanplate_setup`'s still, then reload.
+  - On the neon: the red tubes and their glow out (500k px), a second pass for blue bits it had copied in from the tubes, and four small boxes for pale ones. The new letters go on black in Add over the cleaned, tracked board.
+  - `ae_screen_replace` put the insert under the patch layer: moved by hand, to fix in the tool.
+- **In AE (26.2.1), the HD project.**
+  - **01:** tracked from its start too, both tracks put on the outline and joined. Corners from the three sides seen; the bottom corners 25% further down with an insert as much taller. The three crosses given by place.
+  - **Found on the way:** a stale "Phone 01" foreground set above the new one had kept the crosses on screen (removed).
+  - **06:** the clean board from Photoshop's fill, the new neon in Add.
+  - **07:** the billboard on the facade's lines, all shot.
+  - **08:** on its own edges.
+  - **10:** on its outline to 7.67 s, five crosses painted.
+- **Open.**
+  - **Phone 01:** at 10-12 s the track leaves the screen's middle by over 16 px (only its sides hold it), and the lower-right cross shows.
+  - **Tablet:** two or three frames at 7.6 s with a sliver of green at the frame's edge.
+  - **U-Haul:** its last flecks.
+  - **09 and 12:** not done.
+
 ## Screens at the right angle: corners from the screen itself, fSpy's reading of them, 2026-12-01 (`feat/planar-real-footage`)
 
 - **Why.** Emre found the inserts sitting at absurd angles, and asked for something like fSpy, built into the MCP with nothing to install. The HD tablet's pins were 13-33 px from its green screen's own corners (the guesses were off, and `snapQuad` scans only near them, so it caught the bezel's outer edge). `ae_screen_corners` had said the aspect was 2.0 against the tablet's 1.6, and nothing acted on it.
