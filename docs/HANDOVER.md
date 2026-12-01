@@ -1,5 +1,31 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## Screens at the right angle: corners from the screen itself, fSpy's reading of them, 2026-12-01 (`feat/planar-real-footage`)
+
+- **Why.** Emre found the inserts sitting at absurd angles, and asked for something like fSpy, built into the MCP with nothing to install. The HD tablet's pins were 13-33 px from its green screen's own corners (the guesses were off, and `snapQuad` scans only near them, so it caught the bezel's outer edge). `ae_screen_corners` had said the aspect was 2.0 against the tablet's 1.6, and nothing acted on it.
+- **`keyQuadFit` (screenrep.ts).** A key screen's corners from its own outline: the connected region of the key colour holding the guesses' middle (a bezel parts it from a green background). Rays cross the whole screen from near the opposite side, and the outline is where the region last reaches, so markers, a glare or a head in front stop no ray. Each side is fitted by RANSAC across its middle 80%, leaving out rounded display corners and a glare or hand at the edge, then by least squares on the inliers. Measured within half a pixel on the HD tablet, TV, laptop and phone 02. `ae_screen_corners` uses it on key screens (method `key_outline`) and keeps the scan near the guesses otherwise.
+- **`perspective-math.ts` (fSpy, over a track).**
+  - **One quad:** the rectangle's aspect at a focal length (Zhang and He). One frame gives the lens only with two finite vanishing points.
+  - **Several frames:** a planar surface is one rectangle and the lens one focal length, so the solver looks for the focal length at which the frames' aspects agree (a clear minimum of their spread), or the one a known aspect gives. It reports the field of view, the full-frame mm, and whether the corners hold as one rectangle (spread under 3%).
+  - **Rebuilt tablet:** 9 frames agree on 2956 px (55 mm full-frame) and 1.585 wide for 1 high, so the panel is 16:10.
+  - **Its limit:** a camera that mostly slides gives the same spread for wrong corners, so consistency alone did not catch the tablet's pins. The outline check below does.
+- **`ae_screen_replace` corner check.** On frames where the screen is a key colour, `measureLook` fits the screen's outline and compares it with the corners the insert will be pinned to (`corner_check`). More than 4 px on the frame nearest the reference is refused before anything is written, with the screen's own corners at ref_time named. `allow_corner_offset` pins anyway.
+- **Track store.** It kept the 200 tracks saved last, so a day of smoke runs pushed out the HD tracks while their inserts were in use. A read now touches the file, and the store keeps the 500 used most recently.
+- **Plain markers, after the rebuild:**
+  - a print is measured on the screen only: a corner cross touched the bezel past the edge, borrowed the middle cross's shape and kept thin outlines;
+  - the paint takes a 4 px rim;
+  - a grey piece wholly inside a print (up to a quarter of the smallest marker) is the marker's;
+  - the run-on from what stands in front starts only from something that reaches past the print, away from the pins' edge band: a print's own edge a pixel off, or the bezel inside pins a few px out, had flooded a whole cross.
+- **In AE (26.2.1).**
+  - **Tablet:** re-tracked from its outline's corners (161/213 frames, to 6.97 s) and rebuilt. Within 0.13-1.65 px of its own corners on 7 measured frames, 5 crosses painted.
+  - **TV:** re-tracked as a region track (251/291) and rebuilt. Within 0.2-0.8 px.
+  - **Checked against the green with the same fit:** laptop 0.2-2.3 px, phone 02 0.5-3 px. Pins drawn over the plate look right on the painting, facade, plate and poster.
+  - **The HD project** is sorted for review: `00 IZLE` plays every finished clip in turn with its name, then folders for the finals, the ones not done, the parts per clip, the plates and the inserts.
+- **Open.**
+  - **Tablet's last ~15 frames:** lifted, turning and blurred until it leaves the frame. The screen track stops at 6.97 s, and a points track on its crosses lost them on the first frame; it needs a hand track.
+  - **Phone 01's + crosses:** 2 px lines by the pins' corners. Widening the search found the phone's camera hole as a marker.
+  - **U-Haul's last flecks:** the occluder's temporal pass.
+
 ## Plain markers on the HD plates: where they are, as they are printed, painted out before Keylight, 2026-11-30 (`feat/planar-real-footage`)
 
 - **Why.** On the HD TV (04), the plain-marker hold-out left thin L lines along the checkers' white quarters, missed the checker inside a glare and the one by the man's back, and cut a white door frame where it crossed a white quarter. Each was reproduced offline on the extracted frames (`server/.harness/holdout.ts`, `paint.ts`; not committed) and then looked at in AE.
