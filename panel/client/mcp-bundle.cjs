@@ -28117,11 +28117,11 @@ function areaSpans(srcLen, dstLen) {
     const s1 = Math.min(srcLen, (d + 1) * ratio);
     const start = Math.floor(s0);
     const end = Math.min(srcLen, Math.ceil(s1));
-    const weights = [];
+    const weights2 = [];
     for (let s = start; s < end; s++) {
-      weights.push(Math.min(s + 1, s1) - Math.max(s, s0));
+      weights2.push(Math.min(s + 1, s1) - Math.max(s, s0));
     }
-    spans.push({ start, weights, norm: s1 - s0 });
+    spans.push({ start, weights: weights2, norm: s1 - s0 });
   }
   return spans;
 }
@@ -42914,7 +42914,7 @@ async function measureLoudness(channels, sampleRate, options = {}) {
   const step3 = Math.max(1, Math.round(0.1 * sampleRate));
   const nSub = Math.floor(frames / step3);
   const sub = new Float64Array(nSub);
-  const weights = channelWeights(channels.length);
+  const weights2 = channelWeights(channels.length);
   const { stage1, stage2 } = kWeighting(sampleRate);
   const [b10, b11, b12] = stage1.b;
   const [, a11, a12] = stage1.a;
@@ -42922,7 +42922,7 @@ async function measureLoudness(channels, sampleRate, options = {}) {
   const [, a21, a22] = stage2.a;
   let since = 0;
   for (let c = 0; c < channels.length; c++) {
-    const w = weights[c];
+    const w = weights2[c];
     if (w === 0) continue;
     const x = channels[c];
     let s11 = 0;
@@ -49104,7 +49104,7 @@ var init_region_track = __esm({
         const mdim = basis.length;
         const top = Math.min(this.levels.length - 1, fromLevel ?? this.levels.length - 1);
         let H = H0.slice();
-        const weights = new Array(this.levels.length);
+        const weights2 = new Array(this.levels.length);
         let ncc = 0;
         let nccs = [];
         let coverage = 0;
@@ -49296,7 +49296,7 @@ var init_region_track = __esm({
             wf[k] = wgt ? wgt[k] : 0;
             if (ok[k] && wf[k] > 0.5) kept++;
           }
-          weights[l] = wf;
+          weights2[l] = wf;
           H = unscaleH(Hl, L.s);
           visible = inFrame / n;
           coverage = inFrame > 0 ? kept / inFrame : 0;
@@ -49356,8 +49356,8 @@ var init_region_track = __esm({
             cells = { textured: ca.textured, matched: ca.matched, span: ca.span, pinned: Number.isFinite(pinned) ? pinned : 1e9, pinned_px: part2 === null ? 1e9 : REGION_ERROR_SCALE * part2 };
           }
         }
-        for (let l = 0; l < this.levels.length; l++) if (!weights[l]) weights[l] = new Float32Array(this.levels[l].n).fill(1);
-        return { H, ncc, nccs, coverage, visible, sigma, weights, cov, cells };
+        for (let l = 0; l < this.levels.length; l++) if (!weights2[l]) weights2[l] = new Float32Array(this.levels[l].n).fill(1);
+        return { H, ncc, nccs, coverage, visible, sigma, weights: weights2, cov, cells };
       }
       cellOf(k) {
         const L = this.levels[0];
@@ -51919,12 +51919,12 @@ function verifyAreaFor(a) {
   if (a.quad) return { polygon: a.quad.map((p) => [p[0], p[1]]) };
   if (a.autoRegion) return a.autoRegion;
   if (a.points.length < 3) return null;
-  const hull = convexHull(a.points);
-  if (hull.length < 3) return null;
-  const c = [hull.reduce((t, p) => t + p[0], 0) / hull.length, hull.reduce((t, p) => t + p[1], 0) / hull.length];
+  const hull2 = convexHull(a.points);
+  if (hull2.length < 3) return null;
+  const c = [hull2.reduce((t, p) => t + p[0], 0) / hull2.length, hull2.reduce((t, p) => t + p[1], 0) / hull2.length];
   const grow = a.patternSize / 2;
   return {
-    polygon: hull.map((p) => {
+    polygon: hull2.map((p) => {
       const d = Math.hypot(p[0] - c[0], p[1] - c[1]) || 1;
       return [p[0] + (p[0] - c[0]) / d * grow, p[1] + (p[1] - c[1]) / d * grow];
     })
@@ -52134,9 +52134,14 @@ function flagPathJumps(track) {
   if (!res) return [];
   const byFrame = new Map(res.flags.map((fl) => [fl.frame, fl]));
   const flagged = [];
-  const outline = track.tracking?.options?.method === "outline";
+  const method = track.tracking?.options?.method;
+  const outline = method === "outline";
   const rmsVals = outline ? track.frames.filter((f) => f.ok && typeof f.rms_px === "number").map((f) => f.rms_px).sort((a, b) => a - b) : [];
   const typical = rmsVals.length ? rmsVals[rmsVals.length >> 1] : null;
+  const region = method === "region";
+  const median12 = (v) => v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null;
+  const nccTypical = region ? median12(track.frames.filter((f) => f.ok && typeof f.ncc === "number").map((f) => f.ncc)) : null;
+  const covTypical = region ? median12(track.frames.filter((f) => f.ok && typeof f.coverage === "number").map((f) => f.coverage)) : null;
   const offKept = [];
   for (const f of track.frames) {
     if (!f.ok || Math.abs(f.time - track.ref_time) < 1e-6) continue;
@@ -52144,6 +52149,11 @@ function flagPathJumps(track) {
     if (!fl) continue;
     if (outline && fl.kind === "off_path" && typical !== null && typeof f.rms_px === "number" && f.rms_px <= OUTLINE_KEEP_RMS * typical) {
       f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but its outline sits on the key's edge as well as the track's typical frame (rms ${f.rms_px} px, typical ${r42(typical)}): kept and written`;
+      offKept.push(r42(f.time));
+      continue;
+    }
+    if (region && fl.kind === "off_path" && nccTypical !== null && typeof f.ncc === "number" && 1 - f.ncc <= REGION_KEEP_MISMATCH * (1 - nccTypical) && (covTypical === null || typeof f.coverage !== "number" || f.coverage >= REGION_KEEP_COVERAGE * covTypical)) {
+      f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but the frame matches the surface as well as the track's typical frame (ncc ${f.ncc}, typical ${r42(nccTypical)}): the surface moved so (a sign swinging); kept and written`;
       offKept.push(r42(f.time));
       continue;
     }
@@ -53407,7 +53417,7 @@ async function trackMulti(ctx, args) {
   }
   return result;
 }
-var crypto18, fs46, path46, PlanarError, fail2, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
+var crypto18, fs46, path46, PlanarError, fail2, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
 var init_planar = __esm({
   "src/tools/ext/planar.ts"() {
     "use strict";
@@ -53850,8 +53860,10 @@ var init_planar = __esm({
     };
     CORNER_NAMES = ["UL", "UR", "LR", "LL"];
     cornerName = (k, n) => n === 4 ? CORNER_NAMES[k] : `point ${k + 1}`;
-    PATH_CHECK_NOTE = "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
+    PATH_CHECK_NOTE = "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept); so is a region track's frame that matches the surface as well as its typical frame (1 - ncc within 1.25 times the median, over 90% of its coverage): the surface itself moved so (a sign swinging on its chains). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
     OUTLINE_KEEP_RMS = 1.5;
+    REGION_KEEP_MISMATCH = 1.25;
+    REGION_KEEP_COVERAGE = 0.9;
     EXPECTED_ERROR_NOTE = "expected_error_px is how far the solved surface (the quad) is likely to be from the true motion, per frame: point noise from the residuals, carried through the fit to the whole quad (on AE shots with known motion the true error was 0.7-1.0x this). rms_px only says how well the points agree with each other and runs 3-5x below the true error. expected_error_px is null for frames without spare points: give more points than the model needs (perspective 5+, similarity 3+).";
     LOWER_MODELS = { perspective: ["affine", "similarity"], affine: ["similarity"], similarity: [], translate: [] };
     round25 = (v) => [r42(v[0]), r42(v[1])];
@@ -55287,14 +55299,14 @@ function analyseFrame(inp) {
   const frameShare = Math.min(1, covSum / area);
   if (frameShare < 0.05) return unusable(inp.time, "less than 5% of the region is inside the frame");
   const sd = signedDistance(cov, cw, ch);
-  const inset = Math.max(0.5, Math.min(2, 0.1 * Math.sqrt(area)), halfFeather * sAvg);
+  const inset2 = Math.max(0.5, Math.min(2, 0.1 * Math.sqrt(area)), halfFeather * sAvg);
   const patchMask = new Float32Array(cw * ch);
   const ringM = new Float32Array(cw * ch);
   const leakMask = new Uint8Array(cw * ch);
   let patchPx = 0;
   let ringPxCount = 0;
   for (let i = 0; i < sd.length; i++) {
-    if (sd[i] <= -inset) {
+    if (sd[i] <= -inset2) {
       patchMask[i] = 1;
       patchPx++;
     }
@@ -65044,6 +65056,42 @@ function solvePerspective2(quads, principal, frameWidth, knownAspect) {
     per_frame: per
   };
 }
+function fitQuadToAspect(corners, principal, f, aspect) {
+  const [ul, ur, lr, ll] = corners;
+  const h = (p) => [p[0], p[1], 1];
+  const top = cross32(h(ul), h(ur));
+  const bottom = cross32(h(ll), h(lr));
+  const right = cross32(h(ur), h(lr));
+  let vp = cross32(top, bottom);
+  if (Math.abs(vp[2]) < 1e-9 * Math.hypot(vp[0], vp[1])) vp = [ur[0] - ul[0], ur[1] - ul[1], 0];
+  const quadAt = (s) => {
+    const l = [ul[0] + s * (ll[0] - ul[0]), ul[1] + s * (ll[1] - ul[1])];
+    const r = cross32(cross32(h(l), vp), right);
+    if (Math.abs(r[2]) < 1e-12) return null;
+    return [ul, ur, [r[0] / r[2], r[1] / r[2]], l];
+  };
+  const g = (s) => {
+    const q = quadAt(s);
+    const v = q ? rectVectors(q) : null;
+    return v ? Math.log(aspectAtFocal(v, principal, f) / aspect) : NaN;
+  };
+  let a = 0.2;
+  let b = 5;
+  let ga = g(a);
+  const gb2 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb2) || ga * gb2 > 0) return null;
+  for (let i = 0; i < 60; i++) {
+    const m = Math.sqrt(a * b);
+    const gm = g(m);
+    if (!Number.isFinite(gm)) return null;
+    if (ga * gm <= 0) b = m;
+    else {
+      a = m;
+      ga = gm;
+    }
+  }
+  return quadAt(Math.sqrt(a * b));
+}
 var cross32, dot3, PERSPECTIVE_CONSISTENT;
 var init_perspective_math = __esm({
   "src/tools/ext/perspective-math.ts"() {
@@ -65204,9 +65252,9 @@ function keyQuadFit(strength, guesses, opts = {}) {
     if (vals.length < 50) return null;
   }
   vals.sort((a, b) => a - b);
-  const keyLevel = vals[partial ? Math.floor(0.75 * vals.length) : vals.length >> 1];
-  if (!(keyLevel > 0)) return null;
-  const thr = 0.5 * keyLevel;
+  const keyLevel2 = vals[partial ? Math.floor(0.75 * vals.length) : vals.length >> 1];
+  if (!(keyLevel2 > 0)) return null;
+  const thr = 0.5 * keyLevel2;
   const region = new Uint8Array(w * h);
   let seed = -1;
   for (let r = 0; r < 60 && seed < 0; r++) {
@@ -66214,7 +66262,7 @@ async function screenCorners(ctx, args) {
       const points3 = quadCheck(snapped3).ok ? suggestPoints(gray, snapped3, { scale: scale3, count: args.point_count, patchSize: args.pattern_size }) : [];
       let excursions3 = null;
       let trackNote2 = null;
-      const quads2 = quadCheck(snapped3).ok ? [{ time: refTime, corners: snapped3 }] : [];
+      const quads3 = quadCheck(snapped3).ok ? [{ time: refTime, corners: snapped3 }] : [];
       if (trackData) {
         const based = relativeTo(trackData, refTime);
         const refFrame = frameAt(based, refTime);
@@ -66222,17 +66270,17 @@ async function screenCorners(ctx, args) {
           trackNote2 = `The track has no solved motion at ${r213(refTime)} s, so the corners could not be followed; pass a ref_time inside the track.`;
         } else {
           excursions3 = cornerExcursions(based, quadCheck(snapped3).ok ? snapped3 : guesses, [comp2.width, comp2.height]);
-          if (quads2.length) {
+          if (quads3.length) {
             const ok = based.frames.filter((fr) => fr.ok && fr.H && Math.abs(fr.time - refTime) > 1e-6);
             const pick5 = ok.length <= PERSPECTIVE_FRAMES - 1 ? ok : Array.from({ length: PERSPECTIVE_FRAMES - 1 }, (_, k) => ok[Math.round(k * (ok.length - 1) / (PERSPECTIVE_FRAMES - 2))]);
             for (const fr of pick5) {
               const q = snapped3.map((c) => applyH(fr.H, c));
-              if (q.every((p) => p !== null) && quadCheck(q).ok) quads2.push({ time: fr.time, corners: q });
+              if (q.every((p) => p !== null) && quadCheck(q).ok) quads3.push({ time: fr.time, corners: q });
             }
           }
         }
       }
-      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads2, lines: lines2 };
+      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads3, lines: lines2 };
     };
     let analysed;
     try {
@@ -66241,8 +66289,8 @@ async function screenCorners(ctx, args) {
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage12(err), temp, checkpoint, sessionFields } };
     }
-    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads, lines } = analysed;
-    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads, lines, temp, checkpoint, sessionFields };
+    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines } = analysed;
+    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, temp, checkpoint, sessionFields };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -66265,12 +66313,47 @@ async function screenCorners(ctx, args) {
       ...f.sessionFields
     };
   }
-  const { comp, scale, snap, snapped, points, excursions } = ran;
-  const quad = quadMetrics(snapped);
+  const { comp, scale, snap, points, excursions } = ran;
+  let snapped = ran.snapped;
   const par = parOf(comp.pixel_aspect);
   const principal = [comp.width / 2 * par, comp.height / 2];
+  let quads = ran.quads;
+  let aspectFit = null;
+  if (args.edge === "lines" && args.insert_aspect !== void 0 && ran.lines?.aligned && quads.length >= 3) {
+    const disp = quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) }));
+    const free = solvePerspective2(disp, principal, comp.width * par);
+    const focal = free?.focal_source === "frames" && free.focal_px ? free.focal_px : args.focal_mm ? args.focal_mm / 36 * comp.width * par : null;
+    const v = rectVectors(toDisplay(snapped, par));
+    if (free && v && focal) {
+      const was = aspectAtFocal(v, principal, focal);
+      if (Math.abs(was / args.insert_aspect - 1) > ASPECT_FIT_TOLERANCE) {
+        const fitted = fitQuadToAspect(toDisplay(snapped, par), principal, focal, args.insert_aspect);
+        if (fitted) {
+          const next = fitted.map((p) => [p[0] / par, p[1]]);
+          const from = snapped;
+          quads = quads.map((q) => {
+            const H = solveModel("perspective", from, q.corners);
+            const moved = H ? next.map((p) => applyH(H.H, p)) : null;
+            return { time: q.time, corners: moved && moved.every((p) => p !== null) ? moved : q.corners };
+          });
+          aspectFit = {
+            focal_px: Math.round(focal),
+            focal_from: free.focal_source === "frames" ? "frames" : "focal_mm",
+            on_surface_was: r312(was),
+            on_surface_now: r312(args.insert_aspect),
+            corners_moved_px: from.map((p, i) => r213(Math.hypot(p[0] - next[i][0], p[1] - next[i][1])))
+          };
+          snapped = next;
+        }
+      }
+    } else if (free && v) {
+      const at = (mm) => r312(aspectAtFocal(v, principal, mm / 36 * comp.width * par));
+      aspectFit = { focal_px: null, on_surface: { "16mm": at(16), "24mm": at(24), "35mm": at(35), "50mm": at(50) } };
+    }
+  }
+  const quad = quadMetrics(snapped);
   const est = quad.ok ? estimateAspect(toDisplay(snapped, par), principal) : null;
-  const persp = ran.quads.length ? solvePerspective2(ran.quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
+  const persp = quads.length ? solvePerspective2(quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
   const parNote = par !== 1 ? `The comp's pixels are not square (pixel aspect ${r312(par)}): the aspect was worked out as the screen shows; the corners and px are comp pixels.` : null;
   const outlined = snap.corners.every((c) => c.method === "key_outline");
   const sidesToDraw = outlined ? snapped.map((p, i) => [p, snapped[(i + 1) % 4]]) : snap.sides.map((s, i) => {
@@ -66348,6 +66431,12 @@ async function screenCorners(ctx, args) {
   if (points.length < 4) notes.push(`Only ${points.length} trackable point${points.length === 1 ? "" : "s"} found on the plane: the surface is flat or low in contrast. Track the corners, or add marks.`);
   if (ran.trackNote) notes.push(ran.trackNote);
   if (persp) notes.push(...perspectiveNotes(persp, args.insert_aspect));
+  if (aspectFit && aspectFit.focal_px !== null) {
+    notes.push(`On the surface the drawn region was ${aspectFit.on_surface_was} wide for 1 high (lens ${aspectFit.focal_px} px, from ${aspectFit.focal_from === "frames" ? "the frames" : "focal_mm"}); its bottom edge was moved along its sides to make it ${aspectFit.on_surface_now}, the insert's, so the picture lies on the surface instead of facing the camera (corners moved ${aspectFit.corners_moved_px.join(", ")} px).`);
+  } else if (aspectFit) {
+    const o = aspectFit.on_surface;
+    notes.push(`The frames do not tell the lens, so how tall the region is on the surface is not known: ${o["16mm"]} wide for 1 high at 16 mm (full-frame equivalent), ${o["24mm"]} at 24 mm, ${o["35mm"]} at 35 mm, ${o["50mm"]} at 50 mm, against the insert's ${r312(args.insert_aspect)}. Give focal_mm (most drones 24 mm) to make it the insert's shape on the surface.`);
+  }
   if (ran.outline && !ran.outline.corners) notes.push(`The key screen's outline did not give four sides (outline points on a line per side: ${ran.outline.sides.map((x) => `${x.inliers}/${x.found}`).join(", ")}): the corners come from the scan near the guesses. Check the preview, or guess again on a frame where the screen's edges are clear.`);
   if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r213(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
@@ -66384,6 +66473,7 @@ async function screenCorners(ctx, args) {
     ...persp ? { perspective: perspectiveOut(persp) } : {},
     ...ran.outline ? { outline: { used: snap.corners[0].method === "key_outline", sides: ran.outline.sides } } : {},
     ...linesOut ? { lines: linesOut } : {},
+    ...aspectFit ? { aspect_on_surface: aspectFit } : {},
     ...excursions ? { track: excursions } : {},
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
@@ -66919,8 +67009,8 @@ async function screenReplace(ctx, args) {
       notes.push(`Blur not added: ${measure2.edge.reason}.`);
     }
     if (blurSigma !== null && blurSigma >= 0.4) {
-      const quadArea = polygonArea(corners);
-      const pinScale = quadArea > 0 ? Math.sqrt(insertSize[0] * insertSize[1] / quadArea) : 1;
+      const quadArea2 = polygonArea(corners);
+      const pinScale = quadArea2 > 0 ? Math.sqrt(insertSize[0] * insertSize[1] / quadArea2) : 1;
       blurSigmaLayer = blurSigma * pinScale;
       blurriness = r312(blurrinessFromSigma(blurSigmaLayer));
       if (Math.abs(pinScale - 1) > 0.05) notes.push(`The blur sigma of ${r312(blurSigma)} px on screen is ${r312(blurSigmaLayer)} px in the insert's own pixels (the insert is pinned onto the screen at about 1/${r312(pinScale)} scale), because the blur runs before the pin.`);
@@ -67145,7 +67235,7 @@ async function screenReplace(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -67252,7 +67342,8 @@ var init_screenrep = __esm({
       edge: external_exports.enum(["auto", "key", "outer", "inner", "nearest", "lines"]).default("auto").describe(
         "Which edge to snap to. auto (default): where the key colour ends when the inside of the guesses is one saturated colour (a green or blue screen: the bezel's own edges cannot compete), else the outermost brightness edge. key: the key edge only. outer / inner / nearest: brightness edges, when a side shows two strong ones (a bezel and the picture inside it), the outermost (reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess. lines: a region with no edge of its own on a surface with lines on it (a billboard drawn on a facade, a poster's place on a brick wall): each side turned through the vanishing point of the surface's own line family along it (floors and columns, courses of brick), its middle kept, as fSpy reads a picture's perspective. The result reports `lines` (how far each side turns) whatever edge is chosen."
       ),
-      insert_aspect: external_exports.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given."),
+      insert_aspect: external_exports.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given. With edge 'lines' and a track, the region is also made that shape on the surface when the lens is known (from the frames, or focal_mm)."),
+      focal_mm: external_exports.number().min(4).max(400).optional().describe("The lens's focal length as a full-frame (36 mm wide) equivalent, when known (most drones 24 mm; a phone's main camera about 26 mm). Used with edge 'lines' when the frames do not tell the lens: a region drawn on a facade seen from above is taller on the wall than it looks, and only the lens says how much."),
       track: TrackSourceSchema.optional().describe("A planar track (a stored track_id, or any source ae_track_read takes) of this screen. With it the tool also reports whether a corner leaves the frame anywhere in the shot, and where the quad folds."),
       point_count: external_exports.number().int().min(4).max(8).default(6).describe("How many tracking points to suggest on the plane (4-8). Default 6."),
       pattern_size: external_exports.number().int().min(9).max(201).default(31).describe("Side of a tracking pattern in comp pixels, for the contrast test and the spacing of the suggested points. Default 31, as in ae_track_multi."),
@@ -67261,6 +67352,7 @@ var init_screenrep = __esm({
       max_size: external_exports.number().int().min(320).max(3e3).default(1280).describe("Long edge of the preview in pixels. Default 1280."),
       expect: ExpectSchema.optional().describe("Needed with isolate_layers.")
     }).refine((v) => v.isolate_layers === void 0 || v.expect !== void 0, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
+    ASPECT_FIT_TOLERANCE = 0.03;
     InsertSchema = external_exports.object({
       item_id: external_exports.number().int().optional().describe("A project item (footage or comp) to put in the screen."),
       layer: LayerSelectorSchema.optional().describe("A layer of this comp whose source is the insert. Its own effects, masks, trim and transform are NOT carried; by default the layer is switched off.")
@@ -69286,8 +69378,8 @@ async function screenForeground(ctx, args) {
             continue;
           }
           const s2 = plate.height / comp.height;
-          const inset = info.insert.shape_mask ? 2 : Math.round(grow * s2 + 0.04 * Math.min(box.w, box.h) + 2);
-          frames.push({ time: t, plate, inside: erode(mask, plate.width, plate.height, inset) });
+          const inset2 = info.insert.shape_mask ? 2 : Math.round(grow * s2 + 0.04 * Math.min(box.w, box.h) + 2);
+          frames.push({ time: t, plate, inside: erode(mask, plate.width, plate.height, inset2) });
         } catch (err) {
           if (isAeBlocked5(err)) throw err;
           skipped.push(`${r214(t)} s: ${errMessage13(err)}`);
@@ -69938,6 +70030,434 @@ var init_track_join = __esm({
   }
 });
 
+// src/tools/ext/key-markers.ts
+function keyLevel(img, strength, q) {
+  const w = img.width;
+  const h = img.height;
+  const inner = inset(q, 0.6);
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  const vals = [];
+  const at = [];
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys)));
+  const step3 = Math.max(1, Math.floor(Math.sqrt((x1 - x0 + 1) * (y1 - y0 + 1) / 2e4)));
+  for (let y = y0; y <= y1; y += step3) {
+    for (let x = x0; x <= x1; x += step3) {
+      if (!insideConvex(inner, [x, y])) continue;
+      vals.push(strength[y * w + x]);
+      at.push(y * w + x);
+    }
+  }
+  if (vals.length < 50) return null;
+  const sorted = [...vals].sort((a, b) => a - b);
+  const level = sorted[Math.floor(sorted.length * 0.6)];
+  if (!(level > 0)) return null;
+  const lumas = at.filter((_, k) => vals[k] >= 0.85 * level).map((i) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2]);
+  if (lumas.length < 20) return null;
+  lumas.sort((a, b) => a - b);
+  return { level, luma: lumas[lumas.length >> 1] };
+}
+function weights(img, key, q) {
+  const xs = q.map((p) => p[0]);
+  const ys = q.map((p) => p[1]);
+  const pad2 = 0.3 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const s = keyStrength(img, key, [Math.min(...xs) - pad2, Math.min(...ys) - pad2, Math.max(...xs) + pad2, Math.max(...ys) + pad2]);
+  const kl = keyLevel(img, s.data, q);
+  if (kl === null) return null;
+  const level = kl.level;
+  const lumaMax = MARKER_LUMA_SHARE * kl.luma;
+  const luma2 = (i) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2];
+  return {
+    wt: (x, y) => {
+      const i = y * img.width + x;
+      if (luma2(i) > lumaMax) return 0;
+      const v = 1 - s.data[i] / level;
+      return v <= 0 ? 0 : v >= 1 ? 1 : v;
+    },
+    skin: (x, y) => {
+      const i = y * img.width + x;
+      return luma2(i) > lumaMax && s.data[i] / level < 0.5;
+    },
+    key: (x, y) => s.data[y * img.width + x] >= 0.5 * level
+  };
+}
+function hull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const v of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], v) <= 0) lower.pop();
+    lower.push(v);
+  }
+  const upper2 = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const v = p[i];
+    while (upper2.length >= 2 && cross(upper2[upper2.length - 2], upper2[upper2.length - 1], v) <= 0) upper2.pop();
+    upper2.push(v);
+  }
+  return lower.slice(0, -1).concat(upper2.slice(0, -1));
+}
+function rowSpans(poly, y0, y1) {
+  const out = /* @__PURE__ */ new Map();
+  if (poly.length < 3) return out;
+  for (let y = y0; y <= y1; y++) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if ((a[1] - y) * (b[1] - y) > 0) continue;
+      if (a[1] === b[1]) {
+        lo = Math.min(lo, a[0], b[0]);
+        hi = Math.max(hi, a[0], b[0]);
+        continue;
+      }
+      const x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    if (lo <= hi) out.set(y, [lo, hi]);
+  }
+  return out;
+}
+function discCentroid(img, ws, at, r) {
+  let m = 0;
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  let sk = 0;
+  let touch = 0;
+  let cut = false;
+  const r219 = r * r;
+  const y0 = Math.floor(at[1] - r);
+  const y1 = Math.ceil(at[1] + r);
+  const edge = [];
+  for (let y = y0; y <= y1; y++) {
+    if (y < 0 || y >= img.height) continue;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = Math.floor(at[0] - r); x <= Math.ceil(at[0] + r); x++) {
+      if (x < 0 || x >= img.width || (x - at[0]) ** 2 + (y - at[1]) ** 2 > r219 || !ws.key(x, y)) continue;
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    if (lo <= hi) edge.push([lo, y], [hi, y]);
+  }
+  const spans = rowSpans(hull(edge), y0, y1);
+  const keyNear = (x, y) => {
+    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const u = x + dx;
+      const v = y + dy;
+      if (u >= 0 && v >= 0 && u < img.width && v < img.height && ws.key(u, v)) return true;
+    }
+    return false;
+  };
+  for (let y = y0; y <= y1; y++) {
+    const span = spans.get(y);
+    for (let x = Math.floor(at[0] - r); x <= Math.ceil(at[0] + r); x++) {
+      if ((x - at[0]) ** 2 + (y - at[1]) ** 2 > r219) continue;
+      if (x < 0 || y < 0 || x >= img.width || y >= img.height) {
+        cut = true;
+        continue;
+      }
+      if (ws.skin(x, y) && keyNear(x, y)) touch++;
+      if (!span || x < span[0] || x > span[1]) continue;
+      n++;
+      if (ws.skin(x, y)) {
+        sk++;
+        continue;
+      }
+      const w = ws.wt(x, y);
+      m += w;
+      sx += w * x;
+      sy += w * y;
+    }
+  }
+  return { at: m > 0 ? [sx / m, sy / m] : at, mass: m, skin: n ? sk / n : 1, touch, cut };
+}
+function findKeyMarkers(img, key, quadComp, scale) {
+  const q = quadComp.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+  const ws = weights(img, key, q);
+  if (!ws) return [];
+  const area = quadArea(q);
+  const minSide = Math.min(...q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1])));
+  const inner = inset(q, 1 - MARKER_INSET_PX * scale / (0.5 * minSide));
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys)));
+  const W = x1 - x0 + 1;
+  const H = y1 - y0 + 1;
+  const lab = new Int32Array(W * H).fill(-1);
+  const out = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const li = (y - y0) * W + (x - x0);
+      if (lab[li] !== -1) continue;
+      if (ws.wt(x, y) < 0.5 || !insideConvex(inner, [x, y])) {
+        lab[li] = -2;
+        continue;
+      }
+      const stack = [[x, y]];
+      lab[li] = 1;
+      let n = 0;
+      let sx = 0;
+      let sy = 0;
+      let bx0 = x;
+      let bx1 = x;
+      let by0 = y;
+      let by1 = y;
+      while (stack.length) {
+        const [a, b] = stack.pop();
+        n++;
+        sx += a;
+        sy += b;
+        bx0 = Math.min(bx0, a);
+        bx1 = Math.max(bx1, a);
+        by0 = Math.min(by0, b);
+        by1 = Math.max(by1, b);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const u = a + dx;
+          const v = b + dy;
+          if (u < x0 || v < y0 || u > x1 || v > y1) continue;
+          const lj = (v - y0) * W + (u - x0);
+          if (lab[lj] !== -1) continue;
+          if (!insideConvex(inner, [u, v])) {
+            lab[lj] = -2;
+            continue;
+          }
+          if (ws.wt(u, v) < 0.5) {
+            lab[lj] = -2;
+            continue;
+          }
+          lab[lj] = 1;
+          stack.push([u, v]);
+        }
+      }
+      if (n < MARKER_MIN_AREA * area || n > MARKER_MAX_AREA * area || Math.hypot(bx1 - bx0, by1 - by0) > MARKER_MAX_SPAN * minSide) continue;
+      const c = [sx / n, sy / n];
+      const radius = Math.hypot(bx1 - bx0, by1 - by0) / 2 + 6;
+      const m = discCentroid(img, ws, c, radius);
+      if (m.cut || m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * radius) continue;
+      out.push({ at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale], mass: m.mass / (scale * scale), radius: radius / scale });
+    }
+  }
+  return out;
+}
+function measureKeyMarkers(img, key, scale, markers, refQuad, est, smearPx, slackPx, reasons) {
+  const toImg = (p) => [p[0] * scale - 0.5, p[1] * scale - 0.5];
+  const q = est.map(toImg);
+  const ws = weights(img, key, q);
+  const sol = solveModel("perspective", refQuad, est);
+  if (!ws || !sol) return markers.map(() => null);
+  return markers.map((mk, i) => {
+    const p = applyH(sol.H, mk.at);
+    const px = applyH(sol.H, [mk.at[0] + 1, mk.at[1]]);
+    const py = applyH(sol.H, [mk.at[0], mk.at[1] + 1]);
+    if (!p || !px || !py) return null;
+    const grow = Math.sqrt(Math.abs((px[0] - p[0]) * (py[1] - p[1]) - (px[1] - p[1]) * (py[0] - p[0])));
+    const expect = mk.mass * grow * grow * scale * scale;
+    const wide = discCentroid(img, ws, toImg(p), (mk.radius * grow + smearPx[i] + slackPx) * scale);
+    if (wide.mass < MARKER_MASS_MIN * expect) {
+      reasons?.push(`marker ${i}: ${wide.cut && wide.mass === 0 ? "out of the frame" : `too little dark (${(wide.mass / expect).toFixed(2)} of its own)`}`);
+      return null;
+    }
+    const own = (mk.radius * grow + smearPx[i] + 8 * scale) * scale;
+    let m = discCentroid(img, ws, wide.at, own);
+    m = discCentroid(img, ws, m.at, own);
+    const why = m.cut ? "out of the frame" : m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * own ? `a hand over it (${m.skin > MARKER_MAX_SKIN ? `${Math.round(m.skin * 100)}%` : `its edge ${Math.round(m.touch / scale)} px`})` : m.mass < MARKER_COMPACT * wide.mass ? `not one blob (${Math.round(100 * m.mass / wide.mass)}% of the dark round it)` : m.mass < MARKER_MASS_MIN * expect || m.mass > MARKER_MASS_MAX * expect ? `dark mass ${(m.mass / expect).toFixed(2)} of its own` : null;
+    if (why) {
+      reasons?.push(`marker ${i}: ${why}`);
+      return null;
+    }
+    return { i, at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale] };
+  });
+}
+function solveLinear2(A, b) {
+  const n = b.length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    if (Math.abs(M[p][i]) < 1e-14) return null;
+    [M[i], M[p]] = [M[p], M[i]];
+    for (let r = i + 1; r < n; r++) {
+      const k = M[r][i] / M[i][i];
+      for (let c = i; c <= n; c++) M[r][c] -= k * M[i][c];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = M[i][n];
+    for (let c = i + 1; c < n; c++) s -= M[i][c] * x[c];
+    x[i] = s / M[i][i];
+  }
+  return x;
+}
+function fitQuadToSidesAndMarkers(init, lines, refQuad, pts) {
+  const toQuad = (x2) => [0, 1, 2, 3].map((k) => [x2[2 * k], x2[2 * k + 1]]);
+  const residuals = (x2) => {
+    const q = toQuad(x2);
+    const sol2 = solveModel("perspective", refQuad, q);
+    if (!sol2) return null;
+    const r5 = [];
+    for (let i = 0; i < 4; i++) {
+      const l = lines[i];
+      if (!l) continue;
+      r5.push(lineDist(l, q[i]), lineDist(l, q[(i + 1) % 4]));
+    }
+    for (const p of pts) {
+      const m = applyH(sol2.H, p.ref);
+      if (!m) return null;
+      r5.push(POINT_WEIGHT * (m[0] - p.at[0]), POINT_WEIGHT * (m[1] - p.at[1]));
+    }
+    for (let k = 0; k < 4; k++) r5.push(PRIOR_WEIGHT * (q[k][0] - init[k][0]), PRIOR_WEIGHT * (q[k][1] - init[k][1]));
+    return r5;
+  };
+  let x = init.flatMap((p) => [p[0], p[1]]);
+  let r = residuals(x);
+  if (!r) return null;
+  let cost = r.reduce((s, v) => s + v * v, 0);
+  let lambda = 1e-3;
+  for (let it = 0; it < 60; it++) {
+    const J = [];
+    for (let j = 0; j < 8; j++) {
+      const xp = [...x];
+      xp[j] += 1e-3;
+      const rp = residuals(xp);
+      if (!rp) return null;
+      J.push(rp.map((v, i) => (v - r[i]) / 1e-3));
+    }
+    const A = J.map((a) => J.map((b) => a.reduce((s, v, i) => s + v * b[i], 0)));
+    const g = J.map((a) => -a.reduce((s, v, i) => s + v * r[i], 0));
+    let improved = false;
+    for (let tries = 0; tries < 8; tries++) {
+      const Ad = A.map((row, i) => row.map((v, j) => i === j ? v * (1 + lambda) + 1e-9 : v));
+      const dx = solveLinear2(Ad, g);
+      if (!dx) break;
+      const xn = x.map((v, i) => v + dx[i]);
+      const rn = residuals(xn);
+      const cn = rn ? rn.reduce((s, v) => s + v * v, 0) : Infinity;
+      if (cn < cost) {
+        const done = cost - cn < 1e-9 * (1 + cost);
+        x = xn;
+        r = rn;
+        cost = cn;
+        lambda = Math.max(lambda / 3, 1e-9);
+        improved = true;
+        if (done) it = 60;
+        break;
+      }
+      lambda *= 10;
+    }
+    if (!improved) break;
+  }
+  const quad = toQuad(x);
+  const sol = solveModel("perspective", refQuad, quad);
+  if (!sol) return null;
+  let e = 0;
+  for (const p of pts) {
+    const m = applyH(sol.H, p.ref);
+    e += (m[0] - p.at[0]) ** 2 + (m[1] - p.at[1]) ** 2;
+  }
+  return { quad, markerRms: pts.length ? Math.sqrt(e / pts.length) : 0 };
+}
+function coverKey(img, key, quadComp, scale) {
+  const q = quadComp.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+  const diag = Math.max(Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[1][0] - q[3][0], q[1][1] - q[3][1]));
+  const reach = Math.min(0.25 * diag, 300 * scale);
+  const xs = q.map((p) => p[0]);
+  const ys = q.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - reach));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs) + reach));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys) - reach));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys) + reach));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const s = keyStrength(img, key, [x0, y0, x1, y1]);
+  const m = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  const u = [key.rgb[0] - m, key.rgb[1] - m, key.rgb[2] - m];
+  const full = Math.hypot(u[0], u[1], u[2]);
+  const pts = [];
+  let keys = 0;
+  for (let y = y0; y <= y1; y += COVER_STEP) {
+    for (let x = x0; x <= x1; x += COVER_STEP) {
+      const k = s.data[y * img.width + x] >= 0.5 * full;
+      pts.push({ x, y, k });
+      if (k) keys++;
+    }
+  }
+  if (keys * COVER_STEP * COVER_STEP < 2e-3 * img.width * img.height) return null;
+  const score = (dx, dy) => {
+    const qq = q.map((p) => [p[0] + dx, p[1] + dy]);
+    let cost = 0;
+    let out = 0;
+    for (const p of pts) {
+      const inside = insideConvex(qq, [p.x, p.y]);
+      if (p.k && !inside) {
+        cost += 1;
+        out++;
+      } else if (!p.k && inside) cost += COVER_SPILL_WEIGHT;
+    }
+    return { cost, out };
+  };
+  const base = score(0, 0);
+  let best = { dx: 0, dy: 0, ...base };
+  const coarse = Math.max(COVER_STEP, Math.round(reach / 12));
+  for (const [step3, span] of [[coarse, reach], [COVER_STEP * 2, coarse], [COVER_STEP, COVER_STEP * 3], [1, 3]]) {
+    const cx = best.dx;
+    const cy = best.dy;
+    for (let dy = -span; dy <= span; dy += step3) {
+      for (let dx = -span; dx <= span; dx += step3) {
+        if (Math.hypot(cx + dx, cy + dy) > reach) continue;
+        const sc = score(cx + dx, cy + dy);
+        if (sc.cost < best.cost) best = { dx: cx + dx, dy: cy + dy, ...sc };
+      }
+    }
+  }
+  if (best.out > 2 / 3 * base.out || best.dx === 0 && best.dy === 0) return null;
+  return { quad: quadComp.map((p) => [p[0] + best.dx / scale, p[1] + best.dy / scale]), uncovered: best.out * COVER_STEP * COVER_STEP / (scale * scale) };
+}
+var MARKER_LUMA_SHARE, MARKER_MIN_AREA, MARKER_MAX_AREA, MARKER_INSET_PX, MARKER_MAX_SPAN, MARKER_MAX_SKIN, MARKER_MAX_TOUCH, MARKER_MASS_MIN, MARKER_MASS_MAX, MARKER_COMPACT, centroidOf, inset, quadArea, POINT_WEIGHT, PRIOR_WEIGHT, lineDist, COVER_SPILL_WEIGHT, COVER_STEP;
+var init_key_markers = __esm({
+  "src/tools/ext/key-markers.ts"() {
+    "use strict";
+    init_planar_math();
+    init_screenrep();
+    init_screen_track();
+    MARKER_LUMA_SHARE = 0.85;
+    MARKER_MIN_AREA = 2e-4;
+    MARKER_MAX_AREA = 0.02;
+    MARKER_INSET_PX = 3;
+    MARKER_MAX_SPAN = 0.3;
+    MARKER_MAX_SKIN = 0.08;
+    MARKER_MAX_TOUCH = 0.25;
+    MARKER_MASS_MIN = 0.12;
+    MARKER_MASS_MAX = 2.5;
+    MARKER_COMPACT = 0.7;
+    centroidOf = (q) => [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
+    inset = (q, s) => {
+      const c = centroidOf(q);
+      return q.map((p) => [c[0] + (p[0] - c[0]) * s, c[1] + (p[1] - c[1]) * s]);
+    };
+    quadArea = (q) => {
+      let a = 0;
+      for (let i = 0; i < 4; i++) a += q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1];
+      return Math.abs(a) / 2;
+    };
+    POINT_WEIGHT = 0.7;
+    PRIOR_WEIGHT = 0.03;
+    lineDist = (l, p) => l.dir[0] * (p[1] - l.c[1]) - l.dir[1] * (p[0] - l.c[0]);
+    COVER_SPILL_WEIGHT = 0.3;
+    COVER_STEP = 4;
+  }
+});
+
 // src/tools/ext/track-edges.ts
 function shownShare(q, w, h) {
   let n = 0;
@@ -70046,6 +70566,16 @@ function smoothCorrections(rows, sigma) {
     })
   );
 }
+function holdToMeasured(smoothed, rows, hold = SMOOTH_HOLD_PX) {
+  return smoothed.map(
+    (q, i) => q.map((p, k) => {
+      if (rows[i].from[k] !== 2) return p;
+      const g = rows[i].got[k];
+      const d = dist(p, g);
+      return d <= hold ? p : [g[0] + (p[0] - g[0]) * hold / d, g[1] + (p[1] - g[1]) * hold / d];
+    })
+  );
+}
 function measureSides(img, pred, scale, key, opts = {}) {
   const toImg = (p) => [p[0] * scale - 0.5, p[1] * scale - 0.5];
   const toCompLine = (l) => l ? { ...l, c: [(l.c[0] + 0.5) / scale, (l.c[1] + 0.5) / scale] } : null;
@@ -70124,10 +70654,13 @@ async function trackEdges(ctx, args) {
     const skipped = [];
     const stops = [];
     let blocked = false;
+    let markersFound = 0;
     const measure2 = async (renderId) => {
       const rows2 = [];
       let lastLines = null;
+      let lastImage = null;
       let key;
+      let marks = null;
       let index2 = 0;
       const one = async (t, pred, gate, followed) => {
         if (budget.exhausted()) {
@@ -70152,14 +70685,51 @@ async function trackEdges(ctx, args) {
         const m = measureSides(image, pred, scale, key, followed ? { minShare: FOLLOW_MIN_SHARE } : {});
         const c = correctQuad(pred, m.lines, gate);
         lastLines = m.lines;
+        lastImage = { image, scale };
         return { time: r413(t), pred, got: c.corners, from: c.from, sides: m.sides.map((s, i) => m.lines[i] && !c.used[i] ? "too far" : s), used: c.used, followed, ...followed ? { how: "sides" } : {} };
       };
       const diag = (q) => Math.max(dist(q[0], q[2]), dist(q[1], q[3]));
+      const byMarkers = (r, est, prev) => {
+        if (!marks || !key || !lastImage || !lastLines) return null;
+        const mk = marks;
+        const Hest = solveModel("perspective", mk.quad, est);
+        const Hprev = prev ? solveModel("perspective", mk.quad, prev) : null;
+        const smear = mk.list.map((m) => {
+          const a = Hest ? applyH(Hest.H, m.at) : null;
+          const b = Hprev ? applyH(Hprev.H, m.at) : null;
+          return a && b ? 0.5 * dist(a, b) : 20;
+        });
+        const got = measureKeyMarkers(lastImage.image, key, lastImage.scale, mk.list, mk.quad, est, smear, Math.max(40, 0.06 * diag(est)));
+        const pts = got.filter((g) => g !== null).map((g) => ({ ref: mk.list[g.i].at, at: g.at }));
+        const sides = r.used.filter(Boolean).length;
+        if (!pts.length || 2 * sides + 2 * pts.length < 8) return null;
+        const lines = lastLines;
+        const fit = fitQuadToSidesAndMarkers(est, lines.map((l, i) => r.used[i] ? l : null), mk.quad, pts);
+        return fit && fit.markerRms <= MARKER_FIT_RMS ? { quad: fit.quad, n: pts.length } : null;
+      };
+      const refInRange = tracked.some((x) => Math.abs(x - refTime) < 0.5 / fps);
+      let prevGot = null;
       for (const t of tracked) {
         if (blocked) break;
+        const isGap = predAt(t) === null;
         const pred = predAt(t) ?? gapPred.get(t);
         const r = await one(t, pred, Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), false);
-        if (r) rows2.push(r);
+        if (!r) continue;
+        if (key && !marks && lastImage && (refInRange ? Math.abs(t - refTime) < 0.5 / fps : r.from.every((v) => v === 2))) {
+          const img = lastImage;
+          const list2 = findKeyMarkers(img.image, key, r.got, img.scale);
+          if (list2.length) marks = { list: list2, quad: r.got.map((p) => [p[0], p[1]]) };
+          markersFound = list2.length;
+        }
+        if (isGap) {
+          r.gap = true;
+          if (r.used.filter(Boolean).length < 4) {
+            const bm = byMarkers(r, r.got, prevGot);
+            if (bm) Object.assign(r, { got: bm.quad, from: [2, 2, 2, 2], how: "markers", markers: bm.n });
+          }
+        }
+        prevGot = r.got;
+        rows2.push(r);
       }
       const follow = async (list2, dir) => {
         if (!list2.length) return;
@@ -70191,9 +70761,23 @@ async function trackEdges(ctx, args) {
             r.used = r.used.map((_, i) => i === best);
             n = 1;
           }
-          if (n === 1) {
+          const bm = n < 4 ? byMarkers(r, n >= 2 ? r.got : pred, b.q) : null;
+          let cov = null;
+          if (bm) {
+            r.got = bm.quad;
+            r.how = "markers";
+            r.markers = bm.n;
+          } else if (n === 1) {
             r.got = shiftOntoSide(pred, r.used.indexOf(true), lastLines);
             r.how = "shifted";
+            cov = key && lastImage ? coverKey(lastImage.image, key, r.got, lastImage.scale) : null;
+            if (cov) {
+              r.got = cov.quad;
+              r.how = "covered";
+            }
+          } else if (n === 0 && key && lastImage && (cov = coverKey(lastImage.image, key, pred, lastImage.scale))) {
+            r.got = cov.quad;
+            r.how = "covered";
           } else if (n === 0) {
             r.got = pred;
             r.how = "predicted";
@@ -70203,7 +70787,7 @@ async function trackEdges(ctx, args) {
               break;
             }
           }
-          if (n > 0) blind = 0;
+          if (n > 0 || bm || cov) blind = 0;
           rows2.push(r);
           a = b;
           b = { t, q: r.got };
@@ -70231,9 +70815,23 @@ async function trackEdges(ctx, args) {
       rows = await measure2(args.comp_id);
     }
     const onTrack = rows.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
-    const smoothed = smoothCorrections(onTrack, args.smooth_frames);
+    const smoothed = holdToMeasured(smoothCorrections(onTrack, args.smooth_frames), onTrack);
     const final = /* @__PURE__ */ new Map();
-    onTrack.forEach((r, i) => final.set(r.time, { quad: smoothed[i], row: r }));
+    onTrack.forEach((r, i) => {
+      if (!r.gap) final.set(r.time, { quad: smoothed[i], row: r });
+    });
+    const solvedFinal = [...final.values()].sort((p, q) => p.row.time - q.row.time);
+    for (const r of onTrack.filter((x) => x.gap)) {
+      const before = solvedFinal.filter((x) => x.row.time < r.time).pop();
+      const after = solvedFinal.find((x) => x.row.time > r.time);
+      if (!before || !after) {
+        final.set(r.time, { quad: r.got, row: r });
+        continue;
+      }
+      const k = (r.time - before.row.time) / (after.row.time - before.row.time);
+      const between = before.quad.map((p, i) => [p[0] + (after.quad[i][0] - p[0]) * k, p[1] + (after.quad[i][1] - p[1]) * k]);
+      final.set(r.time, { quad: holdToMeasured([between], [r])[0], row: r });
+    }
     for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
     const atRef = final.get(r413(refTime));
     const refCorners = atRef ? atRef.quad.map((p) => [p[0], p[1]]) : corners;
@@ -70273,8 +70871,10 @@ async function trackEdges(ctx, args) {
     }
     if (followedN) {
       const how = (h) => moved.filter((m) => m.followed && m.how === h).length;
-      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
+      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("markers")} on the sides measured and the screen's markers, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("covered")} moved onto the key colour the frame shows (no side or marker measurable as it leaves the frame), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides and markers measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
     }
+    const gaps = rows.filter((r) => r.gap);
+    if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
     const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
     if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
     return {
@@ -70288,6 +70888,7 @@ async function trackEdges(ctx, args) {
       kind: rows.length ? rows[0].sides.some((s) => s === "outline") ? "outline" : "edges" : null,
       frames_measured: rows.length,
       frames_followed: followedN,
+      markers_found: markersFound,
       first_time: frames.length ? r413(frames[0].time) : null,
       last_time: frames.length ? r413(frames[frames.length - 1].time) : null,
       moved: { worst: { time: worst.time, max_px: worst.max_px }, frames_over_1px: trackedMoves.filter((m) => m.max_px > 1).length },
@@ -70302,7 +70903,7 @@ async function trackEdges(ctx, args) {
     };
   });
 }
-var fs57, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
+var fs57, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
 var init_track_edges = __esm({
   "src/tools/ext/track-edges.ts"() {
     "use strict";
@@ -70315,6 +70916,7 @@ var init_track_edges = __esm({
     init_planar_math();
     init_planar();
     init_screenrep();
+    init_key_markers();
     init_screen_track();
     init_session();
     init_track();
@@ -70331,6 +70933,8 @@ var init_track_edges = __esm({
     FOLLOW_MIN_SHARE = 0.3;
     FOLLOW_BLIND = 2;
     FOLLOW_MIN_SHOWN = 0.03;
+    SMOOTH_HOLD_PX = 2;
+    MARKER_FIT_RMS = 6;
     SMOOTH_MEDIAN_HALF = 3;
     Point3 = external_exports.array(external_exports.number().finite()).length(2);
     AeTrackEdgesSchema = external_exports.object({
@@ -70351,7 +70955,7 @@ var init_track_edges = __esm({
     trackEdgesTools = [
       {
         name: "ae_track_edges",
-        description: "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
+        description: "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
         schema: AeTrackEdgesSchema,
         handler: async (args, ctx) => {
           try {
