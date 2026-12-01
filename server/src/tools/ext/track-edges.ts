@@ -15,8 +15,13 @@
  * first frame), or the straight edge any other surface's side follows (quadSideEdges). A corner where both its sides
  * were measured goes where they meet; with one, it moves onto that side; with none, it stays where the track puts it.
  * On tracked frames the corrections are smoothed over a few frames (the track's own frame-to-frame accuracy is kept,
- * the outline's slow drift taken out); past the track's end the surface is followed by its sides alone, each frame
- * predicted from the two before, until fewer than two sides can be measured.
+ * the outline's slow drift taken out, each corner held within SMOOTH_HOLD_PX of where its measured sides meet); a frame
+ * the track did not solve, between two it did, lies between its smoothed neighbours, held as near its own measurement.
+ * Past the track's end the surface is followed by its sides, each frame predicted from the two before, until fewer
+ * than two sides can be measured. Where a side cannot be (out of the frame, under a hand), a key screen's own markers
+ * (key-markers.ts: dark crosses or dots found on the reference frame) place the quad with the sides that can: the HD
+ * tablet lifted away, its top out of the frame, had its middle cross 19-185 px from where its top, carried on from
+ * the frames before, put it.
  */
 
 import * as fs from "node:fs";
@@ -29,6 +34,7 @@ import { applyH, relativeTo, solveModel, type Mat3, type PlanarFrame, type Plana
 import { createRenderBudget, newTrackId, PlanarError, resolveTrackSource, saveTrack, TrackSourceSchema, withIsolatedPlate } from "./planar.js";
 import type { RgbaImage } from "./png-utils.js";
 import { isKeyHue, keyQuadFit, queued, quadSideEdges, readComp, renderFrame, sideEdgeBand } from "./screenrep.js";
+import { findKeyMarkers, fitQuadToSidesAndMarkers, measureKeyMarkers, type KeyMarker } from "./key-markers.js";
 import { keyStrength, sampleKey, type ScreenKey } from "./screen-track.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { toGray } from "./track.js";
@@ -52,6 +58,10 @@ const FOLLOW_MIN_SHARE = 0.3;
 const FOLLOW_BLIND = 2;
 /** The follow stops when less than this share of the quad is in the frame. */
 const FOLLOW_MIN_SHOWN = 0.03;
+/** A smoothed corner whose two sides were measured stays within this many px of where they meet (a fast turn outruns the smoothing). */
+export const SMOOTH_HOLD_PX = 2;
+/** A quad solved on sides and markers is kept when the markers sit within this many px of it (RMS). */
+const MARKER_FIT_RMS = 6;
 
 /** The share of a quad (a 9 x 9 grid over it) inside a w x h frame. */
 export function shownShare(q: Vec2[], w: number, h: number): number {
@@ -192,6 +202,18 @@ export function smoothCorrections(rows: Array<{ pred: Vec2[]; got: Vec2[]; from:
       );
 }
 
+/** Each smoothed corner whose two sides were measured kept within SMOOTH_HOLD_PX of where they meet. */
+export function holdToMeasured(smoothed: Vec2[][], rows: Array<{ got: Vec2[]; from: number[] }>, hold = SMOOTH_HOLD_PX): Vec2[][] {
+  return smoothed.map((q, i) =>
+    q.map((p, k) => {
+      if (rows[i].from[k] !== 2) return p;
+      const g = rows[i].got[k];
+      const d = dist(p, g);
+      return d <= hold ? p : ([g[0] + ((p[0] - g[0]) * hold) / d, g[1] + ((p[1] - g[1]) * hold) / d] as Vec2);
+    })
+  );
+}
+
 /** The quad's sides measured on a frame (comp px): a key screen's outline when `key` is given, else any surface's straight edges. */
 export function measureSides(img: RgbaImage, pred: Vec2[], scale: number, key: ScreenKey | null, opts: { minShare?: number } = {}): { lines: Array<Line | null>; sides: string[] } {
   const toImg = (p: Vec2): Vec2 => [p[0] * scale - 0.5, p[1] * scale - 0.5];
@@ -249,8 +271,12 @@ interface Measured {
   sides: string[];
   used: boolean[];
   followed: boolean;
-  /** Followed frames: put on two sides or more, shifted onto one, or as predicted. */
-  how?: "sides" | "shifted" | "predicted";
+  /** Followed frames: put on two sides or more, shifted onto one, or as predicted; or on its sides and markers (any frame). */
+  how?: "sides" | "shifted" | "predicted" | "markers";
+  /** A frame the track did not solve, between two it did: its own measurement, not smoothed with its neighbours. */
+  gap?: boolean;
+  /** Markers measured, where the quad was solved on its sides and markers. */
+  markers?: number;
 }
 
 async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Record<string, unknown>> {
@@ -324,10 +350,15 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     const skipped: string[] = [];
     const stops: string[] = [];
     let blocked = false;
+    let markersFound = 0;
     const measure = async (renderId: number) => {
       const rows: Measured[] = [];
       let lastLines: Array<Line | null> | null = null;
+      let lastImage: { image: RgbaImage; scale: number } | null = null;
       let key: ScreenKey | null | undefined;
+      // A key screen's markers, found on the reference frame (else the first tracked frame with all four sides
+      // measured), with the quad they were found in: they place the screen where its sides cannot.
+      let marks: { list: KeyMarker[]; quad: Vec2[] } | null = null;
       let index = 0;
       const one = async (t: number, pred: Vec2[], gate: number, followed: boolean): Promise<Measured | null> => {
         if (budget.exhausted()) {
@@ -353,14 +384,53 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
         const m = measureSides(image, pred, scale, key, followed ? { minShare: FOLLOW_MIN_SHARE } : {});
         const c = correctQuad(pred, m.lines, gate);
         lastLines = m.lines;
+        lastImage = { image, scale };
         return { time: r4(t), pred, got: c.corners, from: c.from, sides: m.sides.map((s, i) => (m.lines[i] && !c.used[i] ? "too far" : s)), used: c.used, followed, ...(followed ? { how: "sides" as const } : {}) };
       };
       const diag = (q: Vec2[]) => Math.max(dist(q[0], q[2]), dist(q[1], q[3]));
+      // Markers measured round the quad `est` and the quad solved on the sides used and the markers; null when too few.
+      const byMarkers = (r: Measured, est: Vec2[], prev: Vec2[] | null): { quad: Vec2[]; n: number } | null => {
+        if (!marks || !key || !lastImage || !lastLines) return null;
+        const mk = marks;
+        const Hest = solveModel("perspective", mk.quad, est);
+        const Hprev = prev ? solveModel("perspective", mk.quad, prev) : null;
+        const smear = mk.list.map((m) => {
+          const a = Hest ? applyH(Hest.H as Mat3, m.at) : null;
+          const b = Hprev ? applyH(Hprev.H as Mat3, m.at) : null;
+          return a && b ? 0.5 * dist(a, b) : 20;
+        });
+        const got = measureKeyMarkers(lastImage.image, key, lastImage.scale, mk.list, mk.quad, est, smear, Math.max(40, 0.06 * diag(est)));
+        const pts = got.filter((g): g is { i: number; at: Vec2 } => g !== null).map((g) => ({ ref: mk.list[g.i].at, at: g.at }));
+        const sides = r.used.filter(Boolean).length;
+        // Eight unknowns: two per side measured, two per marker.
+        if (!pts.length || 2 * sides + 2 * pts.length < 8) return null;
+        const lines = lastLines;
+        const fit = fitQuadToSidesAndMarkers(est, lines.map((l, i) => (r.used[i] ? l : null)), mk.quad, pts);
+        return fit && fit.markerRms <= MARKER_FIT_RMS ? { quad: fit.quad, n: pts.length } : null;
+      };
+      const refInRange = tracked.some((x) => Math.abs(x - refTime) < 0.5 / fps);
+      let prevGot: Vec2[] | null = null;
       for (const t of tracked) {
         if (blocked) break;
+        const isGap = predAt(t) === null;
         const pred = predAt(t) ?? gapPred.get(t)!;
         const r = await one(t, pred, Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), false);
-        if (r) rows.push(r);
+        if (!r) continue;
+        if (key && !marks && lastImage && (refInRange ? Math.abs(t - refTime) < 0.5 / fps : r.from.every((v) => v === 2))) {
+          const img = lastImage as { image: RgbaImage; scale: number };
+          const list = findKeyMarkers(img.image, key, r.got, img.scale);
+          if (list.length) marks = { list, quad: r.got.map((p) => [p[0], p[1]] as Vec2) };
+          markersFound = list.length;
+        }
+        if (isGap) {
+          r.gap = true;
+          if (r.used.filter(Boolean).length < 4) {
+            const bm = byMarkers(r, r.got, prevGot);
+            if (bm) Object.assign(r, { got: bm.quad, from: [2, 2, 2, 2], how: "markers" as const, markers: bm.n });
+          }
+        }
+        prevGot = r.got;
+        rows.push(r);
       }
       // Past the track's ends: each frame predicted from the two before (the corners' own speed, from the smoothed
       // tracked frames at that end), then put on its sides: two or more where they say, one by shifting the whole quad
@@ -397,7 +467,12 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
             r.used = r.used.map((_, i) => i === best);
             n = 1;
           }
-          if (n === 1) {
+          const bm = n < 4 ? byMarkers(r, n >= 2 ? r.got : pred, b.q) : null;
+          if (bm) {
+            r.got = bm.quad;
+            r.how = "markers";
+            r.markers = bm.n;
+          } else if (n === 1) {
             r.got = shiftOntoSide(pred, r.used.indexOf(true), lastLines!);
             r.how = "shifted";
           } else if (n === 0) {
@@ -409,7 +484,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
               break;
             }
           }
-          if (n > 0) blind = 0;
+          if (n > 0 || bm) blind = 0;
           rows.push(r);
           a = b;
           b = { t, q: r.got };
@@ -440,11 +515,29 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       rows = await measure(args.comp_id);
     }
 
-    // Tracked frames: the corrections smoothed in time. Followed frames: as measured.
+    // Frames the track solved: the corrections smoothed in time, each corner kept near where its two measured sides
+    // meet. Frames between them it did not solve: between their smoothed neighbours, held as near their own
+    // measurement (smoothing a gap frame's correction with its solved neighbours' had left the HD tablet's insert 3-7
+    // px off on every other frame at 6.72-6.92 s, where it turned fast; a gap frame's own measurement alone is a
+    // single frame's noise). Followed frames: as measured.
     const onTrack = rows.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
-    const smoothed = smoothCorrections(onTrack, args.smooth_frames);
+    const smoothed = holdToMeasured(smoothCorrections(onTrack, args.smooth_frames), onTrack);
     const final = new Map<number, { quad: Vec2[]; row: Measured }>();
-    onTrack.forEach((r, i) => final.set(r.time, { quad: smoothed[i], row: r }));
+    onTrack.forEach((r, i) => {
+      if (!r.gap) final.set(r.time, { quad: smoothed[i], row: r });
+    });
+    const solvedFinal = [...final.values()].sort((p, q) => p.row.time - q.row.time);
+    for (const r of onTrack.filter((x) => x.gap)) {
+      const before = solvedFinal.filter((x) => x.row.time < r.time).pop();
+      const after = solvedFinal.find((x) => x.row.time > r.time);
+      if (!before || !after) {
+        final.set(r.time, { quad: r.got, row: r });
+        continue;
+      }
+      const k = (r.time - before.row.time) / (after.row.time - before.row.time);
+      const between = before.quad.map((p, i) => [p[0] + (after.quad[i][0] - p[0]) * k, p[1] + (after.quad[i][1] - p[1]) * k] as Vec2);
+      final.set(r.time, { quad: holdToMeasured([between], [r])[0], row: r });
+    }
     for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
 
     // The reference's own corners as put on the sides (the given ones moved by the reference frame's correction): the
@@ -490,8 +583,10 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     }
     if (followedN) {
       const how = (h: string) => moved.filter((m) => m.followed && m.how === h).length;
-      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
+      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("markers")} on the sides measured and the screen's markers, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides and markers measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
     }
+    const gaps = rows.filter((r) => r.gap);
+    if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
     const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
     if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
     return {
@@ -505,6 +600,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       kind: rows.length ? (rows[0].sides.some((s) => s === "outline") ? "outline" : "edges") : null,
       frames_measured: rows.length,
       frames_followed: followedN,
+      markers_found: markersFound,
       first_time: frames.length ? r4(frames[0].time) : null,
       last_time: frames.length ? r4(frames[frames.length - 1].time) : null,
       moved: { worst: { time: worst.time, max_px: worst.max_px }, frames_over_1px: trackedMoves.filter((m) => m.max_px > 1).length },
@@ -525,7 +621,7 @@ export const trackEdgesTools: ToolDefinition<any>[] = [
     name: "ae_track_edges",
     description:
       "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. " +
-      "For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. " +
+      "For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. " +
       "Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
     schema: AeTrackEdgesSchema,
     handler: async (args: AeTrackEdgesArgs, ctx: ToolContext) => {

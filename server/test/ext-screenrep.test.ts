@@ -44,7 +44,7 @@ import {
   type ReplacePlan,
 } from "../src/tools/ext/screenrep.js";
 import { toGray } from "../src/tools/ext/track.js";
-import { AeTrackEdgesSchema, correctQuad, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
+import { AeTrackEdgesSchema, correctQuad, holdToMeasured, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
 import { loadTrack } from "../src/tools/ext/planar.js";
 import { quadLines } from "../src/tools/ext/vanish.js";
 import { polygonArea } from "../src/tools/ext/region-math.js";
@@ -1630,8 +1630,8 @@ interface Call {
 const COPY_ID = 900;
 
 interface AeOpts {
-  /** The plate's picture. */
-  picture?: () => PNG;
+  /** The plate's picture (at the render's time, in seconds). */
+  picture?: (time: number) => PNG;
   failRenders?: boolean;
   failRenderOn?: (n: number) => boolean;
   info?: Record<string, unknown>;
@@ -1679,7 +1679,7 @@ function fakeAe(opts: AeOpts = {}) {
         renders++;
         if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error("render failed");
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture()));
+        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture(Number(args.time))));
         return ok({ path: args.output_path, time: args.time });
       }
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
@@ -2428,6 +2428,67 @@ describe("ae_track_edges", () => {
       // The source track is left as it was.
       expect(loadTrack("trk_te_1")!.frames).toHaveLength(6);
     }
+  });
+
+  it("keeps a smoothed corner within 2 px of where its two measured sides meet", () => {
+    const got = SCREEN.map((p) => [p[0], p[1]] as Vec2);
+    const sm = [SCREEN.map((p) => [p[0] + 5, p[1]] as Vec2)];
+    const held = holdToMeasured(sm, [{ got, from: [2, 2, 1, 0] }])[0];
+    expect(dist(held[0], got[0])).toBeCloseTo(2, 9);
+    expect(dist(held[1], got[1])).toBeCloseTo(2, 9);
+    // A corner with one side measured, or none, keeps the smoothing.
+    expect(dist(held[2], sm[0][2])).toBe(0);
+    expect(dist(held[3], sm[0][3])).toBe(0);
+  });
+
+  it("follows a green screen whose top leaves the frame by its sides and its markers", async () => {
+    // The screen rises faster and faster: its track stops at 0.3 s, its top leaves the frame at 0.4 s. Followed on
+    // its other three sides alone, its top is guessed from the frames before and lags the rise, so the insert's upper
+    // part slides; its two crosses put it back.
+    const rise = (t: number) => {
+      const k = Math.round(t * 10);
+      return -5 * k - 2.2 * k * k;
+    };
+    const MARKS: Vec2[] = [
+      [118, 122],
+      [204, 124],
+    ];
+    const picture = (crosses: boolean) => (time: number) => {
+      const dy = rise(time);
+      const q = SCREEN.map((p) => [p[0], p[1] + dy] as Vec2);
+      const png = new PNG({ width: W, height: H });
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const a = phi(quadDistance(q, x + 0.5, y + 0.5) / 0.7);
+          let rgb = [100 + (60 - 100) * a, 100 + (210 - 100) * a, 100 + (55 - 100) * a];
+          const onCross = crosses && MARKS.some((m) => {
+            const u = x + 0.5 - m[0];
+            const v = y + 0.5 - dy - m[1];
+            return (Math.abs(u) <= 8 && Math.abs(v) <= 1.5) || (Math.abs(v) <= 8 && Math.abs(u) <= 1.5);
+          });
+          if (onCross && a > 0.5) rgb = [20, 22, 20];
+          png.data.set([...rgb.map((c) => Math.round(c)), 255], (y * W + x) * 4);
+        }
+      }
+      return png;
+    };
+    saveTrack(trackOf([0, 1, 2, 3].map((k) => ({ t: k / 10, H: rotH(0, 1, 0, rise(k / 10)) })), { track_id: "trk_te_mk" }));
+    const go = (crosses: boolean) => run({ comp_id: 1, track: { track_id: "trk_te_mk" }, corners: SCREEN, ref_time: 0, end: 0.5, smooth_frames: 0 }, fakeAe({ picture: picture(crosses) }));
+    // Where the track puts a point near the screen's top, against where it is.
+    const upperOff = (out: Out, t: number) => {
+      const f = loadTrack(out.track_id)!.frames.find((x) => Math.abs(x.time - t) < 1e-6)!;
+      const m = applyH(f.H!, [160, 60])!;
+      return dist(m, [160, 60 + rise(t)]);
+    };
+    const marked = (await go(true)).out;
+    expect(marked.ok).toBe(true);
+    expect(marked.markers_found).toBe(2);
+    expect(marked.frames_followed).toBe(2);
+    expect(marked.notes.join(" ")).toMatch(/2 on the sides measured and the screen's markers/);
+    for (const t of [0.4, 0.5]) expect(upperOff(marked, t), `${t} s with markers`).toBeLessThan(2);
+    const plain = (await go(false)).out;
+    expect(plain.markers_found).toBe(0);
+    expect(upperOff(plain, 0.5)).toBeGreaterThan(6);
   });
 
   it("follows a green screen by its outline, and keeps the track where no side can be measured", async () => {
