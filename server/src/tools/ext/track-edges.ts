@@ -285,8 +285,21 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     };
     const times: number[] = [];
     for (let n = Math.round(start * fps); n <= Math.round(end * fps); n++) times.push(n / fps);
-    const tracked = times.filter((t) => predAt(t) !== null);
-    if (!tracked.length) throw new PlanarError("bad_args", `The track solved no frame between ${r2(start)} and ${r2(end)} s.`);
+    const solvedIn = times.filter((t) => predAt(t) !== null);
+    if (!solvedIn.length) throw new PlanarError("bad_args", `The track solved no frame between ${r2(start)} and ${r2(end)} s.`);
+    // Frames the track did not solve between two it did (AE would interpolate the keys across them, and a fast move
+    // slides the insert there: the HD tablet's at 6.72-6.92 s): predicted between their neighbours and measured too.
+    const gapPred = new Map<number, Vec2[]>();
+    for (const t of times) {
+      if (t <= solvedIn[0] || t >= solvedIn[solvedIn.length - 1] || predAt(t) !== null) continue;
+      const before = solvedIn.filter((x) => x < t).pop()!;
+      const after = solvedIn.find((x) => x > t)!;
+      const a = predAt(before)!;
+      const b = predAt(after)!;
+      const k = (t - before) / (after - before);
+      gapPred.set(t, a.map((p, i) => [p[0] + (b[i][0] - p[0]) * k, p[1] + (b[i][1] - p[1]) * k] as Vec2));
+    }
+    const tracked = times.filter((t) => predAt(t) !== null || gapPred.has(t));
     const afterEnd = args.follow ? times.filter((t) => t > tracked[tracked.length - 1]) : [];
     const beforeStart = args.follow ? times.filter((t) => t < tracked[0]).reverse() : [];
 
@@ -341,7 +354,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       const diag = (q: Vec2[]) => Math.max(dist(q[0], q[2]), dist(q[1], q[3]));
       for (const t of tracked) {
         if (blocked) break;
-        const pred = predAt(t)!;
+        const pred = predAt(t) ?? gapPred.get(t)!;
         const r = await one(t, pred, Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), false);
         if (r) rows.push(r);
       }

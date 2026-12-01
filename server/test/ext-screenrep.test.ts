@@ -2313,7 +2313,8 @@ describe("ae_track_edges", () => {
 
   it("puts a track's corners back on the surface's own sides, and follows the surface past the track's end", async () => {
     // The track says the screen drifts (1.2 px right and 0.4 px down a frame); the frames show it still. The edges win.
-    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 1.2, k * 0.4) })), { track_id: "trk_te_1" });
+    // Its frame at 0.3 s is not solved: it is measured too, not left to AE to interpolate across.
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: k === 3 ? null : rotH(0, 1, k * 1.2, k * 0.4) })), { track_id: "trk_te_1" });
     saveTrack(t);
     for (const picture of [() => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content }), () => scene(W, H, SCREEN, { sigma: 0.7, outside: 60, inside: () => 200 })]) {
       const { out, ae } = await run({ comp_id: 1, track: { track_id: "trk_te_1" }, corners: SCREEN, ref_time: 0, start: 0, end: 0.8, isolate_layers: [{ index: 2 }], expect: expectArg }, fakeAe({ picture }));
