@@ -64921,7 +64921,7 @@ var init_vanish = __esm({
     EDGEL_MIN = 12;
     REACH = 0.25;
     MIN_EDGELS = 150;
-    MIN_SUPPORT = 0.35;
+    MIN_SUPPORT = 0.3;
     MAX_EDGELS = 6e3;
     lineOf = (e) => {
       const l = cross3([e.p[0], e.p[1], 1], [e.p[0] + e.d[0], e.p[1] + e.d[1], 1]);
@@ -65307,14 +65307,24 @@ function keyQuadFit(strength, guesses, opts = {}) {
     lines.push(line);
     sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r213(line.rms) : null });
   }
-  if (lines.some((l) => !l)) return { corners: null, sides, lines };
+  const absent = lines.map((l, i) => l ? -1 : i).filter((i) => i >= 0);
+  if (absent.length > 1) return { corners: null, sides, lines };
   const corners = [];
   for (let i = 0; i < 4; i++) {
-    const m = intersectLines(lines[(i + 3) % 4], lines[i]);
-    if (!m) return { corners: null, sides, lines };
-    corners.push(m);
+    const a = lines[(i + 3) % 4];
+    const b = lines[i];
+    if (a && b) {
+      const m = intersectLines(a, b);
+      if (!m) return { corners: null, sides, lines };
+      corners.push(m);
+    } else {
+      const l = a ?? b;
+      const g = guesses[i];
+      const t = (g[0] - l.c[0]) * l.dir[0] + (g[1] - l.c[1]) * l.dir[1];
+      corners.push([l.c[0] + l.dir[0] * t, l.c[1] + l.dir[1] * t]);
+    }
   }
-  return { corners, sides, lines };
+  return absent.length ? { corners, sides, lines, missing: absent[0] } : { corners, sides, lines };
 }
 function sideEdgeBand(quad, scale = 1) {
   const shortest = Math.min(...quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1])));
@@ -66306,6 +66316,10 @@ async function screenCorners(ctx, args) {
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
   const notes = [COLOUR_NOTE2];
   if (parNote) notes.push(parNote);
+  if (ran.outline?.missing !== void 0 && snap.corners[0].method === "key_outline") {
+    const SIDE = ["top", "right", "bottom", "left"][ran.outline.missing];
+    notes.push(`The screen's ${SIDE} side is not seen (out of the frame, or covered): the screen's other three sides are its own outline, and the two corners on the ${SIDE} side are your guesses moved onto the sides beside them. Where along those sides they sit sets the insert's scale there, not what it covers: give them where the screen's corners would be.`);
+  }
   const linesOut = ran.lines ? (() => {
     const L = ran.lines;
     const aligned = L.aligned ? L.aligned.map((p) => [r213((p[0] + 0.5) / scale), r213((p[1] + 0.5) / scale)]) : null;
@@ -66589,9 +66603,13 @@ async function measureLook(ctx, p) {
           const per = se.corners.map((c) => c.off_px === null ? null : r213(c.off_px / scale));
           const known = per.filter((v) => v !== null);
           let linesPx;
+          let linesTurn;
           if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX2) {
             const L = quadLines(toGray(snap.image), quadImg);
-            if (L.aligned) linesPx = r213(Math.max(...L.aligned.map((p2, k) => Math.hypot((p2[0] + 0.5) / scale - quad[k][0], (p2[1] + 0.5) / scale - quad[k][1]))));
+            if (L.aligned) {
+              linesPx = r213(Math.max(...L.aligned.map((p2, k) => Math.hypot((p2[0] + 0.5) / scale - quad[k][0], (p2[1] + 0.5) / scale - quad[k][1]))));
+              linesTurn = Math.max(...L.turn_deg);
+            }
           }
           (out.corner_check ??= []).push({
             time: r410(t),
@@ -66600,7 +66618,7 @@ async function measureLook(ctx, p) {
             per_corner: per,
             measured: se.corners.map((c) => c.at ? [r213((c.at[0] + 0.5) / scale), r213((c.at[1] + 0.5) / scale)] : null),
             sides: se.sides.map((x) => x.status === "none" ? `none (${x.reason})` : x.status),
-            ...linesPx !== void 0 ? { lines_px: linesPx } : {}
+            ...linesPx !== void 0 ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}
           });
         } else {
           out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
@@ -66778,7 +66796,9 @@ async function screenReplace(ctx, args) {
     const cc = measure3?.corner_check ?? [];
     const measuredTimes = measure3?.per_frame.map((f) => f.time) ?? [];
     const nearT = measuredTimes.length ? measuredTimes.reduce((b, t) => Math.abs(t - refTime2) < Math.abs(b - refTime2) ? t : b, measuredTimes[0]) : null;
-    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX2);
+    const refEntry = cc.find((x) => x.time === nearT);
+    const linesAgree = refEntry?.lines_turn_deg !== void 0 && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
+    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX2 && !(linesAgree && x.source === "edges"));
     if (astray.length) {
       const worst = astray.reduce((m, x) => x.max_px > m.max_px ? x : m, astray[0]);
       const SIDE_NAMES2 = ["top", "right", "bottom", "left"];
@@ -66788,7 +66808,9 @@ async function screenReplace(ctx, args) {
       );
     }
     if (cc.length && nearT !== null && !args.allow_corner_offset) {
-      const near11 = cc.find((x) => x.time === nearT);
+      const byLines = cc.filter((x) => x.source === "lines");
+      const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX2).length >= 0.5 * byLines.length;
+      const near11 = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => Math.abs(x.time - refTime2) < Math.abs(m.time - refTime2) ? x : m, byLines[0]) : void 0);
       if (near11 && near11.max_px > CORNER_OFF_PX2) {
         const H = frameAt(based2, near11.time)?.H;
         const Hi = H ? invertH(H) : null;
@@ -66810,8 +66832,8 @@ async function screenReplace(ctx, args) {
           );
         }
         const sides = (near11.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
-        if (near11.lines_px !== void 0 && near11.lines_px <= LINES_AGREE_PX) {
-          notes.push(`The corners are up to ${near11.max_px} px off the nearest straight edges at ${r213(near11.time)} s (${sides}), but they run with the surface's own lines (within ${near11.lines_px} px of their vanishing points): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+        if (near11.lines_turn_deg !== void 0 && near11.lines_turn_deg <= LINES_AGREE_DEG) {
+          notes.push(`The corners are up to ${near11.max_px} px off the nearest straight edges at ${r213(near11.time)} s (${sides}), but they run with the surface's own lines (no side turns more than ${r213(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
         } else {
           const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r213(p[0])}, ${r213(p[1])}]` : null).filter((v) => v !== null);
           throw new PlanarError(
@@ -67123,7 +67145,7 @@ async function screenReplace(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_PX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -67187,7 +67209,7 @@ var init_screenrep = __esm({
     SIDE_EDGE_BAND_MIN = 6;
     SIDE_EDGE_BAND_MAX = 32;
     CORNER_OFF_PX2 = 4;
-    LINES_AGREE_PX = 1.5;
+    LINES_AGREE_DEG = 0.75;
     PERSPECTIVE_FRAMES = 9;
     PERSPECTIVE_ASPECT_NOTE = 0.05;
     cross33 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -67629,10 +67651,17 @@ function unitToQuad(quad) {
   );
   return sol ? sol.H : null;
 }
-function findPlainMarkers(frames, key) {
+function findPlainMarkers(frames, key, given) {
   const found = [];
+  if (given?.length) {
+    for (const g of given) {
+      const axs2 = frames.map(({ toFrame }) => unitScale(toFrame, [g.u, g.v])).filter((x) => !!x).map((x) => x[0] / x[1]);
+      found.push({ u: g.u, v: g.v, r: g.r, frames: frames.map((_, i) => i), ax: axs2.length ? axs2 : [1] });
+    }
+  }
   const besideSomething = [];
   frames.forEach(({ img, inside, toFrame }, fi) => {
+    if (given?.length) return;
     const { width: w, height: h, data: d } = img;
     const toUnit = invertH(toFrame);
     if (!toUnit) return;
@@ -67733,18 +67762,20 @@ function findPlainMarkers(frames, key) {
     });
     return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
   };
-  const lookOf = (m) => {
+  const lookOf = (m, reach = PLAIN_ALIGN_PX) => {
     const disc = { u: m.u, v: m.v, r: m.r, ax };
     const seenOn = m.frames.map((fi) => frames[fi]);
     const first = cleanPatch(disc, seenOn, null, key);
-    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch));
+    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch, reach));
     const look = shifts.some(([x, y]) => x !== 0 || y !== 0) ? cleanPatch(disc, seenOn, shifts, key) : first;
     return { ...disc, seen: m.frames.length, patch: look.patch, known: look.known, fringe: look.fringe, hold: new Uint8Array(0) };
   };
   const swollen = (m) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
   for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const out = found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
-  for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
+  const out = given?.length ? found.map((m) => ({ ...lookOf(m, PLAIN_GIVEN_ALIGN_PX), reach: PLAIN_GIVEN_ALIGN_PX })) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  if (!given?.length) {
+    for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
+  }
   const prints = out.map((m) => printOf(m, key));
   const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
   const kept = out.filter((_, i) => prints[i].clear || clearOne);
@@ -68033,7 +68064,7 @@ function diskBox(m, toFrame, reach, w, h, sx = 0, sy = 0) {
     Math.min(h - 1, Math.ceil(Math.max(...ys)) + 1)
   ];
 }
-function markerShift(img, toFrame, m, patch) {
+function markerShift(img, toFrame, m, patch, reachPx = PLAIN_ALIGN_PX) {
   const { width: w, height: h, data: d } = img;
   const toUnit = invertH(toFrame);
   const box = toUnit ? diskBox(m, toFrame, PLAIN_ALIGN_DISK, w, h) : null;
@@ -68070,8 +68101,8 @@ function markerShift(img, toFrame, m, patch) {
   const none = cost(0, 0);
   let best = [0, 0];
   let bestCost = none;
-  for (let dy = -PLAIN_ALIGN_PX; dy <= PLAIN_ALIGN_PX; dy++) {
-    for (let dx = -PLAIN_ALIGN_PX; dx <= PLAIN_ALIGN_PX; dx++) {
+  for (let dy = -reachPx; dy <= reachPx; dy++) {
+    for (let dx = -reachPx; dx <= reachPx; dx++) {
       if (dx === 0 && dy === 0) continue;
       const c = cost(dx, dy);
       if (c < bestCost) {
@@ -68103,7 +68134,7 @@ function sampleRgb(img, x, y) {
   }
   return out;
 }
-function plainMarkerHoldout(img, toFrame, markers, key) {
+function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
   const { width: w, height: h, data: d } = img;
   const alpha = new Uint8Array(w * h);
   const front = new Uint8Array(w * h);
@@ -68117,32 +68148,67 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
   const shifts = [];
   let kept = 0;
   if (!toUnit) return { alpha, px: 0, kept, shifts };
+  const openUnit = shutter ? invertH(shutter.open) : null;
+  const closeUnit = shutter ? invertH(shutter.close) : null;
   const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
   for (const m of markers) {
-    const [sx, sy] = markerShift(img, toFrame, m, m.patch);
+    const [sx, sy] = markerShift(img, toFrame, m, m.patch, m.reach ?? PLAIN_ALIGN_PX);
     shifts.push([sx, sy]);
     const edges = m.fringe;
-    const box = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
-    if (!box) continue;
-    const [x0, x1, y0, y1] = box;
+    const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
+    if (!sharpBox) continue;
+    const boxes = [sharpBox, ...shutter && openUnit && closeUnit ? [diskBox(m, shutter.open, PLAIN_DISK, w, h, sx, sy), diskBox(m, shutter.close, PLAIN_DISK, w, h, sx, sy)] : []].filter((b) => !!b);
+    const [x0, x1, y0, y1] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[1])), Math.min(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
     let zoneHere = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
         if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
         if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
-        const q = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
-        if (!q) continue;
+        const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+        if (!q0) continue;
+        let q = q0;
+        let path68 = null;
+        if (openUnit && closeUnit) {
+          const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          if (qa && qb) {
+            const pa = unitToPatch(m, qa);
+            const pb = unitToPatch(m, qb);
+            if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
+              path68 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+                const s = k / (PLAIN_SMEAR_SAMPLES - 1);
+                return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
+              });
+              q = path68.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path68[0]);
+            }
+          }
+        }
         const rr = discDist(m, q);
         if (rr > PLAIN_DISK * m.r) continue;
         const [pu, pv] = unitToPatch(m, q);
         const i = y * w + x;
         let best = Infinity;
-        for (const ou of PLAIN_SLACK) {
-          for (const ov of PLAIN_SLACK) {
-            let worst = 0;
-            for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt2(m.patch, pu + ou, pv + ov, c)));
-            best = Math.min(best, worst);
+        if (path68) {
+          const pp = path68.map((pq) => unitToPatch(m, pq));
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) {
+                let acc = 0;
+                for (const [a, b2] of pp) acc += patchAt2(m.patch, a + ou, b2 + ov, c);
+                worst = Math.max(worst, Math.abs(d[i * 4 + c] - acc / pp.length));
+              }
+              best = Math.min(best, worst);
+            }
+          }
+        } else {
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt2(m.patch, pu + ou, pv + ov, c)));
+              best = Math.min(best, worst);
+            }
           }
         }
         const r = d[i * 4] / 255;
@@ -68180,22 +68246,45 @@ function plainMarkerHoldout(img, toFrame, markers, key) {
     }
   }
   const queue2 = [];
+  const seedColour = [];
+  const colourOf = new Int32Array(w * h).fill(-1);
   for (const blob of blobsOf(front, w, h)) {
     let out = 0;
-    for (const i of blob) if (!zone[i] && !band[i]) out++;
+    const off = [[], [], []];
+    for (const i of blob) {
+      if (!zone[i] && !band[i]) {
+        out++;
+        for (let c = 0; c < 3; c++) off[c].push(d[i * 4 + c]);
+      }
+    }
     if (out < PLAIN_SEED_OUT_PX) continue;
-    for (const i of blob) if (zone[i]) queue2.push(i);
+    const med = off.map((v) => {
+      v.sort((a2, b2) => a2 - b2);
+      return v[v.length >> 1];
+    });
+    const ci = seedColour.push(med) - 1;
+    for (const i of blob) {
+      if (!zone[i]) continue;
+      queue2.push(i);
+      colourOf[i] = ci;
+    }
   }
   for (let qi = 0; qi < queue2.length; qi++) {
     const p = queue2[qi];
     const x = p % w;
+    const col = seedColour[colourOf[p]];
     for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
       if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
       let step3 = 0;
-      for (let c = 0; c < 3; c++) step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
-      if (step3 > PLAIN_SMOOTH_STEP) continue;
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+        far = Math.max(far, Math.abs(d[q * 4 + c] - col[c]));
+      }
+      if (step3 > PLAIN_SMOOTH_STEP || far > PLAIN_SEED_COLOUR) continue;
       front[q] = 1;
       alpha[q] = 0;
+      colourOf[q] = colourOf[p];
       kept++;
       queue2.push(q);
     }
@@ -68688,7 +68777,7 @@ function round27(v) {
 function round42(v) {
   return Math.round(v * 1e4) / 1e4;
 }
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
 var init_screenfg_math = __esm({
   "src/tools/ext/screenfg-math.ts"() {
     "use strict";
@@ -68725,6 +68814,7 @@ var init_screenfg_math = __esm({
     PLAIN_INSIDE_SHARE = 0.25;
     PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
     PLAIN_ALIGN_PX = 6;
+    PLAIN_GIVEN_ALIGN_PX = 16;
     PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
     PLAIN_ALIGN_GAIN = 0.05;
     PLAIN_ALIGN_DISK = 1.15;
@@ -68732,6 +68822,9 @@ var init_screenfg_math = __esm({
     PLAIN_SMOOTH_STEP = 8;
     PLAIN_EDGE_BAND = 0.015;
     PLAIN_SEED_OUT_PX = 12;
+    PLAIN_SEED_COLOUR = 48;
+    PLAIN_SMEAR_MIN = 3;
+    PLAIN_SMEAR_SAMPLES = 9;
     PLAIN_FRINGE_GUARD_PX = 3;
     PLAIN_FRINGE_PX = 3;
     PLAIN_LIKE_NCC = 0.7;
@@ -68927,7 +69020,7 @@ async function plainMarkerPass(p) {
         break;
       }
       const H = p.toFrameAt(t, img);
-      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key) : null;
+      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
       const png = new import_pngjs5.PNG({ width: img.width, height: img.height });
       if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
       const file = path53.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
@@ -69218,7 +69311,7 @@ async function screenForeground(ctx, args) {
       }
     }
     let markers = null;
-    if (typeof args.markers === "object") {
+    if (typeof args.markers === "object" && "colour" in args.markers) {
       const c = args.markers.colour;
       markers = { rgb: [c[0], c[1], c[2]], hue: hueSat(c[0], c[1], c[2]).hue, spread_deg: args.markers.hue_tolerance_deg, blobs: 0, px: 0 };
     } else if (args.markers === "auto") {
@@ -69233,14 +69326,28 @@ async function screenForeground(ctx, args) {
     const anchor = info.insert.anchor ?? [0, 0];
     const lscale = info.insert.scale ?? [100, 100];
     const pinFrames = info.insert.frames;
+    const quadOf = (fr, s2) => fr.c.map((c) => [(fr.p[0] + (c[0] - anchor[0]) * (lscale[0] / 100) * srcPar / par) * s2, (fr.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s2]);
+    const nearestPin = (t) => {
+      let bi = 0;
+      for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;
+      return Math.abs(pinFrames[bi].t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || pinFrames[bi].c.length !== 4 ? -1 : bi;
+    };
     const toFrameAt = (t, img) => {
       if (!pinFrames.length) return null;
-      let best = pinFrames[0];
-      for (const fr of pinFrames) if (Math.abs(fr.t - t) < Math.abs(best.t - t)) best = fr;
-      if (Math.abs(best.t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || best.c.length !== 4) return null;
+      const bi = nearestPin(t);
+      return bi < 0 ? null : unitToQuad(quadOf(pinFrames[bi], img.width / comp.width));
+    };
+    const shutterAt = (t, img) => {
+      const bi = nearestPin(t);
+      if (bi < 0) return null;
       const s2 = img.width / comp.width;
-      const quad = best.c.map((c) => [(best.p[0] + (c[0] - anchor[0]) * (lscale[0] / 100) * srcPar / par) * s2, (best.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s2]);
-      return unitToQuad(quad);
+      const at = quadOf(pinFrames[bi], s2);
+      const side = (k) => k >= 0 && k < pinFrames.length && pinFrames[k].c.length === 4 ? quadOf(pinFrames[k], s2) : at;
+      const lerpQ = (a, b, f) => a.map((p, i) => [p[0] + (b[i][0] - p[0]) * f, p[1] + (b[i][1] - p[1]) * f]);
+      const half = (info.comp.shutter_angle && info.comp.shutter_angle > 0 ? info.comp.shutter_angle : 180) / 360 / 2;
+      const open = unitToQuad(lerpQ(at, side(bi - 1), half));
+      const close2 = unitToQuad(lerpQ(at, side(bi + 1), half));
+      return open && close2 ? { open, close: close2 } : null;
     };
     let plain2 = [];
     let plainOut = null;
@@ -69251,10 +69358,28 @@ async function screenForeground(ctx, args) {
         return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
       });
       plain2 = findPlainMarkers(sampled, key);
+    } else if (typeof args.markers === "object" && "at" in args.markers) {
+      const given = args.markers;
+      const sampled = frames.flatMap((f) => {
+        const H = toFrameAt(f.time, f.plate);
+        return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
+      });
+      const t0 = given.time ?? (pinFrames.length ? pinFrames[0].t : 0);
+      const at = sampled[0] ? toFrameAt(t0, sampled[0].img) : null;
+      const s0 = sampled[0] ? sampled[0].img.width / comp.width : 1;
+      const back = at ? invertH(at) : null;
+      if (back) {
+        const places = given.at.flatMap((p) => {
+          const q = applyH(back, [p[0] * s0, p[1] * s0]);
+          const e = applyH(back, [p[0] * s0, (p[1] + given.radius_px) * s0]);
+          return q && e ? [{ u: q[0], v: q[1], r: Math.max(5e-3, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
+        });
+        plain2 = findPlainMarkers(sampled, key, places);
+      } else notes.push(`The insert has no pins at ${r214(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain2.length) {
       const plainStarted = Date.now();
-      const run2 = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, toFrameAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      const run2 = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
       budget.exclude(Date.now() - plainStarted);
       receipts.push(run2.receipt);
       plainOut = run2.out;
@@ -69478,6 +69603,7 @@ var init_screenfg = __esm({
     init_mutate();
     init_render();
     init_frames();
+    init_planar_math();
     init_planar();
     init_png_utils();
     init_screenfg_math();
@@ -69507,6 +69633,11 @@ var init_screenfg = __esm({
         external_exports.object({
           colour: external_exports.array(external_exports.number().min(0).max(1)).length(3).describe("The markers' colour [r, g, b], 0..1."),
           hue_tolerance_deg: external_exports.number().min(2).max(45).default(15).describe("How far round its hue (degrees) still counts as the markers'. Default 15.")
+        }),
+        external_exports.object({
+          at: external_exports.array(external_exports.array(external_exports.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
+          time: external_exports.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
+          radius_px: external_exports.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20.")
         })
       ]).default("auto").describe(
         "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
@@ -70104,19 +70235,24 @@ async function trackEdges(ctx, args) {
     const final = /* @__PURE__ */ new Map();
     onTrack.forEach((r, i) => final.set(r.time, { quad: smoothed[i], row: r }));
     for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
+    const atRef = final.get(r413(refTime));
+    const refCorners = atRef ? atRef.quad.map((p) => [p[0], p[1]]) : corners;
     const frames = based.frames.map((f) => {
       const got = final.get(r413(f.time));
       if (!got) return f;
-      const sol = solveModel("perspective", corners, got.quad);
+      const sol = solveModel("perspective", refCorners, got.quad);
       return sol ? { ...f, ok: true, H: sol.H, note: "corners on the surface's own sides (ae_track_edges)" } : f;
     });
     for (const [t, got] of final) {
       if (frames.some((f) => Math.abs(f.time - t) < 0.5 / fps)) continue;
-      const sol = solveModel("perspective", corners, got.quad);
+      const sol = solveModel("perspective", refCorners, got.quad);
       if (!sol) continue;
       frames.push({ time: t, ok: true, H: sol.H, points: based.ref_points.map(() => null), confidence: based.ref_points.map(() => null), rms_px: null, inliers: 0, note: "followed by the surface's own sides past the track (ae_track_edges)" });
     }
     frames.sort((p, q) => p.time - q.time);
+    if (args.outside === "drop") {
+      for (const f of frames) if (f.time < start - 0.5 / fps || f.time > end + 0.5 / fps) Object.assign(f, { ok: false, H: null, note: "outside the range ae_track_edges was given (outside: drop)" });
+    }
     const out = { ...based, track_id: newTrackId(), frames, tracking: void 0, source: `${src.source} (corners on the surface's sides, from ${src.track_id})`, created: (/* @__PURE__ */ new Date()).toISOString() };
     saveTrack(out);
     const moved = [...final.entries()].map(([t, g]) => {
@@ -70146,6 +70282,9 @@ async function trackEdges(ctx, args) {
       track_id: out.track_id,
       source_track: src.track_id,
       ref_time: r413(refTime),
+      // The corners to pin with this track at ref_time: the given ones put on the surface's sides there.
+      corners: refCorners.map((p) => [r216(p[0]), r216(p[1])]),
+      corners_moved_px: r216(Math.max(...refCorners.map((p, k) => dist(p, corners[k])))),
       kind: rows.length ? rows[0].sides.some((s) => s === "outline") ? "outline" : "edges" : null,
       frames_measured: rows.length,
       frames_followed: followedN,
@@ -70159,7 +70298,7 @@ async function trackEdges(ctx, args) {
       ...temp ? { isolate: temp } : {},
       ...checkpoint ? { checkpoint } : {},
       notes,
-      next: "Use the track_id with the same corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame."
+      next: "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame."
     };
   });
 }
@@ -70202,6 +70341,7 @@ var init_track_edges = __esm({
       start: external_exports.number().min(0).optional().describe("First frame to measure, in seconds. Default: the track's first solved frame. Before it, with follow, the surface is followed back by its sides."),
       end: external_exports.number().min(0).optional().describe("Last frame, in seconds. Default: the track's last solved frame. Past it, with follow, the surface is followed by its sides (a screen lifted away out of the frame)."),
       follow: external_exports.boolean().default(true).describe("Follow the surface by its own sides past the track's ends, up to start/end, while two sides or more can be measured. Default true."),
+      outside: external_exports.enum(["keep", "drop"]).default("keep").describe("The track's frames outside start..end: keep them as they were (default), or drop them, to join this track with another of the same surface where one of them is wrong (ae_track_join measures them on the frames both solved)."),
       smooth_frames: external_exports.number().min(0).max(24).default(5).describe("On tracked frames, each corner's correction is smoothed over this many frames (a Gaussian's sigma, after a 7-frame median), so the measuring noise of single frames does not shake the corners. Default 5; 0 takes every frame's own."),
       isolate_layers: external_exports.array(LayerSelectorSchema).min(1).max(100).optional().describe("Measure on these layers only (the plate): a temporary copy of the comp with every other layer off is rendered, so an insert already over the surface is not measured. Removed in the same call (two undo entries). Needs `expect`."),
       max_renders: external_exports.number().int().min(1).max(3e3).default(600).describe("The most frames rendered. Default 600."),
