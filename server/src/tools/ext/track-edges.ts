@@ -443,15 +443,21 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     onTrack.forEach((r, i) => final.set(r.time, { quad: smoothed[i], row: r }));
     for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
 
+    // The reference's own corners as put on the sides (the given ones moved by the reference frame's correction): the
+    // track maps them, so its reference frame stays the identity and ae_screen_replace, which re-bases the track on
+    // ref_time, does not shift every frame by that correction (HD phone 01: 4 px on every frame).
+    const atRef = final.get(r4(refTime));
+    const refCorners: Vec2[] = atRef ? atRef.quad.map((p) => [p[0], p[1]] as Vec2) : corners;
     const frames: PlanarFrame[] = based.frames.map((f) => {
+      // A frame not measured keeps the track's motion (reference px to its px, whatever corners are pinned).
       const got = final.get(r4(f.time));
       if (!got) return f;
-      const sol = solveModel("perspective", corners, got.quad);
+      const sol = solveModel("perspective", refCorners, got.quad);
       return sol ? { ...f, ok: true, H: sol.H, note: "corners on the surface's own sides (ae_track_edges)" } : f;
     });
     for (const [t, got] of final) {
       if (frames.some((f) => Math.abs(f.time - t) < 0.5 / fps)) continue;
-      const sol = solveModel("perspective", corners, got.quad);
+      const sol = solveModel("perspective", refCorners, got.quad);
       if (!sol) continue;
       frames.push({ time: t, ok: true, H: sol.H, points: based.ref_points.map(() => null), confidence: based.ref_points.map(() => null), rms_px: null, inliers: 0, note: "followed by the surface's own sides past the track (ae_track_edges)" });
     }
@@ -486,6 +492,9 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       track_id: out.track_id,
       source_track: src.track_id,
       ref_time: r4(refTime),
+      // The corners to pin with this track at ref_time: the given ones put on the surface's sides there.
+      corners: refCorners.map((p) => [r2(p[0]), r2(p[1])]),
+      corners_moved_px: r2(Math.max(...refCorners.map((p, k) => dist(p, corners[k])))),
       kind: rows.length ? (rows[0].sides.some((s) => s === "outline") ? "outline" : "edges") : null,
       frames_measured: rows.length,
       frames_followed: followedN,
@@ -499,7 +508,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       ...(temp ? { isolate: temp } : {}),
       ...(checkpoint ? { checkpoint } : {}),
       notes,
-      next: "Use the track_id with the same corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame.",
+      next: "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame.",
     };
   });
 }

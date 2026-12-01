@@ -2412,9 +2412,14 @@ describe("ae_track_edges", () => {
       expect(out.frames_followed).toBe(3);
       const made = loadTrack(out.track_id)!;
       expect(made.frames.filter((f) => f.ok)).toHaveLength(9);
+      // The corners to pin with it: the given ones put on the sides at the reference, where the track is the identity.
+      const pinned = out.corners as Vec2[];
+      pinned.forEach((p, k) => expect(dist(p, SCREEN[k])).toBeLessThan(1));
+      const atRef = made.frames.find((x) => x.time === 0)!;
+      pinned.forEach((p) => expect(dist(applyH(atRef.H!, p)!, p)).toBeLessThan(1e-6));
       // Tracked frames within a pixel; followed ones (each frame's own measure, nothing to smooth with) within 1.5.
       for (const f of made.frames.filter((x) => x.ok)) {
-        const q = SCREEN.map((c) => applyH(f.H!, c)!);
+        const q = pinned.map((c) => applyH(f.H!, c)!);
         q.forEach((p, k) => expect(dist(p, SCREEN[k]), `${f.time} s corner ${k}`).toBeLessThan(f.time > 0.55 ? 1.5 : 1));
       }
       // The track left the outline by up to 6.3 px (frame 0.5 s): the result says so.
@@ -2438,7 +2443,7 @@ describe("ae_track_edges", () => {
     expect(out.kind).toBe("outline");
     const made = loadTrack(out.track_id)!;
     const last = made.frames.find((f) => Math.abs(f.time - 0.5) < 1e-6)!;
-    SCREEN.forEach((c, k) => expect(dist(applyH(last.H!, c)!, c)).toBeLessThan(1));
+    (out.corners as Vec2[]).forEach((c, k) => expect(dist(applyH(last.H!, c)!, SCREEN[k])).toBeLessThan(1));
     // A plain wall: no side to measure, so the track is kept as it was and nothing is followed.
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
     const flat = await run({ comp_id: 1, track: { track_id: "trk_te_2" }, corners: SCREEN, ref_time: 0, end: 0.7 }, fakeAe({ picture: wall }));
