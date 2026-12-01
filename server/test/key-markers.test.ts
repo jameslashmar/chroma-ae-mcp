@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Line } from "../src/tools/ext/edges.js";
-import { findKeyMarkers, fitQuadToSidesAndMarkers, measureKeyMarkers } from "../src/tools/ext/key-markers.js";
+import { coverKey, findKeyMarkers, fitQuadToSidesAndMarkers, measureKeyMarkers } from "../src/tools/ext/key-markers.js";
 import { applyH, solveModel, type Mat3, type Vec2 } from "../src/tools/ext/planar-math.js";
 import type { RgbaImage } from "../src/tools/ext/png-utils.js";
 import { insideConvex } from "../src/tools/ext/screenrep.js";
@@ -128,5 +128,22 @@ describe("fitQuadToSidesAndMarkers", () => {
     expect(fitQuadToSidesAndMarkers(init, lines, SCREEN, good)!.markerRms).toBeLessThan(0.1);
     const bad = good.map((p, k) => (k === 0 ? { ...p, at: [p.at[0] + 12, p.at[1]] as Vec2 } : p));
     expect(fitQuadToSidesAndMarkers(init, lines, SCREEN, bad)!.markerRms).toBeGreaterThan(1);
+  });
+});
+
+describe("coverKey", () => {
+  it("moves a quad left behind onto the key a screen leaving the frame still shows", () => {
+    // The screen half out of the frame on the right; the quad carried on from the frames before is 48 px further right.
+    const to: Mat3 = [1, 0, 190, 0, 1, 10, 0, 0, 1];
+    const shown = SCREEN.map((p) => applyH(to, p)!);
+    const late = shown.map((p) => [p[0] + 48, p[1] - 6] as Vec2);
+    const got = coverKey(picture({ to }), KEY, late, 1)!;
+    expect(got).not.toBeNull();
+    // Its left side is the one the frame shows: back within a few px of the screen's.
+    for (const k of [0, 3]) expect(Math.abs(got.quad[k][0] - shown[k][0]), `corner ${k}`).toBeLessThan(5);
+    // A quad on the key already, or a frame with no key near it, is left alone.
+    expect(coverKey(picture({ to }), KEY, shown, 1)).toBeNull();
+    const gone: Mat3 = [1, 0, 700, 0, 1, 0, 0, 0, 1];
+    expect(coverKey(picture({ to: gone }), KEY, SCREEN.map((p) => applyH(gone, p)!), 1)).toBeNull();
   });
 });

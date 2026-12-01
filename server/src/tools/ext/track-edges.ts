@@ -34,7 +34,7 @@ import { applyH, relativeTo, solveModel, type Mat3, type PlanarFrame, type Plana
 import { createRenderBudget, newTrackId, PlanarError, resolveTrackSource, saveTrack, TrackSourceSchema, withIsolatedPlate } from "./planar.js";
 import type { RgbaImage } from "./png-utils.js";
 import { isKeyHue, keyQuadFit, queued, quadSideEdges, readComp, renderFrame, sideEdgeBand } from "./screenrep.js";
-import { findKeyMarkers, fitQuadToSidesAndMarkers, measureKeyMarkers, type KeyMarker } from "./key-markers.js";
+import { coverKey, findKeyMarkers, fitQuadToSidesAndMarkers, measureKeyMarkers, type KeyMarker } from "./key-markers.js";
 import { keyStrength, sampleKey, type ScreenKey } from "./screen-track.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { toGray } from "./track.js";
@@ -272,7 +272,7 @@ interface Measured {
   used: boolean[];
   followed: boolean;
   /** Followed frames: put on two sides or more, shifted onto one, or as predicted; or on its sides and markers (any frame). */
-  how?: "sides" | "shifted" | "predicted" | "markers";
+  how?: "sides" | "shifted" | "predicted" | "markers" | "covered";
   /** A frame the track did not solve, between two it did: its own measurement, not smoothed with its neighbours. */
   gap?: boolean;
   /** Markers measured, where the quad was solved on its sides and markers. */
@@ -468,6 +468,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
             n = 1;
           }
           const bm = n < 4 ? byMarkers(r, n >= 2 ? r.got : pred, b.q) : null;
+          let cov: ReturnType<typeof coverKey> = null;
           if (bm) {
             r.got = bm.quad;
             r.how = "markers";
@@ -475,6 +476,10 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
           } else if (n === 1) {
             r.got = shiftOntoSide(pred, r.used.indexOf(true), lastLines!);
             r.how = "shifted";
+          } else if (n === 0 && key && lastImage && (cov = coverKey(lastImage.image, key, pred, lastImage.scale))) {
+            // No side and no marker: a key screen leaving the frame, smeared. The prediction moved onto the key it shows.
+            r.got = cov.quad;
+            r.how = "covered";
           } else if (n === 0) {
             r.got = pred;
             r.how = "predicted";
@@ -484,7 +489,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
               break;
             }
           }
-          if (n > 0 || bm) blind = 0;
+          if (n > 0 || bm || cov) blind = 0;
           rows.push(r);
           a = b;
           b = { t, q: r.got };
@@ -583,7 +588,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     }
     if (followedN) {
       const how = (h: string) => moved.filter((m) => m.followed && m.how === h).length;
-      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("markers")} on the sides measured and the screen's markers, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides and markers measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
+      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("markers")} on the sides measured and the screen's markers, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("covered")} moved onto the key colour the frame shows (no side or marker measurable as it leaves the frame), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides and markers measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
     }
     const gaps = rows.filter((r) => r.gap);
     if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
@@ -621,7 +626,7 @@ export const trackEdgesTools: ToolDefinition<any>[] = [
     name: "ae_track_edges",
     description:
       "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. " +
-      "For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. " +
+      "For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). " +
       "Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
     schema: AeTrackEdgesSchema,
     handler: async (args: AeTrackEdgesArgs, ctx: ToolContext) => {

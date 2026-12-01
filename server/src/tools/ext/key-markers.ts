@@ -468,3 +468,72 @@ export function fitQuadToSidesAndMarkers(init: Vec2[], lines: Array<Line | null>
   }
   return { quad, markerRms: pts.length ? Math.sqrt(e / pts.length) : 0 };
 }
+
+/** Weight of a non-key pixel inside the quad against a key pixel left outside it, in coverKey. */
+const COVER_SPILL_WEIGHT = 0.3;
+/** coverKey works on the image downsampled this many times (it places a quad on a smeared screen, not a pixel edge). */
+const COVER_STEP = 4;
+
+/**
+ * The quad (comp px) moved so that it covers the key colour the frame shows round it: for the last frames of a screen
+ * leaving the frame, smeared, with no side of it measurable (the HD tablet at 7.42-7.59 s: its insert, carried on at
+ * its last speed, left 75-150 px of green showing). Translations up to a quarter of the quad's diagonal (300 px at
+ * most), scored by the key pixels left outside plus COVER_SPILL_WEIGHT times the other pixels inside, coarse to fine.
+ * Null when the frame shows too little key near the quad, or moving it does not uncover at least a third less.
+ */
+export function coverKey(img: RgbaImage, key: ScreenKey, quadComp: Vec2[], scale: number): { quad: Vec2[]; uncovered: number } | null {
+  const q = quadComp.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5] as Vec2);
+  const diag = Math.max(Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[1][0] - q[3][0], q[1][1] - q[3][1]));
+  const reach = Math.min(0.25 * diag, 300 * scale);
+  const xs = q.map((p) => p[0]);
+  const ys = q.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - reach));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs) + reach));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys) - reach));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys) + reach));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const s = keyStrength(img, key, [x0, y0, x1, y1]);
+  // A pure key pixel's strength (the key's own colour projected on its direction).
+  const m = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  const u = [key.rgb[0] - m, key.rgb[1] - m, key.rgb[2] - m];
+  const full = Math.hypot(u[0], u[1], u[2]);
+  const pts: Array<{ x: number; y: number; k: boolean }> = [];
+  let keys = 0;
+  for (let y = y0; y <= y1; y += COVER_STEP) {
+    for (let x = x0; x <= x1; x += COVER_STEP) {
+      const k = s.data[y * img.width + x] >= 0.5 * full;
+      pts.push({ x, y, k });
+      if (k) keys++;
+    }
+  }
+  if (keys * COVER_STEP * COVER_STEP < 0.002 * img.width * img.height) return null;
+  const score = (dx: number, dy: number): { cost: number; out: number } => {
+    const qq = q.map((p) => [p[0] + dx, p[1] + dy] as Vec2);
+    let cost = 0;
+    let out = 0;
+    for (const p of pts) {
+      const inside = insideConvex(qq, [p.x, p.y]);
+      if (p.k && !inside) {
+        cost += 1;
+        out++;
+      } else if (!p.k && inside) cost += COVER_SPILL_WEIGHT;
+    }
+    return { cost, out };
+  };
+  const base = score(0, 0);
+  let best = { dx: 0, dy: 0, ...base };
+  const coarse = Math.max(COVER_STEP, Math.round(reach / 12));
+  for (const [step, span] of [[coarse, reach], [COVER_STEP * 2, coarse], [COVER_STEP, COVER_STEP * 3], [1, 3]]) {
+    const cx = best.dx;
+    const cy = best.dy;
+    for (let dy = -span; dy <= span; dy += step) {
+      for (let dx = -span; dx <= span; dx += step) {
+        if (Math.hypot(cx + dx, cy + dy) > reach) continue;
+        const sc = score(cx + dx, cy + dy);
+        if (sc.cost < best.cost) best = { dx: cx + dx, dy: cy + dy, ...sc };
+      }
+    }
+  }
+  if (best.out > (2 / 3) * base.out || (best.dx === 0 && best.dy === 0)) return null;
+  return { quad: quadComp.map((p) => [p[0] + best.dx / scale, p[1] + best.dy / scale] as Vec2), uncovered: (best.out * COVER_STEP * COVER_STEP) / (scale * scale) };
+}
