@@ -46,6 +46,7 @@ import {
 import { toGray } from "../src/tools/ext/track.js";
 import { AeTrackEdgesSchema, correctQuad, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
 import { loadTrack } from "../src/tools/ext/planar.js";
+import { quadLines } from "../src/tools/ext/vanish.js";
 import { polygonArea } from "../src/tools/ext/region-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
@@ -358,6 +359,68 @@ describe("a surface's own straight edges (quadSideEdges)", () => {
     const out = check(scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 }), BIG.map((p) => [p[0], p[1] - 100] as Vec2));
     expect(out.sides[0].status).toBe("none");
     expect(out.sides[0].reason).toBe("outside");
+  });
+});
+
+// ---------- pure: a surface's own lines ----------
+
+/** A facade seen from above: rows of windows every 28 px and columns every 40 px on the plane, the columns leaning in toward the bottom. */
+const FACADE_H: Mat3 = [1, 0.0, 0, 0, 1, 0, 0, 0.0016, 1];
+function facade(w: number, h: number, Hm: Mat3 = FACADE_H): PNG {
+  const inv = (() => {
+    const [a, b, c, d, e, f, g, i, j] = Hm;
+    const A = e * j - f * i;
+    const B = -(d * j - f * g);
+    const C = d * i - e * g;
+    const det = a * A + b * B + c * C;
+    return [A / det, -(b * j - c * i) / det, (b * f - c * e) / det, B / det, (a * j - c * g) / det, -(a * f - c * d) / det, C / det, -(a * i - b * g) / det, (a * e - b * d) / det];
+  })();
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (const [sx, sy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+        // Plane coordinates about the image's centre, so the columns lean in toward the bottom on both sides.
+        const X = x + sx - w / 2;
+        const Y = y + sy;
+        const ww = inv[6] * X + inv[7] * Y + inv[8];
+        const u = (inv[0] * X + inv[1] * Y + inv[2]) / ww + 1000;
+        const vv = (inv[3] * X + inv[4] * Y + inv[5]) / ww;
+        v += (((u % 40) + 40) % 40 < 26 && ((vv % 28) + 28) % 28 < 22 ? 60 : 175) / 4;
+      }
+      png.data.set([v, v, v, 255], (y * w + x) * 4);
+    }
+  }
+  return png;
+}
+
+describe("a surface's own lines (quadLines)", () => {
+  it("turns a quad drawn square on the screen to the facade's columns and floors", () => {
+    const W3 = 480;
+    const H3 = 300;
+    const img = facade(W3, H3);
+    // A rectangle on the screen, right of the middle: the columns there lean left toward the bottom.
+    const quad: Vec2[] = [[260, 80], [420, 80], [420, 220], [260, 220]];
+    const r = quadLines(toGray(img), quad);
+    expect(r.across).not.toBeNull();
+    expect(r.down).not.toBeNull();
+    // The columns meet at (240, 625): x = u / (1 + 0.0016 v) and y = v / (1 + 0.0016 v) go to 0 and 625 as v grows.
+    // The right side, kept through its middle (420, 150), should run toward it.
+    const al = r.aligned!;
+    const want = (Math.atan2(240 - 420, 625 - 150) * 180) / Math.PI;
+    const got = (Math.atan2(al[2][0] - al[1][0], al[2][1] - al[1][1]) * 180) / Math.PI;
+    // Within 0.75 degrees (0.5 measured): 1 px at the ends of this 140 px side.
+    expect(Math.abs(got - want)).toBeLessThan(0.75);
+    expect(Math.abs(want)).toBeGreaterThan(5);
+    // The floors are level on the screen (the camera tilted only): the top and bottom stay.
+    expect(r.turn_deg![0]).toBeLessThan(0.5);
+    expect(r.turn_deg![2]).toBeLessThan(0.5);
+    // Already aligned: nothing turns.
+    const again = quadLines(toGray(img), al);
+    again.turn_deg!.forEach((d) => expect(d).toBeLessThan(0.5));
+    // A plain wall has no lines to read.
+    const wall = scene(W3, H3, quad, { outside: 120, inside: () => 120 });
+    expect(quadLines(toGray(wall), quad).aligned).toBeNull();
   });
 });
 
@@ -1996,6 +2059,29 @@ describe("ae_screen_replace", () => {
     expect(region.out.ok).toBe(true);
     expect(region.out.measured.corner_check.frames).toBe(0);
     expect(region.out.measured.corner_check.frames_without_edges).toBeGreaterThan(0);
+  });
+
+  it("refuses a region drawn square on the screen over a facade whose columns lean, and names corners that run with them", async () => {
+    storeTrack("trk_sr_facade");
+    const fac = () => facade(W, H, [1, 0, 0, 0, 1, 0, 0, 0.0025, 1]);
+    // A billboard's place drawn by eye, right of the middle, a rectangle on the screen.
+    const region: Vec2[] = [[180, 40], [300, 40], [300, 140], [180, 140]];
+    const bad = await run(base("trk_sr_facade", { corners: region }), fakeAe({ picture: fac }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/lean against the surface/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    const named = JSON.parse(/at ref_time 0 s: (\[\[.*?\]\])/.exec(bad.out.message)![1]) as Vec2[];
+    // The right side leans in toward the bottom: its bottom end comes left.
+    expect(named[2][0]).toBeLessThan(named[1][0] - 8);
+    // Pinned to those, it passes; asked for, the square one too.
+    const good = await run(base("trk_sr_facade", { corners: named }), fakeAe({ picture: fac }));
+    expect(good.out.ok).toBe(true);
+    expect((await run(base("trk_sr_facade", { corners: region, allow_corner_offset: true }), fakeAe({ picture: fac }))).out.ok).toBe(true);
+    // ae_screen_corners with edge "lines" gives the same corners.
+    const sc = (await tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, corners: region, ref_time: 0, edge: "lines", preview: false }), fakeAe({ picture: fac }).ctx)) as Out;
+    expect(sc.ok).toBe(true);
+    sc.corners_snapped.forEach((p: Vec2, k: number) => expect(dist(p, named[k])).toBeLessThan(1.5));
+    expect(sc.lines.turn_deg[1]).toBeGreaterThan(3);
   });
 
   it("measures the plate, writes in one guarded call, reads back separately, and writes the before / after sheet", async () => {

@@ -83,6 +83,7 @@ import { blurrinessFromSigma, createRenderBudget, PlanarError, resolveEffectPara
 import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
 import { keyStrength, sampleKey } from "./screen-track.js";
+import { quadLines } from "./vanish.js";
 import { PERSPECTIVE_CONSISTENT, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { boxBlurGray, extractPatch, makeTemplate, toGray, type GrayImage } from "./track.js";
@@ -162,7 +163,7 @@ export interface SideFit {
   normal: Vec2;
 }
 
-export type SnapMethod = "edge_intersection" | "corner_response" | "unchanged" | "key_outline";
+export type SnapMethod = "edge_intersection" | "corner_response" | "unchanged" | "key_outline" | "surface_lines";
 
 export interface CornerSnap {
   index: number;
@@ -511,6 +512,8 @@ export interface SideEdge {
   offsets: [number, number];
   /** The line the side's corners are measured against: its own edge when on_edge, the clear edge when off. */
   line: Line | null;
+  /** Another edge as clear runs apart from the side's in the band (a row of windows beside the one it lies on). */
+  rival?: boolean;
 }
 
 /** The band (image px) a quad's sides are searched over for their own edges. */
@@ -635,12 +638,13 @@ export function quadSideEdges(gray: GrayImage, quad: Vec2[], band: number): { si
       return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], dir: [(q[0] - p[0]) / ll, (q[1] - p[1]) / ll], inliers: K, total: K, rms: 0 };
     };
     const out = { own: r2(ownS), strength: r2(topS), offsets: [r2(edge.da), r2(edge.db)] as [number, number] };
+    const rival = peaks.some((c) => Math.abs(c.da - edge.da) > SIDE_EDGE_APART && Math.abs(c.db - edge.db) > SIDE_EDGE_APART && c.s >= SIDE_EDGE_RIVAL * edge.s);
     if (far(edge) <= SIDE_EDGE_ON_PX) {
-      sides.push({ status: "on_edge", ...out, line: lineOf(edge) });
+      sides.push({ status: "on_edge", ...out, line: lineOf(edge), ...(rival ? { rival: true } : {}) });
       continue;
     }
     // Off it, with another as clear apart from it: which one was meant cannot be told.
-    if (peaks.some((c) => Math.abs(c.da - edge.da) > SIDE_EDGE_APART && Math.abs(c.db - edge.db) > SIDE_EDGE_APART && c.s >= SIDE_EDGE_RIVAL * edge.s)) {
+    if (rival) {
       sides.push(none("rival", ownS, topS));
       continue;
     }
@@ -664,6 +668,8 @@ export function quadSideEdges(gray: GrayImage, quad: Vec2[], band: number): { si
 
 /** Corners further than this (comp px) from a key screen's own, on the measured frame nearest the reference, are refused. */
 export const CORNER_OFF_PX = 4;
+/** Corners within this (comp px) of the quad the surface's line families give run with the surface (vanish.ts). */
+const LINES_AGREE_PX = 1.5;
 
 /** Frames of a track the perspective is solved over (the reference one among them). */
 const PERSPECTIVE_FRAMES = 9;
@@ -1641,10 +1647,10 @@ export const AeScreenCornersSchema = z
     ref_time: z.number().min(0).optional().describe("The frame the corners are guessed on, in seconds. Default: the comp's current time if it is inside the comp, else the middle of the work area."),
     search_px: z.number().min(2).max(100).default(24).describe("How far (comp pixels) from each guess to look for the edge and the corner. Default 24."),
     edge: z
-      .enum(["auto", "key", "outer", "inner", "nearest"])
+      .enum(["auto", "key", "outer", "inner", "nearest", "lines"])
       .default("auto")
       .describe(
-        "Which edge to snap to. auto (default): where the key colour ends when the inside of the guesses is one saturated colour (a green or blue screen: the bezel's own edges cannot compete), else the outermost brightness edge. key: the key edge only. outer / inner / nearest: brightness edges, when a side shows two strong ones (a bezel and the picture inside it), the outermost (reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess."
+        "Which edge to snap to. auto (default): where the key colour ends when the inside of the guesses is one saturated colour (a green or blue screen: the bezel's own edges cannot compete), else the outermost brightness edge. key: the key edge only. outer / inner / nearest: brightness edges, when a side shows two strong ones (a bezel and the picture inside it), the outermost (reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess. lines: a region with no edge of its own on a surface with lines on it (a billboard drawn on a facade, a poster's place on a brick wall): each side turned through the vanishing point of the surface's own line family along it (floors and columns, courses of brick), its middle kept, as fSpy reads a picture's perspective. The result reports `lines` (how far each side turns) whatever edge is chosen."
       ),
     insert_aspect: z.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given."),
     track: TrackSourceSchema.optional().describe("A planar track (a stored track_id, or any source ae_track_read takes) of this screen. With it the tool also reports whether a corner leaves the frame anywhere in the shot, and where the quad folds."),
@@ -1822,7 +1828,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
       // A green or blue screen: its edges are where the key colour ends (measured on a laptop's green screen: the
       // brightness edges were 2.5-5 px off, between the bezel's own edges; the key edge holds to the outline).
       let edgeImage: GrayImage | undefined;
-      let prefer: EdgePreference = args.edge === "auto" || args.edge === "key" ? "outer" : args.edge;
+      let prefer: EdgePreference = args.edge === "auto" || args.edge === "key" || args.edge === "lines" ? "outer" : args.edge;
       let edgeUsed: string = prefer;
       if (args.edge === "auto" || args.edge === "key") {
         const key = sampleKey(frame.image, guesses.map(toImg));
@@ -1834,7 +1840,16 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
           edgeUsed = args.edge === "key" ? "outer (no key colour inside the guesses)" : "outer";
         }
       }
-      const snap = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale, prefer, patchSize: patchImg, edgeImage });
+      const snap = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      // The surface's own line families (not on a key screen, whose outline says it all).
+      const lines = edgeUsed === "key" ? null : quadLines(gray, guesses.map(toImg));
+      if (args.edge === "lines") {
+        edgeUsed = lines?.aligned ? "lines" : "lines (no two line families on the surface: the guesses are kept)";
+        snap.corners = snap.corners.map((c, i) => {
+          const p = lines?.aligned ? lines.aligned[i] : c.guess;
+          return { ...c, snapped: p, method: (lines?.aligned ? "surface_lines" : "unchanged") as SnapMethod, shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]), confidence: lines?.aligned ? r2(Math.min(0.9, 0.4 + 0.5 * Math.min(lines.across!.support, lines.down!.support))) : 0.1 };
+        });
+      }
       // A key screen: its corners from its own outline (keyQuadFit), wherever the guesses are; the scan near the
       // guesses is kept only when the outline does not give four sides.
       let outline: ReturnType<typeof keyQuadFit> = null;
@@ -1884,7 +1899,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
           }
         }
       }
-      return { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads };
+      return { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines };
     };
     let analysed: Awaited<ReturnType<typeof analyse>>;
     try {
@@ -1893,8 +1908,8 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage(err), temp, checkpoint, sessionFields } };
     }
-    const { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads } = analysed;
-    return { comp, refTime: frame.time, scale, frame: frame.image, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, temp, checkpoint, sessionFields };
+    const { scale, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines } = analysed;
+    return { comp, refTime: frame.time, scale, frame: frame.image, snap, snapped, points, excursions, trackNote, edgeUsed, outline, quads, lines, temp, checkpoint, sessionFields };
   });
 
   if ("failure" in ran && ran.failure) {
@@ -1974,6 +1989,19 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
   const notes: string[] = [COLOUR_NOTE];
   if (parNote) notes.push(parNote);
+  // The surface's line families against the corners as snapped: a region drawn by eye on a facade has no edge to
+  // snap to, and its sides must still run with the floors and columns.
+  const linesOut = ran.lines
+    ? (() => {
+        const L = ran.lines!;
+        const aligned = L.aligned ? L.aligned.map((p) => [r2((p[0] + 0.5) / scale), r2((p[1] + 0.5) / scale)] as Vec2) : null;
+        const off = aligned ? aligned.map((p, i) => r2(Math.hypot(p[0] - snapped[i][0], p[1] - snapped[i][1]))) : null;
+        return { families: { across: L.across ? L.across.support : null, down: L.down ? L.down.support : null }, ...(L.turn_deg ? { turn_deg: L.turn_deg } : {}), ...(aligned ? { aligned, corners_off_px: off } : {}) };
+      })()
+    : null;
+  if (linesOut?.corners_off_px && args.edge !== "lines" && Math.max(...linesOut.corners_off_px) > CORNER_OFF_PX && snap.corners.filter((c) => c.method === "edge_intersection" || c.method === "key_outline").length < 2) {
+    notes.push(`The corners follow no edge of the surface, and its own lines (${(linesOut.families.across! * 100).toFixed(0)}% and ${(linesOut.families.down! * 100).toFixed(0)}% of the edgels round the quad on two vanishing points) put its sides elsewhere: up to ${Math.max(...linesOut.corners_off_px)} px, the sides turning ${linesOut.turn_deg!.join(", ")} degrees (top, right, bottom, left). An insert pinned here would lean against the surface. Run again with edge: "lines", or use lines.aligned.`);
+  }
   if (lowest < 0.5) notes.push(`The least certain corner has confidence ${lowest}: look at preview_path before using these corners, or give better guesses.`);
   if (est && est.method === "perspective") {
     notes.push(
@@ -2031,6 +2059,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
       : { error: "The snapped corners do not make a quad, so no aspect was estimated." },
     ...(persp ? { perspective: perspectiveOut(persp) } : {}),
     ...(ran.outline ? { outline: { used: snap.corners[0].method === "key_outline", sides: ran.outline.sides } } : {}),
+    ...(linesOut ? { lines: linesOut } : {}),
     ...(excursions ? { track: excursions } : {}),
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
@@ -2096,9 +2125,10 @@ interface PlateMeasure {
    * How far the corners the insert is pinned to are from the surface's own, in comp px, with the measured corners.
    * outline: a key screen's outline (keyQuadFit), every corner. edges: any other surface whose sides follow straight
    * edges of its own (quadSideEdges, judged frames only); a corner is null where neither of its sides has a clear
-   * edge, and is only bounded (measured null) where one has.
+   * edge, and is only bounded (measured null) where one has. lines: a surface with no edge of its own but lines on
+   * it (a facade's floors and columns, vanish.ts): the quad with its sides through their vanishing points.
    */
-  corner_check?: Array<{ time: number; source: "outline" | "edges"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[] }>;
+  corner_check?: Array<{ time: number; source: "outline" | "edges" | "lines"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[]; lines_px?: number }>;
   /** Frames on which the surface (not a key colour) has too few sides on clear edges of their own to check its corners. */
   edges_unjudged?: number;
 }
@@ -2430,6 +2460,13 @@ async function measureLook(
         if (se.judged) {
           const per = se.corners.map((c) => (c.off_px === null ? null : r2(c.off_px / scale)));
           const known = per.filter((v): v is number => v !== null);
+          // On the frame nearest the reference, the sides against the surface's line families too: an edge "missed"
+          // by pins that run with the floors and columns is a row of windows, not the surface's outline.
+          let linesPx: number | undefined;
+          if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX) {
+            const L = quadLines(toGray(snap.image), quadImg);
+            if (L.aligned) linesPx = r2(Math.max(...L.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - (quad as Vec2[])[k][0], (p[1] + 0.5) / scale - (quad as Vec2[])[k][1]))));
+          }
           (out.corner_check ??= []).push({
             time: r4(t),
             source: "edges",
@@ -2437,8 +2474,21 @@ async function measureLook(
             per_corner: per,
             measured: se.corners.map((c) => (c.at ? ([r2((c.at[0] + 0.5) / scale), r2((c.at[1] + 0.5) / scale)] as Vec2) : null)),
             sides: se.sides.map((x) => (x.status === "none" ? `none (${x.reason})` : x.status)),
+            ...(linesPx !== undefined ? { lines_px: linesPx } : {}),
           });
-        } else out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
+        } else {
+          out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
+          // No outline of its own (a region on a facade): the sides against the surface's own line families. Two sides
+          // on single clear edges say the pins follow the surface's outline (a screen, a plate), and its picture's
+          // lines do not judge it; a side on one row of windows among others is no outline.
+          const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
+          const L = outlined ? null : quadLines(toGray(snap.image), quadImg);
+          if (L?.aligned) {
+            const al = L.aligned.map((p) => [r2((p[0] + 0.5) / scale), r2((p[1] + 0.5) / scale)] as Vec2);
+            const per = al.map((p, k) => r2(Math.hypot(p[0] - (quad as Vec2[])[k][0], p[1] - (quad as Vec2[])[k][1])));
+            (out.corner_check ??= []).push({ time: r4(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg!.map((d) => `turns ${d} deg`) });
+          }
+        }
       }
       out.per_frame.push({ time: r4(t), p02: r4(stats.values[0]), p50: r4(stats.values[1]), p98: r4(stats.values[3]), visible_share: r3(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
@@ -2636,7 +2686,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
       const SIDE_NAMES = ["top", "right", "bottom", "left"];
       const offSides = (worst.sides ?? []).map((v, i) => (v === "off" ? SIDE_NAMES[i] : null)).filter((v) => v !== null);
       notes.push(
-        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX} px off the surface's own ${worst.source === "outline" ? "outline" : "edges"} (worst ${worst.max_px} px at ${r2(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
+        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX} px off the surface's own ${worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges"} (worst ${worst.max_px} px at ${r2(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
       );
     }
     if (cc.length && nearT !== null && !args.allow_corner_offset) {
@@ -2656,7 +2706,19 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
           );
         }
         const SIDES = ["top", "right", "bottom", "left"];
+        if (near.source === "lines") {
+          const suggest = atRef.every((p) => p !== null) ? (atRef as Vec2[]).map((p) => [r2(p[0]), r2(p[1])]) : null;
+          throw new PlanarError(
+            "refused",
+            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near.max_px} px at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` +
+              (suggest ? `Corners that run with the surface at ref_time ${r2(refTime)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too). ` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface. ') +
+              "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+          );
+        }
         const sides = (near.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
+        if (near.lines_px !== undefined && near.lines_px <= LINES_AGREE_PX) {
+          notes.push(`The corners are up to ${near.max_px} px off the nearest straight edges at ${r2(near.time)} s (${sides}), but they run with the surface's own lines (within ${near.lines_px} px of their vanishing points): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+        } else {
         const known = atRef.map((p, i) => (p && (near.per_corner[i] ?? 0) > CORNER_OFF_PX ? `${CORNER_NAMES[i]} [${r2(p[0])}, ${r2(p[1])}]` : null)).filter((v) => v !== null);
         throw new PlanarError(
           "refused",
@@ -2664,6 +2726,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
             (known.length ? `Where those edges meet at ref_time ${r2(refTime)} s: ${known.join(", ")}. ` : "") +
             "Snap the corners again with ae_screen_corners and check them on its preview. Nothing was written. If the edge measured is not the one meant (a frame's outer edge, a bezel's), pass allow_corner_offset: true to pin to the corners as given."
         );
+        }
       }
     }
     let shapePoly: Vec2[] | null = null;
