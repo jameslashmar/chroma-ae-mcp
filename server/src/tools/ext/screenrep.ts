@@ -436,6 +436,199 @@ export function keyQuadFit(strength: GrayImage, guesses: Vec2[]): { corners: Vec
   return { corners, sides };
 }
 
+// ---------- any surface's own straight edges ----------
+
+/** Positions along a side the edge is sampled at, over its middle SIDE_EDGE_SPAN (rounded corners and the corners themselves left out). */
+const SIDE_EDGE_SAMPLES = 40;
+const SIDE_EDGE_SPAN = 0.8;
+/** A line is an edge as strong as the gradient across it on this share of the side (a hand over the rest, a glare at it). */
+const SIDE_EDGE_KEEP = 0.65;
+/** The weakest edge (gray levels per px, on SIDE_EDGE_KEEP of the side) the check reads. */
+export const SIDE_EDGE_MIN = 8;
+/** The side lies on its edge when that runs within this many px of both its ends. */
+const SIDE_EDGE_ON_PX = 2;
+/** An edge counts at this share of the clearest one's strength (a picture frame's inner edge beside its outer one). */
+const SIDE_EDGE_OWN_SHARE = 0.35;
+/**
+ * The quad is judged only where the pins follow the surface's edges: this many sides on their edge, of at least
+ * SIDE_EDGE_JUDGE_CLEAR sides with a single clear edge. A region on a wall or a facade has no edge of its own, and an
+ * edge near one of its sides says nothing about where it should be.
+ */
+const SIDE_EDGE_JUDGE_ON = 1;
+const SIDE_EDGE_JUDGE_CLEAR = 3;
+/** Another edge this strong (as a share), more than SIDE_EDGE_APART px from the clearest at both ends: no single edge (rows of windows). */
+const SIDE_EDGE_RIVAL = 0.7;
+const SIDE_EDGE_APART = 3;
+/** The band searched on each side of a side: this share of the quad's shortest side, within [SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX] px. */
+const SIDE_EDGE_BAND = 0.08;
+export const SIDE_EDGE_BAND_MIN = 6;
+export const SIDE_EDGE_BAND_MAX = 32;
+
+export interface SideEdge {
+  /**
+   * on_edge: the side lies on a straight edge of its own. off: a single clear straight edge runs by it, and it misses
+   * that edge. none: nothing to measure against (no clear edge, two as clear, the side mostly out of frame).
+   */
+  status: "on_edge" | "off" | "none";
+  reason?: "faint" | "rival" | "outside";
+  /** The edge on the side as pinned (within SIDE_EDGE_ON_PX of both ends), gray levels per px. */
+  own: number;
+  /** The clearest straight edge in the band: its strength, and where it passes the side's two ends (px along the outward normal, + out). */
+  strength: number;
+  offsets: [number, number];
+  /** The line the side's corners are measured against: its own edge when on_edge, the clear edge when off. */
+  line: Line | null;
+}
+
+/** The band (image px) a quad's sides are searched over for their own edges. */
+export function sideEdgeBand(quad: Vec2[], scale = 1): number {
+  const shortest = Math.min(...quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1])));
+  return clamp(SIDE_EDGE_BAND * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
+}
+
+/**
+ * Whether each side of a quad (image px, index coordinates, UL, UR, LR, LL) lies on the surface's own straight
+ * edge, for surfaces with no key colour to outline (a painting, a plate, a poster, a lit screen). Every straight
+ * line within `band` px of the side (its two ends moved along the outward normal, 1 px steps, then 0.25 px) is scored by
+ * the gradient across it, kept to one polarity on SIDE_EDGE_KEEP of the side, so an edge crossing the side at an angle
+ * or a hand over a third of it does not count. The clearest line is the side's edge unless the side lies on one of its own
+ * (a frame's inner edge beside the outer one); when another as clear runs apart from it (rows of windows on a facade) or
+ * none is clear (a patch of wall), the side is not judged. Corners are where the adjacent sides' lines meet; the
+ * offsets a side's ends are off by bound them when the next side is not judged. `judged`: the pins follow the
+ * surface's edges (see SIDE_EDGE_JUDGE_ON), so a corner off them is an error and not a region drawn on a wall.
+ */
+export function quadSideEdges(gray: GrayImage, quad: Vec2[], band: number): { sides: SideEdge[]; corners: Array<{ at: Vec2 | null; off_px: number | null }>; judged: boolean } {
+  const gr = sobel(gray);
+  const { width: w, height: h } = gr;
+  const cx = mean(quad.map((p) => p[0]));
+  const cy = mean(quad.map((p) => p[1]));
+  const K = SIDE_EDGE_SAMPLES;
+  const us = Array.from({ length: K }, (_, k) => (1 - SIDE_EDGE_SPAN) / 2 + (SIDE_EDGE_SPAN * (k + 0.5)) / K);
+  const g = new Float64Array(K);
+  const kth = Math.floor((1 - SIDE_EDGE_KEEP) * K);
+  const B = Math.max(1, Math.round(band));
+  const sides: SideEdge[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i];
+    const b = quad[(i + 1) % 4];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let n: Vec2 = len > 0 ? [(b[1] - a[1]) / len, -(b[0] - a[0]) / len] : [0, 0];
+    if (((a[0] + b[0]) / 2 - cx) * n[0] + ((a[1] + b[1]) / 2 - cy) * n[1] < 0) n = [-n[0], -n[1]];
+    const none = (reason: SideEdge["reason"], own = 0, strength = 0): SideEdge => ({ status: "none", reason, own: r2(own), strength: r2(strength), offsets: [0, 0], line: null });
+    if (len < 16) {
+      sides.push(none("faint"));
+      continue;
+    }
+    // The line with its ends at da, db along n; the gradient across it at each sample, the strength kept to one polarity.
+    const ends = (da: number, db: number): [Vec2, Vec2] => [
+      [a[0] + n[0] * da, a[1] + n[1] * da],
+      [b[0] + n[0] * db, b[1] + n[1] * db],
+    ];
+    const score = (da: number, db: number): number => {
+      const [p, q] = ends(da, db);
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const mx = (q[1] - p[1]) / ll;
+      const my = -(q[0] - p[0]) / ll;
+      for (let k = 0; k < K; k++) {
+        const x = p[0] + (q[0] - p[0]) * us[k];
+        const y = p[1] + (q[1] - p[1]) * us[k];
+        g[k] = x < 1 || y < 1 || x > w - 2 || y > h - 2 ? 0 : bilinear(gr.gx, w, h, x, y) * mx + bilinear(gr.gy, w, h, x, y) * my;
+      }
+      const s = Array.from(g).sort((u, v) => u - v);
+      // At least SIDE_EDGE_KEEP of the samples rise by this much (or fall by it).
+      return Math.max(0, s[kth], -s[K - 1 - kth]);
+    };
+    let inside = 0;
+    for (const u of us) {
+      const x = a[0] + (b[0] - a[0]) * u;
+      const y = a[1] + (b[1] - a[1]) * u;
+      if (x >= 1 && y >= 1 && x <= w - 2 && y <= h - 2) inside++;
+    }
+    if (inside < 0.6 * K) {
+      sides.push(none("outside"));
+      continue;
+    }
+    // Every line in the band, 1 px steps; the edges are its local peaks, each refined to 0.25 px.
+    const N = 2 * B + 1;
+    const grid = new Float64Array(N * N);
+    for (let ia = 0; ia < N; ia++) for (let ib = 0; ib < N; ib++) grid[ia * N + ib] = score(ia - B, ib - B);
+    const refine = (da: number, db: number, s: number): { da: number; db: number; s: number } => {
+      let best = { da, db, s };
+      for (let ea = -0.75; ea <= 0.75; ea += 0.25) {
+        for (let eb = -0.75; eb <= 0.75; eb += 0.25) {
+          const v = score(da + ea, db + eb);
+          if (v > best.s) best = { da: da + ea, db: db + eb, s: v };
+        }
+      }
+      return best;
+    };
+    let topS = 0;
+    for (const v of grid) topS = Math.max(topS, v);
+    const ownS = (() => {
+      let m = 0;
+      for (let ia = 0; ia < N; ia++) for (let ib = 0; ib < N; ib++) if (Math.abs(ia - B) <= SIDE_EDGE_ON_PX && Math.abs(ib - B) <= SIDE_EDGE_ON_PX) m = Math.max(m, grid[ia * N + ib]);
+      return m;
+    })();
+    if (topS < SIDE_EDGE_MIN) {
+      sides.push(none("faint", ownS, topS));
+      continue;
+    }
+    const floor = Math.max(SIDE_EDGE_MIN, SIDE_EDGE_OWN_SHARE * topS);
+    const peaks: Array<{ da: number; db: number; s: number }> = [];
+    for (let ia = 0; ia < N; ia++) {
+      for (let ib = 0; ib < N; ib++) {
+        const v = grid[ia * N + ib];
+        if (v < floor) continue;
+        let peak = true;
+        for (let ea = -1; ea <= 1 && peak; ea++) {
+          for (let eb = -1; eb <= 1; eb++) {
+            const ja = ia + ea;
+            const jb = ib + eb;
+            if ((ea || eb) && ja >= 0 && jb >= 0 && ja < N && jb < N && grid[ja * N + jb] > v) {
+              peak = false;
+              break;
+            }
+          }
+        }
+        if (peak) peaks.push(refine(ia - B, ib - B, v));
+      }
+    }
+    const far = (c: { da: number; db: number }) => Math.max(Math.abs(c.da), Math.abs(c.db));
+    // The side's edge: the clear one nearest it (a frame's inner edge it lies on, not the stronger outer one).
+    const edge = peaks.reduce((m, c) => (far(c) < far(m) ? c : m), peaks[0]);
+    const lineOf = (c: { da: number; db: number }): Line => {
+      const [p, q] = ends(c.da, c.db);
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], dir: [(q[0] - p[0]) / ll, (q[1] - p[1]) / ll], inliers: K, total: K, rms: 0 };
+    };
+    const out = { own: r2(ownS), strength: r2(topS), offsets: [r2(edge.da), r2(edge.db)] as [number, number] };
+    if (far(edge) <= SIDE_EDGE_ON_PX) {
+      sides.push({ status: "on_edge", ...out, line: lineOf(edge) });
+      continue;
+    }
+    // Off it, with another as clear apart from it: which one was meant cannot be told.
+    if (peaks.some((c) => Math.abs(c.da - edge.da) > SIDE_EDGE_APART && Math.abs(c.db - edge.db) > SIDE_EDGE_APART && c.s >= SIDE_EDGE_RIVAL * edge.s)) {
+      sides.push(none("rival", ownS, topS));
+      continue;
+    }
+    sides.push({ status: "off", ...out, line: lineOf(edge) });
+  }
+  const corners = quad.map((p, k) => {
+    const prev = sides[(k + 3) % 4];
+    const next = sides[k];
+    if (prev.line && next.line) {
+      const m = intersectLines(prev.line, next.line);
+      if (m) return { at: [r2(m[0]), r2(m[1])] as Vec2, off_px: r2(Math.hypot(m[0] - p[0], m[1] - p[1])) };
+    }
+    // Only one side judged: its end's offset (along its normal) is what is known of the corner.
+    const known = [prev.status !== "none" ? Math.abs(prev.offsets[1]) : null, next.status !== "none" ? Math.abs(next.offsets[0]) : null].filter((v): v is number => v !== null);
+    return { at: null, off_px: known.length ? r2(Math.max(...known)) : null };
+  });
+  const on = sides.filter((s) => s.status === "on_edge").length;
+  const clear = sides.filter((s) => s.status !== "none").length;
+  return { sides, corners, judged: on >= SIDE_EDGE_JUDGE_ON && clear >= SIDE_EDGE_JUDGE_CLEAR };
+}
+
 /** Corners further than this (comp px) from a key screen's own, on the measured frame nearest the reference, are refused. */
 export const CORNER_OFF_PX = 4;
 
@@ -1458,7 +1651,7 @@ export const AeScreenReplaceSchema = z
     allow_corner_offset: z
       .boolean()
       .default(false)
-      .describe("On a green or blue screen the corners are checked against the screen's own outline on the measured frames, and the call is refused when they are more than 4 px off (the insert would sit at the wrong angle). True pins to the corners as given."),
+      .describe("The corners are checked against the surface's own on the measured frames: a green or blue screen's outline, or the straight edges any other surface's sides follow (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused when they are more than 4 px off on the frame nearest ref_time (the insert would sit at the wrong angle). True pins to the corners as given."),
     insert_start: z.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
     plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
     pin: z.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -1867,10 +2060,14 @@ interface PlateMeasure {
   blocked: boolean;
   trimmed: boolean;
   /**
-   * On frames where the screen is a key colour: how far the corners the insert is pinned to are from the screen's own
-   * corners (keyQuadFit), in comp px; the measured corners too.
+   * How far the corners the insert is pinned to are from the surface's own, in comp px, with the measured corners.
+   * outline: a key screen's outline (keyQuadFit), every corner. edges: any other surface whose sides follow straight
+   * edges of its own (quadSideEdges, judged frames only); a corner is null where neither of its sides has a clear
+   * edge, and is only bounded (measured null) where one has.
    */
-  corner_check?: Array<{ time: number; max_px: number; per_corner: number[]; measured: Vec2[] }>;
+  corner_check?: Array<{ time: number; source: "outline" | "edges"; max_px: number; per_corner: Array<number | null>; measured: Array<Vec2 | null>; sides?: string[] }>;
+  /** Frames on which the surface (not a key colour) has too few sides on clear edges of their own to check its corners. */
+  edges_unjudged?: number;
 }
 
 /** What the guarded write sends and what the check expects, built before the write. */
@@ -2192,8 +2389,23 @@ async function measureLook(
         if (fit?.corners) {
           const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale] as Vec2);
           const per = measured.map((m, k) => Math.hypot(m[0] - (quad as Vec2[])[k][0], m[1] - (quad as Vec2[])[k][1]));
-          (out.corner_check ??= []).push({ time: r4(t), max_px: r2(Math.max(...per)), per_corner: per.map(r2), measured: measured.map((m) => [r2(m[0]), r2(m[1])] as Vec2) });
+          (out.corner_check ??= []).push({ time: r4(t), source: "outline", max_px: r2(Math.max(...per)), per_corner: per.map(r2), measured: measured.map((m) => [r2(m[0]), r2(m[1])] as Vec2) });
         }
+      } else {
+        // Any other surface: its sides against the straight edges they follow.
+        const se = quadSideEdges(toGray(snap.image), quadImg, sideEdgeBand(quadImg, scale));
+        if (se.judged) {
+          const per = se.corners.map((c) => (c.off_px === null ? null : r2(c.off_px / scale)));
+          const known = per.filter((v): v is number => v !== null);
+          (out.corner_check ??= []).push({
+            time: r4(t),
+            source: "edges",
+            max_px: known.length ? Math.max(...known) : 0,
+            per_corner: per,
+            measured: se.corners.map((c) => (c.at ? ([r2((c.at[0] + 0.5) / scale), r2((c.at[1] + 0.5) / scale)] as Vec2) : null)),
+            sides: se.sides.map((x) => (x.status === "none" ? `none (${x.reason})` : x.status)),
+          });
+        } else out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
       }
       out.per_frame.push({ time: r4(t), p02: r4(stats.values[0]), p50: r4(stats.values[1]), p98: r4(stats.values[3]), visible_share: r3(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
@@ -2376,21 +2588,48 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
         trimmed: planned.trimmed,
       });
     }
-    // A key screen whose own corners are more than CORNER_OFF_PX from the corners given, on the measured frame nearest
-    // the reference: the insert would sit at the wrong angle (the HD tablet's were 33 px off and nothing stopped it).
+    // Corners more than CORNER_OFF_PX from the surface's own, on the measured frame nearest the reference: the insert
+    // would sit at the wrong angle (the HD tablet's were 33 px off and nothing stopped it). A key screen is measured by
+    // its outline; another surface by the straight edges its sides follow, where they follow any.
     const cc = measure?.corner_check ?? [];
-    if (cc.length && !args.allow_corner_offset) {
-      const near = cc.reduce((b, x) => (Math.abs(x.time - refTime) < Math.abs(b.time - refTime) ? x : b), cc[0]);
-      if (near.max_px > CORNER_OFF_PX) {
+    const measuredTimes = measure?.per_frame.map((f) => f.time) ?? [];
+    const nearT = measuredTimes.length ? measuredTimes.reduce((b, t) => (Math.abs(t - refTime) < Math.abs(b - refTime) ? t : b), measuredTimes[0]) : null;
+    // Away from the reference: the corners can be right there and the track still leave the surface's edge elsewhere, or
+    // something cover it (HD plate 08: the plate's top edge 7-9 px below the track's at the shot's start, the insert's
+    // top strip over the car; only the reference frame had been looked at).
+    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX);
+    if (astray.length) {
+      const worst = astray.reduce((m, x) => (x.max_px > m.max_px ? x : m), astray[0]);
+      const SIDE_NAMES = ["top", "right", "bottom", "left"];
+      const offSides = (worst.sides ?? []).map((v, i) => (v === "off" ? SIDE_NAMES[i] : null)).filter((v) => v !== null);
+      notes.push(
+        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX} px off the surface's own ${worst.source === "outline" ? "outline" : "edges"} (worst ${worst.max_px} px at ${r2(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
+      );
+    }
+    if (cc.length && nearT !== null && !args.allow_corner_offset) {
+      const near = cc.find((x) => x.time === nearT);
+      if (near && near.max_px > CORNER_OFF_PX) {
         const H = frameAt(based, near.time)?.H;
         const Hi = H ? invertH(H as Mat3) : null;
-        const atRef = Hi ? near.measured.map((p) => applyH(Hi, p)) : null;
-        const suggest = atRef && atRef.every((p) => p !== null) ? (atRef as Vec2[]).map((p) => [r2(p[0]), r2(p[1])]) : null;
+        const atRef = near.measured.map((p) => (Hi && p ? applyH(Hi, p) : null));
+        const per = near.per_corner.map((v) => (v === null ? "-" : String(v))).join(", ");
+        if (near.source === "outline") {
+          const suggest = atRef.every((p) => p !== null) ? (atRef as Vec2[]).map((p) => [r2(p[0]), r2(p[1])]) : null;
+          throw new PlanarError(
+            "refused",
+            `The corners are up to ${near.max_px} px from the key screen's own corners at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` +
+              (suggest ? `The screen's own corners at ref_time ${r2(refTime)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") +
+              "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+          );
+        }
+        const SIDES = ["top", "right", "bottom", "left"];
+        const sides = (near.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
+        const known = atRef.map((p, i) => (p && (near.per_corner[i] ?? 0) > CORNER_OFF_PX ? `${CORNER_NAMES[i]} [${r2(p[0])}, ${r2(p[1])}]` : null)).filter((v) => v !== null);
         throw new PlanarError(
           "refused",
-          `The corners are up to ${near.max_px} px from the key screen's own corners at ${r2(near.time)} s (UL, UR, LR, LL: ${near.per_corner.join(", ")} px): the insert would sit at the wrong angle. ` +
-            (suggest ? `The screen's own corners at ref_time ${r2(refTime)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") +
-            "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+          `The corners are up to ${near.max_px} px off the surface's own straight edges at ${r2(near.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` +
+            (known.length ? `Where those edges meet at ref_time ${r2(refTime)} s: ${known.join(", ")}. ` : "") +
+            "Snap the corners again with ae_screen_corners and check them on its preview. Nothing was written. If the edge measured is not the one meant (a frame's outer edge, a bezel's), pass allow_corner_offset: true to pin to the corners as given."
         );
       }
     }
@@ -2701,8 +2940,17 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
             plate_p95: measure.p95 === null ? null : r4(measure.p95),
             edge: measure.edge,
             ...(measure.corner_check?.length
-              ? { corner_check: { frames: measure.corner_check.length, max_px: Math.max(...measure.corner_check.map((x) => x.max_px)), per_frame: measure.corner_check.map((x) => ({ time: x.time, max_px: x.max_px })) } }
-              : {}),
+              ? {
+                  corner_check: {
+                    frames: measure.corner_check.length,
+                    max_px: Math.max(...measure.corner_check.map((x) => x.max_px)),
+                    per_frame: measure.corner_check.map((x) => ({ time: x.time, source: x.source, max_px: x.max_px, ...(x.sides ? { sides: x.sides } : {}) })),
+                    ...(measure.edges_unjudged ? { frames_without_edges: measure.edges_unjudged } : {}),
+                  },
+                }
+              : measure.edges_unjudged
+                ? { corner_check: { frames: 0, frames_without_edges: measure.edges_unjudged, note: "The surface's sides follow no clear straight edges of their own (a region on a wall, a facade): its corners could not be checked against it." } }
+                : {}),
             insert: measure.insert,
             per_frame: measure.per_frame.slice(0, 100),
             skipped: measure.skipped.slice(0, 50),

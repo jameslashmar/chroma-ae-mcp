@@ -28,6 +28,8 @@ import {
   WHITE_SHARE_MIN,
   planSampleTimes,
   quadEdgeSigma,
+  quadSideEdges,
+  sideEdgeBand,
   quadMetrics,
   replaceMismatches,
   scaleQuad,
@@ -262,6 +264,98 @@ describe("edge scan, line fit and snapping", () => {
     // A patch fully in a flat area (inside the screen) is not trackable: shrink the quad's corners inward.
     const f = snapQuad(toGray(flat), SCREEN.map((p) => [p[0] - 0.5 + (p[0] < 160 ? 40 : -40), p[1] - 0.5 + (p[1] < 100 ? 25 : -25)] as Vec2), { searchPx: 4, prefer: "outer", patchSize: 9 });
     expect(f.corners.every((c) => c.method === "unchanged" || c.method === "corner_response")).toBe(true);
+  });
+});
+
+// ---------- pure: a surface's own straight edges ----------
+
+describe("a surface's own straight edges (quadSideEdges)", () => {
+  // A plate or a lit screen half again as large as SCREEN, in a 480 x 300 frame.
+  const W2 = 480;
+  const H2 = 300;
+  const BIG = SCREEN.map((p) => [p[0] * 1.5, p[1] * 1.5] as Vec2);
+  const img = (q: Vec2[]) => q.map((p) => [p[0] - 0.5, p[1] - 0.5] as Vec2);
+  const check = (png: PNG, pins: Vec2[]) => {
+    const q = img(pins);
+    return quadSideEdges(toGray(png), q, sideEdgeBand(q));
+  };
+  /** The quad whose sides are each moved `by` px inward (a frame's inner edge). */
+  const inset = (q: Vec2[], by: number): Vec2[] => {
+    const cx = q.reduce((a, p) => a + p[0], 0) / 4;
+    const cy = q.reduce((a, p) => a + p[1], 0) / 4;
+    const lines = q.map((a, i) => {
+      const b = q[(i + 1) % 4];
+      const len = dist(a, b);
+      let n: Vec2 = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
+      if (((a[0] + b[0]) / 2 - cx) * n[0] + ((a[1] + b[1]) / 2 - cy) * n[1] > 0) n = [-n[0], -n[1]];
+      return { c: [(a[0] + b[0]) / 2 + n[0] * by, (a[1] + b[1]) / 2 + n[1] * by] as Vec2, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] as Vec2, inliers: 0, total: 0, rms: 0 };
+    });
+    return q.map((_, k) => intersectLines(lines[(k + 3) % 4], lines[k])!);
+  };
+
+  it("finds the pins on the surface's edges, and measures a corner off them and where it should be", () => {
+    const plate = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 });
+    const on = check(plate, BIG);
+    expect(on.judged).toBe(true);
+    expect(on.sides.every((s) => s.status === "on_edge")).toBe(true);
+    on.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1));
+    // UR pulled 8 px in along both axes (as an eyeballed corner can be): the top and right sides miss their edges.
+    const off = BIG.map((p, k) => (k === 1 ? ([p[0] - 6, p[1] + 5] as Vec2) : p));
+    const r = check(plate, off);
+    expect(r.judged).toBe(true);
+    expect(r.sides[0].status).toBe("off");
+    expect(r.sides[1].status).toBe("off");
+    expect(Math.abs(r.corners[1].off_px! - Math.hypot(6, 5))).toBeLessThan(1);
+    // Where the plate's own top and right edges meet: its true corner.
+    expect(dist(r.corners[1].at!, img(BIG)[1])).toBeLessThan(1);
+    [0, 2, 3].forEach((k) => expect(r.corners[k].off_px!).toBeLessThan(1.5));
+  });
+
+  it("takes either edge of a frame the pins lie on, and judges nothing between two", () => {
+    // A picture in a frame: the frame's outer edge and the picture's 7 px inside it, as clear as each other.
+    const framed = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 120, inner: { inset: 7, value: 210 } });
+    for (const pins of [BIG, inset(BIG, 7)]) {
+      const r = check(framed, pins);
+      expect(r.sides.every((s) => s.status === "on_edge")).toBe(true);
+      r.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1.5));
+    }
+    // Halfway between them: which edge was meant cannot be told.
+    const mid = check(framed, inset(BIG, 3.5));
+    expect(mid.sides.every((s) => s.status === "none" && s.reason === "rival")).toBe(true);
+    expect(mid.judged).toBe(false);
+  });
+
+  it("judges nothing on a region drawn on a wall or a facade, and minds no hand over a third of a side", () => {
+    // A plain wall, a little noise: no edge of its own.
+    let seed = 7;
+    const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 6;
+    const wall = scene(W2, H2, BIG, { outside: 120, inside: () => 120 + noise() });
+    for (let i = 0; i < wall.data.length; i += 4) wall.data[i] = wall.data[i + 1] = wall.data[i + 2] = 118 + Math.round(noise());
+    const w = check(wall, BIG);
+    expect(w.judged).toBe(false);
+    expect(w.sides.every((s) => s.status === "none")).toBe(true);
+    // A facade: rows of windows every 14 px (dark 6 px bands), columns every 20 px; the pins fall between the rows.
+    const facade = new PNG({ width: W2, height: H2 });
+    for (let y = 0; y < H2; y++) {
+      for (let x = 0; x < W2; x++) {
+        const v = y % 14 < 6 && x % 20 < 14 ? 60 : 170;
+        facade.data.set([v, v, v, 255], (y * W2 + x) * 4);
+      }
+    }
+    const fq: Vec2[] = [[120, 73], [360, 73], [360, 213], [120, 213]];
+    const fr = check(facade, fq);
+    expect(fr.judged).toBe(false);
+    // A hand over a third of the plate's top side: the side still lies on its edge.
+    const plate = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 });
+    for (let y = 40; y < 110; y++) for (let x = 140; x < 205; x++) plate.data.set([95, 70, 60, 255], (y * W2 + x) * 4);
+    const hand = check(plate, BIG);
+    expect(hand.sides[0].status).toBe("on_edge");
+    expect(hand.judged).toBe(true);
+    hand.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1.5));
+    // A side mostly out of the frame is not judged.
+    const out = check(scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 }), BIG.map((p) => [p[0], p[1] - 100] as Vec2));
+    expect(out.sides[0].status).toBe("none");
+    expect(out.sides[0].reason).toBe("outside");
   });
 });
 
@@ -1790,7 +1884,9 @@ describe("ae_screen_replace", () => {
     const t = storeTrack("trk_sr_shape", { tracking: { options: { method: "outline", outline_ref: outline }, range: { start: 0, end: 0.5 }, quad: SCREEN, forward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, backward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, dropped: [] } as any });
     const at2 = t.frames.find((f) => Math.abs(f.time - 0.2) < 1e-9)!.H!;
     const cornersAt2 = SCREEN.map((p) => applyH(at2, p) as Vec2);
-    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2 }));
+    // (The fake renders the screen where it is at 0 s on every frame, so at 0.2 s the corners are off its edges: the
+    // corner check would refuse them, and is not what this test is about.)
+    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true }));
     expect(out.ok).toBe(true);
     const wrote = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
     expect(wrote.shape.vertices).toHaveLength(outline.length);
@@ -1867,6 +1963,37 @@ describe("ae_screen_replace", () => {
     expect(good.out.ok).toBe(true);
     // (The fake renders one still picture while the track turns the screen: only the reference frame is the screen.)
     expect(good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0).max_px).toBeLessThan(1.5);
+  });
+
+  it("refuses corners off a plain surface's own straight edges, and judges nothing where the pins follow none", async () => {
+    storeTrack("trk_sr_edges");
+    // A lit screen showing a picture (no key colour) in a dark bezel.
+    const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    // UR 7 px in: the top and right sides miss the screen's edges.
+    const off = SCREEN.map((p, k) => (k === 1 ? ([p[0] - 5, p[1] + 5] as Vec2) : p));
+    const bad = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: lit }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/off the surface's own straight edges/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    // It names where the screen's top and right edges meet: its true corner.
+    const ur = /UR \[([-\d.]+), ([-\d.]+)\]/.exec(bad.out.message)!;
+    expect(dist([Number(ur[1]), Number(ur[2])], SCREEN[1])).toBeLessThan(1.5);
+    const forced = await run(base("trk_sr_edges", { corners: off, allow_corner_offset: true }), fakeAe({ picture: lit }));
+    expect(forced.out.ok).toBe(true);
+    const good = await run(base("trk_sr_edges"), fakeAe({ picture: lit }));
+    expect(good.out.ok).toBe(true);
+    const at0 = good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0);
+    expect(at0.source).toBe("edges");
+    expect(at0.max_px).toBeLessThan(1.5);
+    // The fake shows the screen still while the track turns it: away from the reference the corners leave its edges,
+    // and the result says so (as on HD plate 08, whose top edge the track left at the shot's start).
+    expect(good.out.notes.join(" ")).toMatch(/checked frames the pinned corners are more than 4 px off the surface's own edges/);
+    // A region on a plain wall: nothing to check it against, and nothing refused.
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const region = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: wall }));
+    expect(region.out.ok).toBe(true);
+    expect(region.out.measured.corner_check.frames).toBe(0);
+    expect(region.out.measured.corner_check.frames_without_edges).toBeGreaterThan(0);
   });
 
   it("measures the plate, writes in one guarded call, reads back separately, and writes the before / after sheet", async () => {
