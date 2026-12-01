@@ -465,6 +465,11 @@ const PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
  * shift; a shift is taken only when it matches at least PLAIN_ALIGN_GAIN better than none.
  */
 const PLAIN_ALIGN_PX = 6;
+/**
+ * A marker given by place is looked for further: on HD phone 01 the pins left the screen's middle by 8-12 px where the
+ * track was poor and its bottom is out of the frame (only the sides hold the corners there), and the paint missed.
+ */
+const PLAIN_GIVEN_ALIGN_PX = 16;
 const PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
 const PLAIN_ALIGN_GAIN = 0.05;
 /** The marker's own disk (radii) the shift is judged over: its print and a little of its rim. */
@@ -532,6 +537,8 @@ export interface PlainMarker {
   fringe: Uint8Array;
   /** 1 where the hold-out may reach (per patch px): the print and its rim, within PLAIN_HOLD radii. */
   hold: Uint8Array;
+  /** How far (frame px) it is looked for round where the pins put it: PLAIN_ALIGN_PX, or PLAIN_GIVEN_ALIGN_PX when given by place. */
+  reach?: number;
 }
 
 /**
@@ -678,13 +685,13 @@ export function findPlainMarkers(
     });
     return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
   };
-  const lookOf = (m: Seen): PlainMarker => {
+  const lookOf = (m: Seen, reach = PLAIN_ALIGN_PX): PlainMarker => {
     const disc: Disc = { u: m.u, v: m.v, r: m.r, ax };
     const seenOn = m.frames.map((fi) => frames[fi]);
     // The median of the frames as their pins put them, then again with each frame shifted onto that first look: the
     // pins are a few px off on some frames, and a median of misplaced edges is a blurred one.
     const first = cleanPatch(disc, seenOn, null, key);
-    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch));
+    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch, reach));
     const look = shifts.some(([x, y]) => x !== 0 || y !== 0) ? cleanPatch(disc, seenOn, shifts, key) : first;
     return { ...disc, seen: m.frames.length, patch: look.patch, known: look.known, fringe: look.fringe, hold: new Uint8Array(0) };
   };
@@ -692,7 +699,7 @@ export function findPlainMarkers(
   // tablet plate, which made its hold-out a quarter of the screen): its place is looked at again, by likeness.
   const swollen = (m: Seen) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
   for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const out = given?.length ? found.map(lookOf) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  const out = given?.length ? found.map((m) => ({ ...lookOf(m, PLAIN_GIVEN_ALIGN_PX), reach: PLAIN_GIVEN_ALIGN_PX })) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
   // Where a blob had something plain beside it (a glare joined to a checker on the TV plate), a marker printed like the
   // ones found.
   if (!given?.length) for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
@@ -1072,7 +1079,7 @@ function diskBox(m: Disc, toFrame: Mat3, reach: number, w: number, h: number, sx
  * capped at PLAIN_ALIGN_CAP (what stands in front of it costs the same at every shift). [0, 0] unless a shift matches
  * PLAIN_ALIGN_GAIN better.
  */
-export function markerShift(img: RgbaImage, toFrame: Mat3, m: Disc, patch: Uint8Array): [number, number] {
+export function markerShift(img: RgbaImage, toFrame: Mat3, m: Disc, patch: Uint8Array, reachPx = PLAIN_ALIGN_PX): [number, number] {
   const { width: w, height: h, data: d } = img;
   const toUnit = invertH(toFrame);
   const box = toUnit ? diskBox(m, toFrame, PLAIN_ALIGN_DISK, w, h) : null;
@@ -1109,8 +1116,8 @@ export function markerShift(img: RgbaImage, toFrame: Mat3, m: Disc, patch: Uint8
   const none = cost(0, 0);
   let best: [number, number] = [0, 0];
   let bestCost = none;
-  for (let dy = -PLAIN_ALIGN_PX; dy <= PLAIN_ALIGN_PX; dy++) {
-    for (let dx = -PLAIN_ALIGN_PX; dx <= PLAIN_ALIGN_PX; dx++) {
+  for (let dy = -reachPx; dy <= reachPx; dy++) {
+    for (let dx = -reachPx; dx <= reachPx; dx++) {
       if (dx === 0 && dy === 0) continue;
       const c = cost(dx, dy);
       if (c < bestCost) {
@@ -1186,7 +1193,7 @@ export function plainMarkerHoldout(
   const keyHue = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
   for (const m of markers) {
     // The marker where it is on this frame: the pins can be a few px off there.
-    const [sx, sy] = markerShift(img, toFrame, m, m.patch);
+    const [sx, sy] = markerShift(img, toFrame, m, m.patch, m.reach ?? PLAIN_ALIGN_PX);
     shifts.push([sx, sy]);
     const edges = m.fringe;
     const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
