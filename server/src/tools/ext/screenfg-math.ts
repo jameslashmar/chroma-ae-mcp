@@ -482,6 +482,13 @@ const PLAIN_SMOOTH_STEP = 8;
 const PLAIN_EDGE_BAND = 0.015;
 /** (see above) */
 const PLAIN_SEED_OUT_PX = 12;
+/**
+ * A frame whose pins move this many patch px (about 1.4 frame px each on the HD TV) while the shutter is open has its
+ * markers smeared: they are matched against the clean look averaged at PLAIN_SMEAR_SAMPLES points along the path (the
+ * HD tablet lifted away left its crosses as dark streaks on the insert).
+ */
+const PLAIN_SMEAR_MIN = 3;
+const PLAIN_SMEAR_SAMPLES = 9;
 /** A fringe pixel is held out only with nothing in front within this many px. */
 const PLAIN_FRINGE_GUARD_PX = 3;
 const PLAIN_FRINGE_PX = 3;
@@ -1140,6 +1147,8 @@ export function plainMarkerHoldout(
   toFrame: Mat3,
   markers: PlainMarker[],
   key: KeyColour,
+  /** The pin quads' maps as the shutter opens and closes (unit square to frame px): a fast frame's markers are smeared. */
+  shutter?: { open: Mat3; close: Mat3 } | null,
 ): { alpha: Uint8Array; px: number; kept: number; shifts: Array<[number, number]> } {
   const { width: w, height: h, data: d } = img;
   const alpha = new Uint8Array(w * h);
@@ -1160,15 +1169,19 @@ export function plainMarkerHoldout(
   const shifts: Array<[number, number]> = [];
   let kept = 0;
   if (!toUnit) return { alpha, px: 0, kept, shifts };
+  const openUnit = shutter ? invertH(shutter.open) : null;
+  const closeUnit = shutter ? invertH(shutter.close) : null;
   const keyHue = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
   for (const m of markers) {
     // The marker where it is on this frame: the pins can be a few px off there.
     const [sx, sy] = markerShift(img, toFrame, m, m.patch);
     shifts.push([sx, sy]);
     const edges = m.fringe;
-    const box = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
-    if (!box) continue;
-    const [x0, x1, y0, y1] = box;
+    const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
+    if (!sharpBox) continue;
+    // A fast frame: the marker smeared from where the shutter opened to where it closed (its box spans both).
+    const boxes = [sharpBox, ...(shutter && openUnit && closeUnit ? [diskBox(m, shutter.open, PLAIN_DISK, w, h, sx, sy), diskBox(m, shutter.close, PLAIN_DISK, w, h, sx, sy)] : [])].filter((b): b is [number, number, number, number] => !!b);
+    const [x0, x1, y0, y1] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[1])), Math.min(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
     let zoneHere = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
@@ -1177,8 +1190,27 @@ export function plainMarkerHoldout(
         const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
         if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
         if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
-        const q = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
-        if (!q) continue;
+        const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+        if (!q0) continue;
+        // Under a smear the pixel saw the surface along a path: the point of it nearest the marker stands for it
+        // (its disk, print and rim), and its colour is matched against the clean look averaged along the path too.
+        let q = q0;
+        let path: Vec2[] | null = null;
+        if (openUnit && closeUnit) {
+          const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          if (qa && qb) {
+            const pa = unitToPatch(m, qa);
+            const pb = unitToPatch(m, qb);
+            if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
+              path = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+                const s = k / (PLAIN_SMEAR_SAMPLES - 1);
+                return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s] as Vec2;
+              });
+              q = path.reduce((bq, pq) => (discDist(m, pq) < discDist(m, bq) ? pq : bq), path[0]);
+            }
+          }
+        }
         const rr = discDist(m, q);
         if (rr > PLAIN_DISK * m.r) continue;
         const [pu, pv] = unitToPatch(m, q);
@@ -1186,11 +1218,27 @@ export function plainMarkerHoldout(
         // The clean look is a median of frames whose pins are off by a fraction of a pixel: an edge inside the marker
         // (its outline, the line between its quarters) is matched against the clean look a little either way.
         let best = Infinity;
-        for (const ou of PLAIN_SLACK) {
-          for (const ov of PLAIN_SLACK) {
-            let worst = 0;
-            for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt(m.patch, pu + ou, pv + ov, c)));
-            best = Math.min(best, worst);
+        if (path) {
+          // The clean look smeared along the shutter's path, as the frame shows a fast marker.
+          const pp = path.map((pq) => unitToPatch(m, pq));
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) {
+                let acc = 0;
+                for (const [a, b] of pp) acc += patchAt(m.patch, a + ou, b + ov, c);
+                worst = Math.max(worst, Math.abs(d[i * 4 + c] - acc / pp.length));
+              }
+              best = Math.min(best, worst);
+            }
+          }
+        } else {
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt(m.patch, pu + ou, pv + ov, c)));
+              best = Math.min(best, worst);
+            }
           }
         }
         const r = d[i * 4] / 255;

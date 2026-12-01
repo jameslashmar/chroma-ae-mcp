@@ -434,6 +434,7 @@ async function plainMarkerPass(p: {
   plain: PlainMarker[];
   span: FgInfo["insert"]["frames"];
   toFrameAt: (t: number, img: RgbaImage) => Mat3 | null;
+  shutterAt?: (t: number, img: RgbaImage) => { open: Mat3; close: Mat3 } | null;
   framesDir: string;
   expect: ExpectGuard;
   readFor: () => ReturnType<typeof readFor>;
@@ -467,7 +468,7 @@ async function plainMarkerPass(p: {
         break;
       }
       const H = p.toFrameAt(t, img);
-      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key) : null;
+      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
       const png = new PNG({ width: img.width, height: img.height });
       if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
       const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
@@ -811,14 +812,30 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     const anchor = info.insert.anchor ?? [0, 0];
     const lscale = info.insert.scale ?? [100, 100];
     const pinFrames = info.insert.frames;
+    const quadOf = (fr: (typeof pinFrames)[number], s: number): Vec2[] => fr.c.map((c) => [(fr.p[0] + ((c[0] - anchor[0]) * (lscale[0] / 100) * srcPar) / par) * s, (fr.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s] as Vec2);
+    const nearestPin = (t: number): number => {
+      let bi = 0;
+      for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;
+      return Math.abs(pinFrames[bi].t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || pinFrames[bi].c.length !== 4 ? -1 : bi;
+    };
     const toFrameAt = (t: number, img: RgbaImage): Mat3 | null => {
       if (!pinFrames.length) return null;
-      let best = pinFrames[0];
-      for (const fr of pinFrames) if (Math.abs(fr.t - t) < Math.abs(best.t - t)) best = fr;
-      if (Math.abs(best.t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || best.c.length !== 4) return null;
+      const bi = nearestPin(t);
+      return bi < 0 ? null : unitToQuad(quadOf(pinFrames[bi], img.width / comp.width));
+    };
+    // The pins as the shutter opens and closes round a frame (the comp's angle, 180 degrees by default: a quarter frame
+    // either way, between it and its neighbours): a fast frame's markers are smeared along that path.
+    const shutterAt = (t: number, img: RgbaImage): { open: Mat3; close: Mat3 } | null => {
+      const bi = nearestPin(t);
+      if (bi < 0) return null;
       const s = img.width / comp.width;
-      const quad = best.c.map((c) => [(best.p[0] + ((c[0] - anchor[0]) * (lscale[0] / 100) * srcPar) / par) * s, (best.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s] as Vec2);
-      return unitToQuad(quad);
+      const at = quadOf(pinFrames[bi], s);
+      const side = (k: number): Vec2[] => (k >= 0 && k < pinFrames.length && pinFrames[k].c.length === 4 ? quadOf(pinFrames[k], s) : at);
+      const lerpQ = (a: Vec2[], b: Vec2[], f: number) => a.map((p, i) => [p[0] + (b[i][0] - p[0]) * f, p[1] + (b[i][1] - p[1]) * f] as Vec2);
+      const half = (info.comp.shutter_angle && info.comp.shutter_angle > 0 ? info.comp.shutter_angle : 180) / 360 / 2;
+      const open = unitToQuad(lerpQ(at, side(bi - 1), half));
+      const close = unitToQuad(lerpQ(at, side(bi + 1), half));
+      return open && close ? { open, close } : null;
     };
     let plain: PlainMarker[] = [];
     let plainOut: Record<string, unknown> | null = null;
@@ -834,7 +851,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       // The pass renders every frame of the span under its own limit (markers_max_seconds): its time is left out of
       // the measuring budget, which would otherwise run out before Keylight's matte is rendered.
       const plainStarted = Date.now();
-      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
       budget.exclude(Date.now() - plainStarted);
       receipts.push(run.receipt);
       plainOut = run.out;

@@ -528,6 +528,31 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(off.alpha[px(0.3, 0.3, -0.1, 0.5, 3, -2)]).toBe(255);
   });
 
+  it("holds out a marker smeared by a fast move, matched against its clean look smeared the same way", () => {
+    const found = find([scene(marks), scene(marks), scene(marks)]);
+    // The screen moved 10 px right while the shutter was open: the frame is the average of the picture along it.
+    const shots = Array.from({ length: 11 }, (_, k) => scene(marks, { dx: k - 5 }));
+    const smear: RgbaImage = { width: w, height: h, data: new Uint8Array(w * h * 4) };
+    for (let i = 0; i < w * h * 4; i++) smear.data[i] = Math.round(shots.reduce((a2, s2) => a2 + s2.data[i], 0) / shots.length);
+    const shift = (dx: number): Mat3 => {
+      const T: Mat3 = [1, 0, dx, 0, 1, 0, 0, 0, 1];
+      const H2 = toFrame;
+      const out = new Array(9).fill(0) as unknown as Mat3;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let q = 0; q < 3; q++) (out as number[])[r * 3 + c] += T[r * 3 + q] * H2[q * 3 + c];
+      return out;
+    };
+    const still = plainMarkerHoldout(scene(marks), toFrame, found, k);
+    const sharp = plainMarkerHoldout(smear, toFrame, found, k);
+    const smeared = plainMarkerHoldout(smear, toFrame, found, k, { open: shift(-5), close: shift(5) });
+    // Matched sharp, the smear's ends past the sharp print are taken for something in front and stay as dark streaks;
+    // matched against the clean look smeared the same way, the whole smear goes.
+    expect(sharp.alpha[px(0.3, 0.3, 1.0, 0, 4, 0)]).toBe(0);
+    expect(smeared.alpha[px(0.3, 0.3, 1.0, 0, 4, 0)]).toBe(255);
+    expect(smeared.px).toBeGreaterThan(1.25 * sharp.px);
+    expect(smeared.kept).toBe(0);
+    expect(still.px).toBeGreaterThan(0);
+  });
+
   it("holds out a lens's tinted fringe on a checker's inner edges with the rest of it", () => {
     const imgs = [0, 1, 2].map(() => scene(marks, { fringe: true }));
     const found = find(imgs);
