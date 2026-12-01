@@ -1507,7 +1507,7 @@ function pathReport(res: PathCheckResult, nCorners: number, flagged: number | nu
 }
 
 const PATH_CHECK_NOTE =
-  "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
+  "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept); so is a region track's frame that matches the surface as well as its typical frame (1 - ncc within 1.25 times the median, over 90% of its coverage): the surface itself moved so (a sign swinging on its chains). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
 
 /**
  * Once a track is finished: every corner's path checked for jumps (path-check.ts), whatever made the
@@ -1525,9 +1525,19 @@ export function flagPathJumps(track: PlanarTrack): number[] {
   // whatever its path looks like: off-path alone (a fit through the frames around it, one-sided at the
   // track's ends) does not unwrite it. HCW's green cloud, still turning back as the shot ends, sat 10-17 px
   // off that fit on its last four frames, steady, with the same edge fit as every other frame.
-  const outline = (track.tracking?.options as { method?: string } | undefined)?.method === "outline";
+  const method = (track.tracking?.options as { method?: string } | undefined)?.method;
+  const outline = method === "outline";
   const rmsVals = outline ? track.frames.filter((f) => f.ok && typeof f.rms_px === "number").map((f) => f.rms_px as number).sort((a, b) => a - b) : [];
   const typical = rmsVals.length ? rmsVals[rmsVals.length >> 1] : null;
+  // A region track aligns every textured pixel of the surface: a frame that matches the reference as well as the
+  // track's typical frame, over as much of it, is where the surface is, whatever its path looks like. HD plate 06's
+  // neon sign swings on its chains: its shape left the fit through the frames around it by 2-6 px, smoothly, over
+  // ten frames at a time (41 frames in five runs, its tubes dimming as they flickered), each frame matching as well
+  // as the rest (ncc 0.92-0.94, median 0.92); left unwritten, AE's straight line across each run slid the patch.
+  const region = method === "region";
+  const median = (v: number[]) => (v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null);
+  const nccTypical = region ? median(track.frames.filter((f) => f.ok && typeof f.ncc === "number").map((f) => f.ncc as number)) : null;
+  const covTypical = region ? median(track.frames.filter((f) => f.ok && typeof f.coverage === "number").map((f) => f.coverage as number)) : null;
   const offKept: number[] = [];
   for (const f of track.frames) {
     if (!f.ok || Math.abs(f.time - track.ref_time) < 1e-6) continue;
@@ -1535,6 +1545,11 @@ export function flagPathJumps(track: PlanarTrack): number[] {
     if (!fl) continue;
     if (outline && fl.kind === "off_path" && typical !== null && typeof f.rms_px === "number" && f.rms_px <= OUTLINE_KEEP_RMS * typical) {
       f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but its outline sits on the key's edge as well as the track's typical frame (rms ${f.rms_px} px, typical ${r4(typical)}): kept and written`;
+      offKept.push(r4(f.time));
+      continue;
+    }
+    if (region && fl.kind === "off_path" && nccTypical !== null && typeof f.ncc === "number" && 1 - f.ncc <= REGION_KEEP_MISMATCH * (1 - nccTypical) && (covTypical === null || typeof f.coverage !== "number" || f.coverage >= REGION_KEEP_COVERAGE * covTypical)) {
+      f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but the frame matches the surface as well as the track's typical frame (ncc ${f.ncc}, typical ${r4(nccTypical)}): the surface moved so (a sign swinging); kept and written`;
       offKept.push(r4(f.time));
       continue;
     }
@@ -1549,6 +1564,10 @@ export function flagPathJumps(track: PlanarTrack): number[] {
 
 /** An outline frame flagged off its path only is kept when its edge's rms is within this many times the track's median. */
 export const OUTLINE_KEEP_RMS = 1.5;
+/** A region frame flagged off its path only is kept when its mismatch (1 - ncc) is within this many times the track's median, */
+export const REGION_KEEP_MISMATCH = 1.25;
+/** over at least this share of the track's median coverage. */
+export const REGION_KEEP_COVERAGE = 0.9;
 
 /**
  * Points that do not move with the plane the others define: per point, how far it sits from where

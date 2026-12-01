@@ -443,5 +443,15 @@ describe("outline tracks: the path check", () => {
     const kept = outline.frames.filter((f) => f.ok && /kept and written/.test(f.note ?? ""));
     expect(kept.length).toBe(unwritten.length - 1);
     expect((outline.tracking!.path_check as { off_path_kept_count?: number }).off_path_kept_count).toBe(kept.length);
+    // A region track whose frames match the surface as well as its typical frame (a sign swinging): kept and written,
+    // but for the one that matches badly.
+    const scored = make("region");
+    scored.frames.forEach((f, i) => Object.assign(f, { ncc: i === 57 ? 0.7 : 0.93 - 0.01 * (i % 2), coverage: 0.98 }));
+    expect(flagPathJumps(scored)).toEqual([5.7]);
+    expect(scored.frames.filter((f) => f.ok && /matches the surface as well as the track's typical frame/.test(f.note ?? "")).length).toBe(unwritten.length - 1);
+    // Less of the surface seen than usual (something in front): not kept.
+    const covered = make("region");
+    covered.frames.forEach((f, i) => Object.assign(f, { ncc: 0.93, coverage: i >= 55 ? 0.7 : 0.98 }));
+    expect(flagPathJumps(covered)).toEqual(unwritten);
   });
 });
