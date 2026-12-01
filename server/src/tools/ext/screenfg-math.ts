@@ -388,6 +388,9 @@ const PLAIN_MAX_SAT = 0.22;
 const PLAIN_MAX_AREA_SHARE = 0.06;
 /** A frame contradicts a marker when at least this share of its disk shows the clean screen there. */
 const PLAIN_CLEAN_SHARE = 0.7;
+/** A marker is dropped on this many contradicting frames (fewer when fewer were measured without it), and at least this share of those it was seen on. */
+const PLAIN_CONTRA_MIN = 2;
+const PLAIN_CONTRA_SHARE = 0.5;
 /** With three markers or more, one smaller than this share of their median size is not one (a silver earring). */
 const PLAIN_MIN_SIZE_SHARE = 0.5;
 /** ... and one larger than this share of it had something joined to it (the bezel along a corner cross). */
@@ -629,9 +632,13 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
   const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
   // A marker is fixed on the screen: on a frame where it was not found, something stands in front of its place. A
   // glint that passed for one (a silver earring in hair on the TV plate) leaves the clean screen there on other frames.
-  const contradicted = (m: Seen): boolean =>
-    frames.some(({ img, toFrame }, fi) => {
-      if (m.frames.includes(fi)) return false;
+  // A blurred frame (a screen lifted away fast: the HD tablet's last frames) smears a marker into the screen round it
+  // and shows the screen there too, so it takes PLAIN_CONTRA_MIN such frames, and as many as half the frames the
+  // marker was seen on: one blurred frame had dropped the tablet's middle cross, left on the insert.
+  const contradicted = (m: Seen): boolean => {
+    let contra = 0;
+    frames.forEach(({ img, toFrame }, fi) => {
+      if (m.frames.includes(fi)) return;
       const { width: w, height: h, data: d } = img;
       let n = 0;
       let screen = 0;
@@ -648,8 +655,10 @@ export function findPlainMarkers(frames: Array<{ img: RgbaImage; inside: Uint8Ar
           if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
         }
       }
-      return n >= 12 && screen >= PLAIN_CLEAN_SHARE * n;
+      if (n >= 12 && screen >= PLAIN_CLEAN_SHARE * n) contra++;
     });
+    return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
+  };
   const lookOf = (m: Seen): PlainMarker => {
     const disc: Disc = { u: m.u, v: m.v, r: m.r, ax };
     const seenOn = m.frames.map((fi) => frames[fi]);

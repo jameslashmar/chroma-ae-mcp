@@ -428,6 +428,9 @@ describe("plain (black-and-white) markers", () => {
     expect(found.some((m) => Math.hypot(m.u - 0.5, m.v - 0.5) < 0.02)).toBe(true);
     expect(found.some((m) => Math.hypot(m.u - 0.12, m.v - 0.15) < 0.02)).toBe(false);
     expect(found).toHaveLength(4);
+    // Seen on four frames and its place screen on one (a frame blurred as the screen is lifted away): a marker still.
+    const many = [plate(false), plate(false), plate(false), plate(false), third].map((img) => ({ img, inside: ones(w, h), toFrame }));
+    expect(findPlainMarkers(many, k).some((m) => Math.hypot(m.u - 0.12, m.v - 0.15) < 0.02)).toBe(true);
   });
 
   it("finds black crosses tinted by the screen's glow (a tablet's + markers)", () => {
