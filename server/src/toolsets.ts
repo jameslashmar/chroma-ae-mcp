@@ -109,7 +109,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     tools: [
       "ae_track_point", "ae_track_multi", "ae_track_read", "ae_track_apply", "ae_track_join", "ae_track_edges", "ae_occluder_matte", "ae_patch_check",
       "ae_patch_color_match", "ae_patch_grain", "ae_patch_finish", "ae_region_stats", "ae_stabilize",
-      "ae_stabilize_roundtrip", "ae_cleanplate_pick", "ae_cleanplate_setup", "ae_inpaint_plate",
+      "ae_stabilize_roundtrip", "ae_cleanplate_pick", "ae_cleanplate_setup", "ae_inpaint_plate", "ae_photoshop_fill",
       "ae_mask_follow", "ae_garbage_matte", "ae_caf_prep", "ae_screen_corners", "ae_screen_replace", "ae_screen_foreground",
       "ae_camera_solve_check", "ae_color_match_element", "ae_matte_check",
     ],
@@ -202,6 +202,7 @@ export const SEARCH_HINTS: Record<string, string> = {
   ae_screen_foreground: "hand finger in front of screen keep over insert green screen key light wrap spill",
   ae_occluder_matte: "person walks in front hand over sign occluder foreground matte keep in front difference matte clean plate roto alternative holdout",
   ae_track_join: "join merge two tracks reference frames keyframes close-up to wide zoom dolly scale change multiple references",
+  ae_photoshop_fill: "photoshop content aware fill clean plate remove sign logo neon letters paint still fill hole inpaint",
   ae_track_edges: "edges outline snap corners refine track drift leaves frame follow screen lifted away exit plate top edge green screen outline per frame",
   ae_track_point: "track follow motion tracker point attach reverse backward tracking forward-backward check flicker shadow light normalise",
   ae_track_multi: "planar track mocha surface plane corner pin reverse backward tracking track backwards from a clean frame forward-backward look-alike high-pass pre-process flicker moving shadow local contrast normalise green cut-out keyed shape outline silhouette edge track round sign card any shape",

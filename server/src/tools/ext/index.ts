@@ -38,6 +38,7 @@ import { screenrepTools } from "./screenrep.js";
 import { screenfgTools } from "./screenfg.js";
 import { trackJoinTools } from "./track-join.js";
 import { trackEdgesTools } from "./track-edges.js";
+import { photoshopTools } from "./photoshop.js";
 import { occluderTools } from "./occluder.js";
 import { projectitemsTools } from "./projectitems.js";
 import { projectsettingsTools } from "./projectsettings.js";
@@ -158,6 +159,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...screenfgTools,
   ...trackJoinTools,
   ...trackEdgesTools,
+  ...photoshopTools,
   ...occluderTools,
   ...projectitemsTools,
   ...projectsettingsTools,
