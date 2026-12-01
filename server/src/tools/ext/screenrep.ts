@@ -321,7 +321,7 @@ const KEY_QUAD_MIN_SHARE = 0.55;
  * guesses instead caught the bezel's outer edge on the HD tablet plate, whose guesses were 33 px off: the insert sat
  * at the wrong angle. Null when the inside is not one key region; corners null when a side has too few points on a line.
  */
-export function keyQuadFit(strength: GrayImage, guesses: Vec2[], opts: { minShare?: number } = {}): { corners: Vec2[] | null; sides: KeyQuadSide[]; lines: Array<Line | null> } | null {
+export function keyQuadFit(strength: GrayImage, guesses: Vec2[], opts: { minShare?: number } = {}): { corners: Vec2[] | null; sides: KeyQuadSide[]; lines: Array<Line | null>; missing?: number } | null {
   const minShare = opts.minShare ?? KEY_QUAD_MIN_SHARE;
   const { width: w, height: h, data: d } = strength;
   const cx = mean(guesses.map((p) => p[0]));
@@ -460,14 +460,26 @@ export function keyQuadFit(strength: GrayImage, guesses: Vec2[], opts: { minShar
     lines.push(line);
     sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r2(line.rms) : null });
   }
-  if (lines.some((l) => !l)) return { corners: null, sides, lines };
+  const absent = lines.map((l, i) => (l ? -1 : i)).filter((i) => i >= 0);
+  if (absent.length > 1) return { corners: null, sides, lines };
+  // One side not seen (a phone whose bottom runs out of the frame, a hand over it): its two corners are the guesses
+  // moved onto the sides beside it, so the three sides the frame shows are the screen's own.
   const corners: Vec2[] = [];
   for (let i = 0; i < 4; i++) {
-    const m = intersectLines(lines[(i + 3) % 4]!, lines[i]!);
-    if (!m) return { corners: null, sides, lines };
-    corners.push(m);
+    const a = lines[(i + 3) % 4];
+    const b = lines[i];
+    if (a && b) {
+      const m = intersectLines(a, b);
+      if (!m) return { corners: null, sides, lines };
+      corners.push(m);
+    } else {
+      const l = (a ?? b)!;
+      const g = guesses[i];
+      const t = (g[0] - l.c[0]) * l.dir[0] + (g[1] - l.c[1]) * l.dir[1];
+      corners.push([l.c[0] + l.dir[0] * t, l.c[1] + l.dir[1] * t]);
+    }
   }
-  return { corners, sides, lines };
+  return absent.length ? { corners, sides, lines, missing: absent[0] } : { corners, sides, lines };
 }
 
 // ---------- any surface's own straight edges ----------
@@ -1992,6 +2004,10 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
   const notes: string[] = [COLOUR_NOTE];
   if (parNote) notes.push(parNote);
+  if (ran.outline?.missing !== undefined && snap.corners[0].method === "key_outline") {
+    const SIDE = ["top", "right", "bottom", "left"][ran.outline.missing];
+    notes.push(`The screen's ${SIDE} side is not seen (out of the frame, or covered): the screen's other three sides are its own outline, and the two corners on the ${SIDE} side are your guesses moved onto the sides beside them. Where along those sides they sit sets the insert's scale there, not what it covers: give them where the screen's corners would be.`);
+  }
   // The surface's line families against the corners as snapped: a region drawn by eye on a facade has no edge to
   // snap to, and its sides must still run with the floors and columns.
   const linesOut = ran.lines

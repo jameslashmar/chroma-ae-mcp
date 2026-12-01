@@ -134,4 +134,25 @@ describe("keyQuadFit", () => {
     // The tool counts pixel centres at whole numbers; the scene above puts them at +0.5.
     fit.corners!.forEach((c, k) => expect(Math.hypot(c[0] + 0.5 - truth[k][0], c[1] + 0.5 - truth[k][1])).toBeLessThan(0.6));
   });
+
+  it("gives a screen whose bottom runs out of the frame its three sides, the bottom corners moved onto its sides", () => {
+    // The same tablet 120 px lower: its bottom side is below the frame.
+    const low = truth.map((p) => [p[0], p[1] + 120] as Vec2);
+    const img = scene(low);
+    const guesses: Vec2[] = [
+      [130, 215],
+      [520, 205],
+      [560, 450],
+      [110, 455],
+    ];
+    const key = sampleKey(img, guesses)!;
+    const fit = keyQuadFit(keyStrength(img, key, [0, 0, img.width, img.height]), guesses)!;
+    expect(fit.missing).toBe(2);
+    // The top corners are the screen's own.
+    [0, 1].forEach((k) => expect(Math.hypot(fit.corners![k][0] + 0.5 - low[k][0], fit.corners![k][1] + 0.5 - low[k][1])).toBeLessThan(0.8));
+    // The bottom ones lie on the screen's right and left sides (within a pixel of the line through its true corners).
+    const off = (p: Vec2, a: Vec2, b: Vec2) => Math.abs((b[0] - a[0]) * (p[1] + 0.5 - a[1]) - (b[1] - a[1]) * (p[0] + 0.5 - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+    expect(off(fit.corners![2], low[1], low[2])).toBeLessThan(1);
+    expect(off(fit.corners![3], low[0], low[3])).toBeLessThan(1);
+  });
 });
