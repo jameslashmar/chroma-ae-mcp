@@ -222,6 +222,10 @@ export const AeTrackEdgesSchema = z
     start: z.number().min(0).optional().describe("First frame to measure, in seconds. Default: the track's first solved frame. Before it, with follow, the surface is followed back by its sides."),
     end: z.number().min(0).optional().describe("Last frame, in seconds. Default: the track's last solved frame. Past it, with follow, the surface is followed by its sides (a screen lifted away out of the frame)."),
     follow: z.boolean().default(true).describe("Follow the surface by its own sides past the track's ends, up to start/end, while two sides or more can be measured. Default true."),
+    outside: z
+      .enum(["keep", "drop"])
+      .default("keep")
+      .describe("The track's frames outside start..end: keep them as they were (default), or drop them, to join this track with another of the same surface where one of them is wrong (ae_track_join measures them on the frames both solved)."),
     smooth_frames: z.number().min(0).max(24).default(5).describe("On tracked frames, each corner's correction is smoothed over this many frames (a Gaussian's sigma, after a 7-frame median), so the measuring noise of single frames does not shake the corners. Default 5; 0 takes every frame's own."),
     isolate_layers: z
       .array(LayerSelectorSchema)
@@ -462,6 +466,9 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       frames.push({ time: t, ok: true, H: sol.H, points: based.ref_points.map(() => null), confidence: based.ref_points.map(() => null), rms_px: null, inliers: 0, note: "followed by the surface's own sides past the track (ae_track_edges)" });
     }
     frames.sort((p, q) => p.time - q.time);
+    if (args.outside === "drop") {
+      for (const f of frames) if (f.time < start - 0.5 / fps || f.time > end + 0.5 / fps) Object.assign(f, { ok: false, H: null, note: "outside the range ae_track_edges was given (outside: drop)" });
+    }
     const out: PlanarTrack = { ...based, track_id: newTrackId(), frames, tracking: undefined, source: `${src.source} (corners on the surface's sides, from ${src.track_id})`, created: new Date().toISOString() };
     saveTrack(out);
 
