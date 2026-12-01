@@ -632,9 +632,14 @@ export class FakeComp extends CompItem {
   /** Names in `controllers` that are text properties (their Essential Property holds a TextDocument). */
   textControllers = new Set<string>();
   layers: Record<string, (...a: any[]) => any>;
-  /** The comps with a layer of this comp in them, as AE's CompItem.usedIn. */
+  /** A test's own usedIn, when it sets one (for comps it does not build layers into). */
+  private usedInSet: FakeComp[] | null = null;
+  /** The comps with a layer of this comp in them, as AE's CompItem.usedIn (or what the test set). */
   get usedIn(): FakeComp[] {
-    return (this.project?.all ?? []).filter((c): c is FakeComp => c instanceof FakeComp && c.stack.some((l) => l.source === this));
+    return this.usedInSet ?? (this.project?.all ?? []).filter((c): c is FakeComp => c instanceof FakeComp && c.stack.some((l) => l.source === this));
+  }
+  set usedIn(v: FakeComp[]) {
+    this.usedInSet = v;
   }
   constructor(public project: FakeProject, public name: string, public width = 640, public height = 360, public duration = 3) {
     super();
