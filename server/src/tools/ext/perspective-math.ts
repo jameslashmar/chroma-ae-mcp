@@ -167,3 +167,50 @@ export function solvePerspective(quads: Array<{ time: number; corners: Vec2[] }>
     per_frame: per,
   };
 }
+
+/**
+ * The quad (UL, UR, LR, LL, display px) made the image of a rectangle of the given width over height at focal f: its
+ * top edge and its two side lines kept, its bottom edge moved along the sides, through the top edge's vanishing
+ * point, so it stays the top's parallel on the surface. For a region drawn on a facade and put on the facade's lines,
+ * where nothing on the surface says how tall it is: a rectangle drawn in the image, seen from above at an angle, is a
+ * taller one on the facade (the HD facade's billboard, drawn 3:1 in the image, was 2.5:1 on the building, so its
+ * picture faced the camera instead of lying on the wall). Null when no bottom edge between a fifth and five times the
+ * quad's height gives the aspect.
+ */
+export function fitQuadToAspect(corners: Vec2[], principal: Vec2, f: number, aspect: number): Vec2[] | null {
+  const [ul, ur, lr, ll] = corners;
+  const h = (p: Vec2): V3 => [p[0], p[1], 1];
+  const top = cross3(h(ul), h(ur));
+  const bottom = cross3(h(ll), h(lr));
+  const right = cross3(h(ur), h(lr));
+  // The top's vanishing point (or direction, as a point at infinity, when the top and bottom run parallel).
+  let vp = cross3(top, bottom);
+  if (Math.abs(vp[2]) < 1e-9 * Math.hypot(vp[0], vp[1])) vp = [ur[0] - ul[0], ur[1] - ul[1], 0];
+  const quadAt = (s: number): Vec2[] | null => {
+    const l: Vec2 = [ul[0] + s * (ll[0] - ul[0]), ul[1] + s * (ll[1] - ul[1])];
+    const r = cross3(cross3(h(l), vp), right);
+    if (Math.abs(r[2]) < 1e-12) return null;
+    return [ul, ur, [r[0] / r[2], r[1] / r[2]], l];
+  };
+  const g = (s: number): number => {
+    const q = quadAt(s);
+    const v = q ? rectVectors(q) : null;
+    return v ? Math.log(aspectAtFocal(v, principal, f) / aspect) : NaN;
+  };
+  let a = 0.2;
+  let b = 5;
+  let ga = g(a);
+  const gb = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb) || ga * gb > 0) return null;
+  for (let i = 0; i < 60; i++) {
+    const m = Math.sqrt(a * b);
+    const gm = g(m);
+    if (!Number.isFinite(gm)) return null;
+    if (ga * gm <= 0) b = m;
+    else {
+      a = m;
+      ga = gm;
+    }
+  }
+  return quadAt(Math.sqrt(a * b));
+}

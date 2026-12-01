@@ -3,7 +3,7 @@
  * its own outline.
  */
 import { describe, expect, it } from "vitest";
-import { aspectAtFocal, focalForAspect, rectVectors, solvePerspective } from "../src/tools/ext/perspective-math.js";
+import { aspectAtFocal, fitQuadToAspect, focalForAspect, rectVectors, solvePerspective } from "../src/tools/ext/perspective-math.js";
 import type { Vec2 } from "../src/tools/ext/planar-math.js";
 import { keyQuadFit } from "../src/tools/ext/screenrep.js";
 import { keyStrength, sampleKey } from "../src/tools/ext/screen-track.js";
@@ -154,5 +154,34 @@ describe("keyQuadFit", () => {
     const off = (p: Vec2, a: Vec2, b: Vec2) => Math.abs((b[0] - a[0]) * (p[1] + 0.5 - a[1]) - (b[1] - a[1]) * (p[0] + 0.5 - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
     expect(off(fit.corners![2], low[1], low[2])).toBeLessThan(1);
     expect(off(fit.corners![3], low[0], low[3])).toBeLessThan(1);
+  });
+});
+
+describe("fitQuadToAspect", () => {
+  // A camera 35 degrees down at a wall, f 1300 px: a rectangle w x h on the wall, its UL at (-1.2, -0.3) and 6 away.
+  const f = 1300;
+  const c: [number, number] = [960, 540];
+  const pitch = (35 * Math.PI) / 180;
+  const project = (w: number, hgt: number) =>
+    ([[0, 0], [w, 0], [w, hgt], [0, hgt]] as Array<[number, number]>).map(([x, y]) => {
+      const X = -1.2 + x;
+      const Y = -0.3 + y;
+      const Z = 6;
+      // The wall point in the camera's frame, the camera turned down about its x axis.
+      const cy = Y * Math.cos(pitch) + Z * Math.sin(pitch);
+      const cz = -Y * Math.sin(pitch) + Z * Math.cos(pitch);
+      return [c[0] + (f * X) / cz, c[1] + (f * cy) / cz] as [number, number];
+    });
+
+  it("moves the bottom edge so the quad is a rectangle of the given aspect on its surface", () => {
+    const want = project(3, 1);
+    const drawn = project(3, 1.25);
+    // A 2.4:1 rectangle seen so (3 wide, 1.25 high): 3 wide for 1 high it is not.
+    expect(Math.abs(aspectAtFocal(rectVectors(drawn)!, c, f) - 2.4)).toBeLessThan(1e-6);
+    const got = fitQuadToAspect(drawn, c, f, 3)!;
+    got.forEach((p, k) => expect(Math.hypot(p[0] - want[k][0], p[1] - want[k][1]), `corner ${k}`).toBeLessThan(0.01));
+    // The top edge is kept.
+    expect(got[0]).toEqual(drawn[0]);
+    expect(got[1]).toEqual(drawn[1]);
   });
 });

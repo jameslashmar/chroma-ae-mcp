@@ -84,7 +84,7 @@ import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encode
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
 import { keyStrength, sampleKey } from "./screen-track.js";
 import { quadLines } from "./vanish.js";
-import { PERSPECTIVE_CONSISTENT, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
+import { aspectAtFocal, fitQuadToAspect, PERSPECTIVE_CONSISTENT, rectVectors, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { boxBlurGray, extractPatch, makeTemplate, toGray, type GrayImage } from "./track.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
@@ -1667,7 +1667,13 @@ export const AeScreenCornersSchema = z
       .describe(
         "Which edge to snap to. auto (default): where the key colour ends when the inside of the guesses is one saturated colour (a green or blue screen: the bezel's own edges cannot compete), else the outermost brightness edge. key: the key edge only. outer / inner / nearest: brightness edges, when a side shows two strong ones (a bezel and the picture inside it), the outermost (reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess. lines: a region with no edge of its own on a surface with lines on it (a billboard drawn on a facade, a poster's place on a brick wall): each side turned through the vanishing point of the surface's own line family along it (floors and columns, courses of brick), its middle kept, as fSpy reads a picture's perspective. The result reports `lines` (how far each side turns) whatever edge is chosen."
       ),
-    insert_aspect: z.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given."),
+    insert_aspect: z.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given. With edge 'lines' and a track, the region is also made that shape on the surface when the lens is known (from the frames, or focal_mm)."),
+    focal_mm: z
+      .number()
+      .min(4)
+      .max(400)
+      .optional()
+      .describe("The lens's focal length as a full-frame (36 mm wide) equivalent, when known (most drones 24 mm; a phone's main camera about 26 mm). Used with edge 'lines' when the frames do not tell the lens: a region drawn on a facade seen from above is taller on the wall than it looks, and only the lens says how much."),
     track: TrackSourceSchema.optional().describe("A planar track (a stored track_id, or any source ae_track_read takes) of this screen. With it the tool also reports whether a corner leaves the frame anywhere in the shot, and where the quad folds."),
     point_count: z.number().int().min(4).max(8).default(6).describe("How many tracking points to suggest on the plane (4-8). Default 6."),
     pattern_size: z.number().int().min(9).max(201).default(31).describe("Side of a tracking pattern in comp pixels, for the contrast test and the spacing of the suggested points. Default 31, as in ae_track_multi."),
@@ -1684,6 +1690,9 @@ export const AeScreenCornersSchema = z
   .refine((v) => v.isolate_layers === undefined || v.expect !== undefined, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
 
 export type AeScreenCornersArgs = z.infer<typeof AeScreenCornersSchema>;
+
+/** With edge 'lines', a region whose shape on the surface is this far (share) from the insert's is made the insert's. */
+export const ASPECT_FIT_TOLERANCE = 0.03;
 
 const InsertSchema = z
   .object({
@@ -1949,15 +1958,55 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     };
   }
 
-  const { comp, scale, snap, snapped, points, excursions } = ran;
-  const quad = quadMetrics(snapped);
+  const { comp, scale, snap, points, excursions } = ran;
+  let snapped = ran.snapped;
   // The aspect as the screen shows: comp pixels are `par` wide.
   const par = parOf(comp.pixel_aspect);
   const principal: Vec2 = [(comp.width / 2) * par, comp.height / 2];
+  // A region drawn on a surface's lines (a billboard on a facade) has no edge of its own to say how tall it is: drawn
+  // as a rectangle in the image, seen from above at an angle, it is a taller one on the surface, and the insert's
+  // picture then faces the camera instead of lying on the wall (the HD facade's billboard, drawn 3:1, was about
+  // 2.5:1 on the building at a drone's 24 mm). With the insert's aspect and the lens (from the frames, or focal_mm),
+  // its bottom edge is moved along its sides, through the top's vanishing point, to make it that shape there.
+  let quads = ran.quads;
+  let aspectFit: Record<string, unknown> | null = null;
+  if (args.edge === "lines" && args.insert_aspect !== undefined && ran.lines?.aligned && quads.length >= 3) {
+    const disp = quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) }));
+    const free = solvePerspective(disp, principal, comp.width * par);
+    const focal = free?.focal_source === "frames" && free.focal_px ? free.focal_px : args.focal_mm ? (args.focal_mm / 36) * comp.width * par : null;
+    const v = rectVectors(toDisplay(snapped, par));
+    if (free && v && focal) {
+      const was = aspectAtFocal(v, principal, focal);
+      if (Math.abs(was / args.insert_aspect - 1) > ASPECT_FIT_TOLERANCE) {
+        const fitted = fitQuadToAspect(toDisplay(snapped, par), principal, focal, args.insert_aspect);
+        if (fitted) {
+          const next = fitted.map((p) => [p[0] / par, p[1]] as Vec2);
+          const from = snapped;
+          quads = quads.map((q) => {
+            const H = solveModel("perspective", from, q.corners);
+            const moved = H ? next.map((p) => applyH(H.H, p)) : null;
+            return { time: q.time, corners: moved && moved.every((p) => p !== null) ? (moved as Vec2[]) : q.corners };
+          });
+          aspectFit = {
+            focal_px: Math.round(focal),
+            focal_from: free.focal_source === "frames" ? "frames" : "focal_mm",
+            on_surface_was: r3(was),
+            on_surface_now: r3(args.insert_aspect),
+            corners_moved_px: from.map((p, i) => r2(Math.hypot(p[0] - next[i][0], p[1] - next[i][1]))),
+          };
+          snapped = next;
+        }
+      }
+    } else if (free && v) {
+      const at = (mm: number) => r3(aspectAtFocal(v, principal, (mm / 36) * comp.width * par));
+      aspectFit = { focal_px: null, on_surface: { "16mm": at(16), "24mm": at(24), "35mm": at(35), "50mm": at(50) } };
+    }
+  }
+  const quad = quadMetrics(snapped);
   const est = quad.ok ? estimateAspect(toDisplay(snapped, par), principal) : null;
   // fSpy's reading of the corners, over the track's frames when there is a track: the lens and the surface's true
   // proportions, and whether the corners hold as one rectangle.
-  const persp = ran.quads.length ? solvePerspective(ran.quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
+  const persp = quads.length ? solvePerspective(quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
   const parNote = par !== 1 ? `The comp's pixels are not square (pixel aspect ${r3(par)}): the aspect was worked out as the screen shows; the corners and px are comp pixels.` : null;
   const outlined = snap.corners.every((c) => c.method === "key_outline");
   const sidesToDraw: Array<[Vec2, Vec2] | null> = outlined ? snapped.map((p, i) => [p, snapped[(i + 1) % 4]] as [Vec2, Vec2]) : snap.sides.map((s, i) => {
@@ -2041,6 +2090,12 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   if (points.length < 4) notes.push(`Only ${points.length} trackable point${points.length === 1 ? "" : "s"} found on the plane: the surface is flat or low in contrast. Track the corners, or add marks.`);
   if (ran.trackNote) notes.push(ran.trackNote);
   if (persp) notes.push(...perspectiveNotes(persp, args.insert_aspect));
+  if (aspectFit && aspectFit.focal_px !== null) {
+    notes.push(`On the surface the drawn region was ${aspectFit.on_surface_was} wide for 1 high (lens ${aspectFit.focal_px} px, from ${aspectFit.focal_from === "frames" ? "the frames" : "focal_mm"}); its bottom edge was moved along its sides to make it ${aspectFit.on_surface_now}, the insert's, so the picture lies on the surface instead of facing the camera (corners moved ${(aspectFit.corners_moved_px as number[]).join(", ")} px).`);
+  } else if (aspectFit) {
+    const o = aspectFit.on_surface as Record<string, number>;
+    notes.push(`The frames do not tell the lens, so how tall the region is on the surface is not known: ${o["16mm"]} wide for 1 high at 16 mm (full-frame equivalent), ${o["24mm"]} at 24 mm, ${o["35mm"]} at 35 mm, ${o["50mm"]} at 50 mm, against the insert's ${r3(args.insert_aspect!)}. Give focal_mm (most drones 24 mm) to make it the insert's shape on the surface.`);
+  }
   if (ran.outline && !ran.outline.corners) notes.push(`The key screen's outline did not give four sides (outline points on a line per side: ${ran.outline.sides.map((x) => `${x.inliers}/${x.found}`).join(", ")}): the corners come from the scan near the guesses. Check the preview, or guess again on a frame where the screen's edges are clear.`);
   if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r2(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
@@ -2079,6 +2134,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     ...(persp ? { perspective: perspectiveOut(persp) } : {}),
     ...(ran.outline ? { outline: { used: snap.corners[0].method === "key_outline", sides: ran.outline.sides } } : {}),
     ...(linesOut ? { lines: linesOut } : {}),
+    ...(aspectFit ? { aspect_on_surface: aspectFit } : {}),
     ...(excursions ? { track: excursions } : {}),
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),

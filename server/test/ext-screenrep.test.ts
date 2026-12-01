@@ -44,6 +44,7 @@ import {
   type ReplacePlan,
 } from "../src/tools/ext/screenrep.js";
 import { toGray } from "../src/tools/ext/track.js";
+import { aspectAtFocal, rectVectors } from "../src/tools/ext/perspective-math.js";
 import { AeTrackEdgesSchema, correctQuad, holdToMeasured, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
 import { loadTrack } from "../src/tools/ext/planar.js";
 import { quadLines } from "../src/tools/ext/vanish.js";
@@ -2082,6 +2083,25 @@ describe("ae_screen_replace", () => {
     expect(sc.ok).toBe(true);
     sc.corners_snapped.forEach((p: Vec2, k: number) => expect(dist(p, named[k])).toBeLessThan(1.5));
     expect(sc.lines.turn_deg[1]).toBeGreaterThan(3);
+    // With the insert's aspect, a track and the lens: the region is made that shape on the facade, its top kept.
+    const corners = (extra: Record<string, unknown>) =>
+      tool("ae_screen_corners")
+        .handler(AeScreenCornersSchema.parse({ comp_id: 1, corners: region, ref_time: 0, edge: "lines", preview: false, insert_aspect: 1.6, track: { track_id: "trk_sr_facade" }, ...extra }), fakeAe({ picture: fac }).ctx)
+        .then((o) => o as Out);
+    const fitted = await corners({ focal_mm: 24 });
+    expect(fitted.ok).toBe(true);
+    expect(fitted.aspect_on_surface.on_surface_now).toBe(1.6);
+    expect(Math.abs(fitted.aspect_on_surface.on_surface_was - 1.6)).toBeGreaterThan(0.05);
+    const f24 = (24 / 36) * W;
+    expect(aspectAtFocal(rectVectors(fitted.corners_snapped as Vec2[])!, [W / 2, H / 2], f24)).toBeCloseTo(1.6, 2);
+    for (const k of [0, 1]) expect(dist(fitted.corners_snapped[k], sc.corners_snapped[k])).toBeLessThan(1e-6);
+    expect(fitted.notes.join(" ")).toMatch(/its bottom edge was moved along its sides/);
+    // Without the lens (the frames here do not tell it): left as drawn, with its shape on the facade for common lenses.
+    const open = await corners({});
+    open.corners_snapped.forEach((p: Vec2, k: number) => expect(dist(p, sc.corners_snapped[k])).toBeLessThan(1e-6));
+    expect(open.aspect_on_surface.focal_px).toBeNull();
+    expect(Object.keys(open.aspect_on_surface.on_surface)).toEqual(["16mm", "24mm", "35mm", "50mm"]);
+    expect(open.notes.join(" ")).toMatch(/Give focal_mm/);
   });
 
   it("measures the plate, writes in one guarded call, reads back separately, and writes the before / after sheet", async () => {
