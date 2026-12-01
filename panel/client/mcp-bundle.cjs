@@ -454,8 +454,8 @@ var init_parseUtil = __esm({
     init_errors();
     init_en();
     makeIssue = (params) => {
-      const { data, path: path64, errorMaps, issueData } = params;
-      const fullPath = [...path64, ...issueData.path || []];
+      const { data, path: path68, errorMaps, issueData } = params;
+      const fullPath = [...path68, ...issueData.path || []];
       const fullIssue = {
         ...issueData,
         path: fullPath
@@ -763,11 +763,11 @@ var init_types = __esm({
     init_parseUtil();
     init_util();
     ParseInputLazyPath = class {
-      constructor(parent, value, path64, key) {
+      constructor(parent, value, path68, key) {
         this._cachedPath = [];
         this.parent = parent;
         this.data = value;
-        this._path = path64;
+        this._path = path68;
         this._key = key;
       }
       get path() {
@@ -4273,7 +4273,7 @@ function emptyRow(over) {
 }
 function within(fn, ms) {
   if (hungFsCalls >= HUNG_FS_LIMIT) return Promise.resolve({ done: false });
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     let p;
     try {
       p = Promise.resolve(fn());
@@ -4290,19 +4290,19 @@ function within(fn, ms) {
       abandoned = true;
       hungFsCalls++;
       p.then(settled, settled);
-      resolve8({ done: false });
+      resolve9({ done: false });
       return;
     }
     const timer = setTimeout(() => {
       abandoned = true;
       hungFsCalls++;
-      resolve8({ done: false });
+      resolve9({ done: false });
     }, ms);
     p.then(
       (value) => {
         clearTimeout(timer);
         settled();
-        resolve8({ done: true, value });
+        resolve9({ done: true, value });
       },
       (err) => {
         clearTimeout(timer);
@@ -5068,22 +5068,22 @@ var init_jsx = __esm({
 // src/call-context.ts
 function requestFromClient(notify, method, params, timeoutMs) {
   const id = `chroma-srv-${++serverRequestSeq}`;
-  return new Promise((resolve8) => {
+  return new Promise((resolve9) => {
     const timer = setTimeout(() => {
       waitingForClient.delete(id);
-      resolve8(null);
+      resolve9(null);
     }, timeoutMs);
     waitingForClient.set(id, (message) => {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve8(message);
+      resolve9(message);
     });
     try {
       notify({ jsonrpc: "2.0", id, method, params });
     } catch {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve8(null);
+      resolve9(null);
     }
   });
 }
@@ -5368,13 +5368,13 @@ var init_queue = __esm({
           return Promise.resolve(this.createLease(op, 0, null));
         }
         const behind = this.holder ?? this.waiting.find((w) => !w.done)?.op ?? "unknown";
-        return new Promise((resolve8, reject) => {
+        return new Promise((resolve9, reject) => {
           const waiter = {
             op,
             enqueuedAt: Date.now(),
             behind,
             done: false,
-            resolve: resolve8,
+            resolve: resolve9,
             reject,
             cleanup: () => {
             }
@@ -7021,9 +7021,9 @@ function resolveRoots(s) {
   if (explicit) {
     finals = new Set(ids);
   } else {
-    const queued10 = project2.render_queue.items.filter((it) => (it.render || it.status === "needs_output") && it.status !== "done" && it.comp_id !== null && s.comps.has(it.comp_id));
-    if (o.scope === "delivery" && queued10.length > 0) {
-      ids = queued10.map((it) => it.comp_id);
+    const queued11 = project2.render_queue.items.filter((it) => (it.render || it.status === "needs_output") && it.status !== "done" && it.comp_id !== null && s.comps.has(it.comp_id));
+    if (o.scope === "delivery" && queued11.length > 0) {
+      ids = queued11.map((it) => it.comp_id);
       finals = new Set(ids);
     } else {
       ids = [...s.comps.keys()];
@@ -7825,16 +7825,16 @@ function buildReport(s, complete, slicesThisCall) {
   const all = buildFindings(s);
   const counts = countSeverities(all);
   const shown = all.slice(0, MAX_FINDINGS);
-  let verdict;
-  if (counts.blocker > 0) verdict = "blocked";
-  else if (!complete) verdict = "incomplete";
-  else if (counts.warning > 0) verdict = "warnings";
-  else verdict = "clear";
+  let verdict2;
+  if (counts.blocker > 0) verdict2 = "blocked";
+  else if (!complete) verdict2 = "incomplete";
+  else if (counts.warning > 0) verdict2 = "warnings";
+  else verdict2 = "clear";
   const forced = s.opts.force_eval;
   return {
     ok: true,
     scope: s.opts.scope,
-    verdict,
+    verdict: verdict2,
     complete,
     ...complete ? {} : { cursor: s.id, next: "Call ae_preflight again with this cursor to continue; findings so far are listed." },
     counts,
@@ -8406,8 +8406,8 @@ function locateProbe() {
   return null;
 }
 function execText(file, args) {
-  return new Promise((resolve8) => {
-    (0, import_node_child_process.execFile)(file, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve8(typeof stdout === "string" ? stdout : ""));
+  return new Promise((resolve9) => {
+    (0, import_node_child_process.execFile)(file, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve9(typeof stdout === "string" ? stdout : ""));
   });
 }
 function parseProbeOutput(text) {
@@ -8466,8 +8466,8 @@ async function readResources() {
         let timer;
         const raw = await Promise.race([
           resourceDeps.run(platform).catch(() => null),
-          new Promise((resolve8) => {
-            timer = setTimeout(() => resolve8(null), PROBE_TIMEOUT_MS + 500);
+          new Promise((resolve9) => {
+            timer = setTimeout(() => resolve9(null), PROBE_TIMEOUT_MS + 500);
           })
         ]);
         if (timer) clearTimeout(timer);
@@ -8561,7 +8561,7 @@ function waitForChange(opts) {
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1e3;
   const tickMs = opts.tickMs ?? WAIT_TICK_MS;
-  return new Promise((resolve8) => {
+  return new Promise((resolve9) => {
     let timer = null;
     let unsubscribe = null;
     let done = false;
@@ -8574,7 +8574,7 @@ function waitForChange(opts) {
         unsubscribe?.();
       } catch {
       }
-      resolve8({ waited_ms: Math.max(0, Date.now() - started), changed });
+      resolve9({ waited_ms: Math.max(0, Date.now() - started), changed });
     };
     const arm = () => {
       if (done) return;
@@ -8987,8 +8987,8 @@ function selectRqItem(read3, want) {
 }
 function selectWholeQueue(read3) {
   const items = read3?.items ?? [];
-  const queued10 = items.filter((i) => i.status === "queued");
-  if (queued10.length === 0) {
+  const queued11 = items.filter((i) => i.status === "queued");
+  if (queued11.length === 0) {
     const others = items.filter((i) => i.status !== "queued").length;
     return {
       ok: false,
@@ -8998,32 +8998,32 @@ function selectWholeQueue(read3) {
   }
   const outputs = [];
   const warnings = [];
-  for (const i of queued10) {
+  for (const i of queued11) {
     const { paths, missing } = itemOutputs(i);
     if (missing.length > 0 || paths.length === 0) {
       return { ok: false, code: "rq_item_no_output", message: `Queued Render Queue item ${i.index} has no output file on output module(s) ${missing.join(", ") || "1"}. Give it one with ae_render_queue_edit first.` };
     }
     outputs.push(...paths);
   }
-  const skipped = items.length - queued10.length;
+  const skipped = items.length - queued11.length;
   if (skipped > 0) warnings.push(`${skipped} item(s) are not QUEUED and will not render (UNQUEUED, DONE and the like are skipped by aerender).`);
   if (read3?.truncated) warnings.push("The Render Queue was read only up to its first 500 items.");
   return {
     ok: true,
     selection: {
       comp_name: "<render queue>",
-      comp_ids: Array.from(new Set(queued10.map((i) => i.comp_id))),
-      item_indexes: queued10.map((i) => i.index),
+      comp_ids: Array.from(new Set(queued11.map((i) => i.comp_id))),
+      item_indexes: queued11.map((i) => i.index),
       outputs: outputs.slice(0, 500),
       warnings
     }
   };
 }
 function execFileText(file, args, timeoutMs) {
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     const cp = childProcess.execFile(file, args, { windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) reject(err);
-      else resolve8(String(stdout));
+      else resolve9(String(stdout));
     });
     try {
       cp.stdin?.end();
@@ -9031,13 +9031,13 @@ function execFileText(file, args, timeoutMs) {
     }
   });
 }
-async function listEnginesAsync(run = execFileText, platform = process.platform) {
+async function listEnginesAsync(run2 = execFileText, platform = process.platform) {
   if (platform !== "win32") return null;
   try {
-    const quick = await run("tasklist", ["/FI", "IMAGENAME eq AfterFX.com", "/FO", "CSV", "/NH"], 5e3);
+    const quick = await run2("tasklist", ["/FI", "IMAGENAME eq AfterFX.com", "/FO", "CSV", "/NH"], 5e3);
     if (!/"AfterFX\.com"/i.test(quick)) return [];
     const script = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "Name='AfterFX.com'" | ForEach-Object { $_.ProcessId.ToString() + [char]9 + $_.ParentProcessId.ToString() + [char]9 + ([uint64]$_.KernelModeTime + [uint64]$_.UserModeTime).ToString() + [char]9 + $_.CommandLine }; Get-CimInstance Win32_Process -Filter "Name='CEPHtmlEngine.exe'" | ForEach-Object { 'CEP' + [char]9 + $_.ParentProcessId.ToString() }`;
-    const out = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", script], 15e3);
+    const out = await run2(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", script], 15e3);
     const list2 = [];
     const cepByParent = /* @__PURE__ */ new Map();
     for (const line of out.split(String.fromCharCode(10))) {
@@ -9246,11 +9246,11 @@ function launchAerenderJob(p) {
   };
   return registry.gate.start(p, jobId, logPath, cliArgs, initialRecord);
 }
-function isAerenderProcess(pid, platform = process.platform, run = (file, args) => String(childProcess.execFileSync(file, args, { windowsHide: true, timeout: 5e3, stdio: ["ignore", "pipe", "ignore"] }))) {
+function isAerenderProcess(pid, platform = process.platform, run2 = (file, args) => String(childProcess.execFileSync(file, args, { windowsHide: true, timeout: 5e3, stdio: ["ignore", "pipe", "ignore"] }))) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     if (platform === "win32") {
-      const out2 = run("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]);
+      const out2 = run2("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]);
       const lines = out2.split(String.fromCharCode(10)).map((l) => l.trim()).filter((l) => l.length > 0);
       let sawRow = false;
       for (const l of lines) {
@@ -9263,7 +9263,7 @@ function isAerenderProcess(pid, platform = process.platform, run = (file, args) 
       if (/^INFO:/i.test(lines[0] ?? "")) return false;
       return null;
     }
-    const out = run("ps", ["-p", String(pid), "-o", "comm="]).trim();
+    const out = run2("ps", ["-p", String(pid), "-o", "comm="]).trim();
     if (out === "") return null;
     return /(^|\/)aerender(core)?$/i.test(out);
   } catch {
@@ -10253,12 +10253,12 @@ AERENDER SPAWN ERROR: ${err.message}
           return;
         }
         ctl.first = null;
-        const verdict = this.cpuVerdict(first, mine, s.atMs);
-        if (verdict === "none" || verdict === "gone" || verdict === "idle") {
+        const verdict2 = this.cpuVerdict(first, mine, s.atMs);
+        if (verdict2 === "none" || verdict2 === "gone" || verdict2 === "idle") {
           const elapsedS = Math.round((s.atMs - first.atMs) / 1e3);
           let why = "it had no AfterFX.com engine";
-          if (verdict === "gone") why = "its AfterFX.com engine had exited";
-          else if (verdict === "idle") why = `its AfterFX.com engine was idle (its CPU time did not grow over ${elapsedS} s)`;
+          if (verdict2 === "gone") why = "its AfterFX.com engine had exited";
+          else if (verdict2 === "idle") why = `its AfterFX.com engine was idle (its CPU time did not grow over ${elapsedS} s)`;
           this.stopAttempt(ctl, att, child, pid, own, why);
           return;
         }
@@ -12434,8 +12434,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path64, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path64, expected, actual, message });
+function expectThat(mismatches, ok, path68, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path68, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -13869,20 +13869,20 @@ function addNote(st, msg) {
 function isEnumValue(v) {
   return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
 }
-function checkNode(node, path64, depth, st) {
+function checkNode(node, path68, depth, st) {
   if (st.stopped) return;
   if (depth > SCHEMA_MAX_DEPTH) {
-    addProblem(st, `${path64}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    addProblem(st, `${path68}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
     return;
   }
   st.nodes += 1;
   if (st.nodes > SCHEMA_MAX_NODES) {
     st.stopped = true;
-    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path64}`);
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path68}`);
     return;
   }
   if (!isPlainObject2(node)) {
-    addProblem(st, `${path64}: must be an object (a JSON schema)`);
+    addProblem(st, `${path68}: must be an object (a JSON schema)`);
     return;
   }
   for (const key of Object.keys(node)) {
@@ -13890,21 +13890,21 @@ function checkNode(node, path64, depth, st) {
     switch (key) {
       case "type": {
         if (typeof val === "string") {
-          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path64}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path68}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
         } else if (Array.isArray(val)) {
-          if (val.length === 0) addProblem(st, `${path64}.type: must not be an empty array`);
+          if (val.length === 0) addProblem(st, `${path68}.type: must not be an empty array`);
           else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
-            addProblem(st, `${path64}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+            addProblem(st, `${path68}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
           }
         } else {
-          addProblem(st, `${path64}.type: must be a string or a list of strings`);
+          addProblem(st, `${path68}.type: must be a string or a list of strings`);
         }
         break;
       }
       case "enum": {
-        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path64}.enum: must be a non-empty array`);
-        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path64}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
-        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path64}.enum: every value must be a string, number, boolean or null`);
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path68}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path68}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path68}.enum: every value must be a string, number, boolean or null`);
         break;
       }
       case "minimum":
@@ -13914,66 +13914,66 @@ function checkNode(node, path64, depth, st) {
         if (typeof val !== "number" || !Number.isFinite(val)) {
           addProblem(
             st,
-            typeof val === "boolean" ? `${path64}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path64}.${key}: must be a finite number`
+            typeof val === "boolean" ? `${path68}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path68}.${key}: must be a finite number`
           );
         }
         break;
       }
       case "items": {
-        if (Array.isArray(val)) addProblem(st, `${path64}.items: must be one schema object, not an array`);
-        else checkNode(val, `${path64}.items`, depth + 1, st);
+        if (Array.isArray(val)) addProblem(st, `${path68}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path68}.items`, depth + 1, st);
         break;
       }
       case "properties": {
         if (!isPlainObject2(val)) {
-          addProblem(st, `${path64}.properties: must be an object of schemas`);
+          addProblem(st, `${path68}.properties: must be an object of schemas`);
           break;
         }
         for (const pk of Object.keys(val)) {
           if (pk === "__proto__") {
-            addProblem(st, `${path64}.properties: the key "__proto__" is not allowed`);
+            addProblem(st, `${path68}.properties: the key "__proto__" is not allowed`);
             continue;
           }
-          checkNode(val[pk], `${path64}.properties.${safeText(pk)}`, depth + 1, st);
+          checkNode(val[pk], `${path68}.properties.${safeText(pk)}`, depth + 1, st);
           if (st.stopped) break;
         }
         break;
       }
       case "required": {
         if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
-          addProblem(st, `${path64}.required: must be an array of strings`);
+          addProblem(st, `${path68}.required: must be an array of strings`);
         } else if (new Set(val).size !== val.length) {
-          addProblem(st, `${path64}.required: names must be unique`);
+          addProblem(st, `${path68}.required: names must be unique`);
         }
         break;
       }
       case "additionalProperties": {
-        if (typeof val !== "boolean") checkNode(val, `${path64}.additionalProperties`, depth + 1, st);
+        if (typeof val !== "boolean") checkNode(val, `${path68}.additionalProperties`, depth + 1, st);
         break;
       }
       case "description":
       case "title": {
-        if (typeof val !== "string") addProblem(st, `${path64}.${key}: must be a string`);
+        if (typeof val !== "string") addProblem(st, `${path68}.${key}: must be a string`);
         break;
       }
       default: {
         if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
-        addNote(st, `${path64}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+        addNote(st, `${path68}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
       }
     }
   }
 }
-function checkInputSchema(schema, path64 = "input_schema") {
+function checkInputSchema(schema, path68 = "input_schema") {
   const st = { problems: [], notes: [], nodes: 0, stopped: false };
   try {
     if (!isPlainObject2(schema)) {
-      addProblem(st, `${path64}: must be an object (a JSON schema)`);
+      addProblem(st, `${path68}: must be an object (a JSON schema)`);
     } else {
-      if (schema.type !== "object") addProblem(st, `${path64}.type: the root must have type "object"`);
-      checkNode(schema, path64, 0, st);
+      if (schema.type !== "object") addProblem(st, `${path68}.type: the root must have type "object"`);
+      checkNode(schema, path68, 0, st);
     }
   } catch {
-    addProblem(st, `${path64}: could not be checked`);
+    addProblem(st, `${path68}: could not be checked`);
   }
   return { problems: st.problems, notes: st.notes };
 }
@@ -15229,7 +15229,7 @@ var init_transport = __esm({
           const wanted = opts.products && opts.products.length > 0 ? opts.products : null;
           const id = newPingId();
           const pongs = /* @__PURE__ */ new Map();
-          return await new Promise((resolve8) => {
+          return await new Promise((resolve9) => {
             let done = false;
             let timer = null;
             const finish2 = () => {
@@ -15241,7 +15241,7 @@ var init_transport = __esm({
                 clearTimeout(timer);
                 this.pingTimers.delete(timer);
               }
-              resolve8(Array.from(pongs.values()));
+              resolve9(Array.from(pongs.values()));
             };
             this.pingFinishers.add(finish2);
             this.pingWatchers.set(id, {
@@ -15320,7 +15320,7 @@ var init_transport = __esm({
           clearTimeout(stale.timer);
           this.late.delete(req.id);
         }
-        return new Promise((resolve8) => {
+        return new Promise((resolve9) => {
           let done = false;
           let lastPong = null;
           let ackedAt = 0;
@@ -15355,7 +15355,7 @@ var init_transport = __esm({
             if (r.kind === "timeout" || r.kind === "not_ready") {
               this.watchLate(req.id, req.product, r.kind, req.onLate);
             }
-            resolve8(r);
+            resolve9(r);
           };
           const stageTimeout = (fn, ms) => {
             const h = setTimeout(() => {
@@ -15657,12 +15657,12 @@ var init_runtime = __esm({
         const mustScan = force || this.dirty || this.cached === null;
         if (!mustScan && this.cached && this.now() - this.checkedAt < this.recheckMs) return Promise.resolve(this.cached);
         this.busyScans = mustScan;
-        const run = this.run(mustScan).finally(() => {
+        const run2 = this.run(mustScan).finally(() => {
           this.busy = null;
           this.busyScans = false;
         });
-        this.busy = run;
-        return run;
+        this.busy = run2;
+        return run2;
       }
       /**
        * Marks the cache stale: the next discover() rescans. The tools call this when a pong reports a
@@ -17831,7 +17831,7 @@ var require_png = __commonJS({
     var Parser = require_parser_async();
     var Packer = require_packer_async();
     var PNGSync = require_png_sync();
-    var PNG5 = exports2.PNG = function(options) {
+    var PNG9 = exports2.PNG = function(options) {
       Stream.call(this);
       options = options || {};
       this.width = options.width | 0;
@@ -17860,9 +17860,9 @@ var require_png = __commonJS({
       this._parser.on("close", this._handleClose.bind(this));
       this._packer.on("error", this.emit.bind(this, "error"));
     };
-    util2.inherits(PNG5, Stream);
-    PNG5.sync = PNGSync;
-    PNG5.prototype.pack = function() {
+    util2.inherits(PNG9, Stream);
+    PNG9.sync = PNGSync;
+    PNG9.prototype.pack = function() {
       if (!this.data || !this.data.length) {
         this.emit("error", "No data provided");
         return this;
@@ -17874,7 +17874,7 @@ var require_png = __commonJS({
       );
       return this;
     };
-    PNG5.prototype.parse = function(data, callback) {
+    PNG9.prototype.parse = function(data, callback) {
       if (callback) {
         let onParsed, onError;
         onParsed = function(parsedData) {
@@ -17892,27 +17892,27 @@ var require_png = __commonJS({
       this.end(data);
       return this;
     };
-    PNG5.prototype.write = function(data) {
+    PNG9.prototype.write = function(data) {
       this._parser.write(data);
       return true;
     };
-    PNG5.prototype.end = function(data) {
+    PNG9.prototype.end = function(data) {
       this._parser.end(data);
     };
-    PNG5.prototype._metadata = function(metadata) {
+    PNG9.prototype._metadata = function(metadata) {
       this.width = metadata.width;
       this.height = metadata.height;
       this.emit("metadata", metadata);
     };
-    PNG5.prototype._gamma = function(gamma) {
+    PNG9.prototype._gamma = function(gamma) {
       this.gamma = gamma;
     };
-    PNG5.prototype._handleClose = function() {
+    PNG9.prototype._handleClose = function() {
       if (!this._parser.writable && !this._packer.readable) {
         this.emit("close");
       }
     };
-    PNG5.bitblt = function(src, dst, srcX, srcY, width, height, deltaX, deltaY) {
+    PNG9.bitblt = function(src, dst, srcX, srcY, width, height, deltaX, deltaY) {
       srcX |= 0;
       srcY |= 0;
       width |= 0;
@@ -17934,11 +17934,11 @@ var require_png = __commonJS({
         );
       }
     };
-    PNG5.prototype.bitblt = function(dst, srcX, srcY, width, height, deltaX, deltaY) {
-      PNG5.bitblt(this, dst, srcX, srcY, width, height, deltaX, deltaY);
+    PNG9.prototype.bitblt = function(dst, srcX, srcY, width, height, deltaX, deltaY) {
+      PNG9.bitblt(this, dst, srcX, srcY, width, height, deltaX, deltaY);
       return this;
     };
-    PNG5.adjustGamma = function(src) {
+    PNG9.adjustGamma = function(src) {
       if (src.gamma) {
         for (let y = 0; y < src.height; y++) {
           for (let x = 0; x < src.width; x++) {
@@ -17953,13 +17953,16 @@ var require_png = __commonJS({
         src.gamma = 0;
       }
     };
-    PNG5.prototype.adjustGamma = function() {
-      PNG5.adjustGamma(this);
+    PNG9.prototype.adjustGamma = function() {
+      PNG9.adjustGamma(this);
     };
   }
 });
 
 // src/tools/ext/dialog-geometry.ts
+function isDefaultBlue(r, g, b) {
+  return b >= 170 && b - r >= 110 && b - g >= 50;
+}
 function finite(n) {
   return typeof n === "number" && Number.isFinite(n);
 }
@@ -18002,11 +18005,45 @@ function stripHasEdge(png, xa, xb, y) {
 }
 function hasPillBorders(png, label2, wordHeight, farFactor = OUTLINE_FAR_FACTOR) {
   const y = (label2.y1 + label2.y2) / 2;
-  const near10 = OUTLINE_NEAR_FACTOR * wordHeight;
+  const near11 = OUTLINE_NEAR_FACTOR * wordHeight;
   const far = farFactor * wordHeight;
-  const left = stripHasEdge(png, label2.x1 - far, label2.x1 - near10, y);
-  const right = stripHasEdge(png, label2.x2 + near10, label2.x2 + far, y);
+  const left = stripHasEdge(png, label2.x1 - far, label2.x1 - near11, y);
+  const right = stripHasEdge(png, label2.x2 + near11, label2.x2 + far, y);
   return left && right;
+}
+function rowBackground(png, y) {
+  const hist = /* @__PURE__ */ new Map();
+  let bg = 0;
+  let best = -1;
+  for (let x = 0; x < png.width; x++) {
+    const l = Math.round(lum(png, x, y));
+    const n = (hist.get(l) ?? 0) + 1;
+    hist.set(l, n);
+    if (n > best) {
+      best = n;
+      bg = l;
+    }
+  }
+  return bg;
+}
+function pillFill(png, label2, wordHeight) {
+  const y = Math.round((label2.y1 + label2.y2) / 2);
+  const off = Math.max(2, FILL_SAMPLE_FACTOR * wordHeight);
+  const xl = Math.round(label2.x1 - off);
+  const xr = Math.round(label2.x2 + off);
+  if (y < 0 || y >= png.height || xl < 0 || xr >= png.width) return null;
+  const px = (x) => {
+    const i = (y * png.width + x) * 4;
+    return [png.data[i], png.data[i + 1], png.data[i + 2]];
+  };
+  const a = px(xl);
+  const b = px(xr);
+  if (Math.abs(a[0] - b[0]) > FILL_MATCH_TOLERANCE || Math.abs(a[1] - b[1]) > FILL_MATCH_TOLERANCE || Math.abs(a[2] - b[2]) > FILL_MATCH_TOLERANCE) return null;
+  const bg = rowBackground(png, y);
+  const la = lum(png, xl, y);
+  const lb = lum(png, xr, y);
+  if (Math.abs(la - bg) < OUTLINE_MIN_CONTRAST || Math.abs(lb - bg) < OUTLINE_MIN_CONTRAST) return null;
+  return a;
 }
 function messageBoxBand(png, rowY, bodyY) {
   const x = Math.min(png.width - 1, Math.max(12, Math.round(png.width * 0.04)));
@@ -18156,7 +18193,7 @@ function analysePaintedDialog(lines, png, size) {
     const lowestBody = bodyInfos.length > 0 ? bodyInfos.reduce((a, b) => b.cy > a.cy ? b : a) : null;
     band = lowestBody !== null && messageBoxBand(png, ref3.cy, lowestBody.cy);
     for (const c of candidates) {
-      if (!hasPillBorders(png, c.box, wordHeight) && !(band && hasPillBorders(png, c.box, wordHeight, MESSAGE_BOX_FAR_FACTOR))) return noButtons(infos);
+      if (!hasPillBorders(png, c.box, wordHeight) && !(band && hasPillBorders(png, c.box, wordHeight, MESSAGE_BOX_FAR_FACTOR)) && !pillFill(png, c.box, wordHeight)) return noButtons(infos);
     }
   }
   const buttons = candidates.map((c) => ({
@@ -18185,8 +18222,20 @@ function analysePaintedDialog(lines, png, size) {
         source = "ring";
       }
     }
+    if (defaultIndex === null && rings.length === 0) {
+      const blue = [];
+      candidates.forEach((c, idx2) => {
+        const fill = pillFill(png, c.box, wordHeight);
+        if (fill && isDefaultBlue(fill[0], fill[1], fill[2])) blue.push(idx2);
+      });
+      if (blue.length === 1) {
+        defaultIndex = blue[0];
+        source = "fill";
+      }
+    }
   }
-  const otherPill = buttons.length === 1 && png ? otherPillOnRow(png, candidates[0].box, wordHeight, scale, band ? MESSAGE_BOX_FAR_FACTOR : OUTLINE_FAR_FACTOR) : void 0;
+  const ownReach = (c) => band ? MESSAGE_BOX_FAR_FACTOR : png && pillFill(png, c.box, wordHeight) ? FILLED_FAR_FACTOR : OUTLINE_FAR_FACTOR;
+  const otherPill = buttons.length === 1 && png ? otherPillOnRow(png, candidates[0].box, wordHeight, scale, ownReach(candidates[0])) : void 0;
   if (defaultIndex === null && buttons.length === 1 && png && ringCount === 0) {
     const c = candidates[0];
     if (!otherPill) {
@@ -18199,7 +18248,7 @@ function analysePaintedDialog(lines, png, size) {
   const body = bodyInfos.slice().sort((a, b) => a.cy - b.cy).map((i) => i.line.text.trim()).filter((t) => t.length > 0 && !CLOSE_GLYPH.test(t)).join("\n");
   return { buttons, default_index: defaultIndex, default_source: source, body_text: body, ...otherPill !== void 0 ? { other_pill_unread: otherPill } : {} };
 }
-var ROW_TOLERANCE, BUTTON_GAP_FACTOR, ROW_MIN_CENTER_FRACTION, MAX_LABEL_WORDS, MAX_LABEL_CHARS, BODY_MARGIN_TOLERANCE, OUTLINE_NEAR_FACTOR, OUTLINE_FAR_FACTOR, MESSAGE_BOX_FAR_FACTOR, MESSAGE_BOX_BAND_STEP, MESSAGE_BOX_MIN_LUM, OUTLINE_MIN_CONTRAST, RING_RGB, RING_TOLERANCE, RING_MIN_PIXELS, OWN_PILL_SLACK, RING_MIN_ASPECT, RING_MAX_ASPECT, RING_MIN_HEIGHT, RING_MAX_HEIGHT, CLOSE_GLYPH;
+var ROW_TOLERANCE, BUTTON_GAP_FACTOR, ROW_MIN_CENTER_FRACTION, MAX_LABEL_WORDS, MAX_LABEL_CHARS, BODY_MARGIN_TOLERANCE, OUTLINE_NEAR_FACTOR, OUTLINE_FAR_FACTOR, MESSAGE_BOX_FAR_FACTOR, MESSAGE_BOX_BAND_STEP, MESSAGE_BOX_MIN_LUM, OUTLINE_MIN_CONTRAST, RING_RGB, RING_TOLERANCE, RING_MIN_PIXELS, OWN_PILL_SLACK, RING_MIN_ASPECT, RING_MAX_ASPECT, RING_MIN_HEIGHT, RING_MAX_HEIGHT, FILL_SAMPLE_FACTOR, FILL_MATCH_TOLERANCE, FILLED_FAR_FACTOR, CLOSE_GLYPH;
 var init_dialog_geometry = __esm({
   "src/tools/ext/dialog-geometry.ts"() {
     "use strict";
@@ -18223,6 +18272,9 @@ var init_dialog_geometry = __esm({
     RING_MAX_ASPECT = 6;
     RING_MIN_HEIGHT = 22;
     RING_MAX_HEIGHT = 70;
+    FILL_SAMPLE_FACTOR = 0.5;
+    FILL_MATCH_TOLERANCE = 24;
+    FILLED_FAR_FACTOR = 3.5;
     CLOSE_GLYPH = /^[xX×]$/;
   }
 });
@@ -18362,15 +18414,35 @@ function unattendedAnswers(buttons) {
     answerable.push(normalizeOcrLabel(buttons[defaultIdx].name));
     viaEnter = normalizeOcrLabel(buttons[defaultIdx].name);
   }
+  const viaClick = [];
+  for (let i = 0; i < buttons.length; i++) {
+    const name = normalizeOcrLabel(buttons[i].name);
+    if (buttons[i].box && !answerable.includes(name)) {
+      answerable.push(name);
+      viaClick.push(name);
+    }
+  }
+  if (viaClick.length > 0) {
+    const how = [];
+    if (viaEnter !== null) how.push(`"${viaEnter}" (its default) with Enter`);
+    if (viaEscape.length > 0) how.push(`"${viaEscape.join('", "')}" with Escape`);
+    how.push(`"${viaClick.join('", "')}" with a click on the label`);
+    const rest = buttons.map((b) => normalizeOcrLabel(b.name)).filter((n) => !answerable.includes(n));
+    return {
+      answerable,
+      default_button: defaultName,
+      note: "AE painted this dialog itself; its buttons are pressed without focusing AE: " + how.join(", ") + "." + (rest.length > 0 ? ` "${rest.join('", "')}" needs the user.` : "")
+    };
+  }
   const outlined = buttons.length > 1;
   let note;
   if (answerable.length === 0) {
     note = "AE painted this dialog itself and none of its buttons can be pressed without focusing AE: ask the user to answer it.";
   } else if (viaEnter !== null) {
-    const which = outlined ? 'its default button "' + viaEnter + '" (outlined)' : 'its only button "' + viaEnter + '"';
+    const which = outlined ? 'its default button "' + viaEnter + '" (marked in blue)' : 'its only button "' + viaEnter + '"';
     note = "AE painted this dialog itself; " + which + " is answered with Enter";
     if (viaEscape.length > 0) note += ' and "' + viaEscape.join('", "') + '" with Escape';
-    note += outlined ? ". Any other button needs the user." : ".";
+    note += outlined && answerable.length < buttons.length ? ". Any other button needs the user." : ".";
   } else if (labels.length === 1) {
     note = 'AE painted this dialog itself; its only button "' + viaEscape[0] + '" is answered with Escape.';
   } else if (defaultName !== null) {
@@ -18453,6 +18525,7 @@ function normalizeRawDialog(raw, meta) {
       const btn = { name, automationId: "", enabled: true, source: "ocr" };
       if (name !== b.name) btn.raw_name = b.name;
       if (b.default !== void 0) btn.default = b.default;
+      if (pixels && [b.x, b.y, b.w, b.h].every((v) => Number.isFinite(v)) && b.w > 0 && b.h > 0) btn.box = { x: b.x, y: b.y, w: b.w, h: b.h };
       return btn;
     });
     defaultButton = analysis.default_index !== null ? buttons[analysis.default_index].name : null;
@@ -18575,7 +18648,7 @@ function runPowerShellScript(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve8) => {
+  return new Promise((resolve9) => {
     (0, import_node_child_process2.execFile)(
       powershellExe(),
       fullArgs,
@@ -18587,11 +18660,11 @@ function runPowerShellScript(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve8(outStr);
+          resolve9(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve8(
+        resolve9(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -18609,7 +18682,7 @@ function runMacScript(args) {
   if (!scriptPath) {
     return Promise.resolve(JSON.stringify({ ok: false, error: "ae_dialogs_mac_script_not_found" }));
   }
-  return new Promise((resolve8) => {
+  return new Promise((resolve9) => {
     (0, import_node_child_process2.execFile)(
       "osascript",
       ["-l", "JavaScript", scriptPath, ...args],
@@ -18617,11 +18690,11 @@ function runMacScript(args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve8(outStr);
+          resolve9(outStr);
           return;
         }
         const errMsg2 = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
-        resolve8(JSON.stringify({ ok: false, error: errMsg2 }));
+        resolve9(JSON.stringify({ ok: false, error: errMsg2 }));
       }
     );
   });
@@ -18783,6 +18856,10 @@ async function describeBlockingDialogs() {
     return [];
   }
 }
+function clickOf(b) {
+  if (!b.box) return null;
+  return { action: "click", pressed: b.name, x: Math.round(b.box.x + b.box.w / 2), y: Math.round(b.box.y + b.box.h / 2) };
+}
 function decidePaintedKey(buttons, want) {
   const wantL = psLabel(want);
   const idx2 = buttons.findIndex((b) => psLabel(b.name) === wantL);
@@ -18797,6 +18874,8 @@ function decidePaintedKey(buttons, want) {
   const found = buttons[idx2];
   if (CANCEL_LIKE.test(wantL)) {
     if (wantL !== "cancel" && buttons.some((b) => psLabel(b.name) === "cancel")) {
+      const click2 = clickOf(found);
+      if (click2) return click2;
       return {
         action: "refuse",
         error: "button_not_answerable",
@@ -18807,8 +18886,10 @@ function decidePaintedKey(buttons, want) {
   }
   let defaultIdx = buttons.findIndex((b) => b.default === true);
   if (defaultIdx === -1 && buttons.length === 1 && buttons[0].default === void 0) defaultIdx = 0;
+  if (defaultIdx === idx2 && OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name };
+  const click = clickOf(found);
+  if (click) return click;
   if (defaultIdx === idx2) {
-    if (OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name };
     return {
       action: "refuse",
       error: "button_not_answerable",
@@ -18921,13 +19002,16 @@ async function respondToDialog(args) {
                 };
               } else if (args.check) {
                 refuse2("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
-              } else if (decision.action === "enter" && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
+              } else if (decision.action === "click" && !d.window_rect) {
+                refuse2("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
+              } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(psLabel(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
                 refuse2(
                   "refused_destructive_dialog",
                   `the text of this dialog talks about replacing, overwriting, deleting, discarding or losing something, so OK on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else {
-                psArgs.push("-Key", decision.action);
+                if (decision.action === "click") psArgs.push("-Click", `${decision.x},${decision.y}`);
+                else psArgs.push("-Key", decision.action);
                 if (d.title === "") psArgs.push("-ExpectEmptyTitle");
                 else psArgs.push("-ExpectTitle", d.title);
                 if (d.window_rect) psArgs.push("-ExpectRect", d.window_rect);
@@ -18979,7 +19063,7 @@ async function respondToDialog(args) {
   if (ok && shown && res.method) {
     const said = shown.text.slice(0, RESULT_TEXT_CHARS);
     const pressed = res.pressed ?? args.button;
-    const message = closed ? `Pressed "${pressed}" (${res.method}) on the AE dialog "${shown.title}". It said: ${said} Tell the user what it said.` : `Sent the key (${res.method}) for "${pressed}" but the dialog "${shown.title}" did not close within 3 s. Nothing else was tried: ask the user. It said: ${said}`;
+    const message = closed ? `Pressed "${pressed}" (${res.method}) on the AE dialog "${shown.title}". It said: ${said} Tell the user what it said.` : res.method === "post_click" ? `Clicked "${pressed}" (${res.method}) on the AE dialog "${shown.title}" and it is still open after 3 s: that button may change the dialog rather than close it (list it again with ae_dialogs to see), or the click missed. Nothing else was tried. It said: ${said}` : `Sent the key (${res.method}) for "${pressed}" but the dialog "${shown.title}" did not close within 3 s. Nothing else was tried: ask the user. It said: ${said}`;
     return {
       ...parsed,
       dialog: { title: shown.title, text: said },
@@ -19026,7 +19110,7 @@ var init_dialogs = __esm({
     AeDialogRespondSchema = external_exports.object({
       handle: external_exports.number().int().positive().describe("NativeWindowHandle (HWND) of the dialog to respond to."),
       button: external_exports.string().min(1).describe(
-        "Exact button name (case-insensitive). A dialog with real buttons: pressed through UI Automation. An AE-painted dialog: its default button (default_button in ae_dialogs) or Cancel/No/Close."
+        "Exact button name (case-insensitive). A dialog with real buttons: pressed through UI Automation. An AE-painted dialog: any button in unattended.answerable of ae_dialogs."
       ),
       check: external_exports.string().min(1).optional().describe(
         "Optional checkbox name to toggle on before pressing the button."
@@ -19045,7 +19129,7 @@ var init_dialogs = __esm({
     dialogsTools = [
       {
         name: "ae_dialogs",
-        description: 'READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE\'s blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: "ocr"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (buttons[].default, default_button, default_source "ring" or "only_button"; null when no outline was found). For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, and the default button when it is OK/Yes/Continue. Look at the screenshot when in doubt. ' + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
+        description: 'READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE\'s blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: "ocr"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source "ring", "fill" or "only_button"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27\'s white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked). Look at the screenshot when in doubt. ' + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
         schema: AeDialogsSchema,
         handler: async (args) => {
           if (!dialogsSupported()) {
@@ -19062,7 +19146,7 @@ var init_dialogs = __esm({
       },
       {
         name: "ae_dialog_respond",
-        description: "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons) two answers are possible without focusing AE: Cancel/No/Close (sent as Escape) and the DEFAULT button (outlined in blue, see default_button in ae_dialogs; a lone button is its own default) when it is OK/Yes/Continue (sent as Enter). The dialog is read again just before the key and refused with dialog_changed when its title, text, buttons or default differ from what ae_dialogs showed. A button that is not the default returns button_not_default (with the default named), any other case button_not_answerable: both mean it was NOT pressed, so ask the user to click it. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
+        description: "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
         schema: AeDialogRespondSchema,
         handler: async (args, ctx) => {
           const out = await respondToDialog(args);
@@ -19171,9 +19255,9 @@ async function aeStatusWithin(ctx, ms) {
     });
   }
   let timer;
-  const late2 = new Promise((resolve8) => {
+  const late2 = new Promise((resolve9) => {
     timer = setTimeout(
-      () => resolve8({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
+      () => resolve9({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
       ms
     );
   });
@@ -19183,8 +19267,8 @@ async function aeStatusWithin(ctx, ms) {
     if (answer.environmentPending) {
       const left = Math.max(0, ms - (Date.now() - startedAt));
       let envTimer;
-      const envLate = new Promise((resolve8) => {
-        envTimer = setTimeout(() => resolve8({ error: "did not answer" }), left);
+      const envLate = new Promise((resolve9) => {
+        envTimer = setTimeout(() => resolve9({ error: "did not answer" }), left);
       });
       try {
         answer.environment = await Promise.race([answer.environmentPending, envLate]);
@@ -19428,12 +19512,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path64 = `keyframes[${key}].${field}`;
+    const path68 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path64);
+      unverified.push(path68);
       return;
     }
-    if (!same) mismatches.push({ path: path64, expected: want, actual: got, message: `Expected ${path64} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path68, expected: want, actual: got, message: `Expected ${path68} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -19561,8 +19645,8 @@ function curveToSides(snapshot, keys, curve) {
     } else {
       distances = Array.from({ length: dims }, (_, d) => (to[d] ?? 0) - (from[d] ?? 0));
     }
-    const speeds = (factor) => distances.map((dist) => {
-      const speed = factor * dist / duration;
+    const speeds = (factor) => distances.map((dist2) => {
+      const speed = factor * dist2 / duration;
       if (snap.isSpatial && speed < 0) {
         warnings.push(`Keys ${ai}-${bi}: a spatial speed can't go negative, so the anticipation was dropped.`);
         return 0;
@@ -19596,14 +19680,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path64 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path68 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path64,
+          path: path68,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path64} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path68} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -19634,13 +19718,13 @@ function typedTextChecks(set2, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path64 = `${group}.${key}`;
-      if (coveredPaths.includes(path64) || mixed.includes(path64) || got[key] === void 0) {
-        unverified.push(path64);
+      const path68 = `${group}.${key}`;
+      if (coveredPaths.includes(path68) || mixed.includes(path68) || got[key] === void 0) {
+        unverified.push(path68);
         continue;
       }
-      expected[path64] = value;
-      actual[path64] = got[key];
+      expected[path68] = value;
+      actual[path68] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -19795,17 +19879,17 @@ async function reloadFootage(args, ctx) {
               });
             }
           }
-          for (const failure2 of Array.isArray(written.failed) ? written.failed : []) {
+          for (const failure4 of Array.isArray(written.failed) ? written.failed : []) {
             mismatches.push({
-              path: `items[${failure2.item_id}].reload`,
+              path: `items[${failure4.item_id}].reload`,
               expected: "reloaded",
-              actual: failure2.error ?? "failed",
-              message: `Item ${failure2.item_id} (${failure2.name ?? "?"}) did not reload: ${failure2.error ?? "unknown error"}`
+              actual: failure4.error ?? "failed",
+              message: `Item ${failure4.item_id} (${failure4.name ?? "?"}) did not reload: ${failure4.error ?? "unknown error"}`
             });
           }
           return { mismatches, changed: reloadChanges(beforeItems, afterItems, reloaded) };
         },
-        (failure2) => ({ mismatches: [failure2], changed: [] })
+        (failure4) => ({ mismatches: [failure4], changed: [] })
       );
       return {
         op_id: opId,
@@ -20294,7 +20378,7 @@ var init_animate = __esm({
               const extrasCheck = checkAfterWrite(
                 opId,
                 () => keyExtrasMismatches(extras, keysUpdated, afterSnap.result),
-                (failure2) => ({ mismatches: [failure2], unverified: [] })
+                (failure4) => ({ mismatches: [failure4], unverified: [] })
               );
               let baseMismatches;
               if (curvePlan) {
@@ -20466,7 +20550,7 @@ var init_animate = __esm({
                   ...coveredByFirstRange("fauxBold", appliedRanges) ? ["typography.faux_bold"] : [],
                   ...coveredByFirstRange("fauxItalic", appliedRanges) ? ["typography.faux_italic"] : []
                 ]),
-                (failure2) => ({ expected: {}, actual: {}, unverified: [], failure: failure2 })
+                (failure4) => ({ expected: {}, actual: {}, unverified: [], failure: failure4 })
               );
               Object.assign(expectedCheck, typed.expected);
               Object.assign(actualCheck, typed.actual);
@@ -23330,10 +23414,10 @@ async function fitTemplateCaptions(ctx, args, captions, prefix, first) {
   const tpl = args.template;
   if (!tpl || !captions.length) return null;
   const out = { refit: [], template_overflow: [], warnings: [] };
-  const measure = async (lines, label2) => (await ctx.bridge.callHost("captionsTemplateMeasure", { comp_id: tpl.comp_id, texts: lines, label: label2 }, { label: `ae_captions(measure template, ${lines.length})`, mutates: true, toolName: "ae_captions" })).result;
+  const measure2 = async (lines, label2) => (await ctx.bridge.callHost("captionsTemplateMeasure", { comp_id: tpl.comp_id, texts: lines, label: label2 }, { label: `ae_captions(measure template, ${lines.length})`, mutates: true, toolName: "ae_captions" })).result;
   let m;
   try {
-    m = await measure(captions.map((c) => c.lines), "Measure template captions");
+    m = await measure2(captions.map((c) => c.lines), "Measure template captions");
   } catch (err) {
     out.warnings.push(`template fit skipped: could not measure the captions in the template (${err instanceof Error ? err.message : String(err)}).`);
     return out;
@@ -23359,7 +23443,7 @@ async function fitTemplateCaptions(ctx, args, captions, prefix, first) {
   let widths = m.widths;
   if (changed.length) {
     try {
-      const again = await measure(changed.map((i) => captions[i].lines), "Measure re-broken template captions");
+      const again = await measure2(changed.map((i) => captions[i].lines), "Measure re-broken template captions");
       widths = [...m.widths];
       changed.forEach((i, k) => widths[i] = again.widths[k]);
     } catch {
@@ -23944,7 +24028,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
 --${boundary}--\r
 `, "utf8");
       if (signalLike?.aborted) throw new TranscribeError("upload_failed", "Cancelled before the upload started");
-      const { status, body } = await new Promise((resolve8, reject) => {
+      const { status, body } = await new Promise((resolve9, reject) => {
         let settled = false;
         const fail6 = (err) => {
           if (settled) return;
@@ -23970,7 +24054,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
             res.on("end", () => {
               if (settled) return;
               settled = true;
-              resolve8({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+              resolve9({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
             });
           }
         );
@@ -24031,8 +24115,8 @@ var init_transcribe = __esm({
       code;
       status;
     };
-    defaultExecFile = (file, args) => new Promise((resolve8, reject) => {
-      childProcess2.execFile(file, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve8(String(stdout)));
+    defaultExecFile = (file, args) => new Promise((resolve9, reject) => {
+      childProcess2.execFile(file, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve9(String(stdout)));
     });
     defaultReadFile = (p) => {
       try {
@@ -24463,12 +24547,12 @@ async function analyzeAudio(mono, sampleRate, opts = {}) {
     const last = onsets[onsets.length - 1].time;
     const periodSec = est.period / frameRate;
     beats = (await trackBeats(norm4, est.period)).map((t) => t * hop / sampleRate).filter((t) => t >= first - periodSec / 2 && t <= last + periodSec / 2).map(round32);
-    const near10 = beats.filter((b) => onsets.some((o) => Math.abs(o.time - b) <= 0.07)).length;
+    const near11 = beats.filter((b) => onsets.some((o) => Math.abs(o.time - b) <= 0.07)).length;
     tempo = {
       bpm: Math.round(60 / periodSec * 10) / 10,
       period: round32(periodSec),
       confidence: round32(est.confidence),
-      beats_on_onsets: beats.length ? round32(near10 / beats.length) : 0
+      beats_on_onsets: beats.length ? round32(near11 / beats.length) : 0
     };
   }
   const hits = [...onsets].sort((a, b) => b.level_db - a.level_db || b.strength - a.strength).slice(0, opts.hits ?? 20);
@@ -24518,7 +24602,7 @@ var init_audio = __esm({
     SILENCE_DB = -50;
     ONSET_FLOOR_DB = -60;
     YIELD_EVERY = 2048;
-    yieldToLoop = () => new Promise((resolve8) => setImmediate(resolve8));
+    yieldToLoop = () => new Promise((resolve9) => setImmediate(resolve9));
     MAX_LEVEL_POINTS = 500;
     toDb = (x) => Math.round(20 * Math.log10(Math.max(x, 1e-10)) * 10) / 10;
     round32 = (x) => Math.round(x * 1e3) / 1e3;
@@ -24903,7 +24987,7 @@ async function footageShortcut(ctx, args, info, base, maxBytes) {
   const to = l.out_point - l.start_time;
   const dur = s.footage_duration;
   const trimmed = from > 1e-3 || dur !== void 0 && to < dur - 1e-3;
-  const r313 = (x) => Math.round(x * 1e3) / 1e3;
+  const r314 = (x) => Math.round(x * 1e3) / 1e3;
   let defaultDir;
   try {
     defaultDir = args.out_path ? path24.dirname(args.out_path) : captionsFolderFor(info.project_path);
@@ -24917,13 +25001,13 @@ async function footageShortcut(ctx, args, info, base, maxBytes) {
       init: {
         ...base,
         // Word times in the file plus the layer's start time are comp times.
-        offset: r313(l.start_time),
+        offset: r314(l.start_time),
         stem: fileStem(info.name),
         defaultDir,
         outPath: args.out_path,
         source: "footage_file",
-        extra: { source_file: file, layer: { name: l.name, start_time: r313(l.start_time), in_point: r313(l.in_point), out_point: r313(l.out_point) } },
-        ...trimmed ? { window: { from_s: r313(from), to_s: r313(to) } } : {}
+        extra: { source_file: file, layer: { name: l.name, start_time: r314(l.start_time), in_point: r314(l.in_point), out_point: r314(l.out_point) } },
+        ...trimmed ? { window: { from_s: r314(from), to_s: r314(to) } } : {}
       }
     }
   };
@@ -24941,11 +25025,11 @@ function createTranscribeTools(options = {}) {
   const jobs = /* @__PURE__ */ new Map();
   let seq = 0;
   const sleep4 = (ms) => new Promise((r) => setTimeout(r, ms));
-  function newJob(init, run, id) {
+  function newJob(init, run2, id) {
     const job = { ...init, id: id ?? `tr_${stamp()}_${++seq}`, state: "rendering", done: Promise.resolve() };
     job.done = (async () => {
       try {
-        job.result = await run(job);
+        job.result = await run2(job);
         job.state = job.result.ok === true ? "done" : "failed";
       } catch (err) {
         job.state = "failed";
@@ -25158,14 +25242,14 @@ var init_transcribe2 = __esm({
 });
 
 // src/caption-formats.ts
-function formatTime(seconds, sep7) {
+function formatTime(seconds, sep8) {
   const total2 = toMs(seconds);
   const ms = total2 % 1e3;
   const s = Math.floor(total2 / 1e3) % 60;
   const m = Math.floor(total2 / 6e4) % 60;
   const h = Math.floor(total2 / 36e5);
   const p = (n, w) => String(n).padStart(w, "0");
-  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep7}${p(ms, 3)}`;
+  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep8}${p(ms, 3)}`;
 }
 function timesOf(c) {
   const a = toMs(c.start);
@@ -26778,7 +26862,7 @@ var init_fittext = __esm({
               }
             });
             if (items.length === 0) break;
-            const run = () => runGuardedWrite(ctx, {
+            const run2 = () => runGuardedWrite(ctx, {
               toolName: "ae_fit_text",
               label: `ae_fit_text(pass ${pass}, ${items.length} layer${items.length === 1 ? "" : "s"})`,
               expect: args.expect,
@@ -26799,10 +26883,10 @@ var init_fittext = __esm({
             });
             let out;
             if (pass === 1) {
-              out = await run();
+              out = await run2();
             } else {
               try {
-                out = await run();
+                out = await run2();
               } catch (err) {
                 const message = err instanceof Error ? err.message : String(err);
                 passError = { pass, message };
@@ -28033,11 +28117,11 @@ function areaSpans(srcLen, dstLen) {
     const s1 = Math.min(srcLen, (d + 1) * ratio);
     const start = Math.floor(s0);
     const end = Math.min(srcLen, Math.ceil(s1));
-    const weights = [];
+    const weights2 = [];
     for (let s = start; s < end; s++) {
-      weights.push(Math.min(s + 1, s1) - Math.max(s, s0));
+      weights2.push(Math.min(s + 1, s1) - Math.max(s, s0));
     }
-    spans.push({ start, weights, norm: s1 - s0 });
+    spans.push({ start, weights: weights2, norm: s1 - s0 });
   }
   return spans;
 }
@@ -28281,11 +28365,11 @@ function regionStats(src, x0, y0, x1, y1) {
   const pixels = (bx - ax) * (by - ay);
   const mean3 = a > 0 ? [clamp255(r / a), clamp255(g / a), clamp255(b / a)] : [0, 0, 0];
   const hex4 = "#" + mean3.map((v) => v.toString(16).padStart(2, "0")).join("");
-  const luma = (0.2126 * mean3[0] + 0.7152 * mean3[1] + 0.0722 * mean3[2]) / 255;
+  const luma2 = (0.2126 * mean3[0] + 0.7152 * mean3[1] + 0.0722 * mean3[2]) / 255;
   return {
     mean_rgb: mean3,
     hex: hex4,
-    luma: Math.round(luma * 1e3) / 1e3,
+    luma: Math.round(luma2 * 1e3) / 1e3,
     alpha_mean: pixels > 0 ? Math.round(a / pixels * 1e3) / 1e3 : 0,
     pixels
   };
@@ -28408,8 +28492,8 @@ function isSequencePath(p) {
   return /\[#+\]/.test(path26.basename(p.replace(/\\/g, "/")));
 }
 function joinOutput(dir, name) {
-  const sep7 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
-  return dir.replace(/[\\/]+$/, "") + sep7 + name;
+  const sep8 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.replace(/[\\/]+$/, "") + sep8 + name;
 }
 function dateStamp(now) {
   const d = new Date(now);
@@ -28776,12 +28860,12 @@ function driveLetterOf(p) {
   const m = /^([A-Za-z]):[\\/]/.exec(p);
   return m ? m[1].toUpperCase() : null;
 }
-async function getFreeBytes(dir, platform = process.platform, run = defaultRunFile) {
+async function getFreeBytes(dir, platform = process.platform, run2 = defaultRunFile) {
   try {
     if (platform === "win32") {
       const letter = driveLetterOf(dir);
       if (!letter) return null;
-      const out = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${letter}).Free`]);
+      const out = await run2(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${letter}).Free`]);
       const text = out.trim();
       if (!/^\d+$/.test(text)) return null;
       const n = Number(text);
@@ -28789,7 +28873,7 @@ async function getFreeBytes(dir, platform = process.platform, run = defaultRunFi
     }
     let probe = dir;
     while (probe && !fs24.existsSync(probe) && path26.dirname(probe) !== probe) probe = path26.dirname(probe);
-    return parseDfAvailableBytes(await run("df", ["-Pk", probe]));
+    return parseDfAvailableBytes(await run2("df", ["-Pk", probe]));
   } catch {
     return null;
   }
@@ -28948,7 +29032,7 @@ function createRenderbatch(options = {}) {
     }
     return runnerInstance;
   };
-  const queued10 = (err, opId) => {
+  const queued11 = (err, opId) => {
     if (err instanceof QueueWaitError) throw new BridgeError({ kind: "queued", op_id: opId, message: err.message });
     throw err;
   };
@@ -29097,7 +29181,7 @@ function createRenderbatch(options = {}) {
             return { ok: true, project_path: projectPath, aerenderBin, items, warnings, preflight, project_sig: projectSig, sequence_prep: sequencePrep };
           });
         } catch (err) {
-          return queued10(err, opId);
+          return queued11(err, opId);
         }
         if (!ready.ok) return ready;
         let sequenceCheck;
@@ -29264,7 +29348,7 @@ function createRenderbatch(options = {}) {
             }
           });
         } catch (err) {
-          return queued10(err, opId);
+          return queued11(err, opId);
         }
         if (!fs24.existsSync(batch.frozen_project)) {
           return { ok: false, error: "frozen_project_missing", applied: false, message: `The frozen project copy ${batch.frozen_project} is gone; start a new batch.` };
@@ -29438,8 +29522,8 @@ var init_renderbatch = __esm({
     });
     clip2 = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
     errText = (e) => clip2(e instanceof Error ? e.message : String(e));
-    defaultRunFile = (file, args) => new Promise((resolve8, reject) => {
-      childProcess3.execFile(file, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve8(String(stdout)));
+    defaultRunFile = (file, args) => new Promise((resolve9, reject) => {
+      childProcess3.execFile(file, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve9(String(stdout)));
     });
     BatchStore = class {
       constructor(dir) {
@@ -30844,7 +30928,7 @@ function planStart(queue2, overwrite, live = [], only) {
       message: `The Render Queue read stopped at ${queue2.items.length} of ${queue2.numItems} items, so the rest were not checked and render() would still render them. Nothing was started. Remove or unqueue items first.`
     });
   }
-  let queued10 = queue2.items.filter((i) => i.status === "queued");
+  let queued11 = queue2.items.filter((i) => i.status === "queued");
   if (only) {
     const chosen = [];
     const seenIdx = /* @__PURE__ */ new Set();
@@ -30875,7 +30959,7 @@ function planStart(queue2, overwrite, live = [], only) {
       }
       chosen.push(it);
     });
-    queued10 = chosen;
+    queued11 = chosen;
     for (const it of queue2.items) {
       if (it.status !== "queued" || chosen.includes(it)) continue;
       hold.push({
@@ -30895,16 +30979,16 @@ function planStart(queue2, overwrite, live = [], only) {
       });
     }
   }
-  if (queued10.length === 0 && !only) {
+  if (queued11.length === 0 && !only) {
     refusals.push({
       code: "nothing_queued",
       message: "No Render Queue item is QUEUED, so Render would do nothing. Queue one with ae_render_queue_edit (queued: true) or add one with ae_render_queue_add. A finished (DONE) item cannot be queued again (After Effects locks it): make a fresh copy of it with ae_render_queue_duplicate."
     });
   }
-  if (queued10.length > MAX_ITEMS2) {
+  if (queued11.length > MAX_ITEMS2) {
     refusals.push({
       code: "too_many_items",
-      message: `${queued10.length} items are QUEUED; this tool checks and reports at most ${MAX_ITEMS2}, and render() renders all of them. Nothing was started. Unqueue some items.`
+      message: `${queued11.length} items are QUEUED; this tool checks and reports at most ${MAX_ITEMS2}, and render() renders all of them. Nothing was started. Unqueue some items.`
     });
   }
   const seen = /* @__PURE__ */ new Map();
@@ -30917,7 +31001,7 @@ function planStart(queue2, overwrite, live = [], only) {
   if (liveUnknown) {
     refusals.push({ code: "output_in_use", message: `${liveUnknown} is running, so its outputs are not known and could be the same files. Wait for it or cancel it. Nothing was started.` });
   }
-  for (const it of queued10.slice(0, MAX_ITEMS2)) {
+  for (const it of queued11.slice(0, MAX_ITEMS2)) {
     const job = { index: it.index, comp_id: it.comp_id, comp_name: it.comp_name, outputs: [] };
     if (it.output_modules_truncated === true) {
       refusals.push({
@@ -31408,19 +31492,19 @@ function readAmePreset(home = process.env["USERPROFILE"] ?? process.env["HOME"] 
       const id = /<key>Preset Preference<\/key>\s*<ustring>([0-9a-fA-F-]{36})<\/ustring>/.exec(xml)?.[1];
       if (!id) continue;
       for (const cacheName of ["PresetUserCache.xml", "PresetCache.xml"]) {
-        let cache;
+        let cache2;
         try {
           const cp = path28.join(dir, cacheName);
           if (fs26.statSync(cp).size > 2e7) continue;
-          cache = fs26.readFileSync(cp, "utf8");
+          cache2 = fs26.readFileSync(cp, "utf8");
         } catch {
           continue;
         }
-        const at = cache.toLowerCase().indexOf(`<presetid>${id.toLowerCase()}</presetid>`);
+        const at = cache2.toLowerCase().indexOf(`<presetid>${id.toLowerCase()}</presetid>`);
         if (at < 0) continue;
-        const start = cache.lastIndexOf("<Key ", at);
-        const end = cache.indexOf("</Key>", at);
-        const block = start >= 0 && end > start ? cache.slice(start, end) : "";
+        const start = cache2.lastIndexOf("<Key ", at);
+        const end = cache2.indexOf("</Key>", at);
+        const block = start >= 0 && end > start ? cache2.slice(start, end) : "";
         let name = /<PresetName>([\s\S]*?)<\/PresetName>/.exec(block)?.[1]?.trim();
         const loc = name ? /^\(\$\$\$\/[^=]*=([\s\S]*)\)$/.exec(name) : null;
         if (loc?.[1]) name = loc[1];
@@ -31937,8 +32021,8 @@ var init_rqrender = __esm({
       /** Outputs that running aerender jobs and batches are going to write. */
       liveOutputs: () => liveOutputsFrom(getDefaultAerenderRegistry()),
       /** One macrotask, so the tool's reply is sent before the render eval is. */
-      defer: () => new Promise((resolve8) => setTimeout(resolve8, 0)),
-      sleep: (ms) => new Promise((resolve8) => setTimeout(resolve8, ms)),
+      defer: () => new Promise((resolve9) => setTimeout(resolve9, 0)),
+      sleep: (ms) => new Promise((resolve9) => setTimeout(resolve9, ms)),
       now: () => Date.now(),
       /** Is Adobe Media Encoder installed? (folder "Adobe Media Encoder*" under Program Files\Adobe, or /Applications). */
       ameInstalled: () => ameInstalledOnDisk(),
@@ -32194,9 +32278,9 @@ var init_rqrender = __esm({
             ctx.queue.rejectWaiting(() => new BridgeError({ kind: "queued", message: renderGateMessage({ ...info, state: "rendering" }) }));
             const timeoutMs = renderTimeoutMs(maxHours);
             handedOff = true;
-            const run = runRenderJob({ ctx, store, jobId, opId, lease, timeoutMs, items: plan2.items, ...only ? { expectedQueued: plan2.items.length } : {} });
-            store.trackSettled(jobId, run);
-            void run.catch(() => void 0);
+            const run2 = runRenderJob({ ctx, store, jobId, opId, lease, timeoutMs, items: plan2.items, ...only ? { expectedQueued: plan2.items.length } : {} });
+            store.trackSettled(jobId, run2);
+            void run2.catch(() => void 0);
             return {
               ok: true,
               started: true,
@@ -32463,7 +32547,7 @@ function analyzeDecodedFrame(png, meta) {
   if (isBlank2) flags.push("blank");
   if (isBlack) flags.push("black");
   if (isTransparent) flags.push("transparent");
-  const round42 = (n) => Math.round(n * 1e4) / 1e4;
+  const round43 = (n) => Math.round(n * 1e4) / 1e4;
   return {
     index: meta.index,
     path: meta.path,
@@ -32476,10 +32560,10 @@ function analyzeDecodedFrame(png, meta) {
     is_uniform: isUniform,
     flags,
     mean_rgba: [
-      round42(sumR / (totalPixels * 255)),
-      round42(sumG / (totalPixels * 255)),
-      round42(sumB / (totalPixels * 255)),
-      round42(sumA / (totalPixels * 255))
+      round43(sumR / (totalPixels * 255)),
+      round43(sumG / (totalPixels * 255)),
+      round43(sumB / (totalPixels * 255)),
+      round43(sumA / (totalPixels * 255))
     ]
   };
 }
@@ -32541,12 +32625,12 @@ function compareDecodedFrames(pngA, pngB, options = {}) {
         diffPng.data[i + 2] = intensity;
         diffPng.data[i + 3] = 255;
       } else {
-        const luma = Math.round(
+        const luma2 = Math.round(
           (dataA[i] * 0.299 + dataA[i + 1] * 0.587 + dataA[i + 2] * 0.114) * 0.25
         );
-        diffPng.data[i] = luma;
-        diffPng.data[i + 1] = luma;
-        diffPng.data[i + 2] = luma;
+        diffPng.data[i] = luma2;
+        diffPng.data[i + 1] = luma2;
+        diffPng.data[i + 2] = luma2;
         diffPng.data[i + 3] = 255;
       }
     }
@@ -34183,10 +34267,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path64, l, duration) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path64}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path68, l, duration) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path68}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration === "number") {
-    expectThat(m, l.out_point >= duration - 0.05, `${path64}.out_point`, duration, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration - 0.05, `${path68}.out_point`, duration, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -34281,28 +34365,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close2(got, want);
   };
   for (const c of w.changes) {
-    const path64 = `camera.${c.key}`;
+    const path68 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path64, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path68, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path64, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path68, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path64, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path68, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path64}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path68}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path64}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path68}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path64, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path68, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -34637,27 +34721,27 @@ function rankExplanation(raw) {
   const findings = list2.map((f) => ({ ...f, fix: FIX_HINTS[f.id] })).sort((a, b) => (SEVERITY_RANK2[a.severity] ?? 9) - (SEVERITY_RANK2[b.severity] ?? 9) || a.order - b.order);
   const counts = { blocks: 0, likely: 0, possible: 0, info: 0 };
   for (const f of findings) if (f.severity in counts) counts[f.severity]++;
-  let verdict;
+  let verdict2;
   let headline;
   if (raw.layer === void 0) {
-    verdict = "point_only";
+    verdict2 = "point_only";
     const at = raw.at_point;
     const top = at?.candidates?.find((c) => c.index === at.topmost_rendering);
     headline = top ? `The topmost layer that renders at that point is ${top.index} (${top.name}).` : (at?.candidates?.length ?? 0) > 0 ? "Layers sit under that point, but none of them renders at this time." : "No 2D layer's box holds that point at this time.";
   } else if (counts.blocks > 0) {
-    verdict = "hidden";
+    verdict2 = "hidden";
     headline = `Hidden: ${findings[0].title}.`;
   } else if (counts.likely > 0) {
-    verdict = "probably_hidden_or_wrong";
+    verdict2 = "probably_hidden_or_wrong";
     headline = `Probably the cause: ${findings[0].title}.`;
   } else if (counts.possible > 0) {
-    verdict = "visible_with_possible_causes";
+    verdict2 = "visible_with_possible_causes";
     headline = `Nothing stops it from rendering; it may look wrong because: ${findings[0].title}.`;
   } else {
-    verdict = "no_cause_found";
+    verdict2 = "no_cause_found";
     headline = "No cause found in the DOM. If it still does not show, confirm with ae_explain_layer_proof or look at the frame with ae_snapshot_frame.";
   }
-  return { ...raw, verdict, headline, counts, findings };
+  return { ...raw, verdict: verdict2, headline, counts, findings };
 }
 function regionToPixels(region, compSize, frame) {
   if (!region || region.length < 4 || !compSize || compSize.length < 2 || compSize[0] <= 0 || compSize[1] <= 0) return null;
@@ -34924,11 +35008,11 @@ var init_explain = __esm({
               } finally {
                 endInflight(opId);
               }
-              const { value: after, failure: failure2 } = await readAfterWrite(opId, () => read3("after"));
-              const custom2 = [...failure2 ? [failure2] : [], ...proofMismatches(before, failure2 ? null : after, cleanupError, copyId)];
+              const { value: after, failure: failure4 } = await readAfterWrite(opId, () => read3("after"));
+              const custom2 = [...failure4 ? [failure4] : [], ...proofMismatches(before, failure4 ? null : after, cleanupError, copyId)];
               const receipt = buildReceipt({ before, after, customMismatches: custom2 });
-              await noteAfterWrite(ctx, note, { skipRead: !!failure2 });
-              const verdict = proofVerdict(args.suspect, diff, proofError, scope);
+              await noteAfterWrite(ctx, note, { skipRead: !!failure4 });
+              const verdict2 = proofVerdict(args.suspect, diff, proofError, scope);
               return {
                 op_id: opId,
                 applied: true,
@@ -34944,8 +35028,8 @@ var init_explain = __esm({
                   diff_scope: scope,
                   ...proofError ? { error: proofError } : {}
                 },
-                verdict: verdict.verdict,
-                explanation: verdict.explanation,
+                verdict: verdict2.verdict,
+                explanation: verdict2.explanation,
                 checkpoint,
                 receipt,
                 ...sessionFields
@@ -35524,8 +35608,8 @@ function moves(tweens, frame) {
 function easeMonotony(tweens, infos, spec, frame) {
   if (spec.register === "handmade") return [];
   const staggerExtras = /* @__PURE__ */ new Set();
-  for (const run of staggerRuns(tweens, infos, spec, frame)) {
-    [...run.members].sort((a, b) => a.start - b.start).slice(1).forEach((t) => staggerExtras.add(t));
+  for (const run2 of staggerRuns(tweens, infos, spec, frame)) {
+    [...run2.members].sort((a, b) => a.start - b.start).slice(1).forEach((t) => staggerExtras.add(t));
   }
   const pool = moves(tweens, frame).filter((t) => !staggerExtras.has(t));
   const used = /* @__PURE__ */ new Set();
@@ -35557,22 +35641,22 @@ function entranceExit(layerTweens, info, frame) {
   if (!mt.length) return {};
   const inP = info?.in_point ?? null;
   const outP = info?.out_point ?? null;
-  const near10 = 0.5;
+  const near11 = 0.5;
   let entrance = mt.find((t) => {
-    if (inP !== null && t.start <= inP + near10) return true;
+    if (inP !== null && t.start <= inP + near11) return true;
     return t.cls === "opacity" && (t.prop.samples.values[0]?.[0] ?? 100) <= 5 && t === mt[0];
   });
   let exit;
   for (let i = mt.length - 1; i >= 0; i--) {
     const t = mt[i];
     const fadesOut = t.cls === "opacity" && (t.prop.samples.values[t.prop.samples.values.length - 1]?.[0] ?? 100) <= 5;
-    if (outP !== null && t.end >= outP - near10 || fadesOut) {
+    if (outP !== null && t.end >= outP - near11 || fadesOut) {
       exit = t;
       break;
     }
   }
   if (entrance && exit && (entrance === exit || Math.abs(entrance.start - exit.start) <= frame)) {
-    if (inP !== null && entrance.start <= inP + near10) exit = void 0;
+    if (inP !== null && entrance.start <= inP + near11) exit = void 0;
     else entrance = void 0;
   }
   return { entrance, exit };
@@ -35677,16 +35761,16 @@ function siblingRuns(tweens, infos, frame) {
   return runs;
 }
 function staggerRuns(tweens, infos, spec, frame) {
-  return siblingRuns(tweens, infos, frame).filter((run) => {
-    const starts = run.members.map((t) => t.start);
+  return siblingRuns(tweens, infos, frame).filter((run2) => {
+    const starts = run2.members.map((t) => t.start);
     const spread = Math.max(...starts) - Math.min(...starts);
     return spread > frame && spread <= 2 * spec.stagger_ms.group_total_max / 1e3;
   });
 }
 function stagger(tweens, infos, spec, frame) {
   const out = [];
-  for (const run of siblingRuns(tweens, infos, frame)) {
-    const byStart = [...run.members].sort((a, b) => a.start - b.start);
+  for (const run2 of siblingRuns(tweens, infos, frame)) {
+    const byStart = [...run2.members].sort((a, b) => a.start - b.start);
     const starts = byStart.map((t) => t.start);
     const spread = starts[starts.length - 1] - starts[0];
     if (spread <= frame) continue;
@@ -35696,7 +35780,7 @@ function stagger(tweens, infos, spec, frame) {
     const limit = spec.stagger_ms.group_total_max / 1e3;
     if (spread > limit + 1e-6) {
       out.push(
-        finding(byStart[0], spread > 2 * limit ? "medium" : "low", "stagger_spread", `Siblings ${names} (${propLabel(byStart[0])}) start over ${r24(spread)}s; the ${spec.register} stagger budget is ${limit}s for the group. The last items arrive after the viewer has stopped waiting; shorten the offset to about ${Math.round(limit / (run.members.length - 1) * 1e3)} ms.`)
+        finding(byStart[0], spread > 2 * limit ? "medium" : "low", "stagger_spread", `Siblings ${names} (${propLabel(byStart[0])}) start over ${r24(spread)}s; the ${spec.register} stagger budget is ${limit}s for the group. The last items arrive after the viewer has stopped waiting; shorten the offset to about ${Math.round(limit / (run2.members.length - 1) * 1e3)} ms.`)
       );
     }
     if (Math.max(...gaps) - Math.min(...gaps) > Math.max(frame, 0.35 * mean3)) {
@@ -35723,10 +35807,10 @@ function density(tweens, input, infos, spec, frame) {
   }
   const elementOf = /* @__PURE__ */ new Map();
   const runSize = /* @__PURE__ */ new Map();
-  for (const run of staggerRuns(tweens, infos, spec, frame)) {
-    const lead = run.members[0].layer.id;
-    run.members.forEach((t) => elementOf.set(t.layer.id, lead));
-    runSize.set(lead, run.members.length);
+  for (const run2 of staggerRuns(tweens, infos, spec, frame)) {
+    const lead = run2.members[0].layer.id;
+    run2.members.forEach((t) => elementOf.set(t.layer.id, lead));
+    runSize.set(lead, run2.members.length);
   }
   const elem = (t) => elementOf.get(t.layer.id) ?? t.layer.id;
   for (const [parent, group] of byParent) {
@@ -36137,14 +36221,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path64, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path68, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path64 }
+    property: { name: s.property.name, path: path68 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -36152,7 +36236,7 @@ function reviewProperty(s, analysis, speeds, path64, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path64,
+      path: path68,
       keys,
       ease: easeArg,
       ...extra2,
@@ -37000,11 +37084,11 @@ function buildActions(raw) {
   const dur = raw.comp.duration;
   for (const l of raw.layers) {
     if (!l.enabled || !VISIBLE_ROLES.has(l.role)) continue;
-    const near10 = (t) => actions.some((a) => a.layer === l.index && (Math.abs(a.start - t) <= 0.1 || Math.abs(a.end - t) <= 0.1));
-    if (l.in_point > 0.05 && l.in_point < dur && !near10(l.in_point)) {
+    const near11 = (t) => actions.some((a) => a.layer === l.index && (Math.abs(a.start - t) <= 0.1 || Math.abs(a.end - t) <= 0.1));
+    if (l.in_point > 0.05 && l.in_point < dur && !near11(l.in_point)) {
       actions.push({ layer: l.index, name: l.name, verb: "enters", start: l.in_point, end: l.in_point });
     }
-    if (l.out_point < dur - 0.05 && l.out_point > 0 && !near10(l.out_point)) {
+    if (l.out_point < dur - 0.05 && l.out_point > 0 && !near11(l.out_point)) {
       actions.push({ layer: l.index, name: l.name, verb: "leaves", start: l.out_point, end: l.out_point });
     }
   }
@@ -37761,13 +37845,13 @@ function measureFrame(png, index2 = 0) {
       const g = data[i + 1];
       const b = data[i + 2];
       const a = data[i + 3];
-      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      lumaSum += luma * a / 255;
+      const luma2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      lumaSum += luma2 * a / 255;
       if (a >= 250 && (r >= 254 || g >= 254 || b >= 254)) clip7++;
       const inLeft = x < bx;
       const inRight = x >= w - bx;
       if (inTop || inBottom || inLeft || inRight) {
-        const content = a >= 32 && luma >= 12;
+        const content = a >= 32 && luma2 >= 12;
         if (content) {
           if (inTop) top++;
           if (inBottom) bottom++;
@@ -37778,18 +37862,18 @@ function measureFrame(png, index2 = 0) {
     }
   }
   const total2 = Math.max(1, w * h);
-  const round42 = (n) => Math.round(n * 1e4) / 1e4;
+  const round43 = (n) => Math.round(n * 1e4) / 1e4;
   return {
     hash: crypto12.createHash("md5").update(data).digest("hex"),
     kind,
     flags: analysis.flags,
-    mean_luma: round42(lumaSum / (255 * total2)),
-    clip_frac: round42(clip7 / total2),
+    mean_luma: round43(lumaSum / (255 * total2)),
+    clip_frac: round43(clip7 / total2),
     edges: {
-      top: round42(top / Math.max(1, by * w)),
-      bottom: round42(bottom / Math.max(1, by * w)),
-      left: round42(left / Math.max(1, bx * h)),
-      right: round42(right / Math.max(1, bx * h))
+      top: round43(top / Math.max(1, by * w)),
+      bottom: round43(bottom / Math.max(1, by * w)),
+      left: round43(left / Math.max(1, bx * h)),
+      right: round43(right / Math.max(1, bx * h))
     },
     width: w,
     height: h
@@ -37873,40 +37957,40 @@ function analyzePairs(pairs2, ctx) {
   const n = pairs2.length;
   if (n === 0) return out;
   const rangeLen = Math.max(fd, ctx.rangeEnd - ctx.rangeStart);
-  for (const run of runsOf(pairs2, pairKind)) {
-    const first = pairs2[run.from];
-    const last = pairs2[run.to];
-    const atEnd = run.from === 0 || run.to === n - 1;
-    const count = run.to - run.from + 1;
+  for (const run2 of runsOf(pairs2, pairKind)) {
+    const first = pairs2[run2.from];
+    const last = pairs2[run2.to];
+    const atEnd = run2.from === 0 || run2.to === n - 1;
+    const count = run2.to - run2.from + 1;
     let severity2;
-    const whole = run.from === 0 && run.to === n - 1;
+    const whole = run2.from === 0 && run2.to === n - 1;
     const span = last.b_time + fd - first.a_time;
-    if (run.key === "blank") severity2 = atEnd ? "warn" : "info";
+    if (run2.key === "blank") severity2 = atEnd ? "warn" : "info";
     else if (!atEnd) severity2 = "warn";
     else if (whole) severity2 = "fail";
-    else if (run.from === 0 && run.key === "transparent") severity2 = "warn";
+    else if (run2.from === 0 && run2.key === "transparent") severity2 = "warn";
     else severity2 = span >= th.black_min_seconds ? "fail" : "warn";
     let where = `from ${secs2(first.a_time)} to ${secs2(last.b_time)}`;
     if (whole) where = "across the whole checked range";
-    else if (run.to === n - 1) where = `from ${secs2(first.a_time)} to the end of the range`;
-    else if (run.from === 0) where = `from the start of the range to ${secs2(last.b_time)}`;
+    else if (run2.to === n - 1) where = `from ${secs2(first.a_time)} to the end of the range`;
+    else if (run2.from === 0) where = `from the start of the range to ${secs2(last.b_time)}`;
     out.push({
-      kind: run.key,
+      kind: run2.key,
       severity: severity2,
       time: first.a_time,
       end_time: last.b_time + fd,
-      message: `Frames are ${KIND_TEXT[run.key]} ${where} (${count} sample point${count === 1 ? "" : "s"}).`,
+      message: `Frames are ${KIND_TEXT[run2.key]} ${where} (${count} sample point${count === 1 ? "" : "s"}).`,
       tiles: [first.a_pos, last.b_pos]
     });
   }
   const frozenHash = (p) => pairKind(p) === null && p.a.hash === p.b.hash ? p.a.hash : null;
-  for (const run of runsOf(pairs2, frozenHash)) {
-    if (run.to === run.from) continue;
-    const first = pairs2[run.from];
-    const last = pairs2[run.to];
+  for (const run2 of runsOf(pairs2, frozenHash)) {
+    if (run2.to === run2.from) continue;
+    const first = pairs2[run2.from];
+    const last = pairs2[run2.to];
     const span = last.b_time + fd - first.a_time;
     if (span < th.frozen_min_seconds) continue;
-    const toEnd = run.to === n - 1;
+    const toEnd = run2.to === n - 1;
     const whole = span >= 0.9 * rangeLen;
     let severity2 = "info";
     if (toEnd || whole) severity2 = "warn";
@@ -38149,7 +38233,7 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
     })
   );
   findings.sort((a, b) => SEVERITY_ORDER2[a.severity] - SEVERITY_ORDER2[b.severity] || (a.time ?? 0) - (b.time ?? 0));
-  const verdict = verdictOf(findings);
+  const verdict2 = verdictOf(findings);
   const curve = measured.pairs.map((p) => ({ time: p.a_time, diff: p.mean_abs_diff, luma: p.a.mean_luma }));
   const bad4 = findings.filter((f) => f.severity !== "info" && f.time !== void 0).map((f) => f.time);
   fs36.mkdirSync(framesDir, { recursive: true });
@@ -38198,8 +38282,8 @@ function finish(args, prep, plan2, cap2, extraFindings, framesDir) {
   return {
     ok: true,
     mode: prep.mode,
-    verdict,
-    summary: verdict === "pass" ? `No problems found in ${measured.pairs.length} sampled frame pair${measured.pairs.length === 1 ? "" : "s"}.` : `${count("fail")} failure${count("fail") === 1 ? "" : "s"}, ${count("warn")} warning${count("warn") === 1 ? "" : "s"}, ${count("info")} note${count("info") === 1 ? "" : "s"} in ${measured.pairs.length} sampled frame pair${measured.pairs.length === 1 ? "" : "s"}.`,
+    verdict: verdict2,
+    summary: verdict2 === "pass" ? `No problems found in ${measured.pairs.length} sampled frame pair${measured.pairs.length === 1 ? "" : "s"}.` : `${count("fail")} failure${count("fail") === 1 ? "" : "s"}, ${count("warn")} warning${count("warn") === 1 ? "" : "s"}, ${count("info")} note${count("info") === 1 ? "" : "s"} in ${measured.pairs.length} sampled frame pair${measured.pairs.length === 1 ? "" : "s"}.`,
     ...prep.subject,
     range: { start: prep.start, end: prep.end, frames: frameCount, frame_duration: prep.frameDuration, fps: round22(prep.fps) },
     coverage: {
@@ -38228,7 +38312,7 @@ async function scrubComp(args, ctx) {
   const framesDir = defaultFramesDir();
   fs36.mkdirSync(framesDir, { recursive: true });
   const opId = ctx.bridge.newOpId();
-  const run = await runQueued3(ctx, `ae_scrub_check(${compId})`, opId, async () => {
+  const run2 = await runQueued3(ctx, `ae_scrub_check(${compId})`, opId, async () => {
     const infoResp = await ctx.bridge.evalRaw({
       id: `${opId}_info`,
       script: buildJsxCall("scrubInfo", { comp_id: compId }),
@@ -38244,7 +38328,7 @@ async function scrubComp(args, ctx) {
     const cap3 = await captureFrames(ctx, opId, compId, plan3, { start: start2, frameDuration: info2.frameDuration, duration: info2.duration }, framesDir);
     return { info: info2, start: start2, end: end2, plan: plan3, cap: cap3 };
   });
-  const { info, start, end, plan: plan2, cap: cap2 } = run;
+  const { info, start, end, plan: plan2, cap: cap2 } = run2;
   if (!plan2 || !cap2) {
     return { ok: false, error: "range_too_short", message: `The range ${secs2(start)} to ${secs2(end)} is shorter than two frames (frame length ${info.frameDuration} s). Nothing was sampled.` };
   }
@@ -38297,7 +38381,7 @@ async function scrubFile(args, ctx) {
   const opId = ctx.bridge.newOpId();
   const expect = { project_path: args.expect.project_path, comp_id: args.expect?.comp_id };
   const call2 = (suffix, fn, a, mutates, mustSend = false) => ctx.bridge.evalRaw({ id: `${opId}_${suffix}`, script: buildJsxCall(fn, a), label: `ae_scrub_check (${suffix})`, mutates, mustSend, toolName: "ae_scrub_check" });
-  const run = await runQueued3(ctx, "ae_scrub_check", opId, async () => {
+  const run2 = await runQueued3(ctx, "ae_scrub_check", opId, async () => {
     ctx.quarantine.assertClear();
     const guard = await verifyTargetGuard(ctx, expect, opId);
     const checkpoint2 = await autoCheckpoint(ctx, guard, "ae_scrub_check");
@@ -38380,7 +38464,7 @@ async function scrubFile(args, ctx) {
     }
     return { checkpoint: checkpoint2, imported: imported2, problems: problems2, plan: plan3, cap: cap3, range: range2, state: state2, timing: timing2, notesOut: notesOut2 };
   });
-  const { checkpoint, imported, problems, plan: plan2, cap: cap2, range, state, timing, notesOut } = run;
+  const { checkpoint, imported, problems, plan: plan2, cap: cap2, range, state, timing, notesOut } = run2;
   let leftover = null;
   if (state === "kept_in_use") leftover = { item_id: imported.item_id };
   else if (state !== "removed") leftover = { item_id: imported.item_id, comp_id: imported.comp_id };
@@ -38678,12 +38762,12 @@ function pathChecksum(p) {
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path64, m) {
+function comparePoints(expected, actual, path68, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path64}[${i}]`, expected: e, actual: a, message: `${path64} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path68}[${i}]`, expected: e, actual: a, message: `${path68} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -39158,14 +39242,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path64 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path64) return path64;
+          const path68 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path68) return path68;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path64.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path68.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path64, operators: ops.result };
+          return { ...path68, operators: ops.result };
         }
       },
       {
@@ -39174,24 +39258,24 @@ var init_paths = __esm({
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
           let current = null;
-          let path64;
+          let path68;
           try {
             if (args.operation === "set") {
-              path64 = toPathData(args.path);
+              path68 = toPathData(args.path);
             } else {
               current = await readPath(ctx, "ae_path_write", args);
               if (!current) return badArgs("The path could not be read.");
               if (current.path.truncated) return badArgs(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
               if (current.numKeys > 0 && args.time === void 0) return badArgs(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
               if (current.expression.enabled) return badArgs("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path64 = applyPathOperation(args, toData(current));
+              path68 = applyPathOperation(args, toData(current));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path64.vertices.length, path: path64, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path68.vertices.length, path: path68, source: current?.path };
           }
           const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
           return runGuardedWrite(ctx, {
@@ -39205,7 +39289,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path64,
+                path: path68,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -39215,7 +39299,7 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(path64, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(path68, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
         }
@@ -39437,17 +39521,17 @@ async function runPurge(args, ctx) {
       } catch {
       }
       let after = null;
-      let failure2 = null;
+      let failure4 = null;
       try {
         after = await readOnce("after");
       } catch (err) {
-        failure2 = readBackMismatch(opId, "the read-back failed", err);
+        failure4 = readBackMismatch(opId, "the read-back failed", err);
       }
-      await moveBaseline(ctx, opId, toolName, label2, expect, failure2 === null);
+      await moveBaseline(ctx, opId, toolName, label2, expect, failure4 === null);
       let custom2;
       let shown;
-      if (failure2) {
-        custom2 = [failure2];
+      if (failure4) {
+        custom2 = [failure4];
         shown = { ...written, warnings };
       } else {
         try {
@@ -40685,8 +40769,8 @@ function renderReportMarkdown(r) {
   L.push("", "## Render outputs", "");
   if (r.render_outputs.length === 0) L.push("The render queue is empty.");
   for (const o of r.render_outputs) {
-    const verdict = !o.file ? "no file" : !o.exists ? "NOT ON DISK" : o.bytes === 0 ? "EMPTY" : o.newer_than_project === false ? "older than the saved project" : "ok";
-    L.push(`- ${o.comp ?? "?"} (${o.output_module ?? "?"}): ${o.file ?? "no file"} - ${verdict}${o.bytes !== null ? `, ${formatBytes(o.bytes)}` : ""}${o.sha1 ? `, sha1 ${o.sha1}` : ""}${o.note ? ` (${o.note})` : ""}`);
+    const verdict2 = !o.file ? "no file" : !o.exists ? "NOT ON DISK" : o.bytes === 0 ? "EMPTY" : o.newer_than_project === false ? "older than the saved project" : "ok";
+    L.push(`- ${o.comp ?? "?"} (${o.output_module ?? "?"}): ${o.file ?? "no file"} - ${verdict2}${o.bytes !== null ? `, ${formatBytes(o.bytes)}` : ""}${o.sha1 ? `, sha1 ${o.sha1}` : ""}${o.note ? ` (${o.note})` : ""}`);
   }
   L.push("", "## Checkpoints", "");
   L.push(`${r.checkpoints.count} in \`${r.checkpoints.dir || "-"}\`${r.checkpoints.latest.length ? `; latest: ${r.checkpoints.latest.join(", ")}` : ""}`);
@@ -41137,8 +41221,8 @@ var init_collect = __esm({
     read = (ctx, fn, args, toolName) => ctx.bridge.callHost(fn, args, { label: `${toolName} (${fn})`, mutates: false, toolName }).then((r) => r.result);
     bad2 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", message, ...extra2 });
     OWN_REPORT_FILES = /* @__PURE__ */ new Set(["collect-report.md", "collect-report.json", "collect-report.md.tmp", "collect-report.json.tmp"]);
-    sleep = (ms) => new Promise((resolve8) => {
-      setTimeout(resolve8, ms);
+    sleep = (ms) => new Promise((resolve9) => {
+      setTimeout(resolve9, ms);
     });
     collectLocks = /* @__PURE__ */ new Set();
     zipJobs = /* @__PURE__ */ new Map();
@@ -41471,12 +41555,12 @@ function stagePrecheck(def) {
   }
   return null;
 }
-function currentStage(run) {
-  return run.stages.find((s) => !passes(s));
+function currentStage(run2) {
+  return run2.stages.find((s) => !passes(s));
 }
-function deriveState(run) {
-  if (run.state === "cancelled") return "cancelled";
-  const cur = currentStage(run);
+function deriveState(run2) {
+  if (run2.state === "cancelled") return "cancelled";
+  const cur = currentStage(run2);
   if (!cur) return "done";
   if (cur.status === "running") return "waiting";
   if (cur.status === "pending") return "in_progress";
@@ -41496,12 +41580,12 @@ function describeError(err) {
   }
   return { error: "error", message: clip4(err instanceof Error ? err.message : String(err)), applied: "unknown" };
 }
-function nextHint(run) {
-  const cur = currentStage(run);
-  if (run.state === "cancelled") return "The run was cancelled. Start a new one with action 'start'.";
+function nextHint(run2) {
+  const cur = currentStage(run2);
+  if (run2.state === "cancelled") return "The run was cancelled. Start a new one with action 'start'.";
   if (!cur) return "Delivery is complete. Show the user the report; the files are listed under outputs.";
-  if (run.state === "waiting") return `Stage "${cur.id}" is still running. Call ae_deliver_step with action 'next' again to check it.`;
-  if (run.state === "blocked") {
+  if (run2.state === "waiting") return `Stage "${cur.id}" is still running. Call ae_deliver_step with action 'next' again to check it.`;
+  if (run2.state === "blocked") {
     if (isPollable(cur) && cur.status !== "running") {
       if (cur.batch_id) {
         return `Stopped at stage "${cur.id}". Fix the cause, call ae_render_batch_resume (it keeps the items that finished), then ae_deliver_step with action 'next' to follow the batch again. 'retry' is refused for a batch: a new one would see the files this one wrote as someone else's recent files.`;
@@ -41513,33 +41597,33 @@ function nextHint(run) {
   }
   return "Call ae_deliver_step with action 'next' to run the remaining stages.";
 }
-function renderReport(run) {
+function renderReport(run2) {
   const head3 = [];
-  head3.push(`Delivery report: ${run.recipe}`);
-  head3.push(`Run ${run.id}, ${run.state}. Project ${run.project_path}${run.comp_name ? `, comp "${run.comp_name}"` : ""}${run.ae_version ? `, After Effects ${run.ae_version}` : ""}.`);
-  head3.push(`Started ${run.created_at}, last change ${run.updated_at}.`);
-  if (run.stop_reason) head3.push(`Stopped: ${clip4(run.stop_reason, 600)}`);
+  head3.push(`Delivery report: ${run2.recipe}`);
+  head3.push(`Run ${run2.id}, ${run2.state}. Project ${run2.project_path}${run2.comp_name ? `, comp "${run2.comp_name}"` : ""}${run2.ae_version ? `, After Effects ${run2.ae_version}` : ""}.`);
+  head3.push(`Started ${run2.created_at}, last change ${run2.updated_at}.`);
+  if (run2.stop_reason) head3.push(`Stopped: ${clip4(run2.stop_reason, 600)}`);
   head3.push("");
   head3.push("Stages");
-  const withKids = run.stages.filter((s) => (s.children ?? []).length > 0).length;
+  const withKids = run2.stages.filter((s) => (s.children ?? []).length > 0).length;
   const perStage = Math.max(5, Math.min(MAX_SHOWN, Math.floor(MAX_SHOWN * 2 / Math.max(1, withKids))));
   const row = (c) => `    ${clip4(c.output, 120)}: ${c.status}${c.summary ? ` - ${clip4(c.summary, 120)}` : ""}`;
   const outs = [];
-  if (run.outputs.length > 0) {
+  if (run2.outputs.length > 0) {
     outs.push("");
     outs.push("Outputs");
-    for (const o of run.outputs.slice(0, MAX_SHOWN * 2)) outs.push(`- ${clip4(o.path ?? "(no path)", 150)}${o.job_id ? ` (job ${o.job_id})` : ""}`);
-    if (run.outputs.length > MAX_SHOWN * 2) outs.push(`and ${run.outputs.length - MAX_SHOWN * 2} more (${run.outputs.length} in all)`);
+    for (const o of run2.outputs.slice(0, MAX_SHOWN * 2)) outs.push(`- ${clip4(o.path ?? "(no path)", 150)}${o.job_id ? ` (job ${o.job_id})` : ""}`);
+    if (run2.outputs.length > MAX_SHOWN * 2) outs.push(`and ${run2.outputs.length - MAX_SHOWN * 2} more (${run2.outputs.length} in all)`);
   }
   const headText = head3.join("\n");
   const outsText = outs.join("\n");
-  let room = Math.max(0, STRING_LIMIT - headText.length - outsText.length - 80 - run.stages.length * 40);
+  let room = Math.max(0, STRING_LIMIT - headText.length - outsText.length - 80 - run2.stages.length * 40);
   const take = (line) => {
     if (line.length + 1 > room) return false;
     room -= line.length + 1;
     return true;
   };
-  const blocks = run.stages.map((s) => {
+  const blocks = run2.stages.map((s) => {
     const kids = s.children ?? [];
     const bad4 = kids.filter((c) => c.status !== "ok").slice(0, perStage);
     const good = kids.filter((c) => c.status === "ok").slice(0, Math.max(0, perStage - bad4.length));
@@ -41775,18 +41859,18 @@ function setError(st, err) {
   st.applied = d.applied;
   st.summary = d.message;
 }
-function buildStageArgs(def, tool, run, extra2 = {}) {
+function buildStageArgs(def, tool, run2, extra2 = {}) {
   const info = KIND_INFO[def.kind];
   const args = { ...def.args };
   const withOutput = Object.keys(extra2).length > 0;
   const ownTarget = def.kind === "loudness" && (args.audio_path !== void 0 || args.job_id !== void 0);
   if (!ownTarget && (!withOutput || info.fill_with_output)) {
     const fills = {
-      comp_id: run.comp_id,
-      comp_name: run.comp_name,
-      comp_ids: run.comp_id !== void 0 ? [run.comp_id] : void 0,
+      comp_id: run2.comp_id,
+      comp_name: run2.comp_name,
+      comp_ids: run2.comp_id !== void 0 ? [run2.comp_id] : void 0,
       // ae_render_batch takes comp names
-      comps: run.comp_name !== void 0 ? [run.comp_name] : void 0
+      comps: run2.comp_name !== void 0 ? [run2.comp_name] : void 0
     };
     for (const key of info.fill) {
       if (key === "comp_id" && def.kind === "verify" && extra2.job_id !== void 0) continue;
@@ -41795,7 +41879,7 @@ function buildStageArgs(def, tool, run, extra2 = {}) {
   }
   Object.assign(args, extra2);
   if (def.kind === "collect" && args.dry_run === void 0 && schemaAcceptsKey(tool.schema, "dry_run")) args.dry_run = false;
-  if (schemaAcceptsKey(tool.schema, "expect")) args.expect = { project_path: run.project_path };
+  if (schemaAcceptsKey(tool.schema, "expect")) args.expect = { project_path: run2.project_path };
   if (def.kind === "checkpoint" && args.label === void 0) args.label = "deliver";
   return args;
 }
@@ -42228,25 +42312,25 @@ function stageRow(s) {
   };
 }
 function present(env, extra2 = {}) {
-  const run = env.run;
-  const cur = currentStage(run);
-  const blocked = run.state === "blocked";
+  const run2 = env.run;
+  const cur = currentStage(run2);
+  const blocked = run2.state === "blocked";
   return {
     ok: !blocked,
     ...blocked ? { error: "delivery_blocked" } : {},
-    run_id: run.id,
-    recipe: run.recipe,
-    state: run.state,
-    summary: summarizeStages(run.stages),
+    run_id: run2.id,
+    recipe: run2.recipe,
+    state: run2.state,
+    summary: summarizeStages(run2.stages),
     ...cur ? { stopped_at: cur.id } : {},
-    ...run.stop_reason ? { message: run.stop_reason } : {},
-    stages: run.stages.map(stageRow),
-    outputs: run.outputs.slice(0, MAX_SHOWN * 2),
-    ...run.outputs.length > MAX_SHOWN * 2 ? { outputs_total: run.outputs.length } : {},
-    next: nextHint(run),
-    ...run.state === "done" || blocked ? { report: renderReport(run) } : {},
+    ...run2.stop_reason ? { message: run2.stop_reason } : {},
+    stages: run2.stages.map(stageRow),
+    outputs: run2.outputs.slice(0, MAX_SHOWN * 2),
+    ...run2.outputs.length > MAX_SHOWN * 2 ? { outputs_total: run2.outputs.length } : {},
+    next: nextHint(run2),
+    ...run2.state === "done" || blocked ? { report: renderReport(run2) } : {},
     state_file: env.saved.file,
-    ...storeNotes(run.project_path, env.saved),
+    ...storeNotes(run2.project_path, env.saved),
     ...extra2
   };
 }
@@ -42288,7 +42372,7 @@ async function deliverStep(args, ctx) {
     if (openRun && !args.dry_run) {
       return { ok: false, error: "run_open", applied: false, run_id: openRun.id, message: `Run ${openRun.id} of "${recipe2.name}" is still open (${openRun.state}). Continue it with 'next', or end it with 'cancel', before starting another.` };
     }
-    const run2 = {
+    const run3 = {
       id: newRunId(),
       recipe: recipe2.name,
       ...recipe2.comp_id !== void 0 ? { comp_id: recipe2.comp_id } : {},
@@ -42306,7 +42390,7 @@ async function deliverStep(args, ctx) {
     if (args.dry_run) {
       const plan2 = [];
       let plannedCheckpoints = 0;
-      for (const s of run2.stages) {
+      for (const s of run3.stages) {
         const invalid = validateStageDef(s.def);
         if (invalid) {
           plan2.push({ id: s.id, kind: s.kind, tool: s.tool, available: false, valid: false, stops_run_if_unavailable: true, args_valid: false, args_note: `invalid_stage: ${invalid}` });
@@ -42321,12 +42405,12 @@ async function deliverStep(args, ctx) {
           argsOk = false;
           argsNote = precheck;
         } else if (tool && !waitsForOutput) {
-          const parsed = tool.schema.safeParse(buildStageArgs(s.def, tool, run2));
+          const parsed = tool.schema.safeParse(buildStageArgs(s.def, tool, run3));
           argsOk = parsed.success;
           if (!parsed.success) argsNote = parsed.error.issues.slice(0, 2).map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; ");
         }
         const planCheckpoint = () => {
-          const due = checkpointDue(run2.checkpoint_mode, s.def, plannedCheckpoints);
+          const due = checkpointDue(run3.checkpoint_mode, s.def, plannedCheckpoints);
           if (due) plannedCheckpoints++;
           return due;
         };
@@ -42345,31 +42429,31 @@ async function deliverStep(args, ctx) {
       }
       return { ok: true, dry_run: true, applied: false, recipe: recipe2.name, comp: project2.comp ?? null, project_dirty: project2.dirty ?? null, stages: plan2, note: "Nothing was run or written. Arguments of per-output stages are checked when the render's files are known." };
     }
-    store.runs.push(run2);
-    const env2 = { ctx, run: run2, store, saved: { file: null } };
+    store.runs.push(run3);
+    const env2 = { ctx, run: run3, store, saved: { file: null } };
     persist(env2);
     return await drive(env2, maxStages);
   }
-  const run = findRun(store, args.run_id);
-  if (!run) {
+  const run2 = findRun(store, args.run_id);
+  if (!run2) {
     return { ok: false, error: "unknown_run", applied: false, message: args.run_id ? `No run ${args.run_id} for this project.` : "No open run for this project. Start one with action 'start'." };
   }
-  if (!pathsEqual(run.project_path, projectPath)) {
-    return { ok: false, error: "wrong_project", applied: false, message: `Run ${run.id} belongs to ${run.project_path}, but ${projectPath} is open.` };
+  if (!pathsEqual(run2.project_path, projectPath)) {
+    return { ok: false, error: "wrong_project", applied: false, message: `Run ${run2.id} belongs to ${run2.project_path}, but ${projectPath} is open.` };
   }
-  if (activeRuns.has(run.id)) return { ok: false, error: "run_busy", applied: false, message: `Run ${run.id} is executing a stage right now.` };
-  const env = { ctx, run, store, saved: { file: null } };
-  for (const s of run.stages) {
+  if (activeRuns.has(run2.id)) return { ok: false, error: "run_busy", applied: false, message: `Run ${run2.id} is executing a stage right now.` };
+  const env = { ctx, run: run2, store, saved: { file: null } };
+  for (const s of run2.stages) {
     if (s.status === "in_flight") {
       Object.assign(s, { status: "error", error: "interrupted", applied: "unknown", summary: "The stage was running when the run was interrupted (AE or the panel may have crashed). It may be fully, partly or not applied: inspect the project, then retry or skip it." });
     }
   }
-  if (run.state === "cancelled") {
-    return { ok: false, error: "run_cancelled", applied: false, run_id: run.id, message: "This run was cancelled. Start a new one with action 'start'." };
+  if (run2.state === "cancelled") {
+    return { ok: false, error: "run_cancelled", applied: false, run_id: run2.id, message: "This run was cancelled. Start a new one with action 'start'." };
   }
   if (args.action === "cancel") {
     const notes = [];
-    for (const s of run.stages) {
+    for (const s of run2.stages) {
       if (s.status !== "running" && s.live !== true) continue;
       if (s.batch_id) {
         try {
@@ -42410,26 +42494,26 @@ async function deliverStep(args, ctx) {
       }
       Object.assign(s, { status: "skipped", live: false, summary: "cancelled with the run" });
     }
-    run.state = "cancelled";
-    run.stop_reason = "Cancelled.";
+    run2.state = "cancelled";
+    run2.stop_reason = "Cancelled.";
     persist(env);
     return present(env, { ok: true, cancel_notes: notes });
   }
-  const stopped = currentStage(run);
+  const stopped = currentStage(run2);
   if (!stopped) {
-    run.state = "done";
+    run2.state = "done";
     persist(env);
     return present(env, { ok: true, note: "Every stage has passed already." });
   }
   if (args.action === "retry" || args.action === "skip") {
     if (args.stage !== void 0 && args.stage !== stopped.id) {
-      return { ok: false, error: "wrong_stage", applied: false, run_id: run.id, message: `The run is at stage "${stopped.id}", not "${args.stage}". Only the stopped stage can be retried or skipped; to redo an earlier one, start a new run.` };
+      return { ok: false, error: "wrong_stage", applied: false, run_id: run2.id, message: `The run is at stage "${stopped.id}", not "${args.stage}". Only the stopped stage can be retried or skipped; to redo an earlier one, start a new run.` };
     }
     if (stopped.status === "running") {
-      return { ok: false, error: "still_running", applied: false, run_id: run.id, message: `Stage "${stopped.id}" is still running. Use 'next' to follow it or 'cancel' to end the run.` };
+      return { ok: false, error: "still_running", applied: false, run_id: run2.id, message: `Stage "${stopped.id}" is still running. Use 'next' to follow it or 'cancel' to end the run.` };
     }
     if (stopped.status === "pending") {
-      return { ok: false, error: "not_stopped", applied: false, run_id: run.id, message: `Stage "${stopped.id}" has not run yet. Use 'next'.` };
+      return { ok: false, error: "not_stopped", applied: false, run_id: run2.id, message: `Stage "${stopped.id}" has not run yet. Use 'next'.` };
     }
   }
   if (args.action === "retry") {
@@ -42438,7 +42522,7 @@ async function deliverStep(args, ctx) {
         ok: false,
         error: "jobs_may_be_running",
         applied: false,
-        run_id: run.id,
+        run_id: run2.id,
         message: `Stage "${stopped.id}" started background jobs that may still be running. Use 'next' to look at them again, or 'cancel' to end the run and its jobs, before starting them again.`
       };
     }
@@ -42447,7 +42531,7 @@ async function deliverStep(args, ctx) {
         ok: false,
         error: "use_resume",
         applied: false,
-        run_id: run.id,
+        run_id: run2.id,
         message: `Stage "${stopped.id}" follows render batch ${stopped.batch_id}. Call ae_render_batch_resume (it keeps the items that finished and runs the rest), then 'next'. A new batch would treat the files this one wrote as someone else's recent files. To give up on it, 'cancel' the run, or 'skip' the stage with an acknowledgement.`
       };
     }
@@ -42456,7 +42540,7 @@ async function deliverStep(args, ctx) {
         ok: false,
         error: "unverified_write",
         applied: false,
-        run_id: run.id,
+        run_id: run2.id,
         message: `Stage "${stopped.id}" changed the project, or may have, and its result could not be confirmed, so running it again could do it twice (an imported check item may still be in the project). Inspect the project, then 'skip' it with an acknowledgement, or 'cancel' the run.`
       };
     }
@@ -42470,7 +42554,7 @@ async function deliverStep(args, ctx) {
     return await drive(env, maxStages);
   }
   if (args.action === "retry") {
-    const current = store.recipes.find((r) => r.name === run.recipe)?.stages.find((d) => d.id === stopped.id && d.kind === stopped.kind);
+    const current = store.recipes.find((r) => r.name === run2.recipe)?.stages.find((d) => d.id === stopped.id && d.kind === stopped.kind);
     if (current) {
       stopped.def = JSON.parse(JSON.stringify(current));
       stopped.tool = current.tool;
@@ -42516,15 +42600,15 @@ async function deliverStatus(args, ctx) {
       state_file: projectPath === "<unsaved>" ? null : deliverPath(projectPath)
     };
   }
-  const run = args.run_id ? store.runs.find((r) => r.id === args.run_id) : store.runs[store.runs.length - 1];
-  if (!run) return { ok: false, error: "unknown_run", message: args.run_id ? `No run ${args.run_id} for this project.` : "No delivery run in this project yet." };
-  const env = { ctx, run, store, saved: { file: projectPath === "<unsaved>" ? null : deliverPath(projectPath) } };
+  const run2 = args.run_id ? store.runs.find((r) => r.id === args.run_id) : store.runs[store.runs.length - 1];
+  if (!run2) return { ok: false, error: "unknown_run", message: args.run_id ? `No run ${args.run_id} for this project.` : "No delivery run in this project yet." };
+  const env = { ctx, run: run2, store, saved: { file: projectPath === "<unsaved>" ? null : deliverPath(projectPath) } };
   return present(env, {
     ok: true,
     error: void 0,
-    report: renderReport(run),
+    report: renderReport(run2),
     project: { dirty: project2.dirty ?? null, saved: project2.saved ?? null },
-    ...run.state === "done" && project2.dirty ? run.project_dirty_at_end === true ? { note: "The delivery ended with unsaved changes made by its own stages (a verify or scrub imports and removes a file). Save the project before relying on the file on disk." } : { note: "The project has unsaved changes made after this delivery ran; the delivered files may not match it." } : {}
+    ...run2.state === "done" && project2.dirty ? run2.project_dirty_at_end === true ? { note: "The delivery ended with unsaved changes made by its own stages (a verify or scrub imports and removes a file). Save the project before relying on the file on disk." } : { note: "The project has unsaved changes made after this delivery ran; the delivered files may not match it." } : {}
   });
 }
 var crypto14, fs38, path39, DeliverExpectSchema, STAGE_KINDS, KIND_INFO, MAX_STAGES, MAX_OUTPUTS, MAX_SHOWN, KEPT_RUNS, MAX_FINDINGS2, MAX_PREFLIGHT_CALLS, MAX_COLLECT_CALLS, STRING_LIMIT, StageIdSchema, DeliverStageSchema, CHECKPOINT_MODES, RecipeNameSchema, AeDeliverRecipeSchema, AeDeliverStepSchema, AeDeliverStatusSchema, clip4, SEQUENCE_PATTERN, STATUS_RANK, REPEATABLE_KINDS, memoryStores, unsavedStores, activeRuns, emptyStore, StoreUnreadableError, registryLookup, lookupTool, lookupErrors, deliverTools;
@@ -42735,16 +42819,16 @@ async function channelPeak(x, poly, integerFormat = true) {
   let sample = 0;
   let clipped = 0;
   let over = 0;
-  let run = 0;
+  let run2 = 0;
   for (let i = 0; i < x.length; i++) {
     const a = Math.abs(x[i]);
     if (a > sample) sample = a;
     if (a > 1) over++;
     if (integerFormat && a >= FULL_SCALE) {
-      run++;
-      if (run === 3) clipped += 3;
-      else if (run > 3) clipped++;
-    } else run = 0;
+      run2++;
+      if (run2 === 3) clipped += 3;
+      else if (run2 > 3) clipped++;
+    } else run2 = 0;
     if (i % YIELD_SAMPLES === YIELD_SAMPLES - 1) await yieldToLoop2();
   }
   let best = sample;
@@ -42830,7 +42914,7 @@ async function measureLoudness(channels, sampleRate, options = {}) {
   const step3 = Math.max(1, Math.round(0.1 * sampleRate));
   const nSub = Math.floor(frames / step3);
   const sub = new Float64Array(nSub);
-  const weights = channelWeights(channels.length);
+  const weights2 = channelWeights(channels.length);
   const { stage1, stage2 } = kWeighting(sampleRate);
   const [b10, b11, b12] = stage1.b;
   const [, a11, a12] = stage1.a;
@@ -42838,7 +42922,7 @@ async function measureLoudness(channels, sampleRate, options = {}) {
   const [, a21, a22] = stage2.a;
   let since = 0;
   for (let c = 0; c < channels.length; c++) {
-    const w = weights[c];
+    const w = weights2[c];
     if (w === 0) continue;
     const x = channels[c];
     let s11 = 0;
@@ -42893,12 +42977,12 @@ async function measureLoudness(channels, sampleRate, options = {}) {
     if (loudAt < 0 || l > lufsOf(series[loudAt])) loudAt = k;
     if (quietAt < 0 || l < lufsOf(series[quietAt])) quietAt = k;
   }
-  const windowAt = (k) => {
+  const windowAt2 = (k) => {
     const start = k * step3 / sampleRate;
     return { start: round33(start), end: round33(start + span), lufs: round1(lufsOf(series[k])), kind };
   };
-  if (loudAt >= 0) loudest = windowAt(loudAt);
-  if (quietAt >= 0) quietest = windowAt(quietAt);
+  if (loudAt >= 0) loudest = windowAt2(loudAt);
+  if (quietAt >= 0) quietest = windowAt2(quietAt);
   const poly = makePolyphase(oversamplingFor(sampleRate));
   const peaks = [];
   for (const x of channels) peaks.push(await channelPeak(x, poly, !options.float));
@@ -43096,27 +43180,27 @@ function pruneOldRenders(dir, now = Date.now()) {
 function stamp2() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
 }
-function applyHint(m, std, verdict) {
-  if (!verdict.measurable || verdict.gain_needed_db === null || m.integrated_lufs === null) return null;
-  if (verdict.passes) return null;
+function applyHint(m, std, verdict2) {
+  if (!verdict2.measurable || verdict2.gain_needed_db === null || m.integrated_lufs === null) return null;
+  if (verdict2.passes) return null;
   let gain = Math.round((std.target_lufs - m.integrated_lufs) * 100) / 100;
   let note = "Arguments for ae_loudness_apply. Then ae_save and measure again: the property read-back only confirms the dB values, not the new loudness.";
   const tp = m.true_peak_dbtp;
-  if (!verdict.true_peak_ok && tp !== null) {
+  if (!verdict2.true_peak_ok && tp !== null) {
     const down = Math.round((std.true_peak_max_db - tp) * 100) / 100;
     if (down < gain) {
       gain = down;
       note = `The true peak is over the ceiling, so this is the negative gain that brings it to ${std.true_peak_max_db} dBTP; the loudness then reaches ${round1(m.integrated_lufs + gain)} LUFS (target ${std.target_lufs}). ` + note;
     }
-  } else if (verdict.peak_conflict && verdict.max_gain_within_peak_db !== null) {
-    gain = Math.max(0, Math.round(verdict.max_gain_within_peak_db * 100) / 100);
-    note = `The full gain to the target would break the true-peak ceiling, so this is the most the ceiling allows; the loudness reaches ${verdict.lufs_at_peak_limit} LUFS (target ${std.target_lufs}). ` + note;
+  } else if (verdict2.peak_conflict && verdict2.max_gain_within_peak_db !== null) {
+    gain = Math.max(0, Math.round(verdict2.max_gain_within_peak_db * 100) / 100);
+    note = `The full gain to the target would break the true-peak ceiling, so this is the most the ceiling allows; the loudness reaches ${verdict2.lufs_at_peak_limit} LUFS (target ${std.target_lufs}). ` + note;
   }
   if (gain > 0 && tp !== null) {
     const room = Math.max(0, Math.floor((std.true_peak_max_db - tp) * 100) / 100);
     if (gain > room) {
       gain = room;
-      if (!verdict.peak_conflict) note = `The true peak leaves only ${room} dB of room under ${std.true_peak_max_db} dBTP, so the gain is held there. ` + note;
+      if (!verdict2.peak_conflict) note = `The true peak leaves only ${room} dB of room under ${std.true_peak_max_db} dBTP, so the gain is held there. ` + note;
     }
   }
   gain = Math.max(-96, Math.min(48, gain));
@@ -43149,8 +43233,8 @@ async function measureFile(file, offset, choice, maxSeconds = MAX_ANALYSIS_SECON
   }
   const m = await measureLoudness(decoded.channelData, decoded.sampleRate, { float: isFloatFormat(decoded.format) });
   const std = resolveStandard(choice);
-  const verdict = assessLoudness(m, std);
-  const hint = applyHint(m, std, verdict);
+  const verdict2 = assessLoudness(m, std);
+  const hint = applyHint(m, std, verdict2);
   const shift = (w) => w ? { ...w, start: round33(w.start + offset), end: round33(w.end + offset) } : null;
   const { loudest_window, quietest_window, ...rest } = m;
   return {
@@ -43161,7 +43245,7 @@ async function measureFile(file, offset, choice, maxSeconds = MAX_ANALYSIS_SECON
     loudest_window: shift(loudest_window),
     quietest_window: shift(quietest_window),
     clipped_in_render: m.clipped_samples > 0,
-    verdict,
+    verdict: verdict2,
     ...hint ? { apply_hint: hint } : {}
   };
 }
@@ -43390,7 +43474,7 @@ var init_loudness = __esm({
     KAISER_BETA = 5.6;
     FULL_SCALE = 0.99996;
     YIELD_SAMPLES = 4e6;
-    yieldToLoop2 = () => new Promise((resolve8) => setImmediate(resolve8));
+    yieldToLoop2 = () => new Promise((resolve9) => setImmediate(resolve9));
     LUFS_OFFSET = -0.691;
     ABSOLUTE_GATE = -70;
     lufsOf = (power) => power > 0 ? LUFS_OFFSET + 10 * Math.log10(power) : -Infinity;
@@ -44061,11 +44145,11 @@ async function readText(ctx, opId, tool, label2, args) {
 function summarise3(entries2) {
   const count = (s) => entries2.filter((e) => e.status === s).length;
   const failed = entries2.filter((e) => e.status === "fail");
-  let verdict = "pass";
-  if (failed.length > 0) verdict = "fail";
-  else if (entries2.length === 0 || entries2.some((e) => e.status === "inconclusive")) verdict = "inconclusive";
+  let verdict2 = "pass";
+  if (failed.length > 0) verdict2 = "fail";
+  else if (entries2.length === 0 || entries2.some((e) => e.status === "inconclusive")) verdict2 = "inconclusive";
   const worst = failed.filter((e) => e.ratio).sort((a, b) => a.ratio.low - b.ratio.low).slice(0, 5).map((e) => ({ layer: e.layer, time: e.time, ratio_low: e.ratio.low, required: e.required_ratio }));
-  return { verdict, checked: entries2.length, pass: count("pass"), fail: failed.length, inconclusive: count("inconclusive"), worst };
+  return { verdict: verdict2, checked: entries2.length, pass: count("pass"), fail: failed.length, inconclusive: count("inconclusive"), worst };
 }
 function writeOverlay(framesDir, compId, time, png) {
   const file = path41.join(framesDir, `legibility_c${compId}_${Math.round(time * 1e3)}_${crypto16.randomBytes(4).toString("hex")}.png`);
@@ -44419,10 +44503,10 @@ async function checkHandler(args, ctx) {
         endInflight(removeId);
         endInflight(opId);
       }
-      const { value: after, failure: failure2 } = await readAfterWrite(opId, () => state("after"));
-      const custom2 = [...failure2 ? [failure2] : [], ...tempCompMismatches(before, failure2 ? null : after, cleanupError, copyId)];
+      const { value: after, failure: failure4 } = await readAfterWrite(opId, () => state("after"));
+      const custom2 = [...failure4 ? [failure4] : [], ...tempCompMismatches(before, failure4 ? null : after, cleanupError, copyId)];
       const receipt = buildReceipt({ before, after, customMismatches: custom2 });
-      await noteAfterWrite(ctx, note, { skipRead: !!failure2 });
+      await noteAfterWrite(ctx, note, { skipRead: !!failure4 });
       const untestedAll = [];
       for (const l of overflow) {
         for (const s of l.samples) {
@@ -44902,23 +44986,23 @@ function extractNames(text) {
     const words = seg.split(/\s+/);
     const alpha = words.filter((w) => new RegExp("\\p{L}", "u").test(w));
     if (alpha.length >= 4 && alpha.every((w) => new RegExp("^\\p{Lu}", "u").test(w))) continue;
-    let run = [];
+    let run2 = [];
     const flush = () => {
-      while (run.length && LEAD_STOP.has(run[0].toLowerCase())) run.shift();
-      while (run.length && CONNECT.has(run[run.length - 1].toLowerCase())) run.pop();
-      const caps = run.filter((w) => NAME_WORD.test(w));
-      if (caps.length >= 2) out.push(run.join(" "));
-      run = [];
+      while (run2.length && LEAD_STOP.has(run2[0].toLowerCase())) run2.shift();
+      while (run2.length && CONNECT.has(run2[run2.length - 1].toLowerCase())) run2.pop();
+      const caps = run2.filter((w) => NAME_WORD.test(w));
+      if (caps.length >= 2) out.push(run2.join(" "));
+      run2 = [];
     };
     for (let i = 0; i < words.length; i++) {
       const raw = words[i];
       const endsPunct = /[,.:;!?)\]"”]$/.test(raw);
       const w = raw.replace(/^[("“]+/, "").replace(/[,.:;!?)\]"”]+$/, "");
       if (NAME_WORD.test(w)) {
-        run.push(w);
+        run2.push(w);
         if (endsPunct) flush();
-      } else if (CONNECT.has(w.toLowerCase()) && run.length > 0 && i + 1 < words.length && NAME_WORD.test(words[i + 1].replace(/^[("“]+/, ""))) {
-        run.push(w);
+      } else if (CONNECT.has(w.toLowerCase()) && run2.length > 0 && i + 1 < words.length && NAME_WORD.test(words[i + 1].replace(/^[("“]+/, ""))) {
+        run2.push(w);
       } else flush();
     }
     flush();
@@ -47198,8 +47282,8 @@ async function leaveAndRun(ctx, args, kind, target) {
       actual: { project_path: state.project_path }
     });
   }
-  const verdict = leaveVerdict(state.dirty, args.if_dirty, state.project_path);
-  if (!verdict.proceed) return needsUserResult(state, verdict.reason ?? "The open project has unsaved changes.");
+  const verdict2 = leaveVerdict(state.dirty, args.if_dirty, state.project_path);
+  if (!verdict2.proceed) return needsUserResult(state, verdict2.reason ?? "The open project has unsaved changes.");
   if (kind === "open" && target && !fs44.existsSync(target)) {
     throw new BridgeError({ kind: "guard", message: `Project file does not exist on disk: "${target}".`, expected: { path: target }, actual: { exists: false } });
   }
@@ -48168,12 +48252,54 @@ function goodFeatures(gray, mask, opts) {
   }
   cands.sort((p, q) => q.score - p.score);
   const out = [];
+  const take = (c) => {
+    if (out.length >= opts.count) return;
+    if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < opts.minDistancePx)) return;
+    const std = patchStd(gray, c.x, c.y, half);
+    if (std < 3) return;
+    out.push({ x: c.x, y: c.y, score: c.score, std });
+  };
+  if (opts.spread && cands.length > opts.count) {
+    let bx0 = Infinity;
+    let by0 = Infinity;
+    let bx1 = -Infinity;
+    let by1 = -Infinity;
+    for (const c of cands) {
+      bx0 = Math.min(bx0, c.x);
+      by0 = Math.min(by0, c.y);
+      bx1 = Math.max(bx1, c.x);
+      by1 = Math.max(by1, c.y);
+    }
+    const G = Math.max(2, Math.ceil(Math.sqrt(2 * opts.count)));
+    const cw = Math.max(1, (bx1 - bx0 + 1) / G);
+    const ch = Math.max(1, (by1 - by0 + 1) / G);
+    const firstOf = /* @__PURE__ */ new Map();
+    for (const c of cands) {
+      const k = Math.min(G - 1, Math.floor((c.y - by0) / ch)) * G + Math.min(G - 1, Math.floor((c.x - bx0) / cw));
+      if (!firstOf.has(k)) firstOf.set(k, c);
+    }
+    const left = [...firstOf.values()].sort((p, q) => q.score - p.score);
+    if (left.length) take(left.shift());
+    while (out.length < opts.count && left.length) {
+      let bi = 0;
+      let bv = -1;
+      for (let i = 0; i < left.length; i++) {
+        const c = left[i];
+        let d = Infinity;
+        for (const o of out) d = Math.min(d, Math.hypot(o.x - c.x, o.y - c.y));
+        if (!out.length) d = 1;
+        const v = d * Math.pow(c.score / top, 0.25);
+        if (v > bv) {
+          bv = v;
+          bi = i;
+        }
+      }
+      take(left.splice(bi, 1)[0]);
+    }
+  }
   for (const c of cands) {
     if (out.length >= opts.count) break;
-    if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < opts.minDistancePx)) continue;
-    const std = patchStd(gray, c.x, c.y, half);
-    if (std < 3) continue;
-    out.push({ x: c.x, y: c.y, score: c.score, std });
+    take(c);
   }
   return out;
 }
@@ -48241,6 +48367,2454 @@ var init_planar_math = __esm({
       const c = 3 * u * t * t;
       const d = t * t * t;
       return [a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]];
+    };
+  }
+});
+
+// src/tools/ext/path-check.ts
+function localFit(f, v, rob, half) {
+  const n = f.length;
+  const out = new Float64Array(n);
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < n; i++) {
+    while (lo < n && f[lo] < f[i] - 2 * half) lo++;
+    while (hi < n - 1 && f[hi + 1] <= f[i] + 2 * half) hi++;
+    let before = 0;
+    let after = 0;
+    for (let j = lo; j <= hi; j++) {
+      const d = f[j] - f[i];
+      if (d < 0 && d >= -half && rob[j] > 0) before++;
+      if (d > 0 && d <= half && rob[j] > 0) after++;
+    }
+    const oneSided = before === 0 || after === 0;
+    const reach = oneSided ? 2 * half : half;
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    let s3 = 0;
+    let s4 = 0;
+    let t0 = 0;
+    let t1 = 0;
+    let t2 = 0;
+    for (let j = lo; j <= hi; j++) {
+      const d = f[j] - f[i];
+      const a = Math.abs(d) / (reach + 1);
+      if (a >= 1) continue;
+      const w = (1 - a * a * a) ** 3 * rob[j];
+      if (!(w > 0)) continue;
+      const d2 = d * d;
+      s0 += w;
+      s1 += w * d;
+      s2 += w * d2;
+      s3 += w * d2 * d;
+      s4 += w * d2 * d2;
+      t0 += w * v[j];
+      t1 += w * v[j] * d;
+      t2 += w * v[j] * d2;
+    }
+    if (!(s0 > 0)) {
+      out[i] = v[i];
+      continue;
+    }
+    if (!oneSided) {
+      const det = s0 * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
+      if (Math.abs(det) > 1e-9 * Math.max(1, s0 * s2 * s4)) {
+        out[i] = (t0 * (s2 * s4 - s3 * s3) - s1 * (t1 * s4 - s3 * t2) + s2 * (t1 * s3 - s2 * t2)) / det;
+        continue;
+      }
+    }
+    const det2 = s0 * s2 - s1 * s1;
+    out[i] = Math.abs(det2) > 1e-9 * Math.max(1, s0 * s2) ? (t0 * s2 - s1 * t1) / det2 : t0 / s0;
+  }
+  return out;
+}
+function runningMedian(f, v, half) {
+  const n = f.length;
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const h = Math.min(half, f[i] - f[0], f[n - 1] - f[i]);
+    const win = [];
+    for (let j = i; j >= 0 && f[j] >= f[i] - h; j--) win.push(v[j]);
+    for (let j = i + 1; j < n && f[j] <= f[i] + h; j++) win.push(v[j]);
+    out[i] = median4(win);
+  }
+  return out;
+}
+function robustPath(f, xs, ys, half, fromMedian, floorPx) {
+  const n = f.length;
+  const rob = new Float64Array(n).fill(1);
+  let fx;
+  let fy;
+  if (fromMedian) {
+    fx = runningMedian(f, xs, half);
+    fy = runningMedian(f, ys, half);
+  } else {
+    fx = localFit(f, xs, rob, half);
+    fy = localFit(f, ys, rob, half);
+  }
+  const res = new Float64Array(n);
+  for (let round6 = 0; round6 < 4; round6++) {
+    for (let i = 0; i < n; i++) res[i] = Math.hypot(xs[i] - fx[i], ys[i] - fy[i]);
+    const m = Math.max(floorPx, median4(Array.from(res)));
+    const c = 6 * m;
+    for (let i = 0; i < n; i++) {
+      const u = res[i] / c;
+      rob[i] = u < 1 ? (1 - u * u) ** 2 : 0;
+    }
+    fx = localFit(f, xs, rob, half);
+    fy = localFit(f, ys, rob, half);
+  }
+  for (let i = 0; i < n; i++) res[i] = Math.hypot(xs[i] - fx[i], ys[i] - fy[i]);
+  return { x: fx, y: fy, res };
+}
+function checkPaths(samples, opts = {}) {
+  const s = samples.filter((x) => x.points.length > 0 && x.points.every((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))).sort((a, b) => a.frame - b.frame);
+  if (s.length < 9) return null;
+  const nPts = s[0].points.length;
+  if (s.some((x) => x.points.length !== nPts)) return null;
+  const shapeHalf = Math.max(3, Math.round(opts.shapeHalf ?? 12));
+  const wholeHalf = Math.max(2, Math.round(opts.wholeHalf ?? 6));
+  const k = Math.max(1, (opts.compHeight ?? 1080) / 1080);
+  const f = s.map((x) => x.frame);
+  const n = s.length;
+  const cx = s.map((x) => x.points.reduce((t, p) => t + p[0], 0) / nPts);
+  const cy = s.map((x) => x.points.reduce((t, p) => t + p[1], 0) / nPts);
+  const whole = robustPath(f, cx, cy, wholeHalf, false, 0.05 * k);
+  const jump = [];
+  const off = [];
+  const fast = new Uint8Array(n);
+  const dropCost = new Float64Array(n);
+  if (nPts > 2) {
+    const ref3 = s[0].points;
+    const rcx = ref3.reduce((t, p) => t + p[0], 0) / nPts;
+    const rcy = ref3.reduce((t, p) => t + p[1], 0) / nPts;
+    const q = ref3.map((p) => [p[0] - rcx, p[1] - rcy]);
+    const qq = q.reduce((t, p) => t + p[0] * p[0] + p[1] * p[1], 0) || 1;
+    const shx = q.map(() => []);
+    const shy = q.map(() => []);
+    s.forEach((x, i) => {
+      let a = 0;
+      let b = 0;
+      x.points.forEach((p, c) => {
+        const px = p[0] - cx[i];
+        const py = p[1] - cy[i];
+        a += px * q[c][0] + py * q[c][1];
+        b += py * q[c][0] - px * q[c][1];
+      });
+      a /= qq;
+      b /= qq;
+      x.points.forEach((p, c) => {
+        shx[c].push(p[0] - cx[i] - (a * q[c][0] - b * q[c][1]));
+        shy[c].push(p[1] - cy[i] - (b * q[c][0] + a * q[c][1]));
+      });
+    });
+    for (let c = 0; c < nPts; c++) {
+      const d = new Float64Array(n);
+      const X = shx[c];
+      const Y = shy[c];
+      for (let i = 1; i < n - 1; i++) {
+        if (f[i] - f[i - 1] !== 1 || f[i + 1] - f[i] !== 1) continue;
+        if (i >= 2 && i < n - 2 && f[i] - f[i - 2] === 2 && f[i + 2] - f[i] === 2) {
+          const qx = (4 * (X[i - 1] + X[i + 1]) - (X[i - 2] + X[i + 2])) / 6;
+          const qy = (4 * (Y[i - 1] + Y[i + 1]) - (Y[i - 2] + Y[i + 2])) / 6;
+          d[i] = Math.hypot(X[i] - qx, Y[i] - qy);
+          dropCost[i] = Math.max(dropCost[i], Math.hypot((X[i - 1] + X[i + 1]) / 2 - qx, (Y[i - 1] + Y[i + 1]) / 2 - qy));
+        } else {
+          d[i] = Math.hypot(X[i] - (X[i - 1] + X[i + 1]) / 2, Y[i] - (Y[i - 1] + Y[i + 1]) / 2);
+        }
+      }
+      jump.push(d);
+      off.push(robustPath(f, shx[c], shy[c], shapeHalf, true, 0.03 * k).res);
+    }
+    const step3 = new Array(n).fill(null);
+    for (let i = 1; i < n; i++) {
+      if (f[i] - f[i - 1] !== 1) continue;
+      let m = 0;
+      for (let c = 0; c < nPts; c++) m = Math.max(m, Math.hypot(shx[c][i] - shx[c][i - 1], shy[c][i] - shy[c][i - 1]));
+      step3[i] = m;
+    }
+    let lo = 0;
+    let hi = 0;
+    for (let i = 0; i < n; i++) {
+      while (f[lo] < f[i] - FAST_OUTER) lo++;
+      while (hi < n - 1 && f[hi + 1] <= f[i] + FAST_OUTER) hi++;
+      const before = [];
+      const after = [];
+      for (let j = lo; j <= hi; j++) {
+        if (step3[j] === null || Math.abs(f[j] - f[i]) < FAST_INNER) continue;
+        (f[j] < f[i] ? before : after).push(step3[j]);
+      }
+      const speed = Math.max(before.length >= 3 ? median4(before) : 0, after.length >= 3 ? median4(after) : 0);
+      if (speed > FAST_SHAPE_PX * k) fast[i] = 1;
+    }
+  }
+  const checkable = [];
+  for (let i = 1; i < n - 1; i++) if (f[i] - f[i - 1] === 1 && f[i + 1] - f[i] === 1) checkable.push(i);
+  const cornerSigma = jump.length ? rayleighSigma(jump.flatMap((r) => checkable.map((i) => r[i]))) : 0;
+  const offSigma = off.length ? rayleighSigma(off.flatMap((r) => Array.from(r))) : 0;
+  const wholeSigma = rayleighSigma(Array.from(whole.res));
+  const jumpLimit = Math.max(CORNER_JUMP_PX * k, SIGMA_TIMES * cornerSigma);
+  const offLimit = Math.max(CORNER_OFF_PX * k, SIGMA_TIMES * offSigma);
+  const edge = (i) => i < 2 || i >= n - 2 ? 1.5 : 1;
+  const flags = [];
+  const worstOf2 = (r, limit, skipFast) => {
+    let worst = 0;
+    let at = null;
+    let over = 0;
+    for (let i = 0; i < n; i++) {
+      if (skipFast && fast[i]) continue;
+      if (r[i] > worst) {
+        worst = r[i];
+        at = f[i];
+      }
+      if (r[i] > limit * edge(i)) over++;
+    }
+    return { worst: round23(worst), at, over };
+  };
+  const perCorner = jump.map((rj, c) => {
+    const a = worstOf2(rj, jumpLimit, false);
+    const b = worstOf2(off[c], offLimit, true);
+    return { worst_jump_px: a.worst, worst_jump_frame: a.at, jumps: a.over, worst_off_px: b.worst, worst_off_frame: b.at, off_frames: b.over };
+  });
+  const jmax = (i) => i < 0 || i >= n ? 0 : Math.max(...jump.map((r) => r[i]));
+  const kept = [];
+  for (let i = 0; jump.length && i < n; i++) {
+    const rj = jmax(i);
+    const ro = Math.max(...off.map((r) => r[i]));
+    const isJump = rj > jumpLimit && rj >= jmax(i - 1) && rj >= jmax(i + 1);
+    if (isJump && rj > dropCost[i]) flags.push({ frame: f[i], kind: "jump", px: round23(rj), limit_px: round23(jumpLimit) });
+    else if (!fast[i] && ro > offLimit * edge(i)) flags.push({ frame: f[i], kind: "off_path", px: round23(ro), limit_px: round23(offLimit * edge(i)) });
+    else if (isJump) kept.push(f[i]);
+  }
+  const fastRanges = [];
+  for (let i = 0; i < n; i++) {
+    if (!fast[i]) continue;
+    const last = fastRanges[fastRanges.length - 1];
+    if (last && f[i] - last[1] <= 1) last[1] = f[i];
+    else fastRanges.push([f[i], f[i]]);
+  }
+  let wWorst = 0;
+  let wFrame = null;
+  for (let i = 0; i < n; i++) {
+    if (whole.res[i] > wWorst) {
+      wWorst = whole.res[i];
+      wFrame = f[i];
+    }
+  }
+  flags.sort((a, b) => b.px / b.limit_px - a.px / a.limit_px);
+  return {
+    frames_checked: n,
+    corner_sigma_px: round23(cornerSigma),
+    jump_limit_px: round23(jumpLimit),
+    off_limit_px: round23(offLimit),
+    per_corner: perCorner,
+    whole: { worst_px: round23(wWorst), worst_frame: wFrame, sigma_px: round23(wholeSigma) },
+    flags,
+    fast_frames: fast.reduce((t, v) => t + v, 0),
+    fast_ranges: fastRanges,
+    jumps_kept: kept,
+    residuals: f.map((fr, i) => ({ frame: fr, jump: jump.map((r) => r[i]), off: off.map((r) => r[i]), whole: whole.res[i] }))
+  };
+}
+var CORNER_JUMP_PX, CORNER_OFF_PX, SIGMA_TIMES, FAST_SHAPE_PX, FAST_INNER, FAST_OUTER, rayleighSigma, median4, round23;
+var init_path_check = __esm({
+  "src/tools/ext/path-check.ts"() {
+    "use strict";
+    CORNER_JUMP_PX = 0.6;
+    CORNER_OFF_PX = 2;
+    SIGMA_TIMES = 6;
+    FAST_SHAPE_PX = 2.5;
+    FAST_INNER = 3;
+    FAST_OUTER = 12;
+    rayleighSigma = (v) => {
+      if (!v.length) return 0;
+      const s = v.slice().sort((a, b) => a - b);
+      return s[Math.floor(s.length / 2)] / 1.1774;
+    };
+    median4 = (v) => {
+      if (!v.length) return 0;
+      const s = v.slice().sort((a, b) => a - b);
+      const m = s.length >> 1;
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    round23 = (v) => Math.round(v * 100) / 100;
+  }
+});
+
+// src/tools/ext/region-track.ts
+function cellsAgree(c) {
+  if (c.textured < 4) return true;
+  return c.matched >= Math.max(3, CELL_SHARE * c.textured) && (c.pinned_px <= PIN_PX || c.pinned <= PIN_RATIO);
+}
+function pyrDown(img) {
+  const { width: w, height: h, data } = img;
+  const ow = Math.max(1, Math.floor((w + 1) / 2));
+  const oh = Math.max(1, Math.floor((h + 1) / 2));
+  const refl = (i, n) => {
+    if (n === 1) return 0;
+    let k = i;
+    while (k < 0 || k >= n) k = k < 0 ? -k : 2 * n - 2 - k;
+    return k;
+  };
+  const tmp = new Float32Array(ow * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < ow; x++) {
+      const c = 2 * x;
+      tmp[y * ow + x] = (data[row + refl(c - 2, w)] + 4 * data[row + refl(c - 1, w)] + 6 * data[row + refl(c, w)] + 4 * data[row + refl(c + 1, w)] + data[row + refl(c + 2, w)]) / 16;
+    }
+  }
+  const out = new Float32Array(ow * oh);
+  for (let y = 0; y < oh; y++) {
+    const c = 2 * y;
+    const r0 = refl(c - 2, h) * ow;
+    const r14 = refl(c - 1, h) * ow;
+    const r219 = refl(c, h) * ow;
+    const r314 = refl(c + 1, h) * ow;
+    const r415 = refl(c + 2, h) * ow;
+    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r14 + x] + 6 * tmp[r219 + x] + 4 * tmp[r314 + x] + tmp[r415 + x]) / 16;
+  }
+  return { width: ow, height: oh, data: out };
+}
+function pyramid(img, levels) {
+  const out = [img];
+  for (let l = 1; l < levels; l++) out.push(pyrDown(out[l - 1]));
+  return out;
+}
+function sobel(img) {
+  const { width: w, height: h, data: d } = img;
+  const gx = new Float32Array(w * h);
+  const gy = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      gx[i] = (d[i - w + 1] + 2 * d[i + 1] + d[i + w + 1] - d[i - w - 1] - 2 * d[i - 1] - d[i + w - 1]) / 8;
+      gy[i] = (d[i + w - 1] + 2 * d[i + w] + d[i + w + 1] - d[i - w - 1] - 2 * d[i - w] - d[i - w + 1]) / 8;
+    }
+  }
+  return { gx, gy };
+}
+function select(a, n, k) {
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const pivot = a[lo + hi >> 1];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) {
+        const t = a[i];
+        a[i] = a[j];
+        a[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return a[k];
+  }
+  return a[k];
+}
+function reduceA(A, basis) {
+  const m = basis.length;
+  const out = new Float64Array(m * m);
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < m; j++) {
+      let v = 0;
+      for (let p = 0; p < 8; p++) {
+        if (basis[i][p] === 0) continue;
+        for (let q = 0; q < 8; q++) if (basis[j][q] !== 0) v += basis[i][p] * A[p * 8 + q] * basis[j][q];
+      }
+      out[i * m + j] = v;
+    }
+  }
+  return out;
+}
+function expandInverse(Am, basis) {
+  const m = basis.length;
+  const inv = invertN(Am, m);
+  if (!inv) return null;
+  const out = new Float64Array(64);
+  for (let p = 0; p < 8; p++) {
+    for (let q = 0; q < 8; q++) {
+      let v = 0;
+      for (let i = 0; i < m; i++) {
+        if (basis[i][p] === 0) continue;
+        for (let j = 0; j < m; j++) if (basis[j][q] !== 0) v += basis[i][p] * inv[i * m + j] * basis[j][q];
+      }
+      out[p * 8 + q] = v;
+    }
+  }
+  return out;
+}
+function invertN(A, n) {
+  const out = new Float64Array(n * n);
+  const e = new Float64Array(n);
+  for (let c = 0; c < n; c++) {
+    e.fill(0);
+    e[c] = 1;
+    const col = solveN(A, e, n);
+    if (!col) return null;
+    for (let r = 0; r < n; r++) out[r * n + c] = col[r];
+  }
+  return out;
+}
+function solveN(A, b, n) {
+  const m = new Float64Array(n * (n + 1));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) m[i * (n + 1) + j] = A[i * n + j];
+    m[i * (n + 1) + n] = b[i];
+  }
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(m[r * (n + 1) + col]) > Math.abs(m[piv * (n + 1) + col])) piv = r;
+    const pv = m[piv * (n + 1) + col];
+    if (!(Math.abs(pv) > 1e-300)) return null;
+    if (piv !== col) {
+      for (let c = 0; c <= n; c++) {
+        const t = m[col * (n + 1) + c];
+        m[col * (n + 1) + c] = m[piv * (n + 1) + c];
+        m[piv * (n + 1) + c] = t;
+      }
+    }
+    for (let r = col + 1; r < n; r++) {
+      const f = m[r * (n + 1) + col] / m[col * (n + 1) + col];
+      if (f === 0) continue;
+      for (let c = col; c <= n; c++) m[r * (n + 1) + c] -= f * m[col * (n + 1) + c];
+    }
+  }
+  const x = new Float64Array(n);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = m[r * (n + 1) + n];
+    for (let c = r + 1; c < n; c++) s -= m[r * (n + 1) + c] * x[c];
+    x[r] = s / m[r * (n + 1) + r];
+  }
+  for (let i = 0; i < n; i++) if (!Number.isFinite(x[i])) return null;
+  return x;
+}
+function pickSpread(cand, mag, w, budget, box) {
+  if (cand.length <= budget) return cand.slice();
+  const [bx0, by0, bx1, by1] = box;
+  const G = 16;
+  const cw = Math.max(1, (bx1 - bx0 + 1) / G);
+  const ch = Math.max(1, (by1 - by0 + 1) / G);
+  const order = Array.from(cand.keys()).sort((a, b) => mag[b] - mag[a]);
+  const cells = /* @__PURE__ */ new Map();
+  for (const k of order) {
+    const i = cand[k];
+    const x = i % w;
+    const y = (i - x) / w;
+    const c = Math.min(G - 1, Math.max(0, Math.floor((y - by0) / ch))) * G + Math.min(G - 1, Math.max(0, Math.floor((x - bx0) / cw)));
+    cells.set(c, (cells.get(c) ?? 0) + 1);
+  }
+  const perCell = Math.max(1, Math.floor(budget / 2 / Math.max(1, cells.size)));
+  const used = new Uint8Array(cand.length);
+  const count = /* @__PURE__ */ new Map();
+  const out = [];
+  for (const k of order) {
+    if (out.length >= budget) break;
+    if (!(mag[k] > 0.5)) break;
+    const i = cand[k];
+    const x = i % w;
+    const y = (i - x) / w;
+    const c = Math.min(G - 1, Math.max(0, Math.floor((y - by0) / ch))) * G + Math.min(G - 1, Math.max(0, Math.floor((x - bx0) / cw)));
+    const got = count.get(c) ?? 0;
+    if (got >= perCell) continue;
+    count.set(c, got + 1);
+    used[k] = 1;
+    out.push(i);
+  }
+  for (const k of order) {
+    if (out.length >= budget) break;
+    if (used[k]) continue;
+    used[k] = 1;
+    out.push(cand[k]);
+  }
+  return out;
+}
+function integralRgb(img, x0, y0, x1, y1) {
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const W = w + 1;
+  const s = [new Float64Array(W * (h + 1)), new Float64Array(W * (h + 1)), new Float64Array(W * (h + 1))];
+  const d = img.data;
+  for (let y = 0; y < h; y++) {
+    let r0 = 0;
+    let r14 = 0;
+    let r219 = 0;
+    const row = (y0 + y) * img.width;
+    const o1 = (y + 1) * W;
+    const o0 = y * W;
+    for (let x = 0; x < w; x++) {
+      const i = (row + x0 + x) * 4;
+      r0 += d[i];
+      r14 += d[i + 1];
+      r219 += d[i + 2];
+      s[0][o1 + x + 1] = s[0][o0 + x + 1] + r0;
+      s[1][o1 + x + 1] = s[1][o0 + x + 1] + r14;
+      s[2][o1 + x + 1] = s[2][o0 + x + 1] + r219;
+    }
+  }
+  return { x0, y0, w, h, s };
+}
+function boxMean(I, c, xa, ya, xb, yb) {
+  const a = Math.max(0, xa - I.x0);
+  const b = Math.max(0, ya - I.y0);
+  const e = Math.min(I.w - 1, xb - I.x0);
+  const f = Math.min(I.h - 1, yb - I.y0);
+  if (e < a || f < b) return NaN;
+  const W = I.w + 1;
+  const s = I.s[c];
+  return (s[(f + 1) * W + e + 1] - s[b * W + e + 1] - s[(f + 1) * W + a] + s[b * W + a]) / ((e - a + 1) * (f - b + 1));
+}
+function matteExclude(aligner, matte, H, marginPx) {
+  const { width: w, height: h, data } = matte;
+  const W = w + 1;
+  const sat = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += data[y * w + x] > 127 ? 1 : 0;
+      sat[(y + 1) * W + x + 1] = sat[y * W + x + 1] + row;
+    }
+  }
+  const r = Math.max(0, Math.round(marginPx));
+  const any = (u, v) => {
+    const a = Math.max(0, Math.round(u) - r);
+    const b = Math.max(0, Math.round(v) - r);
+    const e = Math.min(w - 1, Math.round(u) + r);
+    const f = Math.min(h - 1, Math.round(v) + r);
+    if (e < a || f < b) return false;
+    return sat[(f + 1) * W + e + 1] - sat[b * W + e + 1] - sat[(f + 1) * W + a] + sat[b * W + a] > 0;
+  };
+  return aligner.levels.map((L) => {
+    const out = new Uint8Array(L.n);
+    for (let k = 0; k < L.n; k++) {
+      const p = applyH(H, [L.xs[k] * L.s, L.ys[k] * L.s]);
+      if (p && any(p[0], p[1])) out[k] = 1;
+    }
+    return out;
+  });
+}
+function unionExclude(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a.map((x, l) => x.map((v, k) => v || b[l][k] ? 1 : 0));
+}
+function underMatte(matte, x, y, r) {
+  for (const [dx, dy] of [[0, 0], [-r, -r], [0, -r], [r, -r], [-r, 0], [r, 0], [-r, r], [0, r], [r, r]]) {
+    const X = Math.round(x + dx);
+    const Y = Math.round(y + dy);
+    if (X < 0 || Y < 0 || X >= matte.width || Y >= matte.height) continue;
+    if (matte.data[Y * matte.width + X] > 127) return true;
+  }
+  return false;
+}
+function verdictWhy(r) {
+  if (!(r.ncc >= VERDICT_NCC && r.coverage >= VERDICT_COVERAGE)) {
+    return `the frame does not match the surface (correlation ${round24(r.ncc)} over ${Math.round(100 * r.coverage)}% of it; needs ${VERDICT_NCC} over ${Math.round(100 * VERDICT_COVERAGE)}%)`;
+  }
+  const c = r.cells;
+  if (!(c.matched >= Math.max(3, CELL_SHARE * c.textured))) return `only part of the surface lines up (${c.matched} of ${c.textured} textured cells agree; needs ${Math.round(100 * CELL_SHARE)}%)`;
+  return `the part that lines up (${c.matched} of ${c.textured} textured cells) does not hold the rest: the surface's corners could be ${Math.round(c.pinned_px * 10) / 10} px off`;
+}
+function imgToCompH(H, scale) {
+  const T = [1 / scale, 0, 0.5 / scale, 0, 1 / scale, 0.5 / scale, 0, 0, 1];
+  const Ti = [scale, 0, -0.5, 0, scale, -0.5, 0, 0, 1];
+  const out = mulH(T, mulH(H, Ti));
+  return out.map((v) => v / out[8]);
+}
+function compToImgH(H, scale) {
+  const T = [1 / scale, 0, 0.5 / scale, 0, 1 / scale, 0.5 / scale, 0, 0, 1];
+  const Ti = [scale, 0, -0.5, 0, scale, -0.5, 0, 0, 1];
+  const out = mulH(Ti, mulH(H, T));
+  return out.map((v) => v / out[8]);
+}
+var VERDICT_NCC, VERDICT_COVERAGE, CELL_GRID, CELL_MIN_STD, CELL_NCC, CELL_SHARE, PIN_PX, PIN_RATIO, BASES, scaleH, unscaleH, RegionAligner, REGION_ERROR_SCALE, OCCLUDER_MIN_POINTS, OCCLUDER_MARGIN, OCCLUDER_MAX_SHARE, OccluderDetector, RegionTracker, verdict, round24;
+var init_region_track = __esm({
+  "src/tools/ext/region-track.ts"() {
+    "use strict";
+    init_planar_math();
+    VERDICT_NCC = 0.85;
+    VERDICT_COVERAGE = 0.2;
+    CELL_GRID = 6;
+    CELL_MIN_STD = 4;
+    CELL_NCC = 0.75;
+    CELL_SHARE = 0.35;
+    PIN_PX = 2;
+    PIN_RATIO = 2;
+    BASES = {
+      perspective: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [0, 1, 2, 3, 4, 5, 6, 7].map((j) => i === j ? 1 : 0)),
+      affine: [0, 1, 2, 3, 4, 5].map((i) => [0, 1, 2, 3, 4, 5, 6, 7].map((j) => i === j ? 1 : 0)),
+      // a: uniform scale, b: rotation, then the shift.
+      similarity: [
+        [1, 0, 0, 0, 1, 0, 0, 0],
+        [0, -1, 0, 1, 0, 0, 0, 0],
+        [0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 1, 0, 0]
+      ]
+    };
+    scaleH = (H, s) => mulH(mulH([1 / s, 0, 0, 0, 1 / s, 0, 0, 0, 1], H), [s, 0, 0, 0, s, 0, 0, 0, 1]);
+    unscaleH = (H, s) => mulH(mulH([s, 0, 0, 0, s, 0, 0, 0, 1], H), [1 / s, 0, 0, 0, 1 / s, 0, 0, 0, 1]);
+    RegionAligner = class {
+      levels = [];
+      width;
+      height;
+      /** Samples at the finest level. */
+      samples;
+      /** The region's box at the finest level, image px: x0, y0, x1, y1. */
+      box;
+      /** How many images every frame is aligned in (luma alone, or luma and a screen's key). */
+      channels;
+      /** The channels the verdict is read from. */
+      verdictChannels;
+      /**
+       * `ref` is the reference frame, one image or one per channel (all the same size): with more than one,
+       * every frame is aligned in all of them at once (see align).
+       */
+      constructor(ref3, mask, opts = {}) {
+        const refs = Array.isArray(ref3) ? ref3 : [ref3];
+        if (refs.length < 1) throw new Error("no image to follow");
+        const C = refs.length;
+        const ref0 = refs[0];
+        const maxSamples = Math.max(500, opts.maxSamples ?? 12e3);
+        this.width = ref0.width;
+        this.height = ref0.height;
+        this.channels = C;
+        const vc = (opts.verdictChannels ?? []).filter((c) => Number.isInteger(c) && c >= 0 && c < C);
+        this.verdictChannels = vc.length ? Array.from(new Set(vc)) : Array.from({ length: C }, (_, c) => c);
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        let area = 0;
+        for (let y = 0; y < ref0.height; y++) {
+          for (let x = 0; x < ref0.width; x++) {
+            if (!(mask[y * ref0.width + x] > 0)) continue;
+            area++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+        if (area < 400) throw new Error(`the region covers ${area} px of the frame; it needs at least 400 (20 x 20)`);
+        this.box = [x0, y0, x1, y1];
+        let nLevels = Math.max(1, Math.min(6, opts.levels ?? 4));
+        while (nLevels > 1 && area / 4 ** (nLevels - 1) < 1e3) nLevels--;
+        const pyrs = refs.map((r) => pyramid(r, nLevels));
+        for (let l = 0; l < nLevels; l++) {
+          const s = 2 ** l;
+          const { width: w, height: h } = pyrs[0][l];
+          const grads = pyrs.map((p) => sobel(p[l]));
+          const stride = Math.max(1, Math.floor(Math.sqrt(area / 4 ** l / (8 * maxSamples))));
+          const cand = [];
+          for (let y = 1; y < h - 1; y += stride) {
+            const y0p = Math.min(ref0.height - 1, y * s);
+            for (let x = 1; x < w - 1; x += stride) {
+              const x0p = Math.min(ref0.width - 1, x * s);
+              if (mask[y0p * ref0.width + x0p] > 0) cand.push(y * w + x);
+            }
+          }
+          const scales = grads.map((g) => {
+            const m = cand.map((i) => Math.hypot(g.gx[i], g.gy[i])).sort((a, b) => a - b);
+            return Math.max(1e-6, m.length ? m[Math.floor(0.9 * (m.length - 1))] : 1);
+          });
+          const mag = new Float64Array(cand.length);
+          for (let k = 0; k < cand.length; k++) {
+            let v = 0;
+            for (let c = 0; c < C; c++) v = Math.max(v, Math.hypot(grads[c].gx[cand[k]], grads[c].gy[cand[k]]) * scales[0] / scales[c]);
+            mag[k] = v;
+          }
+          const budget = Math.min(cand.length, maxSamples);
+          const picked = pickSpread(cand, mag, w, budget, [x0 / s, y0 / s, x1 / s, y1 / s]);
+          const n = picked.length;
+          if (l === 0 && n < 300) throw new Error(`the region has only ${n} usable pixels at full size`);
+          const cx = (x0 + x1) / 2 / s;
+          const cy = (y0 + y1) / 2 / s;
+          const r = Math.max(4, Math.max(x1 - x0, y1 - y0) / 2 / s);
+          const xs = new Float32Array(n);
+          const ys = new Float32Array(n);
+          const tvs = refs.map(() => new Float64Array(n));
+          const Js = refs.map(() => new Float64Array(n * 8));
+          const strongs = refs.map(() => new Uint8Array(n));
+          let strong = 0;
+          for (let k = 0; k < n; k++) {
+            const i = picked[k];
+            const x = i % w;
+            const y = (i - x) / w;
+            xs[k] = x;
+            ys[k] = y;
+            const xn = (x - cx) / r;
+            const yn = (y - cy) / r;
+            let best = 0;
+            for (let c = 0; c < C; c++) {
+              const g = grads[c];
+              tvs[c][k] = pyrs[c][l].data[i];
+              const gxn = g.gx[i] * r;
+              const gyn = g.gy[i] * r;
+              const d = gxn * xn + gyn * yn;
+              const J = Js[c];
+              const o = k * 8;
+              J[o] = gxn * xn;
+              J[o + 1] = gxn * yn;
+              J[o + 2] = gxn;
+              J[o + 3] = gyn * xn;
+              J[o + 4] = gyn * yn;
+              J[o + 5] = gyn;
+              J[o + 6] = -xn * d;
+              J[o + 7] = -yn * d;
+              best = Math.max(best, Math.hypot(g.gx[i], g.gy[i]) * scales[0] / scales[c]);
+              if (Math.hypot(g.gx[i], g.gy[i]) >= 1) strongs[c][k] = 1;
+            }
+            if (best >= 2) strong++;
+          }
+          if (l === 0 && strong < 150) throw new Error("the region is flat (almost no edges or texture to follow)");
+          const N = [1 / r, 0, -cx / r, 0, 1 / r, -cy / r, 0, 0, 1];
+          this.levels.push({ s, n, xs, ys, tv: tvs[0], J: Js[0], tvs, Js, strongs, N, Ninv: invertH(N), r });
+        }
+        this.samples = this.levels[0].n;
+      }
+      /** The frame's pyramids, one per channel, as align() wants them. */
+      pyramids(frame) {
+        const chans = Array.isArray(frame) ? frame : [frame];
+        if (chans.length !== this.channels) throw new Error(`the frame has ${chans.length} channels, the region ${this.channels}`);
+        return chans.map((c) => pyramid(c, this.levels.length));
+      }
+      /**
+       * Aligns a frame starting from H0 (reference image px -> frame image px). `frame` is its pyramid
+       * (`pyramid(frame, levels)`) for one channel, or one pyramid per channel (`pyramids`). Every channel is
+       * fitted at the same points, each scaled by its own noise; a point counts by its residual over all of
+       * them, so an occluder that looks like the surface in one channel (a hand's edge where a screen's edge
+       * was, in the key) is pushed out by another (its brightness). `prior` is the last good frame's weights
+       * (the occlusion memory). `fromLevel` starts at a finer level than the coarsest (for a refinement of a
+       * motion that is already close). `model` limits what the fit may change on top of H0. `exclude` (per
+       * level, per sample) leaves samples out of every iteration: what an occluder detector found covered.
+       * Null with a reason when the region leaves the frame or the fit diverges.
+       */
+      align(frame, H0, prior = null, fromLevel, model = "perspective", exclude = null) {
+        const pyrs = Array.isArray(frame[0]) ? frame : [frame];
+        const C = this.channels;
+        if (pyrs.length !== C) return { failed: `the frame has ${pyrs.length} channels, the region ${C}` };
+        const basis = BASES[model];
+        const mdim = basis.length;
+        const top = Math.min(this.levels.length - 1, fromLevel ?? this.levels.length - 1);
+        let H = H0.slice();
+        const weights2 = new Array(this.levels.length);
+        let ncc = 0;
+        let nccs = [];
+        let coverage = 0;
+        let visible = 0;
+        let sigma = 0;
+        let cov = null;
+        let cells = { textured: 0, matched: 0, span: [0, 0], pinned: 1, pinned_px: 0 };
+        for (let l = top; l >= 0; l--) {
+          const L = this.levels[l];
+          const imgs = pyrs.map((p) => p[l]);
+          if (imgs.some((im) => !im)) return { failed: "the frame has no image at this level" };
+          const { width: w, height: h } = imgs[0];
+          let Hl = scaleH(H, L.s);
+          const n = L.n;
+          const iters = l > 0 ? 40 : 25;
+          const late2 = Math.floor(2 * iters / 3);
+          const pm = prior && prior[l] && prior[l].length === n ? prior[l] : null;
+          const ex = exclude && exclude[l] && exclude[l].length === n ? exclude[l] : null;
+          const ivs = imgs.map(() => new Float64Array(n));
+          const es = imgs.map(() => new Float64Array(n));
+          const ok = new Uint8Array(n);
+          let wgt = null;
+          const abs = new Float64Array(n);
+          const rr = new Float64Array(n);
+          const A = new Float64Array(64);
+          const bv = new Float64Array(8);
+          const sc = new Float64Array(C);
+          let okCount = 0;
+          let inFrame = 0;
+          let lastSig2 = 0;
+          for (let it = 0; it < iters; it++) {
+            okCount = 0;
+            inFrame = 0;
+            const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = Hl;
+            for (let k = 0; k < n; k++) {
+              const x = L.xs[k];
+              const y = L.ys[k];
+              const z = h6 * x + h7 * y + h8;
+              if (!(Math.abs(z) > 1e-9) || !Number.isFinite(z)) return { failed: "the fit diverged" };
+              const u = (h0 * x + h1 * y + h2) / z;
+              const v = (h3 * x + h4 * y + h5) / z;
+              if (!(u >= 0 && v >= 0 && u < w - 1 && v < h - 1)) {
+                ok[k] = 0;
+                continue;
+              }
+              inFrame++;
+              if (ex && ex[k]) {
+                ok[k] = 0;
+                continue;
+              }
+              const ix = Math.floor(u);
+              const iy = Math.floor(v);
+              const fx = u - ix;
+              const fy = v - iy;
+              const p = iy * w + ix;
+              for (let c = 0; c < C; c++) {
+                const data = imgs[c].data;
+                ivs[c][k] = (data[p] * (1 - fx) + data[p + 1] * fx) * (1 - fy) + (data[p + w] * (1 - fx) + data[p + w + 1] * fx) * fy;
+              }
+              ok[k] = 1;
+              okCount++;
+            }
+            if (inFrame < Math.min(200, 0.3 * n)) return { failed: "the region is out of the frame" };
+            if (okCount < Math.min(150, 0.1 * n)) return { failed: `the surface is covered: ${Math.round(100 * (inFrame - okCount) / Math.max(1, inFrame))}% of what is in the frame is hidden by something in front` };
+            let sw0 = 0;
+            if (wgt) {
+              for (let k = 0; k < n; k++) if (ok[k]) sw0 += wgt[k];
+            }
+            const useW = wgt !== null && sw0 >= 100;
+            for (let c = 0; c < C; c++) {
+              const tv = L.tvs[c];
+              const iv = ivs[c];
+              const e = es[c];
+              let sw = 0;
+              let st = 0;
+              let si = 0;
+              for (let k = 0; k < n; k++) {
+                if (!ok[k]) continue;
+                const ww = useW ? wgt[k] : 1;
+                sw += ww;
+                st += ww * tv[k];
+                si += ww * iv[k];
+              }
+              const mt = st / sw;
+              const mi = si / sw;
+              let vt = 0;
+              let cti = 0;
+              for (let k = 0; k < n; k++) {
+                if (!ok[k]) continue;
+                const ww = useW ? wgt[k] : 1;
+                vt += ww * (tv[k] - mt) ** 2;
+                cti += ww * (tv[k] - mt) * (iv[k] - mi);
+              }
+              let g = cti / Math.max(vt, 1e-6);
+              if (!(g > 0.3 && g < 3)) g = 1;
+              const b = mi - g * mt;
+              const st2 = L.strongs[c];
+              let na = 0;
+              for (let k = 0; k < n; k++) {
+                if (!ok[k]) {
+                  e[k] = 0;
+                  continue;
+                }
+                e[k] = (iv[k] - b) / g - tv[k];
+                if (st2[k] && (!wgt || wgt[k] > 0)) abs[na++] = Math.abs(e[k]);
+              }
+              if (na < 100) {
+                na = 0;
+                for (let k = 0; k < n; k++) if (ok[k] && st2[k]) abs[na++] = Math.abs(e[k]);
+              }
+              if (na < 100) {
+                na = 0;
+                for (let k = 0; k < n; k++) if (ok[k]) abs[na++] = Math.abs(e[k]);
+              }
+              const sig = 1.4826 * select(abs, na, na >> 1) + 1e-3;
+              sc[c] = Math.max(sig, 1);
+              if (c === 0) sigma = sig;
+            }
+            for (let k = 0; k < n; k++) {
+              if (!ok[k]) {
+                rr[k] = 0;
+                continue;
+              }
+              let q = 0;
+              for (let c = 0; c < C; c++) q += (es[c][k] / sc[c]) ** 2;
+              rr[k] = Math.sqrt(q / C);
+            }
+            const kk = 4.685;
+            if (!wgt) wgt = new Float64Array(n);
+            const masking = pm !== null && it < late2;
+            let pmCount = 0;
+            if (masking) {
+              for (let k = 0; k < n; k++) if (ok[k] && pm[k] > 0.25) pmCount++;
+            }
+            const usePrior = masking && pmCount > 150;
+            A.fill(0);
+            bv.fill(0);
+            let sw2 = 0;
+            let se2 = 0;
+            for (let k = 0; k < n; k++) {
+              let ww = 0;
+              if (ok[k] && rr[k] < kk) {
+                const q = rr[k] / kk;
+                ww = (1 - q * q) ** 2;
+              }
+              if (usePrior && !(pm[k] > 0.25)) ww = 0;
+              wgt[k] = ww;
+              if (ww === 0) continue;
+              const o = k * 8;
+              for (let c = 0; c < C; c++) {
+                const J = L.Js[c];
+                const inv2 = 1 / (sc[c] * sc[c]);
+                const ek = es[c][k];
+                for (let i = 0; i < 8; i++) {
+                  const ji = J[o + i] * ww * inv2;
+                  bv[i] += ji * ek;
+                  for (let j = i; j < 8; j++) A[i * 8 + j] += ji * J[o + j];
+                }
+              }
+              sw2 += ww;
+              se2 += ww * rr[k] * rr[k];
+            }
+            for (let i = 0; i < 8; i++) {
+              for (let j = 0; j < i; j++) A[i * 8 + j] = A[j * 8 + i];
+              A[i * 8 + i] += 1e-6;
+            }
+            lastSig2 = sw2 > 8 ? se2 / sw2 : 0;
+            const Am = reduceA(A, basis);
+            const bm = new Float64Array(mdim);
+            for (let i = 0; i < mdim; i++) for (let p = 0; p < 8; p++) bm[i] += basis[i][p] * bv[p];
+            const dm = solveN(Am, bm, mdim);
+            if (!dm) return { failed: "the fit is singular (the region has texture in one direction only)" };
+            const dp = new Float64Array(8);
+            for (let i = 0; i < mdim; i++) for (let p = 0; p < 8; p++) dp[p] += basis[i][p] * dm[i];
+            const Wn = [1 + dp[0], dp[1], dp[2], dp[3], 1 + dp[4], dp[5], dp[6], dp[7], 1];
+            const Wp = mulH(L.Ninv, mulH(Wn, L.N));
+            const Wi = invertH(Wp);
+            if (!Wi) return { failed: "the fit is singular" };
+            Hl = mulH(Hl, Wi);
+            if (!(Math.abs(Hl[8]) > 1e-12)) return { failed: "the fit diverged" };
+            Hl = Hl.map((v) => v / Hl[8]);
+            let step3 = 0;
+            for (let i = 0; i < 8; i++) step3 = Math.max(step3, Math.abs(dp[i]));
+            if (step3 < 1e-4 && !(masking && usePrior)) break;
+          }
+          const wf = new Float32Array(n);
+          let kept = 0;
+          for (let k = 0; k < n; k++) {
+            wf[k] = wgt ? wgt[k] : 0;
+            if (ok[k] && wf[k] > 0.5) kept++;
+          }
+          weights2[l] = wf;
+          H = unscaleH(Hl, L.s);
+          visible = inFrame / n;
+          coverage = inFrame > 0 ? kept / inFrame : 0;
+          if (l === 0) {
+            let sum = 0;
+            const perC = [];
+            for (let c = 0; c < C; c++) {
+              let sa = 0;
+              let sb = 0;
+              let saa = 0;
+              let sbb = 0;
+              let sab = 0;
+              for (let k = 0; k < n; k++) {
+                if (!(ok[k] && wf[k] > 0.5)) continue;
+                const a = L.tvs[c][k];
+                const b2 = ivs[c][k];
+                sa += a;
+                sb += b2;
+                saa += a * a;
+                sbb += b2 * b2;
+                sab += a * b2;
+              }
+              let r = 0;
+              if (kept > 50) {
+                const va = saa - sa * sa / kept;
+                const vb = sbb - sb * sb / kept;
+                r = va > 1e-9 && vb > 1e-9 ? (sab - sa * sb / kept) / Math.sqrt(va * vb) : 0;
+              }
+              sum += r;
+              perC.push(r);
+            }
+            ncc = this.verdictChannels.reduce((t, c) => t + perC[c], 0) / this.verdictChannels.length;
+            nccs = perC;
+            const inv = expandInverse(reduceA(A, basis), basis);
+            cov = inv ? inv.map((v) => v * lastSig2) : null;
+            const ca = this.cellAgreement(L, ok, ivs, this.verdictChannels);
+            const am = new Float64Array(64);
+            for (let k = 0; k < n; k++) {
+              if (!(ok[k] && wf[k] > 0.5 && ca.agree[this.cellOf(k)])) continue;
+              const o = k * 8;
+              for (let c = 0; c < C; c++) {
+                const J = L.Js[c];
+                const f = wf[k] / (sc[c] * sc[c]);
+                for (let i = 0; i < 8; i++) for (let j = i; j < 8; j++) am[i * 8 + j] += f * J[o + i] * J[o + j];
+              }
+            }
+            for (let i = 0; i < 8; i++) {
+              for (let j = 0; j < i; j++) am[i * 8 + j] = am[j * 8 + i];
+              am[i * 8 + i] += 1e-6;
+            }
+            const invm = expandInverse(reduceA(am, basis), basis);
+            const [bx0, by0, bx1, by1] = this.box;
+            const corners = [[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]];
+            const whole = cov ? this.errorFromCov(cov, H, corners) : null;
+            const part2 = invm ? this.errorFromCov(invm.map((v) => v * lastSig2), H, corners) : null;
+            const pinned = whole && part2 !== null && whole > 0 ? part2 / whole : ca.matched ? 1 : Infinity;
+            cells = { textured: ca.textured, matched: ca.matched, span: ca.span, pinned: Number.isFinite(pinned) ? pinned : 1e9, pinned_px: part2 === null ? 1e9 : REGION_ERROR_SCALE * part2 };
+          }
+        }
+        for (let l = 0; l < this.levels.length; l++) if (!weights2[l]) weights2[l] = new Float32Array(this.levels[l].n).fill(1);
+        return { H, ncc, nccs, coverage, visible, sigma, weights: weights2, cov, cells };
+      }
+      cellOf(k) {
+        const L = this.levels[0];
+        const G = CELL_GRID;
+        const [x0, y0, x1, y1] = this.box;
+        const cw = Math.max(1, (x1 - x0 + 1) / G);
+        const ch = Math.max(1, (y1 - y0 + 1) / G);
+        const cx = Math.min(G - 1, Math.max(0, Math.floor((L.xs[k] - x0) / cw)));
+        const cy = Math.min(G - 1, Math.max(0, Math.floor((L.ys[k] - y0) / ch)));
+        return cy * G + cx;
+      }
+      /**
+       * Per cell and channel: the reference samples' spread and their correlation with the frame. A cell is
+       * textured when any channel varies in it; it agrees when every channel that varies there correlates.
+       */
+      cellAgreement(L, ok, ivs, chans) {
+        const G = CELL_GRID;
+        const C = chans.length;
+        const [x0, y0, x1, y1] = this.box;
+        const cw = Math.max(1, (x1 - x0 + 1) / G);
+        const ch = Math.max(1, (y1 - y0 + 1) / G);
+        const acc = new Float64Array(G * G * C * 6);
+        const agree = new Uint8Array(G * G);
+        for (let k = 0; k < L.n; k++) {
+          if (!ok[k]) continue;
+          const cx = Math.min(G - 1, Math.max(0, Math.floor((L.xs[k] - x0) / cw)));
+          const cy = Math.min(G - 1, Math.max(0, Math.floor((L.ys[k] - y0) / ch)));
+          for (let c = 0; c < C; c++) {
+            const o = ((cy * G + cx) * C + c) * 6;
+            const a = L.tvs[chans[c]][k];
+            const b = ivs[chans[c]][k];
+            acc[o] += 1;
+            acc[o + 1] += a;
+            acc[o + 2] += b;
+            acc[o + 3] += a * a;
+            acc[o + 4] += b * b;
+            acc[o + 5] += a * b;
+          }
+        }
+        let textured = 0;
+        let matched = 0;
+        let tx0 = G;
+        let tx1 = -1;
+        let ty0 = G;
+        let ty1 = -1;
+        let mx0 = G;
+        let mx1 = -1;
+        let my0 = G;
+        let my1 = -1;
+        for (let cell = 0; cell < G * G; cell++) {
+          let anyTex = false;
+          let allAgree = true;
+          for (let c = 0; c < C; c++) {
+            const o = (cell * C + c) * 6;
+            const n = acc[o];
+            if (n < 20) continue;
+            const va = acc[o + 3] - acc[o + 1] * acc[o + 1] / n;
+            if (!(Math.sqrt(Math.max(0, va) / n) >= CELL_MIN_STD)) continue;
+            anyTex = true;
+            const vb = acc[o + 4] - acc[o + 2] * acc[o + 2] / n;
+            const r = vb > 1e-9 ? (acc[o + 5] - acc[o + 1] * acc[o + 2] / n) / Math.sqrt(va * vb) : 0;
+            if (!(r >= CELL_NCC)) allAgree = false;
+          }
+          if (!anyTex) continue;
+          textured++;
+          const cx = cell % G;
+          const cy = (cell - cx) / G;
+          tx0 = Math.min(tx0, cx);
+          tx1 = Math.max(tx1, cx);
+          ty0 = Math.min(ty0, cy);
+          ty1 = Math.max(ty1, cy);
+          if (allAgree) {
+            matched++;
+            agree[cell] = 1;
+            mx0 = Math.min(mx0, cx);
+            mx1 = Math.max(mx1, cx);
+            my0 = Math.min(my0, cy);
+            my1 = Math.max(my1, cy);
+          }
+        }
+        if (!matched) return { textured, matched, span: [0, 0], agree };
+        return { textured, matched, span: [(mx1 - mx0 + 1) / (tx1 - tx0 + 1), (my1 - my0 + 1) / (ty1 - ty0 + 1)], agree };
+      }
+      /**
+       * How far the solved surface is likely off at `targets` (reference image px), px: the fit's parameter
+       * covariance carried to each point through the motion, its mean. Neighbouring pixels' residuals are
+       * not independent, so this runs below the true error; `REGION_ERROR_SCALE` (calibrated on real plates)
+       * scales it.
+       */
+      expectedError(res, targets) {
+        if (!res.cov || targets.length === 0) return null;
+        const raw = this.errorFromCov(res.cov, res.H, targets);
+        return raw === null ? null : REGION_ERROR_SCALE * raw;
+      }
+      /** The mean over `targets` of the error a parameter covariance gives, px, uncalibrated. */
+      errorFromCov(cov, H, targets) {
+        const L = this.levels[0];
+        let sum = 0;
+        for (const t of targets) {
+          const xn = t[0] * L.N[0] + L.N[2];
+          const yn = t[1] * L.N[4] + L.N[5];
+          const dx = [xn, yn, 1, 0, 0, 0, -xn * xn, -xn * yn].map((v2) => v2 * L.r);
+          const dy = [0, 0, 0, xn, yn, 1, -xn * yn, -yn * yn].map((v2) => v2 * L.r);
+          const z = H[6] * t[0] + H[7] * t[1] + H[8];
+          if (!(Math.abs(z) > 1e-9)) return null;
+          const u = (H[0] * t[0] + H[1] * t[1] + H[2]) / z;
+          const v = (H[3] * t[0] + H[4] * t[1] + H[5]) / z;
+          const j00 = (H[0] - u * H[6]) / z;
+          const j01 = (H[1] - u * H[7]) / z;
+          const j10 = (H[3] - v * H[6]) / z;
+          const j11 = (H[4] - v * H[7]) / z;
+          const m0 = new Float64Array(8);
+          const m1 = new Float64Array(8);
+          for (let i = 0; i < 8; i++) {
+            m0[i] = j00 * dx[i] + j01 * dy[i];
+            m1[i] = j10 * dx[i] + j11 * dy[i];
+          }
+          let var0 = 0;
+          for (let i = 0; i < 8; i++) {
+            for (let j = 0; j < 8; j++) var0 += (m0[i] * m0[j] + m1[i] * m1[j]) * cov[i * 8 + j];
+          }
+          sum += Math.sqrt(Math.max(0, var0));
+        }
+        return Number.isFinite(sum) ? sum / targets.length : null;
+      }
+    };
+    REGION_ERROR_SCALE = 12;
+    OCCLUDER_MIN_POINTS = 6;
+    OCCLUDER_MARGIN = 2;
+    OCCLUDER_MAX_SHARE = 0.6;
+    OccluderDetector = class {
+      /** `keyAlpha`: how much a colour (0-255 each) is still the key, 0..1 (screen-track.ts keyPresenceOf). */
+      constructor(refImg, mask, aligner, keyAlpha) {
+        this.keyAlpha = keyAlpha;
+        const [bx0, by0, bx1, by1] = aligner.box;
+        const side = Math.max(bx1 - bx0 + 1, by1 - by0 + 1);
+        const step3 = Math.max(3, Math.round(side / 80));
+        this.step = step3;
+        const gw = Math.max(1, Math.ceil((bx1 - bx0 + 1) / step3));
+        const gh = Math.max(1, Math.ceil((by1 - by0 + 1) / step3));
+        this.gw = gw;
+        this.gh = gh;
+        const W = refImg.width;
+        const H = refImg.height;
+        const inMask = (x, y) => x >= 0 && y >= 0 && x < W && y < H && mask[Math.round(y) * W + Math.round(x)] > 0;
+        const cellPoint = new Int32Array(gw * gh).fill(-1);
+        const xs = [];
+        const ys = [];
+        const cells = [];
+        const half = Math.floor(step3 / 2);
+        for (let j = 0; j < gh; j++) {
+          for (let i = 0; i < gw; i++) {
+            const x = Math.min(W - 1, bx0 + i * step3 + half);
+            const y = Math.min(H - 1, by0 + j * step3 + half);
+            const xa = bx0 + i * step3;
+            const ya = by0 + j * step3;
+            const xb = Math.min(W - 1, xa + step3 - 1);
+            const yb = Math.min(H - 1, ya + step3 - 1);
+            if (!(inMask(x, y) || inMask(xa, ya) || inMask(xb, ya) || inMask(xa, yb) || inMask(xb, yb))) continue;
+            cellPoint[j * gw + i] = xs.length;
+            xs.push(x);
+            ys.push(y);
+            cells.push(j * gw + i);
+          }
+        }
+        this.cellOfPoint = Int32Array.from(cells);
+        this.points = xs.length;
+        this.px = Float32Array.from(xs);
+        this.py = Float32Array.from(ys);
+        const I = integralRgb(refImg, Math.max(0, bx0 - step3), Math.max(0, by0 - step3), Math.min(W - 1, bx1 + step3), Math.min(H - 1, by1 + step3));
+        this.keyed = new Uint8Array(this.points);
+        for (let p = 0; p < this.points; p++) {
+          const m = [0, 1, 2].map((c) => boxMean(I, c, xs[p] - half, ys[p] - half, xs[p] + half, ys[p] + half));
+          if (keyAlpha(m[0], m[1], m[2]) >= 0.9) this.keyed[p] = 1;
+        }
+        this.sampleCell = aligner.levels.map((L) => {
+          const out = new Int32Array(L.n).fill(-1);
+          for (let k = 0; k < L.n; k++) {
+            const i = Math.floor((L.xs[k] * L.s - bx0) / step3);
+            const j = Math.floor((L.ys[k] * L.s - by0) / step3);
+            if (i >= 0 && j >= 0 && i < gw && j < gh) out[k] = cellPoint[j * gw + i];
+          }
+          return out;
+        });
+      }
+      keyAlpha;
+      /** Grid step, reference image px. */
+      step;
+      points;
+      gw;
+      gh;
+      cellOfPoint;
+      px;
+      py;
+      /** The points that are the key colour in the reference frame. */
+      keyed;
+      /** Per aligner level, per sample: the point it falls on, or -1. */
+      sampleCell;
+      /** Where the frame (as rendered) has something in front of the key, with H (reference image px -> frame image px) the motion to look with. */
+      detect(frame, H) {
+        const n = this.points;
+        const W = frame.width;
+        const Hh = frame.height;
+        const qx = new Int32Array(n);
+        const qy = new Int32Array(n);
+        const hb = new Int32Array(n);
+        const sh = new Int32Array(n);
+        const inside = new Uint8Array(n);
+        let inFrame = 0;
+        let fx0 = Infinity;
+        let fy0 = Infinity;
+        let fx1 = -Infinity;
+        let fy1 = -Infinity;
+        const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = H;
+        for (let p = 0; p < n; p++) {
+          const x = this.px[p];
+          const y = this.py[p];
+          const z = h6 * x + h7 * y + h8;
+          if (!(z > 1e-9)) continue;
+          const u = (h0 * x + h1 * y + h2) / z;
+          const v = (h3 * x + h4 * y + h5) / z;
+          const det = ((h0 - u * h6) * (h4 - v * h7) - (h1 - u * h7) * (h3 - v * h6)) / (z * z);
+          const k = Math.sqrt(Math.abs(det));
+          if (!Number.isFinite(k) || k <= 0) continue;
+          const b = Math.max(1, Math.round(this.step * k / 2));
+          const t = Math.max(1, Math.round(this.step * k));
+          const reach = b + t;
+          const iu = Math.round(u);
+          const iv = Math.round(v);
+          if (iu - reach < 0 || iv - reach < 0 || iu + reach > W - 1 || iv + reach > Hh - 1) continue;
+          inside[p] = 1;
+          inFrame++;
+          qx[p] = iu;
+          qy[p] = iv;
+          hb[p] = b;
+          sh[p] = t;
+          fx0 = Math.min(fx0, iu - reach);
+          fy0 = Math.min(fy0, iv - reach);
+          fx1 = Math.max(fx1, iu + reach);
+          fy1 = Math.max(fy1, iv + reach);
+        }
+        if (inFrame < OCCLUDER_MIN_POINTS * 4) return { flags: new Uint8Array(n), share: 0, found: 0, inFrame };
+        const I = integralRgb(frame, fx0, fy0, fx1, fy1);
+        const cand = new Uint8Array(this.gw * this.gh);
+        for (let p = 0; p < n; p++) {
+          if (!inside[p] || !this.keyed[p]) continue;
+          let gone = true;
+          for (let dy = -1; dy <= 1 && gone; dy++) {
+            for (let dx = -1; dx <= 1 && gone; dx++) {
+              const cx = qx[p] + dx * sh[p];
+              const cy = qy[p] + dy * sh[p];
+              const m = [0, 1, 2].map((c) => boxMean(I, c, cx - hb[p], cy - hb[p], cx + hb[p], cy + hb[p]));
+              if (this.keyAlpha(m[0], m[1], m[2]) >= 0.5) gone = false;
+            }
+          }
+          if (gone) cand[this.cellOfPoint[p]] = 1;
+        }
+        return this.piecesOf(cand, inside, inFrame);
+      }
+      /** Pieces (8-connected) of OCCLUDER_MIN_POINTS or more among the candidates, grown by the margin. */
+      piecesOf(cand, inside, inFrame) {
+        const n = this.points;
+        const flags = new Uint8Array(n);
+        const keep = new Uint8Array(this.gw * this.gh);
+        const seen = new Uint8Array(this.gw * this.gh);
+        const stack = [];
+        let found = 0;
+        for (let c0 = 0; c0 < cand.length; c0++) {
+          if (!cand[c0] || seen[c0]) continue;
+          const piece = [];
+          stack.push(c0);
+          seen[c0] = 1;
+          while (stack.length) {
+            const c = stack.pop();
+            piece.push(c);
+            const ci = c % this.gw;
+            const cj = (c - ci) / this.gw;
+            for (let dj = -1; dj <= 1; dj++) {
+              for (let di = -1; di <= 1; di++) {
+                const i = ci + di;
+                const j = cj + dj;
+                if (i < 0 || j < 0 || i >= this.gw || j >= this.gh) continue;
+                const d = j * this.gw + i;
+                if (cand[d] && !seen[d]) {
+                  seen[d] = 1;
+                  stack.push(d);
+                }
+              }
+            }
+          }
+          if (piece.length >= OCCLUDER_MIN_POINTS) {
+            for (const c of piece) keep[c] = 1;
+            found += piece.length;
+          }
+        }
+        let flagged = 0;
+        for (let p = 0; p < n; p++) {
+          const c = this.cellOfPoint[p];
+          const ci = c % this.gw;
+          const cj = (c - ci) / this.gw;
+          let hit = 0;
+          for (let dj = -OCCLUDER_MARGIN; dj <= OCCLUDER_MARGIN && !hit; dj++) {
+            for (let di = -OCCLUDER_MARGIN; di <= OCCLUDER_MARGIN && !hit; di++) {
+              const i = ci + di;
+              const j = cj + dj;
+              if (i >= 0 && j >= 0 && i < this.gw && j < this.gh && keep[j * this.gw + i]) hit = 1;
+            }
+          }
+          flags[p] = hit;
+          if (hit && inside[p]) flagged++;
+        }
+        return { flags, share: flagged / inFrame, found: found / inFrame, inFrame };
+      }
+      /** The samples a map covers, per aligner level (align's `exclude`). */
+      sampleMask(map) {
+        return this.sampleCell.map((cells) => {
+          const out = new Uint8Array(cells.length);
+          for (let k = 0; k < cells.length; k++) if (cells[k] >= 0 && map.flags[cells[k]]) out[k] = 1;
+          return out;
+        });
+      }
+      /** Points flagged in one map and not the other. */
+      static differ(a, b) {
+        if (!a || !b) return a === b ? 0 : Math.max(a?.flags.length ?? 0, b?.flags.length ?? 0);
+        let d = 0;
+        for (let p = 0; p < a.flags.length; p++) if (a.flags[p] !== b.flags[p]) d++;
+        return d;
+      }
+    };
+    RegionTracker = class {
+      constructor(aligner, quadImg, detector = null, matteMarginPx = 6, surfacePoints = null, pointLimitPx = 1.5) {
+        this.aligner = aligner;
+        this.quadImg = quadImg;
+        this.detector = detector;
+        this.matteMarginPx = matteMarginPx;
+        this.surfacePoints = surfacePoints;
+        this.pointLimitPx = pointLimitPx;
+        this.grid = quadGrid(quadImg);
+      }
+      aligner;
+      quadImg;
+      detector;
+      matteMarginPx;
+      surfacePoints;
+      pointLimitPx;
+      Hprev = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      Hprev2 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      prior = null;
+      misses = 0;
+      grid;
+      pointSeed = 0;
+      restore(last, prev) {
+        this.Hprev = last.slice();
+        this.Hprev2 = (prev ?? last).slice();
+        this.prior = null;
+        this.misses = 0;
+      }
+      /**
+       * `frame`: the image (or one per channel, as the aligner was made); `rgba`: the frame as rendered, for the
+       * occluder detector; `matte`: a hand-drawn matte of what is in front in this frame (alpha, frame image px).
+       */
+      step(frame, rgba, matte) {
+        const pyr = this.aligner.pyramids(frame);
+        let pred = this.Hprev;
+        const inv2 = invertH(this.Hprev2);
+        if (inv2) pred = mulH(this.Hprev, mulH(inv2, this.Hprev));
+        const det = this.detector && rgba ? this.detector : null;
+        let map = det ? det.detect(rgba, pred) : null;
+        if (map && map.share > OCCLUDER_MAX_SHARE) map = null;
+        const matteAt = (H) => matte ? matteExclude(this.aligner, matte, H, this.matteMarginPx) : null;
+        const exclude = unionExclude(map && det ? det.sampleMask(map) : null, matteAt(pred));
+        const tries = [pred];
+        if (inv2 && pred.some((v, i) => Math.abs(v - this.Hprev[i]) > 1e-9)) tries.push(this.Hprev);
+        let best = null;
+        let why = "";
+        let model = "perspective";
+        const prior = this.detector ? null : this.prior;
+        const attempts = [
+          ...tries.map((start) => ({ start, model: "perspective", prior: prior !== null })),
+          ...prior ? [{ start: pred, model: "perspective", prior: false }] : [],
+          { start: pred, model: "affine", prior: prior !== null },
+          { start: pred, model: "similarity", prior: prior !== null }
+        ];
+        const accept = (r) => !this.shapeOk(r.H) && verdict(r) && !this.jumped(r.H, pred);
+        for (const at of attempts) {
+          if (at.model !== "perspective" && !(best && best.ncc >= VERDICT_NCC && best.coverage >= VERDICT_COVERAGE)) break;
+          const r = this.aligner.align(pyr, at.start, at.prior ? prior : null, void 0, at.model, exclude);
+          if ("failed" in r) {
+            why = r.failed;
+            continue;
+          }
+          const shape = this.shapeOk(r.H);
+          if (shape) {
+            why = shape;
+            if (!best) best = r;
+            continue;
+          }
+          const jump = verdict(r) ? this.jumped(r.H, pred) : null;
+          if (verdict(r) && !jump) {
+            best = r;
+            model = at.model;
+            why = "";
+            break;
+          }
+          if (jump) {
+            if (!best) best = r;
+            why = jump;
+            continue;
+          }
+          if (!best || r.ncc > best.ncc) best = r;
+          why = verdictWhy(r);
+        }
+        let occluded = map ? map.share : det ? 0 : null;
+        if (best && !why && (det || matte)) {
+          const again = det ? det.detect(rgba, best.H) : null;
+          const useAgain = again && again.share <= OCCLUDER_MAX_SHARE ? again : null;
+          const changed = det ? OccluderDetector.differ(useAgain, map) > 0 : false;
+          if (changed || matte) {
+            const from = Math.min(1, this.aligner.levels.length - 1);
+            const ex2 = unionExclude(useAgain && det ? det.sampleMask(useAgain) : null, matteAt(best.H));
+            const r219 = this.aligner.align(pyr, best.H, prior, from, model, ex2);
+            if (!("failed" in r219) && accept(r219)) {
+              const first = best;
+              r219.weights = r219.weights.map((w, l) => l > from ? first.weights[l] : w);
+              best = r219;
+              if (useAgain) occluded = useAgain.share;
+            }
+          }
+        }
+        if (best && !why) {
+          this.prior = best.weights;
+          this.Hprev2 = this.Hprev;
+          this.Hprev = best.H;
+          this.misses = 0;
+          const sp = this.surfacePoints;
+          const skip = sp && matte ? (x, y) => underMatte(matte, x, y, sp.reach + this.matteMarginPx) : void 0;
+          const pts = sp ? sp.check(Array.isArray(frame) ? frame[0] : frame, best.H, 1 + this.pointSeed++, skip) : null;
+          if (pts && pts.px > this.pointLimitPx) {
+            return {
+              ok: false,
+              H: best.H,
+              ncc: best.ncc,
+              coverage: best.coverage,
+              expected_px: null,
+              cells: best.cells,
+              model,
+              occluded,
+              misses: 0,
+              points: pts,
+              note: `the region lined up, but the surface's own marks (${pts.used} of ${pts.matched} found) sit ${Math.round(pts.px * 10) / 10} image px from where it puts them: it is following something that is not on the surface's plane (a second wall or the curve of a cyc, a stand or a frame in front, lens distortion at the edge of a wide shot). Draw the region on the one plane, or exclude the rest`
+            };
+          }
+          return {
+            ...pts ? { points: pts } : {},
+            ok: true,
+            H: best.H,
+            ncc: best.ncc,
+            coverage: best.coverage,
+            expected_px: this.aligner.expectedError(best, this.grid),
+            cells: best.cells,
+            model,
+            occluded,
+            misses: 0,
+            ...model !== "perspective" ? { note: `solved as ${model === "affine" ? "an affine" : "a similarity"} on top of the motion so far: too little of the surface was visible to fix its perspective` } : {}
+          };
+        }
+        this.Hprev2 = this.Hprev;
+        this.misses++;
+        return { ok: false, H: this.Hprev, ncc: best ? best.ncc : null, coverage: best ? best.coverage : null, expected_px: null, cells: best ? best.cells : null, model: null, occluded, note: why || "the region could not be aligned", misses: this.misses };
+      }
+      /**
+       * A fit that lands far from where the motion was going is a wrong solution that happened to match a
+       * few cells (seen: a laptop screen half out of frame "found" 800 px away; a hand leaving a screen's
+       * corner bent that corner 20 px in while the rest held). Allowed: on average 30% of the surface's size
+       * per frame since the last good one (up to its full size) plus 20 px; any one corner 4% of the size per
+       * frame plus 3 px beyond the others' shift; an area change under 2.5 times.
+       */
+      jumped(H, pred) {
+        const a = this.quadImg.map((p) => applyH(H, p));
+        const b = this.quadImg.map((p) => applyH(pred, p));
+        if (a.some((p) => p === null) || b.some((p) => p === null)) return null;
+        const qa = a;
+        const qb = b;
+        let d = 0;
+        for (let i = 0; i < 4; i++) d += Math.hypot(qa[i][0] - qb[i][0], qa[i][1] - qb[i][1]) / 4;
+        const size = Math.max(Math.hypot(qb[0][0] - qb[2][0], qb[0][1] - qb[2][1]), Math.hypot(qb[1][0] - qb[3][0], qb[1][1] - qb[3][1]));
+        const allowed = Math.min(1, 0.3 * (1 + this.misses)) * size + 20;
+        if (d > allowed) return `the fit jumped ${Math.round(d)} px from where the motion was going (more than ${Math.round(allowed)} px): a wrong match`;
+        const sx = qa.reduce((t, p, i) => t + p[0] - qb[i][0], 0) / 4;
+        const sy = qa.reduce((t, p, i) => t + p[1] - qb[i][1], 0) / 4;
+        const own = Math.max(...qa.map((p, i) => Math.hypot(p[0] - qb[i][0] - sx, p[1] - qb[i][1] - sy)));
+        const ownAllowed = Math.min(1, 0.04 * (1 + this.misses)) * size + 3;
+        if (own > ownAllowed) return `one corner moved ${Math.round(own)} px against the others in one frame (more than ${Math.round(ownAllowed)} px): a wrong match`;
+        const area = (q) => Math.abs(q.reduce((s, p, i) => s + p[0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * p[1], 0)) / 2;
+        const ratio = area(qa) / Math.max(1e-9, area(qb));
+        if (!(ratio < 2.5 && ratio > 0.4)) return `the surface's area changed ${Math.round(ratio * 100) / 100} times in one frame: a wrong match`;
+        return null;
+      }
+      shapeOk(H) {
+        const q = this.quadImg.map((p) => applyH(H, p));
+        if (q.some((p) => p === null)) return "the surface quad lands behind the plane at infinity";
+        const c = quadCheck(q);
+        return c.ok ? null : `the surface quad is degenerate: ${c.reason}`;
+      }
+    };
+    verdict = (r) => r.ncc >= VERDICT_NCC && r.coverage >= VERDICT_COVERAGE && cellsAgree(r.cells);
+    round24 = (v) => Math.round(v * 100) / 100;
+  }
+});
+
+// src/tools/ext/edges.ts
+function sobel2(g) {
+  const { width: w, height: h, data: d } = g;
+  const gx = new Float32Array(w * h);
+  const gy = new Float32Array(w * h);
+  const mag = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const a = d[i - w - 1];
+      const b = d[i - w];
+      const c = d[i - w + 1];
+      const l = d[i - 1];
+      const r = d[i + 1];
+      const e = d[i + w - 1];
+      const f = d[i + w];
+      const k = d[i + w + 1];
+      const sx = (c + 2 * r + k - (a + 2 * l + e)) / 8;
+      const sy = (e + 2 * f + k - (a + 2 * b + c)) / 8;
+      gx[i] = sx;
+      gy[i] = sy;
+      mag[i] = Math.hypot(sx, sy);
+    }
+  }
+  return { width: w, height: h, gx, gy, mag };
+}
+function bilinear(a, w, h, x, y) {
+  const xc = clamp2(x, 0, w - 1.001);
+  const yc = clamp2(y, 0, h - 1.001);
+  const x0 = Math.floor(xc);
+  const y0 = Math.floor(yc);
+  const fx = xc - x0;
+  const fy = yc - y0;
+  const i = y0 * w + x0;
+  return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + w] * (1 - fx) + a[i + w + 1] * fx) * fy;
+}
+function scanSide(gr, a, b, outward, o) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const steps = Math.max(8, Math.min(200, Math.floor(len / 2)));
+  const step3 = 0.5;
+  const S = Math.max(2, o.searchPx);
+  const n = Math.floor(2 * S / step3) + 1;
+  const prof = new Float64Array(n);
+  const points = [];
+  const strengths = [];
+  let competing = 0;
+  const { width: w, height: h } = gr;
+  for (let k = 0; k < steps; k++) {
+    const u = 0.1 + 0.8 * (k + 0.5) / steps;
+    const px = a[0] + (b[0] - a[0]) * u;
+    const py = a[1] + (b[1] - a[1]) * u;
+    let top = 0;
+    for (let j = 0; j < n; j++) {
+      const d2 = -S + j * step3;
+      const x = px + outward[0] * d2;
+      const y = py + outward[1] * d2;
+      if (x < 1 || y < 1 || x > w - 2 || y > h - 2) {
+        prof[j] = 0;
+        continue;
+      }
+      const sx = bilinear(gr.gx, w, h, x, y);
+      const sy = bilinear(gr.gy, w, h, x, y);
+      prof[j] = Math.abs(sx * outward[0] + sy * outward[1]);
+      if (prof[j] > top) top = prof[j];
+    }
+    if (top < MIN_EDGE) continue;
+    const peaks = [];
+    for (let j = 1; j < n - 1; j++) {
+      if (prof[j] > prof[j - 1] && prof[j] >= prof[j + 1] && prof[j] >= 0.6 * top && prof[j] >= MIN_EDGE) peaks.push(j);
+    }
+    if (peaks.length === 0) continue;
+    let pick5 = peaks[0];
+    if (o.prefer === "outer") pick5 = peaks[peaks.length - 1];
+    else if (o.prefer === "nearest") pick5 = peaks.reduce((best, j) => Math.abs(-S + j * step3) < Math.abs(-S + best * step3) ? j : best, peaks[0]);
+    if (peaks.some((j) => Math.abs(j - pick5) * step3 > 3)) competing++;
+    const l = prof[pick5 - 1];
+    const c = prof[pick5];
+    const r = prof[pick5 + 1];
+    const den = l - 2 * c + r;
+    const off = den < 0 ? clamp2(0.5 * (l - r) / den, -0.5, 0.5) : 0;
+    const d = -S + (pick5 + off) * step3;
+    points.push([px + outward[0] * d, py + outward[1] * d]);
+    strengths.push(c);
+  }
+  return { points, strengths, competing, found: points.length, expected: steps };
+}
+function totalLeastSquares(pts) {
+  const n = pts.length;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / n;
+  const cy = pts.reduce((s, p) => s + p[1], 0) / n;
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (const p of pts) {
+    const dx = p[0] - cx;
+    const dy = p[1] - cy;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+  }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  return { c: [cx, cy], dir: [Math.cos(ang), Math.sin(ang)] };
+}
+function fitLine(pts, tol = 1) {
+  if (pts.length < 6) return null;
+  let use = pts;
+  let line = totalLeastSquares(use);
+  for (let it = 0; it < 4; it++) {
+    const res = pts.map((p) => distToLine(p, line.c, line.dir));
+    const thr = Math.max(tol, 2.5 * 1.4826 * median5(res));
+    const next = pts.filter((_, i) => res[i] <= thr);
+    if (next.length < 6 || next.length === use.length) break;
+    use = next;
+    line = totalLeastSquares(use);
+  }
+  const rms = Math.sqrt(use.reduce((s, p) => s + distToLine(p, line.c, line.dir) ** 2, 0) / use.length);
+  return { c: line.c, dir: line.dir, inliers: use.length, total: pts.length, rms };
+}
+function intersectLines(a, b) {
+  const cr = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0];
+  if (Math.abs(cr) < 0.25) return null;
+  const t = ((b.c[0] - a.c[0]) * b.dir[1] - (b.c[1] - a.c[1]) * b.dir[0]) / cr;
+  return [a.c[0] + a.dir[0] * t, a.c[1] + a.dir[1] * t];
+}
+var clamp2, median5, MIN_EDGE, distToLine;
+var init_edges = __esm({
+  "src/tools/ext/edges.ts"() {
+    "use strict";
+    clamp2 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    median5 = (a) => {
+      if (a.length === 0) return 0;
+      const s = [...a].sort((x, y) => x - y);
+      const m = s.length >> 1;
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    MIN_EDGE = 3;
+    distToLine = (p, c, dir) => Math.abs((p[0] - c[0]) * dir[1] - (p[1] - c[1]) * dir[0]);
+  }
+});
+
+// src/tools/ext/screen-track.ts
+function insideQuad(q, x, y) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    const c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    const s = c > 0 ? 1 : c < 0 ? -1 : 0;
+    if (s === 0) continue;
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return true;
+}
+function sampleKey(img, quad) {
+  const c = centroid2(quad);
+  const inner = quad.map((p) => [c[0] + (p[0] - c[0]) * 0.7, c[1] + (p[1] - c[1]) * 0.7]);
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys)));
+  const step3 = Math.max(1, Math.floor(Math.sqrt((x1 - x0 + 1) * (y1 - y0 + 1) / 2e4)));
+  const rs = [];
+  const gs = [];
+  const ls = [];
+  const raw = [[], [], []];
+  for (let y = y0; y <= y1; y += step3) {
+    for (let x = x0; x <= x1; x += step3) {
+      if (!insideQuad(inner, x, y)) continue;
+      const i = (y * img.width + x) * 4;
+      const r = img.data[i];
+      const g = img.data[i + 1];
+      const b = img.data[i + 2];
+      const s = r + g + b;
+      if (s < 30) continue;
+      rs.push(r / s);
+      gs.push(g / s);
+      ls.push(luma(r, g, b));
+      raw[0].push(r);
+      raw[1].push(g);
+      raw[2].push(b);
+    }
+  }
+  if (rs.length < 50) return null;
+  const med = (a) => {
+    const v = a.slice().sort((p, q) => p - q);
+    return v[v.length >> 1];
+  };
+  const chroma = [med(rs), med(gs)];
+  if (Math.hypot(chroma[0] - 1 / 3, chroma[1] - 1 / 3) < 0.08) return null;
+  const d = rs.map((r, k) => Math.hypot(r - chroma[0], gs[k] - chroma[1]));
+  const mad = 1.4826 * med(d);
+  const keyed = d.filter((v) => v <= Math.max(0.03, 4 * mad)).length / d.length;
+  if (keyed < 0.6) return null;
+  const innerT = Math.max(0.025, 3 * mad);
+  return { chroma, luma: med(ls), inner: innerT, outer: innerT + Math.max(0.03, 0.5 * innerT), rgb: [med(raw[0]), med(raw[1]), med(raw[2])] };
+}
+function keyPresenceOf(key, r, g, b) {
+  const s = r + g + b;
+  if (!(s > 0)) return 0;
+  const d = Math.hypot(r / s - key.chroma[0], g / s - key.chroma[1]);
+  const near11 = Math.max(0.08, key.outer);
+  const far = near11 + 0.06;
+  let a = d <= near11 ? 1 : d >= far ? 0 : (far - d) / (far - near11);
+  if (a > 0) {
+    const l = luma(r, g, b);
+    const dark0 = 0.15 * key.luma;
+    const dark1 = 0.25 * key.luma;
+    if (l < dark1) a *= l <= dark0 ? 0 : (l - dark0) / (dark1 - dark0);
+  }
+  return a;
+}
+function keyStrength(img, key, box) {
+  const { width: w, height: h } = img;
+  const out = new Float32Array(w * h);
+  const m = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  let u = [key.rgb[0] - m, key.rgb[1] - m, key.rgb[2] - m];
+  const n = Math.hypot(u[0], u[1], u[2]) || 1;
+  u = u.map((v) => v / n);
+  const x0 = Math.max(0, Math.floor(box[0]));
+  const y0 = Math.max(0, Math.floor(box[1]));
+  const x1 = Math.min(w - 1, Math.ceil(box[2]));
+  const y1 = Math.min(h - 1, Math.ceil(box[3]));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * w + x;
+      out[i] = u[0] * img.data[i * 4] + u[1] * img.data[i * 4 + 1] + u[2] * img.data[i * 4 + 2];
+    }
+  }
+  return { width: w, height: h, data: out };
+}
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 >>> 0;
+    let t = a;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function ransacLine(pts, tol = 1, iterations = 120, seed = 7) {
+  if (pts.length < 6) return null;
+  const rand = rng(seed);
+  let best = [];
+  for (let it = 0; it < iterations; it++) {
+    const a = pts[Math.floor(rand() * pts.length)];
+    const b = pts[Math.floor(rand() * pts.length)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const n = Math.hypot(dx, dy);
+    if (n < 8) continue;
+    const nx = -dy / n;
+    const ny = dx / n;
+    const inl = pts.filter((p) => Math.abs((p[0] - a[0]) * nx + (p[1] - a[1]) * ny) <= tol);
+    if (inl.length > best.length) best = inl;
+  }
+  if (best.length < 6) return fitLine(pts, tol);
+  const line = fitLine(best, tol);
+  return line ? { ...line, total: pts.length } : null;
+}
+function fitScreenQuad(strength, pred, band) {
+  const gr = sobel2(strength);
+  const c = centroid2(pred);
+  const sides = [];
+  for (let i = 0; i < 4; i++) {
+    const a = pred[i];
+    const b = pred[(i + 1) % 4];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 8) return { ok: false, corners: pred, sides, expected_px: null, why: "the screen is too small" };
+    let normal = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if ((mid[0] - c[0]) * normal[0] + (mid[1] - c[1]) * normal[1] < 0) normal = [-normal[0], -normal[1]];
+    const scan = scanSide(gr, a, b, normal, { searchPx: band, prefer: "nearest" });
+    const line = ransacLine(scan.points);
+    sides.push({ support: line ? line.inliers / Math.max(1, scan.expected) : 0, rms_px: line ? line.rms : null, line });
+  }
+  const weak = sides.map((s, i) => s.support < MIN_SIDE_SUPPORT ? i : -1).filter((i) => i >= 0);
+  if (weak.length) {
+    const names = ["top", "right", "bottom", "left"];
+    return { ok: false, corners: pred, sides, expected_px: null, why: `the screen's ${weak.map((i) => names[i]).join(" and ")} edge was not found (covered, out of frame, or not the key colour)` };
+  }
+  const corners = [];
+  let ex = 0;
+  for (let i = 0; i < 4; i++) {
+    const p = sides[(i + 3) % 4];
+    const n = sides[i];
+    const meet = intersectLines(p.line, n.line);
+    if (!meet) return { ok: false, corners: pred, sides, expected_px: null, why: "two neighbouring edges are almost parallel" };
+    corners.push(meet);
+    const e = (s) => 2 * Math.max(0.1, s.rms_px ?? 1) / Math.sqrt(Math.max(1, s.line.inliers));
+    const sin = Math.abs(p.line.dir[0] * n.line.dir[1] - p.line.dir[1] * n.line.dir[0]);
+    ex += Math.hypot(e(p), e(n)) / Math.max(0.25, sin);
+  }
+  const chk = quadCheck(corners);
+  if (!chk.ok) return { ok: false, corners, sides, expected_px: null, why: `the outline is not a quad: ${chk.reason}` };
+  return { ok: true, corners, sides, expected_px: ex / 4 };
+}
+var luma, centroid2, MIN_SIDE_SUPPORT;
+var init_screen_track = __esm({
+  "src/tools/ext/screen-track.ts"() {
+    "use strict";
+    init_edges();
+    init_planar_math();
+    luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    centroid2 = (q) => [q.reduce((s, p) => s + p[0], 0) / q.length, q.reduce((s, p) => s + p[1], 0) / q.length];
+    MIN_SIDE_SUPPORT = 0.25;
+  }
+});
+
+// src/tools/ext/outline-track.ts
+function sampleAt(g, x, y) {
+  const w = g.width;
+  const xc = Math.min(Math.max(x, 0), w - 1.001);
+  const yc = Math.min(Math.max(y, 0), g.height - 1.001);
+  const x0 = Math.floor(xc);
+  const y0 = Math.floor(yc);
+  const fx = xc - x0;
+  const fy = yc - y0;
+  const i = y0 * w + x0;
+  const d = g.data;
+  return d[i] * (1 - fx) * (1 - fy) + d[i + 1] * fx * (1 - fy) + d[i + w] * (1 - fx) * fy + d[i + w + 1] * fx * fy;
+}
+function median6(v) {
+  if (!v.length) return NaN;
+  const s = v.slice().sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function traceBoundary(mask, w, h) {
+  let s = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (mask[i]) {
+      s = i;
+      break;
+    }
+  }
+  if (s < 0) return [];
+  const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] !== 0;
+  const sx = s % w;
+  const sy = (s - sx) / w;
+  const out = [[sx, sy]];
+  let px = sx;
+  let py = sy;
+  let back = 0;
+  for (let guard = 0; guard < 4 * w * h + 8; guard++) {
+    let found = -1;
+    for (let k = 1; k <= 8; k++) {
+      const d = (back + k) % 8;
+      if (on(px + DIRS[d][0], py + DIRS[d][1])) {
+        found = d;
+        break;
+      }
+    }
+    if (found < 0) return out;
+    const nx = px + DIRS[found][0];
+    const ny = py + DIRS[found][1];
+    if (px === sx && py === sy && out.length > 1 && nx === out[1][0] && ny === out[1][1]) break;
+    const bd = (found + 7) % 8;
+    const bx = px + DIRS[bd][0] - nx;
+    const by = py + DIRS[bd][1] - ny;
+    back = DIRS.findIndex((v) => v[0] === bx && v[1] === by);
+    px = nx;
+    py = ny;
+    out.push([px, py]);
+  }
+  if (out.length > 1 && out[out.length - 1][0] === sx && out[out.length - 1][1] === sy) out.pop();
+  return out;
+}
+function largestComponent(mask, w, h) {
+  const label2 = new Int32Array(w * h);
+  const stack = new Int32Array(w * h);
+  let best = 0;
+  let bestArea = 0;
+  let next = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || label2[i]) continue;
+    next++;
+    let area = 0;
+    let top = 0;
+    stack[top++] = i;
+    label2[i] = next;
+    while (top) {
+      const p = stack[--top];
+      area++;
+      const x = p % w;
+      const y = (p - x) / w;
+      for (const [dx, dy] of DIRS) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X;
+        if (mask[q] && !label2[q]) {
+          label2[q] = next;
+          stack[top++] = q;
+        }
+      }
+    }
+    if (area > bestArea) {
+      bestArea = area;
+      best = next;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  if (best) for (let i = 0; i < w * h; i++) out[i] = label2[i] === best ? 1 : 0;
+  return { mask: out, area: bestArea };
+}
+function resampleClosed(pts, spacing) {
+  const n = pts.length;
+  if (n < 3) return pts.slice();
+  const cum = [0];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const L = cum[n];
+  const m = Math.max(16, Math.floor(L / spacing));
+  const out = [];
+  let j = 0;
+  for (let k = 0; k < m; k++) {
+    const t = k * L / m;
+    while (j < n - 1 && cum[j + 1] < t) j++;
+    const a = pts[j];
+    const b = pts[(j + 1) % n];
+    const seg = cum[j + 1] - cum[j];
+    const f = seg > 0 ? (t - cum[j]) / seg : 0;
+    out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+  }
+  return out;
+}
+function normalsOf(p, sign) {
+  const n = p.length;
+  const out = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const a = p[(k - 2 + n) % n];
+    const b = p[(k + 2) % n];
+    const tx = b[0] - a[0];
+    const ty = b[1] - a[1];
+    const l = Math.hypot(tx, ty) || 1;
+    out[k] = [ty / l * sign[k], -tx / l * sign[k]];
+  }
+  return out;
+}
+function levelsAt(S, p, nrm, use) {
+  const inside = [];
+  const outside = [];
+  for (let k = 0; k < p.length; k++) {
+    if (!use(k)) continue;
+    for (const d of [4, 5, 6]) {
+      inside.push(sampleAt(S, p[k][0] - nrm[k][0] * d, p[k][1] - nrm[k][1] * d));
+      outside.push(sampleAt(S, p[k][0] + nrm[k][0] * d, p[k][1] + nrm[k][1] * d));
+    }
+  }
+  const level = median6(inside);
+  return { level, bg: level > 0 ? Math.min(1, Math.max(0, median6(outside) / level)) : 0 };
+}
+function edgeOffset(S, p, n, level, range, bg = 0) {
+  const steps = Math.round(range / STEP);
+  const len = 2 * steps + 1;
+  const pr = new Float64Array(len);
+  const inv = 1 / Math.max(level, 1e-3);
+  for (let j = 0; j < len; j++) {
+    const o = (j - steps) * STEP;
+    pr[j] = sampleAt(S, p[0] + n[0] * o, p[1] + n[1] * o) * inv;
+  }
+  const thr0 = Math.min(0.8, Math.max(0.4, (1 + bg) / 2));
+  let j0 = -1;
+  let bestD = Infinity;
+  for (let j = 0; j < len - 1; j++) {
+    if (pr[j] >= thr0 && pr[j + 1] < thr0) {
+      const d = Math.abs((j - steps) * STEP + STEP / 2);
+      if (d < bestD) {
+        bestD = d;
+        j0 = j;
+      }
+    }
+  }
+  if (j0 < 0) return null;
+  const a = Math.max(0, j0 - 16);
+  const b = Math.min(len, j0 + 18);
+  const ins = [];
+  const outs = [];
+  for (let j = a; j <= j0 - 4; j++) ins.push(pr[j]);
+  for (let j = j0 + 5; j < b; j++) outs.push(pr[j]);
+  if (ins.length < 3 || outs.length < 3) return null;
+  const hi = median6(ins);
+  const lo = median6(outs);
+  if (hi < 0.7 || hi - lo < 0.3) return null;
+  const thr = (hi + lo) / 2;
+  let j1 = -1;
+  bestD = Infinity;
+  for (let j = a; j < b - 1; j++) {
+    if (pr[j] >= thr && pr[j + 1] < thr && Math.abs(j - j0) < bestD) {
+      bestD = Math.abs(j - j0);
+      j1 = j;
+    }
+  }
+  if (j1 < 0) return null;
+  return (j1 - steps) * STEP + (pr[j1] - thr) / (pr[j1] - pr[j1 + 1]) * STEP;
+}
+function normaliser(pts) {
+  let cx = 0;
+  let cy = 0;
+  for (const p of pts) {
+    cx += p[0];
+    cy += p[1];
+  }
+  cx /= pts.length;
+  cy /= pts.length;
+  let ss = 0;
+  for (const p of pts) ss += (p[0] - cx) ** 2 + (p[1] - cy) ** 2;
+  const s = Math.sqrt(ss / pts.length / 2) || 1;
+  return [1 / s, 0, -cx / s, 0, 1 / s, -cy / s, 0, 0, 1];
+}
+function jacobianRows(G, X, Y) {
+  const den = G[6] * X + G[7] * Y + 1;
+  const u = (G[0] * X + G[1] * Y + G[2]) / den;
+  const v = (G[3] * X + G[4] * Y + G[5]) / den;
+  return [
+    [X / den, Y / den, 1 / den, 0, 0, 0, -u * X / den, -u * Y / den],
+    [0, 0, 0, X / den, Y / den, 1 / den, -v * X / den, -v * Y / den]
+  ];
+}
+function measure(model, S, H, range, skip) {
+  const p = [];
+  for (const q of model.pts) {
+    const c = applyH(H, q);
+    if (!c) return null;
+    p.push(c);
+  }
+  const nrm = normalsOf(p, model.sign);
+  const margin = range + 2;
+  const inImg = (k) => p[k][0] > margin && p[k][1] > margin && p[k][0] < S.width - 1 - margin && p[k][1] < S.height - 1 - margin;
+  const use = (k) => model.valid[k] && inImg(k) && !(skip && skip(p[k][0], p[k][1]));
+  const { level, bg } = levelsAt(S, p, nrm, use);
+  const idx2 = [];
+  const off = [];
+  if (!(level > 0)) return { p, nrm, idx: idx2, off };
+  for (let k = 0; k < p.length; k++) {
+    if (!use(k)) continue;
+    const o = edgeOffset(S, p[k], nrm[k], level, range, bg);
+    if (o === null) continue;
+    idx2.push(k);
+    off.push(o);
+  }
+  return { p, nrm, idx: idx2, off };
+}
+function fitOutline(model, S, H0, o) {
+  const validIdx = model.valid.map((v, k) => v ? k : -1).filter((k) => k >= 0);
+  if (validIdx.length < o.minPoints) return null;
+  const N = normaliser(validIdx.map((k) => model.pts[k]));
+  const Ninv = invertH(N);
+  const qn = model.pts.map((q) => applyH(N, q));
+  const minScale = o.minScalePx ?? 0.3;
+  let H = norm9(H0);
+  let lastNormal = null;
+  let lastSigma2 = 0;
+  let lastM = null;
+  let lastG = null;
+  const maxIter = o.maxIter ?? 15;
+  for (let it = 0; it < maxIter; it++) {
+    const m = measure(model, S, H, it === 0 ? o.searchPx : o.refinePx, o.skip);
+    if (!m || m.idx.length < o.minPoints) return null;
+    const M = normaliser(m.idx.map((k) => m.p[k]));
+    const Minv = invertH(M);
+    const G = norm9(mulH(mulH(M, H), Ninv));
+    const sM = M[0];
+    const rows = [];
+    const rhs = [];
+    for (let j = 0; j < m.idx.length; j++) {
+      const k = m.idx[j];
+      const [ju, jv] = jacobianRows(G, qn[k][0], qn[k][1]);
+      const n = m.nrm[k];
+      rows.push(ju.map((v, c) => n[0] * v + n[1] * jv[c]));
+      rhs.push(m.off[j] * sM);
+    }
+    let w = new Array(rows.length).fill(1);
+    let d = null;
+    let AtA = [];
+    let resid = [];
+    for (let round6 = 0; round6 < 4; round6++) {
+      AtA = Array.from({ length: 8 }, () => new Array(8).fill(0));
+      const Atb = new Array(8).fill(0);
+      for (let r = 0; r < rows.length; r++) {
+        const a = rows[r];
+        const wr = w[r];
+        for (let i = 0; i < 8; i++) {
+          Atb[i] += wr * a[i] * rhs[r];
+          for (let c = i; c < 8; c++) AtA[i][c] += wr * a[i] * a[c];
+        }
+      }
+      for (let i = 0; i < 8; i++) for (let c = 0; c < i; c++) AtA[i][c] = AtA[c][i];
+      let trace = 0;
+      for (let i = 0; i < 8; i++) trace += AtA[i][i];
+      for (let i = 0; i < 8; i++) AtA[i][i] += DAMPING * (trace / 8) + 1e-12;
+      d = solveLinear(AtA, Atb);
+      if (!d) return null;
+      resid = rows.map((a, r) => (a.reduce((s, v, i) => s + v * d[i], 0) - rhs[r]) / sM);
+      const sc = Math.max(minScale, 1.4826 * median6(resid.map(Math.abs)));
+      w = resid.map((r) => 1 / Math.max(1, Math.abs(r) / (2 * sc)));
+    }
+    const Gn = G.map((v, i) => i < 8 ? v + d[i] : v);
+    H = norm9(mulH(mulH(Minv, Gn), N));
+    let wsum = 0;
+    let wr2 = 0;
+    for (let r = 0; r < resid.length; r++) {
+      wsum += w[r];
+      wr2 += w[r] * (resid[r] * sM) ** 2;
+    }
+    lastNormal = AtA;
+    lastSigma2 = wr2 / Math.max(1, wsum - 8);
+    lastM = M;
+    lastG = Gn;
+    let move = 0;
+    for (const a of rows) move = Math.max(move, Math.abs(a.reduce((s, v, i) => s + v * d[i], 0)) / sM);
+    if (move < 0.01) break;
+  }
+  const fin = measure(model, S, H, o.refinePx, o.skip);
+  if (!fin || fin.idx.length < o.minPoints) return null;
+  const abs = fin.off.map(Math.abs).sort((a, b) => a - b);
+  const rms = Math.sqrt(fin.off.reduce((s, v) => s + v * v, 0) / fin.off.length);
+  const p90 = abs[Math.min(abs.length - 1, Math.floor(0.9 * abs.length))];
+  let expected = null;
+  if (o.corners && lastNormal && lastM && lastG) {
+    const cov = [];
+    let okCov = true;
+    for (let c = 0; c < 8 && okCov; c++) {
+      const e = new Array(8).fill(0);
+      e[c] = 1;
+      const col = solveLinear(lastNormal, e);
+      if (!col) okCov = false;
+      else cov.push(col.map((v) => v * lastSigma2));
+    }
+    if (okCov) {
+      let sum = 0;
+      for (const c of o.corners) {
+        const cn = applyH(N, c);
+        const [ju, jv] = jacobianRows(lastG, cn[0], cn[1]);
+        let vu = 0;
+        let vv = 0;
+        for (let i = 0; i < 8; i++) {
+          for (let j = 0; j < 8; j++) {
+            vu += ju[i] * cov[j][i] * ju[j];
+            vv += jv[i] * cov[j][i] * jv[j];
+          }
+        }
+        sum += Math.sqrt(Math.max(0, vu + vv)) / lastM[0];
+      }
+      expected = Number.isFinite(sum) ? sum / o.corners.length : null;
+    }
+  }
+  return { H, used: fin.idx.length, coverage: fin.idx.length / validIdx.length, rms, p90, expected };
+}
+function buildOutline(img, key, allowed, o) {
+  const { width: w, height: h } = img;
+  const S = keyStrength(img, key, [0, 0, w - 1, h - 1]);
+  const v = [];
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (!(allowed[i] > 0)) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  if (x1 < 0) throw new Error("the area is outside the frame");
+  const step3 = Math.max(1, Math.floor(Math.sqrt((x1 - x0 + 1) * (y1 - y0 + 1) / 4e4)));
+  for (let y = y0; y <= y1; y += step3) {
+    for (let x = x0; x <= x1; x += step3) {
+      const i = y * w + x;
+      if (!(allowed[i] > 0)) continue;
+      if (keyPresenceOf(key, img.data[i * 4], img.data[i * 4 + 1], img.data[i * 4 + 2]) >= 0.9) v.push(S.data[i]);
+    }
+  }
+  const level0 = median6(v);
+  if (!(v.length >= 20 && level0 > 0)) throw new Error("no part of the area has the key colour");
+  const bin = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) bin[i] = allowed[i] > 0 && S.data[i] > 0.5 * level0 ? 1 : 0;
+  const comp = largestComponent(bin, w, h);
+  if (comp.area < 400) throw new Error(`the keyed part of the area is ${comp.area} px, too small to follow by its outline`);
+  const boundary = traceBoundary(comp.mask, w, h);
+  let cut = 0;
+  for (const [bx, by] of boundary) {
+    let edge = false;
+    for (const [dx, dy] of DIRS) {
+      const X = bx + dx;
+      const Y = by + dy;
+      if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+      if (!(allowed[Y * w + X] > 0)) edge = true;
+    }
+    if (edge) cut++;
+  }
+  if (cut > 0.05 * boundary.length) {
+    throw new Error(`the keyed surface runs into the edge of the area (${Math.round(100 * cut / boundary.length)}% of its outline): draw the area round all of it, with a margin`);
+  }
+  let spacing = o.spacingPx;
+  let perimeter = 0;
+  for (let i = 0; i < boundary.length; i++) {
+    const a = boundary[i];
+    const b = boundary[(i + 1) % boundary.length];
+    perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  spacing = Math.max(spacing, perimeter / 1200);
+  const pts = resampleClosed(boundary, spacing);
+  const ones = pts.map(() => 1);
+  const n0 = normalsOf(pts, ones);
+  const cm = { width: w, height: h, data: Float32Array.from(comp.mask) };
+  const sign = pts.map((p, k) => {
+    const out = sampleAt(cm, p[0] + n0[k][0] * 2.5, p[1] + n0[k][1] * 2.5);
+    const inn = sampleAt(cm, p[0] - n0[k][0] * 2.5, p[1] - n0[k][1] * 2.5);
+    return out < inn ? 1 : -1;
+  });
+  const nrm = normalsOf(pts, sign);
+  const margin = o.searchPx + 2;
+  const inImg = (p) => p[0] > margin && p[1] > margin && p[0] < w - 1 - margin && p[1] < h - 1 - margin;
+  const { level, bg } = levelsAt(S, pts, nrm, (k) => inImg(pts[k]));
+  const valid = [];
+  const ref3 = [];
+  for (let k = 0; k < pts.length; k++) {
+    const p = pts[k];
+    const ex = o.excluded ? o.excluded(p[0], p[1]) : false;
+    const off = !ex && inImg(p) ? edgeOffset(S, p, nrm[k], level, o.searchPx, bg) : null;
+    valid.push(off !== null);
+    ref3.push(off === null ? [p[0], p[1]] : [p[0] + nrm[k][0] * off, p[1] + nrm[k][1] * off]);
+  }
+  const nValid = valid.filter(Boolean).length;
+  if (nValid < 24) throw new Error(`only ${nValid} points of the outline have a clean step from the key colour to what is behind it`);
+  return { pts: ref3, sign, valid, level, spacing };
+}
+function dpKeep(p, a, b, tol, keep) {
+  let worst = -1;
+  let wi = -1;
+  const [ax, ay] = p[a];
+  const dx = p[b][0] - ax;
+  const dy = p[b][1] - ay;
+  const len = Math.hypot(dx, dy);
+  for (let i = a + 1; i < b; i++) {
+    const d = len > 1e-9 ? Math.abs((p[i][0] - ax) * dy - (p[i][1] - ay) * dx) / len : Math.hypot(p[i][0] - ax, p[i][1] - ay);
+    if (d > worst) {
+      worst = d;
+      wi = i;
+    }
+  }
+  if (wi >= 0 && worst > tol) {
+    keep[wi] = 1;
+    dpKeep(p, a, wi, tol, keep);
+    dpKeep(p, wi, b, tol, keep);
+  }
+}
+function outlinePolygon(model, scale, tolPx = 0.25) {
+  const n = model.pts.length;
+  const valid = model.valid;
+  const firstValid = valid.indexOf(true);
+  const pts = model.pts.map((p) => [p[0], p[1]]);
+  if (firstValid >= 0) {
+    const stepDir = (k, dir) => {
+      for (const m of [3, 2, 1]) {
+        const o = (k - dir * m + n * 4) % n;
+        if (!valid[o]) continue;
+        const a = dir === 1 ? model.pts[o] : model.pts[k];
+        const b = dir === 1 ? model.pts[k] : model.pts[o];
+        return [(b[0] - a[0]) / m, (b[1] - a[1]) / m];
+      }
+      return null;
+    };
+    let last = firstValid;
+    for (let step3 = 1; step3 <= n; step3++) {
+      const k = (firstValid + step3) % n;
+      if (!valid[k]) continue;
+      const gap = (k - last + n) % n;
+      if (gap > 1) {
+        const P0 = model.pts[last];
+        const P1 = model.pts[k];
+        const d0 = stepDir(last, 1);
+        const d1 = stepDir(k, -1);
+        for (let j = 1; j < gap; j++) {
+          const t = j / gap;
+          const i = (last + j) % n;
+          if (!d0 || !d1) {
+            pts[i] = [P0[0] + (P1[0] - P0[0]) * t, P0[1] + (P1[1] - P0[1]) * t];
+            continue;
+          }
+          const t2 = t * t;
+          const t3 = t2 * t;
+          const h00 = 2 * t3 - 3 * t2 + 1;
+          const h10 = t3 - 2 * t2 + t;
+          const h01 = -2 * t3 + 3 * t2;
+          const h11 = t3 - t2;
+          pts[i] = [
+            h00 * P0[0] + h10 * gap * d0[0] + h01 * P1[0] + h11 * gap * d1[0],
+            h00 * P0[1] + h10 * gap * d0[1] + h01 * P1[1] + h11 * gap * d1[1]
+          ];
+        }
+      }
+      last = k;
+    }
+  }
+  const comp = pts.map((p) => [(p[0] + 0.5) / scale, (p[1] + 0.5) / scale]);
+  if (comp.length < 4) return comp;
+  let far = 0;
+  let farD = -1;
+  for (let i = 1; i < comp.length; i++) {
+    const d = Math.hypot(comp[i][0] - comp[0][0], comp[i][1] - comp[0][1]);
+    if (d > farD) {
+      farD = d;
+      far = i;
+    }
+  }
+  const ring = [...comp, comp[0]];
+  const keep = new Uint8Array(ring.length);
+  keep[0] = 1;
+  keep[far] = 1;
+  keep[ring.length - 1] = 1;
+  const tol = tolPx / Math.max(1e-9, scale);
+  dpKeep(ring, 0, far, tol, keep);
+  dpKeep(ring, far, ring.length - 1, tol, keep);
+  const out = [];
+  for (let i = 0; i < ring.length - 1; i++) if (keep[i]) out.push([Math.round(ring[i][0] * 100) / 100, Math.round(ring[i][1] * 100) / 100]);
+  return out;
+}
+var r4, DIRS, STEP, DAMPING, norm9, OutlineDirection;
+var init_outline_track = __esm({
+  "src/tools/ext/outline-track.ts"() {
+    "use strict";
+    init_planar_math();
+    init_region_track();
+    init_screen_track();
+    r4 = (v) => Math.round(v * 1e4) / 1e4;
+    DIRS = [
+      [-1, 0],
+      [-1, -1],
+      [0, -1],
+      [1, -1],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [-1, 1]
+    ];
+    STEP = 0.5;
+    DAMPING = 1e-6;
+    norm9 = (h) => h.map((v) => v / h[8]);
+    OutlineDirection = class {
+      constructor(model, key, quad, scale, maxMisses, opts) {
+        this.model = model;
+        this.key = key;
+        this.quad = quad;
+        this.scale = scale;
+        this.maxMisses = maxMisses;
+        this.opts = opts;
+        this.cornersImg = quad.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+        this.minPoints = Math.max(12, Math.ceil(opts.minCoverage * model.valid.filter(Boolean).length));
+      }
+      model;
+      key;
+      quad;
+      scale;
+      maxMisses;
+      opts;
+      H = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      H2 = null;
+      misses = 0;
+      cornersImg;
+      minPoints;
+      get lastH() {
+        return imgToCompH(this.H, this.scale);
+      }
+      get prevH() {
+        return this.H2 ? imgToCompH(this.H2, this.scale) : null;
+      }
+      restore(last, prev) {
+        this.H = compToImgH(last, this.scale);
+        this.H2 = prev ? compToImgH(prev, this.scale) : null;
+      }
+      predict() {
+        if (this.H2 && this.misses === 0) {
+          const inv = invertH(this.H2);
+          if (inv) return norm9(mulH(mulH(this.H, inv), this.H));
+        }
+        return this.H;
+      }
+      step(_gray, time, rgba, matte) {
+        if (!rgba) throw new Error("an outline track needs the frame's colours");
+        const pred = this.predict();
+        let bx0 = Infinity;
+        let by0 = Infinity;
+        let bx1 = -Infinity;
+        let by1 = -Infinity;
+        for (const q of this.model.pts) {
+          const p = applyH(pred, q) ?? applyH(this.H, q);
+          if (!p) continue;
+          bx0 = Math.min(bx0, p[0]);
+          by0 = Math.min(by0, p[1]);
+          bx1 = Math.max(bx1, p[0]);
+          by1 = Math.max(by1, p[1]);
+        }
+        const m = this.opts.wideSearchPx + 12;
+        const S = keyStrength(rgba, this.key, [bx0 - m, by0 - m, bx1 + m, by1 + m]);
+        const r = this.opts.matteMarginPx;
+        const skip = matte ? (x, y) => underMatte(matte, x, y, r) : void 0;
+        const base = { refinePx: this.opts.refinePx, minPoints: this.minPoints, skip, corners: this.cornersImg, minScalePx: 0.3 * Math.max(1, rgba.height / 1080) };
+        const good = (f) => !!f && f.p90 <= this.opts.limitPx && quadCheck(this.cornersImg.map((c) => applyH(f.H, c) ?? [NaN, NaN])).ok;
+        let fit = fitOutline(this.model, S, pred, { ...base, searchPx: this.opts.searchPx });
+        if (!good(fit) || !fit) {
+          const wide = fitOutline(this.model, S, pred, { ...base, searchPx: this.opts.wideSearchPx });
+          if (wide && (!fit || wide.p90 < fit.p90)) fit = wide;
+        }
+        if (!good(fit) || !fit) {
+          this.misses++;
+          if (this.misses >= this.maxMisses) return { frame: null, stop: "lost", lost: [], reacquired: [] };
+          const nValid = this.model.valid.filter(Boolean).length;
+          const note = !fit ? `the outline was not found: fewer than ${this.minPoints} of its ${nValid} edge points had a key edge near where it should be (covered, out of frame, or moved further than the search)` : fit.p90 > this.opts.limitPx ? `one plane does not fit the outline here: 90% of its edge is within ${r4(fit.p90 / this.scale)} px of the fit (limit ${r4(this.opts.limitPx / this.scale)} px): bent, covered along a long stretch, or another edge taken for it` : "the fitted outline folds over (not a quad at the corners)";
+          return {
+            frame: { time, ok: false, H: null, points: this.quad.map(() => null), confidence: this.quad.map(() => null), rms_px: null, expected_px: null, inliers: fit ? fit.used : 0, note },
+            stop: null,
+            lost: [],
+            reacquired: []
+          };
+        }
+        this.H2 = this.H;
+        this.H = fit.H;
+        this.misses = 0;
+        const Hc = imgToCompH(fit.H, this.scale);
+        return {
+          frame: {
+            time,
+            ok: true,
+            H: Hc,
+            points: this.quad.map((p) => applyH(Hc, p)),
+            confidence: this.quad.map(() => r4(fit.coverage)),
+            rms_px: r4(fit.rms / this.scale),
+            expected_px: fit.expected === null ? null : r4(fit.expected / this.scale),
+            inliers: fit.used,
+            coverage: r4(fit.coverage)
+          },
+          stop: null,
+          lost: [],
+          reacquired: []
+        };
+      }
     };
   }
 });
@@ -48345,6 +50919,50 @@ function matchTemplate(img, tpl, cx, cy, radius) {
   const offY = sy.every(Number.isFinite) ? subPixel(sy[0], sy[1], sy[2]) : 0;
   return { x: icx + bx + offX, y: icy + by + offY, score: best };
 }
+function patternIsotropy(frame, cx, cy, size) {
+  const p = extractPatch(frame, cx, cy, size);
+  if (!p) return null;
+  const w = p.width;
+  const d = p.data;
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  for (let y = 1; y < p.height - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const gx = (d[y * w + x + 1] - d[y * w + x - 1]) / 2;
+      const gy = (d[(y + 1) * w + x] - d[(y - 1) * w + x]) / 2;
+      a += gx * gx;
+      b += gy * gy;
+      c += gx * gy;
+    }
+  }
+  const half = (a + b) / 2;
+  const disc = Math.sqrt(Math.max(0, half * half - (a * b - c * c)));
+  return half + disc > 0 ? (half - disc) / (half + disc) : 0;
+}
+function choosePatternSize(frame, cx, cy, requested, given) {
+  const at = (s) => patternIsotropy(frame, cx, cy, s);
+  const r0 = at(requested);
+  if (r0 === null || r0 >= MIN_PATTERN_ISOTROPY) return { size: requested, isotropy: r0 };
+  if (!given) {
+    for (let s = requested + 10; s <= requested + 40; s += 10) {
+      const r = at(s | 1);
+      if (r === null) break;
+      if (r >= MIN_PATTERN_ISOTROPY) {
+        return {
+          size: s | 1,
+          isotropy: r,
+          note: `A ${requested} px pattern at that point changes in one direction only (a mark longer than the pattern, or an edge), so its match could slide along it; ${s | 1} px was used instead, which holds.`
+        };
+      }
+    }
+  }
+  return {
+    size: requested,
+    isotropy: r0,
+    note: `The ${requested} px pattern at that point changes in one direction only (an edge, or a mark longer than the pattern): the track can slide along it with a high confidence. Pick a corner or a whole mark${given ? ", or a larger pattern_size" : ""}.`
+  };
+}
 function boxBlurGray(img, r) {
   const k = Math.floor(r);
   if (!(k > 0)) return img;
@@ -48369,6 +50987,23 @@ function boxBlurGray(img, r) {
     }
   }
   return { width: w, height: h, data: out };
+}
+function normalizeLight(img, r) {
+  const k = Math.round(r);
+  if (!(k >= 1)) return img;
+  const blur3 = (g) => boxBlurGray(boxBlurGray(boxBlurGray(g, k), k), k);
+  const mean3 = blur3(img);
+  const n = img.data.length;
+  const d = new Float32Array(n);
+  const sq = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    d[i] = img.data[i] - mean3.data[i];
+    sq[i] = d[i] * d[i];
+  }
+  const ms = blur3({ width: img.width, height: img.height, data: sq });
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = 128 + 40 * d[i] / Math.sqrt(ms.data[i] + 16);
+  return { width: img.width, height: img.height, data: out };
 }
 function makeWarpedTemplate(ref3, cx, cy, size, affine2x3) {
   const [a, b, , c, d] = affine2x3;
@@ -48434,7 +51069,7 @@ async function queued(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs45, path45, MIN_PATTERN_STD, PointTracker, AeTrackPointSchema, MAX_TRACK_FRAMES, trackTools;
+var fs45, path45, MIN_PATTERN_STD, PointTracker, MIN_PATTERN_ISOTROPY, AeTrackPointSchema, MAX_TRACK_FRAMES, trackTools;
 var init_track = __esm({
   "src/tools/ext/track.ts"() {
     "use strict";
@@ -48465,12 +51100,15 @@ var init_track = __esm({
         }
         this.current = this.first;
         this.last = { x, y };
+        this.lastFrame = frame;
       }
       opts;
       first;
       current;
       last;
       velocity = { x: 0, y: 0 };
+      /** The frame `last` was measured on, for the forward-backward check; null when `last` is a prediction. */
+      lastFrame;
       get contrast() {
         return this.first.std;
       }
@@ -48478,21 +51116,43 @@ var init_track = __esm({
       get position() {
         return { x: this.last.x, y: this.last.y };
       }
-      /** Position and velocity, to take a step back (see restoreMotion). */
+      /** Position, velocity and the frame they were measured on, to take a step back (see restoreMotion). */
       get motion() {
-        return { x: this.last.x, y: this.last.y, vx: this.velocity.x, vy: this.velocity.y };
+        return { x: this.last.x, y: this.last.y, vx: this.velocity.x, vy: this.velocity.y, frame: this.lastFrame };
       }
       /** Puts the position and velocity back to a saved `motion`, so the next step is judged from there. */
       restoreMotion(m) {
         this.last = { x: m.x, y: m.y };
         this.velocity = { x: m.vx, y: m.vy };
+        if (m.frame !== void 0) this.lastFrame = m.frame;
       }
       /** Score of the best match in the latest step, whether or not it was accepted (0 when nothing could be matched). */
       lastScore = 0;
+      /** The forward-backward distance of the latest step (px), null when it did not run. */
+      lastFb = null;
       /** Puts the tracker at (x, y) and forgets its velocity (a point re-acquired from other points' motion). */
       relocate(x, y) {
         this.last = { x, y };
         this.velocity = { x: 0, y: 0 };
+        this.lastFrame = null;
+      }
+      /**
+       * The pattern at (x, y) in `frame`, tracked back into the frame the point was last measured on the way the
+       * forward step went (searched round the match less the velocity the forward step predicted with): the distance
+       * from where the point was. A match on a look-alike tracks back onto the look-alike's own place. The search
+       * reaches as far as the forward match landed from its prediction, plus 4 px (at most the search radius): a right
+       * match near its prediction costs a small search, a jump to a look-alike a wider one.
+       */
+      backward(frame, x, y, vx, vy, missPx) {
+        if (!this.lastFrame || this.lastFrame === frame) return null;
+        const patch = extractPatch(frame, x, y, this.opts.patchSize);
+        if (!patch) return null;
+        const t = makeTemplate2(patch);
+        if (t.std < MIN_PATTERN_STD) return null;
+        const reach = Math.min(this.opts.searchRadius, Math.ceil(missPx) + 4);
+        const back = matchTemplate(this.lastFrame, t, x - vx, y - vy, reach);
+        if (!back) return null;
+        return Math.hypot(back.x - this.last.x, back.y - this.last.y);
       }
       /**
        * The next frame's position, or null when the point is lost. `predicted`
@@ -48515,25 +51175,43 @@ var init_track = __esm({
           }
         }
         this.lastScore = pick5 ? pick5.score : 0;
+        this.lastFb = null;
         if (!pick5 || pick5.score < this.opts.minConfidence) return null;
+        let fb;
+        if (this.opts.fbMaxPx && this.opts.fbMaxPx > 0) {
+          const d = this.backward(frame, pick5.x, pick5.y, px - this.last.x, py - this.last.y, Math.hypot(pick5.x - px, pick5.y - py));
+          if (d !== null) {
+            fb = d;
+            this.lastFb = d;
+            if (d > this.opts.fbMaxPx) return null;
+          }
+        }
         this.velocity = { x: pick5.x - this.last.x, y: pick5.y - this.last.y };
         this.last = { x: pick5.x, y: pick5.y };
+        this.lastFrame = frame;
         const next = extractPatch(frame, pick5.x, pick5.y, this.opts.patchSize);
         if (next && pick5.score < this.opts.adaptBelow) {
           const t = makeTemplate2(next);
           if (t.std >= MIN_PATTERN_STD) this.current = t;
         }
-        return { x: pick5.x, y: pick5.y, confidence: pick5.score, adapted };
+        return { x: pick5.x, y: pick5.y, confidence: pick5.score, adapted, ...fb !== void 0 ? { fb_px: fb } : {} };
       }
     };
+    MIN_PATTERN_ISOTROPY = 0.1;
     AeTrackPointSchema = external_exports.object({
       comp_id: external_exports.number().int(),
       point: external_exports.array(external_exports.number()).length(2).describe("The feature to follow, [x, y] in comp pixels at the start time. Pick a corner, a mark or an edge crossing, not a flat area."),
       start: external_exports.number().min(0).optional().describe("Seconds. Default: the work area start."),
       end: external_exports.number().min(0).optional().describe("Seconds. Default: the work area end. An end before the start tracks backwards."),
-      pattern_size: external_exports.number().int().min(9).max(201).optional().describe("Side of the square pattern in comp pixels (odd). Default 31."),
+      pattern_size: external_exports.number().int().min(9).max(201).optional().describe(
+        "Side of the square pattern in comp pixels (odd). Default 31; left out, it is grown by up to 40 px when a 31 px pattern changes in one direction only (a mark longer than it, or an edge), whose match could slide along it (pattern_size_used, pattern_note)."
+      ),
       search_radius: external_exports.number().int().min(2).max(300).optional().describe("How far (px) from the predicted position to look each frame. Default 40; raise it for fast motion."),
       min_confidence: external_exports.number().min(0).max(1).optional().describe("Below this match score (0..1) the point counts as lost and tracking stops. Default 0.6."),
+      normalize_light: external_exports.number().min(0).max(60).optional().describe("Local contrast normalisation before matching, radius in px at 1080 lines (see ae_track_multi): for a shadow, flicker or uneven light over the point. 8 is the measured setting; default 0, off."),
+      fb_check_px: external_exports.number().min(0).max(20).default(2).describe(
+        "Forward-backward check (px at 1080 lines): every match is searched back in the frame before; when it lands further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost there. Default 2; 0 turns it off. fb_max_px reports the largest distance of the accepted frames."
+      ),
       apply: external_exports.object({
         null_name: external_exports.string().min(1).max(200).describe("Name of the new null layer that gets the track as Position keys, one per frame."),
         expect: ExpectSchema
@@ -48557,6 +51235,7 @@ var init_track = __esm({
             adaptBelow: 0.8
           };
           const label2 = `ae_track_point(${args.comp_id})`;
+          const fbAt1080 = args.fb_check_px ?? 2;
           const tracked = await queued(ctx, label2, opId, async () => {
             const compResp = await ctx.bridge.evalRaw({
               id: `${opId}_comp`,
@@ -48573,33 +51252,45 @@ var init_track = __esm({
             let tracker2 = null;
             let firstFrame = null;
             let scale = 1;
+            let pattern = { size: patchSize, isotropy: null };
             const points2 = [];
             let lostAt2 = null;
             for (let i = 0; i < times2.length; i++) {
               const snap = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: times2[i], frameIndex: i, framesDir, toolName: "ae_track_point" });
               const png = decodePngFile(snap.path);
-              const gray = toGray(png);
+              const gray = normalizeLight(toGray(png), (args.normalize_light ?? 0) * png.height / 1080);
               if (i === 0) {
                 firstFrame = png;
                 scale = png.width / Number(comp.width);
-                tracker2 = new PointTracker(gray, args.point[0] * scale - 0.5, args.point[1] * scale - 0.5, {
+                const px = args.point[0] * scale - 0.5;
+                const py = args.point[1] * scale - 0.5;
+                const chosen = choosePatternSize(gray, px, py, Math.max(9, Math.round(patchSize * scale) | 1), args.pattern_size !== void 0);
+                pattern = { size: Math.round(chosen.size / scale) | 1, isotropy: chosen.isotropy, note: chosen.note };
+                tracker2 = new PointTracker(gray, px, py, {
                   ...opts,
-                  patchSize: Math.max(9, Math.round(patchSize * scale) | 1),
-                  searchRadius: Math.max(2, Math.round(opts.searchRadius * scale))
+                  patchSize: chosen.size,
+                  searchRadius: Math.max(2, Math.round(opts.searchRadius * scale)),
+                  // A right match comes back within a few tenths of a pixel at any resolution: the limit never goes under 1 px.
+                  fbMaxPx: fbAt1080 > 0 ? Math.max(1, fbAt1080 * png.height / 1080) : 0
                 });
                 points2.push({ time: times2[0], x: args.point[0], y: args.point[1], confidence: 1, adapted: false });
               } else {
                 const s = tracker2.step(gray);
                 if (!s) {
-                  lostAt2 = { time: times2[i], frame: Math.round(times2[i] * fps) };
+                  const fbFail = tracker2.lastFb !== null && tracker2.lastScore >= opts.minConfidence;
+                  lostAt2 = {
+                    time: times2[i],
+                    frame: Math.round(times2[i] * fps),
+                    reason: fbFail ? `forward-backward: the match, searched back in the frame before, landed ${Math.round(tracker2.lastFb * 100) / 100} px from where the point was (a look-alike, at confidence ${Math.round(tracker2.lastScore * 100) / 100})` : `confidence ${Math.round(tracker2.lastScore * 100) / 100} under min_confidence`
+                  };
                 } else {
-                  points2.push({ time: times2[i], x: (s.x + 0.5) / scale, y: (s.y + 0.5) / scale, confidence: s.confidence, adapted: s.adapted });
+                  points2.push({ time: times2[i], x: (s.x + 0.5) / scale, y: (s.y + 0.5) / scale, confidence: s.confidence, adapted: s.adapted, ...s.fb_px !== void 0 ? { fb: s.fb_px / scale } : {} });
                 }
               }
               fs45.rmSync(snap.path, { force: true });
               if (lostAt2) break;
             }
-            return { comp, fps, start, end, times: times2, points: points2, lostAt: lostAt2, firstFrame, scale, contrast: tracker2.contrast };
+            return { comp, fps, start, end, times: times2, points: points2, lostAt: lostAt2, firstFrame, scale, contrast: tracker2.contrast, pattern };
           });
           const { points, lostAt } = tracked;
           const previewPath = path45.join(framesDir, `track_c${args.comp_id}_${opId}.png`);
@@ -48609,27 +51300,31 @@ var init_track = __esm({
               drawTrackPreview(
                 tracked.firstFrame,
                 points.map((p) => ({ x: p.x * tracked.scale - 0.5, y: p.y * tracked.scale - 0.5 })),
-                patchSize * tracked.scale,
+                tracked.pattern.size * tracked.scale,
                 lostAt !== null
               )
             )
           );
           const conf = points.slice(1).map((p) => p.confidence);
-          const r214 = (v) => Math.round(v * 100) / 100;
+          const r219 = (v) => Math.round(v * 100) / 100;
           const result = {
             ok: true,
             comp_id: args.comp_id,
-            start: r214(tracked.start),
-            end: r214(tracked.end),
+            start: r219(tracked.start),
+            end: r219(tracked.end),
             frames_requested: tracked.times.length,
             frames_tracked: points.length,
             lost_at: lostAt,
-            mean_confidence: conf.length ? r214(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
-            min_confidence: conf.length ? r214(Math.min(...conf)) : null,
+            mean_confidence: conf.length ? r219(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
+            min_confidence: conf.length ? r219(Math.min(...conf)) : null,
             adapted_frames: points.filter((p) => p.adapted).length,
-            pattern_contrast: r214(tracked.contrast),
+            ...fbAt1080 > 0 ? { fb_check_px: fbAt1080, fb_max_px: points.some((p) => p.fb !== void 0) ? r219(Math.max(...points.filter((p) => p.fb !== void 0).map((p) => p.fb))) : null } : {},
+            pattern_contrast: r219(tracked.contrast),
+            pattern_size_used: tracked.pattern.size,
+            ...tracked.pattern.isotropy !== null ? { pattern_isotropy: r219(tracked.pattern.isotropy) } : {},
+            ...tracked.pattern.note ? { pattern_note: tracked.pattern.note } : {},
             preview_path: previewPath,
-            path: points.map((p) => [Math.round(p.time * 1e4) / 1e4, r214(p.x), r214(p.y), r214(p.confidence)]),
+            path: points.map((p) => [Math.round(p.time * 1e4) / 1e4, r219(p.x), r219(p.y), r219(p.confidence)]),
             path_format: "[time_s, x_px, y_px, confidence]"
           };
           if (!args.apply) return result;
@@ -48672,7 +51367,7 @@ var init_track = __esm({
           if (write.made.numKeys !== points.length) {
             mismatches.push({ path: "numKeys", expected: points.length, actual: write.made.numKeys, message: "Key count differs from the tracked frames" });
           }
-          keys.forEach((k, i) => compareValues(values[i].map(r214), k.value.slice(0, 2).map(r214), `keyframes[${i + 1}].value`, mismatches));
+          keys.forEach((k, i) => compareValues(values[i].map(r219), k.value.slice(0, 2).map(r219), `keyframes[${i + 1}].value`, mismatches));
           const receipt = buildReceipt({ before: null, after: { null: write.made, keys_read: keys.length }, customMismatches: mismatches });
           return {
             ...result,
@@ -48684,6 +51379,191 @@ var init_track = __esm({
         }
       }
     ];
+  }
+});
+
+// src/tools/ext/surface-points.ts
+function bilinear2(img, x, y) {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= img.width || y0 + 1 >= img.height) return NaN;
+  const fx = x - x0;
+  const fy = y - y0;
+  const w = img.width;
+  const d = img.data;
+  return (d[y0 * w + x0] * (1 - fx) + d[y0 * w + x0 + 1] * fx) * (1 - fy) + (d[(y0 + 1) * w + x0] * (1 - fx) + d[(y0 + 1) * w + x0 + 1] * fx) * fy;
+}
+function patchAt(img, x, y, n, step3) {
+  const t = new Float64Array(n * n);
+  const h = (n - 1) / 2;
+  for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) t[v * n + u] = bilinear2(img, x + (u - h) * step3, y + (v - h) * step3);
+  return t;
+}
+function windowAt(img, H, x, y, n, r, step3) {
+  const m = n + 2 * r;
+  const out = new Float64Array(m * m);
+  const h = (m - 1) / 2;
+  for (let v = 0; v < m; v++) {
+    for (let u = 0; u < m; u++) {
+      const p = applyH(H, [x + (u - h) * step3, y + (v - h) * step3]);
+      out[v * m + u] = p ? bilinear2(img, p[0], p[1]) : NaN;
+    }
+  }
+  return out;
+}
+function search(t, n, w, r) {
+  const m = n + 2 * r;
+  const k = 2 * r + 1;
+  let tm = 0;
+  for (let i = 0; i < t.length; i++) tm += t[i];
+  tm /= t.length;
+  let tv = 0;
+  for (let i = 0; i < t.length; i++) tv += (t[i] - tm) ** 2;
+  if (!(tv > 0) || Number.isNaN(tv)) return null;
+  const sc = new Float64Array(k * k).fill(-2);
+  let best = -2;
+  let bi = -1;
+  for (let dy = 0; dy < k; dy++) {
+    for (let dx = 0; dx < k; dx++) {
+      let wm = 0;
+      let bad4 = false;
+      for (let v = 0; v < n && !bad4; v++) {
+        for (let u = 0; u < n; u++) {
+          const q = w[(v + dy) * m + u + dx];
+          if (Number.isNaN(q)) {
+            bad4 = true;
+            break;
+          }
+          wm += q;
+        }
+      }
+      if (bad4) continue;
+      wm /= n * n;
+      let cr = 0;
+      let wv = 0;
+      for (let v = 0; v < n; v++) {
+        for (let u = 0; u < n; u++) {
+          const a = t[v * n + u] - tm;
+          const b = w[(v + dy) * m + u + dx] - wm;
+          cr += a * b;
+          wv += b * b;
+        }
+      }
+      const s = wv > 0 ? cr / Math.sqrt(tv * wv) : -2;
+      sc[dy * k + dx] = s;
+      if (s > best) {
+        best = s;
+        bi = dy * k + dx;
+      }
+    }
+  }
+  if (bi < 0) return null;
+  const bx = bi % k;
+  const by = (bi - bx) / k;
+  const sub = (a, b, c) => {
+    const d = a - 2 * b + c;
+    return d < 0 && a > -2 && c > -2 ? 0.5 * (a - c) / d : 0;
+  };
+  const ox = bx > 0 && bx < k - 1 ? sub(sc[by * k + bx - 1], best, sc[by * k + bx + 1]) : 0;
+  const oy = by > 0 && by < k - 1 ? sub(sc[(by - 1) * k + bx], best, sc[(by + 1) * k + bx]) : 0;
+  return { dx: bx - r + ox, dy: by - r + oy, score: best };
+}
+var MIN_SURFACE_POINTS, MAX_POINTS, COARSE_REACH, FINE_REACH, COARSE_MIN_SCORE, FINE_MIN_SCORE, FEW_MIN_SCORE, RANSAC_PX, median7, SurfacePoints;
+var init_surface_points = __esm({
+  "src/tools/ext/surface-points.ts"() {
+    "use strict";
+    init_planar_math();
+    init_track();
+    MIN_SURFACE_POINTS = 4;
+    MAX_POINTS = 40;
+    COARSE_REACH = 20;
+    FINE_REACH = 3;
+    COARSE_MIN_SCORE = 0.6;
+    FINE_MIN_SCORE = 0.7;
+    FEW_MIN_SCORE = 0.8;
+    RANSAC_PX = 1.5;
+    median7 = (v) => {
+      const s = v.slice().sort((a, b) => a - b);
+      return s.length ? s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2 : NaN;
+    };
+    SurfacePoints = class {
+      points;
+      coarse;
+      fine;
+      n;
+      nc;
+      /**
+       * `ref` is the reference frame (the same image the region is aligned in), `mask` > 0 on the surface. The
+       * patch is 41 px at 1080 lines, scaled with the image's height.
+       */
+      constructor(ref3, mask) {
+        const f = Math.max(0.5, ref3.height / 1080);
+        this.n = Math.max(21, Math.round(41 * f)) | 1;
+        this.nc = Math.max(11, Math.round(this.n / 2)) | 1;
+        const reach = (this.n - 1) / 2 + FINE_REACH + 2 * COARSE_REACH;
+        const on = (x, y) => {
+          const X = Math.round(x);
+          const Y = Math.round(y);
+          return X >= 0 && Y >= 0 && X < ref3.width && Y < ref3.height && mask[Y * ref3.width + X] > 0;
+        };
+        const inside = (x, y) => {
+          const h = (this.n - 1) / 2 + 4;
+          return on(x, y) && on(x - h, y - h) && on(x + h, y - h) && on(x - h, y + h) && on(x + h, y + h) && x - reach >= 0 && y - reach >= 0 && x + reach < ref3.width && y + reach < ref3.height;
+        };
+        const found = goodFeatures(ref3, mask, { count: MAX_POINTS * 2, minDistancePx: Math.round(40 * f), patchSize: this.n, spread: true });
+        this.points = found.filter((p) => p.std >= 4 && inside(p.x, p.y) && (patternIsotropy(ref3, p.x, p.y, this.n) ?? 0) >= MIN_PATTERN_ISOTROPY).slice(0, MAX_POINTS).map((p) => [p.x, p.y]);
+        this.coarse = this.points.map(([x, y]) => patchAt(ref3, x, y, this.nc, 2));
+        this.fine = this.points.map(([x, y]) => patchAt(ref3, x, y, this.n, 1));
+      }
+      get count() {
+        return this.points.length;
+      }
+      /** Half the patch, image px: how far round a point its match looks. */
+      get reach() {
+        return (this.n - 1) / 2;
+      }
+      /**
+       * How far the track `H` (reference image px -> frame image px) is off at the surface's points in `frame`.
+       * Null when fewer than MIN_SURFACE_POINTS were matched, or when 4 to 7 were and one match was weak.
+       */
+      check(frame, H, seed = 1, skip) {
+        if (this.points.length < MIN_SURFACE_POINTS) return null;
+        const shifts = [];
+        this.points.forEach(([x, y], k) => {
+          if (skip) {
+            const at = applyH(H, [x, y]);
+            if (!at || skip(at[0], at[1])) return;
+          }
+          const c = search(this.coarse[k], this.nc, windowAt(frame, H, x, y, this.nc, COARSE_REACH, 2), COARSE_REACH);
+          if (!c || c.score < COARSE_MIN_SCORE) return;
+          const cx = 2 * c.dx;
+          const cy = 2 * c.dy;
+          const Hs = mulH(H, translationH(cx, cy));
+          const fn = search(this.fine[k], this.n, windowAt(frame, Hs, x, y, this.n, FINE_REACH, 1), FINE_REACH);
+          if (!fn || fn.score < FINE_MIN_SCORE) return;
+          shifts.push({ k, dx: cx + fn.dx, dy: cy + fn.dy, score: fn.score });
+        });
+        if (shifts.length < MIN_SURFACE_POINTS) return null;
+        let use = shifts;
+        if (shifts.length >= 8) {
+          const from = shifts.map((s) => this.points[s.k]);
+          const to = shifts.map((s) => [this.points[s.k][0] + s.dx, this.points[s.k][1] + s.dy]);
+          const fit = ransacModel("perspective", from, to, { thresholdPx: RANSAC_PX, iterations: 300, seed });
+          if (fit) {
+            const inl = shifts.filter((_, i) => fit.inliers[i]);
+            if (inl.length >= Math.max(MIN_SURFACE_POINTS, 0.5 * shifts.length)) use = inl;
+          }
+        } else if (!shifts.every((s) => s.score >= FEW_MIN_SCORE)) {
+          return null;
+        }
+        const inFrame = use.map((s) => {
+          const j = jacobianAt(H, this.points[s.k]);
+          if (!j) return Math.hypot(s.dx, s.dy);
+          return Math.hypot(j[0] * s.dx + j[1] * s.dy, j[2] * s.dx + j[3] * s.dy);
+        });
+        return { matched: shifts.length, used: use.length, px: median7(inFrame), ref_px: median7(use.map((s) => Math.hypot(s.dx, s.dy))) };
+      }
+    };
   }
 });
 
@@ -48712,8 +51592,14 @@ function saveTrack(track) {
 function loadTrack(trackId) {
   if (!TRACK_ID.test(trackId)) return null;
   try {
-    const t = JSON.parse(fs46.readFileSync(path46.join(tracksDir(), `${trackId}.json`), "utf8"));
+    const file = path46.join(tracksDir(), `${trackId}.json`);
+    const t = JSON.parse(fs46.readFileSync(file, "utf8"));
     if (t.version !== 1 || !Array.isArray(t.frames) || !Array.isArray(t.ref_points)) return null;
+    try {
+      const now = /* @__PURE__ */ new Date();
+      fs46.utimesSync(file, now, now);
+    } catch {
+    }
     return t;
   } catch {
     return null;
@@ -48743,11 +51629,14 @@ function platesFolderFor(projectPath) {
   return path46.join(dir, `${name} chroma plates`) + path46.sep;
 }
 function createRenderBudget(opts) {
-  const started = Date.now();
+  let started = Date.now();
   let renders = 0;
   return {
     spend() {
       renders++;
+    },
+    exclude(ms) {
+      if (Number.isFinite(ms) && ms > 0) started += ms;
     },
     exhausted() {
       return renders >= opts.maxRenders || (Date.now() - started) / 1e3 >= opts.maxSeconds;
@@ -48777,11 +51666,7 @@ async function read2(ctx, opId, tag, host, args, toolName, slow = false) {
   return res.result;
 }
 async function readComp2(ctx, opId, compId, layers, toolName) {
-  const info = await read2(ctx, opId, "comp", "planarComp", { comp_id: compId, ...layers ? { layers } : {} }, toolName);
-  if (Number(info.pixel_aspect) > 0 && Math.abs(Number(info.pixel_aspect) - 1) > 1e-6) {
-    throw new PlanarError("refused", `The comp's pixel aspect is ${info.pixel_aspect}, not 1. Planar tracking works on square pixels only.`);
-  }
-  return info;
+  return read2(ctx, opId, "comp", "planarComp", { comp_id: compId, ...layers ? { layers } : {} }, toolName);
 }
 function layerSampleOf(raw) {
   const own = layerMatrix({ anchor: raw.anchor, position: raw.position, scale_pct: raw.scale, rotation_deg: raw.rotation });
@@ -48789,14 +51674,14 @@ function layerSampleOf(raw) {
   for (const p of raw.parent_chain) parents = mulH(layerMatrix({ anchor: p.anchor, position: p.position, scale_pct: p.scale, rotation_deg: p.rotation }), parents);
   return { time: raw.time, anchor: raw.anchor, position: raw.position, scale_pct: raw.scale, rotation_deg: raw.rotation, parents, full: mulH(parents, own) };
 }
-async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName) {
+async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName, anyPixelAspect = false) {
   try {
     const res = await read2(
       ctx,
       opId,
       tag,
       "planarLayerSpace",
-      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times },
+      { comp_id: compId, layer: { index: layer.index, id: layer.id }, times, ...anyPixelAspect ? { any_pixel_aspect: true } : {} },
       toolName,
       times.length > 200
     );
@@ -48811,8 +51696,8 @@ async function readLayerSpace(ctx, opId, tag, compId, layer, times, toolName) {
     throw err;
   }
 }
-async function layerSpaceMatrices(ctx, opId, compId, layer, times) {
-  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices");
+async function layerSpaceMatrices(ctx, opId, compId, layer, times, anyPixelAspect = false) {
+  const got = await readLayerSpace(ctx, opId, "layerspace", compId, layer, times, "layerSpaceMatrices", anyPixelAspect);
   return got.samples.map((s) => s.full);
 }
 async function withIsolatedPlate(ctx, opId, a, fn) {
@@ -48922,7 +51807,7 @@ function trackFromSeries(a) {
     const sol = solveModel(a.model, refPoints, pts);
     if (!sol) return { time: t, ok: false, H: null, points: pts, confidence: conf, rms_px: null, inliers: 0, note: "the points are degenerate at this frame (coincident or collinear)" };
     const ex = expectedError(a.model, sol.H, refPoints, pts, quadGrid(boundingQuad(refPoints)));
-    return { time: t, ok: true, H: sol.H, points: pts, confidence: conf, rms_px: r4(sol.rms_px), expected_px: ex ? r4(ex.mean_px) : null, inliers: n };
+    return { time: t, ok: true, H: sol.H, points: pts, confidence: conf, rms_px: r42(sol.rms_px), expected_px: ex ? r42(ex.mean_px) : null, inliers: n };
   });
   return {
     version: 1,
@@ -48951,7 +51836,7 @@ async function resolveTrackSource(ctx, opId, compId, src) {
 async function resolveTrackSourceWithInfo(ctx, opId, compId, src) {
   if (src.track_id) {
     const t = loadTrack(src.track_id);
-    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the newest ${KEEP_TRACKS}).`);
+    if (!t) throw new PlanarError("not_found", `No stored track "${src.track_id}" (the store keeps the ${KEEP_TRACKS} used most recently).`);
     return { track: src.ref_time !== void 0 ? relativeTo(t, src.ref_time) : t, info: null };
   }
   const { source, label: label2 } = hostSourceOf(src);
@@ -48982,6 +51867,67 @@ function readInfo(got) {
     ...got.param_table ? { param_table: got.param_table } : {},
     ...got.effect ? { effect: got.effect } : {},
     ...got.layer ? { layer: got.layer } : {}
+  };
+}
+function matteOf(png) {
+  const n = png.width * png.height;
+  let seeThrough = false;
+  for (let i = 0; i < n && !seeThrough; i++) if (png.data[i * 4 + 3] < 250) seeThrough = true;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    out[i] = seeThrough ? png.data[o + 3] : 0.2126 * png.data[o] + 0.7152 * png.data[o + 1] + 0.0722 * png.data[o + 2];
+  }
+  return { width: png.width, height: png.height, data: out };
+}
+function screenArea(corners, minBand = 0) {
+  const cx = corners.reduce((t, p) => t + p[0], 0) / corners.length;
+  const cy = corners.reduce((t, p) => t + p[1], 0) / corners.length;
+  const near11 = Math.min(...corners.map((p) => Math.hypot(p[0] - cx, p[1] - cy)));
+  const g = Math.max(1.04, near11 > 0 ? 1 + minBand / near11 : 1.04);
+  return corners.map((p) => [r42(cx + (p[0] - cx) * g), r42(cy + (p[1] - cy) * g)]);
+}
+function quadOfRegion(r) {
+  if ("polygon" in r && r.polygon.length === 4) {
+    const q = r.polygon.map((p) => [p[0], p[1]]);
+    if (quadCheck(q).ok) return q;
+  }
+  if ("rect" in r) return rectQuad(r.rect[2], r.rect[3], r.rect[0], r.rect[1]);
+  if ("ellipse" in r) return rectQuad(2 * r.ellipse[2], 2 * r.ellipse[3], r.ellipse[0] - r.ellipse[2], r.ellipse[1] - r.ellipse[3]);
+  const xs = r.polygon.map((p) => p[0]);
+  const ys = r.polygon.map((p) => p[1]);
+  return rectQuad(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), Math.min(...xs), Math.min(...ys));
+}
+function convexHull(points) {
+  const p = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+    lower.push(q);
+  }
+  const upper2 = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (upper2.length >= 2 && cross(upper2[upper2.length - 2], upper2[upper2.length - 1], q) <= 0) upper2.pop();
+    upper2.push(q);
+  }
+  return lower.slice(0, -1).concat(upper2.slice(0, -1));
+}
+function verifyAreaFor(a) {
+  if (a.quad) return { polygon: a.quad.map((p) => [p[0], p[1]]) };
+  if (a.autoRegion) return a.autoRegion;
+  if (a.points.length < 3) return null;
+  const hull2 = convexHull(a.points);
+  if (hull2.length < 3) return null;
+  const c = [hull2.reduce((t, p) => t + p[0], 0) / hull2.length, hull2.reduce((t, p) => t + p[1], 0) / hull2.length];
+  const grow = a.patternSize / 2;
+  return {
+    polygon: hull2.map((p) => {
+      const d = Math.hypot(p[0] - c[0], p[1] - c[1]) || 1;
+      return [p[0] + (p[0] - c[0]) / d * grow, p[1] + (p[1] - c[1]) / d * grow];
+    })
   };
 }
 function inRegion(r, x, y, grow) {
@@ -49033,6 +51979,27 @@ function regionMask(width, height, scale, region, exclude, growPx) {
     }
   }
   return mask;
+}
+function erodeMask(mask, width, height, r) {
+  if (!(r > 0)) return mask;
+  const W1 = width + 1;
+  const sum = new Float64Array(W1 * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += mask[y * width + x] > 0 ? 1 : 0;
+      sum[(y + 1) * W1 + x + 1] = sum[y * W1 + x + 1] + row;
+    }
+  }
+  const out = new Float32Array(width * height);
+  const full = (2 * r + 1) ** 2;
+  for (let y = r; y < height - r; y++) {
+    for (let x = r; x < width - r; x++) {
+      const s = sum[(y + r + 1) * W1 + x + r + 1] - sum[(y - r) * W1 + x + r + 1] - sum[(y + r + 1) * W1 + x - r] + sum[(y - r) * W1 + x - r];
+      if (s >= full) out[y * width + x] = 1;
+    }
+  }
+  return out;
 }
 function channelGray(img, channel) {
   if (channel === "luma") return toGray(img);
@@ -49121,13 +52088,13 @@ function lensCheck(track) {
     bestK = k;
   }
   const edge = Math.abs(bestK) * half;
-  return { k: r4(bestK), edge_px: r26(edge), residual_px: r4(bestC), residual_without_px: r4(base), distorted: base - bestC > 0.1 && bestC < base * 0.75 && edge > 5 };
+  return { k: r42(bestK), edge_px: r26(edge), residual_px: r42(bestC), residual_without_px: r42(base), distorted: base - bestC > 0.1 && bestC < base * 0.75 && edge > 5 };
 }
 function flagUnreliableFrames(track) {
   const ex = track.frames.filter((f) => f.ok && typeof f.expected_px === "number" && f.time !== track.ref_time).map((f) => f.expected_px).sort((a, b) => a - b);
   if (ex.length < 5) return [];
   const typical = ex[Math.floor(ex.length / 2)];
-  const limit = Math.max(2, 8 * typical);
+  const limit = Math.max(Math.max(1, track.comp_size[1] / 1080), 6 * typical);
   const flagged = [];
   for (const f of track.frames) {
     if (f.ok && typeof f.expected_px === "number" && f.expected_px > limit) {
@@ -49136,6 +52103,66 @@ function flagUnreliableFrames(track) {
       flagged.push(f.time);
     }
   }
+  return flagged;
+}
+function pathCheckOf(track) {
+  const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
+  const samples = track.frames.filter((f) => f.ok && f.H).map((f) => ({ frame: Math.round(f.time * track.fps), points: quad.map((p) => applyH(f.H, p)) })).filter((x) => x.points.every((p) => p !== null));
+  return { res: checkPaths(samples, { compHeight: track.comp_size[1] }), quad };
+}
+function pathReport(res, nCorners, flagged, offKept = []) {
+  const per = {};
+  res.per_corner.forEach((c, k) => {
+    per[cornerName(k, nCorners)] = { worst_jump_px: c.worst_jump_px, worst_jump_frame: c.worst_jump_frame, jumps: c.jumps, worst_off_px: c.worst_off_px, worst_off_frame: c.worst_off_frame, off_frames: c.off_frames };
+  });
+  return {
+    frames_checked: res.frames_checked,
+    corner_noise_px: res.corner_sigma_px,
+    jump_limit_px: res.jump_limit_px,
+    off_limit_px: res.off_limit_px,
+    ...flagged !== null ? { frames_flagged: flagged } : { frames_over: new Set(res.flags.map((f) => f.frame)).size },
+    per_corner: per,
+    worst: res.flags.slice(0, 8).map((f) => ({ frame: f.frame, kind: f.kind, px: f.px })),
+    ...res.fast_frames ? { fast_turn_frames: res.fast_frames, fast_turn_ranges: res.fast_ranges.slice(0, 8) } : {},
+    ...res.jumps_kept.length ? { jumps_kept: res.jumps_kept.slice(0, 16) } : {},
+    ...offKept.length ? { off_path_kept: offKept.slice(0, 16), off_path_kept_count: offKept.length } : {},
+    sharpest_move: res.whole
+  };
+}
+function flagPathJumps(track) {
+  const { res, quad } = pathCheckOf(track);
+  if (!res) return [];
+  const byFrame = new Map(res.flags.map((fl) => [fl.frame, fl]));
+  const flagged = [];
+  const method = track.tracking?.options?.method;
+  const outline = method === "outline";
+  const rmsVals = outline ? track.frames.filter((f) => f.ok && typeof f.rms_px === "number").map((f) => f.rms_px).sort((a, b) => a - b) : [];
+  const typical = rmsVals.length ? rmsVals[rmsVals.length >> 1] : null;
+  const region = method === "region";
+  const median12 = (v) => v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null;
+  const nccTypical = region ? median12(track.frames.filter((f) => f.ok && typeof f.ncc === "number").map((f) => f.ncc)) : null;
+  const covTypical = region ? median12(track.frames.filter((f) => f.ok && typeof f.coverage === "number").map((f) => f.coverage)) : null;
+  const offKept = [];
+  for (const f of track.frames) {
+    if (!f.ok || Math.abs(f.time - track.ref_time) < 1e-6) continue;
+    const fl = byFrame.get(Math.round(f.time * track.fps));
+    if (!fl) continue;
+    if (outline && fl.kind === "off_path" && typical !== null && typeof f.rms_px === "number" && f.rms_px <= OUTLINE_KEEP_RMS * typical) {
+      f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but its outline sits on the key's edge as well as the track's typical frame (rms ${f.rms_px} px, typical ${r42(typical)}): kept and written`;
+      offKept.push(r42(f.time));
+      continue;
+    }
+    if (region && fl.kind === "off_path" && nccTypical !== null && typeof f.ncc === "number" && 1 - f.ncc <= REGION_KEEP_MISMATCH * (1 - nccTypical) && (covTypical === null || typeof f.coverage !== "number" || f.coverage >= REGION_KEEP_COVERAGE * covTypical)) {
+      f.note = `the surface's shape is ${fl.px} px off the path of the frames around it (limit ${fl.limit_px} px), but the frame matches the surface as well as the track's typical frame (ncc ${f.ncc}, typical ${r42(nccTypical)}): the surface moved so (a sign swinging); kept and written`;
+      offKept.push(r42(f.time));
+      continue;
+    }
+    f.ok = false;
+    const what = fl.kind === "jump" ? `jumps ${fl.px} px against the frames on either side` : `is ${fl.px} px off the path of the frames around it`;
+    f.note = `the surface's shape (its corners against each other, the camera's move taken out) ${what} (limit ${fl.limit_px} px): the track bent it on its own (an occluder's edge taken for the surface's, a second parallel edge, a reflection); not written`;
+    flagged.push(f.time);
+  }
+  if (track.tracking) track.tracking.path_check = pathReport(res, quad.length, flagged.length, offKept);
   return flagged;
 }
 function slidingPoints(track) {
@@ -49149,19 +52176,19 @@ function slidingPoints(track) {
       if (p && q) per[k].push(Math.hypot(p[0] - q[0], p[1] - q[1]));
     });
   }
-  const median7 = (xs) => {
+  const median12 = (xs) => {
     const v = xs.slice().sort((a, b) => a - b);
     return v.length ? v[Math.floor(v.length / 2)] : 0;
   };
   const all = per.flat();
-  const noise = Math.max(0.15, median7(all) * 1.4826);
+  const noise = Math.max(0.15, median12(all) * 1.4826);
   const limit = Math.max(1.5, 5 * noise);
   const out = [];
   per.forEach((res, k) => {
     if (res.length < 5) return;
     const late2 = res.slice(Math.floor(res.length / 2));
     const off = res.filter((e) => e > limit).length;
-    if (median7(late2) > limit || off >= Math.max(3, res.length * 0.25)) out.push({ index: k, median_px: r26(median7(res)), frames_off_plane: off, frames: res.length });
+    if (median12(late2) > limit || off >= Math.max(3, res.length * 0.25)) out.push({ index: k, median_px: r26(median12(res)), frames_off_plane: off, frames: res.length });
   });
   return out;
 }
@@ -49170,10 +52197,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path64 = frames.map((f) => applyH(f.H, corner));
+    const path68 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path64.length; i++) {
-      const [a, b, c, d] = [path64[i - 3], path64[i - 2], path64[i - 1], path64[i]];
+    for (let i = 3; i < path68.length; i++) {
+      const [a, b, c, d] = [path68[i - 3], path68[i - 2], path68[i - 1], path68[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -49273,16 +52300,22 @@ function trackSummary(track, maxFrames = 500) {
     comp_id: track.comp_id,
     model: track.model,
     source: track.source,
-    ref_time: r4(track.ref_time),
+    ref_time: r42(track.ref_time),
     ref_points: track.ref_points.map((p) => [r26(p[0]), r26(p[1])]),
     frames: track.frames.length,
     frames_ok: ok.length,
-    first_time: track.frames.length ? r4(track.frames[0].time) : null,
-    last_time: track.frames.length ? r4(track.frames[track.frames.length - 1].time) : null,
+    first_time: track.frames.length ? r42(track.frames[0].time) : null,
+    last_time: track.frames.length ? r42(track.frames[track.frames.length - 1].time) : null,
     rms_px: rms.length ? { mean: r26(rms.reduce((a, b) => a + b, 0) / rms.length), max: r26(Math.max(...rms)) } : null,
-    expected_error_px: exp.length && worst ? { mean: r26(exp.reduce((a, f) => a + f.expected_px, 0) / exp.length), max: r26(worst.expected_px), worst_time: r4(worst.time), frames_without: Math.max(0, ok.length - 1 - exp.length) } : null,
+    expected_error_px: exp.length && worst ? { mean: r26(exp.reduce((a, f) => a + f.expected_px, 0) / exp.length), max: r26(worst.expected_px), worst_time: r42(worst.time), frames_without: Math.max(0, ok.length - 1 - exp.length) } : null,
     error_note: EXPECTED_ERROR_NOTE,
     corner_jitter_px: cornerJitter(track, track.tracking?.quad ?? boundingQuad(track.ref_points)),
+    ...(() => {
+      const stored = track.tracking?.path_check;
+      if (stored) return { path_check: stored, path_check_note: PATH_CHECK_NOTE };
+      const { res, quad } = pathCheckOf(track);
+      return res ? { path_check: pathReport(res, quad.length, null), path_check_note: PATH_CHECK_NOTE } : {};
+    })(),
     ...(() => {
       const advice = modelAdvice(track);
       return advice ? { model_advice: advice } : {};
@@ -49290,7 +52323,24 @@ function trackSummary(track, maxFrames = 500) {
     ...slidingSummary(track),
     ...lensSummary(track),
     frames_lost_per_point: lostPer,
-    frame_rows: sampled.map((f) => [r4(f.time), f.ok ? 1 : 0, f.rms_px === null ? null : r26(f.rms_px), f.inliers, f.H ? f.H.map((v) => Number(v.toPrecision(8))) : null]),
+    ...(() => {
+      const notOk = track.frames.filter((f) => !f.ok);
+      const checked = track.frames.filter((f) => typeof f.ncc === "number" && f.time !== track.ref_time);
+      const okChecked = checked.filter((f) => f.ok);
+      return {
+        ...notOk.length ? { frames_not_ok: { count: notOk.length, first: notOk.slice(0, 12).map((f) => ({ time: r42(f.time), note: f.note ?? null })) } } : {},
+        ...checked.length ? {
+          surface_check: {
+            frames_checked: checked.length,
+            frames_failed: checked.length - okChecked.length,
+            ncc_min_ok: okChecked.length ? r42(Math.min(...okChecked.map((f) => f.ncc))) : null,
+            coverage_min_ok: okChecked.length ? r42(Math.min(...okChecked.map((f) => typeof f.coverage === "number" ? f.coverage : 1))) : null,
+            note: "Each frame was aligned to the reference frame's surface: ncc is the correlation over the pixels that line up, coverage the share of the visible surface that does (lower while something crosses in front). A frame that does not line up is not ok and is not written."
+          }
+        } : {}
+      };
+    })(),
+    frame_rows: sampled.map((f) => [r42(f.time), f.ok ? 1 : 0, f.rms_px === null ? null : r26(f.rms_px), f.inliers, f.H ? f.H.map((v) => Number(v.toPrecision(8))) : null]),
     frame_rows_format: "[time_s, ok, rms_px, inliers, H (row-major 3x3, ref comp px -> comp px at time_s; 8 significant digits, the track file has full precision)]",
     ...step3 > 1 ? { frame_rows_sampled_every: step3 } : {},
     full_data: "The track file holds every frame with per-point positions and confidences."
@@ -49329,6 +52379,68 @@ function drawTrackSheet(tiles, o) {
     blit(sheet, d, x, 0);
     x += d.width + gap;
   }
+  return sheet;
+}
+function drawCornerCloseups(rows, quad, scale) {
+  const Z = 96;
+  const gap = 4;
+  const head3 = 14;
+  const diag = Math.max(Math.hypot(quad[0][0] - quad[2][0], quad[0][1] - quad[2][1]), Math.hypot(quad[1][0] - quad[3][0], quad[1][1] - quad[3][1]));
+  const R = Math.max(8, Math.round(0.03 * diag));
+  const tileW = 2 * Z + gap;
+  const tileH = 2 * Z + gap + head3;
+  const cols = Math.max(1, ...rows.map((r) => r.length));
+  const sheet = createCanvas(cols * (tileW + gap), Math.max(1, rows.length) * (tileH + gap), [24, 24, 24, 255]);
+  const cyan = [0, 220, 255, 255];
+  const red = [255, 60, 60, 255];
+  const pos = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1]
+  ];
+  rows.forEach((row, ri) => {
+    const centres = quad.map((c) => {
+      const ps = row.map((t) => t.frame.H ? applyH(t.frame.H, c) : null).filter((p) => p !== null);
+      return ps.length ? [ps.reduce((a, p) => a + p[0], 0) / ps.length, ps.reduce((a, p) => a + p[1], 0) / ps.length] : null;
+    });
+    row.forEach((t, ci) => {
+      const x0 = ci * (tileW + gap);
+      const y0 = ri * (tileH + gap);
+      const col = t.frame.ok ? cyan : red;
+      const corners = quad.map((c) => t.frame.H ? applyH(t.frame.H, c) : null);
+      for (let k = 0; k < Math.min(4, quad.length); k++) {
+        const ctr = centres[k];
+        const tx = x0 + pos[k][0] * (Z + gap);
+        const ty = y0 + head3 + pos[k][1] * (Z + gap);
+        const r = R * scale;
+        if (!ctr) continue;
+        const ax = Math.round(ctr[0] * scale - r);
+        const ay = Math.round(ctr[1] * scale - r);
+        if (ax < 0 || ay < 0 || ax + 2 * r > t.image.width || ay + 2 * r > t.image.height) {
+          drawLabel(sheet, "out", tx + 4, ty + 4, 1, [200, 200, 200, 255], [40, 40, 40, 255], 2);
+          continue;
+        }
+        const zoom = scaleNearest(cropImage(t.image, ax, ay, Math.round(2 * r), Math.round(2 * r)), Z, Z);
+        const f = Z / Math.round(2 * r);
+        const to = (p) => [(p[0] * scale - ax) * f, (p[1] * scale - ay) * f];
+        const c0 = corners[k];
+        if (c0) {
+          for (const nb of [(k + 1) % 4, (k + 3) % 4]) {
+            const c1 = corners[nb];
+            if (!c1) continue;
+            const a = to(c0);
+            const b = to(c1);
+            drawLine(zoom, a[0], a[1], b[0], b[1], 1, col);
+          }
+          const p = to(c0);
+          drawCross(zoom, p[0], p[1], 5, 1, col);
+        }
+        blit(sheet, zoom, tx, ty);
+      }
+      drawLabel(sheet, t.label, x0, y0, 1, [16, 16, 16, 255], t.frame.ok ? [255, 214, 0, 255] : [255, 120, 120, 255], 2);
+    });
+  });
   return sheet;
 }
 function writeSheet(framesDir, tag, png) {
@@ -49397,20 +52509,20 @@ function buildLayerKeys(a) {
     }
     times.push(f.time);
     if (pts) {
-      pin.ul.push(round23(pts[0]));
-      pin.ur.push(round23(pts[1]));
-      pin.ll.push(round23(pts[2]));
-      pin.lr.push(round23(pts[3]));
+      pin.ul.push(round25(pts[0]));
+      pin.ur.push(round25(pts[1]));
+      pin.ll.push(round25(pts[2]));
+      pin.lr.push(round25(pts[3]));
     }
     if (dec) {
-      tr.position.push(round23(dec.position));
+      tr.position.push(round25(dec.position));
       tr.rotation.push(dec.rotation_deg);
-      tr.scale.push(round23(dec.scale_pct));
+      tr.scale.push(round25(dec.scale_pct));
     }
   });
   const out = { times, skipped, max_fit_px: r26(maxFit) };
   if (wantPin) out.pin = pin;
-  if (wantTransform) out.transform = { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r4), scale: tr.scale };
+  if (wantTransform) out.transform = { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r42), scale: tr.scale };
   return out;
 }
 function buildNullKeys(a) {
@@ -49423,7 +52535,7 @@ function buildNullKeys(a) {
       if (!p && f.H) p = applyH(f.H, rp);
       if (!p) continue;
       times.push(f.time);
-      position.push(round23(p));
+      position.push(round25(p));
     }
     if (times.length > 0) out.push({ name: `${a.prefix} ${k + 1}`.slice(0, 200), times, position });
   });
@@ -49438,11 +52550,11 @@ function buildNullKeys(a) {
       if (!f.H) continue;
       const d = decomposeSimilarity(f.H, pivot);
       times.push(f.time);
-      position.push(round23(d.position));
+      position.push(round25(d.position));
       rot.push(d.rotation_deg);
-      scale.push([r4(d.scale_pct), r4(d.scale_pct)]);
+      scale.push([r42(d.scale_pct), r42(d.scale_pct)]);
     }
-    if (times.length > 0) out.push({ name: `${a.prefix} solved`.slice(0, 200), times, position, rotation: unwrapDegrees(rot).map(r4), scale });
+    if (times.length > 0) out.push({ name: `${a.prefix} solved`.slice(0, 200), times, position, rotation: unwrapDegrees(rot).map(r42), scale });
   }
   return out;
 }
@@ -49506,13 +52618,18 @@ async function applyTrackTo(ctx, a) {
     if (comp.width !== based.comp_size[0] || comp.height !== based.comp_size[1]) {
       throw new PlanarError("refused", `The track was made in a ${based.comp_size[0]}x${based.comp_size[1]} comp and comp ${a.compId} is ${comp.width}x${comp.height}: the points are in comp pixels, so the sizes must match.`);
     }
-    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: void 0 };
+    const par = Number(comp.pixel_aspect);
+    const nonSquare = par > 0 && Math.abs(par - 1) > 1e-6;
+    if (nonSquare && (target.mode === "transform" || target.mode === "transform_pin")) {
+      throw new PlanarError("refused", `The comp's pixels are not square (pixel aspect ${par}): mode ${target.mode} puts a similarity of the track on the layer transform, which is worked out for square pixels only. Use corner_pin or power_pin: the pin's points are in the layer's own pixels.`);
+    }
+    if (target.mode === "nulls") return { layer: null, ref: null, samples: null, width: 0, height: 0, refPin: void 0, nonSquare };
     const layer = comp.layers[0] ?? null;
     if (!layer) throw new PlanarError("not_found", "The target layer was not found.");
     if (layer.locked) throw new PlanarError("refused", `Layer "${layer.name}" is locked.`);
     if (layer.three_d) throw new PlanarError("refused", `Layer "${layer.name}" is a 3D layer; planar tracks work in 2D only.`);
-    const ref3 = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName);
-    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName);
+    const ref3 = await readLayerSpace(ctx, opId, "refspace", a.compId, layer, [refTime], a.toolName, nonSquare);
+    const got = await readLayerSpace(ctx, opId, "space", a.compId, layer, frames.map((f) => f.time), a.toolName, nonSquare);
     let refPin;
     if (target.mode === "corner_pin" || target.mode === "power_pin" || target.mode === "transform_pin") {
       const kind = target.mode === "power_pin" ? "power_pin" : "corner_pin";
@@ -49534,7 +52651,7 @@ async function applyTrackTo(ctx, a) {
         if (pts.length === 4) refPin = pts;
       }
     }
-    return { layer, ref: ref3.samples[0], samples: got.samples, width: ref3.width, height: ref3.height, refPin };
+    return { layer, ref: ref3.samples[0], samples: got.samples, width: ref3.width, height: ref3.height, refPin, nonSquare };
   });
   const notes = [];
   if (typeof based.comp_id === "number" && based.comp_id !== a.compId) {
@@ -49625,7 +52742,7 @@ async function applyTrackTo(ctx, a) {
     },
     write: {
       host: "planarApply",
-      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true },
+      args: { comp_id: a.compId, writes, new_nulls: nullKeys, replace_keys: target.replace_keys === true, ...prep.nonSquare ? { any_pixel_aspect: true } : {} },
       timeoutMs: SLOW_TIMEOUT_MS
     },
     check: (_before, after, written) => keyMismatches(expected, written, after)
@@ -49644,9 +52761,9 @@ async function applyTrackTo(ctx, a) {
     applied: true,
     mode,
     track_id: based.track_id,
-    ref_time: r4(refTime),
+    ref_time: r42(refTime),
     frames_written: keys ? keys.times.length : Math.max(0, ...nullKeys.map((n) => n.times.length)),
-    ...skipped.length ? { frames_skipped: skipped.slice(0, 100).map(r4), frames_skipped_total: skipped.length } : {},
+    ...skipped.length ? { frames_skipped: skipped.slice(0, 100).map(r42), frames_skipped_total: skipped.length } : {},
     ...lay ? { layer: { index: lay.index, id: lay.id, name: lay.name } } : {},
     // The keys say where the layer should be; the render says whether it sticks. This call measures slip on renders along the same track.
     ...lay ? {
@@ -49665,6 +52782,28 @@ async function applyTrackTo(ctx, a) {
     receipt: w.receipt,
     ...result.user_changed ? { user_changed: result.user_changed } : {}
   };
+}
+function outlineAt(png, scale, area, exclude, key) {
+  const rough = quadOfRegion(area).map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+  const k = key ?? sampleKey(png, rough);
+  if (!k) {
+    throw new PlanarError(
+      "bad_args",
+      "The middle of the outline's area is not one saturated colour (a green or blue cut-out, card or sign), so there is no key edge to follow. Use region for a textured surface, or draw the area closer round the keyed surface."
+    );
+  }
+  const allowed = regionMask(png.width, png.height, scale, area, [], 0);
+  const f = Math.max(1, png.height / 1080);
+  try {
+    const model = buildOutline(png, k, allowed, {
+      spacingPx: OUTLINE_SPACING_PX * f,
+      searchPx: OUTLINE_REFINE_PX * f,
+      excluded: exclude.length ? (x, y) => exclude.some((e) => inRegion(e, (x + 0.5) / scale, (y + 0.5) / scale, 0)) : void 0
+    });
+    return { key: k, model };
+  } catch (err) {
+    throw new PlanarError("bad_args", `The surface cannot be followed by its outline at ref_time: ${errMessage5(err)}.`);
+  }
 }
 function remember(id, live) {
   LIVE.delete(id);
@@ -49693,8 +52832,12 @@ async function trackMulti(ctx, args) {
   const storedOpts = stored?.tracking?.options;
   const isolate = args.isolate_layers ?? storedOpts?.isolate_layers;
   if (isolate && !args.expect) throw new PlanarError("bad_args", "isolate_layers writes to the project (a temporary comp), so `expect` is required.");
+  const holdout = args.holdout_layers ?? storedOpts?.holdout_layers;
+  if (holdout && !args.expect) throw new PlanarError("bad_args", "holdout_layers writes to the project (temporary comps), so `expect` is required.");
+  const holdoutMethod = args.region ? "region" : args.screen ? "screen" : args.outline ? "outline" : storedOpts?.method ?? "points";
+  if (holdout && holdoutMethod === "points") throw new PlanarError("bad_args", "holdout_layers works with region, screen and outline tracks: points are not fitted per pixel.");
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
-  if (isolate && expect) ctx.quarantine.assertClear();
+  if ((isolate || holdout) && expect) ctx.quarantine.assertClear();
   const ran = await queued2(ctx, label2, opId, async () => {
     const comp = await readComp2(ctx, opId, args.comp_id, isolate, toolName);
     const fps = comp.fps > 0 ? comp.fps : 25;
@@ -49732,16 +52875,42 @@ async function trackMulti(ctx, args) {
       warp_patterns: args.warp_patterns ?? true,
       pre_blur: args.pre_blur ?? 0,
       channel: args.channel,
-      ...args.isolate_layers ? { isolate_layers: args.isolate_layers } : {}
+      fb_check_px: args.fb_check_px,
+      normalize_light: args.normalize_light ?? 0,
+      ...args.isolate_layers ? { isolate_layers: args.isolate_layers } : {},
+      ...args.holdout_layers ? { holdout_layers: args.holdout_layers } : {},
+      method: args.region ? "region" : args.screen ? "screen" : args.outline ? "outline" : "points",
+      ...args.region ? { area: args.region.area, exclude: args.region.exclude ?? [] } : args.outline ? { area: args.outline.area, exclude: args.outline.exclude ?? [] } : { exclude: args.auto_points?.exclude ?? [] }
     };
-    const prep = (png) => boxBlurGray(channelGray(png, o.channel), o.pre_blur);
+    if (!stored && (o.method === "region" || o.method === "screen" || o.method === "outline")) {
+      if (args.model && args.model !== "perspective") notes2.push(`A ${o.method} track is solved in perspective; model "${args.model}" was not used. Write it with ae_track_apply refit_model: "${args.model}" for fewer parameters.`);
+      o.model = "perspective";
+    }
+    const maxMisses = maxMissesFor(fps);
+    const prep = (png) => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), (o.normalize_light ?? 0) * png.height / 1080);
     let note;
     let checkpoint = null;
     let sessionFields = {};
     let showLayers = null;
+    let matteLayers = null;
     if (isolate && expect) {
       showLayers = comp.layers.map((l) => ({ index: l.index, id: l.id }));
       if (showLayers.length === 0) throw new PlanarError("not_found", "isolate_layers matched no layer.");
+    }
+    if (holdout && expect) {
+      const hc = await readComp2(ctx, `${opId}h`, args.comp_id, holdout, toolName);
+      matteLayers = hc.layers.map((l) => ({ index: l.index, id: l.id }));
+      if (matteLayers.length === 0) throw new PlanarError("not_found", "holdout_layers matched no layer.");
+      if (!showLayers) {
+        const nAll = Number(comp.num_layers ?? 0);
+        if (nAll > 100) throw new PlanarError("bad_args", `The comp has ${nAll} layers; with holdout_layers, name the plate layers in isolate_layers.`);
+        const all = await readComp2(ctx, `${opId}a`, args.comp_id, Array.from({ length: nAll }, (_, i) => ({ index: i + 1 })), toolName);
+        const ids = new Set(matteLayers.map((l) => l.id));
+        showLayers = all.layers.filter((l) => l.enabled && !ids.has(l.id)).map((l) => ({ index: l.index, id: l.id }));
+        if (showLayers.length === 0) throw new PlanarError("not_found", "No layer is on but the holdout layers: nothing to track.");
+      }
+    }
+    if ((isolate || holdout) && expect) {
       ctx.quarantine.assertClear();
       const guard = await verifyTargetGuard(ctx, expect, opId);
       checkpoint = await autoCheckpoint(ctx, guard, toolName);
@@ -49750,9 +52919,9 @@ async function trackMulti(ctx, args) {
     }
     let rebuildRenders = 0;
     let mustAdvance = false;
-    const chunk = async (renderCompId) => {
-      const snap = async (time, index2, charge = true) => {
-        const s = await captureCompFrame({ ctx, opId, compId: renderCompId, time, frameIndex: index2, framesDir, toolName });
+    const chunk = async (renderCompId, matteCompId = null) => {
+      const snapFrom = async (compId, time, index2, charge = true) => {
+        const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index2, framesDir, toolName });
         if (charge) budget.spend();
         else rebuildRenders++;
         try {
@@ -49761,11 +52930,13 @@ async function trackMulti(ctx, args) {
           fs46.rmSync(s.path, { force: true });
         }
       };
+      const snap = (time, index2, charge = true) => snapFrom(renderCompId, time, index2, charge);
       const cached2 = stored ? LIVE.get(stored.track_id) : void 0;
       let refPng = null;
       let refGray = null;
       let scale = 1;
       let refPoints;
+      let outlineModel = null;
       let chosen = null;
       if (!stored || !cached2) {
         refPng = await snap(refTime, 0, !stored);
@@ -49776,8 +52947,34 @@ async function trackMulti(ctx, args) {
       }
       if (stored) {
         refPoints = stored.ref_points;
-        if (cached2?.forward) scale = cached2.forward.scale;
-        else if (cached2?.backward) scale = cached2.backward.scale;
+        if (cached2) scale = cached2.scale ?? scale;
+      } else if (args.region) {
+        refPoints = args.quad ?? quadOfRegion(args.region.area);
+      } else if (args.screen) {
+        const rough = args.screen.corners.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+        if (!quadCheck(rough).ok) throw new PlanarError("bad_args", "The screen's corners do not make a quad: give them as [UL, UR, LR, LL].");
+        const key = sampleKey(refPng, rough);
+        if (!key) throw new PlanarError("bad_args", "The inside of those corners is not one saturated colour (a green or blue screen), so there is no key edge to follow. Use region for a screen showing a picture, or points on its corners and markers.");
+        const fit = fitScreenQuad(keyStrength(refPng, key, [0, 0, refPng.width, refPng.height]), rough, Math.max(6, Math.round(12 * scale)));
+        if (!fit.ok) throw new PlanarError("bad_args", `The screen's outline was not found near those corners at ref_time: ${fit.why}. Give the corners within about 10 px of where the key colour ends.`);
+        o.screen_key = key;
+        refPoints = fit.corners.map((p) => [r42((p[0] + 0.5) / scale), r42((p[1] + 0.5) / scale)]);
+        o.area = { polygon: screenArea(refPoints, 6 / scale) };
+        o.exclude = [];
+      } else if (args.outline) {
+        const built2 = outlineAt(refPng, scale, args.outline.area, args.outline.exclude ?? [], null);
+        o.screen_key = built2.key;
+        outlineModel = built2.model;
+        o.outline_ref = outlinePolygon(built2.model, scale);
+        const ptsComp = built2.model.pts.map((p) => [(p[0] + 0.5) / scale, (p[1] + 0.5) / scale]);
+        if (args.quad) {
+          refPoints = args.quad;
+        } else {
+          const xs = ptsComp.map((p) => p[0]);
+          const ys = ptsComp.map((p) => p[1]);
+          const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(r26);
+          refPoints = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        }
       } else if (args.points) {
         refPoints = args.points;
       } else {
@@ -49785,8 +52982,11 @@ async function trackMulti(ctx, args) {
         const patchImg = Math.max(9, Math.round(o.pattern_size * scale) | 1);
         const longer = regionLongerSide(ap.region);
         const minDist = (ap.min_distance_px ?? Math.max(o.pattern_size, longer / 10)) * scale;
-        const mask = regionMask(refPng.width, refPng.height, scale, ap.region, ap.exclude ?? [], o.pattern_size);
-        chosen = goodFeatures(boxBlurGray(toGray(refPng), 1), mask, { count: ap.count, minDistancePx: minDist, patchSize: patchImg });
+        const full = regionMask(refPng.width, refPng.height, scale, ap.region, ap.exclude ?? [], o.pattern_size);
+        const inner = erodeMask(full, refPng.width, refPng.height, Math.floor(patchImg / 2));
+        const blurred = boxBlurGray(toGray(refPng), 1);
+        chosen = goodFeatures(blurred, inner, { count: ap.count, minDistancePx: minDist, patchSize: patchImg, spread: true });
+        if (chosen.length < Math.min(ap.count, 4)) chosen = goodFeatures(blurred, full, { count: ap.count, minDistancePx: minDist, patchSize: patchImg, spread: true });
         await yieldLoop();
         if (chosen.length === 0) throw new PlanarError("not_found", "No trackable corner was found in that region (it is flat, too small or fully excluded). Widen the region or pick points by hand.");
         refPoints = chosen.map((c) => [r26((c.x + 0.5) / scale), r26((c.y + 0.5) / scale)]);
@@ -49798,14 +52998,28 @@ async function trackMulti(ctx, args) {
         minConfidence: o.min_confidence,
         warpPatterns: o.warp_patterns,
         ransacPx: Math.max(2, o.pattern_size / 10),
-        seed: 1234
+        seed: 1234,
+        fbCheckPx: (o.fb_check_px ?? 0) * compSize[1] / 1080
       });
       let state;
-      const quad = stored ? stored.tracking.quad : args.quad ?? boundingQuad(refPoints);
+      const quad = stored ? stored.tracking.quad : o.method === "screen" || o.method === "outline" ? refPoints : args.quad ?? (o.method === "region" ? refPoints : boundingQuad(refPoints));
       let fwd = cached2?.forward ?? null;
       let bwd = cached2?.backward ?? null;
       let dropped;
-      if (!stored) {
+      if (!stored && (o.method === "region" || o.method === "screen" || o.method === "outline")) {
+        dropped = [];
+        const fw = refTime < end - 1e-9 ? trackTimes(refTime + 1 / fps, end, fps, MAX_TRACK_FRAMES2) : [];
+        const bw = refTime > start + 1e-9 ? trackTimes(refTime - 1 / fps, start, fps, MAX_TRACK_FRAMES2) : [];
+        state = {
+          options: o,
+          range: { start, end },
+          quad,
+          forward: emptyDirection(fw.length ? fw[0] : null, refPoints.length),
+          backward: emptyDirection(bw.length ? bw[0] : null, refPoints.length),
+          dropped
+        };
+      } else if (!stored) {
+        o.area = verifyAreaFor({ quad: args.quad, autoRegion: args.auto_points?.region, points: refPoints, patternSize: o.pattern_size });
         const probe = new MultiTracker(refGray, refPoints, scale, { ...mkOpts(), model: "translate" }, quad);
         const aliveN = probe.alive;
         if (!args.model) o.model = aliveN <= 1 ? "translate" : "similarity";
@@ -49835,15 +53049,87 @@ async function trackMulti(ctx, args) {
         dropped = state.dropped;
       }
       const opts = mkOpts();
-      const fresh = () => new MultiTracker(refGray, refPoints, scale, opts, quad);
-      if (!state.forward.done && !fwd) {
-        fwd = fresh();
-        if (stored) fwd.restore(state.forward.last_points, state.forward.last_H);
+      let aligner = null;
+      let detector = null;
+      let surfacePoints = null;
+      if (o.method === "screen" && !o.area) throw new PlanarError("refused", "This screen track was made by an older version of the tool, which followed the screen's edges another way; it cannot be continued. Track it again.");
+      if (o.method === "outline" && (!state.forward.done && !fwd || !state.backward.done && !bwd)) {
+        if (!o.area) throw new PlanarError("refused", "This outline track has no stored area; it cannot be continued. Track it again.");
+        outlineModel ??= outlineAt(refPng, scale, o.area, o.exclude ?? [], o.screen_key ?? null).model;
       }
-      if (!state.backward.done && !bwd) {
-        bwd = fresh();
-        if (stored) bwd.restore(state.backward.last_points, state.backward.last_H);
+      if ((!state.forward.done && !fwd || !state.backward.done && !bwd) && o.area && o.method !== "outline") {
+        try {
+          const mask = regionMask(refGray.width, refGray.height, scale, o.area, o.exclude ?? [], 0);
+          if (o.method === "screen") {
+            const key = o.screen_key;
+            aligner = new RegionAligner([refGray, keyStrength(refPng, key, [0, 0, refPng.width, refPng.height])], mask, { verdictChannels: [1] });
+            detector = new OccluderDetector(refPng, mask, aligner, (r, g, b) => keyPresenceOf(key, r, g, b));
+          } else {
+            aligner = new RegionAligner(refGray, mask);
+            if (o.method === "region") {
+              let pmask = mask;
+              if (matteCompId !== null) {
+                const refMatte = matteOf(await snapFrom(matteCompId, refTime, 199999, false));
+                const margin = Math.max(4, Math.round(8 * scale));
+                pmask = mask.map((v, i) => v > 0 && !underMatte(refMatte, i % refMatte.width, Math.floor(i / refMatte.width), margin) ? v : 0);
+              }
+              surfacePoints = new SurfacePoints(refGray, pmask);
+              if (!stored && surfacePoints.count < MIN_SURFACE_POINTS) {
+                notes2.push(
+                  `The region has ${surfacePoints.count} distinct point${surfacePoints.count === 1 ? "" : "s"} (marks, corners) of its own, fewer than ${MIN_SURFACE_POINTS}, so its frames are not checked against them: a drift of the whole region can pass the other checks. Look at the preview.`
+                );
+              }
+            }
+          }
+        } catch (err) {
+          if (o.method === "screen") {
+            throw new PlanarError("bad_args", `The screen cannot be followed: ${errMessage5(err)}. Give its corners where the key colour ends, with the screen's rim and some of its frame in the picture.`);
+          }
+          if (o.method === "region") {
+            throw new PlanarError(
+              "bad_args",
+              `The region cannot be followed by its pixels: ${errMessage5(err)}. A plain surface (a green screen without markers) has nothing to align: track its markers or corners with points, or widen the area to take in its edges and bezel.`
+            );
+          }
+          if (!stored) notes2.push(`Frames are not checked against the surface (${errMessage5(err)}): judge the track by the preview.`);
+        }
       }
+      const fresh = (dir) => {
+        const ds = state[dir];
+        if (o.method === "outline") {
+          const k = Math.max(1, refPng ? refPng.height / 1080 : scale * (compSize[1] / 1080));
+          const d = new OutlineDirection(outlineModel, o.screen_key, quad, scale, maxMisses, {
+            searchPx: OUTLINE_SEARCH_PX * k,
+            wideSearchPx: OUTLINE_WIDE_SEARCH_PX * k,
+            refinePx: OUTLINE_REFINE_PX * k,
+            limitPx: OUTLINE_LIMIT_PX * k,
+            minCoverage: OUTLINE_MIN_COVERAGE,
+            matteMarginPx: Math.max(4, Math.round(6 * scale))
+          });
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          return d;
+        }
+        if (o.method === "region") {
+          const d = new RegionDirection(aligner, quad, scale, maxMisses, (g) => g, null, surfacePoints, SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080));
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          return d;
+        }
+        if (o.method === "screen") {
+          const key = o.screen_key;
+          const chans = (g, rgba) => {
+            if (!rgba) throw new Error("a screen track needs the frame's colours");
+            return [g, keyStrength(rgba, key, [0, 0, rgba.width, rgba.height])];
+          };
+          const d = new RegionDirection(aligner, quad, scale, maxMisses, chans, detector);
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          return d;
+        }
+        const mt = new MultiTracker(refGray, refPoints, scale, opts, quad);
+        if (stored) mt.restore(ds.last_points, ds.last_H);
+        return aligner ? new VerifiedPoints(mt, aligner, scale, o.model === "perspective", maxMisses) : mt;
+      };
+      if (!state.forward.done && !fwd) fwd = fresh("forward");
+      if (!state.backward.done && !bwd) bwd = fresh("backward");
       const aliveRef = refPoints.map((_, i) => !dropped.some((d) => d.index === i));
       const refFrame = {
         time: refTime,
@@ -49858,7 +53144,7 @@ async function trackMulti(ctx, args) {
       const added = [refFrame];
       const ends = { forward: null, backward: null };
       const run_ = { renderError: null, blocked: false, reacquired: 0 };
-      const run = async (dir, mt) => {
+      const run2 = async (dir, mt) => {
         const ds = state[dir];
         if (ds.done || !mt || run_.renderError) return;
         const times = dir === "forward" ? trackTimes(ds.next_time, end, fps, MAX_TRACK_FRAMES2) : trackTimes(ds.next_time, start, fps, MAX_TRACK_FRAMES2);
@@ -49866,8 +53152,10 @@ async function trackMulti(ctx, args) {
         for (; i < times.length; i++) {
           if (!mustAdvance && budget.exhausted()) break;
           let png;
+          let matte;
           try {
             png = await snap(times[i], (dir === "forward" ? 1 : 100001) + i);
+            if (matteCompId !== null) matte = matteOf(await snapFrom(matteCompId, times[i], (dir === "forward" ? 200001 : 300001) + i));
             mustAdvance = false;
           } catch (err) {
             run_.renderError = errMessage5(err);
@@ -49875,7 +53163,7 @@ async function trackMulti(ctx, args) {
             break;
           }
           await yieldLoop();
-          const res = mt.step(prep(png), times[i]);
+          const res = mt.step(prep(png), times[i], png, matte);
           await yieldLoop();
           if (res.stop) {
             ds.done = true;
@@ -49888,6 +53176,7 @@ async function trackMulti(ctx, args) {
           added.push(fr);
           ds.last_points = fr.points.map((p, k) => p ?? ds.last_points[k] ?? null);
           ds.last_H = mt.lastH;
+          if (mt.prevH) ds.prev_H = mt.prevH;
           ends[dir] = { png, frame: fr };
         }
         if (i >= times.length && !run_.renderError) {
@@ -49898,8 +53187,8 @@ async function trackMulti(ctx, args) {
           ds.next_time = times[i];
         }
       };
-      await run("forward", fwd);
-      await run("backward", bwd);
+      await run2("forward", fwd);
+      await run2("backward", bwd);
       const track2 = stored ? { ...stored, frames: mergeFrames(stored.frames, added, fps), tracking: state } : {
         version: 1,
         track_id: newTrackId(),
@@ -49914,12 +53203,51 @@ async function trackMulti(ctx, args) {
         created: (/* @__PURE__ */ new Date()).toISOString(),
         tracking: state
       };
-      remember(track2.track_id, { forward: fwd, backward: bwd });
+      remember(track2.track_id, Object.assign({ forward: fwd, backward: bwd }, { scale }));
       track2.tracking.options = o;
-      if (track2.tracking.forward.done && track2.tracking.backward.done) flagUnreliableFrames(track2);
+      if (track2.tracking.forward.done && track2.tracking.backward.done) {
+        flagUnreliableFrames(track2);
+        flagPathJumps(track2);
+      }
       saveTrack(track2);
       let previewPath;
       let previewError;
+      let jumpPreviewPath;
+      let previewRenders = 0;
+      const pcheck = track2.tracking?.path_check;
+      if (args.preview && pcheck && track2.tracking.forward.done && track2.tracking.backward.done) {
+        try {
+          const events = [];
+          for (const w of pcheck.worst ?? []) if (events.length < 2 && events.every((e) => Math.abs(e - w.frame) >= 5)) events.push(w.frame);
+          if (!events.length) {
+            const top = Object.values(pcheck.per_corner ?? {}).sort((a, b) => b.worst_jump_px - a.worst_jump_px)[0];
+            if (top && top.worst_jump_frame !== null) events.push(top.worst_jump_frame);
+          }
+          const byFrame = new Map(track2.frames.map((fr) => [Math.round(fr.time * fps), fr]));
+          const rows = [];
+          for (const ev of events) {
+            const row = [];
+            for (let d = -2; d <= 2; d++) {
+              const fr = byFrame.get(ev + d);
+              if (!fr || !fr.H) continue;
+              const shot = await captureCompFrame({ ctx, opId, compId: renderCompId, time: fr.time, frameIndex: 400001 + previewRenders, framesDir, toolName });
+              previewRenders++;
+              let img;
+              try {
+                img = decodePngFile(shot.path);
+              } finally {
+                fs46.rmSync(shot.path, { force: true });
+              }
+              row.push({ image: img, frame: fr, label: `${ev + d}${fr.ok ? "" : " not ok"}` });
+              await yieldLoop();
+            }
+            if (row.length) rows.push(row);
+          }
+          if (rows.length) jumpPreviewPath = writeSheet(framesDir, `${track2.track_id}_${opId}_jumps`, drawCornerCloseups(rows, quad, scale));
+        } catch (err) {
+          previewError = errMessage5(err);
+        }
+      }
       if (args.preview) {
         try {
           const tiles = [];
@@ -49934,37 +53262,71 @@ async function trackMulti(ctx, args) {
           previewError = errMessage5(err);
         }
       }
-      return { track: track2, notes: notes2, previewPath, previewError, chosen, scale, renderError: run_.renderError, blocked: run_.blocked, reacquired: run_.reacquired, dropped };
+      return { track: track2, notes: notes2, previewPath, previewError, jumpPreviewPath, previewRenders, chosen, scale, renderError: run_.renderError, blocked: run_.blocked, reacquired: run_.reacquired, dropped };
     };
     let value;
-    let temp = null;
-    if (showLayers && expect) {
-      let wrapped;
-      try {
-        wrapped = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, chunk);
-      } catch (err) {
-        const plateTemp = err?.plateTemp;
-        if (!plateTemp) throw err;
-        const made = await verifyPlateGone(ctx, opId, plateTemp, toolName);
-        try {
-          await noteAfterWrite(ctx, note, { addStep: true });
-        } catch {
-        }
-        return {
-          failure: {
-            error: err instanceof PlanarError ? err.code : "failed",
-            message: errMessage5(err),
-            temp: made,
-            checkpoint,
-            sessionFields
-          }
-        };
+    const temps = [];
+    const takeTemp = (err) => {
+      const t = err?.plateTemp;
+      if (t) {
+        temps.push(t);
+        delete err.plateTemp;
       }
-      value = wrapped.value;
-      temp = wrapped.temp ? await verifyPlateGone(ctx, opId, wrapped.temp, toolName) : null;
+    };
+    const plateRun2 = async (matteId) => {
+      if (!(showLayers && expect)) return chunk(args.comp_id, matteId);
+      try {
+        const w = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, (id) => chunk(id, matteId));
+        if (w.temp) temps.push(w.temp);
+        return w.value;
+      } catch (err) {
+        takeTemp(err);
+        throw err;
+      }
+    };
+    const merge = (list2) => {
+      if (!list2.length) return null;
+      const bad4 = list2.find((t) => !t.removed);
+      const errs = list2.map((t) => t.error).filter(Boolean);
+      return { copy_id: (bad4 ?? list2[0]).copy_id, removed: !bad4, ...errs.length ? { error: errs.join("; ") } : {}, ...list2.length > 1 ? { copies: list2.length } : {} };
+    };
+    try {
+      if (matteLayers && expect) {
+        try {
+          const w = await withIsolatedPlate(ctx, `${opId}m`, { compId: args.comp_id, showLayers: matteLayers, expect, toolName, note }, (mid) => plateRun2(mid));
+          if (w.temp) temps.push(w.temp);
+          value = w.value;
+        } catch (err) {
+          takeTemp(err);
+          throw err;
+        }
+      } else {
+        value = await plateRun2(null);
+      }
+    } catch (err) {
+      if (!temps.length) throw err;
+      const made = [];
+      for (const t of temps) made.push(await verifyPlateGone(ctx, opId, t, toolName));
+      try {
+        await noteAfterWrite(ctx, note, { addStep: true });
+      } catch {
+      }
+      return {
+        failure: {
+          error: err instanceof PlanarError ? err.code : "failed",
+          message: errMessage5(err),
+          temp: merge(made),
+          checkpoint,
+          sessionFields
+        }
+      };
+    }
+    let temp = null;
+    if (temps.length) {
+      const made = [];
+      for (const t of temps) made.push(await verifyPlateGone(ctx, opId, t, toolName));
+      temp = merge(made);
       await noteAfterWrite(ctx, note, { addStep: true });
-    } else {
-      value = await chunk(args.comp_id);
     }
     return { ...value, temp, checkpoint, sessionFields, fps, rendersUsed: budget.used.renders, rebuildRenders };
   });
@@ -49995,8 +53357,14 @@ async function trackMulti(ctx, args) {
   const nextDir = !st.forward.done ? "forward" : !st.backward.done ? "backward" : null;
   const nextTime = nextDir === "forward" ? st.forward.next_time : nextDir === "backward" ? st.backward.next_time : null;
   const notes = [...ran.notes];
-  notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
-  if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
+  const method = st.options.method ?? "points";
+  if (method === "outline") notes.push("An outline track fits the keyed surface's traced outline to the key's edge every frame, half way between the surface's own level and the background's (perspective). The edge alone places the surface: where it says little about a direction (a shape seen nearly edge on, a round one turning in its plane) `expected_error_px` grows, and the insert may slide along the edge there; a hand over part of the edge is voted out. The quad is the outline's bounding box at ref_time unless `quad` was given.");
+  else if (method === "screen") notes.push("A screen track aligns the screen with its rim and the inside edge of its frame to the reference frame, in its brightness and its key together (no edge is picked frame by frame, so two parallel edges at the rim cannot make it flicker); a hand or anything else in front of the key is found by its colour and left out, its edges with it. A corner out of the frame or under a hand is placed by the rest of the screen. The ref_points are the snapped corners at ref_time.");
+  else if (method === "region") notes.push("The area must be one flat surface: whatever in it is at another depth (a frame's edge standing out, a shelf) moves differently and is pushed out of the fit, but a large part of it off the plane pulls the solve.");
+  else notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
+  const lostDir = [st.forward, st.backward].find((d) => d.stop?.reason === "lost");
+  if (lostDir && lostDir.stop) notes.push(`A direction stopped at ${r26(lostDir.stop.time)} s: ${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame). Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  if (ran.temp) notes.push(ran.temp.copies && ran.temp.copies > 1 ? `The plate and the holdout mattes were rendered from ${ran.temp.copies} temporary copies of the comp, each removed again: two undo entries for each.` : "isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (ran.blocked) notes.push("AE stopped responding during a render (often a modal dialog); check ae_dialogs and continue the track.");
   const baseMismatches = [];
   if (ran.temp && !ran.temp.removed) {
@@ -50025,13 +53393,17 @@ async function trackMulti(ctx, args) {
     })),
     reacquired_points_this_call: ran.reacquired,
     ...ran.previewPath ? { preview_path: ran.previewPath } : {},
+    ...ran.jumpPreviewPath ? {
+      jump_preview_path: ran.jumpPreviewPath,
+      jump_preview_note: "Close-ups of the four corners around the frames the path check flagged worst, or around the frame whose corners moved most when it flagged none (one row per stretch, frame numbers on the tiles): each corner is cropped at the same place for the whole row, so a corner that jumps moves in its tile. Cyan: written; red: not written. Look at it before trusting the track."
+    } : {},
     ...ran.previewError ? { preview_error: ran.previewError } : {},
     ...ran.renderError ? { render_error: ran.renderError } : {},
     ...ran.temp ? { temp_comp: { copy_removed: ran.temp.removed, ...ran.temp.error ? { error: ran.temp.error } : {} } } : {},
     ...ran.temp ? { checkpoint: ran.checkpoint, receipt: buildReceipt({ before: null, after: { temp_comp: ran.temp }, customMismatches: baseMismatches }), ...ran.sessionFields } : {},
     notes
   };
-  result.budget = { max_frames: args.max_frames, max_seconds: args.max_seconds, renders_this_call: ran.rendersUsed, ...ran.rebuildRenders ? { rebuild_renders: ran.rebuildRenders } : {} };
+  result.budget = { max_frames: args.max_frames, max_seconds: args.max_seconds, renders_this_call: ran.rendersUsed, ...ran.rebuildRenders ? { rebuild_renders: ran.rebuildRenders } : {}, ...ran.previewRenders ? { preview_renders: ran.previewRenders } : {} };
   if (args.apply && expect) {
     if (!finished) {
       result.apply = { applied: false, message: "The track is not complete yet. Continue it (continue_track_id) with the same `apply` to write it on the last chunk." };
@@ -50045,7 +53417,7 @@ async function trackMulti(ctx, args) {
   }
   return result;
 }
-var crypto18, fs46, path46, PlanarError, fail2, errMessage5, r26, r4, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, EXPECTED_ERROR_NOTE, LOWER_MODELS, round23, sampleIdx, near5, MOTION_BLUR_NOTE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
+var crypto18, fs46, path46, PlanarError, fail2, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
 var init_planar = __esm({
   "src/tools/ext/planar.ts"() {
     "use strict";
@@ -50063,6 +53435,11 @@ var init_planar = __esm({
     init_frames();
     init_planar_math();
     init_png_utils();
+    init_path_check();
+    init_region_track();
+    init_outline_track();
+    init_surface_points();
+    init_screen_track();
     init_session();
     init_track();
     init_write_runner();
@@ -50077,10 +53454,10 @@ var init_planar = __esm({
     fail2 = (e) => ({ ok: false, error: e.code, message: e.message });
     errMessage5 = (err) => err instanceof Error ? err.message : String(err);
     r26 = (v) => Math.round(v * 100) / 100;
-    r4 = (v) => Math.round(v * 1e4) / 1e4;
+    r42 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop = () => new Promise((r) => setImmediate(r));
     TRACK_ID = /^[A-Za-z0-9_-]{1,80}$/;
-    KEEP_TRACKS = 200;
+    KEEP_TRACKS = 500;
     MAX_TRACK_FRAMES2 = 3e3;
     MAX_KEYS = 3e3;
     trackFilePath = (trackId) => path46.join(tracksDir(), `${trackId}.json`);
@@ -50154,6 +53531,23 @@ var init_planar = __esm({
         count: external_exports.number().int().min(1).max(8).default(6).describe("How many points. Default 6."),
         min_distance_px: external_exports.number().min(4).max(4e3).optional().describe("Least distance between points in comp pixels. Default: a tenth of the region's longer side.")
       }).optional().describe("Let the tool pick the points: Shi-Tomasi corners on the slightly blurred reference frame inside `region` minus `exclude`, spread out, each passing the tracker's contrast test. The chosen points are returned."),
+      region: external_exports.object({
+        area: RegionSchema.describe("The flat surface to follow, in comp pixels at ref_time: all of it (a sign, a wall, a painting, a phone or laptop screen with its bezel), not a few spots on it. A polygon [UL, UR, LR, LL] is also the quad written by ae_track_apply."),
+        exclude: external_exports.array(RegionSchema).max(8).optional().describe("Parts of the area that are not the surface at ref_time: a person or object standing in front of it then, a reflection, a hole, something attached that moves on its own. Whatever is inside the area at ref_time becomes part of what is followed: on a sparsely marked green wall, a person in front at ref_time out-textured the marks and the track followed the person. People who come in front later need no exclude.")
+      }).optional().describe(
+        "Follow the surface by all of its textured pixels instead of a few points (the default choice for a textured planar surface): every frame is aligned to the reference frame's area (perspective, no drift); anything crossing in front is pushed out of the fit and remembered on the next frame. Every frame is checked against the surface and one that does not line up is reported, not keyed; and against the surface's own distinct points (its marks and corners, at least 4): a frame where most of them sit over 1.5 px from where the track puts them is not ok (the region is following something off the surface's plane: a second wall, the curve of a cyc, a stand in front). Refused on a flat area (a plain green screen): use points on its markers or corners."
+      ),
+      screen: external_exports.object({
+        corners: external_exports.array(Point).length(4).describe("The screen's corners [UL, UR, LR, LL] in comp pixels at ref_time, where the key colour ends. A few pixels off is fine: they are snapped to the key edge first (the snapped ones come back).")
+      }).optional().describe(
+        "Follow a keyable screen (a green or blue phone, laptop, monitor or board): the key colour is read inside the corners at ref_time and the corners are snapped to where it ends; then every frame the screen, its rim and the inside edge of its frame are aligned to the reference frame in their brightness and their key together (perspective; no edge is picked frame by frame, so the two parallel edges of a dark rim cannot make a corner flicker), and a hand or anything else in front of the key is found by its colour and left out of the fit with a margin, its edges with it. For a plain screen with nothing inside to track. Refused when the inside is not one saturated colour."
+      ),
+      outline: external_exports.object({
+        area: RegionSchema.describe("Where the key-coloured surface is at ref_time, in comp pixels: all of it, with a margin round its whole edge (its outline must not touch the area's edge). The key colour is read in the area's middle."),
+        exclude: external_exports.array(RegionSchema).max(8).optional().describe("Stretches of the surface's edge to leave out at ref_time: where hands hold it or a stand covers it (the outline points there would follow the hand). Something that only crosses later needs no exclude: its edge does not fit the plane and is voted out.")
+      }).optional().describe(
+        "Follow a flat key-coloured surface of ANY shape by its outline (a green cut-out, a round or rounded sign, a card: no corners needed): the keyed shape's outline is traced at ref_time, and every frame it is fitted to the key's edge, measured half way between the surface's own key level and the background's, so light that changes on the surface as it turns does not pull the edge (perspective; Huber-weighted, so a hand over part of the edge is voted out). For a plain surface with no texture inside, where `region` has only its edge and drifts with the light, and `screen` needs four corners. The quad written is `quad`, by default the outline's bounding box at ref_time. Refused when the area's middle is not one saturated colour or the outline touches the area's edge."
+      ),
       continue_track_id: external_exports.string().min(1).max(80).optional().describe("Resume a track that returned `next`: the tool carries on from the stored state."),
       ref_time: external_exports.number().min(0).optional().describe("The reference frame in seconds, where `points` / `auto_points` apply. Default: the comp's current time if it is inside the range, else the middle of the work area."),
       start: external_exports.number().min(0).optional().describe("First time to track back to. Default: the work area start."),
@@ -50164,18 +53558,27 @@ var init_planar = __esm({
       min_confidence: external_exports.number().min(0).max(1).default(0.6).describe("Below this match score (0..1) a point counts as lost for the frame. Default 0.6."),
       warp_patterns: external_exports.boolean().optional().describe("Re-sample each pattern through the local affine of the motion so far, so rotation and zoom do not kill the match. Default on for similarity, affine and perspective."),
       pre_blur: external_exports.number().int().min(0).max(3).optional().describe("Box blur radius (px) on the gray frame, for grainy plates. Default 0."),
+      normalize_light: external_exports.number().min(0).max(60).optional().describe(
+        "Local contrast normalisation before matching (every method), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
+      ),
+      fb_check_px: external_exports.number().min(0).max(20).default(2).describe(
+        "Points: forward-backward check (px at 1080 lines). Each point's match is searched back in the frame before; further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost for the frame (then re-acquired where the other points' motion puts it). Default 2; 0 turns it off."
+      ),
       channel: external_exports.enum(["luma", "red", "green", "blue", "saturation"]).default("luma").describe("Which channel to track. Default luma."),
       quad: external_exports.array(Point).length(4).optional().describe("The surface's corners [UL, UR, LR, LL] in comp pixels at ref_time, drawn in the preview as it moves. Default: the bounding box of the points."),
       isolate_layers: external_exports.array(LayerSelectorSchema).min(1).max(100).optional().describe("Track only these layers (the plate): a temporary copy of the comp with every other layer off is rendered, so patches and overlays above the plate cannot corrupt the track. The copy is removed in the same call (two undo entries). Needs `expect`."),
+      holdout_layers: external_exports.array(LayerSelectorSchema).min(1).max(20).optional().describe(
+        "Region and screen tracks: layers that hold a matte of what passes in front of the surface (a solid with an animated mask drawn round a hand, a Roto Brush or key matte of a person). Their alpha (their brightness if they render opaque) is rendered every frame from a temporary copy of the comp showing only them, and the surface under it, with a few pixels round it, is left out of the fit. The plate is rendered without them (from isolate_layers, or every layer that is on but these). For what the automatic checks miss: something in front with the surface's own colours, or a corner whose sides are both hidden. Each frame is then two renders. Writes temporary comps: needs `expect`."
+      ),
       max_frames: external_exports.number().int().min(1).max(1e3).default(250).describe("Most frames (renders) in one call. Default 250. When it runs out the result has `next` and `continue_track_id`. After a panel restart a continued call first renders the reference frame again; that one render is not counted here and is reported as `budget.rebuild_renders`."),
       max_seconds: external_exports.number().min(5).max(300).default(90).describe("Most seconds of rendering in one call. Default 90. A continued call that had to rebuild its reference frame still tracks at least one frame, even if that rebuild used up this limit."),
       preview: external_exports.boolean().default(true).describe("Write a contact sheet of the first, reference and last frame of this call with point paths, pattern boxes and the surface quad. Default true."),
       apply: ApplyTargetSchema.optional().describe("Write the finished track like ae_track_apply, once the last chunk is done. Needs `expect`."),
       expect: ExpectSchema.optional().describe("Needed with isolate_layers or apply.")
-    }).refine((v) => [v.points, v.auto_points, v.continue_track_id].filter((x) => x !== void 0).length === 1, {
-      message: "Give exactly one of points, auto_points or continue_track_id."
-    }).refine((v) => v.isolate_layers === void 0 && v.apply === void 0 || v.expect !== void 0, {
-      message: "isolate_layers and apply write to the project, so `expect` is required."
+    }).refine((v) => [v.points, v.auto_points, v.region, v.screen, v.outline, v.continue_track_id].filter((x) => x !== void 0).length === 1, {
+      message: "Give exactly one of points, auto_points, region, screen, outline or continue_track_id."
+    }).refine((v) => v.isolate_layers === void 0 && v.apply === void 0 && v.holdout_layers === void 0 || v.expect !== void 0, {
+      message: "isolate_layers, holdout_layers and apply write to the project, so `expect` is required."
     });
     snapFrame = (t, fps) => Math.round(t * fps) / fps;
     MultiTracker = class {
@@ -50195,7 +53598,9 @@ var init_planar = __esm({
                 patchSize: this.patchImg,
                 searchRadius: Math.max(2, Math.round(opts.searchRadius * scale)),
                 minConfidence: opts.minConfidence,
-                adaptBelow: 0.8
+                adaptBelow: 0.8,
+                // A right match comes back within a few tenths of a pixel at any resolution: the limit never goes under 1 px.
+                fbMaxPx: opts.fbCheckPx && opts.fbCheckPx > 0 ? Math.max(1, opts.fbCheckPx * scale) : 0
               })
             );
           } catch (err) {
@@ -50214,6 +53619,7 @@ var init_planar = __esm({
       imgRef;
       patchImg;
       lastH = identityH();
+      prevH = null;
       /** Per point: was it found on the previous frame? A cut is judged on these only. */
       prevFound = [];
       toImg(p) {
@@ -50337,19 +53743,139 @@ var init_planar = __esm({
         const fit = survivors.filter((_, k) => sol.inliers[k]);
         const ex = expectedError(this.opts.model, sol.H, fit.map((i) => this.refPoints[i]), fit.map((i) => pos[i]), quadGrid(this.quad));
         return {
-          frame: { time, ok, H: ok ? sol.H : null, points: pos, confidence: conf, rms_px: r4(sol.rms_px), expected_px: ex ? r4(ex.mean_px) : null, inliers, ...note ? { note } : {} },
+          frame: { time, ok, H: ok ? sol.H : null, points: pos, confidence: conf, rms_px: r42(sol.rms_px), expected_px: ex ? r42(ex.mean_px) : null, inliers, ...note ? { note } : {} },
           stop: null,
           lost: alive.filter((i) => pos[i] === null),
           reacquired
         };
       }
     };
+    maxMissesFor = (fps) => Math.max(12, Math.round(2 * (fps > 0 ? fps : 25)));
+    SURFACE_POINT_LIMIT_PX = 1.5;
+    RegionDirection = class {
+      constructor(aligner, quad, scale, maxMisses, channels = (g) => g, detector = null, surfacePoints = null, pointLimitPx = SURFACE_POINT_LIMIT_PX) {
+        this.quad = quad;
+        this.scale = scale;
+        this.maxMisses = maxMisses;
+        this.channels = channels;
+        this.rt = new RegionTracker(
+          aligner,
+          quad.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]),
+          detector,
+          Math.max(4, Math.round(6 * scale)),
+          surfacePoints && surfacePoints.count >= MIN_SURFACE_POINTS ? surfacePoints : null,
+          pointLimitPx * scale
+        );
+      }
+      quad;
+      scale;
+      maxMisses;
+      channels;
+      rt;
+      get lastH() {
+        return imgToCompH(this.rt.Hprev, this.scale);
+      }
+      get prevH() {
+        return imgToCompH(this.rt.Hprev2, this.scale);
+      }
+      restore(last, prev) {
+        this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null);
+      }
+      step(gray, time, rgba, matte) {
+        const r = this.rt.step(this.channels(gray, rgba), rgba, matte);
+        if (!r.ok && r.misses >= this.maxMisses) return { frame: null, stop: "lost", lost: [], reacquired: [] };
+        const H = r.ok ? imgToCompH(r.H, this.scale) : null;
+        const points = this.quad.map((p) => H ? applyH(H, p) : null);
+        const conf = r.ok && r.ncc !== null ? r42(r.ncc) : null;
+        return {
+          frame: {
+            time,
+            ok: r.ok,
+            H,
+            points,
+            confidence: points.map(() => conf),
+            rms_px: null,
+            expected_px: r.ok && r.expected_px !== null ? r42(r.expected_px / this.scale) : null,
+            inliers: r.ok ? this.quad.length : 0,
+            ncc: r.ncc === null ? null : r42(r.ncc),
+            coverage: r.coverage === null ? null : r42(r.coverage),
+            ...r.ok ? {} : { note: r.note ?? "the region could not be aligned" }
+          },
+          stop: null,
+          lost: [],
+          reacquired: []
+        };
+      }
+    };
+    VerifiedPoints = class {
+      constructor(mt, aligner, scale, refine, maxMisses) {
+        this.mt = mt;
+        this.aligner = aligner;
+        this.scale = scale;
+        this.refine = refine;
+        this.maxMisses = maxMisses;
+      }
+      mt;
+      aligner;
+      scale;
+      refine;
+      maxMisses;
+      prior = null;
+      misses = 0;
+      prevH = null;
+      get lastH() {
+        return this.mt.lastH;
+      }
+      step(gray, time) {
+        const before = this.mt.lastH;
+        const res = this.mt.step(gray, time);
+        const f = res.frame;
+        if (res.stop || !f || !f.ok || !f.H) return res;
+        const pyr = pyramid(gray, this.aligner.levels.length);
+        const a = this.aligner.align(pyr, compToImgH(f.H, this.scale), this.prior, Math.min(1, this.aligner.levels.length - 1));
+        if ("failed" in a || !verdict(a)) {
+          this.mt.lastH = before;
+          f.ok = false;
+          f.H = null;
+          f.note = `unverified: ${"failed" in a ? a.failed : verdictWhy(a)}`;
+          if (!("failed" in a)) {
+            f.ncc = r42(a.ncc);
+            f.coverage = r42(a.coverage);
+          }
+          this.misses++;
+          if (this.misses >= this.maxMisses) return { frame: null, stop: "lost", lost: res.lost, reacquired: res.reacquired };
+          return res;
+        }
+        this.misses = 0;
+        this.prior = a.weights;
+        f.ncc = r42(a.ncc);
+        f.coverage = r42(a.coverage);
+        if (this.refine) {
+          const Hr = imgToCompH(a.H, this.scale);
+          f.H = Hr;
+          this.mt.lastH = Hr;
+        }
+        return res;
+      }
+    };
+    CORNER_NAMES = ["UL", "UR", "LR", "LL"];
+    cornerName = (k, n) => n === 4 ? CORNER_NAMES[k] : `point ${k + 1}`;
+    PATH_CHECK_NOTE = "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept); so is a region track's frame that matches the surface as well as its typical frame (1 - ncc within 1.25 times the median, over 90% of its coverage): the surface itself moved so (a sign swinging on its chains). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
+    OUTLINE_KEEP_RMS = 1.5;
+    REGION_KEEP_MISMATCH = 1.25;
+    REGION_KEEP_COVERAGE = 0.9;
     EXPECTED_ERROR_NOTE = "expected_error_px is how far the solved surface (the quad) is likely to be from the true motion, per frame: point noise from the residuals, carried through the fit to the whole quad (on AE shots with known motion the true error was 0.7-1.0x this). rms_px only says how well the points agree with each other and runs 3-5x below the true error. expected_error_px is null for frames without spare points: give more points than the model needs (perspective 5+, similarity 3+).";
     LOWER_MODELS = { perspective: ["affine", "similarity"], affine: ["similarity"], similarity: [], translate: [] };
-    round23 = (v) => [r4(v[0]), r4(v[1])];
+    round25 = (v) => [r42(v[0]), r42(v[1])];
     sampleIdx = (n) => Array.from(/* @__PURE__ */ new Set([0, Math.floor((n - 1) / 2), n - 1])).filter((i) => i >= 0 && i < n);
     near5 = (a, b, tol) => Math.abs(a - b) <= tol;
     MOTION_BLUR_NOTE = "Corner Pin and CC Power Pin animation gets no layer motion blur (AE blurs layer transforms only): use mode transform_pin, or add CC Force Motion Blur, if the shot needs it.";
+    OUTLINE_SEARCH_PX = 12;
+    OUTLINE_WIDE_SEARCH_PX = 32;
+    OUTLINE_REFINE_PX = 6;
+    OUTLINE_SPACING_PX = 4;
+    OUTLINE_LIMIT_PX = 3;
+    OUTLINE_MIN_COVERAGE = 0.25;
     LIVE = /* @__PURE__ */ new Map();
     LIVE_MAX = 20;
     emptyDirection = (nextTime, n) => ({
@@ -50363,7 +53889,7 @@ var init_planar = __esm({
     planarTools = [
       {
         name: "ae_track_multi",
-        description: "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). Give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. `isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. `preview_path` is a contact sheet of the first, reference and last frame of the call with the points (cyan, lost ones red) and the surface quad (green): look at it before trusting the track. Judge the track by `expected_error_px` (how far the surface is likely off, per frame), `corner_jitter_px`, `sliding_points` (points that do not move with the plane) and `lens` (a lens that bends lines, seen when the points reach out towards the frame's edges), not by `rms_px`, which only says how well the points agree. When the corners shake (corner_jitter_px 1 px or more), `model_advice` gives the same points solved with fewer parameters and the model to write with (ae_track_apply refit_model, no new tracking); points that cover only a thin band of the surface make a perspective fit swing its corners. `apply` writes the finished track like ae_track_apply. Every frame is a render. " + AGENT_SAFETY_GUIDANCE,
+        description: "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}; for a key-coloured surface of any other shape (a green cut-out, a round or rounded sign, a card: no corners to give), `outline` {area, exclude}: its traced outline is fitted to the key's edge every frame, half way between the surface's level and the background's, so light changing on it as it turns does not pull it (HCW's Green Cloud: every frame within 0.9 px of the edge (90%) where the region track refused 12 frames and sat 3-5 px off in the turn); a round shape cannot be placed by its edge alone and `expected_error_px` says so. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. Every frame is checked against the surface (the region, `quad`, the auto_points region or the points' hull): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. `isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. `preview_path` is a contact sheet of the first, reference and last frame of the call with the points (cyan, lost ones red) and the surface quad (green): look at it before trusting the track. Judge the track by `expected_error_px` (how far the surface is likely off, per frame), `corner_jitter_px`, `sliding_points` (points that do not move with the plane) and `lens` (a lens that bends lines, seen when the points reach out towards the frame's edges), not by `rms_px`, which only says how well the points agree. When the corners shake (corner_jitter_px 1 px or more), `model_advice` gives the same points solved with fewer parameters and the model to write with (ae_track_apply refit_model, no new tracking); points that cover only a thin band of the surface make a perspective fit swing its corners. `apply` writes the finished track like ae_track_apply. Every frame is a render. " + AGENT_SAFETY_GUIDANCE,
         schema: AeTrackMultiSchema,
         handler: async (args, ctx) => {
           try {
@@ -50528,7 +54054,7 @@ function localAffine(ref3, cur, comp, w) {
   const p = cx[0] - c0[0], r = cx[1] - c0[1], q = cy[0] - c0[0], s = cy[1] - c0[1];
   return [p * ia + q * ic, p * ib + q * id, r * ia + s * ic, r * ib + s * id];
 }
-var fs47, r37, MAX_POINTS, AeCameraSolveCheckSchema, pct2, solveCheckTools;
+var fs47, r37, MAX_POINTS2, AeCameraSolveCheckSchema, pct2, solveCheckTools;
 var init_solvecheck = __esm({
   "src/tools/ext/solvecheck.ts"() {
     "use strict";
@@ -50542,10 +54068,10 @@ var init_solvecheck = __esm({
     init_frames();
     init_track();
     r37 = (v) => Math.round(v * 1e3) / 1e3;
-    MAX_POINTS = 40;
+    MAX_POINTS2 = 40;
     AeCameraSolveCheckSchema = external_exports.object({
       comp_id: external_exports.number().int(),
-      points: external_exports.array(LayerSelectorSchema).min(1).max(MAX_POINTS).optional().describe("The 3D layers that mark tracked features: the nulls the 3D Camera Tracker made ('Create Null and Camera' on selected track points). Default: every 3D null in the comp (up to 40)."),
+      points: external_exports.array(LayerSelectorSchema).min(1).max(MAX_POINTS2).optional().describe("The 3D layers that mark tracked features: the nulls the 3D Camera Tracker made ('Create Null and Camera' on selected track points). Default: every 3D null in the comp (up to 40)."),
       camera: LayerSelectorSchema.optional().describe("The solved camera. Default: the front-most enabled camera at each frame."),
       start: external_exports.number().min(0).optional().describe("First time, seconds. Default the work area start."),
       end: external_exports.number().min(0).optional().describe("Last time, seconds. Default the work area end."),
@@ -50592,7 +54118,7 @@ var init_solvecheck = __esm({
               }
               if (missing.length) return { ok: false, error: "not_found", message: `No single layer matches ${missing.join(", ")} in the first 500 layers.` };
             } else {
-              pointLayers = first.layers.filter((l) => l.three_d && l.kind === "null").slice(0, MAX_POINTS);
+              pointLayers = first.layers.filter((l) => l.three_d && l.kind === "null").slice(0, MAX_POINTS2);
               if (!pointLayers.length) return { ok: false, error: "not_found", message: "The comp has no 3D nulls. In the 3D Camera Tracker, select track points and use 'Create Null and Camera', then check again (or pass `points`)." };
             }
             let cameraId = null;
@@ -50680,13 +54206,13 @@ var init_solvecheck = __esm({
               const late2 = e.slice(-third);
               const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
               const p95 = pct2(e, 0.95);
-              let verdict2;
-              if (flat.includes(l.name)) verdict2 = "not measurable (flat picture under it)";
-              else if (e.length === 0) verdict2 = offScreen[k] >= times.length - 1 ? "off screen (or within half a pattern of the edge)" : "not measurable";
-              else if (lostAt[k] !== null) verdict2 = "slides (lost)";
-              else if (p95 <= args.good_px) verdict2 = "sticks";
-              else if (p95 <= args.poor_px) verdict2 = "slides a little";
-              else verdict2 = "slides";
+              let verdict3;
+              if (flat.includes(l.name)) verdict3 = "not measurable (flat picture under it)";
+              else if (e.length === 0) verdict3 = offScreen[k] >= times.length - 1 ? "off screen (or within half a pattern of the edge)" : "not measurable";
+              else if (lostAt[k] !== null) verdict3 = "slides (lost)";
+              else if (p95 <= args.good_px) verdict3 = "sticks";
+              else if (p95 <= args.poor_px) verdict3 = "slides a little";
+              else verdict3 = "slides";
               return {
                 id: l.id,
                 name: l.name,
@@ -50699,17 +54225,17 @@ var init_solvecheck = __esm({
                 frames_off_screen: offScreen[k],
                 ...ended[k] ? { left_frame: true } : {},
                 series: series[k],
-                verdict: verdict2
+                verdict: verdict3
               };
             });
             const measured = points.filter((p) => p.mean_px !== null);
             const allErr = errs.flat();
             const sliding = points.filter((p) => p.verdict.startsWith("slides"));
-            let verdict;
-            if (measured.length === 0) verdict = "not measurable";
-            else if (sliding.length === 0) verdict = "the solve sticks";
-            else if (sliding.length >= Math.max(2, measured.length * 0.5)) verdict = "the solve slides: most points move against the picture";
-            else verdict = "the solve mostly sticks; a few points slide";
+            let verdict2;
+            if (measured.length === 0) verdict2 = "not measurable";
+            else if (sliding.length === 0) verdict2 = "the solve sticks";
+            else if (sliding.length >= Math.max(2, measured.length * 0.5)) verdict2 = "the solve slides: most points move against the picture";
+            else verdict2 = "the solve mostly sticks; a few points slide";
             if (sliding.length >= Math.max(2, measured.length * 0.5)) {
               notes.push("Most points slide: the solve itself is off. Set the lens (Camera Tracker > Advanced > Method, or the known focal length and film size), track more and longer points, or solve again; check that these nulls belong to this camera.");
             } else if (sliding.length) {
@@ -50724,7 +54250,7 @@ var init_solvecheck = __esm({
               frames: times.length,
               frame_step: stepN,
               range: { start: r37(times[0]), end: r37(times[times.length - 1]) },
-              verdict,
+              verdict: verdict2,
               error_px: allErr.length ? { mean: r37(allErr.reduce((a, b) => a + b, 0) / allErr.length), p95: r37(pct2(allErr, 0.95)), max: r37(Math.max(...allErr)) } : null,
               points,
               series_format: "points[].series: [time_s, error_px] per measured frame",
@@ -51006,8 +54532,8 @@ function lumaPercentiles(img, mask, threshold = 0.5, opts = {}) {
 }
 function madSigma(a) {
   if (a.length === 0) return 0;
-  const m = median4(a);
-  return 1.4826 * median4(a.map((v) => Math.abs(v - m)));
+  const m = median8(a);
+  return 1.4826 * median8(a.map((v) => Math.abs(v - m)));
 }
 function noiseSigma(gray, mask) {
   const { width: w, height: h, data } = gray;
@@ -51062,7 +54588,7 @@ function temporalLag1(a, b, mask) {
   }
   if (all.length < 50) return null;
   const sigma = madSigma(all) || 1;
-  const m = median4(all);
+  const m = median8(all);
   const ok = (k) => k < n && mask[k] >= 0.5 && Math.abs(d[k] - m) <= 4 * sigma;
   let num5 = 0;
   let den = 0;
@@ -51309,7 +54835,107 @@ function offsetPolygon(poly, d) {
   }
   return out;
 }
-var polygonArea, FAR, LUMA, LIN_LUT, EMPTY_STATS, median4;
+function edgeSpread(gray, mask) {
+  const { width: w, height: h, data } = gray;
+  const gx = new Float32Array(w * h);
+  const gy = new Float32Array(w * h);
+  const mag = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const k = y * w + x;
+      const a = data[k - w - 1];
+      const b = data[k - w];
+      const c = data[k - w + 1];
+      const d = data[k - 1];
+      const f = data[k + 1];
+      const g = data[k + w - 1];
+      const hh = data[k + w];
+      const i = data[k + w + 1];
+      gx[k] = (c + 2 * f + i - a - 2 * d - g) / 8;
+      gy[k] = (g + 2 * hh + i - a - 2 * b - c) / 8;
+      mag[k] = Math.hypot(gx[k], gy[k]);
+    }
+  }
+  const sample = (u, v) => {
+    const uc = Math.min(Math.max(u, 0), w - 1.001);
+    const vc = Math.min(Math.max(v, 0), h - 1.001);
+    const x0 = Math.floor(uc);
+    const y0 = Math.floor(vc);
+    const fx = uc - x0;
+    const fy = vc - y0;
+    const k = y0 * w + x0;
+    return (data[k] * (1 - fx) + data[k + 1] * fx) * (1 - fy) + (data[k + w] * (1 - fx) + data[k + w + 1] * fx) * fy;
+  };
+  const R = SPREAD_REACH;
+  const cand = [];
+  for (let y = R + 1; y < h - R - 1; y++) {
+    for (let x = R + 1; x < w - R - 1; x++) {
+      const k = y * w + x;
+      if (!(mask[k] >= 0.5) || mag[k] < SPREAD_MIN_GRAD) continue;
+      const nx = gx[k] / mag[k];
+      const ny = gy[k] / mag[k];
+      const m1 = mag[Math.round(y + ny) * w + Math.round(x + nx)];
+      const m2 = mag[Math.round(y - ny) * w + Math.round(x - nx)];
+      if (mag[k] < m1 || mag[k] < m2) continue;
+      cand.push(k);
+    }
+  }
+  cand.sort((p, q) => mag[q] - mag[p]);
+  const pick5 = cand.length > SPREAD_MAX_EDGES * 3 ? cand.filter((_, j) => j % Math.ceil(cand.length / (SPREAD_MAX_EDGES * 3)) === 0) : cand;
+  const sigmas = [];
+  const steps = 4 * R + 1;
+  const prof = new Float32Array(steps);
+  for (const k of pick5) {
+    if (sigmas.length >= SPREAD_MAX_EDGES) break;
+    const x = k % w;
+    const y = (k - x) / w;
+    const nx = gx[k] / mag[k];
+    const ny = gy[k] / mag[k];
+    for (let s = 0; s < steps; s++) {
+      const t = (s - 2 * R) / 2;
+      prof[s] = sample(x + t * nx, y + t * ny);
+    }
+    const side = 4;
+    let lo = 0;
+    let hi = 0;
+    for (let s = 0; s < side; s++) {
+      lo += prof[s];
+      hi += prof[steps - 1 - s];
+    }
+    lo /= side;
+    hi /= side;
+    const step3 = hi - lo;
+    if (step3 < SPREAD_MIN_STEP) continue;
+    let vLo = 0;
+    let vHi = 0;
+    for (let s = 0; s < side; s++) {
+      vLo = Math.max(vLo, Math.abs(prof[s] - lo));
+      vHi = Math.max(vHi, Math.abs(prof[steps - 1 - s] - hi));
+    }
+    if (vLo > SPREAD_FLAT * step3 || vHi > SPREAD_FLAT * step3) continue;
+    let t10 = -1;
+    let t90 = -1;
+    let bad4 = false;
+    for (let s = 0; s < steps; s++) {
+      const q = (prof[s] - lo) / step3;
+      if (q < -0.2 || q > 1.2) {
+        bad4 = true;
+        break;
+      }
+      if (s > 0) {
+        const p = (prof[s - 1] - lo) / step3;
+        if (p < 0.1 && q >= 0.1) t10 = s - 1 + (0.1 - p) / (q - p);
+        if (p < 0.9 && q >= 0.9) t90 = s - 1 + (0.9 - p) / (q - p);
+      }
+    }
+    if (bad4 || t10 < 0 || t90 < 0 || t90 <= t10) continue;
+    sigmas.push((t90 - t10) / 2 / 2.563);
+  }
+  if (sigmas.length < SPREAD_MIN_EDGES) return { sigma: null, edges: sigmas.length };
+  sigmas.sort((p, q) => p - q);
+  return { sigma: sigmas[sigmas.length >> 1], edges: sigmas.length };
+}
+var polygonArea, FAR, LUMA, LIN_LUT, EMPTY_STATS, median8, SPREAD_REACH, SPREAD_MIN_STEP, SPREAD_MIN_GRAD, SPREAD_FLAT, SPREAD_MIN_EDGES, SPREAD_MAX_EDGES;
 var init_region_math = __esm({
   "src/tools/ext/region-math.ts"() {
     "use strict";
@@ -51334,12 +54960,18 @@ var init_region_math = __esm({
       clipped_low: 0,
       clipped_high: 0
     };
-    median4 = (a) => {
+    median8 = (a) => {
       if (a.length === 0) return 0;
       const s = Float64Array.from(a).sort();
       const m = s.length >> 1;
       return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
     };
+    SPREAD_REACH = 7;
+    SPREAD_MIN_STEP = 24;
+    SPREAD_MIN_GRAD = 10;
+    SPREAD_FLAT = 0.18;
+    SPREAD_MIN_EDGES = 12;
+    SPREAD_MAX_EDGES = 600;
   }
 });
 
@@ -51379,7 +55011,7 @@ function planSamples2(o) {
   const f1 = Math.max(f0, o.end !== void 0 ? clampF(Math.round(o.end * fps)) : wf1);
   const refFrame = o.refTime !== void 0 ? clampF(Math.round(o.refTime * fps)) : void 0;
   const total2 = f1 - f0 + 1;
-  const range = [r42(f0 / fps), r42(f1 / fps)];
+  const range = [r43(f0 / fps), r43(f1 / fps)];
   if (o.times && o.times.length > 0) {
     const cap2 = Math.max(1, Math.min(o.maxSamples, MAX_SAMPLES));
     const asked2 = [...new Set(o.times.map((t) => clampF(Math.round(t * fps))))].sort((a, b) => a - b);
@@ -51396,7 +55028,7 @@ function planSamples2(o) {
     }
     const frames2 = keep.sort((a, b) => a - b);
     const span = asked2.length > 0 ? asked2[asked2.length - 1] - asked2[0] + 1 : total2;
-    return { times: frames2.map((f) => f / fps), total_frames: span, every_n: 0, ref_time: (refFrame ?? frames2[0]) / fps, range: [r42(asked2[0] / fps), r42(asked2[asked2.length - 1] / fps)], capped: frames2.length < wanted, ...frames2.length < wanted ? { times_dropped: wanted - frames2.length } : {} };
+    return { times: frames2.map((f) => f / fps), total_frames: span, every_n: 0, ref_time: (refFrame ?? frames2[0]) / fps, range: [r43(asked2[0] / fps), r43(asked2[asked2.length - 1] / fps)], capped: frames2.length < wanted, ...frames2.length < wanted ? { times_dropped: wanted - frames2.length } : {} };
   }
   const refF = refFrame ?? f0;
   let n = o.everyN ?? Math.max(1, Math.ceil(total2 / Math.max(2, o.maxSamples)));
@@ -51439,7 +55071,7 @@ function trackEntriesOf(track) {
     entries: entries2,
     lost,
     tol: 0.5 / (track.fps > 0 ? track.fps : 24),
-    info: { source: "track", track_id: track.track_id, model: track.model, ref_time: r42(track.ref_time), frames: track.frames.length, solved_frames: entries2.length, lost_frames: lost.length, from: track.source }
+    info: { source: "track", track_id: track.track_id, model: track.model, ref_time: r43(track.ref_time), frames: track.frames.length, solved_frames: entries2.length, lost_frames: lost.length, from: track.source }
   };
 }
 async function resolveRegionTrack(ctx, opId, comp, input) {
@@ -51620,7 +55252,7 @@ function seriesStats(times, values, o) {
     const gap = Math.max(1, Math.round((t[i] - t[i - 1]) * o.fps));
     if (gap <= maxGap) neighbourPairs++;
     if (jump <= threshold) continue;
-    const entry = { from_time: r42(t[i - 1]), to_time: r42(t[i]), jump: r42(jump), gap_frames: gap };
+    const entry = { from_time: r43(t[i - 1]), to_time: r43(t[i]), jump: r43(jump), gap_frames: gap };
     if (gap <= maxGap) pops.push(entry);
     else steps.push(entry);
   }
@@ -51667,14 +55299,14 @@ function analyseFrame(inp) {
   const frameShare = Math.min(1, covSum / area);
   if (frameShare < 0.05) return unusable(inp.time, "less than 5% of the region is inside the frame");
   const sd = signedDistance(cov, cw, ch);
-  const inset = Math.max(0.5, Math.min(2, 0.1 * Math.sqrt(area)), halfFeather * sAvg);
+  const inset2 = Math.max(0.5, Math.min(2, 0.1 * Math.sqrt(area)), halfFeather * sAvg);
   const patchMask = new Float32Array(cw * ch);
   const ringM = new Float32Array(cw * ch);
   const leakMask = new Uint8Array(cw * ch);
   let patchPx = 0;
   let ringPxCount = 0;
   for (let i = 0; i < sd.length; i++) {
-    if (sd[i] <= -inset) {
+    if (sd[i] <= -inset2) {
       patchMask[i] = 1;
       patchPx++;
     }
@@ -51762,7 +55394,7 @@ function analyseFrame(inp) {
       grain = { patch_tn: r38(tnP), ring_tn: r38(tnR), ratio: valid && tnR > 0 ? r38(tnP / tnR) : null, valid, ...reason ? { reason } : {} };
     }
   }
-  const lb = (v) => r42(v);
+  const lb = (v) => r43(v);
   return {
     time: inp.time,
     usable: true,
@@ -51778,7 +55410,7 @@ function analyseFrame(inp) {
       // Counted in comp pixels: a render at Half resolution has a quarter of the pixels, and the limits are set in comp pixels.
       outside_pixels: Math.round(outCount / (sx * sy)),
       leaked_pixels: Math.round(leaked / (sx * sy)),
-      leaked_share: r42(outCount > 0 ? leaked / outCount : 0),
+      leaked_share: r43(outCount > 0 ? leaked / outCount : 0),
       leak_bbox: leaked > 0 ? [r27(lx0 / sx), r27(ly0 / sy), r27((lx1 + 1) / sx), r27((ly1 + 1) / sy)] : null
     },
     seam: { score: r38(seam.score), worst_segment: seam.worst_segment ? { from: [r27((seam.worst_segment.from[0] + x0) / sx), r27((seam.worst_segment.from[1] + y0) / sy)], to: [r27((seam.worst_segment.to[0] + x0) / sx), r27((seam.worst_segment.to[1] + y0) / sy)], score: r38(seam.worst_segment.score) } : null, chunks: seam.chunks },
@@ -51953,20 +55585,20 @@ function judgePatch(frames, slip, o) {
   }
   {
     const failPx = Math.max(t.leak_min_pixels * 8, 0);
-    let verdict2 = "ok";
+    let verdict3 = "ok";
     const rows = use.map((f) => ({ time: f.time, v: f.difference.leaked_pixels }));
     for (const f of use) {
       const lp = f.difference.leaked_pixels;
       const share = f.difference.outside_pixels > 0 ? lp / f.difference.outside_pixels : 0;
-      if (lp >= failPx && share >= 1e-3) verdict2 = worseOf(verdict2, "fail");
-      else if (lp >= t.leak_min_pixels) verdict2 = worseOf(verdict2, "warn");
+      if (lp >= failPx && share >= 1e-3) verdict3 = worseOf(verdict3, "fail");
+      else if (lp >= t.leak_min_pixels) verdict3 = worseOf(verdict3, "warn");
       note(f.time, lp / Math.max(1, t.leak_min_pixels), `${lp} pixels changed outside the region`);
     }
     const worst = use.reduce((a, b) => b.difference.leaked_pixels > a.difference.leaked_pixels ? b : a);
     checks.push({
       check: "leakage",
-      verdict: verdict2,
-      summary: verdict2 === "ok" ? "The patch changes nothing outside the region." : `The patch changes pixels outside the region (up to ${worst.difference.leaked_pixels} at ${worst.time}s, inside ${JSON.stringify(worst.difference.leak_bbox)}). Either the region is drawn too tight or the patch spills past it.`,
+      verdict: verdict3,
+      summary: verdict3 === "ok" ? "The patch changes nothing outside the region." : `The patch changes pixels outside the region (up to ${worst.difference.leaked_pixels} at ${worst.time}s, inside ${JSON.stringify(worst.difference.leak_bbox)}). Either the region is drawn too tight or the patch spills past it.`,
       numbers: {
         max_leaked_pixels: worst.difference.leaked_pixels,
         max_leaked_share: worst.difference.leaked_share,
@@ -51975,19 +55607,19 @@ function judgePatch(frames, slip, o) {
         min_pixels: t.leak_min_pixels
       },
       worst_times: topTimes(rows),
-      fixes: verdict2 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Tighten or feather the patch's edge so it stops at the region." }]
+      fixes: verdict3 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Tighten or feather the patch's edge so it stops at the region." }]
     });
   }
   {
     const quiet = use.filter((f) => f.difference.inside_mean < 2e-3);
-    let verdict2 = "ok";
-    if (quiet.length === use.length) verdict2 = "fail";
-    else if (quiet.length > 0) verdict2 = "warn";
+    let verdict3 = "ok";
+    if (quiet.length === use.length) verdict3 = "fail";
+    else if (quiet.length > 0) verdict3 = "warn";
     checks.push({
       check: "effect",
-      verdict: verdict2,
-      summary: verdict2 === "ok" ? "The patch changes the picture inside the region." : quiet.length === use.length ? "Switching the patch layers off changes (almost) nothing inside the region at any sampled frame: the wrong layers, the wrong region, or a patch that is not showing." : `The patch changes nothing inside the region at ${quiet.length} of ${use.length} sampled frames (${quiet.slice(0, 5).map((f) => f.time).join(", ")}s).`,
-      numbers: { frames_without_effect: quiet.length, mean_difference_inside: r42(use.reduce((s, f) => s + f.difference.inside_mean, 0) / use.length) },
+      verdict: verdict3,
+      summary: verdict3 === "ok" ? "The patch changes the picture inside the region." : quiet.length === use.length ? "Switching the patch layers off changes (almost) nothing inside the region at any sampled frame: the wrong layers, the wrong region, or a patch that is not showing." : `The patch changes nothing inside the region at ${quiet.length} of ${use.length} sampled frames (${quiet.slice(0, 5).map((f) => f.time).join(", ")}s).`,
+      numbers: { frames_without_effect: quiet.length, mean_difference_inside: r43(use.reduce((s, f) => s + f.difference.inside_mean, 0) / use.length) },
       worst_times: quiet.slice(0, 3).map((f) => f.time),
       fixes: []
     });
@@ -51996,20 +55628,20 @@ function judgePatch(frames, slip, o) {
     const rows = use.filter((f) => f.seam && f.seam.chunks > 0).map((f) => ({ time: f.time, v: f.seam.score }));
     if (rows.length === 0) checks.push(none("seam", "The outline could not be sampled (the region is at the frame's edge or too small)."));
     else {
-      let verdict2 = "ok";
+      let verdict3 = "ok";
       for (const r of rows) {
-        if (r.v > t.seam_max * 2) verdict2 = worseOf(verdict2, "fail");
-        else if (r.v > t.seam_max) verdict2 = worseOf(verdict2, "warn");
+        if (r.v > t.seam_max * 2) verdict3 = worseOf(verdict3, "fail");
+        else if (r.v > t.seam_max) verdict3 = worseOf(verdict3, "warn");
         note(r.time, r.v / t.seam_max, `seam score ${r.v}`);
       }
       const worst = rows.reduce((a, b) => b.v > a.v ? b : a);
       checks.push({
         check: "seam",
-        verdict: verdict2,
-        summary: verdict2 === "ok" ? `No visible seam (worst score ${worst.v}, limit ${t.seam_max}).` : `A visible edge along the patch outline: score ${worst.v} at ${worst.time}s (plain texture is 1, limit ${t.seam_max}).`,
+        verdict: verdict3,
+        summary: verdict3 === "ok" ? `No visible seam (worst score ${worst.v}, limit ${t.seam_max}).` : `A visible edge along the patch outline: score ${worst.v} at ${worst.time}s (plain texture is 1, limit ${t.seam_max}).`,
         numbers: { worst_score: worst.v, limit: t.seam_max, frames_over: rows.filter((r) => r.v > t.seam_max).length },
         worst_times: topTimes(rows),
-        fixes: verdict2 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Feather or blend the edge." }, { tool: "ae_patch_color_match", why: "A seam is often a level mismatch: match the patch to the ring." }]
+        fixes: verdict3 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Feather or blend the edge." }, { tool: "ae_patch_color_match", why: "A seam is often a level mismatch: match the patch to the ring." }]
       });
     }
   }
@@ -52034,7 +55666,7 @@ function judgePatch(frames, slip, o) {
     } else checks.push(none("pops", "Needs at least 2 usable sampled frames."));
     checks.push(none("drift", why));
   } else {
-    const perChannel = (pick5) => Object.fromEntries(allSeries.map((x) => [x.name, r42(pick5(x.stats))]));
+    const perChannel = (pick5) => Object.fromEntries(allSeries.map((x) => [x.name, r43(pick5(x.stats))]));
     const worstBy = (pick5) => allSeries.reduce((a, b) => pick5(b.stats) > pick5(a.stats) ? b : a);
     const flickerOf = (s) => s.flicker;
     const wf = worstBy(flickerOf);
@@ -52046,8 +55678,8 @@ function judgePatch(frames, slip, o) {
     checks.push({
       check: "flicker",
       verdict: flickerV,
-      summary: flickerV === "ok" ? `The patch holds its level against the ring (flicker ${r42(wf.stats.flicker)} at worst, limit ${t.flicker_max}).` : `Patch-minus-ring ${wfName} flickers: standard deviation ${r42(wf.stats.flicker)} after removing the trend (limit ${t.flicker_max}).`,
-      numbers: { flicker: r42(wf.stats.flicker), worst_channel: wf.name, per_channel: perChannel(flickerOf), limit: t.flicker_max, ring_jitter: r42(wf.stats.jitter) },
+      summary: flickerV === "ok" ? `The patch holds its level against the ring (flicker ${r43(wf.stats.flicker)} at worst, limit ${t.flicker_max}).` : `Patch-minus-ring ${wfName} flickers: standard deviation ${r43(wf.stats.flicker)} after removing the trend (limit ${t.flicker_max}).`,
+      numbers: { flicker: r43(wf.stats.flicker), worst_channel: wf.name, per_channel: perChannel(flickerOf), limit: t.flicker_max, ring_jitter: r43(wf.stats.jitter) },
       worst_times: topTimes(use.map((f, i) => ({ time: f.time, v: Math.abs(wf.values[i] - meanOf(wf.values)) }))),
       fixes: flickerV === "ok" ? [] : [{ tool: "ae_patch_color_match", why: "Match the patch's level to the ring frame by frame (animated gain/offset)." }]
     });
@@ -52062,12 +55694,12 @@ function judgePatch(frames, slip, o) {
     checks.push({
       check: "drift",
       verdict: driftV,
-      summary: driftV === "ok" ? `No slow drift against the ring (${r42(wd.stats.total_drift)} over the range at worst, limit ${t.drift_max}).` : `The patch drifts ${wd.stats.total_drift > 0 ? "brighter" : "darker"}${wdName} against the ring by ${r42(drift)} over the range (limit ${t.drift_max}).`,
+      summary: driftV === "ok" ? `No slow drift against the ring (${r43(wd.stats.total_drift)} over the range at worst, limit ${t.drift_max}).` : `The patch drifts ${wd.stats.total_drift > 0 ? "brighter" : "darker"}${wdName} against the ring by ${r43(drift)} over the range (limit ${t.drift_max}).`,
       numbers: {
-        total_drift: r42(wd.stats.total_drift),
+        total_drift: r43(wd.stats.total_drift),
         worst_channel: wd.name,
-        per_channel: Object.fromEntries(allSeries.map((x) => [x.name, r42(x.stats.total_drift)])),
-        slope_per_second: r42(wd.stats.slope_per_s),
+        per_channel: Object.fromEntries(allSeries.map((x) => [x.name, r43(x.stats.total_drift)])),
+        slope_per_second: r43(wd.stats.slope_per_s),
         limit: t.drift_max
       },
       worst_times: [times[0], times[times.length - 1]],
@@ -52083,21 +55715,21 @@ function judgePatch(frames, slip, o) {
         const why = withGrain.length > 0 ? withGrain[0].grain.reason ?? "no valid probe" : "no probe frame could be rendered";
         checks.push(none("frozen_grain", `Not measurable: ${why}.`));
       } else {
-        let verdict2 = "ok";
+        let verdict3 = "ok";
         const rows = valid.map((f) => ({ time: f.time, v: f.grain.ratio }));
         for (const r of rows) {
-          if (r.v < t.frozen_ratio) verdict2 = worseOf(verdict2, "fail");
-          else if (r.v < t.frozen_ratio * 1.4) verdict2 = worseOf(verdict2, "warn");
+          if (r.v < t.frozen_ratio) verdict3 = worseOf(verdict3, "fail");
+          else if (r.v < t.frozen_ratio * 1.4) verdict3 = worseOf(verdict3, "warn");
           note(r.time, t.frozen_ratio / Math.max(r.v, 0.01), `grain ratio ${r.v}`);
         }
         const worst = rows.reduce((a, b) => b.v < a.v ? b : a);
         checks.push({
           check: "frozen_grain",
-          verdict: verdict2,
-          summary: verdict2 === "ok" ? `The patch's grain moves like the plate's (temporal noise ratio ${worst.v}, limit ${t.frozen_ratio}).` : `The patch's grain barely changes from frame to frame: temporal noise is ${worst.v} of the ring's at ${worst.time}s (limit ${t.frozen_ratio}).`,
+          verdict: verdict3,
+          summary: verdict3 === "ok" ? `The patch's grain moves like the plate's (temporal noise ratio ${worst.v}, limit ${t.frozen_ratio}).` : `The patch's grain barely changes from frame to frame: temporal noise is ${worst.v} of the ring's at ${worst.time}s (limit ${t.frozen_ratio}).`,
           numbers: { lowest_ratio: worst.v, limit: t.frozen_ratio, probes: valid.length, probes_not_measurable: withGrain.length - valid.length },
           worst_times: [worst.time],
-          fixes: verdict2 === "ok" ? [] : [{ tool: "ae_patch_grain", why: "Add grain that changes every frame, matched to the plate's." }]
+          fixes: verdict3 === "ok" ? [] : [{ tool: "ae_patch_grain", why: "Add grain that changes every frame, matched to the plate's." }]
         });
       }
     }
@@ -52106,18 +55738,18 @@ function judgePatch(frames, slip, o) {
     if (!slip) checks.push(none("slip", "Slip was not measured."));
     else if (slip.status !== "ok" || slip.max_slip_px === null) checks.push(none("slip", slip.reason ?? "Slip could not be measured."));
     else {
-      let verdict2 = "ok";
-      if (slip.max_slip_px > t.slip_px * 2) verdict2 = "fail";
-      else if (slip.max_slip_px > t.slip_px) verdict2 = "warn";
+      let verdict3 = "ok";
+      if (slip.max_slip_px > t.slip_px * 2) verdict3 = "fail";
+      else if (slip.max_slip_px > t.slip_px) verdict3 = "warn";
       for (const r of slip.series) if (r.slip_px !== null) note(r.time, r.slip_px / t.slip_px, `slip ${r.slip_px}px`);
       const worst = slip.series.filter((r) => r.slip_px !== null).reduce((a, b) => b.slip_px > a.slip_px ? b : a);
       checks.push({
         check: "slip",
-        verdict: verdict2,
-        summary: verdict2 === "ok" ? `The patch stays on the plate (largest slip ${slip.max_slip_px}px, limit ${t.slip_px}px).` : `The patch swims against the plate by up to ${slip.max_slip_px}px at ${worst.time}s (limit ${t.slip_px}px).`,
+        verdict: verdict3,
+        summary: verdict3 === "ok" ? `The patch stays on the plate (largest slip ${slip.max_slip_px}px, limit ${t.slip_px}px).` : `The patch swims against the plate by up to ${slip.max_slip_px}px at ${worst.time}s (limit ${t.slip_px}px).`,
         numbers: { max_slip_px: slip.max_slip_px, limit_px: t.slip_px, patch_features: slip.patch_features, ring_features: slip.ring_features, from_time: slip.start_time },
         worst_times: [worst.time],
-        fixes: verdict2 === "ok" ? [] : [{ tool: "ae_track_multi", why: "Track the patch with more points (or a planar track) so it holds to the plate." }]
+        fixes: verdict3 === "ok" ? [] : [{ tool: "ae_track_multi", why: "Track the patch with more points (or a planar track) so it holds to the plate." }]
       });
     }
   }
@@ -52126,26 +55758,26 @@ function judgePatch(frames, slip, o) {
     if (rows.length === 0) checks.push(none("sharpness", "The ring holds no fine detail to compare with."));
     else {
       const med = medianOf(rows.map((r) => r.v));
-      let verdict2 = "ok";
-      if (med < t.sharpness_min * 0.5 || med > t.sharpness_max * 2) verdict2 = "fail";
-      else if (med < t.sharpness_min || med > t.sharpness_max) verdict2 = "warn";
+      let verdict3 = "ok";
+      if (med < t.sharpness_min * 0.5 || med > t.sharpness_max * 2) verdict3 = "fail";
+      else if (med < t.sharpness_min || med > t.sharpness_max) verdict3 = "warn";
       for (const r of rows) note(r.time, Math.max(r.v / t.sharpness_max, t.sharpness_min / Math.max(r.v, 0.01)), `sharpness ratio ${r.v}`);
       checks.push({
         check: "sharpness",
-        verdict: verdict2,
-        summary: verdict2 === "ok" ? `The patch is as detailed as its surround (ratio ${r38(med)}).` : med < t.sharpness_min ? `The patch is softer than its surround: ${r38(med)} of the ring's detail (limit ${t.sharpness_min}).` : `The patch is sharper or noisier than its surround: ${r38(med)} times the ring's detail (limit ${t.sharpness_max}).`,
+        verdict: verdict3,
+        summary: verdict3 === "ok" ? `The patch is as detailed as its surround (ratio ${r38(med)}).` : med < t.sharpness_min ? `The patch is softer than its surround: ${r38(med)} of the ring's detail (limit ${t.sharpness_min}).` : `The patch is sharper or noisier than its surround: ${r38(med)} times the ring's detail (limit ${t.sharpness_max}).`,
         numbers: { median_ratio: r38(med), min: t.sharpness_min, max: t.sharpness_max },
         worst_times: topTimes(rows.map((r) => ({ time: r.time, v: Math.max(r.v / t.sharpness_max, t.sharpness_min / Math.max(r.v, 0.01)) }))),
-        fixes: verdict2 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Match the patch's blur or sharpening to the plate." }, { tool: "ae_patch_grain", why: "Grain adds the fine detail a soft patch lacks." }]
+        fixes: verdict3 === "ok" ? [] : [{ tool: "ae_patch_finish", why: "Match the patch's blur or sharpening to the plate." }, { tool: "ae_patch_grain", why: "Grain adds the fine detail a soft patch lacks." }]
       });
     }
   }
   const measured = checks.filter((c) => c.verdict !== "not_measurable");
-  const verdict = measured.length === 0 ? "inconclusive" : measured.reduce((v, c) => worseOf(v, c.verdict), "ok");
+  const verdict2 = measured.length === 0 ? "inconclusive" : measured.reduce((v, c) => worseOf(v, c.verdict), "ok");
   const frameScores = [...scores.entries()].map(([time, s]) => ({ time, score: r38(s.score), reasons: [...new Set(s.reasons)] })).sort((a, b) => a.time - b.time);
   const worstFrames = [...frameScores].sort((a, b) => b.score - a.score).slice(0, 5);
   return {
-    verdict,
+    verdict: verdict2,
     checks,
     frame_scores: frameScores,
     worst_frames: worstFrames,
@@ -52165,24 +55797,24 @@ function popCheck(series, o, note) {
       fixes: []
     };
   }
-  let verdict = "ok";
+  let verdict2 = "ok";
   const found = [];
   for (const sr of series) {
     for (const p of sr.stats.pops) {
       found.push({ channel: sr.name, ...p, threshold: sr.stats.pop_threshold });
       note(p.to_time, p.jump / sr.stats.pop_threshold, `a pop of ${p.jump} in patch-minus-ring ${sr.name === "luma" ? "brightness" : sr.name}`);
-      verdict = worseOf(verdict, p.jump > sr.stats.pop_threshold * 2 ? "fail" : "warn");
+      verdict2 = worseOf(verdict2, p.jump > sr.stats.pop_threshold * 2 ? "fail" : "warn");
     }
   }
   found.sort((a, b) => b.jump / b.threshold - a.jump / a.threshold);
   const first = found[0];
   return {
     check: "pops",
-    verdict,
-    summary: verdict === "ok" ? `No pops between neighbouring samples (${stats.neighbour_pairs} neighbouring pair(s) checked, threshold ${r42(stats.pop_threshold)}, ${o.thresholds.pop_factor}x the ring's jitter ${r42(stats.jitter)}).${stats.steps.length > 0 ? ` ${stats.steps.length} larger jump(s) between samples that are not neighbours: check them with every_n 1.` : ""}` : `${found.length} pop(s) in patch-minus-ring ${first.channel === "luma" ? "brightness" : `${first.channel} channel`}, the largest between ${first.from_time}s and ${first.to_time}s (jump ${first.jump}, threshold ${r42(first.threshold)}).`,
-    numbers: { neighbour_pairs: stats.neighbour_pairs, pops: found.slice(0, 20), steps: stats.steps.slice(0, 20), threshold: r42(stats.pop_threshold), ring_jitter: r42(stats.jitter), pop_factor: o.thresholds.pop_factor },
+    verdict: verdict2,
+    summary: verdict2 === "ok" ? `No pops between neighbouring samples (${stats.neighbour_pairs} neighbouring pair(s) checked, threshold ${r43(stats.pop_threshold)}, ${o.thresholds.pop_factor}x the ring's jitter ${r43(stats.jitter)}).${stats.steps.length > 0 ? ` ${stats.steps.length} larger jump(s) between samples that are not neighbours: check them with every_n 1.` : ""}` : `${found.length} pop(s) in patch-minus-ring ${first.channel === "luma" ? "brightness" : `${first.channel} channel`}, the largest between ${first.from_time}s and ${first.to_time}s (jump ${first.jump}, threshold ${r43(first.threshold)}).`,
+    numbers: { neighbour_pairs: stats.neighbour_pairs, pops: found.slice(0, 20), steps: stats.steps.slice(0, 20), threshold: r43(stats.pop_threshold), ring_jitter: r43(stats.jitter), pop_factor: o.thresholds.pop_factor },
     worst_times: [...new Set(found.map((p) => p.to_time))].slice(0, 3),
-    fixes: verdict === "ok" ? [] : [{ tool: "ae_patch_color_match", why: "A pop is a level jump: match the patch to the ring at that frame, or find the cut in the patch's source." }]
+    fixes: verdict2 === "ok" ? [] : [{ tool: "ae_patch_color_match", why: "A pop is a level jump: match the patch to the ring at that frame, or find the cut in the patch's source." }]
   };
 }
 function exposurePush(img, stops) {
@@ -52409,10 +56041,10 @@ async function runWithPlateCopy(ctx, spec) {
       endInflight(removeId);
       endInflight(opId);
     }
-    const { value: after, failure: failure2 } = await readAfterWrite(opId, () => state("after"));
-    const custom2 = [...failure2 ? [failure2] : [], ...copyMismatches(before, failure2 ? null : after, cleanupError, copyId)];
+    const { value: after, failure: failure4 } = await readAfterWrite(opId, () => state("after"));
+    const custom2 = [...failure4 ? [failure4] : [], ...copyMismatches(before, failure4 ? null : after, cleanupError, copyId)];
     const receipt = buildReceipt({ before, after, customMismatches: custom2 });
-    await noteAfterWrite(ctx, note, { skipRead: !!failure2 });
+    await noteAfterWrite(ctx, note, { skipRead: !!failure4 });
     return {
       opId,
       value,
@@ -52491,7 +56123,7 @@ async function patchCheckHandler(args, ctx) {
     sharpness_max: args.sharpness_max
   };
   const fopts = { ringPx: args.ring_px, gapPx: args.ring_gap_px, leakThreshold: args.leak_threshold, leakMarginPx: 3, linear: args.luma_space === "linear" };
-  const run = await runWithPlateCopy(ctx, {
+  const run2 = await runWithPlateCopy(ctx, {
     toolName,
     label: label2,
     compId: args.comp_id,
@@ -52678,24 +56310,24 @@ async function patchCheckHandler(args, ctx) {
       return { info, plan: plan2, polys, regionSource: prep.regionSource, frames, slip, rendered, blocked, notes, track: prep.track, budget: budgetReport(budget, { renders: args.max_renders, seconds: args.max_seconds }, budgetSkipped), budgetSkipped };
     }
   });
-  if (run.refused) return run.refused;
-  return finishPatchCheck(args, run, thresholds, fopts, framesDir);
+  if (run2.refused) return run2.refused;
+  return finishPatchCheck(args, run2, thresholds, fopts, framesDir);
 }
 function linearBlendingNote(flag) {
   if (flag === true) return ["The project blends colours with 1.0 gamma (linear blending): composites look different from a gamma-encoded blend, and so does the difference between composite and plate. The renders are measured as AE writes them."];
   if (flag === null) return ["Whether the project uses linear blending could not be read."];
   return [];
 }
-async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
+async function finishPatchCheck(args, run2, thresholds, fopts, framesDir) {
   const tail = {
-    temp_comp: { copy_removed: run.removed, switched_off: run.begun.switched_off },
-    checkpoint: run.checkpoint,
-    receipt: run.receipt,
-    ...run.sessionFields
+    temp_comp: { copy_removed: run2.removed, switched_off: run2.begun.switched_off },
+    checkpoint: run2.checkpoint,
+    receipt: run2.receipt,
+    ...run2.sessionFields
   };
-  const body = run.value;
+  const body = run2.value;
   if (!body) {
-    return { op_id: run.opId, applied: true, ok: false, error: "check_failed", message: run.bodyError ?? "the check did not run", ...tail };
+    return { op_id: run2.opId, applied: true, ok: false, error: "check_failed", message: run2.bodyError ?? "the check did not run", ...tail };
   }
   const comp = body.info.comp;
   const fps = comp.frame_rate > 0 ? comp.frame_rate : 24;
@@ -52775,7 +56407,7 @@ async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
     "Not measured: real-time looped playback. Loop-play the region once for a final look.",
     ...body.notes,
     ...budgetNote(body.budget, body.budgetSkipped, body.plan.times.length),
-    ...run.olderCopies > 0 ? [`The project already had ${run.olderCopies} comp(s) named 'chroma-patchcheck-copy ...' before this run (left by an earlier run, or made by hand). They were not touched; delete them if they are not wanted.`] : []
+    ...run2.olderCopies > 0 ? [`The project already had ${run2.olderCopies} comp(s) named 'chroma-patchcheck-copy ...' before this run (left by an earlier run, or made by hand). They were not touched; delete them if they are not wanted.`] : []
   ];
   if (args.region === void 0) {
     if (body.regionSource === "patch layer masks") {
@@ -52788,7 +56420,7 @@ async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
     notes.push("The region follows a track: it is taken as drawn at the track's reference frame (ref_time in region_track) and moved by the track's reference-frame-to-frame motion. Frames the track lost are unmeasured.");
   }
   return {
-    op_id: run.opId,
+    op_id: run2.opId,
     applied: true,
     mode: "patch_check",
     comp: { id: comp.id, name: comp.name, width: comp.width, height: comp.height, frame_rate: comp.frame_rate },
@@ -52805,7 +56437,7 @@ async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
       every_n: body.plan.every_n,
       range: body.plan.range,
       ref_time: r27(body.plan.ref_time),
-      times: body.plan.times.map(r42),
+      times: body.plan.times.map(r43),
       ...body.plan.capped ? { capped: cappedNote(body.plan) } : {}
     },
     ring: { width_px: fopts.ringPx, gap_px: fopts.gapPx },
@@ -52820,7 +56452,7 @@ async function finishPatchCheck(args, run, thresholds, fopts, framesDir) {
     ...sheet ? { contact_sheet: sheet } : {},
     ...sheetError ? { contact_sheet_error: sheetError } : {},
     ...body.blocked ? { ae_blocked: BLOCKED_NOTE2 } : {},
-    ...run.bodyError ? { error: run.bodyError } : {},
+    ...run2.bodyError ? { error: run2.bodyError } : {},
     notes,
     ...tail
   };
@@ -52883,10 +56515,10 @@ function regionFrameStats(inp) {
         sum += (Math.abs(crop.img.data[i] - pc.img.data[i]) + Math.abs(crop.img.data[i + 1] - pc.img.data[i + 1]) + Math.abs(crop.img.data[i + 2] - pc.img.data[i + 2])) / 3 / 255;
         n++;
       }
-      change = n > 0 ? r42(sum / n) : null;
+      change = n > 0 ? r43(sum / n) : null;
     }
   }
-  const t3 = (v) => [r42(v[0]), r42(v[1]), r42(v[2])];
+  const t3 = (v) => [r43(v[0]), r43(v[1]), r43(v[2])];
   return {
     time: inp.time,
     usable: true,
@@ -52897,9 +56529,9 @@ function regionFrameStats(inp) {
     p05_rgb: t3(st.p05_rgb),
     p50_rgb: t3(st.p50_rgb),
     p95_rgb: t3(st.p95_rgb),
-    luma: { mean: r42(st.luma_mean), std: r42(st.luma_std), p05: r42(lp.p05), p50: r42(lp.p50), p95: r42(lp.p95) },
-    clipped_low: r42(st.clipped_low),
-    clipped_high: r42(st.clipped_high),
+    luma: { mean: r43(st.luma_mean), std: r43(st.luma_std), p05: r43(lp.p05), p50: r43(lp.p50), p95: r43(lp.p95) },
+    clipped_low: r43(st.clipped_low),
+    clipped_high: r43(st.clipped_high),
     noise_sigma: r38(noiseSigma(gray, mask)),
     sharpness: r38(Math.sqrt(laplacianEnergy(gray, mask))),
     change
@@ -52988,11 +56620,11 @@ function summariseRegion(rows, fps, popFactor) {
   const lumas = use.map((r) => r.luma.mean);
   return {
     frames_measured: use.length,
-    luma_mean: { min: r42(Math.min(...lumas)), max: r42(Math.max(...lumas)), mean: r42(lumas.reduce((a, b) => a + b, 0) / lumas.length) },
-    drift: { per_second: r42(s.slope_per_s), total: r42(s.total_drift) },
-    flicker: r42(s.flicker),
-    jitter: r42(s.jitter),
-    pop_threshold: r42(s.pop_threshold),
+    luma_mean: { min: r43(Math.min(...lumas)), max: r43(Math.max(...lumas)), mean: r43(lumas.reduce((a, b) => a + b, 0) / lumas.length) },
+    drift: { per_second: r43(s.slope_per_s), total: r43(s.total_drift) },
+    flicker: r43(s.flicker),
+    jitter: r43(s.jitter),
+    pop_threshold: r43(s.pop_threshold),
     pops: s.pops.slice(0, 50),
     steps: s.steps.slice(0, 50),
     neighbour_pairs: s.neighbour_pairs,
@@ -53027,7 +56659,7 @@ async function regionStatsHandler(args, ctx) {
   let bodyError = null;
   let opId;
   if (args.hide_layers) {
-    const run = await runWithPlateCopy(ctx, {
+    const run2 = await runWithPlateCopy(ctx, {
       toolName,
       label: label2,
       compId: args.comp_id,
@@ -53049,18 +56681,18 @@ async function regionStatsHandler(args, ctx) {
         plan: prep.plan
       })
     });
-    if (run.refused) return run.refused;
-    opId = run.opId;
-    bodyError = run.bodyError;
+    if (run2.refused) return run2.refused;
+    opId = run2.opId;
+    bodyError = run2.bodyError;
     const fallbackPlan = { times: [], total_frames: 0, every_n: 0, ref_time: 0, range: [0, 0], capped: false };
-    const value = run.value;
+    const value = run2.value;
     if (!value) {
-      return { op_id: run.opId, applied: true, ok: false, error: "check_failed", message: run.bodyError ?? "the measurement did not run", temp_comp: { copy_removed: run.removed, switched_off: run.begun.switched_off }, checkpoint: run.checkpoint, receipt: run.receipt, ...run.sessionFields };
+      return { op_id: run2.opId, applied: true, ok: false, error: "check_failed", message: run2.bodyError ?? "the measurement did not run", temp_comp: { copy_removed: run2.removed, switched_off: run2.begun.switched_off }, checkpoint: run2.checkpoint, receipt: run2.receipt, ...run2.sessionFields };
     }
     info = value.info;
     plan2 = value.plan ?? fallbackPlan;
     stats = value.stats;
-    copyTail = { temp_comp: { copy_removed: run.removed, switched_off: run.begun.switched_off }, checkpoint: run.checkpoint, receipt: run.receipt, ...run.sessionFields };
+    copyTail = { temp_comp: { copy_removed: run2.removed, switched_off: run2.begun.switched_off }, checkpoint: run2.checkpoint, receipt: run2.receipt, ...run2.sessionFields };
   } else {
     opId = ctx.bridge.newOpId();
     const got = await runQueued6(ctx, label2, opId, async () => {
@@ -53146,7 +56778,7 @@ async function regionStatsHandler(args, ctx) {
       frames_in_range: plan2.total_frames,
       every_n: plan2.every_n,
       range: plan2.range,
-      times: plan2.times.map(r42),
+      times: plan2.times.map(r43),
       ...plan2.capped ? { capped: cappedNote(plan2) } : {}
     },
     regions: regions.map((r, ri) => ({
@@ -53167,7 +56799,7 @@ async function regionStatsHandler(args, ctx) {
     ...copyTail
   };
 }
-var crypto19, fs48, path47, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r42, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, patchcheckTools;
+var crypto19, fs48, path47, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r43, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, patchcheckTools;
 var init_patchcheck = __esm({
   "src/tools/ext/patchcheck.ts"() {
     "use strict";
@@ -53278,7 +56910,7 @@ var init_patchcheck = __esm({
     }).refine((v) => v.hide_layers === void 0 || v.expect !== void 0, { message: "hide_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
     r27 = (v) => Math.round(v * 100) / 100;
     r38 = (v) => Math.round(v * 1e3) / 1e3;
-    r42 = (v) => Math.round(v * 1e4) / 1e4;
+    r43 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage6 = (err) => err instanceof Error ? err.message : String(err);
     OUT_CAP = 500;
     yieldLoop2 = () => new Promise((r) => setImmediate(r));
@@ -53355,12 +56987,12 @@ var init_patchcheck = __esm({
 // src/tools/ext/elementmatch.ts
 function levelsApply(l, v) {
   const span = l.in_white - l.in_black;
-  const x = span > 1e-6 ? clamp2((v - l.in_black) / span, 0, 1) : v >= l.in_white ? 1 : 0;
+  const x = span > 1e-6 ? clamp3((v - l.in_black) / span, 0, 1) : v >= l.in_white ? 1 : 0;
   return l.out_black + (l.out_white - l.out_black) * Math.pow(x, 1 / l.gamma);
 }
 function levelsInverse(l, v) {
   const span = l.out_white - l.out_black;
-  const y = Math.abs(span) > 1e-6 ? clamp2((v - l.out_black) / span, 0, 1) : 0;
+  const y = Math.abs(span) > 1e-6 ? clamp3((v - l.out_black) / span, 0, 1) : 0;
   return l.in_black + (l.in_white - l.in_black) * Math.pow(y, l.gamma);
 }
 function fitLevels(pairs2) {
@@ -53384,8 +57016,8 @@ function fitLevels(pairs2) {
     }
   }
   if (!(a > 1e-3)) return id;
-  const out_black = clamp2(b, 0, 1);
-  const out_white = clamp2(a + b, 0, 1);
+  const out_black = clamp3(b, 0, 1);
+  const out_white = clamp3(a + b, 0, 1);
   const lv = { in_black: (out_black - b) / a, in_white: (out_white - b) / a, gamma: 1, out_black, out_white };
   if (ps.length < 3) return lv;
   const fams = [
@@ -53397,7 +57029,7 @@ function fitLevels(pairs2) {
   let best = null;
   for (const fam of fams) {
     const cost = (q) => q[0] < 0 || q[1] > 1 || q[1] - q[0] < 0.05 || Math.abs(q[2]) > Math.log(5) ? 1e9 : err(fam.make(q));
-    const start = fam.start.map((v, k) => k < 2 ? clamp2(v, 0, 1) : v);
+    const start = fam.start.map((v, k) => k < 2 ? clamp3(v, 0, 1) : v);
     if (start[1] - start[0] < 0.05) {
       start[0] = 0;
       start[1] = 1;
@@ -53414,10 +57046,10 @@ function nelderMead(f, x0, step3, iterations) {
   for (let it = 0; it < iterations; it++) {
     simplex.sort((a, b) => a.f - b.f);
     if (Math.abs(simplex[n].f - simplex[0].f) < 1e-14 && it > 50) break;
-    const centroid3 = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) centroid3[j] += simplex[i].x[j] / n;
+    const centroid4 = new Array(n).fill(0);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) centroid4[j] += simplex[i].x[j] / n;
     const worst = simplex[n];
-    const at = (t) => centroid3.map((c, j) => c + t * (worst.x[j] - c));
+    const at = (t) => centroid4.map((c, j) => c + t * (worst.x[j] - c));
     const refl = at(-1);
     const fr = f(refl);
     if (fr < simplex[0].f) {
@@ -53452,7 +57084,7 @@ function regionMean(img, shape, compW) {
   }
   return { rgb: n ? [sum[0] / n / 255, sum[1] / n / 255, sum[2] / n / 255] : [0, 0, 0], pixels: n };
 }
-var fs49, ELEMENT_EFFECT_NAME, r43, r28, clamp2, AeColorMatchElementSchema, CH, elementMatchTools;
+var fs49, ELEMENT_EFFECT_NAME, r44, r28, clamp3, AeColorMatchElementSchema, CH, elementMatchTools;
 var init_elementmatch = __esm({
   "src/tools/ext/elementmatch.ts"() {
     "use strict";
@@ -53467,9 +57099,9 @@ var init_elementmatch = __esm({
     init_track();
     init_write_runner();
     ELEMENT_EFFECT_NAME = "Chroma element match";
-    r43 = (v) => Math.round(v * 1e4) / 1e4;
+    r44 = (v) => Math.round(v * 1e4) / 1e4;
     r28 = (v) => Math.round(v * 100) / 100;
-    clamp2 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    clamp3 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     AeColorMatchElementSchema = external_exports.object({
       comp_id: external_exports.number().int(),
       layer: LayerSelectorSchema.describe("The element to match (it gets the Levels)."),
@@ -53501,13 +57133,13 @@ var init_elementmatch = __esm({
           const compW = Number(comp.width);
           const time = args.time ?? Number(comp.time);
           const stateRead2 = () => ({ host: "patchfitEffectState", args: { comp_id: args.comp_id, layer: args.layer, name: ELEMENT_EFFECT_NAME, times: [time] } });
-          const measure = async (tag) => queued(ctx, `${label2} ${tag}`, opId, async () => {
+          const measure2 = async (tag) => queued(ctx, `${label2} ${tag}`, opId, async () => {
             const snap = await captureCompFrame({ ctx, opId, compId: args.comp_id, time, frameIndex: tag === "before" ? 0 : 1, framesDir, toolName });
             const img = decodePngFile(snap.path);
             fs49.rmSync(snap.path, { force: true });
             return args.pairs.map((p) => ({ element: regionMean(img, p.element, compW), plate: regionMean(img, p.plate, compW) }));
           });
-          const before = await measure("before");
+          const before = await measure2("before");
           const empty = before.flatMap((m, i) => [m.element.pixels === 0 ? `pairs[${i}].element` : null, m.plate.pixels === 0 ? `pairs[${i}].plate` : null]).filter(Boolean);
           if (empty.length) return { ok: false, error: "bad_args", message: `These regions hold no pixels of the frame: ${empty.join(", ")}.` };
           const state = (await ctx.bridge.evalRaw({ id: `${opId}_state`, script: buildJsxCall(stateRead2().host, stateRead2().args), label: `${label2} state`, mutates: false, toolName })).result;
@@ -53533,7 +57165,7 @@ var init_elementmatch = __esm({
             plate_rgb: m.plate.rgb.map((x) => r28(x * 255)),
             predicted_left_rgb: CH.map((c, ci) => r28((levelsApply(fit[c], m.element.rgb[ci]) - m.plate.rgb[ci]) * 255))
           }));
-          const levels = Object.fromEntries(CH.map((c) => [c, { in_black: r43(fit[c].in_black), in_white: r43(fit[c].in_white), gamma: r43(fit[c].gamma), out_black: r43(fit[c].out_black), out_white: r43(fit[c].out_white) }]));
+          const levels = Object.fromEntries(CH.map((c) => [c, { in_black: r44(fit[c].in_black), in_white: r44(fit[c].in_white), gamma: r44(fit[c].gamma), out_black: r44(fit[c].out_black), out_white: r44(fit[c].out_white) }]));
           const head3 = { ok: true, op_id: opId, time, levels, levels_unit: "0..1 (AE shows them in the comp's bit depth)", pairs: pairsOut };
           if (args.dry_run) return { ...head3, applied: false, notes: ["dry_run: nothing was written."] };
           const series = Object.fromEntries(CH.map((c) => [c, { in_black: [fit[c].in_black], in_white: [fit[c].in_white], gamma: [fit[c].gamma], out_black: [fit[c].out_black], out_white: [fit[c].out_white] }]));
@@ -53552,7 +57184,7 @@ var init_elementmatch = __esm({
               return eff ? [] : [{ path: "effect", expected: ELEMENT_EFFECT_NAME, actual: null, message: "The effect is not on the element after the write." }];
             }
           });
-          const after = await measure("after");
+          const after = await measure2("after");
           const left = after.map((m, i) => ({ name: pairsOut[i].name, left_rgb: m.element.rgb.map((x, ci) => r28((x - m.plate.rgb[ci]) * 255)) }));
           const worst = Math.max(...left.flatMap((l) => l.left_rgb.map(Math.abs)));
           return {
@@ -53648,7 +57280,7 @@ function analyseMatte(alpha, w, h) {
   const outside = pieces(clearish, w, h);
   const holeList = outside.filter((p) => !p.touchesBorder);
   const garbageList = solidPieces.slice(1);
-  const dist = edgeDistance(isSubject, w, h, 12);
+  const dist2 = edgeDistance(isSubject, w, h, 12);
   let edgeLen = 0;
   let soft = 0;
   let core2 = 0;
@@ -53656,13 +57288,13 @@ function analyseMatte(alpha, w, h) {
   let veil = 0;
   for (let k = 0; k < n; k++) {
     const a = alpha[k];
-    if (isSubject[k] && dist[k] === 0) edgeLen++;
-    if (a > CLEAR && a < SOLID && dist[k] <= 6) soft++;
-    if (isSubject[k] && dist[k] > 3) {
+    if (isSubject[k] && dist2[k] === 0) edgeLen++;
+    if (a > CLEAR && a < SOLID && dist2[k] <= 6) soft++;
+    if (isSubject[k] && dist2[k] > 3) {
       core2++;
       if (a < SOLID) coreSoft++;
     }
-    if (!isSubject[k] && a > 0.02 && a < 0.5 && dist[k] > 8) veil++;
+    if (!isSubject[k] && a > 0.02 && a < 0.5 && dist2[k] > 8) veil++;
   }
   const top = (list2) => list2.slice().sort((a, b) => b.px - a.px).slice(0, 5).map((p) => ({ px: p.px, at: [Math.round(p.cx), Math.round(p.cy)] }));
   return {
@@ -53751,7 +57383,7 @@ var init_mattecheck = __esm({
               const guard = await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
               checkpoint = await autoCheckpoint(ctx, guard, toolName);
             }
-            const run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show3, expect: args.expect ?? { project_path: "" }, toolName }, async (renderId) => {
+            const run2 = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show3, expect: args.expect ?? { project_path: "" }, toolName }, async (renderId) => {
               const rows2 = [];
               let fi = 0;
               for (const t of times) {
@@ -53770,7 +57402,7 @@ var init_mattecheck = __esm({
               }
               return rows2;
             });
-            const rows = run.value;
+            const rows = run2.value;
             const minPx = args.min_hole_px;
             const keep = (list2) => list2.filter((p) => p.px >= minPx);
             const frames = rows.map((r) => ({
@@ -53799,7 +57431,7 @@ var init_mattecheck = __esm({
               frames,
               edge_width_px: { min: Math.min(...frames.map((f) => f.edge_width_px)), max: maxOf((f) => f.edge_width_px) },
               findings,
-              ...run.temp ? { temp_comp: { copy_removed: run.temp.removed, ...run.temp.error ? { error: run.temp.error } : {} }, checkpoint } : {},
+              ...run2.temp ? { temp_comp: { copy_removed: run2.temp.removed, ...run2.temp.error ? { error: run2.temp.error } : {} }, checkpoint } : {},
               notes: ["Measured on the 8-bit alpha AE renders. Holes are see-through pieces the subject surrounds; garbage is separate solid pieces; both ignore pieces under min_hole_px."]
             };
           });
@@ -54000,12 +57632,12 @@ function buildTransformKeys(a) {
       if (p1 && p2) maxFit = Math.max(maxFit, Math.hypot(p1[0] - p2[0], p1[1] - p2[1]));
     }
     out.times.push(f.time);
-    out.anchor.push([r44(anchor[0]), r44(anchor[1])]);
-    out.position.push([r44(dec.position[0]), r44(dec.position[1])]);
+    out.anchor.push([r45(anchor[0]), r45(anchor[1])]);
+    out.position.push([r45(dec.position[0]), r45(dec.position[1])]);
     out.rotation.push(dec.rotation_deg);
-    out.scale.push([r44(dec.scale_pct[0]), r44(dec.scale_pct[1])]);
+    out.scale.push([r45(dec.scale_pct[0]), r45(dec.scale_pct[1])]);
   }
-  out.rotation = unwrapDegrees(out.rotation).map(r44);
+  out.rotation = unwrapDegrees(out.rotation).map(r45);
   out.max_fit_px = r29(maxFit);
   return out;
 }
@@ -54093,13 +57725,13 @@ function measureResidual(a) {
     unmatched += fun;
     sq += fsq;
     count += fcount;
-    perFrame.push({ time: smp.time, rms_px: fcount ? r44(Math.sqrt(fsq / fcount)) : null, points: fcount, unmatched: fun });
+    perFrame.push({ time: smp.time, rms_px: fcount ? r45(Math.sqrt(fsq / fcount)) : null, points: fcount, unmatched: fun });
   }
   return {
     points_used: used,
     per_frame: perFrame,
-    rms_px: count ? r44(Math.sqrt(sq / count)) : null,
-    max_px: count ? r44(max) : null,
+    rms_px: count ? r45(Math.sqrt(sq / count)) : null,
+    max_px: count ? r45(max) : null,
     frames_measured: perFrame.filter((f) => f.rms_px !== null).length,
     unmatched
   };
@@ -54137,7 +57769,7 @@ function meanAbsDiff(a, b) {
   if (a.width !== b.width || a.height !== b.height) return null;
   let sum = 0;
   for (let i = 0; i < a.data.length; i++) sum += Math.abs(a.data[i] - b.data[i]);
-  return r44(sum / a.data.length);
+  return r45(sum / a.data.length);
 }
 function plateSample(ins, time) {
   const t = ins.transform;
@@ -54553,7 +58185,7 @@ async function stabilize(ctx, args) {
             ...res,
             target_px: lock ? RESIDUAL_TARGET_PX : null,
             meets_target: lock && res.rms_px !== null ? res.rms_px < RESIDUAL_TARGET_PX : null,
-            render_scale: r44(scale)
+            render_scale: r45(scale)
           };
           if (res.rms_px === null) verifyError ??= "No point had a usable pattern on the stabilized reference render (flat, or off the frame), so the residual could not be measured.";
         }
@@ -54593,11 +58225,11 @@ async function stabilize(ctx, args) {
     edges: args.edges,
     track_id: track.track_id,
     track_model: track.model,
-    ref_time: r44(refTime),
+    ref_time: r45(refTime),
     pivot: [r29(plan2.pivot[0]), r29(plan2.pivot[1])],
     layer: { index: ins.layer.index, id: ins.layer.id, name: ins.layer.name },
     frames_written: keyTimes2.length,
-    ...skipped.length ? { frames_skipped: skipped.slice(0, 100).map(r44), frames_skipped_total: skipped.length } : {},
+    ...skipped.length ? { frames_skipped: skipped.slice(0, 100).map(r45), frames_skipped_total: skipped.length } : {},
     ...plan2.zoom !== null ? { zoom: plan2.zoom } : {},
     ...plan2.tile ? { motion_tile: { ...written.tile, extents_px: { left: r29(plan2.tile.extents.left), right: r29(plan2.tile.extents.right), top: r29(plan2.tile.extents.top), bottom: r29(plan2.tile.extents.bottom) } } } : {},
     max_fit_px: plan2.max_fit_px,
@@ -54684,7 +58316,7 @@ function planRig(track, ins, a) {
       not_ok: corr.not_ok,
       inner: { target: "transform", times: common2, values: { anchor: ti.anchor, position: ti.position, rotation: ti.rotation, scale: ti.scale }, static_transform: innerStatic },
       outer: { target: "transform", times: common2, values: { anchor: to.anchor, position: to.position, rotation: to.rotation, scale: to.scale }, static_transform: outerStatic },
-      roundtrip_error_px: r44(err),
+      roundtrip_error_px: r45(err),
       max_fit_px: Math.max(inner.max_fit_px, outer.max_fit_px),
       skipped: uniqSorted([...inner.skipped, ...outer.skipped, ...corr.degenerate]),
       notes
@@ -54940,7 +58572,7 @@ async function roundtripBuild(ctx, args) {
     scope: RIG_SCOPE,
     track_id: track.track_id,
     track_model: track.model,
-    ref_time: r44(refTime),
+    ref_time: r45(refTime),
     pad_px: pad2,
     rig_kind: plan2.kind,
     plate: { index: ins.layer.index, id: ins.layer.id, name: ins.layer.name },
@@ -54960,7 +58592,7 @@ async function roundtripBuild(ctx, args) {
       `Open the work comp "${workName}" (id ${written.work_comp?.id}): the plate is steady there, ${pad2} px of padding on each side. Frame ${r29(refTime)} s is the reference.`,
       "Add patch layers inside the work comp as SEPARATE layers above the guide plate. Paint or masks on the guide plate itself never reach the shot comp, because a guide layer is not rendered there.",
       `Or run ae_cleanplate_setup (comp_id ${written.work_comp?.id}, plate {id: ${written.inner?.layer_id}}, no track) or ae_inpaint_plate (comp_id ${written.work_comp?.id}, plate_layer {id: ${written.inner?.layer_id}}, place_in_comp {comp_id: ${written.work_comp?.id}}: masked and centred, which matches the symmetric pad) on the work comp. Both render the plate copy, which must be visible there: with guide_mode guide_layer it is a guide layer and may render empty (unverified), with opacity_switch tick 'Show Stabilized Plate' on the rig layer first.`,
-      `The rig layer sits directly above the plate in comp ${args.comp_id}; its comment holds pad_px ${pad2}, ref_time ${r44(refTime)} and the track id, so other tools can place patches at the right offset.`,
+      `The rig layer sits directly above the plate in comp ${args.comp_id}; its comment holds pad_px ${pad2}, ref_time ${r45(refTime)} and the track id, so other tools can place patches at the right offset.`,
       "Take the rig out again with action remove."
     ],
     budget: { max_renders: args.max_renders, max_seconds: args.max_seconds, renders_used: budget.used.renders },
@@ -55010,7 +58642,7 @@ async function roundtripRemove(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs51, path48, r29, r44, errMessage7, yieldLoop3, fail3, MAX_KEYS2, RESIDUAL_TARGET_PX, RIG_SCOPE, TRANSFORM_FX_PARAMS, TILE_FX_PARAMS, zoomAbout, MAX_SEARCH_ZOOM, AeStabilizeSchema, sampleIdx2, sampleTimes, uniqSorted, AeStabilizeRoundtripSchema, defaultPad, GUIDE_DIFF_THRESHOLD, patchOutline, stabilizeTools;
+var fs51, path48, r29, r45, errMessage7, yieldLoop3, fail3, MAX_KEYS2, RESIDUAL_TARGET_PX, RIG_SCOPE, TRANSFORM_FX_PARAMS, TILE_FX_PARAMS, zoomAbout, MAX_SEARCH_ZOOM, AeStabilizeSchema, sampleIdx2, sampleTimes, uniqSorted, AeStabilizeRoundtripSchema, defaultPad, GUIDE_DIFF_THRESHOLD, patchOutline, stabilizeTools;
 var init_stabilize = __esm({
   "src/tools/ext/stabilize.ts"() {
     "use strict";
@@ -55029,7 +58661,7 @@ var init_stabilize = __esm({
     init_track();
     init_write_runner();
     r29 = (v) => Math.round(v * 100) / 100;
-    r44 = (v) => Math.round(v * 1e4) / 1e4;
+    r45 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage7 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop3 = () => new Promise((r) => setImmediate(r));
     fail3 = (e) => ({ ok: false, error: e.code, message: e.message });
@@ -55229,7 +58861,7 @@ function cloneShifts(a) {
       continue;
     }
     times.push(f.time);
-    shifts.push([r45(p[0] - q[0]), r45(p[1] - q[1])]);
+    shifts.push([r46(p[0] - q[0]), r46(p[1] - q[1])]);
   }
   return { times, shifts, skipped };
 }
@@ -55260,7 +58892,7 @@ function clonePins(a) {
       continue;
     }
     times.push(f.time);
-    corners.forEach(([k], i) => pins[k].push([r45(pts[i][0]), r45(pts[i][1])]));
+    corners.forEach(([k], i) => pins[k].push([r46(pts[i][0]), r46(pts[i][1])]));
   }
   return { times, pins, skipped };
 }
@@ -55310,7 +58942,7 @@ function scoreFrames(rows, o) {
     if (r.confidence !== null) reasons.push(r.confidence >= 0.9 ? "track confident" : `track confidence ${r210(r.confidence)}`);
     if (cleanN !== null) reasons.push(cleanN >= 0.9 ? "hole area is clean" : cleanN < 0.5 ? "something else is in the hole area" : "hole area partly differs from the median");
     if (r.coverage < 0.999) reasons.push(`${Math.round(r.coverage * 100)}% of the region in frame`);
-    return { ...r, score: r45(total2 * midFactor), cleanliness: cleanN === null ? null : r45(cleanN), reasons };
+    return { ...r, score: r46(total2 * midFactor), cleanliness: cleanN === null ? null : r46(cleanN), reasons };
   });
 }
 function planPickFrames(o) {
@@ -55367,12 +58999,12 @@ function medianSample(samples, size) {
   }
   return out;
 }
-function medianDistance(sample, median7, mask) {
+function medianDistance(sample, median12, mask) {
   let sum = 0;
   let n = 0;
   for (let i = 0; i < sample.length; i++) {
-    if (mask[i] < 0.5 || !Number.isFinite(sample[i]) || !Number.isFinite(median7[i])) continue;
-    sum += Math.abs(sample[i] - median7[i]);
+    if (mask[i] < 0.5 || !Number.isFinite(sample[i]) || !Number.isFinite(median12[i])) continue;
+    sum += Math.abs(sample[i] - median12[i]);
     n++;
   }
   return n >= 20 ? sum / n : null;
@@ -55442,15 +59074,15 @@ function findSpatialSources(gray, scale, poly, o) {
         varB += (bvals[k] - meanB) * (bvals[k] - meanB);
       }
       if (varB < 1e-6) continue;
-      found.push({ dx: r210(dx / scale), dy: r210(dy / scale), nssd: r45(1 - cov / Math.sqrt(varA * varB)) });
+      found.push({ dx: r210(dx / scale), dy: r210(dy / scale), nssd: r46(1 - cov / Math.sqrt(varA * varB)) });
     }
   }
   found.sort((p, q) => p.nssd - q.nssd);
   const out = [];
-  const sep7 = Math.max(bw, bh) / scale / 2;
+  const sep8 = Math.max(bw, bh) / scale / 2;
   for (const f of found) {
     if (out.length >= (o.count ?? 3)) break;
-    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep7)) continue;
+    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep8)) continue;
     out.push(f);
   }
   return out;
@@ -55466,8 +59098,8 @@ function temporalSources(rows, o) {
   const occFrames = occluded.map(([f]) => f);
   const step3 = Math.max(1, o.step);
   const spanOcc = {
-    start: r45(Math.max(Math.min(...occFrames) - (step3 - 1), Math.min(...frames)) / fps),
-    end: r45(Math.min(Math.max(...occFrames) + step3, Math.max(...frames) + 1) / fps)
+    start: r46(Math.max(Math.min(...occFrames) - (step3 - 1), Math.min(...frames)) / fps),
+    end: r46(Math.min(Math.max(...occFrames) + step3, Math.max(...frames) + 1) / fps)
   };
   const cleanFrames = [...byFrame.entries()].filter(([, r]) => r.cleanliness >= OCCLUDED_BELOW).map(([f]) => f);
   const found = [];
@@ -55488,7 +59120,7 @@ function temporalSources(rows, o) {
       const target = byFrame.get(f + k);
       if (target && target.cleanliness < OCCLUDED_BELOW) contaminates++;
     }
-    found.push({ frames: k, covers, occluded: occluded.length, contaminates, span: spanOcc, coverage: r45(covers / occluded.length), cleanliness: r45(clean / covers) });
+    found.push({ frames: k, covers, occluded: occluded.length, contaminates, span: spanOcc, coverage: r46(covers / occluded.length), cleanliness: r46(clean / covers) });
   }
   found.sort((a, b) => b.covers - b.contaminates - (a.covers - a.contaminates) || b.covers - a.covers || Math.abs(a.frames) - Math.abs(b.frames));
   return found.slice(0, o.count ?? 3);
@@ -55538,9 +59170,13 @@ async function readHost3(ctx, opId, tag, host, args, toolName) {
   });
   return res.result;
 }
-function checkComp(info) {
+function nonSquareComp(info) {
   const pa = Number(info.comp.pixel_aspect);
-  if (pa > 0 && Math.abs(pa - 1) > 1e-6) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only.`);
+  return pa > 0 && Math.abs(pa - 1) > 1e-6;
+}
+function checkComp(info, cloneOk = false) {
+  const pa = Number(info.comp.pixel_aspect);
+  if (nonSquareComp(info) && !cloneOk) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only${cloneOk ? "" : " (ae_cleanplate_setup's clone_offset works in any)"}.`);
 }
 async function noteWritten(ctx, note) {
   try {
@@ -55645,11 +59281,11 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
     raw.push({
       time: t,
       usable: true,
-      sharpness: r45(sharp),
+      sharpness: r46(sharp),
       speed: null,
-      confidence: frame ? conf.length ? r45(conf.reduce((s, c) => s + c, 0) / conf.length) : null : null,
+      confidence: frame ? conf.length ? r46(conf.reduce((s, c) => s + c, 0) / conf.length) : null : null,
       rms_px: frame && frame.rms_px !== null ? frame.rms_px : null,
-      coverage: r45(coverage),
+      coverage: r46(coverage),
       distance: null
     });
     await yieldLoop4();
@@ -55662,7 +59298,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
       const a = centres[i];
       const bC = centres[j];
       const gap = Math.max(1, Math.round(Math.abs(raw[i].time - raw[j].time) * fps));
-      raw[i].speed = r45(Math.hypot(a[0] - bC[0], a[1] - bC[1]) / gap);
+      raw[i].speed = r46(Math.hypot(a[0] - bC[0], a[1] - bC[1]) / gap);
     });
   }
   if (moving) {
@@ -55809,15 +59445,15 @@ async function pick2(ctx, args) {
   return {
     ok: true,
     mode: args.mode,
-    recommended_ref_time: v.best ? r45(v.best.time) : null,
+    recommended_ref_time: v.best ? r46(v.best.time) : null,
     recommended_frame: v.best ? Math.round(v.best.time * v.fps) : null,
-    region_time: r45(v.regionTime),
-    ...regionAtBest && v.best ? { region_at_recommended: regionAtBest, setup_args: { comp_id: args.comp_id, ref_time: r45(v.best.time), region: regionAtBest, ...args.plate ? { plate: args.plate } : {}, ...asked } } : {},
+    region_time: r46(v.regionTime),
+    ...regionAtBest && v.best ? { region_at_recommended: regionAtBest, setup_args: { comp_id: args.comp_id, ref_time: r46(v.best.time), region: regionAtBest, ...args.plate ? { plate: args.plate } : {}, ...asked } } : {},
     ring_px: v.ringPx,
     sampled: `sampled ${v.sampled} of ${v.total}`,
     step_frames: v.step,
     frames: visible.slice(0, 20).map((r) => ({
-      time: r45(r.time),
+      time: r46(r.time),
       frame: Math.round(r.time * v.fps),
       score: r.score,
       sharpness: r.sharpness,
@@ -55828,7 +59464,7 @@ async function pick2(ctx, args) {
       cleanliness: r.cleanliness,
       reasons: r.reasons
     })),
-    frames_unusable: v.rows.filter((r) => !r.usable || r.score === 0).slice(0, OUT_CAP2).map((r) => ({ time: r45(r.time), reason: r.reasons[0] })),
+    frames_unusable: v.rows.filter((r) => !r.usable || r.score === 0).slice(0, OUT_CAP2).map((r) => ({ time: r46(r.time), reason: r.reasons[0] })),
     clone_sources: {
       spatial: v.spatial.map((s) => ({ dx: s.dx, dy: s.dy, nssd: s.nssd, use: `ae_cleanplate_setup source clone_offset, offset { dx: ${s.dx}, dy: ${s.dy} }` })),
       temporal: v.temporal.map((t) => ({ frames: t.frames, covers_frames: t.covers, of_occluded_frames: t.occluded, coverage: t.coverage, cleanliness: t.cleanliness, contaminates_frames: t.contaminates, occluded_span: t.span, use: `ae_cleanplate_setup source clone_offset, offset { frames: ${t.frames} }, clean_frame: true${t.contaminates > 0 ? `; then trim the patch layer's in point to ${t.span.start} s and its out point to ${t.span.end} s (on ${t.contaminates} other frame(s) this offset shows the occluder, so the clone must only be live where it covers)` : ""}` }))
@@ -55929,7 +59565,7 @@ function sheetTimes(o) {
   const set2 = /* @__PURE__ */ new Set([snapFrame2(o.first, o.fps), snapFrame2(o.ref, o.fps), snapFrame2(o.last, o.fps)]);
   return [...set2].sort((a, b) => a - b);
 }
-function outlineAt(polys, track, t) {
+function outlineAt2(polys, track, t) {
   const p = polys[0];
   if (!p) return null;
   if (!track) return p;
@@ -56033,14 +59669,15 @@ async function setupBuild(ctx, args) {
   if (mp.raised) notes.push(`expansion_px was raised to ${mp.expansion} (half the feather): the object's edge must not show through the soft rim.`);
   const prep = await queued4(ctx, `${label2} prepare`, opId, async () => {
     const info = await readHost3(ctx, opId, "read", "cleanplateRead", { comp_id: args.comp_id, plate: args.plate, ...args.holdout ? { holdout: args.holdout } : {}, ref_time: refTime }, toolName);
-    checkComp(info);
+    checkComp(info, args.source === "clone_offset");
+    if (nonSquareComp(info)) notes.push(`The comp's pixels are ${info.comp.pixel_aspect} times as wide as tall: the clone's pin, the mask and its feather are in comp pixels, so across they cover ${info.comp.pixel_aspect} times as much of the picture.`);
     const plate = info.plate;
     if (!plate) throw new PlanarError("not_found", "The plate layer was not found.");
     const c2 = info.comp;
     const fps = c2.fps > 0 ? c2.fps : 25;
     const askedRef = refTime;
     refTime = snapFrame2(refTime, fps);
-    if (Math.abs(refTime - askedRef) > 1e-6) notes.push(`ref_time ${r45(askedRef)} s was snapped to the frame grid: ${r45(refTime)} s (frame ${Math.round(refTime * fps)}). The freeze, the still, the track re-base and the patch name all use that frame.`);
+    if (Math.abs(refTime - askedRef) > 1e-6) notes.push(`ref_time ${r46(askedRef)} s was snapped to the frame grid: ${r46(refTime)} s (frame ${Math.round(refTime * fps)}). The freeze, the still, the track re-base and the patch name all use that frame.`);
     if (refTime >= c2.duration - 1e-6) throw badArgs2(`ref_time ${r210(refTime)} s is at or past the end of the comp (${r210(c2.duration)} s): choose a time inside it.`);
     if (refTime < plate.in_point - 1e-6 || refTime >= plate.out_point - 1e-6) {
       throw badArgs2(`ref_time ${r210(refTime)} s is outside the plate layer's in/out (${r210(plate.in_point)} to ${r210(plate.out_point)} s): a freeze would hold the clamped first or last frame and a still would be empty, while the track is re-based at ref_time. Choose a time where the plate is visible.`);
@@ -56079,7 +59716,7 @@ async function setupBuild(ctx, args) {
     let plateSpace;
     if (args.source === "clone_offset" && track && args.offset) {
       try {
-        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime]);
+        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime], nonSquareComp(info));
         if (L && plate.width > 0 && plate.height > 0) plateSpace = { L, size: [plate.width, plate.height] };
       } catch {
       }
@@ -56129,8 +59766,8 @@ async function setupBuild(ctx, args) {
       const spanEnd = plan2.span.end + fd;
       const visIn = Math.max(plate.in_point, 0);
       const visOut = Math.min(plate.out_point, c2.duration);
-      if (plan2.span.start - visIn > fd / 2) uncovered.push({ start: r45(visIn), end: r45(plan2.span.start) });
-      if (visOut - spanEnd > fd / 2) uncovered.push({ start: r45(spanEnd), end: r45(visOut) });
+      if (plan2.span.start - visIn > fd / 2) uncovered.push({ start: r46(visIn), end: r46(plan2.span.start) });
+      if (visOut - spanEnd > fd / 2) uncovered.push({ start: r46(spanEnd), end: r46(visOut) });
       if (uncovered.length > 0) {
         trim = { start: Math.max(plan2.span.start, visIn), end: Math.min(spanEnd, visOut) };
         local.push(
@@ -56258,6 +59895,7 @@ async function setupBuild(ctx, args) {
         source: args.source,
         ref_time: refTime,
         name: patchName,
+        ...nonSquareComp(prep.info) ? { any_pixel_aspect: true } : {},
         still_path: prep.stillPath,
         still_footage_id: args.still_footage_id,
         regions: shapes.map((s, i) => ({ shape: s, keys: prep.plan.maskKeys ? prep.plan.maskKeys[i] : null })),
@@ -56302,8 +59940,8 @@ async function setupBuild(ctx, args) {
   try {
     const after = await queued4(ctx, `${label2} after`, opId, () => renderTiles(ctx, opId, "after", args.comp_id, prep.times, framesDir, toolName));
     const tiles = [];
-    for (const b of prep.before) tiles.push({ image: b.image, poly: outlineAt(polys, prep.track, b.time), label: `BEFORE t=${r210(b.time)}` });
-    for (const a of after) tiles.push({ image: a.image, poly: outlineAt(polys, prep.track, a.time), label: `AFTER t=${r210(a.time)}` });
+    for (const b of prep.before) tiles.push({ image: b.image, poly: outlineAt2(polys, prep.track, b.time), label: `BEFORE t=${r210(b.time)}` });
+    for (const a of after) tiles.push({ image: a.image, poly: outlineAt2(polys, prep.track, a.time), label: `AFTER t=${r210(a.time)}` });
     if (prep.before.length === after.length && after.length > 0) {
       sheetPath = writeSheetFile(framesDir, `setup_${opId}`, drawSheet(tiles, { cols: after.length, compSize: [c.width, c.height] }));
     } else {
@@ -56354,7 +59992,7 @@ async function setupBuild(ctx, args) {
     patch_comp: w.patch_comp,
     regions: shapes.length,
     mask: { feather_px: mp.feather, expansion_px: mp.expansion },
-    tracked: prep.plan.mode ? { mode: prep.plan.mode, model: prep.track?.model, frames_keyed: prep.plan.keys?.times.length, ...storedTrackId, ref_time: r45(refTime) } : prep.plan.clone && prep.track ? { mode: "clone_compensated", model: prep.track.model, ...prep.plan.cloneInfo, ...storedTrackId } : null,
+    tracked: prep.plan.mode ? { mode: prep.plan.mode, model: prep.track?.model, frames_keyed: prep.plan.keys?.times.length, ...storedTrackId, ref_time: r46(refTime) } : prep.plan.clone && prep.track ? { mode: "clone_compensated", model: prep.track.model, ...prep.plan.cloneInfo, ...storedTrackId } : null,
     ...w.imported_item ? { imported_item: w.imported_item } : {},
     ...prep.stillPath ? { still_path: prep.stillPath } : {},
     ...w.holdout ? { holdout: w.holdout } : {},
@@ -56543,7 +60181,7 @@ async function setupReload(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs52, path49, r210, r45, errMessage8, yieldLoop4, failOut, badArgs2, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, CHAIN_NOTE, cleanplateTools;
+var fs52, path49, r210, r46, errMessage8, yieldLoop4, failOut, badArgs2, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, CHAIN_NOTE, cleanplateTools;
 var init_cleanplate = __esm({
   "src/tools/ext/cleanplate.ts"() {
     "use strict";
@@ -56566,7 +60204,7 @@ var init_cleanplate = __esm({
     init_track();
     init_write_runner();
     r210 = (v) => Math.round(v * 100) / 100;
-    r45 = (v) => Math.round(v * 1e4) / 1e4;
+    r46 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage8 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop4 = () => new Promise((r) => setImmediate(r));
     failOut = (e) => ({ ok: false, error: e.code, message: e.message });
@@ -57355,11 +60993,11 @@ async function fillFromGathered(inp, g) {
     classes,
     stats: {
       hole_pixels: hp,
-      hole_share: r46(hs.share),
-      temporal_share: r46((tempOk + tempLow) / hp),
-      temporal_low_confidence_share: r46(tempLow / hp),
-      spatial_share: r46(spatialN / hp),
-      unfilled_share: r46(unfilled / hp),
+      hole_share: r47(hs.share),
+      temporal_share: r47((tempOk + tempLow) / hp),
+      temporal_low_confidence_share: r47(tempLow / hp),
+      spatial_share: r47(spatialN / hp),
+      unfilled_share: r47(unfilled / hp),
       samples_used: samples.length,
       samples_skipped: skipped,
       samples_color_matched: matched,
@@ -57368,9 +61006,9 @@ async function fillFromGathered(inp, g) {
       stopped_by_budget: stopped === "budget",
       stopped_by: stopped,
       samples_not_rendered: g.notRendered,
-      unrevealed_share: r46((stack?.unrevealed ?? 0) / hp),
-      sample_count: countN ? { min: countMin, mean: r46(countSum / countN), max: countMax } : null,
-      spread_mean: countN ? r46(spreadSum / countN) : null,
+      unrevealed_share: r47((stack?.unrevealed ?? 0) / hp),
+      sample_count: countN ? { min: countMin, mean: r47(countSum / countN), max: countMax } : null,
+      spread_mean: countN ? r47(spreadSum / countN) : null,
       spatial_method: spatialMethod,
       spatial_iterations: spatialIterations
     },
@@ -57384,7 +61022,7 @@ function spreadPick(items, max) {
   for (let i = 0; i < max; i++) out.push(items[Math.round(i * (items.length - 1) / (max - 1))]);
   return out;
 }
-var MAX_HOLE_SHARE, CLS, InpaintError, boxCount, r46;
+var MAX_HOLE_SHARE, CLS, InpaintError, boxCount, r47;
 var init_inpaint_math = __esm({
   "src/tools/ext/inpaint-math.ts"() {
     "use strict";
@@ -57403,7 +61041,7 @@ var init_inpaint_math = __esm({
       const iw = w + 1;
       return ii[(y1 + 1) * iw + x1 + 1] - ii[y0 * iw + x1 + 1] - ii[(y1 + 1) * iw + x0] + ii[y0 * iw + x0];
     };
-    r46 = (v) => Math.round(v * 1e4) / 1e4;
+    r47 = (v) => Math.round(v * 1e4) / 1e4;
   }
 });
 
@@ -57697,16 +61335,16 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
     state.checkpoint = checkpoint?.path ?? null;
     const note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
     state.sessionFields = await noteBeforeWrite(ctx, note);
-    let run;
+    let run2;
     try {
-      run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect, toolName, note }, work);
+      run2 = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect, toolName, note }, work);
     } catch (err) {
       if (err?.plateTemp) await noteWritten2(ctx, note);
       throw err;
     }
     await noteWritten2(ctx, note);
-    gathered = run.value;
-    temp = run.temp;
+    gathered = run2.value;
+    temp = run2.temp;
     state.temp = temp;
   } else {
     gathered = await work(args.comp_id);
@@ -58159,7 +61797,7 @@ async function loadBased(ctx, opId, compId, a) {
   const refTime = based.ref_time;
   const refFrame = frameAt(based, refTime);
   if (!refFrame || !refFrame.ok || !refFrame.H) {
-    throw new PlanarError("bad_args", `The reference frame at ${r47(asked)} s has no solved motion, so it cannot be the frame the shape is right at. Pass a ref_time where the track is ok.`);
+    throw new PlanarError("bad_args", `The reference frame at ${r48(asked)} s has no solved motion, so it cannot be the frame the shape is right at. Pass a ref_time where the track is ok.`);
   }
   return { based, refTime, sourceInfo: got.info };
 }
@@ -58221,7 +61859,7 @@ async function planFollow(ctx, a) {
         if (refTime < mask.shape_key_span[0] - slack || refTime > mask.shape_key_span[1] + slack) {
           throw new PlanarError(
             "refused",
-            `Mask ${mask.index}'s path has keys from ${r47(mask.shape_key_span[0])} s to ${r47(mask.shape_key_span[1])} s and ref_time ${r47(refTime)} s is outside them, so the shape read there is a held, already moved key and the motion would be applied twice. Do the range that holds ref_time first, then the others. The keys already written cannot be extended from another stretch: undo them (Ctrl+Z in AE) or remove them from the mask, then start again with the range that holds ref_time.`
+            `Mask ${mask.index}'s path has keys from ${r48(mask.shape_key_span[0])} s to ${r48(mask.shape_key_span[1])} s and ref_time ${r48(refTime)} s is outside them, so the shape read there is a held, already moved key and the motion would be applied twice. Do the range that holds ref_time first, then the others. The keys already written cannot be extended from another stretch: undo them (Ctrl+Z in AE) or remove them from the mask, then start again with the range that holds ref_time.`
           );
         }
       }
@@ -58259,7 +61897,7 @@ async function planFollow(ctx, a) {
       shape = stripShape({ vertices: mask.shape.vertices, inTangents: mask.shape.inTangents, outTangents: mask.shape.outTangents, closed: mask.shape.closed });
     } else if (a.newMask) {
       const inv = invertH(refM);
-      if (!inv) throw new PlanarError("refused", `Layer "${info.layer.name}" has a singular transform at ${r47(refTime)} s, so a comp-space region cannot be brought into its space.`);
+      if (!inv) throw new PlanarError("refused", `Layer "${info.layer.name}" has a singular transform at ${r48(refTime)} s, so a comp-space region cannot be brought into its space.`);
       try {
         shape = stripShape(transformShape(regionToShape2(a.newMask.region), inv));
       } catch (err) {
@@ -58299,7 +61937,7 @@ async function planFollow(ctx, a) {
       const slackOut = Math.max(half, compHalf);
       if ((!mask || mask.shape_keys === 0) && (refTime < a.range.start - slackOut || refTime > a.range.end + slackOut)) {
         notes.push(
-          `range: ref_time ${r47(refTime)} s lies outside this call's range (${r47(a.range.start)} s to ${r47(a.range.end)} s). The keys written now do not hold the shape at ref_time, so a later ranged call on this mask will be refused. The range that holds ref_time should have come first; to start over, undo this call (Ctrl+Z in AE) or remove the mask's keys, then begin with the range that holds ref_time.`
+          `range: ref_time ${r48(refTime)} s lies outside this call's range (${r48(a.range.start)} s to ${r48(a.range.end)} s). The keys written now do not hold the shape at ref_time, so a later ranged call on this mask will be refused. The range that holds ref_time should have come first; to start over, undo this call (Ctrl+Z in AE) or remove the mask's keys, then begin with the range that holds ref_time.`
         );
       }
       if (mask && (mask.shape_keys > 0 || mask.feather_keys > 0)) {
@@ -58336,7 +61974,7 @@ async function planFollow(ctx, a) {
       plan2.shapes = keptSnapped.map((f) => roundShape(f.shape));
       plan2.keptCount = keptSnapped.length;
       if (scaleOn) {
-        plan2.featherScales = keptSnapped.map((f) => r47(f.scale));
+        plan2.featherScales = keptSnapped.map((f) => r48(f.scale));
         plan2.baseFeather = baseFeather;
         plan2.staticFeather = null;
       }
@@ -58501,7 +62139,7 @@ function followSummary(plan2, result) {
   return {
     layer: { index: plan2.layer.index, id: plan2.layer.id, name: plan2.layer.name },
     ...t ? { track_id: t.track_id, track_model: t.model } : {},
-    ref_time: r47(plan2.refTime),
+    ref_time: r48(plan2.refTime),
     ...t ? {
       frames: {
         solved: plan2.frameCount,
@@ -58510,7 +62148,7 @@ function followSummary(plan2, result) {
         not_keyed: [...plan2.notOk, ...plan2.skipped].length
       },
       max_bezier_error_px: r310(plan2.maxErrorPx),
-      ...plan2.notOk.length + plan2.skipped.length > 0 ? { frames_not_keyed: [...plan2.notOk, ...plan2.skipped].sort((x, y) => x - y).slice(0, 100).map(r47) } : {}
+      ...plan2.notOk.length + plan2.skipped.length > 0 ? { frames_not_keyed: [...plan2.notOk, ...plan2.skipped].sort((x, y) => x - y).slice(0, 100).map(r48) } : {}
     } : {},
     ...plan2.featherScales ? { feather_scaled: true } : {},
     ...plan2.sourceInfo ? { source_info: plan2.sourceInfo } : {},
@@ -58617,9 +62255,6 @@ async function garbageMatte(ctx, args) {
       if (!l.found) throw new PlanarError("not_found", l.message ?? "A target layer was not found.");
     }
     if (args.matte_layer && !pre.matte) throw new PlanarError("not_found", "The matte layer was not found.");
-    if (Number(pre.comp.pixel_aspect) > 0 && Math.abs(Number(pre.comp.pixel_aspect) - 1) > 1e-6 && args.track) {
-      throw new PlanarError("refused", `The comp's pixel aspect is ${pre.comp.pixel_aspect}, not 1. Planar tracking works on square pixels only.`);
-    }
     const out = {
       pre,
       times: [],
@@ -58884,7 +62519,7 @@ async function cafPrep(ctx, args) {
     notes: plan2.notes
   };
 }
-var r310, r47, errMessage10, fail4, MAX_FRAMES, BEZIER_WARN_PX, VERTEX_TOL, KAPPA2, MAX_WRITE_POINTS, snapToFrame2, MASK_MODES, MATTE_TYPES, MaskRefSchema, RangeSchema, FeatherSchema, TRACK_FIELDS, AeMaskFollowSchema, AeGarbageMatteSchema, AeCafPrepSchema, stripShape, roundShape, pick3, near6, toPair, mattesTools;
+var r310, r48, errMessage10, fail4, MAX_FRAMES, BEZIER_WARN_PX, VERTEX_TOL, KAPPA2, MAX_WRITE_POINTS, snapToFrame2, MASK_MODES, MATTE_TYPES, MaskRefSchema, RangeSchema, FeatherSchema, TRACK_FIELDS, AeMaskFollowSchema, AeGarbageMatteSchema, AeCafPrepSchema, stripShape, roundShape, pick3, near6, toPair, mattesTools;
 var init_mattes = __esm({
   "src/tools/ext/mattes.ts"() {
     "use strict";
@@ -58898,7 +62533,7 @@ var init_mattes = __esm({
     init_region_math();
     init_write_runner();
     r310 = (v) => Math.round(v * 1e3) / 1e3;
-    r47 = (v) => Math.round(v * 1e4) / 1e4;
+    r48 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage10 = (err) => err instanceof Error ? err.message : String(err);
     fail4 = (e) => ({ ok: false, error: e.code, message: e.message });
     MAX_FRAMES = MAX_TRACK_FRAMES2 - 1;
@@ -59067,7 +62702,7 @@ function planFrameTimes(o) {
   if (frames.length > cap2) {
     throw new PlanarError("bad_args", `${frames.length} frames would be measured; the most is ${cap2}. Raise step or narrow start / end.`);
   }
-  return { times: frames.map((f) => f / fps), total_frames: f1 - f0 + 1, step: step3, range: [r48(f0 / fps), r48(f1 / fps)], ref_time: refF / fps };
+  return { times: frames.map((f) => f / fps), total_frames: f1 - f0 + 1, step: step3, range: [r49(f0 / fps), r49(f1 / fps)], ref_time: refF / fps };
 }
 function spreadFrames(from, to, n) {
   const out = /* @__PURE__ */ new Set();
@@ -59150,8 +62785,8 @@ function decimateKeys2(times, series, tols) {
   return [...keep].sort((x, y) => x - y);
 }
 function levelsFromGainOffset(gain, offset) {
-  const g0 = clamp3(gain, 0.05, 20);
-  const o0 = clamp3(offset, -1, 1);
+  const g0 = clamp4(gain, 0.05, 20);
+  const o0 = clamp4(offset, -1, 1);
   let clamped = g0 !== gain || o0 !== offset;
   const g = g0;
   const o = o0;
@@ -59173,13 +62808,13 @@ function levelsFromGainOffset(gain, offset) {
   }
   if (inWhite - inBlack < 1e-4) {
     clamped = true;
-    return { inBlack: 0, inWhite: 1, outBlack: clamp3(o, 0, 1), outWhite: clamp3(o, 0, 1), clamped };
+    return { inBlack: 0, inWhite: 1, outBlack: clamp4(o, 0, 1), outWhite: clamp4(o, 0, 1), clamped };
   }
   return { inBlack, inWhite, outBlack, outWhite: Math.min(1, outWhite), clamped };
 }
 function exposureFromGainOffset(gain, offset) {
-  const g = clamp3(gain, 0.05, 20);
-  const o = clamp3(offset, -1, 1);
+  const g = clamp4(gain, 0.05, 20);
+  const o = clamp4(offset, -1, 1);
   return { exposure: Math.log2(g), offset: o, clamped: g !== gain || o !== offset };
 }
 function exposureLinearFromGainOffset(gain, offset) {
@@ -59205,7 +62840,7 @@ function landing(H, scale, width, height, srcW, srcH, k) {
   if (!(u >= 0 && v >= 0 && u <= srcW - 1 && v <= srcH - 1)) return null;
   return [u, v];
 }
-function bilinear(get2, w, h, u, v) {
+function bilinear3(get2, w, h, u, v) {
   const x0 = Math.min(Math.max(0, w - 2), Math.floor(u));
   const y0 = Math.min(Math.max(0, h - 2), Math.floor(v));
   const fx = w < 2 ? 0 : u - x0;
@@ -59227,7 +62862,7 @@ function warpRgbaToRef(src, H, scale, ring) {
     if (!at) continue;
     valid[k] = 1;
     validCount++;
-    for (let c = 0; c < 3; c++) data[k * 4 + c] = Math.round(bilinear((i) => src.data[i * 4 + c], src.width, src.height, at[0], at[1]));
+    for (let c = 0; c < 3; c++) data[k * 4 + c] = Math.round(bilinear3((i) => src.data[i * 4 + c], src.width, src.height, at[0], at[1]));
     data[k * 4 + 3] = 255;
   }
   return { img: { width, height, data }, valid, validCount };
@@ -59243,7 +62878,7 @@ function warpGrayToRef(src, H, scale, ring) {
     if (!at) continue;
     valid[k] = 1;
     validCount++;
-    data[k] = bilinear((i) => src.data[i], src.width, src.height, at[0], at[1]);
+    data[k] = bilinear3((i) => src.data[i], src.width, src.height, at[0], at[1]);
   }
   return { gray: { width, height, data }, valid, validCount };
 }
@@ -59258,6 +62893,77 @@ function fitFrame(ref3, frame, ring, H, scale, o) {
   const fit = fitGainOffset(warped.img, ref3, warped.valid, { trimPct: o.trimPct ?? 10, excludeClipped: true });
   if (fit.pixels < 30) return bad4("too few unclipped ring pixels", visible);
   return { ok: true, gain: fit.gain, offset: fit.offset, rms: fit.rms, pixels: fit.pixels, visible };
+}
+function insideKeyOf(ref3, set2) {
+  let best = null;
+  for (const dom of [1, 2]) {
+    const ex = [];
+    for (const k of set2.idx) {
+      const e = excessIn(ref3.data[k * 4], ref3.data[k * 4 + 1], ref3.data[k * 4 + 2], dom);
+      if (e > 0) ex.push(e);
+    }
+    if (ex.length < 30) continue;
+    ex.sort((a, b) => a - b);
+    const m = ex[ex.length >> 1];
+    const keyed = ex.filter((e) => e >= 0.5 * m).length / set2.idx.length;
+    if (m >= 25 && keyed >= 0.5 && (!best || m > best.excess)) best = { dom, excess: m };
+  }
+  if (best) return best;
+  const lum2 = [];
+  for (const k of set2.idx) lum2.push(lumaOf(ref3.data[k * 4], ref3.data[k * 4 + 1], ref3.data[k * 4 + 2]));
+  if (lum2.length < 30) return null;
+  lum2.sort((p, q) => p - q);
+  const level = lum2[Math.floor(lum2.length * (1 - FACE_SHARE))];
+  if (level < 40) return null;
+  return { dom: 0, excess: 0, level };
+}
+function fitInside(ref3, frame, set2, H, scale, key, o) {
+  const bad4 = (reason, visible2 = 0) => ({ ok: false, reason, gain: [1, 1, 1], offset: [0, 0, 0], rms: 0, pixels: 0, visible: visible2 });
+  if (!H) return bad4(LOST_REASON);
+  if (set2.idx.length < 30) return bad4("the region has fewer than 30 pixels");
+  if (ref3.width !== set2.width || ref3.height !== set2.height) return bad4("the reference render has another size");
+  const warped = warpRgbaToRef(frame, H, scale, set2);
+  const visible = warped.validCount / set2.idx.length;
+  if (visible < o.minVisible) return bad4(`only ${Math.round(visible * 100)}% of the region is in view`, visible);
+  const face = key.dom === 0;
+  const isKey = (r, g2, b) => key.dom === 0 ? true : excessIn(r, g2, b, key.dom) >= 0.5 * key.excess;
+  const ratios = [];
+  const w = warped.img.data;
+  for (const k of set2.idx) {
+    if (!warped.valid[k]) continue;
+    const r0 = ref3.data[k * 4];
+    const g0 = ref3.data[k * 4 + 1];
+    const b0 = ref3.data[k * 4 + 2];
+    if (!isKey(r0, g0, b0) || !isKey(w[k * 4], w[k * 4 + 1], w[k * 4 + 2])) continue;
+    const l0 = lumaOf(r0, g0, b0);
+    if (l0 < 8 || l0 > 250) continue;
+    if (face && l0 < (key.level ?? 0)) continue;
+    const ratio = lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0;
+    if (face && (ratio < 0.4 || ratio > 2.5)) continue;
+    ratios.push(ratio);
+  }
+  if (ratios.length < 30) return bad4("too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
+  ratios.sort((a, b) => a - b);
+  const g = ratios[ratios.length >> 1];
+  const dev = ratios.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
+  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: ratios.length, visible };
+}
+function makeInsideSet(width, height, polyPng, insetPx) {
+  return makeRingSet(width, height, polyPng, -1e9, -Math.max(0, insetPx));
+}
+function insideRatio(refImg, img, set2, H, scale) {
+  const warped = warpRgbaToRef(img, H, scale, set2);
+  const ratios = [];
+  const w = warped.img.data;
+  for (const k of set2.idx) {
+    if (!warped.valid[k]) continue;
+    const l0 = lumaOf(refImg.data[k * 4], refImg.data[k * 4 + 1], refImg.data[k * 4 + 2]);
+    if (l0 < 8 || l0 > 250) continue;
+    ratios.push(lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
+  }
+  if (ratios.length < 30) return null;
+  ratios.sort((a, b) => a - b);
+  return ratios[ratios.length >> 1];
 }
 function buildCurves(fits2, o) {
   const usable = fits2.filter((f) => f && f.ok).length;
@@ -59361,7 +63067,7 @@ function seamColour(img, polyPng, gapPx, ringPx) {
   const b = maskedStats(img, outer);
   if (a.pixels < 20 || b.pixels < 20) return null;
   const diff = [a.mean_rgb[0] - b.mean_rgb[0], a.mean_rgb[1] - b.mean_rgb[1], a.mean_rgb[2] - b.mean_rgb[2]];
-  return { diff: [r48(diff[0]), r48(diff[1]), r48(diff[2])], mean_abs: r48((Math.abs(diff[0]) + Math.abs(diff[1]) + Math.abs(diff[2])) / 3), luma: r48(a.luma_mean - b.luma_mean) };
+  return { diff: [r49(diff[0]), r49(diff[1]), r49(diff[2])], mean_abs: r49((Math.abs(diff[0]) + Math.abs(diff[1]) + Math.abs(diff[2])) / 3), luma: r49(a.luma_mean - b.luma_mean) };
 }
 function alongCurve(x, xs, ys) {
   if (x <= xs[0]) return ys[0];
@@ -59371,38 +63077,25 @@ function alongCurve(x, xs, ys) {
   return ys[ys.length - 1];
 }
 function grainToneFactor(gray) {
-  return clamp3(1 + 1.98 * (0.5 - clamp3(gray, 0, 1)), 0.1, 2);
+  return clamp4(1 + 1.98 * (0.5 - clamp4(gray, 0, 1)), 0.1, 2);
 }
 function grainIntensityFor(sigma, size = 1, gray = 0.5) {
   const per = alongCurve(size, ADD_GRAIN_CURVE.map((c) => c.size), ADD_GRAIN_CURVE.map((c) => c.sigmaPerIntensity)) * grainToneFactor(gray);
-  return r48(clamp3(sigma / per, 0.02, 10));
+  return r49(clamp4(sigma / per, 0.02, 10));
 }
 function grainSizeFor(lag1) {
   if (lag1 === null || !Number.isFinite(lag1)) return null;
   return r311(alongCurve(lag1, ADD_GRAIN_CURVE.map((c) => c.lag1), ADD_GRAIN_CURVE.map((c) => c.size)));
 }
 function nextGrainIntensity(current, measured, target) {
-  const ratio = measured > 1e-3 ? clamp3(target / measured, 0.25, 4) : 4;
-  return r48(clamp3(current * ratio, 0.01, 20));
-}
-function sigmaForEnergy(gray, mask, target, maxSigma) {
-  const e0 = laplacianEnergy(gray, mask);
-  if (!(e0 > target)) return 0;
-  if (laplacianEnergy(gaussianBlurGray(gray, maxSigma), mask) > target) return maxSigma;
-  let lo = 0;
-  let hi = maxSigma;
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) / 2;
-    if (laplacianEnergy(gaussianBlurGray(gray, mid), mask) > target) lo = mid;
-    else hi = mid;
-  }
-  return (lo + hi) / 2;
+  const ratio = measured > 1e-3 ? clamp4(target / measured, 0.25, 4) : 4;
+  return r49(clamp4(current * ratio, 0.01, 20));
 }
 function blurLengthPx(speedPxPerFrame, shutterAngle) {
   return speedPxPerFrame * (shutterAngle / 360);
 }
 function featherFor(score, seamMax, currentFeather, currentExpansion, maxFeather) {
-  const feather = clamp3(Math.ceil(Math.max(currentFeather, 0) + (score - seamMax) * 4 + 1), 1, maxFeather);
+  const feather = clamp4(Math.ceil(Math.max(currentFeather, 0) + (score - seamMax) * 4 + 1), 1, maxFeather);
   return { feather, expansion: Math.max(currentExpansion, feather / 2) };
 }
 function hAt(track, t) {
@@ -59420,8 +63113,10 @@ function polygonAtT(poly, track, t) {
 function layerCompScale(layer) {
   const cs = layer.comp_scale;
   const pinned = Boolean(cs?.pinned ?? layer.pinned);
-  if (!cs || !(cs.x > 1e-3) || !(cs.y > 1e-3) || !Number.isFinite(cs.x) || !Number.isFinite(cs.y)) return { scale: 1, pinned, keyed: Boolean(cs?.keyed) };
-  return { scale: Math.sqrt(cs.x * cs.y), pinned, keyed: cs.keyed };
+  const pinScale = typeof cs?.pin_scale === "number" && Number.isFinite(cs.pin_scale) && cs.pin_scale > 0 ? cs.pin_scale : null;
+  const pinKeyed = cs?.pin_keyed === true;
+  if (!cs || !(cs.x > 1e-3) || !(cs.y > 1e-3) || !Number.isFinite(cs.x) || !Number.isFinite(cs.y)) return { scale: 1, pinned, keyed: Boolean(cs?.keyed), pinScale, pinKeyed };
+  return { scale: Math.sqrt(cs.x * cs.y), pinned, keyed: cs.keyed, pinScale, pinKeyed };
 }
 function ownEffectIndex(layer, key, name) {
   if (layer.own_effects) return layer.own_effects[key] ?? null;
@@ -59493,7 +63188,7 @@ async function plateRun(ctx, spec) {
     ctx.quarantine.assertClear();
     const info = await hostRead3(ctx, opId, "info", "patchfitInfo", { comp_id: spec.compId, layer: spec.layer, ...spec.hide ? { hide_layers: spec.hide } : {} }, spec.toolName);
     const comp = { id: info.comp.id, name: info.comp.name, width: info.comp.width, height: info.comp.height };
-    if (Number(info.comp.pixel_aspect) > 0 && Math.abs(Number(info.comp.pixel_aspect) - 1) > 1e-6) {
+    if (!spec.anyPixelAspect && Number(info.comp.pixel_aspect) > 0 && Math.abs(Number(info.comp.pixel_aspect) - 1) > 1e-6) {
       return { refused: { ok: false, error: "refused", message: `The comp's pixel aspect is ${info.comp.pixel_aspect}, not 1. The patch tools work on square pixels only.`, comp } };
     }
     if (!info.layer.has_video) return { refused: { ok: false, error: "bad_args", message: `Layer "${info.layer.name}" has no video, so it is not a patch.`, comp } };
@@ -59505,6 +63200,11 @@ async function plateRun(ctx, spec) {
     }
     const prepared = await spec.prepare(opId, info);
     if ("refuse" in prepared) return { refused: prepared.refuse };
+    if (prepared.hideIds?.length) {
+      const drop = new Set(prepared.hideIds);
+      info.show = info.show.filter((l) => !drop.has(l.id));
+      if (info.show.length === 0) return { refused: { ok: false, error: "not_found", message: "No other layer is on, so there is no plate under the patch to measure.", comp } };
+    }
     const guard = await verifyTargetGuard(ctx, expect, opId);
     const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
     const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
@@ -59528,6 +63228,8 @@ async function plateRun(ctx, spec) {
             info,
             plateId,
             budget,
+            note,
+            expect,
             snap: makeSnap(ctx, opId, spec.toolName, framesDir, budget, (which) => which === "plate" ? plateId : spec.compId)
           };
           try {
@@ -59563,12 +63265,14 @@ async function plateRun(ctx, spec) {
     return { opId, info, prep: prepared.prep, value, bodyError, temp, checkpoint, receipt, sessionFields };
   });
 }
-function plateTail(run) {
+function plateTail(run2) {
+  const pa = Number(run2.info?.comp?.pixel_aspect);
   return {
-    temp_comp: run.temp ? { copy_removed: run.temp.removed, ...run.temp.error ? { error: run.temp.error } : {} } : null,
-    checkpoint: run.checkpoint,
-    receipt: run.receipt,
-    ...run.sessionFields
+    ...pa > 0 && Math.abs(pa - 1) > 1e-6 ? { pixel_aspect_note: `The comp's pixels are ${pa} times as wide as tall: sizes (grain, blur, ring and mask widths) are measured and set in comp pixels, so across they cover ${pa} times as much of the picture.` } : {},
+    temp_comp: run2.temp ? { copy_removed: run2.temp.removed, ...run2.temp.error ? { error: run2.temp.error } : {} } : null,
+    checkpoint: run2.checkpoint,
+    receipt: run2.receipt,
+    ...run2.sessionFields
   };
 }
 async function compLease(ctx, toolName, label2, compId, budgetOpts, fn) {
@@ -59590,7 +63294,7 @@ async function resolveTrack(ctx, opId, info, track, refTime) {
   }
   const rf = frameAt(t, refTime);
   if (!rf || !rf.ok || !rf.H) {
-    throw new PlanarError("bad_args", `The track has no solved motion at ref_time ${r48(refTime)} s, the frame the patch holds, so the shot cannot be re-based on it. Pass a ref_time inside the tracked range (omit it to use the track's own reference frame).`);
+    throw new PlanarError("bad_args", `The track has no solved motion at ref_time ${r49(refTime)} s, the frame the patch holds, so the shot cannot be re-based on it. Pass a ref_time inside the tracked range (omit it to use the track's own reference frame).`);
   }
   return t;
 }
@@ -59640,12 +63344,41 @@ function loadState(id) {
     return null;
   }
 }
+async function insideRows(snap, times, refTime, poly, track, o) {
+  let refImg;
+  try {
+    refImg = await snap(refTime);
+  } catch (err) {
+    return times.map((t) => ({ time: r49(t), skipped: `the reference frame did not render: ${errMessage11(err)}` }));
+  }
+  const s = refImg.width / o.compWidth;
+  const set2 = makeInsideSet(refImg.width, refImg.height, scalePoly2(poly, s), o.insetPx * s);
+  const rows = [];
+  for (const t of times) {
+    const H = hAt(track, t);
+    if (!H) {
+      rows.push({ time: r49(t), skipped: LOST_REASON });
+      continue;
+    }
+    try {
+      const img = await snap(t);
+      await yieldLoop6();
+      const ratio = insideRatio(refImg, img, set2, H, s);
+      const expected = o.expected(t);
+      rows.push(ratio === null ? { time: r49(t), skipped: "too little of the region in view" } : { time: r49(t), ratio: r49(ratio), expected: r49(expected), mean_abs: r49(Math.abs(ratio - expected)) });
+    } catch (err) {
+      rows.push({ time: r49(t), skipped: errMessage11(err) });
+      if (isAeBlocked3(err)) break;
+    }
+  }
+  return rows;
+}
 async function verifyRows(snap, times, poly, track, o) {
   const rows = [];
   for (const t of times) {
     const at = polygonAtT(poly, track, t);
     if (!at) {
-      rows.push({ time: r48(t), skipped: "the track lost the plate at this time" });
+      rows.push({ time: r49(t), skipped: "the track lost the plate at this time" });
       continue;
     }
     try {
@@ -59653,13 +63386,20 @@ async function verifyRows(snap, times, poly, track, o) {
       await yieldLoop6();
       const s = img.width / o.compWidth;
       const seam = seamColour(img, scalePoly2(at.poly, s), o.gapPx * s, o.ringPx * s);
-      rows.push(seam ? { time: r48(t), ...seam } : { time: r48(t), skipped: "the seam bands hold too few pixels" });
+      rows.push(seam ? { time: r49(t), ...seam } : { time: r49(t), skipped: "the seam bands hold too few pixels" });
     } catch (err) {
-      rows.push({ time: r48(t), skipped: errMessage11(err) });
+      rows.push({ time: r49(t), skipped: errMessage11(err) });
       if (isAeBlocked3(err)) break;
     }
   }
   return rows;
+}
+function expectedGain(times, curves) {
+  return (t) => {
+    let best = 0;
+    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
+    return curves.gain[1][best];
+  };
 }
 function gainGraph(framesDir, compId, times, curves) {
   try {
@@ -59738,7 +63478,7 @@ function colorMismatches(mode, keys, before, after, written) {
         const want = valueAtLinear(keys.times, series, s.time);
         const got = mode === "levels" ? s.value / scale : s.value;
         if (Math.abs(got - want) > tol) {
-          m.push({ path: `effect.${ch}.${r}@${r48(s.time)}`, expected: r48(want), actual: r48(got), message: "Value at this time differs from the fit" });
+          m.push({ path: `effect.${ch}.${r}@${r49(s.time)}`, expected: r49(want), actual: r49(got), message: "Value at this time differs from the fit" });
           break;
         }
       }
@@ -59759,8 +63499,9 @@ async function colorMatchHandler(args, ctx) {
   const layerSel = resumed?.layer ?? args.layer;
   const hide = resumed?.hide_layers ?? args.hide_layers;
   const effectMode = resumed?.effect ?? args.effect;
-  const run = await plateRun(ctx, {
+  const run2 = await plateRun(ctx, {
     toolName,
+    anyPixelAspect: true,
     label: label2,
     compId: args.comp_id,
     expect: args.expect,
@@ -59828,6 +63569,7 @@ async function colorMatchHandler(args, ctx) {
           range: plan2.range,
           ring_px: args.ring_px,
           ring_gap_px: args.ring_gap_px,
+          measure: args.measure,
           smooth_frames: args.smooth_frames,
           min_ring_visible: args.min_ring_visible,
           effect: args.effect,
@@ -59850,7 +63592,15 @@ async function colorMatchHandler(args, ctx) {
       await yieldLoop6();
       const scale = refPlate.width / comp.width;
       const polyPng = scalePoly2(prep.poly, scale);
-      const ring = makeRingSet(refPlate.width, refPlate.height, polyPng, st.ring_gap_px * scale, (st.ring_gap_px + st.ring_px) * scale);
+      const inside = st.measure === "inside";
+      const ring = inside ? makeInsideSet(refPlate.width, refPlate.height, polyPng, Math.max(1, st.ring_gap_px) * scale) : makeRingSet(refPlate.width, refPlate.height, polyPng, st.ring_gap_px * scale, (st.ring_gap_px + st.ring_px) * scale);
+      const insideKey = inside ? insideKeyOf(refPlate, ring) : null;
+      if (inside && !insideKey) {
+        throw new PlanarError(
+          "refused",
+          "Inside the region the reference frame has neither a green or blue key colour nor a bright face (its brightest 40% under luma 40): measure 'inside' follows the light on the surface itself. Use measure 'ring', or check the region and ref_time."
+        );
+      }
       await yieldLoop6();
       const ringStats = maskedStats(refPlate, ring.mask);
       let skippedByBudget = 0;
@@ -59880,7 +63630,7 @@ async function colorMatchHandler(args, ctx) {
         try {
           const plateT = await env.snap("plate", t);
           await yieldLoop6();
-          st.fits[i] = fitFrame(refPlate, plateT, ring, H, scale, { minVisible: st.min_ring_visible });
+          st.fits[i] = insideKey ? fitInside(refPlate, plateT, ring, H, scale, insideKey, { minVisible: st.min_ring_visible }) : fitFrame(refPlate, plateT, ring, H, scale, { minVisible: st.min_ring_visible });
           measuredNow++;
           await yieldLoop6();
         } catch (err) {
@@ -59906,10 +63656,10 @@ async function colorMatchHandler(args, ctx) {
       let verifyTimes = [];
       if (complete && curves && !args.dry_run && st.verify) {
         const dev = st.times.map((_, i) => Math.max(...[0, 1, 2].map((c) => Math.abs(curves.gain[c][i] - 1) + Math.abs(curves.offset[c][i]))));
-        verifyTimes = pickVerifyTimes(st.times, dev, st.ref_time, 8);
+        verifyTimes = pickVerifyTimes(st.times, dev, st.ref_time, inside ? 7 : 8);
         const vb = createRenderBudget({ maxRenders: 8, maxSeconds: 60 });
         const snapV = makeSnap(ctx, env.opId, toolName, env.framesDir, vb, () => args.comp_id);
-        before = await verifyRows((time) => snapV("comp", time), verifyTimes, prep.poly, prep.track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: comp.width });
+        before = inside ? await insideRows((time) => snapV("comp", time), verifyTimes, st.ref_time, prep.poly, prep.track, { insetPx: Math.max(1, st.ring_gap_px), compWidth: comp.width, expected: expectedGain(st.times, curves) }) : await verifyRows((time) => snapV("comp", time), verifyTimes, prep.poly, prep.track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: comp.width });
       }
       return {
         complete,
@@ -59926,11 +63676,11 @@ async function colorMatchHandler(args, ctx) {
       };
     }
   });
-  if (run.refused) return run.refused;
-  const tail = plateTail(run);
-  const body = run.value;
-  if (!body) return { op_id: run.opId, applied: true, ok: false, error: "measure_failed", message: run.bodyError ?? "the measurement did not run", ...rebasedTrackField(run.prep.stored), ...tail };
-  return finishColor(ctx, args, run, body, tail, { toolName, label: label2, framesDir, effectMode });
+  if (run2.refused) return run2.refused;
+  const tail = plateTail(run2);
+  const body = run2.value;
+  if (!body) return { op_id: run2.opId, applied: true, ok: false, error: "measure_failed", message: run2.bodyError ?? "the measurement did not run", ...rebasedTrackField(run2.prep.stored), ...tail };
+  return finishColor(ctx, args, run2, body, tail, { toolName, label: label2, framesDir, effectMode });
 }
 function rebasedTrackField(st) {
   if (!st.rebased_from || !st.track_id) return {};
@@ -59939,31 +63689,31 @@ function rebasedTrackField(st) {
 function lostTrackFrames(st) {
   return st.fits.filter((f) => f !== null && !f.ok && f.reason === LOST_REASON).length;
 }
-async function finishColor(ctx, args, run, body, tail, o) {
-  const info = run.info;
-  const st = run.prep.stored;
+async function finishColor(ctx, args, run2, body, tail, o) {
+  const info = run2.info;
+  const st = run2.prep.stored;
   const notes = projectNotes(info);
   if (body.blockedNote) notes.push(body.blockedNote);
   const done = st.fits.filter((f) => f !== null).length;
   const project2 = { bits_per_channel: info.comp.bits_per_channel, linear_blending: info.comp.linear_blending, working_space: info.comp.working_space, linearize_working_space: info.comp.linearize_working_space };
   const header = {
     ok: true,
-    op_id: run.opId,
+    op_id: run2.opId,
     tool: o.toolName,
     dry_run: args.dry_run,
     layer: { index: info.layer.index, id: info.layer.id, name: info.layer.name },
     project: project2,
     range: st.range,
-    ref_time: r48(st.ref_time),
+    ref_time: r49(st.ref_time),
     step: st.step,
     ...rebasedTrackField(st),
     ...tail
   };
   if (st.rebased_from && st.track_id) {
-    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the newest 200 stored tracks, and older tracks are pruned past that). This measurement uses the copy.`);
+    notes.push(`track_id ${st.rebased_from} has another reference frame than ref_time, so a re-based copy was saved as ${st.track_id} (the original is untouched; the copy takes a slot among the 500 stored tracks kept, the ones used most recently). This measurement uses the copy.`);
   }
   if (!body.complete) {
-    const id = run.prep.continueId;
+    const id = run2.prep.continueId;
     notes.push(`Measured ${done} of ${st.times.length} frames. Call again with continue_id to carry on; the keys are written by the call that finishes.`);
     return {
       ...header,
@@ -59983,7 +63733,7 @@ async function finishColor(ctx, args, run, body, tail, o) {
       ok: false,
       error: "not_measurable",
       message: "Fewer than two frames could be fitted (the ring was out of view, clipped or the track lost the plate). Widen ring_px, check the track and the region, or lower min_ring_visible.",
-      unmeasured: evenly(unmeasured.map((x) => ({ time: r48(x.t), reason: x.f?.reason ?? "not measured" })), 50).items
+      unmeasured: evenly(unmeasured.map((x) => ({ time: r49(x.t), reason: x.f?.reason ?? "not measured" })), 50).items
     };
   }
   const mode = o.effectMode;
@@ -59994,9 +63744,9 @@ async function finishColor(ctx, args, run, body, tail, o) {
   const lumaW = [0.2126, 0.7152, 0.0722];
   const lumaSeries = st.times.map((_, i) => lumaW.reduce((s, w, c) => s + w * (curves.gain[c][i] * body.ringMeanRgb[c] + curves.offset[c][i]), 0));
   const curveRows = st.times.map((t, i) => ({
-    time: r48(t),
-    gain: [r48(curves.gain[0][i]), r48(curves.gain[1][i]), r48(curves.gain[2][i])],
-    offset: [r48(curves.offset[0][i]), r48(curves.offset[1][i]), r48(curves.offset[2][i])],
+    time: r49(t),
+    gain: [r49(curves.gain[0][i]), r49(curves.gain[1][i]), r49(curves.gain[2][i])],
+    offset: [r49(curves.offset[0][i]), r49(curves.offset[1][i]), r49(curves.offset[2][i])],
     measured: st.fits[i] !== null && st.fits[i].ok
   }));
   const shown = evenly(curveRows, OUT_CAP3);
@@ -60008,14 +63758,14 @@ async function finishColor(ctx, args, run, body, tail, o) {
     measured: {
       frames: st.times.length,
       usable: curves.usable,
-      unmeasured: evenly(unmeasured.map((x) => ({ time: r48(x.t), reason: x.f?.reason ?? "not measured" })), 50).items,
+      unmeasured: evenly(unmeasured.map((x) => ({ time: r49(x.t), reason: x.f?.reason ?? "not measured" })), 50).items,
       unmeasured_count: unmeasured.length,
       lost_track_frames: lostTrackFrames(st)
     },
     drift: {
-      max_gain_change: dev.map(r48),
-      max_offset: offDev.map(r48),
-      flicker_luma_swing: r48(Math.max(...lumaSeries) - Math.min(...lumaSeries)),
+      max_gain_change: dev.map(r49),
+      max_offset: offDev.map(r49),
+      flicker_luma_swing: r49(Math.max(...lumaSeries) - Math.min(...lumaSeries)),
       no_drift: keys.noDrift
     },
     curves: { samples: shown.items, truncated: shown.truncated },
@@ -60077,12 +63827,22 @@ async function finishColor(ctx, args, run, body, tail, o) {
   result.write = wrote;
   if (st.verify && body.verifyTimes.length) {
     try {
+      const inside = st.measure === "inside";
       const after = await compLease(ctx, o.toolName, `${o.label} verify`, args.comp_id, { maxRenders: 8, maxSeconds: 60 }, async (snap) => {
-        return verifyRows(snap, body.verifyTimes, regionPolygon2(st.region), st.track_id ? loadTrack(st.track_id) : null, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: info.comp.width });
+        const track = st.track_id ? loadTrack(st.track_id) : null;
+        return inside ? insideRows(snap, body.verifyTimes, st.ref_time, regionPolygon2(st.region), track, { insetPx: Math.max(1, st.ring_gap_px), compWidth: info.comp.width, expected: expectedGain(st.times, curves) }) : verifyRows(snap, body.verifyTimes, regionPolygon2(st.region), track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: info.comp.width });
       });
       const b = meanAbsOf(body.before);
       const a = meanAbsOf(after);
-      result.verify = { frames: body.verifyTimes.map(r48), before: body.before, after, mean_seam_difference_before: b, mean_seam_difference_after: a, improved: b !== null && a !== null ? a < b : null };
+      result.verify = inside ? {
+        frames: body.verifyTimes.map(r49),
+        before: body.before,
+        after,
+        light_error_before: b,
+        light_error_after: a,
+        improved: b !== null && a !== null ? a < b : null,
+        note: "Per frame: the composite's luma inside the region over the reference frame's (ratio), against the gain measured on the screen (expected); light_error is their mean difference. An insert brighter than the plate can show clips where the gain is over 1, so the ratio can stay a little under the gain there."
+      } : { frames: body.verifyTimes.map(r49), before: body.before, after, mean_seam_difference_before: b, mean_seam_difference_after: a, improved: b !== null && a !== null ? a < b : null };
     } catch (err) {
       result.verify = { error: errMessage11(err), before: body.before };
     }
@@ -60095,7 +63855,7 @@ function grainFrame(inp) {
   const h = (inp.plate ?? inp.comp).height;
   const polyPng = scalePoly2(inp.sample.poly, s);
   const Hr = mulH(inp.sample.Hn, invertH(inp.sample.H) ?? identityH());
-  const measure = (img, imgN, set2) => {
+  const measure2 = (img, imgN, set2) => {
     if (set2.idx.length < 60) return null;
     const spatial = ["red", "green", "blue"].map((c) => noiseSigma(channelGray(img, c), set2.mask));
     let temporal = 0;
@@ -60110,16 +63870,16 @@ function grainFrame(inp) {
     return { spatial, temporal, lag1 };
   };
   let ring = null;
-  if (inp.plate) ring = measure(inp.plate, inp.plateN, makeRingSet(w, h, polyPng, inp.gapPx * s, (inp.gapPx + inp.ringPx) * s));
+  if (inp.plate) ring = measure2(inp.plate, inp.plateN, makeRingSet(w, h, polyPng, inp.gapPx * s, (inp.gapPx + inp.ringPx) * s));
   let patch = null;
-  if (inp.comp) patch = measure(inp.comp, inp.compN, makeRingSet(w, h, polyPng, -1e5, -ERODE_PX * s));
+  if (inp.comp) patch = measure2(inp.comp, inp.compN, makeRingSet(w, h, polyPng, -1e5, -ERODE_PX * s));
   return { ring, patch };
 }
 function medianSigma(rows) {
-  const spatial = [0, 1, 2].map((c) => r311(median5(rows.map((r) => r.spatial[c]))));
+  const spatial = [0, 1, 2].map((c) => r311(median9(rows.map((r) => r.spatial[c]))));
   const temps = rows.map((r) => r.temporal).filter((t) => t > 0);
   const lags = rows.map((r) => r.lag1).filter((v) => v !== null);
-  return { spatial, temporal: temps.length ? r311(median5(temps)) : 0, lag1: lags.length ? r311(median5(lags)) : null, frames: rows.length };
+  return { spatial, temporal: temps.length ? r311(median9(temps)) : 0, lag1: lags.length ? r311(median9(lags)) : null, frames: rows.length };
 }
 function grainMismatches(args, patchId, before, after, written) {
   const m = [];
@@ -60142,8 +63902,8 @@ function grainMismatches(args, patchId, before, after, written) {
       m,
       Math.abs(gIn - a.patch.in_point) <= 0.01 && Math.abs(gOut - a.patch.out_point) <= 0.01,
       "adjustment.span",
-      [r48(a.patch.in_point), r48(a.patch.out_point)],
-      [r48(gIn), r48(gOut)],
+      [r49(a.patch.in_point), r49(a.patch.out_point)],
+      [r49(gIn), r49(gOut)],
       "The grain layer does not span the patch's in and out points"
     );
   }
@@ -60176,8 +63936,9 @@ async function grainHandler(args, ctx) {
   const toolName = "ae_patch_grain";
   const label2 = `ae_patch_grain(${args.comp_id})`;
   const framesDir = defaultFramesDir();
-  const run = await plateRun(ctx, {
+  const run2 = await plateRun(ctx, {
     toolName,
+    anyPixelAspect: true,
     label: label2,
     compId: args.comp_id,
     expect: args.expect,
@@ -60223,7 +63984,7 @@ async function grainHandler(args, ctx) {
       let compCrop = null;
       for (const sample of prep.samples) {
         if (env.budget.exhausted()) {
-          skipped.push(`${r48(sample.time)}s: render budget reached`);
+          skipped.push(`${r49(sample.time)}s: render budget reached`);
           continue;
         }
         const plate = await env.snap("plate", sample.time);
@@ -60237,7 +63998,7 @@ async function grainHandler(args, ctx) {
         const got = grainFrame({ plate, plateN, comp, compN, sample, compW: env.info.comp.width, ringPx: args.ring_px, gapPx: args.ring_gap_px });
         await yieldLoop6();
         if (got.ring) ringRows.push(got.ring);
-        else skipped.push(`${r48(sample.time)}s: the ring holds too few pixels`);
+        else skipped.push(`${r49(sample.time)}s: the ring holds too few pixels`);
         if (got.patch) patchRows.push(got.patch);
         if (!plateCrop) {
           const s = plate.width / env.info.comp.width;
@@ -60260,11 +64021,11 @@ async function grainHandler(args, ctx) {
       };
     }
   });
-  if (run.refused) return run.refused;
-  const tail = plateTail(run);
-  const body = run.value;
-  if (!body) return { op_id: run.opId, applied: true, ok: false, error: "measure_failed", message: run.bodyError ?? "the measurement did not run", ...tail };
-  const info = run.info;
+  if (run2.refused) return run2.refused;
+  const tail = plateTail(run2);
+  const body = run2.value;
+  if (!body) return { op_id: run2.opId, applied: true, ok: false, error: "measure_failed", message: run2.bodyError ?? "the measurement did not run", ...tail };
+  const info = run2.info;
   const notes = projectNotes(info);
   if (info.comp.bits_per_channel === 32) notes.push("Add Grain has no 32-bpc support and misbehaves in ACES / linear projects: check the result at 8 or 16 bpc.");
   if (body.skipped.length) notes.push(`Skipped: ${body.skipped.join("; ")}`);
@@ -60274,7 +64035,7 @@ async function grainHandler(args, ctx) {
   const frozen = temporalRatio !== null && temporalRatio < 0.5;
   const header = {
     ok: true,
-    op_id: run.opId,
+    op_id: run2.opId,
     tool: toolName,
     dry_run: args.dry_run,
     layer: { index: info.layer.index, id: info.layer.id, name: info.layer.name },
@@ -60362,7 +64123,7 @@ async function grainHandler(args, ctx) {
   let converged = false;
   let tuneFailure = null;
   if (adjustment && typeof adjustment.id === "number") {
-    const samples = run.prep.samples;
+    const samples = run2.prep.samples;
     for (let round6 = 0; round6 <= args.rounds; round6++) {
       let measured = null;
       try {
@@ -60463,12 +64224,12 @@ async function grainHandler(args, ctx) {
     notes
   };
 }
-function centroid2(poly) {
+function centroid3(poly) {
   return [mean(poly.map((p) => p[0])), mean(poly.map((p) => p[1]))];
 }
 function regionSpeeds(poly, track, fps, f0, f1) {
   if (!track) return [];
-  const c = centroid2(poly);
+  const c = centroid3(poly);
   const out = [];
   let prev = null;
   for (let f = f0; f <= f1; f++) {
@@ -60494,7 +64255,7 @@ function finishMismatches(plan2, before, after, written) {
         for (const s of p.samples) {
           const want = valueAtLinear(plan2.blur.times, plan2.blur.values, s.time);
           if (Math.abs(s.value - want) > 0.02) {
-            m.push({ path: `blur@${r48(s.time)}`, expected: r48(want), actual: r48(s.value), message: "Blurriness at this time differs" });
+            m.push({ path: `blur@${r49(s.time)}`, expected: r49(want), actual: r49(s.value), message: "Blurriness at this time differs" });
             break;
           }
         }
@@ -60525,8 +64286,9 @@ async function finishHandler(args, ctx) {
   const toolName = "ae_patch_finish";
   const label2 = `ae_patch_finish(${args.comp_id})`;
   const framesDir = defaultFramesDir();
-  const run = await plateRun(ctx, {
+  const run2 = await plateRun(ctx, {
     toolName,
+    anyPixelAspect: true,
     label: label2,
     compId: args.comp_id,
     expect: args.expect,
@@ -60592,10 +64354,13 @@ async function finishHandler(args, ctx) {
       const interior = ringMask(crop.img.width, crop.img.height, cropPoly, -1e5, -ERODE_PX * s);
       const patchGray = toGray(crop.img);
       const patchEnergy = laplacianEnergy(patchGray, interior);
+      const ps0 = edgeSpread(patchGray, interior);
+      const patchSpread = { sigma: ps0.sigma === null ? null : ps0.sigma / s, edges: ps0.edges };
+      const ringSpread = [];
       let renderedSamples = 0;
       for (const sample of prep.samples) {
         if (env.budget.exhausted()) {
-          skipped.push(`${r48(sample.time)}s: render budget reached`);
+          skipped.push(`${r49(sample.time)}s: render budget reached`);
           continue;
         }
         const plate = await env.snap("plate", sample.time);
@@ -60606,49 +64371,57 @@ async function finishHandler(args, ctx) {
         const ps = scalePoly2(sample.poly, plate.width / comp.width);
         const ringSet = makeRingSet(plate.width, plate.height, ps, args.ring_gap_px * s, (args.ring_gap_px + args.ring_px) * s);
         if (ringSet.idx.length >= 60) {
-          const e = laplacianEnergy(toGray(plate), ringSet.mask);
-          ringEnergy.push({ time: sample.time, energy: e });
-          const sigmaPng = sigmaForEnergy(patchGray, interior, e * SHARPNESS_SLACK, args.max_blur_sigma * s);
-          blurSigmaComp.push({ time: sample.time, sigma: sigmaPng / s });
-        } else skipped.push(`${r48(sample.time)}s: the ring holds too few pixels`);
+          const plateGray = toGray(plate);
+          const ps2 = plate.width / comp.width;
+          ringEnergy.push({ time: sample.time, energy: laplacianEnergy(plateGray, ringSet.mask) });
+          const rs = edgeSpread(plateGray, ringSet.mask);
+          const ringSigma = rs.sigma === null ? null : rs.sigma / ps2;
+          ringSpread.push({ time: sample.time, sigma: ringSigma, edges: rs.edges });
+          if (ringSigma !== null && patchSpread.sigma !== null) blurSigmaComp.push({ time: sample.time, sigma: Math.min(args.max_blur_sigma, Math.sqrt(Math.max(0, ringSigma ** 2 - patchSpread.sigma ** 2))) });
+        } else skipped.push(`${r49(sample.time)}s: the ring holds too few pixels`);
         const sm = seamScore(toGray(comp2), ps, args.ring_px * s);
         if (sm.chunks > 0) seam.push({ time: sample.time, score: sm.score });
         await yieldLoop6();
       }
       if (renderedSamples === 0) throw new Error("no frame could be rendered within the budget");
-      return { blurSigmaComp, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
+      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
     }
   });
-  if (run.refused) return run.refused;
-  const tail = plateTail(run);
-  const body = run.value;
-  if (!body) return { op_id: run.opId, applied: true, ok: false, error: "measure_failed", message: run.bodyError ?? "the measurement did not run", ...tail };
-  const info = run.info;
+  if (run2.refused) return run2.refused;
+  const tail = plateTail(run2);
+  const body = run2.value;
+  if (!body) return { op_id: run2.opId, applied: true, ok: false, error: "measure_failed", message: run2.bodyError ?? "the measurement did not run", ...tail };
+  const info = run2.info;
   const notes = projectNotes(info);
   if (body.skipped.length) notes.push(`Skipped: ${body.skipped.join("; ")}`);
-  const prepSpeeds = run.prep.speeds;
+  const prepSpeeds = run2.prep.speeds;
   const shutter = args.shutter_angle ?? info.comp.shutter_angle ?? 180;
   const plan2 = {};
   const report2 = {};
   const ls = layerCompScale(info.layer);
   if (args.sharpness || args.edge) {
     if (Math.abs(ls.scale - 1) > 0.02) notes.push(`The patch layer is scaled to ${r311(ls.scale)}x in the comp (transform and parents), so the comp-pixel sigma and mask feather are divided by it before they are written (a part that is not planned, or a dry_run, writes nothing).`);
-    if (ls.pinned) notes.push("The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, and the pin's own scale (source quad to destination quad) is not measured, so the blur may be too strong or too weak by that scale. Check it by eye or use a transform-based placement.");
+    if (ls.pinned && ls.pinScale !== null) notes.push(`The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, so the pin's own scale (${r311(ls.pinScale)}: its quad's area against the layer's, at the comp's current time) is counted${ls.pinKeyed ? "; its points are animated, so a pin that shrinks or grows a lot over the shot gets one blur for all of it" : ""}.`);
+    else if (ls.pinned) notes.push("The patch layer has a pin effect: Gaussian Blur and Mask Feather work in the layer's own pixels before the pin, and the pin's own scale (source quad to destination quad) could not be read, so the blur may be too strong or too weak by that scale. Check it by eye or use a transform-based placement.");
     if (ls.keyed) notes.push("The patch layer's Scale (or a parent's) is animated or expression-driven: the scale at the comp's current time was used for the whole shot.");
   }
   if (args.sharpness) {
     const own = ownEffectIndex(info.layer, "blur", BLUR_EFFECT_NAME) !== null;
     const sig = body.blurSigmaComp;
-    const oldBlurriness = run.prep.oldBlurriness;
+    const oldBlurriness = run2.prep.oldBlurriness;
     const oldSigma = oldBlurriness !== null ? sigmaFromBlurriness(oldBlurriness) : 0;
     const sigLayer = sig.map((x) => x.sigma / ls.scale);
     const blurrinessAt = sigLayer.map((x) => blurrinessFromSigma(Math.hypot(oldSigma, x)));
     const spread = blurrinessAt.length ? Math.max(...blurrinessAt) - Math.min(...blurrinessAt) : 0;
     report2.sharpness = {
+      method: "edge_spread",
+      patch_edge_sigma_px: body.patchSpread.sigma === null ? null : r311(body.patchSpread.sigma),
+      patch_edges: body.patchSpread.edges,
+      ring_edge_sigma_px: body.ringSpread.map((x) => ({ time: r49(x.time), sigma: x.sigma === null ? null : r311(x.sigma), edges: x.edges })),
       patch_detail: r212(body.patchEnergy),
-      ring_detail: body.ringEnergy.map((x) => ({ time: r48(x.time), energy: r212(x.energy) })),
-      sigma_px: sig.map((x) => ({ time: r48(x.time), sigma: r311(x.sigma) })),
-      sigma_layer_px: sigLayer.map((x, i) => ({ time: r48(sig[i].time), sigma: r311(x) })),
+      ring_detail: body.ringEnergy.map((x) => ({ time: r49(x.time), energy: r212(x.energy) })),
+      sigma_px: sig.map((x) => ({ time: r49(x.time), sigma: r311(x.sigma) })),
+      sigma_layer_px: sigLayer.map((x, i) => ({ time: r49(sig[i].time), sigma: r311(x) })),
       layer_scale: r311(ls.scale),
       ...own ? { existing_blurriness_at_ref: oldBlurriness === null ? null : r311(oldBlurriness), existing_sigma_px: r311(oldSigma) } : {},
       blurriness: blurrinessAt.map(r212),
@@ -60657,19 +64430,23 @@ async function finishHandler(args, ctx) {
     if (sig.length > 0 && Math.max(...sigLayer) > 0.15 / ls.scale) {
       const keyed = sig.length > 1 && spread >= 1;
       const times2 = keyed ? sig.map((x) => x.time) : [sig[0].time];
-      const values = keyed ? blurrinessAt.map(r311) : [r311(median5(blurrinessAt))];
+      const values = keyed ? blurrinessAt.map(r311) : [r311(median9(blurrinessAt))];
       plan2.blur = { times: times2, values, replace_existing: args.replace_existing };
       if (own && oldBlurriness !== null) {
         notes.push(`The earlier sit-in blur (Blurriness ${r311(oldBlurriness)}, sigma ${r311(oldSigma)} px at the reference frame) was in the composite when the patch was measured, so the amount written is the square root of its square plus the extra sigma measured at each time, and it replaces the earlier blur.`);
       } else if (own) {
         notes.push("The earlier sit-in blur was in the composite when the patch was measured and its amount could not be read, so only the extra blur was written: the patch ends up sharper than needed. Run again to add more.");
       }
+    } else if (body.patchSpread.sigma === null || !body.ringSpread.some((x) => x.sigma !== null)) {
+      const why = body.patchSpread.sigma === null ? `the patch has no clean edge to read its blur from (${body.patchSpread.edges} found)` : "the plate round the patch has no clean edge to read its blur from (a smooth or glossy surface, or texture only)";
+      report2.sharpness = { ...report2.sharpness, result: `No blur: ${why}.` };
+      notes.push(`No sharpness blur was added: ${why}; texture alone cannot tell blur from a smoother surface. Look at it, or give the blur by hand.`);
     } else {
       report2.sharpness = { ...report2.sharpness, result: "The patch is not sharper than the plate's ring: no blur needed." };
     }
   }
   if (args.edge) {
-    report2.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r48(x.time), score: r212(x.score) })), worst: r212(body.worstSeam), limit: args.seam_max };
+    report2.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r49(x.time), score: r212(x.score) })), worst: r212(body.worstSeam), limit: args.seam_max };
     if (body.worstSeam > args.seam_max) {
       const masks = info.layer.masks;
       if (masks.length === 0) {
@@ -60698,7 +64475,7 @@ async function finishHandler(args, ctx) {
       report2.motion_blur = { result: "No track given: the motion of the shot is unknown, so motion blur is not matched." };
     } else {
       const lens = prepSpeeds.map((v) => blurLengthPx(v, shutter));
-      const stats = { shutter_angle: shutter, max_px: r212(lens.length ? Math.max(...lens) : 0), p95_px: r212(percentile2(lens, 0.95)), median_px: r212(median5(lens)), frames: lens.length };
+      const stats = { shutter_angle: shutter, max_px: r212(lens.length ? Math.max(...lens) : 0), p95_px: r212(percentile2(lens, 0.95)), median_px: r212(median9(lens)), frames: lens.length };
       report2.motion_blur = {
         ...stats,
         mover: info.layer.pinned ? "pin effect" : "layer transform",
@@ -60706,7 +64483,10 @@ async function finishHandler(args, ctx) {
         shutter_phase_note: "The comp's shutter phase is not changed and the plate's own phase cannot be measured; check it if the blur looks offset."
       };
       if (stats.p95_px >= 0.5) {
-        if (info.layer.pinned) {
+        const foreignBlur = info.layer.pinned ? info.layer.effects.find((e) => e.matchName === "CC Force Motion Blur" && e.name !== "Chroma force motion blur") : void 0;
+        if (foreignBlur) {
+          notes.push(`The layer already has CC Force Motion Blur ('${foreignBlur.name}', effect ${foreignBlur.index}): it blurs the pinned patch, so no second one is added.`);
+        } else if (info.layer.pinned) {
           plan2.force_motion_blur = { shutter_angle: shutter, replace_existing: args.replace_existing };
           notes.push("The patch is moved by a pin effect, which layer motion blur does not blur: CC Force Motion Blur is added after the pin (or re-apply the track with ae_track_apply mode transform_pin).");
         } else {
@@ -60736,7 +64516,7 @@ async function finishHandler(args, ctx) {
   if (plan2.layer_switches && Object.keys(plan2.layer_switches).length === 0) delete plan2.layer_switches;
   const header = {
     ok: true,
-    op_id: run.opId,
+    op_id: run2.opId,
     tool: toolName,
     dry_run: args.dry_run,
     layer: { index: info.layer.index, id: info.layer.id, name: info.layer.name },
@@ -60771,9 +64551,9 @@ async function finishHandler(args, ctx) {
   }
   const result = { ...header, applied: true, write: wrote, notes };
   try {
-    const afterImg = await compLease(ctx, toolName, `${label2} crops`, args.comp_id, { maxRenders: 2, maxSeconds: 30 }, async (snap) => snap(run.prep.refTime));
+    const afterImg = await compLease(ctx, toolName, `${label2} crops`, args.comp_id, { maxRenders: 2, maxSeconds: 30 }, async (snap) => snap(run2.prep.refTime));
     const s = afterImg.width / info.comp.width;
-    const polyRef = scalePoly2(run.prep.poly, s);
+    const polyRef = scalePoly2(run2.prep.poly, s);
     const cc = cropToBounds(afterImg, polygonBounds(polyRef), 8 * s + 6);
     if (cc && body.before) {
       const a = scaleNearest(body.before, body.before.width * 2, body.before.height * 2);
@@ -60789,7 +64569,7 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto20, fs54, path51, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, SHARPNESS_SLACK, ADD_GRAIN_CURVE, r212, r311, r48, errMessage11, yieldLoop6, clamp3, median5, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto20, fs54, path51, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
@@ -60821,7 +64601,6 @@ var init_patchfit = __esm({
     MAX_PLATE_LAYERS = 100;
     KEEP_STATES = 50;
     EIGHT_BIT_HALF = 0.5 / 255;
-    SHARPNESS_SLACK = 1.1;
     ADD_GRAIN_CURVE = [
       { size: 0.25, sigmaPerIntensity: 8.59, lag1: 0 },
       { size: 0.5, sigmaPerIntensity: 5.56, lag1: 0.254 },
@@ -60832,11 +64611,11 @@ var init_patchfit = __esm({
     ];
     r212 = (v) => Math.round(v * 100) / 100;
     r311 = (v) => Math.round(v * 1e3) / 1e3;
-    r48 = (v) => Math.round(v * 1e4) / 1e4;
+    r49 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage11 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop6 = () => new Promise((r) => setImmediate(r));
-    clamp3 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    median5 = (a) => {
+    clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    median9 = (a) => {
       if (a.length === 0) return 0;
       const s = Float64Array.from(a).sort();
       const m = s.length >> 1;
@@ -60846,6 +64625,9 @@ var init_patchfit = __esm({
     ENCODED_TO_LINEAR_EXPONENT = 2.2;
     scalePoly2 = (poly, s) => poly.map((p) => [p[0] * s, p[1] * s]);
     LOST_REASON = "the track lost the plate at this time";
+    lumaOf = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    excessIn = (r, g, b, dom) => dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
+    FACE_SHARE = 0.4;
     CHANNEL_KEYS = ["red", "green", "blue"];
     r4e = (v) => Math.round(v * 1e6) / 1e6;
     fail5 = (e) => ({ ok: false, error: e instanceof PlanarError ? e.code : "failed", message: errMessage11(e) });
@@ -60872,7 +64654,10 @@ var init_patchfit = __esm({
       end: external_exports.number().min(0).optional().describe("Last time of the range, seconds. Default the work area's end."),
       step: external_exports.number().int().min(1).max(1e3).default(1).describe("Measure every Nth frame (1 = every frame). The keys between are interpolated. At most 3000 frames in total."),
       ring_px: external_exports.number().min(3).max(200).default(12).describe("Width in comp pixels of the ring around the patch that is fitted. Default 12."),
-      ring_gap_px: external_exports.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring. Default 2."),
+      ring_gap_px: external_exports.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring (with measure 'inside': how far inside the region's edge the measure starts). Default 2."),
+      measure: external_exports.enum(["ring", "inside"]).default("ring").describe(
+        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections; one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
+      ),
       smooth_frames: external_exports.number().min(0).max(60).default(3).describe("Gaussian smoothing of the curves, in frames. Default 3; 0 keeps every wobble."),
       min_ring_visible: external_exports.number().min(0.1).max(1).default(0.4).describe("A frame where less of the ring than this is in view gets no key (interpolated) and is listed. Default 0.4."),
       effect: external_exports.enum(["levels", "exposure"]).default("levels").describe("levels: Levels (Individual Controls), per channel Input/Output Black/White. exposure: Exposure with Individual Channels, gain in stops; prefer it in linear projects."),
@@ -60923,7 +64708,7 @@ var init_patchfit = __esm({
       samples: external_exports.number().int().min(1).max(8).default(5).describe("Frames measured (two renders each: the composite and the plate). Default 5."),
       ring_px: external_exports.number().min(6).max(200).default(24).describe("Width in comp pixels of the plate ring the sharpness is measured in. Default 24."),
       ring_gap_px: external_exports.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring. Default 2."),
-      sharpness: external_exports.boolean().default(true).describe("Match the patch's sharpness to the plate's with a keyed or static Gaussian Blur."),
+      sharpness: external_exports.boolean().default(true).describe("Match the patch's sharpness to the plate's with a keyed or static Gaussian Blur, read from the clean edges on both sides (none is added where either side has no edge to read)."),
       edge: external_exports.boolean().default(true).describe("Raise the patch layer's mask feather (and keep expansion at half of it) when the seam is visible. Needs masks on the patch layer."),
       motion_blur: external_exports.boolean().default(true).describe("Match motion blur from the track's speed and the shutter: layer motion blur for a patch moved by its transform, CC Force Motion Blur for one moved by a pin."),
       quality: external_exports.boolean().default(true).describe("Set the patch layer's sampling quality to bicubic, frame blending off and quality best."),
@@ -60940,7 +64725,7 @@ var init_patchfit = __esm({
     MAX_RENDER_RETRIES = 3;
     meanAbsOf = (rows) => {
       const v = rows.filter((r) => r.mean_abs !== void 0).map((r) => r.mean_abs);
-      return v.length ? r48(mean(v)) : null;
+      return v.length ? r49(mean(v)) : null;
     };
     ERODE_PX = 2;
     sigmaMean = (s) => mean(s.spatial);
@@ -60952,7 +64737,7 @@ var init_patchfit = __esm({
     patchfitTools = [
       {
         name: "ae_patch_color_match",
-        description: "Removes the light drift that gives a frozen or cloned patch away, and makes any element (a sign, a screen insert, a CG object) follow the plate's changing light (clouds, flicker): the layer's colour follows the ring around it, relative to `ref_time`, whatever its own content (an element with other content than the plate followed within 0.2 levels of 255 in calibration). Renders the plate (the patch layer and `hide_layers` switched off in a temporary copy of the comp, removed again) on every frame or every `step`th (at most 3000), takes a ring just outside the patch region (moved per frame by the optional `track`) and fits per channel the gain and offset that map the ring at `ref_time` onto the ring at each frame, pixel-aligned through the track (least squares, 10% trimmed so a person walking through the ring does not skew it, clipped pixels left out). The curves are smoothed (`smooth_frames`), thinned to the keys linear interpolation needs (within 0.5/255) and keyed on a Levels (Individual Controls) effect (`effect: 'levels'`) or Exposure (`'exposure'`, gain in stops) named 'Chroma drift match' on the patch layer, placed before any pin. A frame with less than `min_ring_visible` of the ring in view, or the track lost, gets no key and is listed. Long shots are measured in chunks: when the render budget runs out the result has `continue_id` and the measured ring statistics are saved; call again with it, and the call that finishes writes the keys (one undo step) and, with `verify`, renders the composite on up to 8 frames and reports the seam colour difference before and after. `dry_run` returns the curves, the flicker of the shot (luma swing of the ring) and a gain graph PNG and writes nothing to the patch. The fits are on 8-bit colour-managed snapshots: in linear or 32 bpc projects the Levels mapping is approximate (the result says so and reports the project's bit depth and blending); prefer 'exposure' there. Curves and Color Stabilizer are not used (their data cannot be set by script). Parameter names are mapped at runtime and the table used is returned. " + AGENT_SAFETY_GUIDANCE,
+        description: "Removes the light drift that gives a frozen or cloned patch away, and makes any element (a sign, a screen insert, a CG object) follow the plate's changing light (clouds, flicker): the layer's colour follows the ring around it, relative to `ref_time`, whatever its own content (an element with other content than the plate followed within 0.2 levels of 255 in calibration). Renders the plate (the patch layer and `hide_layers` switched off in a temporary copy of the comp, removed again) on every frame or every `step`th (at most 3000), takes a ring just outside the patch region (moved per frame by the optional `track`) and fits per channel the gain and offset that map the ring at `ref_time` onto the ring at each frame, pixel-aligned through the track (least squares, 10% trimmed so a person walking through the ring does not skew it, clipped pixels left out). With `measure: 'inside'` it follows the light on the region itself instead: for an insert on a key-coloured screen or board whose own light changes as it turns (to and from the sun, under a lamp) while what is round it does not; only pixels that have the key colour in both frames count (a hand in front is left out), one gain serves the three channels, and the check renders the composite and compares its own light ratio with the measured one (verify.light_error). On HCW's green cloud the board ran from 0.68 (turned away) to 1.37 (facing the sun) while the trees round it held still. The curves are smoothed (`smooth_frames`), thinned to the keys linear interpolation needs (within 0.5/255) and keyed on a Levels (Individual Controls) effect (`effect: 'levels'`) or Exposure (`'exposure'`, gain in stops) named 'Chroma drift match' on the patch layer, placed before any pin. A frame with less than `min_ring_visible` of the ring in view, or the track lost, gets no key and is listed. Long shots are measured in chunks: when the render budget runs out the result has `continue_id` and the measured ring statistics are saved; call again with it, and the call that finishes writes the keys (one undo step) and, with `verify`, renders the composite on up to 8 frames and reports the seam colour difference before and after. `dry_run` returns the curves, the flicker of the shot (luma swing of the ring) and a gain graph PNG and writes nothing to the patch. The fits are on 8-bit colour-managed snapshots: in linear or 32 bpc projects the Levels mapping is approximate (the result says so and reports the project's bit depth and blending); prefer 'exposure' there. Curves and Color Stabilizer are not used (their data cannot be set by script). Parameter names are mapped at runtime and the table used is returned. " + AGENT_SAFETY_GUIDANCE,
         schema: AePatchColorMatchSchema,
         handler: async (args, ctx) => {
           try {
@@ -60978,7 +64763,7 @@ var init_patchfit = __esm({
       },
       {
         name: "ae_patch_finish",
-        description: "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: compares the Laplacian energy of the patch interior with the plate's in the ring on sampled frames and finds the Gaussian sigma that brings the patch to the plate's detail; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents' (the scale at the comp's current time); a pin effect's own scale and 3D or camera scale are not measured, and the result warns for a pinned layer. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " + AGENT_SAFETY_GUIDANCE,
+        description: "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " + AGENT_SAFETY_GUIDANCE,
         schema: AePatchFinishSchema,
         handler: async (args, ctx) => {
           try {
@@ -60993,130 +64778,331 @@ var init_patchfit = __esm({
   }
 });
 
-// src/tools/ext/screenrep.ts
-function sobel(g) {
-  const { width: w, height: h, data: d } = g;
-  const gx = new Float32Array(w * h);
-  const gy = new Float32Array(w * h);
-  const mag = new Float32Array(w * h);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      const a = d[i - w - 1];
-      const b = d[i - w];
-      const c = d[i - w + 1];
-      const l = d[i - 1];
-      const r = d[i + 1];
-      const e = d[i + w - 1];
-      const f = d[i + w];
-      const k = d[i + w + 1];
-      const sx = (c + 2 * r + k - (a + 2 * l + e)) / 8;
-      const sy = (e + 2 * f + k - (a + 2 * b + c)) / 8;
-      gx[i] = sx;
-      gy[i] = sy;
-      mag[i] = Math.hypot(sx, sy);
-    }
-  }
-  return { width: w, height: h, gx, gy, mag };
-}
-function bilinear2(a, w, h, x, y) {
-  const xc = clamp4(x, 0, w - 1.001);
-  const yc = clamp4(y, 0, h - 1.001);
-  const x0 = Math.floor(xc);
-  const y0 = Math.floor(yc);
-  const fx = xc - x0;
-  const fy = yc - y0;
-  const i = y0 * w + x0;
-  return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + w] * (1 - fx) + a[i + w + 1] * fx) * fy;
-}
-function scanSide(gr, a, b, outward, o) {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const steps = Math.max(8, Math.min(200, Math.floor(len / 2)));
-  const step3 = 0.5;
-  const S = Math.max(2, o.searchPx);
-  const n = Math.floor(2 * S / step3) + 1;
-  const prof = new Float64Array(n);
-  const points = [];
-  const strengths = [];
-  let competing = 0;
+// src/tools/ext/vanish.ts
+function edgelsRound(gray, quad) {
+  const gr = sobel2(boxBlurGray(boxBlurGray(gray, 1), 1));
   const { width: w, height: h } = gr;
-  for (let k = 0; k < steps; k++) {
-    const u = 0.1 + 0.8 * (k + 0.5) / steps;
-    const px = a[0] + (b[0] - a[0]) * u;
-    const py = a[1] + (b[1] - a[1]) * u;
-    let top = 0;
-    for (let j = 0; j < n; j++) {
-      const d2 = -S + j * step3;
-      const x = px + outward[0] * d2;
-      const y = py + outward[1] * d2;
-      if (x < 1 || y < 1 || x > w - 2 || y > h - 2) {
-        prof[j] = 0;
-        continue;
+  const xs = quad.map((p) => p[0]);
+  const ys = quad.map((p) => p[1]);
+  const mx = (Math.max(...xs) - Math.min(...xs)) * REACH;
+  const my = (Math.max(...ys) - Math.min(...ys)) * REACH;
+  const x0 = Math.max(3, Math.floor(Math.min(...xs) - mx));
+  const x1 = Math.min(w - 4, Math.ceil(Math.max(...xs) + mx));
+  const y0 = Math.max(3, Math.floor(Math.min(...ys) - my));
+  const y1 = Math.min(h - 4, Math.ceil(Math.max(...ys) + my));
+  const out = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * w + x;
+      if (gr.mag[i] < EDGEL_MIN) continue;
+      let a = 0;
+      let b = 0;
+      let c = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const j = i + dy * w + dx;
+          a += gr.gx[j] * gr.gx[j];
+          b += gr.gx[j] * gr.gy[j];
+          c += gr.gy[j] * gr.gy[j];
+        }
       }
-      const sx = bilinear2(gr.gx, w, h, x, y);
-      const sy = bilinear2(gr.gy, w, h, x, y);
-      prof[j] = Math.abs(sx * outward[0] + sy * outward[1]);
-      if (prof[j] > top) top = prof[j];
+      const tr = a + c;
+      const disc = Math.sqrt(((a - c) / 2) ** 2 + b * b);
+      const l1 = tr / 2 + disc;
+      const l2 = tr / 2 - disc;
+      if (l1 <= 0 || l2 > 0.1 * l1) continue;
+      const gAng = 0.5 * Math.atan2(2 * b, a - c);
+      out.push({ p: [x, y], d: [-Math.sin(gAng), Math.cos(gAng)], w: Math.sqrt(l1) });
     }
-    if (top < MIN_EDGE) continue;
-    const peaks = [];
-    for (let j = 1; j < n - 1; j++) {
-      if (prof[j] > prof[j - 1] && prof[j] >= prof[j + 1] && prof[j] >= 0.6 * top && prof[j] >= MIN_EDGE) peaks.push(j);
+  }
+  return out;
+}
+function offAngle(e, vp) {
+  let dx;
+  let dy;
+  if (Math.abs(vp[2]) < 1e-9) {
+    dx = vp[0];
+    dy = vp[1];
+  } else {
+    dx = vp[0] / vp[2] - e.p[0];
+    dy = vp[1] / vp[2] - e.p[1];
+  }
+  const n = Math.hypot(dx, dy);
+  if (n < 1e-9) return 0;
+  const c = Math.abs((dx * e.d[0] + dy * e.d[1]) / n);
+  return Math.acos(Math.min(1, c)) / RAD;
+}
+function familyPoint(edgels, seed = 1) {
+  if (edgels.length < MIN_EDGELS) return null;
+  const step3 = Math.max(1, Math.floor(edgels.length / MAX_EDGELS));
+  const es = edgels.filter((_, i) => i % step3 === 0);
+  let s = seed >>> 0 || 1;
+  const rnd = () => {
+    s = s * 1664525 + 1013904223 >>> 0;
+    return s / 4294967296;
+  };
+  let best = null;
+  for (let it = 0; it < 600; it++) {
+    const a = es[Math.floor(rnd() * es.length)];
+    const b = es[Math.floor(rnd() * es.length)];
+    if (Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) < 20) continue;
+    const vp2 = cross3(lineOf(a), lineOf(b));
+    const n = Math.hypot(vp2[0], vp2[1], vp2[2]);
+    if (n < 1e-12) continue;
+    const v = [vp2[0] / n, vp2[1] / n, vp2[2] / n];
+    let score = 0;
+    for (const e of es) if (offAngle(e, v) < VANISH_TOL_DEG) score += e.w;
+    if (!best || score > best.score) best = { vp: v, score };
+  }
+  if (!best) return null;
+  const inl = es.filter((e) => offAngle(e, best.vp) < VANISH_TOL_DEG);
+  const cx = es.reduce((a, e) => a + e.p[0], 0) / es.length;
+  const cy = es.reduce((a, e) => a + e.p[1], 0) / es.length;
+  const sc = 1e3;
+  const fromSphere = (th2, ph2) => {
+    const u = [Math.sin(th2) * Math.cos(ph2), Math.sin(th2) * Math.sin(ph2), Math.cos(th2)];
+    return [u[0] + cx * u[2] / sc, u[1] + cy * u[2] / sc, u[2] / sc];
+  };
+  const toSphere = (v) => {
+    let u = [v[0] - cx * v[2], v[1] - cy * v[2], v[2] * sc];
+    const n = Math.hypot(...u);
+    u = [u[0] / n, u[1] / n, u[2] / n];
+    if (u[2] < 0) u = [-u[0], -u[1], -u[2]];
+    return [Math.acos(Math.min(1, u[2])), Math.atan2(u[1], u[0])];
+  };
+  const cost = (th2, ph2) => {
+    const v = fromSphere(th2, ph2);
+    let c = 0;
+    for (const e of inl) c += e.w * Math.min(offAngle(e, v), VANISH_CAP_DEG) ** 2;
+    return c;
+  };
+  let [th, ph] = toSphere(best.vp);
+  let cur = cost(th, ph);
+  for (let step4 = 0.02; step4 > 1e-5; ) {
+    let moved = false;
+    for (const [dt, dp] of [[step4, 0], [-step4, 0], [0, step4], [0, -step4]]) {
+      const c = cost(th + dt, ph + dp);
+      if (c < cur) {
+        cur = c;
+        th += dt;
+        ph += dp;
+        moved = true;
+        break;
+      }
     }
-    if (peaks.length === 0) continue;
-    let pick5 = peaks[0];
-    if (o.prefer === "outer") pick5 = peaks[peaks.length - 1];
-    else if (o.prefer === "nearest") pick5 = peaks.reduce((best, j) => Math.abs(-S + j * step3) < Math.abs(-S + best * step3) ? j : best, peaks[0]);
-    if (peaks.some((j) => Math.abs(j - pick5) * step3 > 3)) competing++;
-    const l = prof[pick5 - 1];
-    const c = prof[pick5];
-    const r = prof[pick5 + 1];
-    const den = l - 2 * c + r;
-    const off = den < 0 ? clamp4(0.5 * (l - r) / den, -0.5, 0.5) : 0;
-    const d = -S + (pick5 + off) * step3;
-    points.push([px + outward[0] * d, py + outward[1] * d]);
-    strengths.push(c);
+    if (!moved) step4 /= 2;
   }
-  return { points, strengths, competing, found: points.length, expected: steps };
+  const vRaw = fromSphere(th, ph);
+  const vn = Math.hypot(...vRaw);
+  const vp = [vRaw[0] / vn, vRaw[1] / vn, vRaw[2] / vn];
+  const support = inl.length / es.length;
+  if (support < MIN_SUPPORT) return null;
+  return { vp, edgels: es.length, support: Math.round(support * 1e3) / 1e3 };
 }
-function totalLeastSquares(pts) {
-  const n = pts.length;
-  const cx = pts.reduce((s, p) => s + p[0], 0) / n;
-  const cy = pts.reduce((s, p) => s + p[1], 0) / n;
-  let sxx = 0;
-  let sxy = 0;
-  let syy = 0;
-  for (const p of pts) {
-    const dx = p[0] - cx;
-    const dy = p[1] - cy;
-    sxx += dx * dx;
-    sxy += dx * dy;
-    syy += dy * dy;
+function quadLines(gray, quad) {
+  const es = edgelsRound(gray, quad);
+  const across = (angleOf(quad[0], quad[1]) + angleOf(quad[3], quad[2])) / 2;
+  const down = (angleOf(quad[0], quad[3]) + angleOf(quad[1], quad[2])) / 2;
+  const fam = (dir) => es.filter((e) => dirDiff(Math.atan2(e.d[1], e.d[0]), dir) < FAMILY_DEG * RAD);
+  const a = familyPoint(fam(across), 7);
+  const d = familyPoint(fam(down), 11);
+  if (!a || !d) return { across: a, down: d, aligned: null, turn_deg: null };
+  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 1];
+  const sideLine = (i) => cross3(mid(quad[i], quad[(i + 1) % 4]), i % 2 === 0 ? a.vp : d.vp);
+  const L = [0, 1, 2, 3].map(sideLine);
+  const corners = [];
+  for (let k = 0; k < 4; k++) {
+    const p = cross3(L[(k + 3) % 4], L[k]);
+    if (Math.abs(p[2]) < 1e-12) return { across: a, down: d, aligned: null, turn_deg: null };
+    corners.push([p[0] / p[2], p[1] / p[2]]);
   }
-  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-  return { c: [cx, cy], dir: [Math.cos(ang), Math.sin(ang)] };
+  const turn = [0, 1, 2, 3].map((i) => Math.round(dirDiff(angleOf(quad[i], quad[(i + 1) % 4]), angleOf(corners[i], corners[(i + 1) % 4])) / RAD * 100) / 100);
+  return { across: a, down: d, aligned: corners, turn_deg: turn };
 }
-function fitLine(pts, tol = 1) {
-  if (pts.length < 6) return null;
-  let use = pts;
-  let line = totalLeastSquares(use);
-  for (let it = 0; it < 4; it++) {
-    const res = pts.map((p) => distToLine(p, line.c, line.dir));
-    const thr = Math.max(tol, 2.5 * 1.4826 * median6(res));
-    const next = pts.filter((_, i) => res[i] <= thr);
-    if (next.length < 6 || next.length === use.length) break;
-    use = next;
-    line = totalLeastSquares(use);
+var cross3, RAD, VANISH_TOL_DEG, VANISH_CAP_DEG, FAMILY_DEG, EDGEL_MIN, REACH, MIN_EDGELS, MIN_SUPPORT, MAX_EDGELS, lineOf, angleOf, dirDiff;
+var init_vanish = __esm({
+  "src/tools/ext/vanish.ts"() {
+    "use strict";
+    init_track();
+    init_edges();
+    cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    RAD = Math.PI / 180;
+    VANISH_TOL_DEG = 1.5;
+    VANISH_CAP_DEG = 3;
+    FAMILY_DEG = 22;
+    EDGEL_MIN = 12;
+    REACH = 0.25;
+    MIN_EDGELS = 150;
+    MIN_SUPPORT = 0.3;
+    MAX_EDGELS = 6e3;
+    lineOf = (e) => {
+      const l = cross3([e.p[0], e.p[1], 1], [e.p[0] + e.d[0], e.p[1] + e.d[1], 1]);
+      const n = Math.hypot(l[0], l[1]);
+      return [l[0] / n, l[1] / n, l[2] / n];
+    };
+    angleOf = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+    dirDiff = (a, b) => {
+      let d = Math.abs(a - b) % Math.PI;
+      if (d > Math.PI / 2) d = Math.PI - d;
+      return d;
+    };
   }
-  const rms = Math.sqrt(use.reduce((s, p) => s + distToLine(p, line.c, line.dir) ** 2, 0) / use.length);
-  return { c: line.c, dir: line.dir, inliers: use.length, total: pts.length, rms };
+});
+
+// src/tools/ext/perspective-math.ts
+function rectVectors(corners) {
+  if (corners.length !== 4) return null;
+  const [ul, ur, lr, ll] = corners;
+  const m1 = [ul[0], ul[1], 1];
+  const m2 = [ur[0], ur[1], 1];
+  const m3 = [ll[0], ll[1], 1];
+  const m4 = [lr[0], lr[1], 1];
+  const k2 = dot3(cross32(m1, m4), m3) / dot3(cross32(m2, m4), m3);
+  const k3 = dot3(cross32(m1, m4), m2) / dot3(cross32(m3, m4), m2);
+  if (!Number.isFinite(k2) || !Number.isFinite(k3)) return null;
+  return {
+    n2: [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]],
+    n3: [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]]
+  };
 }
-function intersectLines(a, b) {
-  const cr = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0];
-  if (Math.abs(cr) < 0.25) return null;
-  const t = ((b.c[0] - a.c[0]) * b.dir[1] - (b.c[1] - a.c[1]) * b.dir[0]) / cr;
-  return [a.c[0] + a.dir[0] * t, a.c[1] + a.dir[1] * t];
+function aspectAtFocal(v, principal, f) {
+  const [u0, v0] = principal;
+  const q = (n) => ((n[0] - u0 * n[2]) ** 2 + (n[1] - v0 * n[2]) ** 2) / (f * f) + n[2] * n[2];
+  return Math.sqrt(q(v.n2) / q(v.n3));
 }
+function focalForAspect(v, principal, aspect, lo, hi) {
+  const g = (f) => Math.log(aspectAtFocal(v, principal, f) / aspect);
+  let a = lo;
+  let b = hi;
+  let ga = g(a);
+  const gb2 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb2) || ga * gb2 > 0) return null;
+  for (let i = 0; i < 60; i++) {
+    const m = Math.sqrt(a * b);
+    const gm = g(m);
+    if (ga * gm <= 0) b = m;
+    else {
+      a = m;
+      ga = gm;
+    }
+  }
+  return Math.sqrt(a * b);
+}
+function solvePerspective2(quads, principal, frameWidth, knownAspect) {
+  const vs = quads.flatMap((q) => {
+    const v = rectVectors(q.corners);
+    return v ? [{ time: q.time, v }] : [];
+  });
+  if (!vs.length) return null;
+  const diag = Math.hypot(2 * principal[0], 2 * principal[1]);
+  const lo = 0.3 * diag;
+  const hi = 8 * diag;
+  const spreadAt = (f) => {
+    const as = vs.map((x) => aspectAtFocal(x.v, principal, f)).filter((a) => Number.isFinite(a) && a > 0);
+    if (!as.length) return { spread: Infinity, med: NaN, as };
+    const s = as.slice().sort((a, b) => a - b);
+    return { spread: s[s.length - 1] / s[0] - 1, med: s[s.length >> 1], as };
+  };
+  const N = 160;
+  let bestF = 0;
+  let best = Infinity;
+  const curve = [];
+  for (let i = 0; i <= N; i++) {
+    const f = lo * Math.pow(hi / lo, i / N);
+    const s = spreadAt(f).spread;
+    curve.push(s);
+    if (s < best) {
+      best = s;
+      bestF = f;
+    }
+  }
+  const ends = Math.min(curve[0], curve[N]);
+  let focal;
+  let source;
+  if (vs.length >= 3 && Number.isFinite(best) && best < 0.5 * ends && bestF > lo * 1.05 && bestF < hi / 1.05) {
+    focal = bestF;
+    source = "frames";
+  } else if (knownAspect && knownAspect > 0) {
+    const fs72 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs72.length) {
+      focal = fs72[fs72.length >> 1];
+      source = "known_aspect";
+    } else {
+      focal = Math.max(1, frameWidth);
+      source = "assumed";
+    }
+  } else {
+    focal = Math.max(1, frameWidth);
+    source = "assumed";
+  }
+  const at = spreadAt(focal);
+  const per = vs.map((x) => ({ time: x.time, aspect: aspectAtFocal(x.v, principal, focal) }));
+  let worst = null;
+  for (const p of per) if (!worst || Math.abs(Math.log(p.aspect / at.med)) > Math.abs(Math.log(worst.aspect / at.med))) worst = p;
+  const rangeAt = (f) => spreadAt(f).med;
+  const range = source === "assumed" ? [rangeAt(focal / 2), rangeAt(focal * 2)].sort((a, b) => a - b) : [at.med, at.med];
+  const known = source !== "assumed";
+  return {
+    frames: vs.length,
+    focal_px: known ? focal : null,
+    focal_source: source,
+    aspect: at.med,
+    aspect_range: range,
+    aspect_spread: at.spread,
+    consistent: at.spread <= PERSPECTIVE_CONSISTENT,
+    fov_h_deg: known ? 2 * Math.atan(frameWidth / 2 / focal) * 180 / Math.PI : null,
+    focal_mm_full_frame: known ? focal * 36 / frameWidth : null,
+    worst,
+    per_frame: per
+  };
+}
+function fitQuadToAspect(corners, principal, f, aspect) {
+  const [ul, ur, lr, ll] = corners;
+  const h = (p) => [p[0], p[1], 1];
+  const top = cross32(h(ul), h(ur));
+  const bottom = cross32(h(ll), h(lr));
+  const right = cross32(h(ur), h(lr));
+  let vp = cross32(top, bottom);
+  if (Math.abs(vp[2]) < 1e-9 * Math.hypot(vp[0], vp[1])) vp = [ur[0] - ul[0], ur[1] - ul[1], 0];
+  const quadAt = (s) => {
+    const l = [ul[0] + s * (ll[0] - ul[0]), ul[1] + s * (ll[1] - ul[1])];
+    const r = cross32(cross32(h(l), vp), right);
+    if (Math.abs(r[2]) < 1e-12) return null;
+    return [ul, ur, [r[0] / r[2], r[1] / r[2]], l];
+  };
+  const g = (s) => {
+    const q = quadAt(s);
+    const v = q ? rectVectors(q) : null;
+    return v ? Math.log(aspectAtFocal(v, principal, f) / aspect) : NaN;
+  };
+  let a = 0.2;
+  let b = 5;
+  let ga = g(a);
+  const gb2 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb2) || ga * gb2 > 0) return null;
+  for (let i = 0; i < 60; i++) {
+    const m = Math.sqrt(a * b);
+    const gm = g(m);
+    if (!Number.isFinite(gm)) return null;
+    if (ga * gm <= 0) b = m;
+    else {
+      a = m;
+      ga = gm;
+    }
+  }
+  return quadAt(Math.sqrt(a * b));
+}
+var cross32, dot3, PERSPECTIVE_CONSISTENT;
+var init_perspective_math = __esm({
+  "src/tools/ext/perspective-math.ts"() {
+    "use strict";
+    cross32 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    PERSPECTIVE_CONSISTENT = 0.03;
+  }
+});
+
+// src/tools/ext/screenrep.ts
 function cornerPeak(gr, cx, cy, r) {
   const { width: w, height: h, gx, gy } = gr;
   const margin = 3;
@@ -61145,7 +65131,7 @@ function cornerPeak(gr, cx, cy, r) {
   return best && best.score >= MIN_CORNER_SCORE ? best : null;
 }
 function snapQuad(gray, guesses, o) {
-  const gr = sobel(gray);
+  const gr = sobel2(o.edgeImage ?? gray);
   const cx = mean2(guesses.map((p) => p[0]));
   const cy = mean2(guesses.map((p) => p[1]));
   const sides = [];
@@ -61217,7 +65203,7 @@ function snapQuad(gray, guesses, o) {
       if (competing > 0.3) confidence *= 0.65;
       if (Math.hypot(snapped[0] - g[0], snapped[1] - g[1]) > o.searchPx) confidence *= 0.7;
     } else if (method === "corner_response") {
-      confidence = clamp4(0.15 + 0.2 * Math.min(1, (cornerScore ?? 0) / 600), 0, 0.35);
+      confidence = clamp5(0.15 + 0.2 * Math.min(1, (cornerScore ?? 0) / 600), 0, 0.35);
     }
     const patch = extractPatch(gray, snapped[0], snapped[1], o.patchSize);
     const std = patch ? makeTemplate2(patch).std : null;
@@ -61234,10 +65220,312 @@ function snapQuad(gray, guesses, o) {
       corner_agrees: agrees,
       template_std: std,
       trackable: std !== null && std >= 3,
-      confidence: r213(clamp4(confidence, 0, 1))
+      confidence: r213(clamp5(confidence, 0, 1))
     };
   });
   return { corners, sides };
+}
+function keyQuadFit(strength, guesses, opts = {}) {
+  const minShare = opts.minShare ?? KEY_QUAD_MIN_SHARE;
+  const { width: w, height: h, data: d } = strength;
+  const cx = mean2(guesses.map((p) => p[0]));
+  const cy = mean2(guesses.map((p) => p[1]));
+  const inner = guesses.map((p) => [cx + (p[0] - cx) * 0.5, cy + (p[1] - cy) * 0.5]);
+  let vals = [];
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(h - 1, Math.ceil(Math.max(...ys))); y += 2) {
+    for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(w - 1, Math.ceil(Math.max(...xs))); x += 2) vals.push(d[y * w + x]);
+  }
+  const shown = [];
+  let partial = false;
+  if (vals.length < 50) {
+    partial = true;
+    const gx = guesses.map((p) => p[0]);
+    const gy = guesses.map((p) => p[1]);
+    for (let y = Math.max(0, Math.floor(Math.min(...gy))); y <= Math.min(h - 1, Math.ceil(Math.max(...gy))); y += 2) {
+      for (let x = Math.max(0, Math.floor(Math.min(...gx))); x <= Math.min(w - 1, Math.ceil(Math.max(...gx))); x += 2) {
+        if (insideConvex(guesses, [x, y])) shown.push(y * w + x);
+      }
+    }
+    vals = shown.map((i) => d[i]);
+    if (vals.length < 50) return null;
+  }
+  vals.sort((a, b) => a - b);
+  const keyLevel2 = vals[partial ? Math.floor(0.75 * vals.length) : vals.length >> 1];
+  if (!(keyLevel2 > 0)) return null;
+  const thr = 0.5 * keyLevel2;
+  const region = new Uint8Array(w * h);
+  let seed = -1;
+  for (let r = 0; r < 60 && seed < 0; r++) {
+    for (let dy = -r; dy <= r && seed < 0; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = Math.round(cx) + dx;
+        const y = Math.round(cy) + dy;
+        if (x >= 0 && y >= 0 && x < w && y < h && d[y * w + x] >= thr) {
+          seed = y * w + x;
+          break;
+        }
+      }
+    }
+  }
+  if (seed < 0 && partial) {
+    let best = Infinity;
+    for (const i of shown) {
+      if (d[i] < thr) continue;
+      const dd = Math.hypot(i % w - cx, Math.floor(i / w) - cy);
+      if (dd < best) {
+        best = dd;
+        seed = i;
+      }
+    }
+  }
+  if (seed < 0) return null;
+  const stack = [seed];
+  region[seed] = 1;
+  while (stack.length) {
+    const p = stack.pop();
+    const x = p % w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || region[q] || d[q] < thr) continue;
+      region[q] = 1;
+      stack.push(q);
+    }
+  }
+  const inRegion2 = (x, y) => {
+    const xi = Math.round(x);
+    const yi = Math.round(y);
+    return xi >= 0 && yi >= 0 && xi < w && yi < h && region[yi * w + xi] === 1;
+  };
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const reach = 2 * Math.max(...guesses.map((p, i) => Math.hypot(guesses[(i + 1) % 4][0] - p[0], guesses[(i + 1) % 4][1] - p[1])));
+  const rnd = (() => {
+    let a = 2654435769 >>> 0;
+    return () => {
+      a = a + 1831565813 >>> 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  })();
+  const sides = [];
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = guesses[i];
+    const b = guesses[(i + 1) % 4];
+    const c = guesses[(i + 2) % 4];
+    const e = guesses[(i + 3) % 4];
+    const pts = [];
+    for (let k = 0; k < KEY_QUAD_RAYS; k++) {
+      const t = (1 - KEY_QUAD_SPAN) / 2 + KEY_QUAD_SPAN * (k + 0.5) / KEY_QUAD_RAYS;
+      const onSide = lerp(a, b, t);
+      const opposite = lerp(e, c, t);
+      const from = lerp(onSide, opposite, 0.9);
+      const dx = onSide[0] - opposite[0];
+      const dy = onSide[1] - opposite[1];
+      const len = Math.hypot(dx, dy);
+      if (len < 4) continue;
+      let last = null;
+      let entered = false;
+      for (let s = 0; s < reach; s += 0.5) {
+        const x = from[0] + dx / len * s;
+        const y = from[1] + dy / len * s;
+        if (x < 0 || y < 0 || x > w - 1 || y > h - 1) {
+          if (entered) break;
+          continue;
+        }
+        entered = true;
+        if (inRegion2(x, y)) last = [x, y];
+      }
+      if (last && last[0] >= 1 && last[1] >= 1 && last[0] <= w - 2 && last[1] <= h - 2) pts.push([last[0] + dx / len * 0.25, last[1] + dy / len * 0.25]);
+    }
+    let bestIn = [];
+    for (let it = 0; it < 300 && pts.length >= 2; it++) {
+      const p = pts[Math.floor(rnd() * pts.length)];
+      const q = pts[Math.floor(rnd() * pts.length)];
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (ll < 8) continue;
+      const nx = -(q[1] - p[1]) / ll;
+      const ny = (q[0] - p[0]) / ll;
+      const inl = pts.filter((r) => Math.abs((r[0] - p[0]) * nx + (r[1] - p[1]) * ny) <= KEY_QUAD_TOL);
+      if (inl.length > bestIn.length) bestIn = inl;
+    }
+    const line = pts.length >= KEY_QUAD_MIN_RAYS && bestIn.length >= Math.max(KEY_QUAD_MIN_RAYS, minShare * pts.length) ? fitLine(bestIn, KEY_QUAD_TOL) : null;
+    lines.push(line);
+    sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r213(line.rms) : null });
+  }
+  const absent = lines.map((l, i) => l ? -1 : i).filter((i) => i >= 0);
+  if (absent.length > 1) return { corners: null, sides, lines };
+  const corners = [];
+  for (let i = 0; i < 4; i++) {
+    const a = lines[(i + 3) % 4];
+    const b = lines[i];
+    if (a && b) {
+      const m = intersectLines(a, b);
+      if (!m) return { corners: null, sides, lines };
+      corners.push(m);
+    } else {
+      const l = a ?? b;
+      const g = guesses[i];
+      const t = (g[0] - l.c[0]) * l.dir[0] + (g[1] - l.c[1]) * l.dir[1];
+      corners.push([l.c[0] + l.dir[0] * t, l.c[1] + l.dir[1] * t]);
+    }
+  }
+  return absent.length ? { corners, sides, lines, missing: absent[0] } : { corners, sides, lines };
+}
+function sideEdgeBand(quad, scale = 1) {
+  const shortest = Math.min(...quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1])));
+  return clamp5(SIDE_EDGE_BAND * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
+}
+function quadSideEdges(gray, quad, band) {
+  const gr = sobel2(gray);
+  const { width: w, height: h } = gr;
+  const cx = mean2(quad.map((p) => p[0]));
+  const cy = mean2(quad.map((p) => p[1]));
+  const K = SIDE_EDGE_SAMPLES;
+  const us = Array.from({ length: K }, (_, k) => (1 - SIDE_EDGE_SPAN) / 2 + SIDE_EDGE_SPAN * (k + 0.5) / K);
+  const g = new Float64Array(K);
+  const kth = Math.floor((1 - SIDE_EDGE_KEEP) * K);
+  const B = Math.max(1, Math.round(band));
+  const sides = [];
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i];
+    const b = quad[(i + 1) % 4];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let n = len > 0 ? [(b[1] - a[1]) / len, -(b[0] - a[0]) / len] : [0, 0];
+    if (((a[0] + b[0]) / 2 - cx) * n[0] + ((a[1] + b[1]) / 2 - cy) * n[1] < 0) n = [-n[0], -n[1]];
+    const none = (reason, own = 0, strength = 0) => ({ status: "none", reason, own: r213(own), strength: r213(strength), offsets: [0, 0], line: null });
+    if (len < 16) {
+      sides.push(none("faint"));
+      continue;
+    }
+    const ends = (da, db) => [
+      [a[0] + n[0] * da, a[1] + n[1] * da],
+      [b[0] + n[0] * db, b[1] + n[1] * db]
+    ];
+    const score = (da, db) => {
+      const [p, q] = ends(da, db);
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const mx = (q[1] - p[1]) / ll;
+      const my = -(q[0] - p[0]) / ll;
+      for (let k = 0; k < K; k++) {
+        const x = p[0] + (q[0] - p[0]) * us[k];
+        const y = p[1] + (q[1] - p[1]) * us[k];
+        g[k] = x < 1 || y < 1 || x > w - 2 || y > h - 2 ? 0 : bilinear(gr.gx, w, h, x, y) * mx + bilinear(gr.gy, w, h, x, y) * my;
+      }
+      const s = Array.from(g).sort((u, v) => u - v);
+      return Math.max(0, s[kth], -s[K - 1 - kth]);
+    };
+    let inside = 0;
+    for (const u of us) {
+      const x = a[0] + (b[0] - a[0]) * u;
+      const y = a[1] + (b[1] - a[1]) * u;
+      if (x >= 1 && y >= 1 && x <= w - 2 && y <= h - 2) inside++;
+    }
+    if (inside < 0.6 * K) {
+      sides.push(none("outside"));
+      continue;
+    }
+    const N = 2 * B + 1;
+    const grid = new Float64Array(N * N);
+    for (let ia = 0; ia < N; ia++) for (let ib = 0; ib < N; ib++) grid[ia * N + ib] = score(ia - B, ib - B);
+    const refine = (da, db, s) => {
+      let best = { da, db, s };
+      for (let ea = -0.75; ea <= 0.75; ea += 0.25) {
+        for (let eb = -0.75; eb <= 0.75; eb += 0.25) {
+          const v = score(da + ea, db + eb);
+          if (v > best.s) best = { da: da + ea, db: db + eb, s: v };
+        }
+      }
+      return best;
+    };
+    let topS = 0;
+    for (const v of grid) topS = Math.max(topS, v);
+    const ownS = (() => {
+      let m = 0;
+      for (let ia = 0; ia < N; ia++) for (let ib = 0; ib < N; ib++) if (Math.abs(ia - B) <= SIDE_EDGE_ON_PX && Math.abs(ib - B) <= SIDE_EDGE_ON_PX) m = Math.max(m, grid[ia * N + ib]);
+      return m;
+    })();
+    if (topS < SIDE_EDGE_MIN) {
+      sides.push(none("faint", ownS, topS));
+      continue;
+    }
+    const floor = Math.max(SIDE_EDGE_MIN, SIDE_EDGE_OWN_SHARE * topS);
+    const peaks = [];
+    for (let ia = 0; ia < N; ia++) {
+      for (let ib = 0; ib < N; ib++) {
+        const v = grid[ia * N + ib];
+        if (v < floor) continue;
+        let peak = true;
+        for (let ea = -1; ea <= 1 && peak; ea++) {
+          for (let eb = -1; eb <= 1; eb++) {
+            const ja = ia + ea;
+            const jb = ib + eb;
+            if ((ea || eb) && ja >= 0 && jb >= 0 && ja < N && jb < N && grid[ja * N + jb] > v) {
+              peak = false;
+              break;
+            }
+          }
+        }
+        if (peak) peaks.push(refine(ia - B, ib - B, v));
+      }
+    }
+    const far = (c) => Math.max(Math.abs(c.da), Math.abs(c.db));
+    const edge = peaks.reduce((m, c) => far(c) < far(m) ? c : m, peaks[0]);
+    const lineOf2 = (c) => {
+      const [p, q] = ends(c.da, c.db);
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], dir: [(q[0] - p[0]) / ll, (q[1] - p[1]) / ll], inliers: K, total: K, rms: 0 };
+    };
+    const out = { own: r213(ownS), strength: r213(topS), offsets: [r213(edge.da), r213(edge.db)] };
+    const rival = peaks.some((c) => Math.abs(c.da - edge.da) > SIDE_EDGE_APART && Math.abs(c.db - edge.db) > SIDE_EDGE_APART && c.s >= SIDE_EDGE_RIVAL * edge.s);
+    if (far(edge) <= SIDE_EDGE_ON_PX) {
+      sides.push({ status: "on_edge", ...out, line: lineOf2(edge), ...rival ? { rival: true } : {} });
+      continue;
+    }
+    if (rival) {
+      sides.push(none("rival", ownS, topS));
+      continue;
+    }
+    sides.push({ status: "off", ...out, line: lineOf2(edge) });
+  }
+  const corners = quad.map((p, k) => {
+    const prev = sides[(k + 3) % 4];
+    const next = sides[k];
+    if (prev.line && next.line) {
+      const m = intersectLines(prev.line, next.line);
+      if (m) return { at: [r213(m[0]), r213(m[1])], off_px: r213(Math.hypot(m[0] - p[0], m[1] - p[1])) };
+    }
+    const known = [prev.status !== "none" ? Math.abs(prev.offsets[1]) : null, next.status !== "none" ? Math.abs(next.offsets[0]) : null].filter((v) => v !== null);
+    return { at: null, off_px: known.length ? r213(Math.max(...known)) : null };
+  });
+  const on = sides.filter((s) => s.status === "on_edge").length;
+  const clear = sides.filter((s) => s.status !== "none").length;
+  return { sides, corners, judged: on >= SIDE_EDGE_JUDGE_ON && clear >= SIDE_EDGE_JUDGE_CLEAR };
+}
+function perspectiveOut(p) {
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    frames: p.frames,
+    focal_px: p.focal_px === null ? null : Math.round(p.focal_px),
+    focal_source: p.focal_source,
+    fov_h_deg: p.fov_h_deg === null ? null : Math.round(p.fov_h_deg * 10) / 10,
+    focal_mm_full_frame: p.focal_mm_full_frame === null ? null : Math.round(p.focal_mm_full_frame * 10) / 10,
+    aspect: r314(p.aspect),
+    ...p.focal_source === "assumed" ? { aspect_range: [r314(p.aspect_range[0]), r314(p.aspect_range[1])] } : {},
+    ...p.frames >= 3 ? { aspect_spread_pct: Math.round(p.aspect_spread * 1e3) / 10, consistent: p.consistent, ...p.worst ? { worst: { time: Math.round(p.worst.time * 1e4) / 1e4, aspect: r314(p.worst.aspect) } } : {} } : {}
+  };
+}
+function perspectiveNotes(p, insertAspect) {
+  const notes = [];
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  if (p.focal_source === "frames") notes.push(`The corners over ${p.frames} frames agree on one lens: ${Math.round(p.focal_px)} px (${Math.round(p.fov_h_deg * 10) / 10} degrees across, ${Math.round(p.focal_mm_full_frame)} mm full-frame), at which the surface is ${r314(p.aspect)} wide for 1 high.`);
+  else if (p.focal_source === "known_aspect") notes.push(`With the surface ${r314(insertAspect)} wide for 1 high, the lens is ${Math.round(p.focal_px)} px (${Math.round(p.fov_h_deg * 10) / 10} degrees across, ${Math.round(p.focal_mm_full_frame)} mm full-frame).`);
+  else notes.push(`The corners do not tell the lens (one pair of sides runs nearly parallel in every frame): at a normal lens the surface is ${r314(p.aspect)} wide for 1 high, ${r314(p.aspect_range[0])}-${r314(p.aspect_range[1])} for half to double that focal length. Give insert_aspect when the panel's ratio is known.`);
+  if (p.frames >= 3 && !p.consistent) notes.push(`The corners do not hold as one rectangle over the shot: their proportions drift ${Math.round(p.aspect_spread * 1e3) / 10}% (over ${Math.round(PERSPECTIVE_CONSISTENT * 100)}% is more than a track's noise), worst at ${Math.round(p.worst.time * 100) / 100} s. A corner is off, or the track slips there.`);
+  if (insertAspect && p.focal_source === "frames" && Math.abs(p.aspect / insertAspect - 1) > PERSPECTIVE_ASPECT_NOTE) notes.push(`The insert is ${r314(insertAspect)} wide for 1 high but the corners make the surface ${r314(p.aspect)}: either a corner is off or the insert would be stretched ${Math.round(Math.abs(p.aspect / insertAspect - 1) * 100)}%.`);
+  return notes;
 }
 function nearestCommonRatio(aspect) {
   let best = null;
@@ -61268,8 +65556,8 @@ function estimateAspect(corners, principal) {
     edge_ratio: edgeRatio,
     common_ratio: nearestCommonRatio(edgeRatio)
   });
-  const k2 = dot3(cross3(m1, m4), m3) / dot3(cross3(m2, m4), m3);
-  const k3 = dot3(cross3(m1, m4), m2) / dot3(cross3(m3, m4), m2);
+  const k2 = dot32(cross33(m1, m4), m3) / dot32(cross33(m2, m4), m3);
+  const k3 = dot32(cross33(m1, m4), m2) / dot32(cross33(m3, m4), m2);
   if (!Number.isFinite(k2) || !Number.isFinite(k3)) return plain2("edge_lengths");
   const n2 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]];
   const n3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]];
@@ -61321,6 +65609,18 @@ function quadMetrics(c) {
     area_px: polygonArea(c),
     edge_lengths_px: c.map((p, i) => r213(Math.hypot(c[(i + 1) % 4][0] - p[0], c[(i + 1) % 4][1] - p[1])))
   };
+}
+function expandQuad(q, pct3) {
+  if (!(pct3 !== 0)) return q.map((p) => [p[0], p[1]]);
+  const e = pct3 / 100;
+  const unit = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const sol = solveModel("perspective", unit, q);
+  if (sol) {
+    const grown = [[-e, -e], [1 + e, -e], [1 + e, 1 + e], [-e, 1 + e]];
+    const out = grown.map((u) => applyH(sol.H, u));
+    if (out.every((p) => p !== null)) return out;
+  }
+  return scaleQuad(q, 1 + 2 * e);
 }
 function scaleQuad(q, k) {
   const cx = mean2(q.map((p) => p[0]));
@@ -61408,6 +65708,27 @@ function lumaQuantiles(img, mask, qs, opts = {}) {
   });
   return { values, pixels: total2 };
 }
+function isKeyHue(rgb) {
+  const [r, g, b] = rgb;
+  return g >= b && g > 1.15 * r || b > g && b > 1.15 * r;
+}
+function whiteShare(img, mask, white) {
+  let n = 0;
+  let k = 0;
+  for (let p = 0; p < img.width * img.height; p++) {
+    if (mask[p] < 0.5) continue;
+    const i = p * 4;
+    const r = img.data[i];
+    const g = img.data[i + 1];
+    const b = img.data[i + 2];
+    n++;
+    const y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    if (y >= WHITE_NEAR * white && mx > 0 && (mx - mn) / mx <= WHITE_NEUTRAL) k++;
+  }
+  return n ? k / n : 0;
+}
 function quadEdgeSigma(gray, quadImg, scale) {
   const half = 6;
   const step3 = 0.5;
@@ -61437,7 +65758,7 @@ function quadEdgeSigma(gray, quadImg, scale) {
       const prof = new Float64Array(n);
       for (let j = 0; j < n; j++) {
         const d = -half + j * step3;
-        prof[j] = bilinear2(gray.data, w, h, px + nx * d, py + ny * d);
+        prof[j] = bilinear(gray.data, w, h, px + nx * d, py + ny * d);
       }
       let jm = -1;
       let best = 0;
@@ -61491,16 +65812,16 @@ function quadEdgeSigma(gray, quadImg, scale) {
 }
 function planLevels(m) {
   const notes = [];
-  let outBlack = clamp4(m.plateBlack, 0, 1);
+  let outBlack = clamp5(m.plateBlack, 0, 1);
   if (outBlack > 0.5) {
     outBlack = 0.5;
     notes.push(`The plate's measured screen black (${r312(m.plateBlack)}) is over 0.5, which is a picture, not a black level: Output Black was capped at 0.5.`);
   }
-  let inBlack = clamp4(m.insertBlack, 0, 0.5);
-  let inWhite = clamp4(m.insertWhite, 0, 1);
+  let inBlack = clamp5(m.insertBlack, 0, 0.5);
+  let inWhite = clamp5(m.insertWhite, 0, 1);
   if (inWhite < inBlack + 0.25) inWhite = 1;
   let outWhite = 1;
-  if (m.whiteMode === "match") outWhite = clamp4(m.plateWhite, outBlack + 0.25, 1);
+  if (m.whiteMode === "match") outWhite = clamp5(m.plateWhite, outBlack + 0.25, 1);
   const conv = (v) => m.linear ? srgbToLinear(v) : v;
   const plan2 = { in_black: conv(inBlack), in_white: conv(inWhite), out_black: conv(outBlack), out_white: conv(outWhite) };
   if (m.linear) notes.push("The working space is linearized: the sRGB-encoded measurements were converted to linear light for Levels.");
@@ -61526,11 +65847,87 @@ function insertCompSize(src, aspect, fit) {
     h = src.height;
     w = h * aspect;
   }
-  return [clamp4(Math.round(w), 4, 3e4), clamp4(Math.round(h), 4, 3e4)];
+  return [clamp5(Math.round(w), 4, 3e4), clamp5(Math.round(h), 4, 3e4)];
+}
+function extrapolateExits(frames, quad, compSize, fps, maxFrames) {
+  const out = frames.map((f) => ({ ...f }));
+  if (maxFrames <= 0) return { frames: out, lead: 0, trail: 0 };
+  const key = (t) => Math.round(t * fps);
+  const byK = new Map(out.map((f, i) => [key(f.time), i]));
+  const solved = out.filter((f) => f.ok && f.H).sort((a, b) => a.time - b.time);
+  if (solved.length < 2) return { frames: out, lead: 0, trail: 0 };
+  const [W, H] = compSize;
+  const box = (Hm) => {
+    const p = quad.map((c) => applyH(Hm, c));
+    if (p.some((q) => q === null)) return null;
+    const xs = p.map((q) => q[0]);
+    const ys = p.map((q) => q[1]);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  };
+  const inFrame = (b) => b.x1 > 0 && b.x0 < W && b.y1 > 0 && b.y0 < H;
+  const run2 = (dir) => {
+    const B = dir === 1 ? solved[solved.length - 1] : solved[0];
+    const A = dir === 1 ? solved[solved.length - 2] : solved[1];
+    if (Math.abs(key(B.time) - key(A.time)) !== 1) return 0;
+    const Ai = invertH(A.H);
+    if (!Ai) return 0;
+    const V = mulH(B.H, Ai);
+    const bB = box(B.H);
+    const bA = box(A.H);
+    if (!bB || !bA) return 0;
+    const dx = (bB.x0 + bB.x1 - bA.x0 - bA.x1) / 2;
+    const dy = (bB.y0 + bB.y1 - bA.y0 - bA.y1) / 2;
+    const step3 = Math.max(Math.hypot(dx, dy), 1);
+    const leaving = dx < 0 && bB.x0 < 3 * step3 || dx > 0 && bB.x1 > W - 3 * step3 || dy < 0 && bB.y0 < 3 * step3 || dy > 0 && bB.y1 > H - 3 * step3;
+    if (!leaving) return 0;
+    let Hc = B.H;
+    let added = 0;
+    for (let k = 1; k <= maxFrames; k++) {
+      const idx2 = byK.get(key(B.time) + dir * k);
+      if (idx2 === void 0) break;
+      const f = out[idx2];
+      if (f.ok && f.H) break;
+      Hc = mulH(V, Hc).map((v, _i, arr) => v / arr[8]);
+      const b = box(Hc);
+      if (!b) break;
+      out[idx2] = { ...f, ok: true, H: Hc, note: `followed out of frame at the last solved frame's speed (the surface leaves the frame there; ${f.note ? `the track: ${f.note}` : "not solved by the track"})` };
+      added++;
+      if (!inFrame(b)) break;
+    }
+    return added;
+  };
+  const trail = run2(1);
+  const lead = run2(-1);
+  return { frames: out, lead, trail };
+}
+function shapeMaskOf(poly, insertSize, corners, expansionPct, growPx) {
+  const src = [
+    [0, 0],
+    [insertSize[0], 0],
+    [insertSize[0], insertSize[1]],
+    [0, insertSize[1]]
+  ];
+  const G = solveModel("perspective", src, expandQuad(corners, expansionPct));
+  const Gi = G ? invertH(G.H) : null;
+  if (!Gi) return null;
+  const verts = poly.map((p) => applyH(Gi, p));
+  if (verts.some((p) => p === null)) return null;
+  const c = [poly.reduce((s2, p) => s2 + p[0], 0) / poly.length, poly.reduce((s2, p) => s2 + p[1], 0) / poly.length];
+  const J = jacobianAt(Gi, c);
+  const s = J ? Math.sqrt(Math.abs(J[0] * J[3] - J[1] * J[2])) : 1;
+  const grow = r213(growPx * s);
+  return { vertices: verts.map((p) => [r213(p[0]), r213(p[1])]), expansion: grow, feather: grow };
+}
+function insertLayerMatrix(insertSize, compSize, compPar = 1) {
+  const anchor = [insertSize[0] / 2, insertSize[1] / 2];
+  const k = compPar > 0 ? 1 / compPar : 1;
+  return [k, 0, compSize[0] / 2 - k * anchor[0], 0, 1, compSize[1] / 2 - anchor[1], 0, 0, 1];
 }
 function buildInsertKeys(a) {
   const anchor = [a.insertSize[0] / 2, a.insertSize[1] / 2];
-  const M0 = layerMatrix({ anchor, position: [a.compSize[0] / 2, a.compSize[1] / 2], scale_pct: [100, 100], rotation_deg: 0 });
+  const par = a.compPar ?? 1;
+  if (a.transform && Math.abs(par - 1) > 1e-6) throw new Error("transform_pin needs square pixels");
+  const M0 = Math.abs(par - 1) > 1e-6 ? insertLayerMatrix(a.insertSize, a.compSize, par) : layerMatrix({ anchor, position: [a.compSize[0] / 2, a.compSize[1] / 2], scale_pct: [100, 100], rotation_deg: 0 });
   const mk = () => ({ ul: [], ur: [], ll: [], lr: [] });
   const exact = mk();
   const expanded = mk();
@@ -61538,7 +65935,6 @@ function buildInsertKeys(a) {
   const times = [];
   const skipped = [];
   let maxFit = 0;
-  const grow = 1 + a.expansionPct / 100;
   for (const f of a.frames) {
     if (!f.ok || !f.H) {
       skipped.push(f.time);
@@ -61572,31 +65968,31 @@ function buildInsertKeys(a) {
       return mapped.some((p) => p === null) ? null : mapped;
     };
     const ex = inLayer(moved);
-    const gx = inLayer(scaleQuad(moved, grow));
+    const gx = inLayer(expandQuad(moved, a.expansionPct));
     if (!ex || !gx) {
       skipped.push(f.time);
       continue;
     }
     times.push(f.time);
-    exact.ul.push(round24(ex[0]));
-    exact.ur.push(round24(ex[1]));
-    exact.lr.push(round24(ex[2]));
-    exact.ll.push(round24(ex[3]));
-    expanded.ul.push(round24(gx[0]));
-    expanded.ur.push(round24(gx[1]));
-    expanded.lr.push(round24(gx[2]));
-    expanded.ll.push(round24(gx[3]));
+    exact.ul.push(round26(ex[0]));
+    exact.ur.push(round26(ex[1]));
+    exact.lr.push(round26(ex[2]));
+    exact.ll.push(round26(ex[3]));
+    expanded.ul.push(round26(gx[0]));
+    expanded.ur.push(round26(gx[1]));
+    expanded.lr.push(round26(gx[2]));
+    expanded.ll.push(round26(gx[3]));
     if (dec) {
-      tr.position.push(round24(dec.position));
+      tr.position.push(round26(dec.position));
       tr.rotation.push(dec.rotation_deg);
-      tr.scale.push(round24(dec.scale_pct));
+      tr.scale.push(round26(dec.scale_pct));
     }
   }
   return {
     times,
     exact,
     expanded,
-    ...a.transform ? { transform: { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r49), scale: tr.scale } } : {},
+    ...a.transform ? { transform: { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r410), scale: tr.scale } } : {},
     skipped,
     max_fit_px: r213(maxFit)
   };
@@ -61676,7 +66072,7 @@ function drawCornersPreview(frame, compSize, o) {
   drawPolygon(img, o.snapped.map(sc), 1, GREEN2);
   o.snapped.forEach((p, i) => {
     drawCross(img, p[0] * k, p[1] * k, 5, 1, GREEN2);
-    drawLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], GREEN2, 1);
+    drawLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], GREEN2, 1);
   });
   for (const p of o.points) drawCross(img, p.x * k, p.y * k, 4, 1, CYAN);
   return img;
@@ -61687,7 +66083,7 @@ function drawBeforeAfterSheet(before, after, maxTile) {
   const tiles = (shots, tag) => shots.slice(0, cols).map((s) => {
     const fit = fitWithin(s.image.width, s.image.height, maxTile);
     const img = resizeArea(s.image, fit.width, fit.height);
-    drawLabel(img, `${tag} ${s.label} t=${r213(s.time)}`, 3, 3, 1, [16, 16, 16, 255], YELLOW, 2);
+    drawLabel(img, `${tag} ${s.label} ${r213(s.time)} S`.toUpperCase(), 3, 3, 1, [16, 16, 16, 255], YELLOW, 2);
     return img;
   });
   const top = tiles(before, "before");
@@ -61733,11 +66129,14 @@ function isAeBlocked4(err) {
   return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
 }
 async function readComp3(ctx, opId, compId, layers, toolName) {
-  const info = await readHost5(ctx, opId, "comp", "planarComp", { comp_id: compId, ...layers ? { layers } : {} }, toolName);
-  if (Number(info.pixel_aspect) > 0 && Math.abs(Number(info.pixel_aspect) - 1) > 1e-6) {
-    throw new PlanarError("refused", `The comp's pixel aspect is ${info.pixel_aspect}, not 1. Screen replacement works on square pixels only.`);
-  }
-  return info;
+  return readHost5(ctx, opId, "comp", "planarComp", { comp_id: compId, ...layers ? { layers } : {} }, toolName);
+}
+function parOf(v) {
+  const p = Number(v);
+  return p > 0 && Math.abs(p - 1) > 1e-6 ? p : 1;
+}
+function toDisplay(points, par) {
+  return points.map((p) => [p[0] * par, p[1]]);
 }
 async function renderFrame(ctx, opId, compId, time, index2, framesDir, toolName) {
   const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index2, framesDir, toolName });
@@ -61761,7 +66160,7 @@ async function screenCorners(ctx, args) {
     const comp2 = await readComp3(ctx, opId, args.comp_id, isolate, toolName);
     const fps = comp2.fps > 0 ? comp2.fps : 25;
     const guessTime = args.ref_time ?? (comp2.time >= 0 && comp2.time <= comp2.duration ? comp2.time : comp2.work_area_start + comp2.work_area_duration / 2);
-    const refTime = clamp4(snapFrame3(guessTime, fps), 0, Math.max(0, comp2.duration - 1 / fps));
+    const refTime = clamp5(snapFrame3(guessTime, fps), 0, Math.max(0, comp2.duration - 1 / fps));
     const guesses = args.corners;
     const quadBefore = quadCheck(guesses);
     if (!quadBefore.ok) throw new PlanarError("bad_args", `The corner guesses do not make a quad: ${quadBefore.reason}. Give them in the order UL, UR, LR, LL.`);
@@ -61813,12 +66212,57 @@ async function screenCorners(ctx, args) {
       const gray = toGray(frame.image);
       await yieldLoop7();
       const patchImg = Math.max(9, Math.round(args.pattern_size * scale3) | 1);
-      const snap3 = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer: args.edge, patchSize: patchImg });
+      let edgeImage;
+      let prefer = args.edge === "auto" || args.edge === "key" || args.edge === "lines" ? "outer" : args.edge;
+      let edgeUsed2 = prefer;
+      if (args.edge === "auto" || args.edge === "key") {
+        const key = sampleKey(frame.image, guesses.map(toImg));
+        if (key) {
+          edgeImage = keyStrength(frame.image, key, [0, 0, frame.image.width, frame.image.height]);
+          prefer = "nearest";
+          edgeUsed2 = "key";
+        } else {
+          edgeUsed2 = args.edge === "key" ? "outer (no key colour inside the guesses)" : "outer";
+        }
+      }
+      const snap3 = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      const lines2 = edgeUsed2 === "key" ? null : quadLines(gray, guesses.map(toImg));
+      if (args.edge === "lines") {
+        edgeUsed2 = lines2?.aligned ? "lines" : "lines (no two line families on the surface: the guesses are kept)";
+        snap3.corners = snap3.corners.map((c, i) => {
+          const p = lines2?.aligned ? lines2.aligned[i] : c.guess;
+          return { ...c, snapped: p, method: lines2?.aligned ? "surface_lines" : "unchanged", shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]), confidence: lines2?.aligned ? r213(Math.min(0.9, 0.4 + 0.5 * Math.min(lines2.across.support, lines2.down.support))) : 0.1 };
+        });
+      }
+      let outline2 = null;
+      if (edgeImage && edgeUsed2 === "key") {
+        outline2 = keyQuadFit(edgeImage, guesses.map(toImg));
+        if (outline2?.corners && quadCheck(outline2.corners).ok) {
+          const share = Math.min(...outline2.sides.map((x) => x.inliers / Math.max(1, x.found)));
+          const rms = Math.max(...outline2.sides.map((x) => x.rms_px ?? 9));
+          snap3.corners = snap3.corners.map((c, i) => {
+            const p = outline2.corners[i];
+            const patch = extractPatch(gray, p[0], p[1], patchImg);
+            const std = patch ? makeTemplate2(patch).std : null;
+            return {
+              ...c,
+              snapped: p,
+              method: "key_outline",
+              shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]),
+              competing_share: 0,
+              template_std: std,
+              trackable: std !== null && std >= 3,
+              confidence: r213(clamp5(0.55 + 0.4 * Math.min(1, share / 0.9) - 0.1 * Math.max(0, rms - 1), 0, 0.97))
+            };
+          });
+        }
+      }
       await yieldLoop7();
       const snapped3 = snap3.corners.map((c) => toComp(c.snapped));
       const points3 = quadCheck(snapped3).ok ? suggestPoints(gray, snapped3, { scale: scale3, count: args.point_count, patchSize: args.pattern_size }) : [];
       let excursions3 = null;
       let trackNote2 = null;
+      const quads3 = quadCheck(snapped3).ok ? [{ time: refTime, corners: snapped3 }] : [];
       if (trackData) {
         const based = relativeTo(trackData, refTime);
         const refFrame = frameAt(based, refTime);
@@ -61826,9 +66270,17 @@ async function screenCorners(ctx, args) {
           trackNote2 = `The track has no solved motion at ${r213(refTime)} s, so the corners could not be followed; pass a ref_time inside the track.`;
         } else {
           excursions3 = cornerExcursions(based, quadCheck(snapped3).ok ? snapped3 : guesses, [comp2.width, comp2.height]);
+          if (quads3.length) {
+            const ok = based.frames.filter((fr) => fr.ok && fr.H && Math.abs(fr.time - refTime) > 1e-6);
+            const pick5 = ok.length <= PERSPECTIVE_FRAMES - 1 ? ok : Array.from({ length: PERSPECTIVE_FRAMES - 1 }, (_, k) => ok[Math.round(k * (ok.length - 1) / (PERSPECTIVE_FRAMES - 2))]);
+            for (const fr of pick5) {
+              const q = snapped3.map((c) => applyH(fr.H, c));
+              if (q.every((p) => p !== null) && quadCheck(q).ok) quads3.push({ time: fr.time, corners: q });
+            }
+          }
         }
       }
-      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2 };
+      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads3, lines: lines2 };
     };
     let analysed;
     try {
@@ -61837,8 +66289,8 @@ async function screenCorners(ctx, args) {
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage12(err), temp, checkpoint, sessionFields } };
     }
-    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote } = analysed;
-    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, temp, checkpoint, sessionFields };
+    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines } = analysed;
+    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, temp, checkpoint, sessionFields };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -61861,11 +66313,50 @@ async function screenCorners(ctx, args) {
       ...f.sessionFields
     };
   }
-  const { comp, scale, snap, snapped, points, excursions } = ran;
+  const { comp, scale, snap, points, excursions } = ran;
+  let snapped = ran.snapped;
+  const par = parOf(comp.pixel_aspect);
+  const principal = [comp.width / 2 * par, comp.height / 2];
+  let quads = ran.quads;
+  let aspectFit = null;
+  if (args.edge === "lines" && args.insert_aspect !== void 0 && ran.lines?.aligned && quads.length >= 3) {
+    const disp = quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) }));
+    const free = solvePerspective2(disp, principal, comp.width * par);
+    const focal = free?.focal_source === "frames" && free.focal_px ? free.focal_px : args.focal_mm ? args.focal_mm / 36 * comp.width * par : null;
+    const v = rectVectors(toDisplay(snapped, par));
+    if (free && v && focal) {
+      const was = aspectAtFocal(v, principal, focal);
+      if (Math.abs(was / args.insert_aspect - 1) > ASPECT_FIT_TOLERANCE) {
+        const fitted = fitQuadToAspect(toDisplay(snapped, par), principal, focal, args.insert_aspect);
+        if (fitted) {
+          const next = fitted.map((p) => [p[0] / par, p[1]]);
+          const from = snapped;
+          quads = quads.map((q) => {
+            const H = solveModel("perspective", from, q.corners);
+            const moved = H ? next.map((p) => applyH(H.H, p)) : null;
+            return { time: q.time, corners: moved && moved.every((p) => p !== null) ? moved : q.corners };
+          });
+          aspectFit = {
+            focal_px: Math.round(focal),
+            focal_from: free.focal_source === "frames" ? "frames" : "focal_mm",
+            on_surface_was: r312(was),
+            on_surface_now: r312(args.insert_aspect),
+            corners_moved_px: from.map((p, i) => r213(Math.hypot(p[0] - next[i][0], p[1] - next[i][1])))
+          };
+          snapped = next;
+        }
+      }
+    } else if (free && v) {
+      const at = (mm) => r312(aspectAtFocal(v, principal, mm / 36 * comp.width * par));
+      aspectFit = { focal_px: null, on_surface: { "16mm": at(16), "24mm": at(24), "35mm": at(35), "50mm": at(50) } };
+    }
+  }
   const quad = quadMetrics(snapped);
-  const principal = [comp.width / 2, comp.height / 2];
-  const est = quad.ok ? estimateAspect(snapped, principal) : null;
-  const sidesToDraw = snap.sides.map((s, i) => {
+  const est = quad.ok ? estimateAspect(toDisplay(snapped, par), principal) : null;
+  const persp = quads.length ? solvePerspective2(quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
+  const parNote = par !== 1 ? `The comp's pixels are not square (pixel aspect ${r312(par)}): the aspect was worked out as the screen shows; the corners and px are comp pixels.` : null;
+  const outlined = snap.corners.every((c) => c.method === "key_outline");
+  const sidesToDraw = outlined ? snapped.map((p, i) => [p, snapped[(i + 1) % 4]]) : snap.sides.map((s, i) => {
     if (!s.line) return null;
     const proj = (p) => {
       const t = (p[0] - s.line.c[0]) * s.line.dir[0] + (p[1] - s.line.c[1]) * s.line.dir[1];
@@ -61891,7 +66382,7 @@ async function screenCorners(ctx, args) {
     if (c.shift_px / scale > args.search_px) notes2.push("The snapped corner is further than search_px from the guess.");
     return {
       index: i + 1,
-      name: CORNER_NAMES[i],
+      name: CORNER_NAMES2[i],
       guess: [r213(args.corners[i][0]), r213(args.corners[i][1])],
       snapped: [r213(snapped[i][0]), r213(snapped[i][1])],
       shift_px: r213(c.shift_px / scale),
@@ -61907,6 +66398,20 @@ async function screenCorners(ctx, args) {
   });
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
   const notes = [COLOUR_NOTE2];
+  if (parNote) notes.push(parNote);
+  if (ran.outline?.missing !== void 0 && snap.corners[0].method === "key_outline") {
+    const SIDE = ["top", "right", "bottom", "left"][ran.outline.missing];
+    notes.push(`The screen's ${SIDE} side is not seen (out of the frame, or covered): the screen's other three sides are its own outline, and the two corners on the ${SIDE} side are your guesses moved onto the sides beside them. Where along those sides they sit sets the insert's scale there, not what it covers: give them where the screen's corners would be.`);
+  }
+  const linesOut = ran.lines ? (() => {
+    const L = ran.lines;
+    const aligned = L.aligned ? L.aligned.map((p) => [r213((p[0] + 0.5) / scale), r213((p[1] + 0.5) / scale)]) : null;
+    const off = aligned ? aligned.map((p, i) => r213(Math.hypot(p[0] - snapped[i][0], p[1] - snapped[i][1]))) : null;
+    return { families: { across: L.across ? L.across.support : null, down: L.down ? L.down.support : null }, ...L.turn_deg ? { turn_deg: L.turn_deg } : {}, ...aligned ? { aligned, corners_off_px: off } : {} };
+  })() : null;
+  if (linesOut?.corners_off_px && args.edge !== "lines" && Math.max(...linesOut.corners_off_px) > CORNER_OFF_PX2 && snap.corners.filter((c) => c.method === "edge_intersection" || c.method === "key_outline").length < 2) {
+    notes.push(`The corners follow no edge of the surface, and its own lines (${(linesOut.families.across * 100).toFixed(0)}% and ${(linesOut.families.down * 100).toFixed(0)}% of the edgels round the quad on two vanishing points) put its sides elsewhere: up to ${Math.max(...linesOut.corners_off_px)} px, the sides turning ${linesOut.turn_deg.join(", ")} degrees (top, right, bottom, left). An insert pinned here would lean against the surface. Run again with edge: "lines", or use lines.aligned.`);
+  }
   if (lowest < 0.5) notes.push(`The least certain corner has confidence ${lowest}: look at preview_path before using these corners, or give better guesses.`);
   if (est && est.method === "perspective") {
     notes.push(
@@ -61925,6 +66430,14 @@ async function screenCorners(ctx, args) {
   }
   if (points.length < 4) notes.push(`Only ${points.length} trackable point${points.length === 1 ? "" : "s"} found on the plane: the surface is flat or low in contrast. Track the corners, or add marks.`);
   if (ran.trackNote) notes.push(ran.trackNote);
+  if (persp) notes.push(...perspectiveNotes(persp, args.insert_aspect));
+  if (aspectFit && aspectFit.focal_px !== null) {
+    notes.push(`On the surface the drawn region was ${aspectFit.on_surface_was} wide for 1 high (lens ${aspectFit.focal_px} px, from ${aspectFit.focal_from === "frames" ? "the frames" : "focal_mm"}); its bottom edge was moved along its sides to make it ${aspectFit.on_surface_now}, the insert's, so the picture lies on the surface instead of facing the camera (corners moved ${aspectFit.corners_moved_px.join(", ")} px).`);
+  } else if (aspectFit) {
+    const o = aspectFit.on_surface;
+    notes.push(`The frames do not tell the lens, so how tall the region is on the surface is not known: ${o["16mm"]} wide for 1 high at 16 mm (full-frame equivalent), ${o["24mm"]} at 24 mm, ${o["35mm"]} at 35 mm, ${o["50mm"]} at 50 mm, against the insert's ${r312(args.insert_aspect)}. Give focal_mm (most drones 24 mm) to make it the insert's shape on the surface.`);
+  }
+  if (ran.outline && !ran.outline.corners) notes.push(`The key screen's outline did not give four sides (outline points on a line per side: ${ran.outline.sides.map((x) => `${x.inliers}/${x.found}`).join(", ")}): the corners come from the scan near the guesses. Check the preview, or guess again on a frame where the screen's edges are clear.`);
   if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r213(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
   if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
@@ -61942,8 +66455,9 @@ async function screenCorners(ctx, args) {
     ok: true,
     ...ran.temp ? {} : { read_only: true },
     comp: { id: comp.id, name: comp.name, width: comp.width, height: comp.height },
-    ref_time: r49(ran.refTime),
+    ref_time: r410(ran.refTime),
     image_scale: r312(scale),
+    edge_used: ran.edgeUsed,
     corners: cornerRows,
     corners_snapped: snapped.map((p) => [r213(p[0]), r213(p[1])]),
     quad: { ...quad, convex: quad.ok },
@@ -61956,6 +66470,10 @@ async function screenCorners(ctx, args) {
       ...est.common_ratio ? { nearest_common_ratio: est.common_ratio.name } : {},
       ...args.insert_aspect !== void 0 ? { given: args.insert_aspect, use: args.insert_aspect } : { use: r312(est.aspect) }
     } : { error: "The snapped corners do not make a quad, so no aspect was estimated." },
+    ...persp ? { perspective: perspectiveOut(persp) } : {},
+    ...ran.outline ? { outline: { used: snap.corners[0].method === "key_outline", sides: ran.outline.sides } } : {},
+    ...linesOut ? { lines: linesOut } : {},
+    ...aspectFit ? { aspect_on_surface: aspectFit } : {},
     ...excursions ? { track: excursions } : {},
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
@@ -61983,6 +66501,15 @@ function replaceMismatches(plan2, beforeRaw, afterRaw, written) {
   expectThat(m, insert.name === written.insert_layer?.name, "insert_layer.name", written.insert_layer?.name, insert.name, "The insert layer's name differs");
   expectThat(m, insert.enabled, "insert_layer.enabled", true, insert.enabled, "The insert layer is switched off");
   expectThat(m, near7(insert.start_time, plan2.insertStart, 1 / plan2.fps + 1e-6), "insert_layer.start_time", plan2.insertStart, insert.start_time, "The insert starts at another time");
+  if (plan2.shape) {
+    const mk = (insert.masks ?? []).find((x) => x.name === SHAPE_MASK_NAME);
+    if (!mk) m.push({ path: "insert_layer.shape", expected: SHAPE_MASK_NAME, actual: void 0, message: "The screen-shape mask is not on the insert layer" });
+    else {
+      expectThat(m, mk.vertices === plan2.shape.vertices, "insert_layer.shape.vertices", plan2.shape.vertices, mk.vertices, "The shape mask has another number of points");
+      expectThat(m, mk.expansion !== null && near7(mk.expansion, plan2.shape.expansion, 0.01), "insert_layer.shape.expansion", plan2.shape.expansion, mk.expansion, "The shape mask's expansion did not stick");
+      expectThat(m, !!mk.feather && near7(mk.feather[0], plan2.shape.feather, 0.01), "insert_layer.shape.feather", plan2.shape.feather, mk.feather, "The shape mask's feather did not stick");
+    }
+  }
   const listCapped = after.truncated === true || after.num_layers > after.layers.length;
   if (plan2.plateId !== null && !listCapped) {
     const plateNow = after.layers.find((l) => l.id === plan2.plateId);
@@ -62053,10 +66580,12 @@ function replaceMismatches(plan2, beforeRaw, afterRaw, written) {
   const bl = written.look?.blur;
   if (bl) checkEffect(insert, "blur", bl.effect_index, 1, bl.wrote);
   const exp = written.pin?.expansion;
-  if (exp && exp.mode === "param" && typeof exp.value === "number") {
+  if (exp && exp.mode === "param" && Array.isArray(exp.params)) {
     const pinFx = insert.effects.find((e) => e.index === written.pin?.effect_index);
-    const ep = pinFx?.params.find((x) => exp.matchName ? x.matchName === exp.matchName : x.name === exp.name);
-    expectThat(m, typeof ep?.value === "number" && near7(ep.value, exp.value, 1e-3 + Math.abs(exp.value) * 1e-3), "pin.expansion", exp.value, ep?.value, "CC Power Pin's Expansion in the read-back differs from what was written");
+    for (const want of exp.params) {
+      const ep = pinFx?.params.find((x) => want.matchName ? x.matchName === want.matchName : x.name === want.name);
+      expectThat(m, typeof ep?.value === "number" && near7(ep.value, want.value, 1e-3 + Math.abs(want.value) * 1e-3), `pin.expansion.${want.side}`, want.value, ep?.value, "CC Power Pin's Expansion in the read-back differs from what was written");
+    }
   }
   const forceIdx = written.motion_blur?.force_effect_index;
   if (plan2.motionBlur === "force" && typeof forceIdx === "number") {
@@ -62092,6 +66621,7 @@ async function measureLook(ctx, p) {
     frames_planned: p.times.length,
     black: null,
     white: null,
+    white_share: null,
     p95: null,
     edge: null,
     insert: { black: p.insertGiven.black ?? null, white: p.insertGiven.white ?? null, frames: 0, source: p.insertGiven.black !== void 0 || p.insertGiven.white !== void 0 ? "given" : "assumed" },
@@ -62104,6 +66634,8 @@ async function measureLook(ctx, p) {
   const p02s = [];
   const p98s = [];
   const p95s = [];
+  const whiteShares = [];
+  let keyFrames = 0;
   let edgeDone = false;
   const refNearest = p.times.reduce((b, t) => Math.abs(t - p.refTime) < Math.abs(b - p.refTime) ? t : b, p.times[0]);
   for (let i = 0; i < p.times.length; i++) {
@@ -62144,7 +66676,52 @@ async function measureLook(ctx, p) {
       p02s.push(stats.values[0]);
       p95s.push(stats.values[2]);
       p98s.push(stats.values[3]);
-      out.per_frame.push({ time: r49(t), p02: r49(stats.values[0]), p50: r49(stats.values[1]), p98: r49(stats.values[3]), visible_share: r312(Math.min(1, share)) });
+      whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
+      const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
+      const sk = sampleKey(snap.image, quadImg);
+      if (sk && isKeyHue(sk.rgb)) {
+        keyFrames++;
+        const fit = keyQuadFit(keyStrength(snap.image, sk, [0, 0, snap.image.width, snap.image.height]), quadImg);
+        if (fit?.corners) {
+          const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
+          const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
+          (out.corner_check ??= []).push({ time: r410(t), source: "outline", max_px: r213(Math.max(...per)), per_corner: per.map(r213), measured: measured.map((m) => [r213(m[0]), r213(m[1])]) });
+        }
+      } else {
+        const se = quadSideEdges(toGray(snap.image), quadImg, sideEdgeBand(quadImg, scale));
+        if (se.judged) {
+          const per = se.corners.map((c) => c.off_px === null ? null : r213(c.off_px / scale));
+          const known = per.filter((v) => v !== null);
+          let linesPx;
+          let linesTurn;
+          if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX2) {
+            const L = quadLines(toGray(snap.image), quadImg);
+            if (L.aligned) {
+              linesPx = r213(Math.max(...L.aligned.map((p2, k) => Math.hypot((p2[0] + 0.5) / scale - quad[k][0], (p2[1] + 0.5) / scale - quad[k][1]))));
+              linesTurn = Math.max(...L.turn_deg);
+            }
+          }
+          (out.corner_check ??= []).push({
+            time: r410(t),
+            source: "edges",
+            max_px: known.length ? Math.max(...known) : 0,
+            per_corner: per,
+            measured: se.corners.map((c) => c.at ? [r213((c.at[0] + 0.5) / scale), r213((c.at[1] + 0.5) / scale)] : null),
+            sides: se.sides.map((x) => x.status === "none" ? `none (${x.reason})` : x.status),
+            ...linesPx !== void 0 ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}
+          });
+        } else {
+          out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
+          const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
+          const L = outlined ? null : quadLines(toGray(snap.image), quadImg);
+          if (L?.aligned) {
+            const al = L.aligned.map((p2) => [r213((p2[0] + 0.5) / scale), r213((p2[1] + 0.5) / scale)]);
+            const per = al.map((p2, k) => r213(Math.hypot(p2[0] - quad[k][0], p2[1] - quad[k][1])));
+            (out.corner_check ??= []).push({ time: r410(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) });
+          }
+        }
+      }
+      out.per_frame.push({ time: r410(t), p02: r410(stats.values[0]), p50: r410(stats.values[1]), p98: r410(stats.values[3]), visible_share: r312(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
         out.edge = quadEdgeSigma(toGray(snap.image), quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]), scale);
@@ -62155,16 +66732,18 @@ async function measureLook(ctx, p) {
     }
   }
   out.frames_measured = p02s.length;
+  out.key_frames = keyFrames;
   if (p02s.length > 0) {
-    out.black = median6(p02s);
-    out.white = median6(p98s);
-    out.p95 = median6(p95s);
+    out.black = median10(p02s);
+    out.white = median10(p98s);
+    out.white_share = median10(whiteShares);
+    out.p95 = median10(p95s);
   }
   if (p.needMeasure && p.insertItem && p.insertItem.kind === "comp" && p.insertGiven.black === void 0 && p.insertGiven.white === void 0 && !out.blocked) {
     const dur = p.insertItem.duration;
     const first = p.times[0];
     const last = p.times[p.times.length - 1];
-    const at = [first, (first + last) / 2, last].map((t) => clamp4(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
+    const at = [first, (first + last) / 2, last].map((t) => clamp5(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
     const blacks = [];
     const whites = [];
     for (let i = 0; i < at.length && !budget.exhausted(); i++) {
@@ -62182,7 +66761,7 @@ async function measureLook(ctx, p) {
         out.skipped.push(`insert at ${r213(at[i])} s: ${errMessage12(err)}`);
       }
     }
-    if (blacks.length > 0) out.insert = { black: median6(blacks), white: median6(whites), frames: blacks.length, source: "measured" };
+    if (blacks.length > 0) out.insert = { black: median10(blacks), white: median10(whites), frames: blacks.length, source: "measured" };
   }
   out.budget = { ...budget.used, max_renders: p.maxRenders, max_seconds: p.maxSeconds };
   return out;
@@ -62203,8 +66782,17 @@ async function screenReplace(ctx, args) {
       insert: args.insert.item_id !== void 0 ? { item_id: args.insert.item_id } : { layer: args.insert.layer }
     }, toolName);
     const comp2 = info2.comp;
-    if (Number(comp2.pixel_aspect) > 0 && Math.abs(Number(comp2.pixel_aspect) - 1) > 1e-6) {
-      throw new PlanarError("refused", `The comp's pixel aspect is ${comp2.pixel_aspect}, not 1. Screen replacement works on square pixels only.`);
+    const par = parOf(comp2.pixel_aspect);
+    if (par !== 1) {
+      if (args.motion_blur === "transform_pin") {
+        throw new PlanarError(
+          "refused",
+          `The comp's pixels are not square (pixel aspect ${r312(par)}), and motion_blur transform_pin puts a similarity of the track on the layer transform, which is worked out for square pixels only. Use motion_blur force (CC Force Motion Blur) or none.`
+        );
+      }
+      notes.push(
+        `The comp's pixels are not square (pixel aspect ${r312(par)}): the screen's aspect was worked out as it shows (each comp pixel ${r312(par)} wide), and the square-pixel insert is pinned so that it shows at that aspect. The track's px are comp pixels.`
+      );
     }
     const item2 = info2.insert;
     if (!item2) throw new PlanarError("not_found", "The insert could not be resolved.");
@@ -62247,7 +66835,7 @@ async function screenReplace(ctx, args) {
     if (track.model !== "perspective" && track.model !== "affine") {
       notes.push(`The track is a ${track.model} track: the screen moves without changing its shape. If the camera or the screen turns, track four points with the perspective model.`);
     }
-    const est = estimateAspect(corners, [comp2.width / 2, comp2.height / 2]);
+    const est = estimateAspect(toDisplay(corners, par), [comp2.width / 2 * par, comp2.height / 2]);
     const aspect = args.insert_aspect ?? est.aspect;
     if (!(aspect >= 0.1 && aspect <= 10)) throw new PlanarError("bad_args", `The screen's aspect came out at ${r312(aspect)}; give insert_aspect.`);
     if (args.insert_aspect === void 0) {
@@ -62273,9 +66861,9 @@ async function screenReplace(ctx, args) {
     const keep = /* @__PURE__ */ new Map();
     for (const s of sheet2) keep.set(s.time, null);
     fs55.mkdirSync(framesDir, { recursive: true });
-    let measure2 = null;
+    let measure3 = null;
     if (planned.times.length > 0) {
-      measure2 = await measureLook(ctx, {
+      measure3 = await measureLook(ctx, {
         opId,
         compId: args.comp_id,
         comp: comp2,
@@ -62295,9 +66883,77 @@ async function screenReplace(ctx, args) {
         trimmed: planned.trimmed
       });
     }
-    return { info: info2, item: item2, track: based2, refTime: refTime2, okFrames: okFrames2, aspect, est, insertSize: insertSize2, measure: measure2, sheet: sheet2, keep };
+    const cc = measure3?.corner_check ?? [];
+    const measuredTimes = measure3?.per_frame.map((f) => f.time) ?? [];
+    const nearT = measuredTimes.length ? measuredTimes.reduce((b, t) => Math.abs(t - refTime2) < Math.abs(b - refTime2) ? t : b, measuredTimes[0]) : null;
+    const refEntry = cc.find((x) => x.time === nearT);
+    const linesAgree = refEntry?.lines_turn_deg !== void 0 && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
+    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX2 && !(linesAgree && x.source === "edges"));
+    if (astray.length) {
+      const worst = astray.reduce((m, x) => x.max_px > m.max_px ? x : m, astray[0]);
+      const SIDE_NAMES2 = ["top", "right", "bottom", "left"];
+      const offSides = (worst.sides ?? []).map((v, i) => v === "off" ? SIDE_NAMES2[i] : null).filter((v) => v !== null);
+      notes.push(
+        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX2} px off the surface's own ${worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges"} (worst ${worst.max_px} px at ${r213(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
+      );
+    }
+    if (cc.length && nearT !== null && !args.allow_corner_offset) {
+      const byLines = cc.filter((x) => x.source === "lines");
+      const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX2).length >= 0.5 * byLines.length;
+      const near11 = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => Math.abs(x.time - refTime2) < Math.abs(m.time - refTime2) ? x : m, byLines[0]) : void 0);
+      if (near11 && near11.max_px > CORNER_OFF_PX2) {
+        const H = frameAt(based2, near11.time)?.H;
+        const Hi = H ? invertH(H) : null;
+        const atRef = near11.measured.map((p) => Hi && p ? applyH(Hi, p) : null);
+        const per = near11.per_corner.map((v) => v === null ? "-" : String(v)).join(", ");
+        if (near11.source === "outline") {
+          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r213(p[0]), r213(p[1])]) : null;
+          throw new PlanarError(
+            "refused",
+            `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r213(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") + "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+          );
+        }
+        const SIDES = ["top", "right", "bottom", "left"];
+        if (near11.source === "lines") {
+          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r213(p[0]), r213(p[1])]) : null;
+          throw new PlanarError(
+            "refused",
+            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near11.max_px} px at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near11.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` + (suggest ? `Corners that run with the surface at ref_time ${r213(refTime2)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too). ` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface. ') + "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+          );
+        }
+        const sides = (near11.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
+        if (near11.lines_turn_deg !== void 0 && near11.lines_turn_deg <= LINES_AGREE_DEG) {
+          notes.push(`The corners are up to ${near11.max_px} px off the nearest straight edges at ${r213(near11.time)} s (${sides}), but they run with the surface's own lines (no side turns more than ${r213(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+        } else {
+          const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r213(p[0])}, ${r213(p[1])}]` : null).filter((v) => v !== null);
+          throw new PlanarError(
+            "refused",
+            `The corners are up to ${near11.max_px} px off the surface's own straight edges at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` + (known.length ? `Where those edges meet at ref_time ${r213(refTime2)} s: ${known.join(", ")}. ` : "") + "Snap the corners again with ae_screen_corners and check them on its preview. Nothing was written. If the edge measured is not the one meant (a frame's outer edge, a bezel's), pass allow_corner_offset: true to pin to the corners as given."
+          );
+        }
+      }
+    }
+    let shapePoly2 = null;
+    if (args.shape === "track") {
+      const stored = track.tracking?.options?.outline_ref;
+      if (!stored || stored.length < 3) {
+        throw new PlanarError("bad_args", "shape 'track' needs an outline track (ae_track_multi with outline), which stores the outline it traced; this track has none. Give the shape as a polygon in comp px at ref_time.");
+      }
+      const at = frameAt(track, refTime2);
+      const moved = at && at.ok && at.H ? stored.map((p) => applyH(at.H, p)) : null;
+      if (!moved || moved.some((p) => p === null)) throw new PlanarError("bad_args", `The track cannot carry its outline to ref_time ${r213(refTime2)} s (not solved there).`);
+      shapePoly2 = moved;
+    } else if (args.shape) {
+      shapePoly2 = args.shape.polygon;
+    }
+    return { info: info2, item: item2, track: based2, refTime: refTime2, okFrames: okFrames2, aspect, est, insertSize: insertSize2, measure: measure3, sheet: sheet2, keep, shapePoly: shapePoly2 };
   });
-  const { info, item, track: based, refTime, okFrames, insertSize, measure, sheet } = prep;
+  const { info, item, track: basedTrack, refTime, insertSize, measure: measure2, sheet, shapePoly } = prep;
+  const exits = extrapolateExits(basedTrack.frames, corners, [info.comp.width, info.comp.height], info.comp.fps > 0 ? info.comp.fps : 25, args.exit_frames);
+  const based = exits.lead || exits.trail ? { ...basedTrack, frames: exits.frames } : basedTrack;
+  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H) : prep.okFrames;
+  if (exits.trail) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${exits.trail} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
+  if (exits.lead) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${exits.lead} frame(s) before it.`);
   const comp = info.comp;
   const name = args.name ?? item.name;
   const linear = info.linear_blending === true && info.linearize_working_space === true;
@@ -62310,14 +66966,28 @@ async function screenReplace(ctx, args) {
   let blurSigma = null;
   let blurSigmaLayer = null;
   let reflections = null;
+  const keyScreen = !!measure2 && measure2.frames_measured > 0 && (measure2.key_frames ?? 0) >= Math.ceil(measure2.frames_measured / 2);
+  if (args.match_look && keyScreen) {
+    notes.push(
+      "The screen is a green or blue key colour on the measured frames, so its brightness says nothing about a display's black: no Levels were added (the insert keeps its full range). Key whatever crosses the screen with ae_screen_foreground; match the insert's colour to the scene by eye or with ae_patch_color_match."
+    );
+  }
   if (args.match_look) {
-    if (measure && measure.black !== null && measure.white !== null) {
+    if (keyScreen) {
+    } else if (measure2 && measure2.black !== null && measure2.white !== null) {
+      const ws = measure2.white_share ?? 0;
+      const whiteMode = args.white_mode === "auto" ? ws >= WHITE_SHARE_MIN ? "match" : "keep" : args.white_mode;
+      if (args.white_mode === "auto") {
+        notes.push(
+          whiteMode === "match" ? `The old surface has a white of its own (${Math.round(ws * 100)}% of it near-neutral and near its brightest, luma ${r312(measure2.white)}): lit print, so the insert's white was put on it (Levels Output White). Pass white_mode "keep" for a screen.` : `The old surface has little white of its own (${Math.round(ws * 100)}%): a picture, so the insert keeps its full white. Pass white_mode "match" if it is lit print.`
+        );
+      }
       levels = planLevels({
-        plateBlack: measure.black,
-        plateWhite: measure.white,
-        insertBlack: measure.insert.black ?? 0,
-        insertWhite: measure.insert.white ?? 1,
-        whiteMode: args.white_mode,
+        plateBlack: measure2.black,
+        plateWhite: measure2.white,
+        insertBlack: measure2.insert.black ?? 0,
+        insertWhite: measure2.insert.white ?? 1,
+        whiteMode,
         linear
       });
       if (levels.skip) {
@@ -62326,21 +66996,21 @@ async function screenReplace(ctx, args) {
       } else {
         notes.push(...levels.notes);
       }
-      if (measure.insert.source === "assumed") notes.push("The insert's own black and white were taken as 0 and 1 (it is footage, which cannot be rendered without a comp); pass insert_black / insert_white if it is not full range.");
+      if (measure2.insert.source === "assumed") notes.push("The insert's own black and white were taken as 0 and 1 (it is footage, which cannot be rendered without a comp); pass insert_black / insert_white if it is not full range.");
     } else {
       notes.push("Levels not added: the plate's screen could not be measured on any frame (see measured.skipped).");
     }
     if (args.blur_px !== void 0) {
       blurSigma = args.blur_px;
-    } else if (measure?.edge?.sigma_px !== null && measure?.edge?.sigma_px !== void 0) {
-      blurSigma = Math.min(2, measure.edge.sigma_px);
-      if (measure.edge.sigma_px > 2) notes.push(`The bezel's edge is softer than 2 px (sigma ${measure.edge.sigma_px}): the blur was capped at 2. Pass blur_px for more.`);
-    } else if (measure?.edge?.reason) {
-      notes.push(`Blur not added: ${measure.edge.reason}.`);
+    } else if (measure2?.edge?.sigma_px !== null && measure2?.edge?.sigma_px !== void 0) {
+      blurSigma = Math.min(2, measure2.edge.sigma_px);
+      if (measure2.edge.sigma_px > 2) notes.push(`The bezel's edge is softer than 2 px (sigma ${measure2.edge.sigma_px}): the blur was capped at 2. Pass blur_px for more.`);
+    } else if (measure2?.edge?.reason) {
+      notes.push(`Blur not added: ${measure2.edge.reason}.`);
     }
     if (blurSigma !== null && blurSigma >= 0.4) {
-      const quadArea = polygonArea(corners);
-      const pinScale = quadArea > 0 ? Math.sqrt(insertSize[0] * insertSize[1] / quadArea) : 1;
+      const quadArea2 = polygonArea(corners);
+      const pinScale = quadArea2 > 0 ? Math.sqrt(insertSize[0] * insertSize[1] / quadArea2) : 1;
       blurSigmaLayer = blurSigma * pinScale;
       blurriness = r312(blurrinessFromSigma(blurSigmaLayer));
       if (Math.abs(pinScale - 1) > 0.05) notes.push(`The blur sigma of ${r312(blurSigma)} px on screen is ${r312(blurSigmaLayer)} px in the insert's own pixels (the insert is pinned onto the screen at about 1/${r312(pinScale)} scale), because the blur runs before the pin.`);
@@ -62349,7 +67019,7 @@ async function screenReplace(ctx, args) {
   if (args.reflections) {
     let threshold = args.reflection_threshold;
     if (threshold === void 0) {
-      if (measure?.p95 !== null && measure?.p95 !== void 0) threshold = clamp4(measure.p95 + 0.03, 0, 0.98);
+      if (measure2?.p95 !== null && measure2?.p95 !== void 0) threshold = clamp5(measure2.p95 + 0.03, 0, 0.98);
       else {
         threshold = 0.85;
         notes.push("The old screen could not be measured, so the reflection threshold is a default 0.85; set reflection_threshold.");
@@ -62359,25 +67029,47 @@ async function screenReplace(ctx, args) {
     if (linear) notes.push("The working space is linearized: the reflection threshold was converted to linear light.");
     notes.push("The reflection layer is a duplicate of the plate: it also holds the old screen's own brightest content, which the Levels threshold only mostly removes. Look at it and lower reflection_opacity or raise reflection_threshold if the old picture ghosts through.");
   }
+  let shape = null;
+  if (shapePoly) {
+    shape = shapeMaskOf(shapePoly, insertSize, corners, args.expansion_pct, args.shape_grow_px * Math.max(1, comp.height / 1080));
+    if (!shape) throw new PlanarError("bad_args", "The shape could not be carried into the insert's own pixels (part of it lies past the screen's horizon in perspective).");
+    notes.push(
+      `The insert is masked to the screen's own outline (${shape.vertices.length} points${args.shape === "track" ? ", traced by the outline track" : ""}), grown ${r213(args.shape_grow_px * Math.max(1, comp.height / 1080))} px and feathered as much (${shape.expansion} in the insert's own pixels), so nothing round the screen shows the insert; the key decides the last pixels.`
+    );
+  }
   const keys = buildInsertKeys({
     frames: okFrames,
     refCorners: corners,
     compSize: [comp.width, comp.height],
     insertSize,
     expansionPct: args.expansion_pct,
-    transform: args.motion_blur === "transform_pin"
+    transform: args.motion_blur === "transform_pin",
+    compPar: parOf(comp.pixel_aspect)
   });
   if (keys.times.length === 0) throw new PlanarError("bad_args", "No frame of the track could be turned into keys (every frame was degenerate).");
   if (keys.skipped.length > 0) notes.push(`${keys.skipped.length} frame(s) were not written (degenerate for this screen); the keys interpolate across them.`);
   const notOk = based.frames.filter((f) => !f.ok || !f.H).length;
   if (notOk > 0) notes.push(`${notOk} frame(s) of the track are not solved and were skipped; the keys interpolate across them.`);
+  const firstKey = keys.times[0];
+  const lastKey = keys.times[keys.times.length - 1];
+  const lead = based.frames.filter((f) => f.time < firstKey - 1e-6 && (!args.range || f.time >= args.range.start - 1e-6) && (!f.ok || !f.H));
+  const trail = based.frames.filter((f) => f.time > lastKey + 1e-6 && (!args.range || f.time <= args.range.end + 1e-6) && (!f.ok || !f.H));
+  const trimEnds = lead.length > 0 || trail.length > 0;
+  if (trimEnds) {
+    const parts = [];
+    if (lead.length) parts.push(`before ${r213(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
+    if (trail.length) parts.push(`after ${r213(lastKey)} s (${trail.length} frame${trail.length === 1 ? "" : "s"})`);
+    notes.push(
+      `The track did not solve the screen ${parts.join(" or ")}, so the insert layer is cut to its keys (${r213(firstKey)}-${r213(lastKey)} s) and the plate shows there instead of an insert held where the surface is not. Track those frames (a bigger area on the same plane, or ae_track_multi with continue_track_id) and write them with \`range\`, or extend the layer by hand if holding is right.`
+    );
+  }
   if (args.motion_blur === "transform_pin" && based.model !== "translate" && based.model !== "similarity") {
     notes.push(`The ${based.model} track was split into a similarity on the layer transform (largest corner deviation ${keys.max_fit_px} px) and the rest in the pin.`);
   }
   if (args.motion_blur === "none") notes.push("Corner Pin and CC Power Pin animation gets no layer motion blur: pass motion_blur transform_pin or force if the shot has motion blur.");
   if (item.kind === "footage" && item.duration > 0) {
-    const lastKey = keys.times[keys.times.length - 1];
-    if ((args.insert_start ?? 0) + item.duration < lastKey) notes.push(`The insert is ${r213(item.duration)} s long and ends before the last key (${r213(lastKey)} s): the screen goes empty after it. Loop or extend it.`);
+    const lastKey2 = keys.times[keys.times.length - 1];
+    if ((args.insert_start ?? 0) + item.duration < lastKey2) notes.push(`The insert is ${r213(item.duration)} s long and ends before the last key (${r213(lastKey2)} s): the screen goes empty after it. Loop or extend it.`);
   }
   if ((args.insert_start ?? 0) > keys.times[0] + 1e-6) notes.push(`insert_start (${r213(args.insert_start ?? 0)} s) is after the first key (${r213(keys.times[0])} s): the old screen shows until then, because the insert layer starts at insert_start.`);
   if (args.range) notes.push(`This call made its own insert comp and layer, cut to its range (${r213(keys.times[0])}-${r213(keys.times[keys.times.length - 1])} s). Existing insert layers are not extended, so a further range makes another layer and the old screen shows in any gap.`);
@@ -62396,7 +67088,8 @@ async function screenReplace(ctx, args) {
     plateId: info.plate ? info.plate.id : null,
     sourceLayerId: item.from_layer ? item.from_layer.id : null,
     switchOffSource: args.insert.layer !== void 0 && args.switch_off_source_layer,
-    fps: comp.fps
+    fps: comp.fps,
+    shape: shape ? { vertices: shape.vertices.length, expansion: shape.expansion, feather: shape.feather } : null
   };
   const sampleTimes2 = sampleIdx3(keys.times.length).map((i) => keys.times[i]);
   const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
@@ -62430,7 +67123,7 @@ async function screenReplace(ctx, args) {
         insert: args.insert.item_id !== void 0 ? { item_id: args.insert.item_id } : { layer: { index: item.from_layer.index, id: item.from_layer.id } },
         insert_size: insertSize,
         insert_start: plan2.insertStart,
-        ...args.range ? { trim_to_keys: true } : {},
+        ...args.range || trimEnds ? { trim_to_keys: true } : {},
         ...info.plate ? { plate: { index: info.plate.index, id: info.plate.id } } : {},
         pin: args.pin,
         expansion_pct: args.expansion_pct,
@@ -62444,6 +67137,7 @@ async function screenReplace(ctx, args) {
           ...blurriness !== null ? { blurriness } : {}
         },
         ...reflections ? { reflections } : {},
+        ...shape ? { shape } : {},
         switch_off_source: plan2.switchOffSource
       },
       timeoutMs: SLOW_TIMEOUT_MS
@@ -62455,7 +67149,7 @@ async function screenReplace(ctx, args) {
   for (const s of skippedLook) notes.push(`Not done: ${s.step}: ${s.reason}.`);
   if (w.pin_fallback) notes.push(w.pin_fallback);
   const exp = w.pin?.expansion;
-  if (exp?.mode === "param") notes.push("CC Power Pin's Expansion parameter was set to the percentage given; its unit is unverified, so look at the bezel edge.");
+  if (exp?.mode === "param") notes.push(`CC Power Pin's Expansion (%) Top, Left, Right and Bottom were set to ${args.expansion_pct}: each edge reaches that percent of the screen's width or height under the bezel; change them in the effect to taste.`);
   if (exp?.mode === "values") notes.push("The corners were pushed outward by the expansion in the keys themselves.");
   if (w.pin && w.pin.kind === "power_pin") notes.push("CC Power Pin's point names were matched by name and by position; the parameter table is in pin.param_table: check it once on this AE.");
   let sheetPath;
@@ -62488,38 +67182,48 @@ async function screenReplace(ctx, args) {
     }
   }
   if (sheetError) notes.push(`The before / after sheet could not be made: ${sheetError}`);
-  if (measure?.blocked) notes.push("AE stopped responding during a measuring render (often a modal dialog); the rest was not rendered.");
-  if (measure && measure.frames_measured < measure.frames_planned && args.match_look) notes.push(`Measured on ${measure.frames_measured} of ${measure.frames_planned} planned frames.`);
+  if (measure2?.blocked) notes.push("AE stopped responding during a measuring render (often a modal dialog); the rest was not rendered.");
+  if (measure2 && measure2.frames_measured < measure2.frames_planned && args.match_look) notes.push(`Measured on ${measure2.frames_measured} of ${measure2.frames_planned} planned frames.`);
   return {
     ok: true,
     op_id: w.op_id,
     applied: true,
     comp_id: args.comp_id,
-    ref_time: r49(refTime),
+    ref_time: r410(refTime),
     insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit },
+    ...plan2.shape ? { shape: plan2.shape } : {},
     aspect: { used: r312(prep.aspect), estimated: r312(prep.est.aspect), range: [r312(prep.est.range[0]), r312(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
     pin: w.pin,
     written: w.written,
     look: {
       ...w.look ?? {},
-      ...levels ? { levels_plan: { in_black: r49(levels.in_black), in_white: r49(levels.in_white), out_black: r49(levels.out_black), out_white: r49(levels.out_white) } } : {},
+      ...levels ? { levels_plan: { in_black: r410(levels.in_black), in_white: r410(levels.in_white), out_black: r410(levels.out_black), out_white: r410(levels.out_white) } } : {},
       ...blurSigma !== null ? { blur_sigma_px: r312(blurSigma), ...blurSigmaLayer !== null ? { blur_sigma_layer_px: r312(blurSigmaLayer) } : {}, blurriness } : {}
     },
     motion_blur: w.motion_blur ?? { mode: args.motion_blur },
     ...w.source_layer ? { source_layer: w.source_layer } : {},
-    track: { track_id: based.track_id, model: based.model, frames_written: keys.times.length, ...keys.skipped.length ? { frames_skipped: keys.skipped.slice(0, 100).map(r49), frames_skipped_total: keys.skipped.length } : {} },
-    ...measure ? {
+    track: { track_id: based.track_id, model: based.model, frames_written: keys.times.length, ...keys.skipped.length ? { frames_skipped: keys.skipped.slice(0, 100).map(r410), frames_skipped_total: keys.skipped.length } : {} },
+    ...measure2 ? {
       measured: {
-        frames_measured: measure.frames_measured,
-        plate_black: measure.black === null ? null : r49(measure.black),
-        plate_white: measure.white === null ? null : r49(measure.white),
-        plate_p95: measure.p95 === null ? null : r49(measure.p95),
-        edge: measure.edge,
-        insert: measure.insert,
-        per_frame: measure.per_frame.slice(0, 100),
-        skipped: measure.skipped.slice(0, 50),
-        budget: measure.budget,
-        ...measure.trimmed ? { trimmed: true } : {},
+        frames_measured: measure2.frames_measured,
+        plate_black: measure2.black === null ? null : r410(measure2.black),
+        plate_white: measure2.white === null ? null : r410(measure2.white),
+        plate_white_share: measure2.white_share === null ? null : r312(measure2.white_share),
+        plate_p95: measure2.p95 === null ? null : r410(measure2.p95),
+        edge: measure2.edge,
+        ...measure2.corner_check?.length ? {
+          corner_check: {
+            frames: measure2.corner_check.length,
+            max_px: Math.max(...measure2.corner_check.map((x) => x.max_px)),
+            per_frame: measure2.corner_check.map((x) => ({ time: x.time, source: x.source, max_px: x.max_px, ...x.sides ? { sides: x.sides } : {} })),
+            ...measure2.edges_unjudged ? { frames_without_edges: measure2.edges_unjudged } : {}
+          }
+        } : measure2.edges_unjudged ? { corner_check: { frames: 0, frames_without_edges: measure2.edges_unjudged, note: "The surface's sides follow no clear straight edges of their own (a region on a wall, a facade): its corners could not be checked against it." } } : {},
+        insert: measure2.insert,
+        per_frame: measure2.per_frame.slice(0, 100),
+        skipped: measure2.skipped.slice(0, 50),
+        budget: measure2.budget,
+        ...measure2.trimmed ? { trimmed: true } : {},
         note: "Black and white are the 2nd and 98th percentile of luma inside the moved screen, medianed over the frames, on 8-bit sRGB snapshots."
       }
     } : {},
@@ -62531,7 +67235,7 @@ async function screenReplace(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs55, path52, r213, r312, r49, clamp4, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES, median6, mean2, MIN_EDGE, distToLine, MIN_CORNER_SCORE, cross3, dot3, COMMON_RATIOS, round24, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -62550,31 +67254,56 @@ var init_screenrep = __esm({
     init_planar();
     init_png_utils();
     init_region_math();
+    init_screen_track();
+    init_vanish();
+    init_perspective_math();
     init_session();
     init_track();
     init_write_runner();
+    init_edges();
+    init_edges();
     r213 = (v) => Math.round(v * 100) / 100;
     r312 = (v) => Math.round(v * 1e3) / 1e3;
-    r49 = (v) => Math.round(v * 1e4) / 1e4;
-    clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    r410 = (v) => Math.round(v * 1e4) / 1e4;
+    clamp5 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     errMessage12 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop7 = () => new Promise((r) => setImmediate(r));
     failure = (e) => ({ ok: false, error: e.code, message: e.message });
     snapFrame3 = (t, fps) => Math.round(t * fps) / fps;
     MAX_KEYS3 = 3e3;
-    CORNER_NAMES = ["UL", "UR", "LR", "LL"];
-    median6 = (a) => {
+    CORNER_NAMES2 = ["UL", "UR", "LR", "LL"];
+    median10 = (a) => {
       if (a.length === 0) return 0;
       const s = [...a].sort((x, y) => x - y);
       const m = s.length >> 1;
       return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
     };
     mean2 = (a) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
-    MIN_EDGE = 3;
-    distToLine = (p, c, dir) => Math.abs((p[0] - c[0]) * dir[1] - (p[1] - c[1]) * dir[0]);
     MIN_CORNER_SCORE = 30;
-    cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    KEY_QUAD_TOL = 1.5;
+    KEY_QUAD_RAYS = 48;
+    KEY_QUAD_SPAN = 0.8;
+    KEY_QUAD_MIN_RAYS = 10;
+    KEY_QUAD_MIN_SHARE = 0.55;
+    SIDE_EDGE_SAMPLES = 40;
+    SIDE_EDGE_SPAN = 0.8;
+    SIDE_EDGE_KEEP = 0.65;
+    SIDE_EDGE_MIN = 8;
+    SIDE_EDGE_ON_PX = 2;
+    SIDE_EDGE_OWN_SHARE = 0.35;
+    SIDE_EDGE_JUDGE_ON = 1;
+    SIDE_EDGE_JUDGE_CLEAR = 3;
+    SIDE_EDGE_RIVAL = 0.7;
+    SIDE_EDGE_APART = 3;
+    SIDE_EDGE_BAND = 0.08;
+    SIDE_EDGE_BAND_MIN = 6;
+    SIDE_EDGE_BAND_MAX = 32;
+    CORNER_OFF_PX2 = 4;
+    LINES_AGREE_DEG = 0.75;
+    PERSPECTIVE_FRAMES = 9;
+    PERSPECTIVE_ASPECT_NOTE = 0.05;
+    cross33 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    dot32 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     COMMON_RATIOS = [
       ["1:1", 1],
       ["5:4", 5 / 4],
@@ -62592,7 +67321,11 @@ var init_screenrep = __esm({
       ["9:16", 9 / 16],
       ["9:21", 9 / 21]
     ];
-    round24 = (v) => [r49(v[0]), r49(v[1])];
+    WHITE_NEAR = 0.85;
+    WHITE_NEUTRAL = 0.18;
+    WHITE_SHARE_MIN = 0.15;
+    round26 = (v) => [r410(v[0]), r410(v[1])];
+    SHAPE_MASK_NAME = "Screen shape";
     RED2 = [255, 60, 60, 255];
     GREEN2 = [80, 255, 120, 255];
     YELLOW = [255, 214, 0, 255];
@@ -62606,10 +67339,11 @@ var init_screenrep = __esm({
       ),
       ref_time: external_exports.number().min(0).optional().describe("The frame the corners are guessed on, in seconds. Default: the comp's current time if it is inside the comp, else the middle of the work area."),
       search_px: external_exports.number().min(2).max(100).default(24).describe("How far (comp pixels) from each guess to look for the edge and the corner. Default 24."),
-      edge: external_exports.enum(["outer", "inner", "nearest"]).default("outer").describe(
-        "Which edge to take when a side shows two strong ones (a bezel and the picture inside it): the outermost (default: reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess."
+      edge: external_exports.enum(["auto", "key", "outer", "inner", "nearest", "lines"]).default("auto").describe(
+        "Which edge to snap to. auto (default): where the key colour ends when the inside of the guesses is one saturated colour (a green or blue screen: the bezel's own edges cannot compete), else the outermost brightness edge. key: the key edge only. outer / inner / nearest: brightness edges, when a side shows two strong ones (a bezel and the picture inside it), the outermost (reflections and screen content inside cannot fake it), the innermost, or the one nearest the guess. lines: a region with no edge of its own on a surface with lines on it (a billboard drawn on a facade, a poster's place on a brick wall): each side turned through the vanishing point of the surface's own line family along it (floors and columns, courses of brick), its middle kept, as fSpy reads a picture's perspective. The result reports `lines` (how far each side turns) whatever edge is chosen."
       ),
-      insert_aspect: external_exports.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given."),
+      insert_aspect: external_exports.number().positive().optional().describe("The insert's width / height, when known (16/9 = 1.778). It is reported next to the estimate and is what a later ae_screen_replace should be given. With edge 'lines' and a track, the region is also made that shape on the surface when the lens is known (from the frames, or focal_mm)."),
+      focal_mm: external_exports.number().min(4).max(400).optional().describe("The lens's focal length as a full-frame (36 mm wide) equivalent, when known (most drones 24 mm; a phone's main camera about 26 mm). Used with edge 'lines' when the frames do not tell the lens: a region drawn on a facade seen from above is taller on the wall than it looks, and only the lens says how much."),
       track: TrackSourceSchema.optional().describe("A planar track (a stored track_id, or any source ae_track_read takes) of this screen. With it the tool also reports whether a corner leaves the frame anywhere in the shot, and where the quad folds."),
       point_count: external_exports.number().int().min(4).max(8).default(6).describe("How many tracking points to suggest on the plane (4-8). Default 6."),
       pattern_size: external_exports.number().int().min(9).max(201).default(31).describe("Side of a tracking pattern in comp pixels, for the contrast test and the spacing of the suggested points. Default 31, as in ae_track_multi."),
@@ -62618,6 +67352,7 @@ var init_screenrep = __esm({
       max_size: external_exports.number().int().min(320).max(3e3).default(1280).describe("Long edge of the preview in pixels. Default 1280."),
       expect: ExpectSchema.optional().describe("Needed with isolate_layers.")
     }).refine((v) => v.isolate_layers === void 0 || v.expect !== void 0, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
+    ASPECT_FIT_TOLERANCE = 0.03;
     InsertSchema = external_exports.object({
       item_id: external_exports.number().int().optional().describe("A project item (footage or comp) to put in the screen."),
       layer: LayerSelectorSchema.optional().describe("A layer of this comp whose source is the insert. Its own effects, masks, trim and transform are NOT carried; by default the layer is switched off.")
@@ -62631,15 +67366,25 @@ var init_screenrep = __esm({
       name: external_exports.string().min(1).max(190).optional().describe("Base name. The comp and layer are called '<name> INSERT' (the reflections '<name> reflections'). Default: the insert's name."),
       fit: external_exports.enum(["fill", "fit"]).default("fill").describe("fill: the insert covers the whole screen and the overflow is cropped. fit: the whole insert is shown with empty bars. Either way it keeps its proportions."),
       insert_aspect: external_exports.number().min(0.1).max(10).optional().describe("The screen's real width / height (16/9 = 1.778). Default: estimated from the corners in perspective (see ae_screen_corners), which is an estimate; give it when you know the panel's ratio."),
+      allow_corner_offset: external_exports.boolean().default(false).describe("The corners are checked against the surface's own on the measured frames: a green or blue screen's outline, or the straight edges any other surface's sides follow (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused when they are more than 4 px off on the frame nearest ref_time (the insert would sit at the wrong angle). True pins to the corners as given."),
       insert_start: external_exports.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
       plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
       pin: external_exports.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
-      expansion_pct: external_exports.number().min(0).max(10).default(2).describe("Overscan under the bezel, percent of the screen. CC Power Pin: its Expansion parameter when it exists; otherwise (and for Corner Pin) the corners are pushed outward from the screen's centre by this much. 0 for none. Default 2."),
+      expansion_pct: external_exports.number().min(0).max(10).default(1).describe("Overscan under the bezel: each edge is pushed outward by this percent of the screen's width (left, right) or height (top, bottom). CC Power Pin: its Expansion (%) Top, Left, Right and Bottom are set to it, so it can be changed in the effect afterwards; Corner Pin (or a Power Pin without those parameters): the corners in the keys are pushed out by the same amount. 0 for none. Default 1."),
+      shape: external_exports.union([external_exports.literal("track"), external_exports.object({ polygon: external_exports.array(external_exports.array(external_exports.number()).length(2)).min(3).max(2e3).describe("The outline [[x, y], ...] in comp pixels at ref_time.") })]).optional().describe(
+        "The screen's own outline when it is not the quad (a green cut-out, a round sign, a card): the insert gets a mask of it, in its own pixels so the mask moves with the pin, grown by shape_grow_px and feathered as much, so the key decides only the last pixels and nothing round the screen shows the insert (leaves the key leaves part see-through showed a straight line of it on HCW's green cloud). 'track': the outline an ae_track_multi outline track traced (stretches under a hand bridged), carried to ref_time; or a polygon in comp px at ref_time."
+      ),
+      exit_frames: external_exports.number().int().min(0).max(24).default(6).describe(
+        "When the screen leaves the frame as the track ends (or enters it as the track starts) and the track lost it with part of it still in view, follow it out at its last speed for up to this many frames, until it is wholly out of frame, instead of cutting the insert while some of the screen still shows. Only for a screen at the frame's edge moving out of it. Default 6; 0 turns it off."
+      ),
+      shape_grow_px: external_exports.number().min(0).max(100).default(2).describe("How far the shape's mask reaches past the outline, and its feather, comp px at 1080 lines. Default 2: a sharp edge is 1-2 px wide, and a moving one spreads with the insert's own motion blur (the mask comes before it); more lets the insert tint whatever the key leaves part see-through round the screen (leaves: a dark halo on HCW's green cloud at 4)."),
       motion_blur: external_exports.enum(["none", "transform_pin", "force"]).default("none").describe(
-        "none: the pin alone (pin effects get no layer motion blur). transform_pin: the similarity part of the track on the layer's Position, Rotation and Scale plus the residual perspective in the pin, with the layer's motion blur switch on (and the comp's, if it was off). force: CC Force Motion Blur on the layer."
+        "none: the pin alone (pin effects get no layer motion blur). transform_pin: the similarity part of the track on the layer's Position, Rotation and Scale plus the residual perspective in the pin, with the layer's motion blur switch on (and the comp's, if it was off). force: CC Force Motion Blur on the layer, at the comp's shutter angle and centred on the frame (phase -angle / 2; the effect's own default 0 puts the blur ahead of the track)."
       ),
       match_look: external_exports.boolean().default(true).describe("Measure the plate and match it: Levels so the insert's blacks sit at the screen's black, and a 0-2 px Gaussian Blur from the bezel's softness. Needs renders. Default true."),
-      white_mode: external_exports.enum(["keep", "match"]).default("keep").describe("Levels Output White: keep it at white (default; the old picture's brightest pixels say nothing about the screen's limit) or match the plate's measured white."),
+      white_mode: external_exports.enum(["auto", "keep", "match"]).default("auto").describe(
+        "Levels Output White. auto (default): match the old surface's measured white when it has a white of its own (lit print: a licence plate's or a sign's ground, paper; 15% or more of it near-neutral and near its brightest), else keep white (a picture on a screen, whose brightest pixels say nothing about how bright the screen can go). keep: always white. match: always the measured white."
+      ),
       insert_black: external_exports.number().min(0).max(1).optional().describe("The insert's own black level (0..1, encoded), used as Levels Input Black. Measured when the insert is a comp; footage is taken as 0 unless you give it."),
       insert_white: external_exports.number().min(0).max(1).optional().describe("The insert's own white level (0..1, encoded), used as Levels Input White. Measured when the insert is a comp; footage is taken as 1."),
       blur_px: external_exports.number().min(0).max(4).optional().describe("Gaussian sigma as it should look on screen, in comp pixels, instead of the measured one (0 for none). The measured value is capped at 2. It is converted to the insert's own pixels (the blur runs before the pin) before it is written."),
@@ -62660,13 +67405,13 @@ var init_screenrep = __esm({
     sampleIdx3 = (n) => Array.from(/* @__PURE__ */ new Set([0, Math.floor((n - 1) / 2), n - 1])).filter((i) => i >= 0 && i < n);
     near7 = (a, b, tol) => Math.abs(a - b) <= tol;
     FOLLOW_UPS = [
-      "Hands, fingers or objects that cross the screen are not rotoscoped by this tool (Roto Brush and Mocha have no scripting): make a roto layer of your own and use it as a holdout (a garbage-matte tool with matte_layer, or a track matte on the insert).",
+      "Hands, fingers or objects that cross a green or blue screen: ae_screen_foreground keeps them over the insert (a measured key limited to the insert, the edge's screen light swapped for the new screen, the insert's motion blur centred). On a screen showing a picture (not a key colour) they need a roto layer of your own as a holdout (Roto Brush and Mocha have no scripting).",
       "Match the plate's grain with ae_patch_grain, then check the result with ae_patch_check before delivering: patch_layers the insert, region_track the same track this call used, so slip (does the insert slide on the plate?) is measured along it on renders, with seam and flicker."
     ];
     screenrepTools = [
       {
         name: "ae_screen_corners",
-        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
+        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: on a green or blue screen, its corners come from its own outline wherever the guesses are (the connected key region, each side fitted by RANSAC across its middle, so markers, a glare or a hand at the edge and the display's rounded corners do not bend it). Otherwise each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. With `track`, the corners are carried over the shot and read as fSpy reads vanishing lines (`perspective`): the lens (focal px, field of view, full-frame mm) when the frames or a known insert_aspect tell it, the surface's true width over height, and whether the corners hold as one rectangle over the shot. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
         schema: AeScreenCornersSchema,
         handler: async (args, ctx) => {
           try {
@@ -62679,13 +67424,5803 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 2%) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: occluding hands need a roto layer of yours (not scriptable), grain (ae_patch_grain) and a check (ae_patch_check). Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, a comp with non-square pixels, and reflections without AE 23+ track mattes. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 2%) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           try {
             return await screenReplace(ctx, args);
           } catch (err) {
             if (err instanceof PlanarError) return failure(err);
+            throw err;
+          }
+        }
+      }
+    ];
+  }
+});
+
+// src/tools/ext/screenfg-math.ts
+function excessOf(r, g, b, dom) {
+  return dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
+}
+function quantile2(sorted, q) {
+  if (sorted.length === 0) return NaN;
+  const pos = Math.min(sorted.length - 1, Math.max(0, q * (sorted.length - 1)));
+  const lo = Math.floor(pos);
+  const hi = Math.min(sorted.length - 1, lo + 1);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+function sortedOf(values) {
+  const a = Float32Array.from(values);
+  a.sort();
+  return a;
+}
+function maskFromAlpha(img, threshold = 128) {
+  const n = img.width * img.height;
+  const m = new Uint8Array(n);
+  for (let i = 0; i < n; i++) m[i] = img.data[i * 4 + 3] >= threshold ? 1 : 0;
+  return m;
+}
+function alphaOf2(img) {
+  const n = img.width * img.height;
+  const a = new Float32Array(n);
+  for (let i = 0; i < n; i++) a[i] = img.data[i * 4 + 3] / 255;
+  return a;
+}
+function erode(mask, w, h, r) {
+  if (r <= 0) return mask.slice();
+  return minMax(mask, w, h, Math.round(r), true);
+}
+function dilate(mask, w, h, r) {
+  if (r <= 0) return mask.slice();
+  return minMax(mask, w, h, Math.round(r), false);
+}
+function minMax(mask, w, h, r, isMin) {
+  const tmp = new Uint8Array(w * h);
+  const out = new Uint8Array(w * h);
+  const win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    let count = 0;
+    const row = y * w;
+    for (let x = -r; x <= r; x++) if (x >= 0 && x < w) count += mask[row + x];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
+      const add = x + r + 1;
+      const drop = x - r;
+      if (add < w) count += mask[row + add];
+      if (drop >= 0) count -= mask[row + drop];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let count = 0;
+    for (let y = -r; y <= r; y++) if (y >= 0 && y < h) count += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
+      const add = y + r + 1;
+      const drop = y - r;
+      if (add < h) count += tmp[add * w + x];
+      if (drop >= 0) count -= tmp[drop * w + x];
+    }
+  }
+  return out;
+}
+function screenColourInside(frames, step3 = 2) {
+  const votes = [0, 0, 0];
+  let insideCount = 0;
+  for (const { img, inside } of frames) {
+    const d = img.data;
+    for (let y = 0; y < img.height; y += step3) {
+      for (let x = 0; x < img.width; x += step3) {
+        const i = y * img.width + x;
+        if (!inside[i]) continue;
+        insideCount++;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const mx = Math.max(r, g, b);
+        if (mx - Math.min(r, g, b) < 0.15) continue;
+        votes[mx === g ? 1 : mx === b ? 2 : 0]++;
+      }
+    }
+  }
+  if (insideCount === 0) return null;
+  const dom = votes[1] >= votes[2] ? 1 : 2;
+  if (votes[0] > votes[dom]) return null;
+  const ex = [];
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  for (const { img, inside } of frames) {
+    const d = img.data;
+    for (let y = 0; y < img.height; y += step3) {
+      for (let x = 0; x < img.width; x += step3) {
+        const i = y * img.width + x;
+        if (!inside[i]) continue;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const e = excessOf(r, g, b, dom);
+        if (e <= 0.08) continue;
+        ex.push(e);
+        rs.push(r);
+        gs.push(g);
+        bs.push(b);
+      }
+    }
+  }
+  const coverage = ex.length / insideCount;
+  if (ex.length === 0 || coverage < 0.25) return null;
+  const p90 = quantile2(sortedOf(ex), 0.9);
+  const keepR = [];
+  const keepG = [];
+  const keepB = [];
+  for (let k = 0; k < ex.length; k++) {
+    if (ex[k] >= 0.6 * p90) {
+      keepR.push(rs[k]);
+      keepG.push(gs[k]);
+      keepB.push(bs[k]);
+    }
+  }
+  const rgb = [quantile2(sortedOf(keepR), 0.5), quantile2(sortedOf(keepG), 0.5), quantile2(sortedOf(keepB), 0.5)];
+  const excess = excessOf(rgb[0], rgb[1], rgb[2], dom);
+  if (!(excess >= 0.1)) return null;
+  return { rgb, dom, excess, pixels: keepR.length, coverage };
+}
+function hueSat(r, g, b) {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const d = mx - mn;
+  let h = 0;
+  if (d > 1e-6) {
+    if (mx === r) h = (g - b) / d % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { hue: h, sat: mx > 1e-6 ? d / mx : 0, val: mx };
+}
+function hueDist(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+function keyHue(key) {
+  return hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+}
+function blobsOf(mask, w, h) {
+  const seen = new Uint8Array(mask.length);
+  const out = [];
+  const stack = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || seen[i]) continue;
+    const blob = [];
+    stack.push(i);
+    seen[i] = 1;
+    while (stack.length) {
+      const j = stack.pop();
+      blob.push(j);
+      const x = j % w;
+      const y = (j - x) / w;
+      const near11 = [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1];
+      for (const k of near11) {
+        if (k >= 0 && mask[k] && !seen[k]) {
+          seen[k] = 1;
+          stack.push(k);
+        }
+      }
+    }
+    out.push(blob);
+  }
+  return out;
+}
+function enclosedByScreen(blob, img, key, near11, ringSeen, id, inside, share = RING_SCREEN_SHARE) {
+  const { width: w, height: h, data: d } = img;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_FROM + 1; dy <= RING_FROM - 1; dy++) {
+      for (let dx = -RING_FROM + 1; dx <= RING_FROM - 1; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X >= 0 && Y >= 0 && X < w && Y < h) near11[Y * w + X] = id;
+      }
+    }
+  }
+  let ring = 0;
+  let screen = 0;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_TO; dy <= RING_TO; dy++) {
+      for (let dx = -RING_TO; dx <= RING_TO; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) {
+          if (!inside) ring++;
+          continue;
+        }
+        const k = Y * w + X;
+        if (near11[k] === id || ringSeen[k] === id) continue;
+        if (inside && !inside[k]) continue;
+        ringSeen[k] = id;
+        ring++;
+        if (excessOf(d[k * 4] / 255, d[k * 4 + 1] / 255, d[k * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      }
+    }
+  }
+  return ring > 0 && screen >= share * ring;
+}
+function findMarkers(frames, key) {
+  const kh = keyHue(key);
+  const perFrame = [];
+  const bins = new Array(36).fill(0);
+  for (const { img, inside } of frames) {
+    const { width: w, height: h, data: d } = img;
+    const hue2 = new Float32Array(w * h);
+    const cand = new Uint8Array(w * h);
+    let area = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      area++;
+      const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
+      hue2[i] = c.hue;
+      if (c.sat >= MARKER_MIN_SAT && c.val >= 0.15 && hueDist(c.hue, kh) >= MARKER_MIN_HUE_FROM_KEY) cand[i] = 1;
+    }
+    const near11 = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    const small = blobsOf(cand, w, h).filter((b) => b.length >= 12 && b.length <= 0.03 * area && enclosedByScreen(b, img, key, near11, ringSeen, ++id));
+    for (const b of small) for (const j of b) bins[Math.floor(hue2[j] / 10) % 36]++;
+    perFrame.push({ img, hue: hue2, cand, small });
+  }
+  let mode = 0;
+  for (let b = 1; b < 36; b++) if (bins[b] > bins[mode]) mode = b;
+  if (bins[mode] === 0) return null;
+  const centre2 = mode * 10 + 5;
+  let blobs = 0;
+  let kept = 0;
+  let all = 0;
+  let multi = false;
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const hs = [];
+  for (const f of perFrame) {
+    const d = f.img.data;
+    for (let i = 0; i < f.cand.length; i++) if (f.cand[i] && hueDist(f.hue[i], centre2) <= MARKER_HUE_HALF) all++;
+    let inFrame = 0;
+    for (const blob of f.small) {
+      const own = blob.filter((j) => hueDist(f.hue[j], centre2) <= MARKER_HUE_HALF);
+      if (own.length < 0.6 * blob.length) continue;
+      inFrame++;
+      kept += own.length;
+      for (const j of own) {
+        rs.push(d[j * 4] / 255);
+        gs.push(d[j * 4 + 1] / 255);
+        bs.push(d[j * 4 + 2] / 255);
+        hs.push(f.hue[j]);
+      }
+    }
+    blobs += inFrame;
+    if (inFrame >= 2) multi = true;
+  }
+  if (!multi || kept < 0.7 * all) return null;
+  const med = (v) => quantile2(sortedOf(v), 0.5);
+  const rgb = [med(rs), med(gs), med(bs)];
+  const hue = hueSat(rgb[0], rgb[1], rgb[2]).hue;
+  const spread = quantile2(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
+  return { rgb, hue: round27(hue), spread_deg: round27(spread), blobs, px: kept };
+}
+function markerTone(blob, cand, d) {
+  let n = 0;
+  let dark = 0;
+  let light = 0;
+  for (const j of blob) {
+    if (!cand[j]) continue;
+    n++;
+    const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]) / 255;
+    if (v < 0.3) dark++;
+    else if (v > 0.6) light++;
+  }
+  if (n === 0) return null;
+  if (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) return "checker";
+  return dark >= PLAIN_ALL_DARK_SHARE * n ? "dark" : null;
+}
+function isPlain(r, g, b) {
+  return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
+}
+function unitToQuad(quad) {
+  if (quad.length !== 4) return null;
+  const sol = solveModel(
+    "perspective",
+    [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1]
+    ],
+    quad
+  );
+  return sol ? sol.H : null;
+}
+function findPlainMarkers(frames, key, given) {
+  const found = [];
+  if (given?.length) {
+    for (const g of given) {
+      const axs2 = frames.map(({ toFrame }) => unitScale(toFrame, [g.u, g.v])).filter((x) => !!x).map((x) => x[0] / x[1]);
+      found.push({ u: g.u, v: g.v, r: g.r, frames: frames.map((_, i) => i), ax: axs2.length ? axs2 : [1] });
+    }
+  }
+  const besideSomething = [];
+  frames.forEach(({ img, inside, toFrame }, fi) => {
+    if (given?.length) return;
+    const { width: w, height: h, data: d } = img;
+    const toUnit = invertH(toFrame);
+    if (!toUnit) return;
+    let area = 0;
+    for (let i = 0; i < w * h; i++) if (inside[i]) area++;
+    const away = erode(inside, w, h, PLAIN_EDGE_PX);
+    const bySat = new Uint8Array(w * h);
+    const byDark = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const r = d[i * 4] / 255;
+      const g = d[i * 4 + 1] / 255;
+      const b = d[i * 4 + 2] / 255;
+      if (excessOf(r, g, b, key.dom) >= 0.3 * key.excess) continue;
+      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT) bySat[i] = 1;
+      if (away[i] && isPlain(r, g, b)) byDark[i] = 1;
+    }
+    const near11 = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    for (const [cand, twoTone] of [
+      [bySat, false],
+      [byDark, true]
+    ]) {
+      const joined = dilate(cand, w, h, PLAIN_JOIN_PX);
+      for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
+      for (const blob of blobsOf(joined, w, h)) {
+        if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
+        const tone = twoTone ? markerTone(blob, cand, d) : "plain";
+        if (!tone) continue;
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        for (const j of blob) {
+          if (!cand[j]) continue;
+          sx += j % w;
+          sy += Math.floor(j / w);
+          n++;
+        }
+        if (n < 12) continue;
+        const cx = sx / n + 0.5;
+        const cy = sy / n + 0.5;
+        if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id, inside, PLAIN_RING_SHARE)) {
+          const at = applyH(toUnit, [cx, cy]);
+          if (at) besideSomething.push({ fi, u: at[0], v: at[1] });
+          continue;
+        }
+        const reach = [];
+        for (const j of blob) if (cand[j]) reach.push(Math.hypot(j % w + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
+        reach.sort((p, q) => p - q);
+        const p95 = reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))];
+        const cap2 = tone === "dark" ? 2.2 * reach[reach.length >> 1] + 0.5 : 2 * Math.sqrt(n / Math.PI);
+        const rPx = Math.min(p95 * 1.05 + 0.5, cap2);
+        const c = applyH(toUnit, [cx, cy]);
+        const scale = c ? unitScale(toFrame, c) : null;
+        if (!c || !scale) continue;
+        const r = rPx / scale[1];
+        const axHere = scale[0] / scale[1];
+        const same = found.find((m) => Math.hypot((m.u - c[0]) * axHere, m.v - c[1]) < Math.max(m.r, r));
+        if (same) {
+          const k = same.frames.length;
+          same.u = (same.u * k + c[0]) / (k + 1);
+          same.v = (same.v * k + c[1]) / (k + 1);
+          same.r = Math.max(same.r, r);
+          same.ax.push(axHere);
+          if (!same.frames.includes(fi)) same.frames.push(fi);
+        } else found.push({ u: c[0], v: c[1], r, frames: [fi], ax: [axHere] });
+      }
+    }
+  });
+  const minSeen = frames.length >= 3 ? 2 : 1;
+  const axs = found.filter((m) => m.frames.length >= minSeen).flatMap((m) => m.ax);
+  const axAll = (axs.length ? axs : found.flatMap((m) => m.ax)).sort((a, b) => a - b);
+  const ax = axAll.length ? axAll[axAll.length >> 1] : 1;
+  const sizes = found.filter((m) => m.frames.length >= minSeen).map((m) => m.r).sort((p, q) => p - q);
+  const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
+  const contradicted = (m) => {
+    let contra = 0;
+    frames.forEach(({ img, toFrame }, fi) => {
+      if (m.frames.includes(fi)) return;
+      const { width: w, height: h, data: d } = img;
+      let n = 0;
+      let screen = 0;
+      for (const rr of [0, 0.25, 0.5, 0.7]) {
+        for (let k = 0; k < (rr === 0 ? 1 : 8); k++) {
+          const a = 2 * Math.PI * k / 8;
+          const p = applyH(toFrame, [m.u + rr * m.r * Math.cos(a) / ax, m.v + rr * m.r * Math.sin(a)]);
+          if (!p) continue;
+          const x = Math.floor(p[0]);
+          const y = Math.floor(p[1]);
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = y * w + x;
+          n++;
+          if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+        }
+      }
+      if (n >= 12 && screen >= PLAIN_CLEAN_SHARE * n) contra++;
+    });
+    return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
+  };
+  const lookOf = (m, reach = PLAIN_ALIGN_PX) => {
+    const disc = { u: m.u, v: m.v, r: m.r, ax };
+    const seenOn = m.frames.map((fi) => frames[fi]);
+    const first = cleanPatch(disc, seenOn, null, key);
+    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch, reach));
+    const look = shifts.some(([x, y]) => x !== 0 || y !== 0) ? cleanPatch(disc, seenOn, shifts, key) : first;
+    return { ...disc, seen: m.frames.length, patch: look.patch, known: look.known, fringe: look.fringe, hold: new Uint8Array(0) };
+  };
+  const swollen = (m) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
+  for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
+  const out = given?.length ? found.map((m) => ({ ...lookOf(m, PLAIN_GIVEN_ALIGN_PX), reach: PLAIN_GIVEN_ALIGN_PX })) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  if (!given?.length) {
+    for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
+  }
+  const prints = out.map((m) => printOf(m, key));
+  const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
+  const kept = out.filter((_, i) => prints[i].clear || clearOne);
+  kept.forEach((m) => {
+    const i = out.indexOf(m);
+    const rimPx = Math.max(1, Math.ceil(PLAIN_RIM_PX / patchScale(m, frames)));
+    const print = prints[i].clear ? prints[i].mask : clearOne.p.mask;
+    m.hold = holdOf(m, print, rimPx);
+  });
+  return kept;
+}
+function discDist(m, q) {
+  return Math.hypot((q[0] - m.u) * m.ax, q[1] - m.v);
+}
+function unitScale(toFrame, c) {
+  const e = 1e-3;
+  const pu = [applyH(toFrame, [c[0] - e, c[1]]), applyH(toFrame, [c[0] + e, c[1]])];
+  const pv = [applyH(toFrame, [c[0], c[1] - e]), applyH(toFrame, [c[0], c[1] + e])];
+  if (pu.some((p) => !p) || pv.some((p) => !p)) return null;
+  const su = Math.hypot(pu[1][0] - pu[0][0], pu[1][1] - pu[0][1]) / (2 * e);
+  const sv = Math.hypot(pv[1][0] - pv[0][0], pv[1][1] - pv[0][1]) / (2 * e);
+  return su > 0 && sv > 0 ? [su, sv] : null;
+}
+function likeFound(frames, key, out, places, minSeen) {
+  if (!out.length || !places.length) return [];
+  const t = out.reduce((a, b) => b.seen > a.seen ? b : a);
+  const r = t.r;
+  const ax = t.ax;
+  const pts = [];
+  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) if (i * i + j * j <= 81) pts.push([i / 10, j / 10]);
+  const aa = pts.reduce((x, p) => x + p[0] * p[0], 0);
+  const bb = pts.reduce((x, p) => x + p[1] * p[1], 0);
+  const flat = (xs) => {
+    const mean3 = xs.reduce((x, y) => x + y, 0) / xs.length;
+    let ca = 0;
+    let cb = 0;
+    for (let k = 0; k < xs.length; k++) {
+      ca += xs[k] * pts[k][0];
+      cb += xs[k] * pts[k][1];
+    }
+    ca /= aa;
+    cb /= bb;
+    return normalised(xs.map((x, k) => x - mean3 - ca * pts[k][0] - cb * pts[k][1]));
+  };
+  const lumaOf2 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const tLuma = (a, b) => {
+    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
+    return lumaOf2([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
+  };
+  const looks = [pts.map(([a, b]) => tLuma(a, b)), pts.map(([a, b]) => tLuma(b, -a))].map(flat);
+  let tScreen = 0;
+  for (const [a, b] of pts) {
+    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
+    if (excessOf(patchAt2(t.patch, pu, pv, 0) / 255, patchAt2(t.patch, pu, pv, 1) / 255, patchAt2(t.patch, pu, pv, 2) / 255, key.dom) >= 0.5 * key.excess) tScreen++;
+  }
+  const score = (img, toFrame, u, v) => {
+    const got = [];
+    let screen = 0;
+    for (const [a, b] of pts) {
+      const p = applyH(toFrame, [u + a * r / ax, v + b * r]);
+      const rgb = p ? sampleRgb(img, p[0] - 0.5, p[1] - 0.5) : null;
+      if (!rgb) return -1;
+      if (excessOf(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      got.push(lumaOf2(rgb));
+    }
+    if (screen > tScreen + PLAIN_LIKE_SCREEN * pts.length) return -1;
+    const g = flat(got);
+    if (!g) return -1;
+    let best = -1;
+    for (const l of looks) {
+      if (!l) continue;
+      let dot = 0;
+      for (let k = 0; k < g.length; k++) dot += g[k] * l[k];
+      best = Math.max(best, dot);
+    }
+    return best;
+  };
+  const hits = [];
+  for (const c of places) {
+    if (out.some((m) => discDist(m, [c.u, c.v]) < 1.5 * Math.max(m.r, r))) continue;
+    const { img, toFrame } = frames[c.fi];
+    let best = { s: -1, u: c.u, v: c.v };
+    for (let i = -10; i <= 10; i++) {
+      for (let j = -10; j <= 10; j++) {
+        const u = c.u + 0.15 * i * r / ax;
+        const v = c.v + 0.15 * j * r;
+        const s = score(img, toFrame, u, v);
+        if (s > best.s) best = { s, u, v };
+      }
+    }
+    const coarse = best;
+    for (let i = -4; i <= 4; i++) {
+      for (let j = -4; j <= 4; j++) {
+        const u = coarse.u + 0.0375 * i * r / ax;
+        const v = coarse.v + 0.0375 * j * r;
+        const s = score(img, toFrame, u, v);
+        if (s > best.s) best = { s, u, v };
+      }
+    }
+    if (best.s >= PLAIN_LIKE_NCC) hits.push({ fi: c.fi, u: best.u, v: best.v });
+  }
+  const res = [];
+  for (const h of hits) {
+    if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
+    const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
+    const fs72 = [...new Set(here.map((x) => x.fi))];
+    if (fs72.length < minSeen) continue;
+    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs72, ax: [ax] });
+  }
+  return res;
+}
+function normalised(xs) {
+  const mean3 = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const d = xs.map((x) => x - mean3);
+  const len = Math.sqrt(d.reduce((a, b) => a + b * b, 0));
+  return len > 1e-6 ? d.map((x) => x / len) : null;
+}
+function cleanPatch(m, frames, shifts, key) {
+  const n = PLAIN_PATCH * PLAIN_PATCH;
+  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+  const stacks = Array.from({ length: n }, () => []);
+  frames.forEach(({ img, toFrame }, k) => {
+    const [sx, sy] = shifts ? shifts[k] : [0, 0];
+    for (let py = 0; py < PLAIN_PATCH; py++) {
+      for (let px = 0; px < PLAIN_PATCH; px++) {
+        const p = applyH(toFrame, patchToUnit(m, px, py));
+        if (!p) continue;
+        const rgb = sampleRgb(img, p[0] + sx - 0.5, p[1] + sy - 0.5);
+        if (rgb) stacks[py * PLAIN_PATCH + px].push(rgb);
+      }
+    }
+  });
+  const patch = new Uint8Array(n * 3);
+  const known = new Uint8Array(n);
+  const ring = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    let got = stacks[k];
+    known[k] = got.length ? 1 : 0;
+    const q = patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH));
+    if (discDist(m, q) > PLAIN_HOLD * m.r) {
+      ring[k] = 1;
+      const screen = got.filter(([r, g, b]) => excessOf(r / 255, g / 255, b / 255, key.dom) >= 0.3 * key.excess);
+      if (screen.length) got = screen;
+      else known[k] = 0;
+    } else {
+      const plain2 = got.filter(([r, g, b]) => !isOwnColour(r / 255, g / 255, b / 255, keyHue2));
+      if (plain2.length) got = plain2;
+    }
+    for (let c = 0; c < 3; c++) {
+      const v = got.map((x) => x[c]).sort((a, b) => a - b);
+      patch[k * 3 + c] = v.length ? Math.round(v[v.length >> 1]) : 0;
+    }
+  }
+  const win = Math.min(16, Math.max(2, Math.ceil(PLAIN_FRINGE_PX / patchScale(m, frames))));
+  const edges = printEdges(patch, key, win);
+  for (let k = 0; k < n; k++) {
+    if (ring[k] || !known[k] || edges[k]) continue;
+    if (isOwnColour(patch[k * 3] / 255, patch[k * 3 + 1] / 255, patch[k * 3 + 2] / 255, keyHue2)) known[k] = 0;
+  }
+  return { patch, known, fringe: edges };
+}
+function patchScale(m, frames) {
+  const per = frames.map(({ toFrame }) => {
+    const reach = PLAIN_PATCH_REACH * m.r;
+    const ends = [
+      [m.u - reach / m.ax, m.v],
+      [m.u + reach / m.ax, m.v],
+      [m.u, m.v - reach],
+      [m.u, m.v + reach]
+    ].map((p) => applyH(toFrame, p));
+    if (ends.some((p) => !p)) return Infinity;
+    return Math.min(Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]), Math.hypot(ends[3][0] - ends[2][0], ends[3][1] - ends[2][1])) / PLAIN_PATCH;
+  }).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  return per.length ? per[per.length >> 1] : 1;
+}
+function printOf(m, key) {
+  const n = PLAIN_PATCH;
+  const non = new Uint8Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const q = patchToUnit(m, k % n, Math.floor(k / n));
+    if (q[0] < 0 || q[0] > 1 || q[1] < 0 || q[1] > 1) continue;
+    if (excessOf(m.patch[k * 3] / 255, m.patch[k * 3 + 1] / 255, m.patch[k * 3 + 2] / 255, key.dom) < 0.5 * key.excess) non[k] = 1;
+  }
+  const mask = new Uint8Array(n * n);
+  let clear = true;
+  for (const blob of blobsOf(non, n, n)) {
+    const dist2 = blob.map((k) => discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) / m.r);
+    if (!dist2.some((d) => d <= PLAIN_PRINT_IN)) continue;
+    for (const k of blob) mask[k] = 1;
+    if (dist2.some((d) => d > PLAIN_PRINT_OUT)) clear = false;
+  }
+  return { mask, clear };
+}
+function holdOf(m, print, rimPx) {
+  const n = PLAIN_PATCH;
+  const grown = dilate(print, n, n, rimPx);
+  for (let k = 0; k < n * n; k++) if (grown[k] && discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) > PLAIN_HOLD * m.r) grown[k] = 0;
+  return grown;
+}
+function isOwnColour(r, g, b, keyHue2) {
+  const hs = hueSat(r, g, b);
+  return !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
+}
+function patchAt2(patch, pu, pv, c) {
+  const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
+  const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
+  const fx = Math.min(1, Math.max(0, pu - pu0));
+  const fy = Math.min(1, Math.max(0, pv - pv0));
+  const at = (a, b) => patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
+  return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+}
+function printEdges(patch, key, win) {
+  const n = PLAIN_PATCH;
+  const tone = new Uint8Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const r = patch[k * 3] / 255;
+    const g = patch[k * 3 + 1] / 255;
+    const b = patch[k * 3 + 2] / 255;
+    if (excessOf(r, g, b, key.dom) >= 0.5 * key.excess) tone[k] = 3;
+    else if (isPlain(r, g, b)) {
+      const v = Math.max(r, g, b);
+      if (v < 0.3) tone[k] = 1;
+      else if (v > 0.6) tone[k] = 2;
+    }
+  }
+  const out = new Uint8Array(n * n);
+  const sum = new Float64Array(12);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      sum.fill(0);
+      for (let v = Math.max(0, y - win); v <= Math.min(n - 1, y + win); v++) {
+        for (let u = Math.max(0, x - win); u <= Math.min(n - 1, x + win); u++) {
+          const k = v * n + u;
+          const t = tone[k];
+          if (!t) continue;
+          sum[t * 3] += patch[k * 3];
+          sum[t * 3 + 1] += patch[k * 3 + 1];
+          sum[t * 3 + 2] += patch[k * 3 + 2];
+          sum[t - 1] += 1;
+        }
+      }
+      const means = [];
+      for (let t = 1; t <= 3; t++) if (sum[t - 1] > 0) means.push([sum[t * 3] / sum[t - 1], sum[t * 3 + 1] / sum[t - 1], sum[t * 3 + 2] / sum[t - 1]]);
+      const p = [patch[(y * n + x) * 3], patch[(y * n + x) * 3 + 1], patch[(y * n + x) * 3 + 2]];
+      let near11 = false;
+      for (let a = 0; a < means.length && !near11; a++) {
+        for (let b = a + 1; b < means.length && !near11; b++) near11 = segmentDist(p, means[a], means[b]) <= PLAIN_FRINGE_DIST;
+      }
+      if (near11) out[y * n + x] = 1;
+    }
+  }
+  return out;
+}
+function segmentDist(p, a, b) {
+  let ab = 0;
+  let ap = 0;
+  for (let c = 0; c < 3; c++) {
+    ab += (b[c] - a[c]) ** 2;
+    ap += (p[c] - a[c]) * (b[c] - a[c]);
+  }
+  const t = ab > 0 ? Math.min(1, Math.max(0, ap / ab)) : 0;
+  let d = 0;
+  for (let c = 0; c < 3; c++) d += (p[c] - (a[c] + t * (b[c] - a[c]))) ** 2;
+  return Math.sqrt(d);
+}
+function unitToPatch(m, q) {
+  const span = 2 * PLAIN_PATCH_REACH * m.r;
+  return [((q[0] - m.u) * m.ax / span + 0.5) * PLAIN_PATCH - 0.5, ((q[1] - m.v) / span + 0.5) * PLAIN_PATCH - 0.5];
+}
+function diskBox(m, toFrame, reach, w, h, sx = 0, sy = 0) {
+  const du = reach * m.r / m.ax;
+  const dv = reach * m.r;
+  const corners = [
+    [m.u - du, m.v - dv],
+    [m.u + du, m.v - dv],
+    [m.u - du, m.v + dv],
+    [m.u + du, m.v + dv]
+  ].map((p) => applyH(toFrame, p));
+  if (corners.some((p) => p === null)) return null;
+  const xs = corners.map((p) => p[0] + sx);
+  const ys = corners.map((p) => p[1] + sy);
+  return [
+    Math.max(0, Math.floor(Math.min(...xs)) - 1),
+    Math.min(w - 1, Math.ceil(Math.max(...xs)) + 1),
+    Math.max(0, Math.floor(Math.min(...ys)) - 1),
+    Math.min(h - 1, Math.ceil(Math.max(...ys)) + 1)
+  ];
+}
+function markerShift(img, toFrame, m, patch, reachPx = PLAIN_ALIGN_PX) {
+  const { width: w, height: h, data: d } = img;
+  const toUnit = invertH(toFrame);
+  const box = toUnit ? diskBox(m, toFrame, PLAIN_ALIGN_DISK, w, h) : null;
+  if (!toUnit || !box) return [0, 0];
+  const [x0, x1, y0, y1] = box;
+  const xs = [];
+  const ys = [];
+  const refs = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const q = applyH(toUnit, [x + 0.5, y + 0.5]);
+      if (!q || discDist(m, q) > PLAIN_ALIGN_DISK * m.r) continue;
+      const [pu, pv] = unitToPatch(m, q);
+      xs.push(x);
+      ys.push(y);
+      refs.push(patchAt2(patch, pu, pv, 0), patchAt2(patch, pu, pv, 1), patchAt2(patch, pu, pv, 2));
+    }
+  }
+  if (xs.length < 12) return [0, 0];
+  const cost = (dx, dy) => {
+    let sum = 0;
+    let n = 0;
+    for (let k = 0; k < xs.length; k++) {
+      const X = xs[k] + dx;
+      const Y = ys[k] + dy;
+      if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+      const i = (Y * w + X) * 4;
+      const e = Math.max(Math.abs(d[i] - refs[k * 3]), Math.abs(d[i + 1] - refs[k * 3 + 1]), Math.abs(d[i + 2] - refs[k * 3 + 2]));
+      sum += Math.min(PLAIN_ALIGN_CAP, e);
+      n++;
+    }
+    return n >= 0.8 * xs.length ? sum / n : Infinity;
+  };
+  const none = cost(0, 0);
+  let best = [0, 0];
+  let bestCost = none;
+  for (let dy = -reachPx; dy <= reachPx; dy++) {
+    for (let dx = -reachPx; dx <= reachPx; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const c = cost(dx, dy);
+      if (c < bestCost) {
+        bestCost = c;
+        best = [dx, dy];
+      }
+    }
+  }
+  return bestCost <= (1 - PLAIN_ALIGN_GAIN) * none ? best : [0, 0];
+}
+function patchToUnit(m, px, py) {
+  const span = 2 * PLAIN_PATCH_REACH * m.r;
+  return [m.u + ((px + 0.5) / PLAIN_PATCH - 0.5) * span / m.ax, m.v + ((py + 0.5) / PLAIN_PATCH - 0.5) * span];
+}
+function sampleRgb(img, x, y) {
+  const { width: w, height: h, data: d } = img;
+  if (!(x >= 0 && y >= 0 && x <= w - 1 && y <= h - 1)) return null;
+  const x0 = Math.min(w - 2, Math.floor(x));
+  const y0 = Math.min(h - 2, Math.floor(y));
+  const fx = x - x0;
+  const fy = y - y0;
+  const out = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const a = d[(y0 * w + x0) * 4 + c];
+    const b = d[(y0 * w + x0 + 1) * 4 + c];
+    const e = d[((y0 + 1) * w + x0) * 4 + c];
+    const f = d[((y0 + 1) * w + x0 + 1) * 4 + c];
+    out[c] = (a * (1 - fx) + b * fx) * (1 - fy) + (e * (1 - fx) + f * fx) * fy;
+  }
+  return out;
+}
+function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
+  const { width: w, height: h, data: d } = img;
+  const alpha = new Uint8Array(w * h);
+  const front = new Uint8Array(w * h);
+  const zone = new Uint8Array(w * h);
+  let zoneMin = Infinity;
+  const byFringe = new Uint8Array(w * h);
+  const speckable = new Uint8Array(w * h);
+  const greyIn = new Uint8Array(w * h);
+  const band = new Uint8Array(w * h);
+  const toUnit = invertH(toFrame);
+  const shifts = [];
+  let kept = 0;
+  if (!toUnit) return { alpha, px: 0, kept, shifts };
+  const openUnit = shutter ? invertH(shutter.open) : null;
+  const closeUnit = shutter ? invertH(shutter.close) : null;
+  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+  for (const m of markers) {
+    const [sx, sy] = markerShift(img, toFrame, m, m.patch, m.reach ?? PLAIN_ALIGN_PX);
+    shifts.push([sx, sy]);
+    const edges = m.fringe;
+    const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
+    if (!sharpBox) continue;
+    const boxes = [sharpBox, ...shutter && openUnit && closeUnit ? [diskBox(m, shutter.open, PLAIN_DISK, w, h, sx, sy), diskBox(m, shutter.close, PLAIN_DISK, w, h, sx, sy)] : []].filter((b) => !!b);
+    const [x0, x1, y0, y1] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[1])), Math.min(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+    let zoneHere = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
+        if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
+        if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
+        const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+        if (!q0) continue;
+        let q = q0;
+        let path68 = null;
+        if (openUnit && closeUnit) {
+          const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          if (qa && qb) {
+            const pa = unitToPatch(m, qa);
+            const pb = unitToPatch(m, qb);
+            if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
+              path68 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+                const s = k / (PLAIN_SMEAR_SAMPLES - 1);
+                return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
+              });
+              q = path68.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path68[0]);
+            }
+          }
+        }
+        const rr = discDist(m, q);
+        if (rr > PLAIN_DISK * m.r) continue;
+        const [pu, pv] = unitToPatch(m, q);
+        const i = y * w + x;
+        let best = Infinity;
+        if (path68) {
+          const pp = path68.map((pq) => unitToPatch(m, pq));
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) {
+                let acc = 0;
+                for (const [a, b2] of pp) acc += patchAt2(m.patch, a + ou, b2 + ov, c);
+                worst = Math.max(worst, Math.abs(d[i * 4 + c] - acc / pp.length));
+              }
+              best = Math.min(best, worst);
+            }
+          }
+        } else {
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt2(m.patch, pu + ou, pv + ov, c)));
+              best = Math.min(best, worst);
+            }
+          }
+        }
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const screenish = excessOf(r, g, b, key.dom) >= 0.5 * key.excess;
+        const hs = hueSat(r, g, b);
+        const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
+        const pe = Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pv))) * PLAIN_PATCH + Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pu)));
+        const marker = best <= PLAIN_MATCH && m.known[pe] === 1 && (!ownColour || edges[pe] === 1);
+        const inZone = rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1;
+        if (inZone && !zone[i]) {
+          zone[i] = 1;
+          zoneHere++;
+        }
+        if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
+        if (inZone && !ownColour) greyIn[i] = 1;
+        if (marker && inZone) {
+          alpha[i] = 255;
+          if (ownColour) byFringe[i] = 1;
+        } else if (!marker && !screenish) front[i] = 1;
+      }
+    }
+    if (zoneHere > 0) zoneMin = Math.min(zoneMin, zoneHere);
+  }
+  const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  const insideMax = Math.max(4, PLAIN_INSIDE_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  for (const blob of blobsOf(front, w, h)) {
+    const speck = blob.length <= speckMax && blob.every((i) => zone[i] && speckable[i]);
+    const inside = blob.length <= insideMax && blob.every((i) => zone[i] && greyIn[i]);
+    if (!speck && !inside) continue;
+    for (const i of blob) {
+      front[i] = 0;
+      alpha[i] = 255;
+    }
+  }
+  const queue2 = [];
+  const seedColour = [];
+  const colourOf = new Int32Array(w * h).fill(-1);
+  for (const blob of blobsOf(front, w, h)) {
+    let out = 0;
+    const off = [[], [], []];
+    for (const i of blob) {
+      if (!zone[i] && !band[i]) {
+        out++;
+        for (let c = 0; c < 3; c++) off[c].push(d[i * 4 + c]);
+      }
+    }
+    if (out < PLAIN_SEED_OUT_PX) continue;
+    const med = off.map((v) => {
+      v.sort((a2, b2) => a2 - b2);
+      return v[v.length >> 1];
+    });
+    const ci = seedColour.push(med) - 1;
+    for (const i of blob) {
+      if (!zone[i]) continue;
+      queue2.push(i);
+      colourOf[i] = ci;
+    }
+  }
+  for (let qi = 0; qi < queue2.length; qi++) {
+    const p = queue2[qi];
+    const x = p % w;
+    const col = seedColour[colourOf[p]];
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
+      let step3 = 0;
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+        far = Math.max(far, Math.abs(d[q * 4 + c] - col[c]));
+      }
+      if (step3 > PLAIN_SMOOTH_STEP || far > PLAIN_SEED_COLOUR) continue;
+      front[q] = 1;
+      alpha[q] = 0;
+      colourOf[q] = colourOf[p];
+      kept++;
+      queue2.push(q);
+    }
+  }
+  const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
+  for (let i = 0; i < w * h; i++) {
+    if (byFringe[i] && alpha[i] && nearFront[i]) {
+      alpha[i] = 0;
+      kept++;
+    }
+  }
+  const guard = dilate(front, w, h, 1);
+  let px = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (alpha[i] && guard[i]) {
+      alpha[i] = 0;
+      kept++;
+    }
+    if (alpha[i]) px++;
+  }
+  return { alpha, px, kept, shifts };
+}
+function plainMarkerPaint(img, alpha, key) {
+  const { width: w, height: h, data: d } = img;
+  const out = new Uint8Array(w * h * 4);
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (!alpha[i]) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return out;
+  const M = 12;
+  x0 = Math.max(0, x0 - M);
+  y0 = Math.max(0, y0 - M);
+  x1 = Math.min(w - 1, x1 + M);
+  y1 = Math.min(h - 1, y1 + M);
+  const near11 = dilate(alpha, w, h, PAINT_CLEAR_PX);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const l0 = { w: bw, h: bh, c: new Float32Array(bw * bh * 3), k: new Float32Array(bw * bh) };
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (near11[i]) continue;
+      const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+      const k = Math.min(1, Math.max(0, (e - PAINT_FROM) / (PAINT_FULL - PAINT_FROM)));
+      if (k <= 0) continue;
+      const j = y * bw + x;
+      l0.k[j] = k;
+      for (let c = 0; c < 3; c++) l0.c[j * 3 + c] = d[i * 4 + c] * k;
+    }
+  }
+  const levels = [l0];
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const f = levels[levels.length - 1];
+    const cw = Math.ceil(f.w / 2);
+    const ch = Math.ceil(f.h / 2);
+    const g = { w: cw, h: ch, c: new Float32Array(cw * ch * 3), k: new Float32Array(cw * ch) };
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const t = (y >> 1) * cw + (x >> 1);
+        g.k[t] += f.k[j];
+        for (let c = 0; c < 3; c++) g.c[t * 3 + c] += f.c[j * 3 + c];
+      }
+    }
+    levels.push(g);
+  }
+  for (const l of levels) {
+    for (let j = 0; j < l.w * l.h; j++) {
+      const k = l.k[j];
+      if (k > 0) for (let c = 0; c < 3; c++) l.c[j * 3 + c] /= k;
+      l.k[j] = Math.min(1, k);
+    }
+  }
+  const top = levels[levels.length - 1];
+  if (top.k[0] <= 0) {
+    for (let c = 0; c < 3; c++) top.c[c] = key.rgb[c] * 255;
+    top.k[0] = 1;
+  }
+  for (let li = levels.length - 2; li >= 0; li--) {
+    const f = levels[li];
+    const g = levels[li + 1];
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const k = f.k[j];
+        if (k >= 1) continue;
+        const gx = Math.min(g.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+        const gy = Math.min(g.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
+        const ax = Math.floor(gx);
+        const ay = Math.floor(gy);
+        const bx = Math.min(g.w - 1, ax + 1);
+        const by = Math.min(g.h - 1, ay + 1);
+        const fx = gx - ax;
+        const fy = gy - ay;
+        for (let c = 0; c < 3; c++) {
+          const v = (g.c[(ay * g.w + ax) * 3 + c] * (1 - fx) + g.c[(ay * g.w + bx) * 3 + c] * fx) * (1 - fy) + (g.c[(by * g.w + ax) * 3 + c] * (1 - fx) + g.c[(by * g.w + bx) * 3 + c] * fx) * fy;
+          f.c[j * 3 + c] = f.c[j * 3 + c] * k + v * (1 - k);
+        }
+        f.k[j] = 1;
+      }
+    }
+  }
+  const unknown = new Uint8Array(bw * bh);
+  const good = new Uint8Array(bw * bh);
+  const cur = new Float32Array(bw * bh * 3);
+  const list2 = [];
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      const j = y * bw + x;
+      if (near11[i]) {
+        unknown[j] = 1;
+        list2.push(j);
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
+      } else {
+        const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+        if (e >= PAINT_FROM) good[j] = 1;
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = d[i * 4 + c];
+      }
+    }
+  }
+  const OMEGA = 1.85;
+  for (let it = 0; it < PAINT_ITERATIONS; it++) {
+    let moved = 0;
+    for (const j of list2) {
+      const x = j % bw;
+      const y = (j - x) / bw;
+      let n = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const q of [x > 0 ? j - 1 : -1, x < bw - 1 ? j + 1 : -1, y > 0 ? j - bw : -1, y < bh - 1 ? j + bw : -1]) {
+        if (q < 0 || !(unknown[q] || good[q])) continue;
+        r += cur[q * 3];
+        g += cur[q * 3 + 1];
+        b += cur[q * 3 + 2];
+        n++;
+      }
+      if (!n) continue;
+      const dr = r / n - cur[j * 3];
+      const dg = g / n - cur[j * 3 + 1];
+      const db = b / n - cur[j * 3 + 2];
+      cur[j * 3] += OMEGA * dr;
+      cur[j * 3 + 1] += OMEGA * dg;
+      cur[j * 3 + 2] += OMEGA * db;
+      moved = Math.max(moved, Math.abs(dr), Math.abs(dg), Math.abs(db));
+    }
+    if (moved < 0.25) break;
+  }
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (!alpha[i]) continue;
+      const j = y * bw + x;
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(Math.min(255, Math.max(0, cur[j * 3 + c])));
+      out[i * 4 + 3] = alpha[i];
+    }
+  }
+  return out;
+}
+function markerMask(img, inside, mk) {
+  const n = img.width * img.height;
+  const m = new Uint8Array(n);
+  const d = img.data;
+  for (let i = 0; i < n; i++) {
+    if (!inside[i]) continue;
+    const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
+    if (c.sat >= 0.25 && hueDist(c.hue, mk.hue) <= mk.spread_deg + 8) m[i] = 1;
+  }
+  return m;
+}
+function classify(img, inside, key, erodePx = 3, markers = null) {
+  const n = img.width * img.height;
+  const s = new Uint8Array(n);
+  const f = new Uint8Array(n);
+  const d = img.data;
+  const mk = markers ? dilate(markerMask(img, inside, markers), img.width, img.height, 2) : null;
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || mk && mk[i]) continue;
+    const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom);
+    if (e >= 0.6 * key.excess) s[i] = 1;
+    else if (e <= 0.15 * key.excess) f[i] = 1;
+  }
+  return { screen: erode(s, img.width, img.height, Math.max(1, erodePx - 1)), fg: erode(f, img.width, img.height, erodePx) };
+}
+function clipsFrom(samples) {
+  const sv = [];
+  const fv = [];
+  for (const s of samples) {
+    for (let i = 0; i < s.alpha.length; i++) {
+      if (s.screen[i]) sv.push(s.alpha[i]);
+      else if (s.fg[i]) fv.push(s.alpha[i]);
+    }
+  }
+  const sp = sv.length ? quantile2(sortedOf(sv), 0.995) : null;
+  const fp = fv.length ? quantile2(sortedOf(fv), 5e-3) : null;
+  const black = sp === null ? 0 : clamp6(round12(sp * 100 + 2), 0, 50);
+  const white = fp === null || fv.length < MIN_FG_PX ? null : clamp6(round12(fp * 100 - 2), Math.min(100, black + 20), 100);
+  return { black, white, screen_px: sv.length, fg_px: fv.length, screen_alpha_p995: sp === null ? null : round42(sp), fg_alpha_p005: fp === null ? null : round42(fp) };
+}
+function clipAlpha(raw, black, white) {
+  const lo = black / 100;
+  const span = Math.max(1e-3, white / 100 - lo);
+  const out = new Float32Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = clamp6((raw[i] - lo) / span, 0, 1);
+  return out;
+}
+function boxPass(src, w, h, r) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  const win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[row + clamp6(k, 0, w - 1)];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / win;
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += tmp[clamp6(k, 0, h - 1) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = sum / win;
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
+}
+function boxBlur3(src, w, h, r) {
+  const rr = Math.max(0, Math.round(r));
+  if (rr === 0) return src.slice();
+  return boxPass(boxPass(boxPass(src, w, h, rr), w, h, rr), w, h, rr);
+}
+function wrapMapOf(alpha, w, h, r) {
+  const inv = new Float32Array(alpha.length);
+  for (let i = 0; i < alpha.length; i++) inv[i] = 1 - alpha[i];
+  const b = boxBlur3(inv, w, h, r);
+  for (let i = 0; i < b.length; i++) b[i] *= alpha[i];
+  return b;
+}
+function windowMean(v, m, w, h, r) {
+  const W = w + 1;
+  const sv = new Float64Array(W * (h + 1));
+  const sc = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rv = 0;
+    let rc = 0;
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (m[i]) {
+        rv += v[i];
+        rc += 1;
+      }
+      sv[(y + 1) * W + x + 1] = sv[y * W + x + 1] + rv;
+      sc[(y + 1) * W + x + 1] = sc[y * W + x + 1] + rc;
+    }
+  }
+  const mean3 = new Float32Array(w * h);
+  const count = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w, x + r + 1);
+      const c = sc[y1 * W + x1] - sc[y0 * W + x1] - sc[y1 * W + x0] + sc[y0 * W + x0];
+      const s = sv[y1 * W + x1] - sv[y0 * W + x1] - sv[y1 * W + x0] + sv[y0 * W + x0];
+      count[y * w + x] = c;
+      mean3[y * w + x] = c > 0 ? s / c : 0;
+    }
+  }
+  return { mean: mean3, count };
+}
+function screenShare(img, alpha, inside, W, key, r) {
+  const { width: w, height: h, data: d } = img;
+  const n = w * h;
+  const e = new Float32Array(n);
+  const L = new Float32Array(n);
+  const chroma = new Float32Array(n);
+  const core2 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const R = d[i * 4] / 255;
+    const G = d[i * 4 + 1] / 255;
+    const B = d[i * 4 + 2] / 255;
+    e[i] = excessOf(R, G, B, key.dom);
+    L[i] = (R + G + B) / 3;
+    chroma[i] = L[i] > 1e-3 ? e[i] / L[i] : 0;
+    core2[i] = alpha[i] >= 0.999 && W[i] < 5e-3 && inside[i] && L[i] > 0.05 ? 1 : 0;
+  }
+  const base = windowMean(chroma, core2, w, h, 3 * r + 15);
+  const LS = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  const k = new Float32Array(n);
+  const ok = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || alpha[i] <= 0.5 || W[i] <= 0.01 || base.count[i] < 10) continue;
+    const den = key.excess - base.mean[i] * LS;
+    if (!(den > 0.02)) continue;
+    k[i] = (e[i] - base.mean[i] * L[i]) / den;
+    ok[i] = 1;
+  }
+  return { k, ok };
+}
+function fitWrap(frames, key, radii) {
+  const per = [];
+  for (const r of radii) {
+    let sxy = 0;
+    let sxx = 0;
+    let syy = 0;
+    let sy = 0;
+    let n = 0;
+    for (const f of frames) {
+      const { width: w, height: h } = f.plate;
+      const W = wrapMapOf(f.alpha, w, h, r);
+      const share = screenShare(f.plate, f.alpha, f.inside, W, key, r);
+      for (let i = 0; i < w * h; i++) {
+        if (!share.ok[i]) continue;
+        const x = W[i];
+        const y = share.k[i];
+        sxy += x * y;
+        sxx += x * x;
+        syy += y * y;
+        sy += y;
+        n++;
+      }
+    }
+    if (n === 0 || sxx <= 0) continue;
+    const k = sxy / sxx;
+    const res = syy - 2 * k * sxy + k * k * sxx;
+    per.push({ radius: r, strength: k, r2: syy > 0 ? 1 - res / syy : 0, rim_px: n, sy: sy / n });
+  }
+  if (per.length === 0) return null;
+  const reachable = per.filter((p) => p.strength <= MAX_WRAP_FIT);
+  const pool = reachable.length ? reachable : [per.reduce((a, b) => b.radius > a.radius ? b : a)];
+  const best = pool.reduce((a, b) => b.r2 > a.r2 ? b : a);
+  return {
+    strength: round42(clamp6(best.strength, 0, 1)),
+    radius: best.radius,
+    r2: round42(best.r2),
+    rim_px: best.rim_px,
+    unclamped: round42(best.strength),
+    rim_screen_pct: round27(best.sy * 100),
+    per_radius: per.map((p) => ({ radius: p.radius, strength: round42(p.strength), r2: round42(p.r2), rim_px: p.rim_px }))
+  };
+}
+function swapCheck(plate, comp, alpha, inside, key, r) {
+  const { width: w, height: h } = plate;
+  const n = w * h;
+  const W = wrapMapOf(alpha, w, h, r);
+  const share = screenShare(plate, alpha, inside, W, key, r);
+  const outside = new Uint8Array(n);
+  for (let i = 0; i < n; i++) outside[i] = inside[i] && alpha[i] < 0.02 ? 1 : 0;
+  const ch = [0, 1, 2].map((c) => {
+    const v = new Float32Array(n);
+    for (let i = 0; i < n; i++) v[i] = comp.data[i * 4 + c] / 255;
+    return windowMean(v, outside, w, h, 3 * r + 15);
+  });
+  let num5 = 0;
+  let den = 0;
+  let ks = 0;
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    if (!share.ok[i] || ch[0].count[i] < 10) continue;
+    const k = share.k[i];
+    let dv = 0;
+    let vv = 0;
+    for (let c = 0; c < 3; c++) {
+      const v = k * (ch[c].mean[i] - key.rgb[c]);
+      const d = (comp.data[i * 4 + c] - plate.data[i * 4 + c]) / 255;
+      dv += d * v;
+      vv += v * v;
+    }
+    num5 += dv;
+    den += vv;
+    ks += k;
+    m++;
+  }
+  if (m === 0 || den <= 0) return null;
+  return { plate_share_pct: round27(ks / m * 100), swapped_pct: round27(num5 / den * 100), px: m };
+}
+function keyQuality(samples) {
+  let fgN = 0;
+  let fgThin = 0;
+  let shift = 0;
+  let shiftN = 0;
+  const sv = [];
+  for (const s of samples) {
+    const pd = s.plate.data;
+    const kd = s.keyed.data;
+    const n = s.plate.width * s.plate.height;
+    for (let i = 0; i < n; i++) {
+      const a = kd[i * 4 + 3] / 255;
+      if (s.screen[i]) sv.push(a);
+      else if (s.fg[i]) {
+        fgN++;
+        if (a < 0.98) fgThin++;
+        else {
+          shift += (Math.abs(kd[i * 4] - pd[i * 4]) + Math.abs(kd[i * 4 + 1] - pd[i * 4 + 1]) + Math.abs(kd[i * 4 + 2] - pd[i * 4 + 2])) / 3;
+          shiftN++;
+        }
+      }
+    }
+  }
+  return {
+    fg_see_through_pct: fgN ? round27(fgThin / fgN * 100) : null,
+    screen_left_p999: sv.length ? round42(quantile2(sortedOf(sv), 0.999)) : null,
+    fg_colour_shift_levels: shiftN ? round27(shift / shiftN) : null,
+    fg_px: fgN,
+    screen_px: sv.length
+  };
+}
+function cornerSpeed(frames, par) {
+  const v = [];
+  const at = [];
+  for (let k = 1; k < frames.length; k++) {
+    const a = frames[k - 1].corners;
+    const b = frames[k].corners;
+    if (a.length !== b.length || a.length === 0) continue;
+    let m = 0;
+    for (let c = 0; c < a.length; c++) m = Math.max(m, Math.hypot((b[c][0] - a[c][0]) * par, b[c][1] - a[c][1]));
+    v.push(m);
+    at.push(frames[k].time);
+  }
+  if (v.length === 0) return { median: 0, p90: 0, max: 0, at: null, frames: 0 };
+  const s = sortedOf(v);
+  let iMax = 0;
+  for (let k = 1; k < v.length; k++) if (v[k] > v[iMax]) iMax = k;
+  return { median: round27(quantile2(s, 0.5)), p90: round27(quantile2(s, 0.9)), max: round27(v[iMax]), at: round42(at[iMax]), frames: v.length };
+}
+function edgeBox(alpha, inside, w, h, minSide) {
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (!inside[i] || alpha[i] < 0.5) continue;
+      if (alpha[i - 1] < 0.5 || alpha[i + 1] < 0.5 || alpha[i - w] < 0.5 || alpha[i + w] < 0.5) {
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  const size = Math.min(Math.max(minSide, x1 - x0 + 1, y1 - y0 + 1), w, h);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  return { x: clamp6(Math.round(cx - size / 2), 0, w - size), y: clamp6(Math.round(cy - size / 2), 0, h - size), size };
+}
+function cropImage3(img, x, y, cw, ch) {
+  const data = new Uint8Array(cw * ch * 4);
+  for (let yy = 0; yy < ch; yy++) {
+    const src = ((y + yy) * img.width + x) * 4;
+    data.set(img.data.subarray(src, src + cw * 4), yy * cw * 4);
+  }
+  return { width: cw, height: ch, data };
+}
+function resizeMask(mask, w, h, tw, th) {
+  if (w === tw && h === th) return mask;
+  const out = new Uint8Array(tw * th);
+  for (let y = 0; y < th; y++) {
+    const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / th));
+    for (let x = 0; x < tw; x++) out[y * tw + x] = mask[sy * w + Math.min(w - 1, Math.floor((x + 0.5) * w / tw))];
+  }
+  return out;
+}
+function clamp6(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+function round12(v) {
+  return Math.round(v * 10) / 10;
+}
+function round27(v) {
+  return Math.round(v * 100) / 100;
+}
+function round42(v) {
+  return Math.round(v * 1e4) / 1e4;
+}
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
+var init_screenfg_math = __esm({
+  "src/tools/ext/screenfg-math.ts"() {
+    "use strict";
+    init_planar_math();
+    MARKER_MIN_SAT = 0.35;
+    MARKER_MIN_HUE_FROM_KEY = 60;
+    MARKER_HUE_HALF = 25;
+    RING_FROM = 3;
+    RING_TO = 5;
+    RING_SCREEN_SHARE = 0.75;
+    PLAIN_MAX_SAT = 0.22;
+    PLAIN_MAX_AREA_SHARE = 0.06;
+    PLAIN_CLEAN_SHARE = 0.7;
+    PLAIN_CONTRA_MIN = 2;
+    PLAIN_CONTRA_SHARE = 0.5;
+    PLAIN_MIN_SIZE_SHARE = 0.5;
+    PLAIN_MAX_SIZE_SHARE = 1.6;
+    PLAIN_HUE_SLACK = 45;
+    PLAIN_JOIN_PX = 3;
+    PLAIN_RING_SHARE = 0.75;
+    PLAIN_MAX_CHROMA = 0.12;
+    PLAIN_EDGE_PX = 3;
+    PLAIN_TWO_TONE_SHARE = 0.15;
+    PLAIN_ALL_DARK_SHARE = 0.8;
+    PLAIN_PATCH = 128;
+    PLAIN_PATCH_REACH = 1.6;
+    PLAIN_DISK = 1.3;
+    PLAIN_MATCH = 42;
+    PLAIN_HOLD = 1.1;
+    PLAIN_PRINT_IN = 0.9;
+    PLAIN_PRINT_OUT = 1.3;
+    PLAIN_RIM_PX = 4;
+    PLAIN_SPECK_SHARE = 0.02;
+    PLAIN_INSIDE_SHARE = 0.25;
+    PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
+    PLAIN_ALIGN_PX = 6;
+    PLAIN_GIVEN_ALIGN_PX = 16;
+    PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
+    PLAIN_ALIGN_GAIN = 0.05;
+    PLAIN_ALIGN_DISK = 1.15;
+    PLAIN_FRINGE_DIST = 50;
+    PLAIN_SMOOTH_STEP = 8;
+    PLAIN_EDGE_BAND = 0.015;
+    PLAIN_SEED_OUT_PX = 12;
+    PLAIN_SEED_COLOUR = 48;
+    PLAIN_SMEAR_MIN = 3;
+    PLAIN_SMEAR_SAMPLES = 9;
+    PLAIN_FRINGE_GUARD_PX = 3;
+    PLAIN_FRINGE_PX = 3;
+    PLAIN_LIKE_NCC = 0.7;
+    PLAIN_LIKE_SCREEN = 0.1;
+    PAINT_FROM = 0.15;
+    PAINT_FULL = 0.6;
+    PAINT_CLEAR_PX = 3;
+    PAINT_ITERATIONS = 400;
+    MIN_FG_PX = 300;
+    MAX_WRAP_FIT = 1.1;
+  }
+});
+
+// src/tools/ext/screenfg.ts
+async function queued9(ctx, label2, opId, fn) {
+  try {
+    return await ctx.queue.run(label2, fn);
+  } catch (err) {
+    if (err instanceof QueueWaitError) throw new BridgeError({ kind: "queued", op_id: opId, message: err.message });
+    throw err;
+  }
+}
+async function readHost6(ctx, opId, tag, host, args) {
+  const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL3} ${tag}`, mutates: false, toolName: TOOL3 });
+  return res.result;
+}
+async function renderImage(ctx, opId, compId, time, index2, framesDir) {
+  const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index2, framesDir, toolName: TOOL3 });
+  try {
+    return decodePngFile(s.path);
+  } finally {
+    fs56.rmSync(s.path, { force: true });
+  }
+}
+function isAeBlocked5(err) {
+  return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
+}
+function errMessage13(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function planTimes(given, span, fps, n) {
+  const f = fps > 0 ? fps : 25;
+  const lo = Math.max(0, span.start);
+  const hi = Math.max(lo, span.end - 1 / f);
+  const snap = (t) => Math.round(t * f) / f;
+  let out;
+  if (given && given.length) out = given.map(snap).filter((t) => t >= lo - 1e-6 && t <= hi + 1e-6);
+  else out = Array.from({ length: n }, (_, k) => snap(lo + (hi - lo) * (k + 0.5) / n));
+  return [...new Set(out.map(r411))].sort((a, b) => a - b);
+}
+function planInsertMb(mode, info, speed) {
+  if (mode === "keep") return { set: null, note: null };
+  const angle = info.comp.shutter_angle && info.comp.shutter_angle > 0 ? info.comp.shutter_angle : 180;
+  const centred = -angle / 2;
+  const f = info.insert.force_mb;
+  if (f) {
+    const phase = f.phase ?? 0;
+    const off = f.override !== 1 || Math.abs(phase - centred) > 0.5 || f.angle !== null && Math.abs(f.angle - angle) > 0.5;
+    if (!off) return { set: null, note: null };
+    const lead = speed.max > 0 && f.override === 1 ? r214(Math.abs(phase + (f.angle ?? angle) / 2) / 360 * speed.max) : null;
+    return {
+      set: { angle, phase: centred },
+      note: `CC Force Motion Blur on the insert had shutter phase ${r214(phase)} (angle ${f.angle ?? "?"}): its blur reached ${phase > centred ? "ahead of" : "behind"} the frame` + (lead !== null ? `, so the insert's blur sat up to ${lead} px off the plate's at the fastest frame` : "") + `. It now uses the comp's angle (${r214(angle)}) centred on the frame (phase ${r214(centred)}), because the track follows the middle of the plate's blur.`
+    };
+  }
+  if (info.insert.motion_blur && info.comp.motion_blur) {
+    if (info.comp.shutter_phase !== null && Math.abs(info.comp.shutter_phase - centred) > 0.5) {
+      return {
+        set: null,
+        note: `The insert uses layer motion blur with the comp's shutter phase ${r214(info.comp.shutter_phase)}; for a tracked insert it should be centred (${r214(centred)}). The comp setting was left alone because it changes every layer's blur.`
+      };
+    }
+    return { set: null, note: null };
+  }
+  if (speed.max > MB_SPEED_PX) {
+    return {
+      set: { angle, phase: centred },
+      note: `The screen moves up to ${r214(speed.max)} px a frame${speed.at !== null ? ` (at ${r214(speed.at)} s)` : ""} and the insert had no motion blur (a camera blurs anything that moves that fast): CC Force Motion Blur was added at the comp's angle (${r214(angle)}), centred on the frame (phase ${r214(centred)}).`
+    };
+  }
+  return { set: null, note: null };
+}
+function maskBox(mask, w, h, margin) {
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return null;
+  const bx = Math.max(0, x0 - margin);
+  const by = Math.max(0, y0 - margin);
+  return { x: bx, y: by, w: Math.min(w, x1 + margin + 1) - bx, h: Math.min(h, y1 + margin + 1) - by };
+}
+function cropMask(m, w, b) {
+  const out = m instanceof Float32Array ? new Float32Array(b.w * b.h) : new Uint8Array(b.w * b.h);
+  for (let y = 0; y < b.h; y++) out.set(m.subarray((b.y + y) * w + b.x, (b.y + y) * w + b.x + b.w), y * b.w);
+  return out;
+}
+function expectThat2(m, ok, p, expected, actual, message) {
+  if (!ok) m.push({ path: p, expected, actual, message });
+}
+function paramOf(l, match, param) {
+  const e = l?.effects.filter((x) => x.match === match).pop();
+  return e ? e.params[param] : void 0;
+}
+function near8(a, b, tol = 1e-3) {
+  return typeof a === "number" && Math.abs(a - b) <= tol;
+}
+function nearColour(a, c, tol = 2e-3) {
+  return Array.isArray(a) && a.length >= 3 && [0, 1, 2].every((i) => Math.abs(Number(a[i]) - c[i]) <= tol);
+}
+function structureMismatches(read3, parts, grow) {
+  const m = [];
+  const L = read3.layers;
+  for (const k of ["wrap_in", "wrap_out", "wrap", "key", "area", "insert"]) expectThat2(m, !!L[k], `layers.${k}`, "present", null, `The ${k} layer is missing after the write`);
+  if (m.length) return m;
+  const order = ["wrap_in", "wrap_out", "wrap", "key", "area", "insert"].map((k) => L[k].index);
+  expectThat2(m, order.every((v, i) => i === 0 || v > order[i - 1]), "order", "wrap IN, wrap OUT, WRAP, KEY, AREA, insert (top down)", order, "The parts are not in order above the insert");
+  expectThat2(m, L.key.matte_id === parts.layers.area.id && L.key.matte_type === "alpha", "key.matte", { id: parts.layers.area.id, type: "alpha" }, { id: L.key.matte_id, type: L.key.matte_type }, "The KEY layer is not matted by the AREA's alpha");
+  for (const k of ["wrap_in", "wrap_out"]) {
+    expectThat2(m, L[k].matte_id === parts.layers.wrap.id && L[k].matte_type === "luma", `${k}.matte`, { id: parts.layers.wrap.id, type: "luma" }, { id: L[k].matte_id, type: L[k].matte_type }, `The ${k} layer is not luma-matted by WRAP`);
+  }
+  expectThat2(m, L.wrap_in.blending_mode === "add", "wrap_in.blending_mode", "add", L.wrap_in.blending_mode, "wrap IN is not in Add");
+  expectThat2(m, L.wrap_out.blending_mode === "subtract", "wrap_out.blending_mode", "subtract", L.wrap_out.blending_mode, "wrap OUT is not in Subtract");
+  expectThat2(m, L.wrap.enabled === false && L.area.enabled === false, "mattes.enabled", false, { wrap: L.wrap.enabled, area: L.area.enabled }, "A matte layer is switched on, so it shows");
+  expectThat2(m, !!read3.inner.key?.effects.some((e) => e.match === "Keylight 906"), "key.keylight", "present", null, "No Keylight in the KEY comp");
+  expectThat2(m, paramOf(read3.inner.key, "Keylight 906", "Keylight 906-0019") === 2, "key.replace_method", 2, paramOf(read3.inner.key, "Keylight 906", "Keylight 906-0019"), "Keylight's Replace Method is not Source");
+  expectThat2(m, near8(paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), grow), "area.grow_px", grow, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), "The AREA's Minimax radius did not stick");
+  expectThat2(m, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
+  const wrapBlend = read3.inner.wrap.find((l) => l?.name === "alpha");
+  expectThat2(m, wrapBlend?.blending_mode === "multiply", "wrap_comp.alpha.blending_mode", "multiply", wrapBlend?.blending_mode, "The WRAP comp's alpha layer is not in Multiply");
+  return m;
+}
+function plainMarkerMismatches(read3, frames, start, mode = "cut") {
+  const m = [];
+  const l = read3.inner.markers ?? null;
+  expectThat2(m, !!l, "plain_markers.layer", "present", null, "The MARKERS layer is not in the KEY comp after the write");
+  if (!l) return m;
+  if (mode === "paint") {
+    const p = l.paint ?? null;
+    expectThat2(m, !l.enabled, "plain_markers.enabled", false, l.enabled, "The MARKERS layer is on: it would cover the plate as it is, not through the paint");
+    expectThat2(m, !!p, "plain_markers.paint", "present", null, "The markers' paint (Calculations) is not on the KEY comp's plate");
+    if (p) {
+      expectThat2(m, p.enabled, "plain_markers.paint.enabled", true, p.enabled, "The markers' paint is off");
+      expectThat2(m, p.second_layer === l.layer_index, "plain_markers.paint.layer", l.layer_index, p.second_layer, "The markers' paint does not read the MARKERS layer");
+      expectThat2(m, near8(p.opacity, 1, 1e-3), "plain_markers.paint.opacity", 1, p.opacity, "The markers' paint is not at full opacity");
+      expectThat2(m, p.keylight_index === null || p.index < p.keylight_index, "plain_markers.paint.order", "before Keylight", { paint: p.index, keylight: p.keylight_index }, "The markers' paint is not before Keylight");
+    }
+  } else {
+    expectThat2(m, l.enabled, "plain_markers.enabled", true, l.enabled, "The MARKERS layer is off");
+    expectThat2(m, l.blending_mode === "silhouette_alpha", "plain_markers.blending_mode", "silhouette_alpha", l.blending_mode, "The MARKERS layer is not in Silhouette Alpha");
+  }
+  expectThat2(m, l.layer_index === 1, "plain_markers.index", 1, l.layer_index, "The MARKERS layer is not on top of the KEY comp");
+  expectThat2(m, l.frames === frames, "plain_markers.frames", frames, l.frames, "The hold-out sequence has a different number of frames than were written");
+  expectThat2(m, typeof l.start === "number" && Math.abs(l.start - start) < 1e-3, "plain_markers.start", start, l.start, "The MARKERS layer does not start where the insert's span does");
+  return m;
+}
+async function plainMarkerPass(p) {
+  const notes = [];
+  const base = p.name.replace(/[\/:*?"<>|]/g, "_");
+  const markersOut0 = p.plain.map((mk) => ({ u: r411(mk.u), v: r411(mk.v), r: r411(mk.r), seen: mk.seen }));
+  let plates;
+  try {
+    plates = platesFolderFor(p.args.expect.project_path);
+  } catch {
+    notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but the project is not saved, so their hold-out has no folder to go in: they stay in the key. Save the project and call again.`);
+    return { receipt: null, out: { found: p.plain.length, markers: markersOut0, frames: 0 }, notes };
+  }
+  const dir = path53.join(plates, `${base} markers`);
+  fs56.mkdirSync(dir, { recursive: true });
+  for (const f of fs56.readdirSync(dir)) if (/.png$/i.test(f)) fs56.rmSync(path53.join(dir, f), { force: true });
+  const budget = createRenderBudget({ maxRenders: 3e3, maxSeconds: p.args.markers_max_seconds });
+  const files = [];
+  let px = 0;
+  let kept = 0;
+  let sizeOff = null;
+  await queued9(p.ctx, `${p.label} markers`, p.opId, async () => {
+    for (let i = 0; i < p.span.length; i++) {
+      if (budget.exhausted()) break;
+      const t = p.span[i].t;
+      const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2e3 + i, p.framesDir);
+      budget.spend();
+      if (img.width !== p.comp.width || img.height !== p.comp.height) {
+        sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
+        break;
+      }
+      const H = p.toFrameAt(t, img);
+      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
+      const png = new import_pngjs5.PNG({ width: img.width, height: img.height });
+      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
+      const file = path53.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+      fs56.writeFileSync(file, encodePng(png));
+      files.push(file);
+      if (ho) {
+        px += ho.px;
+        kept += ho.kept;
+      }
+    }
+  });
+  const markersOut = markersOut0;
+  if (sizeOff || files.length === 0) {
+    notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but their hold-out was not made: ${sizeOff ?? "no frame could be rendered within markers_max_seconds"}. They stay in the key.`);
+    return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
+  }
+  const start = p.span[0].t;
+  const res = await runGuardedWrite(p.ctx, {
+    toolName: TOOL3,
+    label: `${p.label} markers`,
+    expect: p.expect,
+    compId: p.args.comp_id,
+    read: (phase) => phase === "before" ? null : p.readFor(),
+    write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
+    check: (_b, after, written) => plainMarkerMismatches(after, files.length, start, written?.mode === "paint" ? "paint" : "cut")
+  });
+  const mode = (res.result?.mode ?? res.mode) === "paint" ? "paint" : "cut";
+  notes.push(
+    mode === "paint" ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).` : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
+  );
+  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  return {
+    receipt: res.receipt ?? null,
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    notes
+  };
+}
+function setMismatches(read3, plan2) {
+  const m = [];
+  const key = read3.inner.key;
+  if (plan2.plain_markers === null) expectThat2(m, !read3.inner.markers, "plain_markers.removed", "absent", read3.inner.markers?.name ?? null, "An earlier MARKERS layer is still in the KEY comp");
+  const kl = plan2.keylight;
+  if (kl) {
+    const e = key?.effects.filter((x) => x.match === "Keylight 906").pop();
+    if (kl.enabled !== void 0) expectThat2(m, e?.enabled === kl.enabled, "keylight.enabled", kl.enabled, e?.enabled, "Keylight's on/off did not stick");
+    if (kl.colour) expectThat2(m, nearColour(paramOf(key, "Keylight 906", "Keylight 906-0004"), kl.colour), "keylight.colour", kl.colour, paramOf(key, "Keylight 906", "Keylight 906-0004"), "Keylight's Screen Colour did not stick");
+    if (kl.clip_black !== void 0) expectThat2(m, near8(paramOf(key, "Keylight 906", "Keylight 906-0012"), kl.clip_black, 0.01), "keylight.clip_black", kl.clip_black, paramOf(key, "Keylight 906", "Keylight 906-0012"), "Clip Black did not stick");
+    if (kl.clip_white !== void 0) expectThat2(m, near8(paramOf(key, "Keylight 906", "Keylight 906-0013"), kl.clip_white, 0.01), "keylight.clip_white", kl.clip_white, paramOf(key, "Keylight 906", "Keylight 906-0013"), "Clip White did not stick");
+    if (kl.despot_white !== void 0) expectThat2(m, near8(paramOf(key, "Keylight 906", "Keylight 906-0018"), kl.despot_white, 0.01), "keylight.despot_white", kl.despot_white, paramOf(key, "Keylight 906", "Keylight 906-0018"), "Screen Despot White did not stick");
+  }
+  const w = plan2.wrap;
+  if (w) {
+    for (const k of ["wrap_in", "wrap_out"]) {
+      const l = read3.layers[k];
+      if (w.opacity !== void 0) expectThat2(m, near8(l?.opacity, w.opacity, 0.01), `${k}.opacity`, w.opacity, l?.opacity, `${k}'s opacity did not stick`);
+      if (w.light_radius !== void 0) expectThat2(m, near8(paramOf(l, "ADBE Box Blur2", "ADBE Box Blur2-0001"), w.light_radius, 0.01), `${k}.light_radius`, w.light_radius, paramOf(l, "ADBE Box Blur2", "ADBE Box Blur2-0001"), `${k}'s blur did not stick`);
+    }
+    if (w.colour) expectThat2(m, nearColour(paramOf(read3.layers.wrap_out, "ADBE Fill", "ADBE Fill-0002"), w.colour), "wrap_out.colour", w.colour, paramOf(read3.layers.wrap_out, "ADBE Fill", "ADBE Fill-0002"), "wrap OUT's Fill colour did not stick");
+    if (w.map_radius !== void 0) {
+      const blur = read3.inner.wrap.find((l) => l?.effects.some((e) => e.match === "ADBE Invert")) ?? null;
+      expectThat2(m, near8(paramOf(blur, "ADBE Box Blur2", "ADBE Box Blur2-0001"), w.map_radius, 0.01), "wrap_comp.map_radius", w.map_radius, paramOf(blur, "ADBE Box Blur2", "ADBE Box Blur2-0001"), "The WRAP map's blur did not stick");
+    }
+  }
+  if (plan2.grow_px !== void 0) {
+    expectThat2(m, near8(paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), plan2.grow_px), "area.grow_px", plan2.grow_px, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0002"), "The AREA's Minimax radius did not stick");
+    expectThat2(m, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
+  }
+  if (plan2.markers) {
+    const fx = key?.effects ?? [];
+    const iC = fx.findIndex((e) => e.match === "ADBE Change To Color");
+    const iK = fx.findIndex((e) => e.match === "Keylight 906");
+    expectThat2(m, iC >= 0 && iK >= 0 && iC < iK, "markers.order", "Change To Color before Keylight", fx.map((e) => e.match), "Change To Color is missing, or not before Keylight, in the KEY comp");
+    expectThat2(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), plan2.markers.from), "markers.from", plan2.markers.from, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), "Change To Color's From did not stick");
+    expectThat2(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), plan2.markers.to), "markers.to", plan2.markers.to, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), "Change To Color's To did not stick");
+  } else if (plan2.markers === null) {
+    expectThat2(m, !(key?.effects ?? []).some((e) => e.match === "ADBE Change To Color"), "markers.removed", "no Change To Color", "present", "Change To Color is still in the KEY comp");
+  }
+  if (plan2.insert_mb) {
+    const ins = read3.layers.insert;
+    expectThat2(m, near8(paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0005"), plan2.insert_mb.phase, 0.01), "insert.force_mb.phase", plan2.insert_mb.phase, paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0005"), "The insert's CC Force Motion Blur phase did not stick");
+    expectThat2(m, near8(paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0003"), plan2.insert_mb.angle, 0.01), "insert.force_mb.angle", plan2.insert_mb.angle, paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0003"), "The insert's CC Force Motion Blur angle did not stick");
+  }
+  return m;
+}
+function partsFromExisting(ex, insert) {
+  const l = ex.layers;
+  const c = ex.comps;
+  if (!l.key || !l.area || !l.wrap || !l.wrap_in || !l.wrap_out || !c.key || !c.area || !c.wrap) return null;
+  return {
+    comps: { key: c.key.id, area: c.area.id, wrap: c.wrap.id },
+    layers: {
+      wrap_in: { index: l.wrap_in.index, id: l.wrap_in.id },
+      wrap_out: { index: l.wrap_out.index, id: l.wrap_out.id },
+      wrap: { index: l.wrap.index, id: l.wrap.id },
+      key: { index: l.key.index, id: l.key.id },
+      area: { index: l.area.index, id: l.area.id },
+      insert
+    }
+  };
+}
+function readFor(args, parts, name) {
+  return {
+    host: "screenfgRead",
+    args: {
+      comp_id: args.comp_id,
+      ...name !== void 0 ? { name } : {},
+      layer_ids: Object.fromEntries(Object.entries(parts.layers).map(([k, v]) => [k, v.id])),
+      comps: parts.comps
+    },
+    timeoutMs: SLOW_TIMEOUT_MS
+  };
+}
+async function screenForeground(ctx, args) {
+  const opId = ctx.bridge.newOpId();
+  const framesDir = defaultFramesDir();
+  const label2 = `${TOOL3}(${args.comp_id})`;
+  const notes = [];
+  const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const info = await queued9(ctx, label2, opId, async () => {
+    ctx.quarantine.assertClear();
+    await verifyTargetGuard(ctx, expect, `${opId}_pre`);
+    return readHost6(ctx, opId, "info", "screenfgInfo", { comp_id: args.comp_id, insert: args.insert, ...args.plate ? { plate: args.plate } : {}, ...args.name ? { name: args.name } : {} });
+  });
+  const name = info.name;
+  const ex = info.existing;
+  const many = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v && v.many).map(([k]) => k);
+  if (many.length) throw new PlanarError("refused", `More than one layer or comp carries the name of a part (${many.join(", ")}) for "${name}": rename the extras, or pass another name.`);
+  const insertRef = { index: info.insert.index, id: info.insert.id };
+  const existing = partsFromExisting(ex, insertRef);
+  const anyExisting = Object.values(ex.layers).some(Boolean) || Object.values(ex.comps).some(Boolean);
+  if (args.remove) {
+    if (!anyExisting) return { ok: true, applied: false, no_op: true, name, message: `No parts of ae_screen_foreground named "${name}" are in the project.` };
+    const removeParts = {
+      comps: { key: ex.comps.key?.id ?? null, area: ex.comps.area?.id ?? null, wrap: ex.comps.wrap?.id ?? null },
+      layers: Object.fromEntries(Object.entries(ex.layers).filter(([, v]) => v).map(([k, v]) => [k, { index: v.index, id: v.id }]))
+    };
+    const res = await runGuardedWrite(ctx, { toolName: TOOL3, label: `${label2} remove`, expect, compId: args.comp_id, write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "remove", name, parts: removeParts } } });
+    const w = res;
+    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, notes: ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."], checkpoint: w.checkpoint, receipt: w.receipt };
+  }
+  if (!info.plate) throw new PlanarError("bad_args", "No plate layer was found below the insert (an enabled footage or comp layer): name it as `plate`.");
+  if (info.plate.id === info.insert.id) throw new PlanarError("bad_args", "The insert and the plate are the same layer.");
+  if (info.insert.locked) throw new PlanarError("refused", `The insert layer "${info.insert.name}" is locked; unlock it first.`);
+  if (info.plate.locked) throw new PlanarError("refused", `The plate layer "${info.plate.name}" is locked; unlock it first.`);
+  if (!info.can_set_track_matte) throw new PlanarError("refused", `The key and the wrap need layer-based track mattes (After Effects 23 or later); this is AE ${info.ae_version}.`);
+  if (!info.has_subtract) throw new PlanarError("refused", "This AE has no Subtract blending mode, which the wrap needs.");
+  if (info.plate_has_keylight) throw new PlanarError("refused", `The plate "${info.plate.name}" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off, or name the unkeyed plate.`);
+  if (!existing && anyExisting) {
+    const have = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v).map(([k]) => k);
+    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${have.join(", ")}) and some are missing: call it with remove: true, then again.`);
+  }
+  if (!existing && info.insert.opacity_keyed) throw new PlanarError("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
+  if (!info.insert.pin) notes.push("The insert has no CC Power Pin or Corner Pin: its alpha is used as the area as it is, and its speed could not be read.");
+  const comp = info.comp;
+  const par = parOf(comp.pixel_aspect);
+  const scale = comp.height / 1080;
+  const lightRadius = args.light_radius_px ?? Math.max(2, Math.round(8 * scale));
+  const radii = args.wrap_radius_px !== void 0 ? [args.wrap_radius_px] : [...new Set([2, 3, 4, 6].map((r) => Math.max(1, Math.round(r * scale))))];
+  const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
+  if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r214(info.insert.in_point)}-${r214(info.insert.out_point)} s).`);
+  const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
+  const speed = cornerSpeed(
+    info.insert.frames.map((f) => ({ time: f.t, corners: f.c.map((c) => [c[0] * srcPar / par + f.p[0], c[1] + f.p[1]]) })),
+    par
+  );
+  const mb = planInsertMb(args.insert_motion_blur, info, speed);
+  const shutter = comp.shutter_angle && comp.shutter_angle > 0 ? comp.shutter_angle : 180;
+  const blurHalf = speed.max > 0 ? speed.max * shutter / 360 / 2 : 0;
+  const grow = args.grow_px ?? Math.max(2, Math.round(6 * scale), Math.ceil(blurHalf + 2 * scale));
+  if (mb.note) notes.push(mb.note);
+  const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
+  fs56.mkdirSync(framesDir, { recursive: true });
+  const receipts = [];
+  let checkpoint = null;
+  let parts;
+  let mode;
+  if (existing) {
+    parts = existing;
+    mode = "retuned";
+    const plan2 = { keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: radii[0], light_radius: lightRadius }, grow_px: grow, insert_mb: mb.set, markers: null, plain_markers: null };
+    const res = await runGuardedWrite(ctx, {
+      toolName: TOOL3,
+      label: `${label2} reset`,
+      expect,
+      compId: args.comp_id,
+      read: (phase) => phase === "before" ? null : readFor(args, parts),
+      write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "set", name, parts, ...plan2 }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after) => setMismatches(after, plan2)
+    });
+    receipts.push(res.receipt);
+    checkpoint = res.checkpoint ?? null;
+  } else {
+    mode = "built";
+    const res = await runGuardedWrite(ctx, {
+      toolName: TOOL3,
+      label: `${label2} build`,
+      expect,
+      compId: args.comp_id,
+      read: (phase, written) => {
+        if (phase === "before") return null;
+        const w2 = written;
+        if (!w2?.comps || !w2.layers) return null;
+        return readFor(args, { comps: { key: w2.comps.key.id, area: w2.comps.area.id, wrap: w2.comps.wrap.id }, layers: w2.layers });
+      },
+      write: {
+        host: "screenfgApply",
+        args: {
+          comp_id: args.comp_id,
+          mode: "build",
+          name,
+          insert: insertRef,
+          plate: { index: info.plate.index, id: info.plate.id },
+          grow_px: grow,
+          map_radius: radii[0],
+          light_radius: lightRadius,
+          ...mb.set ? { insert_mb: mb.set } : {}
+        },
+        timeoutMs: SLOW_TIMEOUT_MS
+      },
+      check: (_b, after, written) => {
+        const w2 = written;
+        const p = { comps: { key: w2.comps.key.id, area: w2.comps.area.id, wrap: w2.comps.wrap.id }, layers: w2.layers };
+        return [...structureMismatches(after, p, grow), ...mb.set ? setMismatches(after, { insert_mb: mb.set }) : []];
+      }
+    });
+    const w = res;
+    parts = { comps: { key: w.comps.key.id, area: w.comps.area.id, wrap: w.comps.wrap.id }, layers: w.layers };
+    receipts.push(w.receipt);
+    checkpoint = w.checkpoint ?? null;
+  }
+  const partsOut = { comps: parts.comps, layers: parts.layers };
+  const stopped = (error, message, extra2 = {}) => ({
+    ok: false,
+    applied: true,
+    error,
+    message,
+    name,
+    mode,
+    parts: partsOut,
+    ...extra2,
+    notes,
+    checkpoint,
+    receipts,
+    how_to_remove: `Call ${TOOL3} with remove: true (same insert), or undo.`
+  });
+  try {
+    const frames = [];
+    const skipped = [];
+    await queued9(ctx, `${label2} measure`, opId, async () => {
+      let idx2 = 0;
+      for (const t of times) {
+        if (budget.exhausted()) break;
+        try {
+          const plate = await renderImage(ctx, `${opId}_plate`, parts.comps.key, t, idx2++, framesDir);
+          budget.spend();
+          const area = await renderImage(ctx, `${opId}_area`, parts.comps.area, t, idx2++, framesDir);
+          budget.spend();
+          let mask = maskFromAlpha(area, 128);
+          if (area.width !== plate.width || area.height !== plate.height) mask = resizeMask(mask, area.width, area.height, plate.width, plate.height);
+          const box = maskBox(mask, plate.width, plate.height, 0);
+          if (!box) {
+            skipped.push(`${r214(t)} s: the insert is not on screen`);
+            continue;
+          }
+          const s2 = plate.height / comp.height;
+          const inset2 = info.insert.shape_mask ? 2 : Math.round(grow * s2 + 0.04 * Math.min(box.w, box.h) + 2);
+          frames.push({ time: t, plate, inside: erode(mask, plate.width, plate.height, inset2) });
+        } catch (err) {
+          if (isAeBlocked5(err)) throw err;
+          skipped.push(`${r214(t)} s: ${errMessage13(err)}`);
+        }
+      }
+    });
+    if (frames.length === 0) return stopped("no_frames", `No measuring frame could be rendered (${skipped.slice(0, 3).join("; ") || "render budget"}).`, { skipped });
+    let key;
+    if (args.screen_colour) {
+      const c = args.screen_colour;
+      const dom = c[2] > c[1] ? 2 : 1;
+      key = { rgb: c, dom, excess: dom === 1 ? c[1] - Math.max(c[0], c[2]) : c[2] - Math.max(c[0], c[1]), pixels: 0, coverage: 1 };
+      if (!(key.excess > 0.05)) return stopped("bad_args", `screen_colour ${JSON.stringify(c)} is not a green or blue key colour.`);
+    } else {
+      key = screenColourInside(frames.map((f) => ({ img: f.plate, inside: f.inside })));
+      if (!key) {
+        return stopped(
+          "not_a_key_screen",
+          "Inside the insert's area the plate is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. A screen showing a picture needs a roto or a difference matte of what crosses it instead. Remove these parts with remove: true."
+        );
+      }
+    }
+    let markers = null;
+    if (typeof args.markers === "object" && "colour" in args.markers) {
+      const c = args.markers.colour;
+      markers = { rgb: [c[0], c[1], c[2]], hue: hueSat(c[0], c[1], c[2]).hue, spread_deg: args.markers.hue_tolerance_deg, blobs: 0, px: 0 };
+    } else if (args.markers === "auto") {
+      markers = findMarkers(frames.map((f) => ({ img: f.plate, inside: f.inside })), key);
+    }
+    const markerPlan = markers ? { from: markers.rgb, to: key.rgb, hue_tolerance: r313(Math.min(0.25, Math.max(0.04, (markers.spread_deg + 8) / 180))), softness: 0.3 } : null;
+    if (markers) {
+      notes.push(
+        `Tracking markers on the screen${markers.blobs ? ` (${markers.blobs} blob(s) over the measured frames)` : ""}: their colour (hue ${r214(markers.hue)} degrees, within ${r214(markers.spread_deg)}) is changed to the key colour before Keylight, so they key out with the screen. Anything in front of the screen in that colour keys out too: pass markers "off", or their colour with a narrower hue_tolerance_deg.`
+      );
+    }
+    const anchor = info.insert.anchor ?? [0, 0];
+    const lscale = info.insert.scale ?? [100, 100];
+    const pinFrames = info.insert.frames;
+    const quadOf = (fr, s2) => fr.c.map((c) => [(fr.p[0] + (c[0] - anchor[0]) * (lscale[0] / 100) * srcPar / par) * s2, (fr.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s2]);
+    const nearestPin = (t) => {
+      let bi = 0;
+      for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;
+      return Math.abs(pinFrames[bi].t - t) > 0.6 / (comp.fps > 0 ? comp.fps : 25) || pinFrames[bi].c.length !== 4 ? -1 : bi;
+    };
+    const toFrameAt = (t, img) => {
+      if (!pinFrames.length) return null;
+      const bi = nearestPin(t);
+      return bi < 0 ? null : unitToQuad(quadOf(pinFrames[bi], img.width / comp.width));
+    };
+    const shutterAt = (t, img) => {
+      const bi = nearestPin(t);
+      if (bi < 0) return null;
+      const s2 = img.width / comp.width;
+      const at = quadOf(pinFrames[bi], s2);
+      const side = (k) => k >= 0 && k < pinFrames.length && pinFrames[k].c.length === 4 ? quadOf(pinFrames[k], s2) : at;
+      const lerpQ = (a, b, f) => a.map((p, i) => [p[0] + (b[i][0] - p[0]) * f, p[1] + (b[i][1] - p[1]) * f]);
+      const half = (info.comp.shutter_angle && info.comp.shutter_angle > 0 ? info.comp.shutter_angle : 180) / 360 / 2;
+      const open = unitToQuad(lerpQ(at, side(bi - 1), half));
+      const close2 = unitToQuad(lerpQ(at, side(bi + 1), half));
+      return open && close2 ? { open, close: close2 } : null;
+    };
+    let plain2 = [];
+    let plainOut = null;
+    const plainDisks = /* @__PURE__ */ new Map();
+    if (args.markers === "auto" && !markers) {
+      const sampled = frames.flatMap((f) => {
+        const H = toFrameAt(f.time, f.plate);
+        return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
+      });
+      plain2 = findPlainMarkers(sampled, key);
+    } else if (typeof args.markers === "object" && "at" in args.markers) {
+      const given = args.markers;
+      const sampled = frames.flatMap((f) => {
+        const H = toFrameAt(f.time, f.plate);
+        return H ? [{ img: f.plate, inside: f.inside, toFrame: H }] : [];
+      });
+      const t0 = given.time ?? (pinFrames.length ? pinFrames[0].t : 0);
+      const at = sampled[0] ? toFrameAt(t0, sampled[0].img) : null;
+      const s0 = sampled[0] ? sampled[0].img.width / comp.width : 1;
+      const back = at ? invertH(at) : null;
+      if (back) {
+        const places = given.at.flatMap((p) => {
+          const q = applyH(back, [p[0] * s0, p[1] * s0]);
+          const e = applyH(back, [p[0] * s0, (p[1] + given.radius_px) * s0]);
+          return q && e ? [{ u: q[0], v: q[1], r: Math.max(5e-3, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
+        });
+        plain2 = findPlainMarkers(sampled, key, places);
+      } else notes.push(`The insert has no pins at ${r214(t0)} s: the markers given by place could not be put on the screen.`);
+    }
+    if (plain2.length) {
+      const plainStarted = Date.now();
+      const run2 = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      budget.exclude(Date.now() - plainStarted);
+      receipts.push(run2.receipt);
+      plainOut = run2.out;
+      notes.push(...run2.notes);
+      for (const f of frames) {
+        const H = toFrameAt(f.time, f.plate);
+        if (H) plainDisks.set(f.time, plainMarkerHoldout(f.plate, H, plain2, key).alpha);
+      }
+    }
+    const clipsGiven = args.clip_black !== void 0 && args.clip_white !== void 0;
+    const plan2 = {
+      // A marker's light rim (neither its colour nor the key's) stays as a 1-2 px outline after both: Screen Despot
+      // White takes such thin leftovers out (on the Painting board, 1.8% of a marker's crop opaque before, 0 after,
+      // the hand unchanged).
+      keylight: { enabled: true, colour: key.rgb, clip_black: clipsGiven ? args.clip_black : 0, clip_white: clipsGiven ? args.clip_white : 100, despot_white: markers ? Math.max(2, Math.round(3 * comp.height / 1080)) : 0 },
+      markers: markerPlan
+    };
+    const res2 = await runGuardedWrite(ctx, {
+      toolName: TOOL3,
+      label: `${label2} key`,
+      expect,
+      compId: args.comp_id,
+      read: (phase) => phase === "before" ? null : readFor(args, parts),
+      write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "set", parts, ...plan2 }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after) => setMismatches(after, plan2)
+    });
+    receipts.push(res2.receipt);
+    const raws = [];
+    await queued9(ctx, `${label2} matte`, opId, async () => {
+      let idx2 = 100;
+      for (const f of frames) {
+        if (budget.exhausted()) break;
+        const img = await renderImage(ctx, `${opId}_raw`, parts.comps.key, f.time, idx2++, framesDir);
+        budget.spend();
+        raws.push(img.width === f.plate.width && img.height === f.plate.height ? alphaOf2(img) : new Float32Array(f.plate.width * f.plate.height));
+      }
+    });
+    if (raws.length === 0) {
+      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+    }
+    const used = frames.slice(0, raws.length);
+    const classes = used.map((f) => {
+      const c = classify(f.plate, f.inside, key, 3, markers);
+      const disk = plainDisks.get(f.time);
+      if (disk) {
+        const near11 = dilate(disk.map((v) => v ? 1 : 0), f.plate.width, f.plate.height, 2);
+        for (let i = 0; i < near11.length; i++) {
+          if (!near11[i]) continue;
+          c.screen[i] = 0;
+          c.fg[i] = 0;
+        }
+      }
+      return c;
+    });
+    const clipPlan = clipsFrom(used.map((f, i) => ({ alpha: raws[i], screen: classes[i].screen, fg: classes[i].fg })));
+    let clipBlack = args.clip_black ?? clipPlan.black;
+    let clipWhite = args.clip_white ?? clipPlan.white ?? DEFAULT_CLIP_WHITE;
+    if (args.clip_white === void 0 && clipPlan.white === null) {
+      notes.push(`Nothing crossed the screen on the measured frames (${clipPlan.fg_px} sure-foreground pixels), so Clip White is a default ${DEFAULT_CLIP_WHITE}. Give \`times\` where a hand or object covers part of the screen and call again.`);
+    }
+    if (clipWhite <= clipBlack + 5) {
+      notes.push(`The screen and the subject are close in Keylight's matte (Clip Black ${clipBlack}, Clip White ${clipWhite}): the subject has colours near the screen's. Check the key on the sheet.`);
+      clipWhite = Math.min(100, clipBlack + 20);
+    }
+    if (clipsGiven) {
+      clipBlack = args.clip_black;
+      clipWhite = args.clip_white;
+    }
+    const alphas = used.map((f, i) => clipsGiven ? raws[i] : clipAlpha(raws[i], clipBlack, clipWhite));
+    let wrapFit = null;
+    let strength = 0;
+    let mapRadius = radii[0];
+    if (args.wrap === "off") strength = 0;
+    else {
+      const margin = 3 * Math.max(...radii) + 16;
+      const cropped = used.flatMap((f, i) => {
+        const b = maskBox(f.inside, f.plate.width, f.plate.height, margin);
+        if (!b) return [];
+        return [{ plate: cropImage3(f.plate, b.x, b.y, b.w, b.h), alpha: cropMask(alphas[i], f.plate.width, b), inside: cropMask(f.inside, f.plate.width, b) }];
+      });
+      const s2 = used.length ? used[0].plate.height / comp.height : 1;
+      wrapFit = fitWrap(cropped, key, radii.map((r) => Math.max(1, Math.round(r * s2))));
+      if (wrapFit) mapRadius = Math.max(1, Math.round(wrapFit.radius / s2));
+      if (typeof args.wrap === "number") strength = args.wrap;
+      else if (!wrapFit) {
+        strength = DEFAULT_WRAP;
+        notes.push(`No edge of a subject was seen inside the screen on the measured frames, so the wrap strength is a default ${DEFAULT_WRAP}. Give \`times\` where something crosses the screen to fit it.`);
+      } else if (wrapFit.strength < MIN_WRAP) {
+        strength = 0;
+        notes.push(`The subject's edge shows almost none of the old screen (fitted ${wrapFit.strength}, ${wrapFit.rim_screen_pct}% of the edge), so no wrap was added.`);
+      } else {
+        strength = wrapFit.strength;
+        if (wrapFit.unclamped > 1.1) notes.push(`The edge holds more of the old screen than one wrap layer at 100% takes out (fitted ${wrapFit.unclamped} at the widest radius): some green may stay in the edge. Lower clip_white a little, or raise wrap_radius_px.`);
+      }
+    }
+    const plan3 = {
+      keylight: clipsGiven ? void 0 : { clip_black: clipBlack, clip_white: clipWhite },
+      wrap: { opacity: r214(strength * 100), colour: key.rgb, map_radius: mapRadius, light_radius: lightRadius }
+    };
+    const res3 = await runGuardedWrite(ctx, {
+      toolName: TOOL3,
+      label: `${label2} tune`,
+      expect,
+      compId: args.comp_id,
+      read: (phase) => phase === "before" ? null : readFor(args, parts),
+      write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "set", parts, ...plan3 }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after) => setMismatches(after, plan3)
+    });
+    receipts.push(res3.receipt);
+    const order = used.map((_, i) => i).sort((a, b) => classes[b].fg.reduce((s2, v) => s2 + v, 0) - classes[a].fg.reduce((s2, v) => s2 + v, 0));
+    const pick5 = order.slice(0, Math.min(4, order.length)).sort((a, b) => a - b);
+    const finals = [];
+    await queued9(ctx, `${label2} check`, opId, async () => {
+      let idx2 = 200;
+      for (const i of pick5) {
+        if (budget.exhausted()) break;
+        try {
+          const keyed = await renderImage(ctx, `${opId}_keyed`, parts.comps.key, used[i].time, idx2++, framesDir);
+          budget.spend();
+          const out = await renderImage(ctx, `${opId}_comp`, args.comp_id, used[i].time, idx2++, framesDir);
+          budget.spend();
+          finals.push({ i, keyed, comp: out });
+        } catch (err) {
+          if (isAeBlocked5(err)) break;
+          skipped.push(`check at ${r214(used[i].time)} s: ${errMessage13(err)}`);
+        }
+      }
+    });
+    const same = (a, b) => a.width === b.width && a.height === b.height;
+    const qFrames = finals.filter((f) => same(f.keyed, used[f.i].plate));
+    const quality = qFrames.length ? keyQuality(qFrames.map((f) => ({ plate: used[f.i].plate, keyed: f.keyed, screen: classes[f.i].screen, fg: classes[f.i].fg }))) : null;
+    let markersLeft = null;
+    if (markers && qFrames.length) {
+      let n = 0;
+      let left = 0;
+      for (const f of qFrames) {
+        const mm = dilate(markerMask(used[f.i].plate, used[f.i].inside, markers), used[f.i].plate.width, used[f.i].plate.height, 2);
+        for (let i = 0; i < mm.length; i++) {
+          if (!mm[i]) continue;
+          n++;
+          if (f.keyed.data[i * 4 + 3] > 127) left++;
+        }
+      }
+      markersLeft = n ? r214(left / n * 100) : null;
+      if (markersLeft !== null && markersLeft > 5) notes.push(`${markersLeft}% of the markers' pixels still show over the insert: give their colour with a wider hue_tolerance_deg.`);
+    }
+    const s = used[0].plate.height / comp.height;
+    const rRender = Math.max(1, Math.round(mapRadius * s));
+    const rim = finals.filter((f) => same(f.comp, used[f.i].plate) && same(f.keyed, used[f.i].plate)).map((f) => {
+      const a = alphaOf2(f.keyed);
+      const sw = swapCheck(used[f.i].plate, f.comp, a, used[f.i].inside, key, rRender);
+      return { time: used[f.i].time, ...sw ?? { plate_share_pct: null, swapped_pct: null, px: 0 } };
+    });
+    if (quality && quality.fg_see_through_pct !== null && quality.fg_see_through_pct > 1) notes.push(`${quality.fg_see_through_pct}% of the subject is still see-through (matte under 0.98): lower clip_white.`);
+    if (quality && quality.screen_left_p999 !== null && quality.screen_left_p999 > 0.08) notes.push(`Some of the old screen is left over the insert (99.9th percentile matte ${quality.screen_left_p999}): raise clip_black.`);
+    if (finals.some((f) => !same(f.comp, used[f.i].plate))) notes.push("The comp renders at another resolution than the KEY comp, so the edge colour was not compared on the comp.");
+    let sheetPath;
+    if (args.contact_sheet && finals.length) {
+      const before = [];
+      const after = [];
+      for (const f of finals) {
+        const pl = used[f.i].plate;
+        if (!same(f.comp, pl) || !same(f.keyed, pl)) continue;
+        const box = edgeBox(alphaOf2(f.keyed), used[f.i].inside, pl.width, pl.height, Math.round(Math.min(pl.width, pl.height) * 0.22));
+        if (!box) continue;
+        before.push({ label: "plate", time: used[f.i].time, image: cropImage3(pl, box.x, box.y, box.size, box.size) });
+        after.push({ label: "comp", time: used[f.i].time, image: cropImage3(f.comp, box.x, box.y, box.size, box.size) });
+      }
+      const png = drawBeforeAfterSheet(before, after, args.max_size);
+      if (png) {
+        sheetPath = path53.join(framesDir, `screenforeground_${opId}.png`);
+        fs56.writeFileSync(sheetPath, encodePng(png));
+      } else notes.push("No frame showed a subject's edge inside the screen, so no sheet was made.");
+    }
+    if (skipped.length) notes.push(`Not measured: ${skipped.slice(0, 5).join("; ")}${skipped.length > 5 ? ` (+${skipped.length - 5})` : ""}.`);
+    return {
+      ok: true,
+      applied: true,
+      comp_id: args.comp_id,
+      name,
+      mode,
+      parts: partsOut,
+      key: {
+        screen_colour: key.rgb.map(r411),
+        screen_colour_8bit: key.rgb.map((v) => Math.round(v * 255)),
+        screen: key.dom === 1 ? "green" : "blue",
+        coverage: r313(key.coverage),
+        clip_black: clipBlack,
+        clip_white: clipWhite,
+        measured: clipPlan,
+        replace_method: "Source (the subject keeps the plate's colour where the clip made it solid)",
+        plain_markers: plainOut,
+        markers: markers ? { colour_8bit: markers.rgb.map((v) => Math.round(v * 255)), hue_deg: r214(markers.hue), spread_deg: r214(markers.spread_deg), blobs: markers.blobs, hue_tolerance: markerPlan?.hue_tolerance ?? null, left_pct: markersLeft } : null
+      },
+      wrap: { strength: r411(strength), map_radius_px: mapRadius, light_radius_px: lightRadius, fit: wrapFit },
+      insert_motion_blur: { set: mb.set, speed_px_per_frame: speed },
+      check: { frames: finals.map((f) => r411(used[f.i].time)), quality, edge: rim, note: "quality is judged on pixels the plate says are surely screen or surely foreground. edge: plate_share_pct is how much of the old screen's colour the subject's edge holds over its middle (brightness aside), and swapped_pct how much of it the comp replaced with the insert's colour next to the edge (100 a full swap, under it some old screen left, over it too much)." },
+      measured_on: used.map((f) => r411(f.time)),
+      ...sheetPath ? { sheet_path: sheetPath } : {},
+      budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
+      notes,
+      checkpoint,
+      receipts
+    };
+  } catch (err) {
+    return stopped(err instanceof PlanarError ? err.code : "failed", `Stopped after the parts were made: ${errMessage13(err)}`);
+  }
+}
+var fs56, path53, import_pngjs5, TOOL3, r214, r313, r411, failure2, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
+var init_screenfg = __esm({
+  "src/tools/ext/screenfg.ts"() {
+    "use strict";
+    fs56 = __toESM(require("node:fs"), 1);
+    path53 = __toESM(require("node:path"), 1);
+    import_pngjs5 = __toESM(require_png(), 1);
+    init_zod();
+    init_host();
+    init_jsx();
+    init_queue();
+    init_common();
+    init_mutate();
+    init_render();
+    init_frames();
+    init_planar_math();
+    init_planar();
+    init_png_utils();
+    init_screenfg_math();
+    init_screenrep();
+    init_write_runner();
+    TOOL3 = "ae_screen_foreground";
+    r214 = (v) => Math.round(v * 100) / 100;
+    r313 = (v) => Math.round(v * 1e3) / 1e3;
+    r411 = (v) => Math.round(v * 1e4) / 1e4;
+    failure2 = (e) => ({ ok: false, error: e.code, message: e.message });
+    DEFAULT_CLIP_WHITE = 90;
+    DEFAULT_WRAP = 0.3;
+    MIN_WRAP = 0.05;
+    MB_SPEED_PX = 1.5;
+    AeScreenForegroundSchema = external_exports.object({
+      comp_id: external_exports.number().int(),
+      insert: LayerSelectorSchema.describe("The insert layer ae_screen_replace made ('<name> INSERT'): the key acts only inside its alpha (grown by grow_px), and the wrap layers are copies of it."),
+      plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert."),
+      remove: external_exports.boolean().default(false).describe("true: take the parts of an earlier call out again (the insert is left as it is). Default false: build the parts, or re-tune them when an earlier call made them."),
+      name: external_exports.string().min(1).max(150).optional().describe("Base name of the parts ('<name> KEY', '<name> AREA', '<name> WRAP', '<name> wrap IN (new screen)', '<name> wrap OUT (old screen)'). Default: the insert layer's name without ' INSERT'."),
+      screen_colour: external_exports.array(external_exports.number().min(0).max(1)).length(3).optional().describe("The screen's key colour [r, g, b], 0..1 display values. Default: measured inside the insert's area on the plate."),
+      clip_black: external_exports.number().min(0).max(100).optional().describe("Keylight Clip Black. Default: just above the old screen's raw matte on sure-screen pixels (99.5th percentile + 2)."),
+      clip_white: external_exports.number().min(0).max(100).optional().describe("Keylight Clip White. Default: just under the subject's raw matte on sure-foreground pixels (0.5th percentile - 2); 90 when no foreground crossed the screen on the measured frames."),
+      wrap: external_exports.union([external_exports.enum(["auto", "off"]), external_exports.number().min(0).max(1)]).default("auto").describe("The edge: auto (default) fits how much the old screen bled into the subject's edge on the plate and swaps that much for the new screen; off: no wrap; a number 0..1 sets the strength."),
+      markers: external_exports.union([
+        external_exports.enum(["auto", "off"]),
+        external_exports.object({
+          colour: external_exports.array(external_exports.number().min(0).max(1)).length(3).describe("The markers' colour [r, g, b], 0..1."),
+          hue_tolerance_deg: external_exports.number().min(2).max(45).default(15).describe("How far round its hue (degrees) still counts as the markers'. Default 15.")
+        }),
+        external_exports.object({
+          at: external_exports.array(external_exports.array(external_exports.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
+          time: external_exports.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
+          radius_px: external_exports.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20.")
+        })
+      ]).default("auto").describe(
+        "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
+      ),
+      markers_max_seconds: external_exports.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
+      wrap_radius_px: external_exports.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
+      light_radius_px: external_exports.number().min(0).max(200).optional().describe("Fast Box Blur radius of the screen light (the insert blurred), comp px. Default 8 per 1080 lines."),
+      grow_px: external_exports.number().min(0).max(100).optional().describe("How far the key's area reaches beyond the insert's own alpha (Minimax), comp px. Default 6 per 1080 lines."),
+      insert_motion_blur: external_exports.enum(["auto", "keep"]).default("auto").describe("auto (default): CC Force Motion Blur on the insert, centred on the frame (phase -angle / 2, the comp's angle), when the screen moves over 1.5 px a frame and the insert has none, or when its CC Force Motion Blur is not centred; keep: leave the insert alone."),
+      times: external_exports.array(external_exports.number().min(0)).min(1).max(24).optional().describe("Seconds to measure on: frames where something crosses the screen. Default: max_samples frames spread over the insert's span."),
+      max_samples: external_exports.number().int().min(2).max(24).default(8).describe("Frames to measure on when `times` is not given. Default 8."),
+      max_renders: external_exports.number().int().min(6).max(150).default(60).describe("Most renders in the call. Default 60."),
+      max_seconds: external_exports.number().min(10).max(900).default(300).describe("Most seconds spent rendering. Default 300."),
+      contact_sheet: external_exports.boolean().default(true).describe("Write a before / after sheet of crops round the subject's edge (`sheet_path`). Default true."),
+      max_size: external_exports.number().int().min(160).max(1200).default(480).describe("Long edge of one sheet tile in pixels. Default 480."),
+      expect: ExpectSchema
+    });
+    MINIMAX_ALPHA = 2;
+    screenfgTools = [
+      {
+        name: TOOL3,
+        description: "Keep what passes in front of a replaced green or blue screen (a hand, a finger, a pen) over the insert, after ae_screen_replace: the key, its edges, the screen's light on the subject and the insert's motion blur, measured on renders. It builds, above the insert: '<name> KEY' (a precomp of a copy of the plate with Keylight, Replace Method Source so the subject keeps the plate's colour; no Key Cleaner or Advanced Spill Suppressor), matted by '<name> AREA' (the insert's alpha grown by grow_px, so the key acts only on the screen); '<name> WRAP' (blur(1 - alpha) x alpha, the band just inside the subject's edge) as the luma matte of '<name> wrap OUT (old screen)' (the insert filled with the old screen colour, blurred, Subtract) and '<name> wrap IN (new screen)' (the insert blurred, Add). Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. Refuses before writing on a locked insert or plate, a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " + AGENT_SAFETY_GUIDANCE,
+        schema: AeScreenForegroundSchema,
+        handler: async (args, ctx) => {
+          try {
+            return await screenForeground(ctx, args);
+          } catch (err) {
+            if (err instanceof PlanarError) return failure2(err);
+            throw err;
+          }
+        }
+      }
+    ];
+  }
+});
+
+// src/tools/ext/track-join.ts
+function joinQuad(t) {
+  const q = t.tracking?.quad ?? (t.ref_points.length === 4 ? t.ref_points : null);
+  if (q && q.length === 4) return q;
+  const xs = t.ref_points.map((p) => p[0]);
+  const ys = t.ref_points.map((p) => p[1]);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+function gridOver(q) {
+  const out = [];
+  for (const v of [0, 0.5, 1]) {
+    for (const u of [0, 0.5, 1]) {
+      const top = [q[0][0] + (q[1][0] - q[0][0]) * u, q[0][1] + (q[1][1] - q[0][1]) * u];
+      const bot = [q[3][0] + (q[2][0] - q[3][0]) * u, q[3][1] + (q[2][1] - q[3][1]) * u];
+      out.push([top[0] + (bot[0] - top[0]) * v, top[1] + (bot[1] - top[1]) * v]);
+    }
+  }
+  return out;
+}
+function median11(v) {
+  const s = [...v].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function sizeIn(H, quad) {
+  const q = quad.map((c) => applyH(H, c));
+  if (q.some((p) => p === null)) return null;
+  let a = 0;
+  for (let i = 0; i < 4; i++) {
+    const p = q[i];
+    const n = q[(i + 1) % 4];
+    a += p[0] * n[1] - n[0] * p[1];
+  }
+  return Math.sqrt(Math.abs(a) / 2);
+}
+function joinTracks(base, add, opts) {
+  const fps = base.fps > 0 ? base.fps : 25;
+  const key = (t) => Math.round(t * fps);
+  const bAt = new Map(base.frames.map((f) => [key(f.time), f]));
+  const aAt = new Map(add.frames.map((f) => [key(f.time), f]));
+  const good = (f) => !!f && f.ok && !!f.H;
+  const shared = [...bAt.keys()].filter((k) => good(bAt.get(k)) && good(aAt.get(k))).sort((a, b) => a - b);
+  if (shared.length < 3) {
+    throw new PlanarError(
+      "refused",
+      `The two tracks share ${shared.length} solved frame(s); a join needs 3 or more to measure how they relate. Track one of them further (continue_track_id, or a longer start/end) so that both solve the same stretch.`
+    );
+  }
+  const quad = joinQuad(base);
+  const grid = gridOver(quad);
+  const placed = [];
+  for (const k of shared) {
+    const inv = invertH(aAt.get(k).H);
+    if (!inv) continue;
+    const Gk = mulH(inv, bAt.get(k).H);
+    const pts = grid.map((p) => applyH(Gk, p));
+    if (pts.some((p) => p === null)) continue;
+    placed.push(pts);
+  }
+  if (placed.length < 3) throw new PlanarError("refused", "The shared frames could not relate the two tracks (a degenerate motion on most of them).");
+  const target = grid.map((_, i) => [median11(placed.map((p) => p[i][0])), median11(placed.map((p) => p[i][1]))]);
+  const fit = solveModel("perspective", grid, target);
+  if (!fit) throw new PlanarError("refused", "The relation between the two tracks' reference frames could not be solved.");
+  const G = fit.H;
+  const dis = [];
+  for (const k of shared) {
+    const Hb = bAt.get(k).H;
+    const Ha = mulH(aAt.get(k).H, G);
+    let m = 0;
+    for (const c of quad) {
+      const p = applyH(Hb, c);
+      const q = applyH(Ha, c);
+      if (!p || !q) continue;
+      m = Math.max(m, Math.hypot(p[0] - q[0], p[1] - q[1]));
+    }
+    dis.push({ k, px: m });
+  }
+  const med = median11(dis.map((d) => d.px));
+  if (med > opts.limitPx) {
+    const worst2 = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => `${r215(d.k / fps)} s: ${r215(d.px)} px`);
+    throw new PlanarError(
+      "refused",
+      `The two tracks disagree on the frames both solved: they put the base's corners a median ${r215(med)} px apart (limit ${r215(opts.limitPx)}; worst ${worst2.join(", ")}). One of them is off there: check both on their previews, or track the surface again with a reference nearer the shared frames.`
+    );
+  }
+  const all = [.../* @__PURE__ */ new Set([...bAt.keys(), ...aAt.keys()])].sort((a, b) => a - b);
+  const source = /* @__PURE__ */ new Map();
+  for (const k of all) source.set(k, good(bAt.get(k)) ? "base" : good(aAt.get(k)) ? "add" : "none");
+  const seams = [];
+  const blendW = /* @__PURE__ */ new Map();
+  const sharedSet = new Set(shared);
+  for (let i = 0; i < all.length; i++) {
+    if (source.get(all[i]) !== "add") continue;
+    for (const dir of [1, -1]) {
+      const n = all[i + dir];
+      if (n === void 0 || source.get(n) !== "base") continue;
+      seams.push(n);
+      let j = i + dir;
+      let step3 = 1;
+      while (step3 <= opts.blendFrames && all[j] !== void 0 && sharedSet.has(all[j]) && source.get(all[j]) === "base") {
+        const w = step3 / (opts.blendFrames + 1);
+        blendW.set(all[j], Math.min(blendW.get(all[j]) ?? 1, w));
+        j += dir;
+        step3++;
+      }
+    }
+  }
+  const out = [];
+  let blended = 0;
+  for (const k of all) {
+    const src = source.get(k);
+    const time = r412(k / fps);
+    if (src === "none") {
+      const f = bAt.get(k) ?? aAt.get(k);
+      out.push({ ...f, time, ok: false, H: null, note: f.note ?? "neither track solved this frame" });
+      continue;
+    }
+    if (src === "add") {
+      const fa = aAt.get(k);
+      out.push({ ...fa, time, ok: true, H: mulH(fa.H, G), points: [], confidence: [], note: void 0 });
+      continue;
+    }
+    const fb = bAt.get(k);
+    const w = blendW.get(k);
+    if (w === void 0 || !good(aAt.get(k))) {
+      out.push({ ...fb, time });
+      continue;
+    }
+    const Ha = mulH(aAt.get(k).H, G);
+    const from = [];
+    const to = [];
+    for (const c of quad) {
+      const p = applyH(fb.H, c);
+      const q = applyH(Ha, c);
+      if (!p || !q) continue;
+      from.push(c);
+      to.push([w * p[0] + (1 - w) * q[0], w * p[1] + (1 - w) * q[1]]);
+    }
+    const s = from.length === 4 ? solveModel("perspective", from, to) : null;
+    if (s) blended++;
+    out.push({ ...fb, time, H: s ? s.H : fb.H });
+  }
+  const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r412(d.k / fps), px: r215(d.px) }));
+  const sharedSize = median11(shared.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
+  const sizes = (keys, H) => keys.map((k) => sizeIn(H(k), quad)).filter((v) => v !== null);
+  const addOnly = all.filter((k) => source.get(k) === "add");
+  const baseOnly = all.filter((k) => source.get(k) === "base" && !sharedSet.has(k));
+  const ratioAdd = addOnly.length && sharedSize > 0 ? Math.max(...sizes(addOnly, (k) => mulH(aAt.get(k).H, G))) / sharedSize : 0;
+  const ratioSwap = baseOnly.length && sharedSize > 0 ? Math.max(...sizes(baseOnly, (k) => bAt.get(k).H)) / sharedSize : 0;
+  return {
+    frames: out,
+    G,
+    report: {
+      shared_frames: shared.length,
+      disagreement_px: { median: r215(med), max: r215(Math.max(...dis.map((d) => d.px))), worst },
+      frames: {
+        base: [...source.values()].filter((v) => v === "base").length,
+        add_only: [...source.values()].filter((v) => v === "add").length,
+        neither: [...source.values()].filter((v) => v === "none").length,
+        blended
+      },
+      seams: [...new Set(seams)].sort((a, b) => a - b).map((k) => r412(k / fps)),
+      carried: { ratio_add: r215(ratioAdd), carried_px: r215(ratioAdd * med), ratio_swapped: r215(ratioSwap), swapped_px: r215(ratioSwap * med) }
+    }
+  };
+}
+async function trackJoin(ctx, args) {
+  const opId = ctx.bridge.newOpId();
+  const base = await resolveTrackSource(ctx, opId, args.comp_id, args.base);
+  const add = await resolveTrackSource(ctx, `${opId}_add`, args.comp_id, args.add);
+  if (base.comp_size[0] !== add.comp_size[0] || base.comp_size[1] !== add.comp_size[1]) {
+    throw new PlanarError("refused", `The tracks were made in comps of different sizes (${base.comp_size.join("x")} and ${add.comp_size.join("x")}): their px do not match.`);
+  }
+  if (Math.abs((base.fps || 25) - (add.fps || 25)) > 1e-3) throw new PlanarError("refused", `The tracks run at different frame rates (${base.fps} and ${add.fps}).`);
+  const limitPx = args.max_disagreement_px * base.comp_size[1] / 1080;
+  const { frames, report: report2 } = joinTracks(base, add, { limitPx, blendFrames: args.blend_frames });
+  const joined = {
+    version: 1,
+    track_id: newTrackId(),
+    comp_id: base.comp_id,
+    comp_size: base.comp_size,
+    fps: base.fps,
+    ref_time: base.ref_time,
+    model: "perspective",
+    ref_points: base.ref_points,
+    frames,
+    source: `join of ${base.track_id} (base) and ${add.track_id}`,
+    created: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const fps = base.fps > 0 ? base.fps : 25;
+  const refK = Math.round(base.ref_time * fps);
+  const refF = joined.frames.find((f) => Math.round(f.time * fps) === refK);
+  if (refF && refF.ok) refF.H = identityH();
+  saveTrack(joined);
+  const quad = joinQuad(base);
+  const samples = joined.frames.filter((f) => f.ok && f.H).map((f) => ({ frame: Math.round(f.time * fps), points: quad.map((c2) => applyH(f.H, c2)) })).filter((s) => s.points.every((p) => p !== null));
+  const pc = checkPaths(samples, {});
+  const seamFrames = new Set(report2.seams.map((t) => Math.round(t * fps)));
+  const nearSeam = pc ? pc.flags.filter((f) => [...seamFrames].some((s) => Math.abs(f.frame - s) <= 2)) : [];
+  const notes = [];
+  const c = report2.carried;
+  if (c.carried_px > 1.5 * Math.max(0.3, c.swapped_px) && c.ratio_add > 1.5) {
+    notes.push(
+      `The frames taken from the add show the surface up to ${c.ratio_add} times larger than the frames both tracks solved, so the relation's error there (median ${report2.disagreement_px.median} px) grows to about ${c.carried_px} px. Joined the other way round (base: ${add.track_id}, add: ${base.track_id}), it would be about ${c.swapped_px} px: make the track whose reference shows the surface largest the base. ae_screen_replace takes the corners at any ref_time of the joined track.`
+    );
+  }
+  if (report2.frames.neither > 0) notes.push(`${report2.frames.neither} frame(s) in the range neither track solved: they stay not ok, and AE interpolates across them when the track is written.`);
+  if (nearSeam.length) notes.push(`The path check flags ${nearSeam.length} frame(s) next to a seam (${nearSeam.map((f) => `${r215(f.frame / fps)} s: ${r215(f.px)} px`).join(", ")}): look at them on the written insert.`);
+  return {
+    ok: true,
+    track_id: joined.track_id,
+    base: base.track_id,
+    add: add.track_id,
+    ref_time: base.ref_time,
+    frames: joined.frames.length,
+    frames_ok: joined.frames.filter((f) => f.ok).length,
+    first_time: joined.frames.length ? joined.frames[0].time : null,
+    last_time: joined.frames.length ? joined.frames[joined.frames.length - 1].time : null,
+    join: report2,
+    ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r412(f.frame / fps), kind: f.kind, px: r215(f.px), limit_px: r215(f.limit_px) })) } } : {},
+    notes,
+    next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time."
+  };
+}
+var r215, r412, failure3, AeTrackJoinSchema, trackJoinTools;
+var init_track_join = __esm({
+  "src/tools/ext/track-join.ts"() {
+    "use strict";
+    init_zod();
+    init_path_check();
+    init_planar_math();
+    init_planar();
+    r215 = (v) => Math.round(v * 100) / 100;
+    r412 = (v) => Math.round(v * 1e4) / 1e4;
+    failure3 = (e) => ({ ok: false, error: e.code, message: e.message });
+    AeTrackJoinSchema = external_exports.object({
+      comp_id: external_exports.number().int(),
+      base: TrackSourceSchema.describe("The track whose reference frame and corners the result keeps (usually the one that covers most of the shot)."),
+      add: TrackSourceSchema.describe("A track of the same surface from another reference frame, covering frames the base did not solve. The two must share at least 3 solved frames."),
+      max_disagreement_px: external_exports.number().min(0.1).max(50).default(2).describe("How far the two tracks may put the base's corners apart on the frames both solved (median over those frames), px at 1080 lines. Default 2. Over it the join is refused: one of them is wrong there."),
+      blend_frames: external_exports.number().int().min(0).max(48).default(8).describe("Shared frames next to a seam over which the corners are blended from one track to the other. Default 8.")
+    });
+    trackJoinTools = [
+      {
+        name: "ae_track_join",
+        description: "Join two planar tracks of the same surface made from different reference frames into one track in the first one's reference: for a shot where the surface's size changes too much for one reference (a close-up that pulls back to a wide shot), track each end with a reference frame of its own (ae_track_multi), then join (the keyframe or reference-frame approach of Nuke, Mocha and Silhouette). On the frames both solved it measures how the two references relate (a robust median over a grid on the base's quad) and how far the two tracks put the base's corners apart, in each frame's px; over max_disagreement_px (median) the join is refused. Where only `add` solved, its motion is carried into the base's reference; the base is kept where it solved, blended over the shared frames next to a seam so the hand-over does not jump. Make the track whose reference shows the surface LARGEST the base: the relation's error is carried into the add's frames scaled by how much larger the surface shows there than on the shared frames (`join.carried`; a note says when swapping would be better). On HCW's Painting board, joined with the wide shot as base the close-up was 2.3 px off its markers; with the close-up as base, 0.4 px there and 0.6 px in the wide shot. Saves a new track (the base and the add are left as they are) and returns its track_id, the disagreement, the seams and the path check of the joined corners. READ-ONLY for the project: nothing in After Effects is touched.",
+        schema: AeTrackJoinSchema,
+        handler: async (args, ctx) => {
+          try {
+            return await trackJoin(ctx, args);
+          } catch (err) {
+            if (err instanceof PlanarError) return failure3(err);
+            throw err;
+          }
+        }
+      }
+    ];
+  }
+});
+
+// src/tools/ext/key-markers.ts
+function keyLevel(img, strength, q) {
+  const w = img.width;
+  const h = img.height;
+  const inner = inset(q, 0.6);
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  const vals = [];
+  const at = [];
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys)));
+  const step3 = Math.max(1, Math.floor(Math.sqrt((x1 - x0 + 1) * (y1 - y0 + 1) / 2e4)));
+  for (let y = y0; y <= y1; y += step3) {
+    for (let x = x0; x <= x1; x += step3) {
+      if (!insideConvex(inner, [x, y])) continue;
+      vals.push(strength[y * w + x]);
+      at.push(y * w + x);
+    }
+  }
+  if (vals.length < 50) return null;
+  const sorted = [...vals].sort((a, b) => a - b);
+  const level = sorted[Math.floor(sorted.length * 0.6)];
+  if (!(level > 0)) return null;
+  const lumas = at.filter((_, k) => vals[k] >= 0.85 * level).map((i) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2]);
+  if (lumas.length < 20) return null;
+  lumas.sort((a, b) => a - b);
+  return { level, luma: lumas[lumas.length >> 1] };
+}
+function weights(img, key, q) {
+  const xs = q.map((p) => p[0]);
+  const ys = q.map((p) => p[1]);
+  const pad2 = 0.3 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const s = keyStrength(img, key, [Math.min(...xs) - pad2, Math.min(...ys) - pad2, Math.max(...xs) + pad2, Math.max(...ys) + pad2]);
+  const kl = keyLevel(img, s.data, q);
+  if (kl === null) return null;
+  const level = kl.level;
+  const lumaMax = MARKER_LUMA_SHARE * kl.luma;
+  const luma2 = (i) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2];
+  return {
+    wt: (x, y) => {
+      const i = y * img.width + x;
+      if (luma2(i) > lumaMax) return 0;
+      const v = 1 - s.data[i] / level;
+      return v <= 0 ? 0 : v >= 1 ? 1 : v;
+    },
+    skin: (x, y) => {
+      const i = y * img.width + x;
+      return luma2(i) > lumaMax && s.data[i] / level < 0.5;
+    },
+    key: (x, y) => s.data[y * img.width + x] >= 0.5 * level
+  };
+}
+function hull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const v of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], v) <= 0) lower.pop();
+    lower.push(v);
+  }
+  const upper2 = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const v = p[i];
+    while (upper2.length >= 2 && cross(upper2[upper2.length - 2], upper2[upper2.length - 1], v) <= 0) upper2.pop();
+    upper2.push(v);
+  }
+  return lower.slice(0, -1).concat(upper2.slice(0, -1));
+}
+function rowSpans(poly, y0, y1) {
+  const out = /* @__PURE__ */ new Map();
+  if (poly.length < 3) return out;
+  for (let y = y0; y <= y1; y++) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if ((a[1] - y) * (b[1] - y) > 0) continue;
+      if (a[1] === b[1]) {
+        lo = Math.min(lo, a[0], b[0]);
+        hi = Math.max(hi, a[0], b[0]);
+        continue;
+      }
+      const x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    if (lo <= hi) out.set(y, [lo, hi]);
+  }
+  return out;
+}
+function discCentroid(img, ws, at, r) {
+  let m = 0;
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  let sk = 0;
+  let touch = 0;
+  let cut = false;
+  const r219 = r * r;
+  const y0 = Math.floor(at[1] - r);
+  const y1 = Math.ceil(at[1] + r);
+  const edge = [];
+  for (let y = y0; y <= y1; y++) {
+    if (y < 0 || y >= img.height) continue;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = Math.floor(at[0] - r); x <= Math.ceil(at[0] + r); x++) {
+      if (x < 0 || x >= img.width || (x - at[0]) ** 2 + (y - at[1]) ** 2 > r219 || !ws.key(x, y)) continue;
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    if (lo <= hi) edge.push([lo, y], [hi, y]);
+  }
+  const spans = rowSpans(hull(edge), y0, y1);
+  const keyNear = (x, y) => {
+    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const u = x + dx;
+      const v = y + dy;
+      if (u >= 0 && v >= 0 && u < img.width && v < img.height && ws.key(u, v)) return true;
+    }
+    return false;
+  };
+  for (let y = y0; y <= y1; y++) {
+    const span = spans.get(y);
+    for (let x = Math.floor(at[0] - r); x <= Math.ceil(at[0] + r); x++) {
+      if ((x - at[0]) ** 2 + (y - at[1]) ** 2 > r219) continue;
+      if (x < 0 || y < 0 || x >= img.width || y >= img.height) {
+        cut = true;
+        continue;
+      }
+      if (ws.skin(x, y) && keyNear(x, y)) touch++;
+      if (!span || x < span[0] || x > span[1]) continue;
+      n++;
+      if (ws.skin(x, y)) {
+        sk++;
+        continue;
+      }
+      const w = ws.wt(x, y);
+      m += w;
+      sx += w * x;
+      sy += w * y;
+    }
+  }
+  return { at: m > 0 ? [sx / m, sy / m] : at, mass: m, skin: n ? sk / n : 1, touch, cut };
+}
+function findKeyMarkers(img, key, quadComp, scale) {
+  const q = quadComp.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+  const ws = weights(img, key, q);
+  if (!ws) return [];
+  const area = quadArea(q);
+  const minSide = Math.min(...q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1])));
+  const inner = inset(q, 1 - MARKER_INSET_PX * scale / (0.5 * minSide));
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys)));
+  const W = x1 - x0 + 1;
+  const H = y1 - y0 + 1;
+  const lab = new Int32Array(W * H).fill(-1);
+  const out = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const li = (y - y0) * W + (x - x0);
+      if (lab[li] !== -1) continue;
+      if (ws.wt(x, y) < 0.5 || !insideConvex(inner, [x, y])) {
+        lab[li] = -2;
+        continue;
+      }
+      const stack = [[x, y]];
+      lab[li] = 1;
+      let n = 0;
+      let sx = 0;
+      let sy = 0;
+      let bx0 = x;
+      let bx1 = x;
+      let by0 = y;
+      let by1 = y;
+      while (stack.length) {
+        const [a, b] = stack.pop();
+        n++;
+        sx += a;
+        sy += b;
+        bx0 = Math.min(bx0, a);
+        bx1 = Math.max(bx1, a);
+        by0 = Math.min(by0, b);
+        by1 = Math.max(by1, b);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const u = a + dx;
+          const v = b + dy;
+          if (u < x0 || v < y0 || u > x1 || v > y1) continue;
+          const lj = (v - y0) * W + (u - x0);
+          if (lab[lj] !== -1) continue;
+          if (!insideConvex(inner, [u, v])) {
+            lab[lj] = -2;
+            continue;
+          }
+          if (ws.wt(u, v) < 0.5) {
+            lab[lj] = -2;
+            continue;
+          }
+          lab[lj] = 1;
+          stack.push([u, v]);
+        }
+      }
+      if (n < MARKER_MIN_AREA * area || n > MARKER_MAX_AREA * area || Math.hypot(bx1 - bx0, by1 - by0) > MARKER_MAX_SPAN * minSide) continue;
+      const c = [sx / n, sy / n];
+      const radius = Math.hypot(bx1 - bx0, by1 - by0) / 2 + 6;
+      const m = discCentroid(img, ws, c, radius);
+      if (m.cut || m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * radius) continue;
+      out.push({ at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale], mass: m.mass / (scale * scale), radius: radius / scale });
+    }
+  }
+  return out;
+}
+function measureKeyMarkers(img, key, scale, markers, refQuad, est, smearPx, slackPx, reasons) {
+  const toImg = (p) => [p[0] * scale - 0.5, p[1] * scale - 0.5];
+  const q = est.map(toImg);
+  const ws = weights(img, key, q);
+  const sol = solveModel("perspective", refQuad, est);
+  if (!ws || !sol) return markers.map(() => null);
+  return markers.map((mk, i) => {
+    const p = applyH(sol.H, mk.at);
+    const px = applyH(sol.H, [mk.at[0] + 1, mk.at[1]]);
+    const py = applyH(sol.H, [mk.at[0], mk.at[1] + 1]);
+    if (!p || !px || !py) return null;
+    const grow = Math.sqrt(Math.abs((px[0] - p[0]) * (py[1] - p[1]) - (px[1] - p[1]) * (py[0] - p[0])));
+    const expect = mk.mass * grow * grow * scale * scale;
+    const wide = discCentroid(img, ws, toImg(p), (mk.radius * grow + smearPx[i] + slackPx) * scale);
+    if (wide.mass < MARKER_MASS_MIN * expect) {
+      reasons?.push(`marker ${i}: ${wide.cut && wide.mass === 0 ? "out of the frame" : `too little dark (${(wide.mass / expect).toFixed(2)} of its own)`}`);
+      return null;
+    }
+    const own = (mk.radius * grow + smearPx[i] + 8 * scale) * scale;
+    let m = discCentroid(img, ws, wide.at, own);
+    m = discCentroid(img, ws, m.at, own);
+    const why = m.cut ? "out of the frame" : m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * own ? `a hand over it (${m.skin > MARKER_MAX_SKIN ? `${Math.round(m.skin * 100)}%` : `its edge ${Math.round(m.touch / scale)} px`})` : m.mass < MARKER_COMPACT * wide.mass ? `not one blob (${Math.round(100 * m.mass / wide.mass)}% of the dark round it)` : m.mass < MARKER_MASS_MIN * expect || m.mass > MARKER_MASS_MAX * expect ? `dark mass ${(m.mass / expect).toFixed(2)} of its own` : null;
+    if (why) {
+      reasons?.push(`marker ${i}: ${why}`);
+      return null;
+    }
+    return { i, at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale] };
+  });
+}
+function solveLinear2(A, b) {
+  const n = b.length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    if (Math.abs(M[p][i]) < 1e-14) return null;
+    [M[i], M[p]] = [M[p], M[i]];
+    for (let r = i + 1; r < n; r++) {
+      const k = M[r][i] / M[i][i];
+      for (let c = i; c <= n; c++) M[r][c] -= k * M[i][c];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = M[i][n];
+    for (let c = i + 1; c < n; c++) s -= M[i][c] * x[c];
+    x[i] = s / M[i][i];
+  }
+  return x;
+}
+function fitQuadToSidesAndMarkers(init, lines, refQuad, pts) {
+  const toQuad = (x2) => [0, 1, 2, 3].map((k) => [x2[2 * k], x2[2 * k + 1]]);
+  const residuals = (x2) => {
+    const q = toQuad(x2);
+    const sol2 = solveModel("perspective", refQuad, q);
+    if (!sol2) return null;
+    const r5 = [];
+    for (let i = 0; i < 4; i++) {
+      const l = lines[i];
+      if (!l) continue;
+      r5.push(lineDist(l, q[i]), lineDist(l, q[(i + 1) % 4]));
+    }
+    for (const p of pts) {
+      const m = applyH(sol2.H, p.ref);
+      if (!m) return null;
+      r5.push(POINT_WEIGHT * (m[0] - p.at[0]), POINT_WEIGHT * (m[1] - p.at[1]));
+    }
+    for (let k = 0; k < 4; k++) r5.push(PRIOR_WEIGHT * (q[k][0] - init[k][0]), PRIOR_WEIGHT * (q[k][1] - init[k][1]));
+    return r5;
+  };
+  let x = init.flatMap((p) => [p[0], p[1]]);
+  let r = residuals(x);
+  if (!r) return null;
+  let cost = r.reduce((s, v) => s + v * v, 0);
+  let lambda = 1e-3;
+  for (let it = 0; it < 60; it++) {
+    const J = [];
+    for (let j = 0; j < 8; j++) {
+      const xp = [...x];
+      xp[j] += 1e-3;
+      const rp = residuals(xp);
+      if (!rp) return null;
+      J.push(rp.map((v, i) => (v - r[i]) / 1e-3));
+    }
+    const A = J.map((a) => J.map((b) => a.reduce((s, v, i) => s + v * b[i], 0)));
+    const g = J.map((a) => -a.reduce((s, v, i) => s + v * r[i], 0));
+    let improved = false;
+    for (let tries = 0; tries < 8; tries++) {
+      const Ad = A.map((row, i) => row.map((v, j) => i === j ? v * (1 + lambda) + 1e-9 : v));
+      const dx = solveLinear2(Ad, g);
+      if (!dx) break;
+      const xn = x.map((v, i) => v + dx[i]);
+      const rn = residuals(xn);
+      const cn = rn ? rn.reduce((s, v) => s + v * v, 0) : Infinity;
+      if (cn < cost) {
+        const done = cost - cn < 1e-9 * (1 + cost);
+        x = xn;
+        r = rn;
+        cost = cn;
+        lambda = Math.max(lambda / 3, 1e-9);
+        improved = true;
+        if (done) it = 60;
+        break;
+      }
+      lambda *= 10;
+    }
+    if (!improved) break;
+  }
+  const quad = toQuad(x);
+  const sol = solveModel("perspective", refQuad, quad);
+  if (!sol) return null;
+  let e = 0;
+  for (const p of pts) {
+    const m = applyH(sol.H, p.ref);
+    e += (m[0] - p.at[0]) ** 2 + (m[1] - p.at[1]) ** 2;
+  }
+  return { quad, markerRms: pts.length ? Math.sqrt(e / pts.length) : 0 };
+}
+function coverKey(img, key, quadComp, scale) {
+  const q = quadComp.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]);
+  const diag = Math.max(Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[1][0] - q[3][0], q[1][1] - q[3][1]));
+  const reach = Math.min(0.25 * diag, 300 * scale);
+  const xs = q.map((p) => p[0]);
+  const ys = q.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - reach));
+  const x1 = Math.min(img.width - 1, Math.ceil(Math.max(...xs) + reach));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys) - reach));
+  const y1 = Math.min(img.height - 1, Math.ceil(Math.max(...ys) + reach));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const s = keyStrength(img, key, [x0, y0, x1, y1]);
+  const m = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  const u = [key.rgb[0] - m, key.rgb[1] - m, key.rgb[2] - m];
+  const full = Math.hypot(u[0], u[1], u[2]);
+  const pts = [];
+  let keys = 0;
+  for (let y = y0; y <= y1; y += COVER_STEP) {
+    for (let x = x0; x <= x1; x += COVER_STEP) {
+      const k = s.data[y * img.width + x] >= 0.5 * full;
+      pts.push({ x, y, k });
+      if (k) keys++;
+    }
+  }
+  if (keys * COVER_STEP * COVER_STEP < 2e-3 * img.width * img.height) return null;
+  const score = (dx, dy) => {
+    const qq = q.map((p) => [p[0] + dx, p[1] + dy]);
+    let cost = 0;
+    let out = 0;
+    for (const p of pts) {
+      const inside = insideConvex(qq, [p.x, p.y]);
+      if (p.k && !inside) {
+        cost += 1;
+        out++;
+      } else if (!p.k && inside) cost += COVER_SPILL_WEIGHT;
+    }
+    return { cost, out };
+  };
+  const base = score(0, 0);
+  let best = { dx: 0, dy: 0, ...base };
+  const coarse = Math.max(COVER_STEP, Math.round(reach / 12));
+  for (const [step3, span] of [[coarse, reach], [COVER_STEP * 2, coarse], [COVER_STEP, COVER_STEP * 3], [1, 3]]) {
+    const cx = best.dx;
+    const cy = best.dy;
+    for (let dy = -span; dy <= span; dy += step3) {
+      for (let dx = -span; dx <= span; dx += step3) {
+        if (Math.hypot(cx + dx, cy + dy) > reach) continue;
+        const sc = score(cx + dx, cy + dy);
+        if (sc.cost < best.cost) best = { dx: cx + dx, dy: cy + dy, ...sc };
+      }
+    }
+  }
+  if (best.out > 2 / 3 * base.out || best.dx === 0 && best.dy === 0) return null;
+  return { quad: quadComp.map((p) => [p[0] + best.dx / scale, p[1] + best.dy / scale]), uncovered: best.out * COVER_STEP * COVER_STEP / (scale * scale) };
+}
+var MARKER_LUMA_SHARE, MARKER_MIN_AREA, MARKER_MAX_AREA, MARKER_INSET_PX, MARKER_MAX_SPAN, MARKER_MAX_SKIN, MARKER_MAX_TOUCH, MARKER_MASS_MIN, MARKER_MASS_MAX, MARKER_COMPACT, centroidOf, inset, quadArea, POINT_WEIGHT, PRIOR_WEIGHT, lineDist, COVER_SPILL_WEIGHT, COVER_STEP;
+var init_key_markers = __esm({
+  "src/tools/ext/key-markers.ts"() {
+    "use strict";
+    init_planar_math();
+    init_screenrep();
+    init_screen_track();
+    MARKER_LUMA_SHARE = 0.85;
+    MARKER_MIN_AREA = 2e-4;
+    MARKER_MAX_AREA = 0.02;
+    MARKER_INSET_PX = 3;
+    MARKER_MAX_SPAN = 0.3;
+    MARKER_MAX_SKIN = 0.08;
+    MARKER_MAX_TOUCH = 0.25;
+    MARKER_MASS_MIN = 0.12;
+    MARKER_MASS_MAX = 2.5;
+    MARKER_COMPACT = 0.7;
+    centroidOf = (q) => [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
+    inset = (q, s) => {
+      const c = centroidOf(q);
+      return q.map((p) => [c[0] + (p[0] - c[0]) * s, c[1] + (p[1] - c[1]) * s]);
+    };
+    quadArea = (q) => {
+      let a = 0;
+      for (let i = 0; i < 4; i++) a += q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1];
+      return Math.abs(a) / 2;
+    };
+    POINT_WEIGHT = 0.7;
+    PRIOR_WEIGHT = 0.03;
+    lineDist = (l, p) => l.dir[0] * (p[1] - l.c[1]) - l.dir[1] * (p[0] - l.c[0]);
+    COVER_SPILL_WEIGHT = 0.3;
+    COVER_STEP = 4;
+  }
+});
+
+// src/tools/ext/track-edges.ts
+function shownShare(q, w, h) {
+  let n = 0;
+  for (let i = 0; i < 9; i++) {
+    for (let j = 0; j < 9; j++) {
+      const u = (i + 0.5) / 9;
+      const v = (j + 0.5) / 9;
+      const top = [q[0][0] + (q[1][0] - q[0][0]) * u, q[0][1] + (q[1][1] - q[0][1]) * u];
+      const bot = [q[3][0] + (q[2][0] - q[3][0]) * u, q[3][1] + (q[2][1] - q[3][1]) * u];
+      const x = top[0] + (bot[0] - top[0]) * v;
+      const y = top[1] + (bot[1] - top[1]) * v;
+      if (x >= 0 && y >= 0 && x <= w && y <= h) n++;
+    }
+  }
+  return n / 81;
+}
+function shiftOntoSide(q, i, lines) {
+  const l = lines[i];
+  if (!l) return q.map((p) => [p[0], p[1]]);
+  const a = q[i];
+  const b = q[(i + 1) % 4];
+  const pa = projectOnLine(a, l);
+  const pb = projectOnLine(b, l);
+  const dx = (pa[0] - a[0] + pb[0] - b[0]) / 2;
+  const dy = (pa[1] - a[1] + pb[1] - b[1]) / 2;
+  return q.map((p) => [p[0] + dx, p[1] + dy]);
+}
+function projectOnLine(p, l) {
+  const t = (p[0] - l.c[0]) * l.dir[0] + (p[1] - l.c[1]) * l.dir[1];
+  return [l.c[0] + l.dir[0] * t, l.c[1] + l.dir[1] * t];
+}
+function lineToSide(l, a, b) {
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  return dist(m, projectOnLine(m, l));
+}
+function correctQuad(pred, lines, gate) {
+  const used = lines.map((l, i) => !!l && lineToSide(l, pred[i], pred[(i + 1) % 4]) <= gate);
+  const corners = [];
+  const from = [];
+  for (let k = 0; k < 4; k++) {
+    const p = pred[k];
+    const a = used[(k + 3) % 4] ? lines[(k + 3) % 4] : null;
+    const b = used[k] ? lines[k] : null;
+    if (a && b) {
+      const m = intersectLines(a, b);
+      if (m && dist(m, p) <= gate * 1.5) {
+        corners.push(m);
+        from.push(2);
+        continue;
+      }
+    }
+    const one = a ?? b;
+    if (one) {
+      corners.push(projectOnLine(p, one));
+      from.push(1);
+      continue;
+    }
+    corners.push([p[0], p[1]]);
+    from.push(0);
+  }
+  return { corners, from, used };
+}
+function smoothCorrections(rows, sigma) {
+  const med = (v) => {
+    const s = [...v].sort((x, y) => x - y);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  if (!(sigma > 0)) return rows.map((r) => r.got.map((p) => [p[0], p[1]]));
+  const n = rows.length;
+  const reach = Math.ceil(3 * sigma);
+  return rows[0] === void 0 ? [] : rows.map(
+    (row, i) => row.pred.map((p, k) => {
+      const out = [0, 0];
+      for (const ax of [0, 1]) {
+        const raw = (j) => rows[j].from[k] === 0 ? null : rows[j].got[k][ax] - rows[j].pred[k][ax];
+        const medAt = (j) => {
+          const v = [];
+          const hw = Math.min(SMOOTH_MEDIAN_HALF, j, n - 1 - j);
+          for (let q = j - hw; q <= j + hw; q++) {
+            const r = raw(q);
+            if (r !== null) v.push(r);
+          }
+          return v.length ? med(v) : null;
+        };
+        let S0 = 0;
+        let S1 = 0;
+        let S2 = 0;
+        let T0 = 0;
+        let T1 = 0;
+        for (let j = Math.max(0, i - reach); j <= Math.min(n - 1, i + reach); j++) {
+          const m = raw(j) === null ? null : medAt(j);
+          if (m === null) continue;
+          const x = j - i;
+          const w = Math.exp(-(x * x) / (2 * sigma * sigma));
+          S0 += w;
+          S1 += w * x;
+          S2 += w * x * x;
+          T0 += w * m;
+          T1 += w * x * m;
+        }
+        const det = S0 * S2 - S1 * S1;
+        out[ax] = S0 === 0 ? 0 : det > 1e-6 * S0 * S0 ? (T0 * S2 - T1 * S1) / det : T0 / S0;
+      }
+      return [p[0] + out[0], p[1] + out[1]];
+    })
+  );
+}
+function holdToMeasured(smoothed, rows, hold = SMOOTH_HOLD_PX) {
+  return smoothed.map(
+    (q, i) => q.map((p, k) => {
+      if (rows[i].from[k] !== 2) return p;
+      const g = rows[i].got[k];
+      const d = dist(p, g);
+      return d <= hold ? p : [g[0] + (p[0] - g[0]) * hold / d, g[1] + (p[1] - g[1]) * hold / d];
+    })
+  );
+}
+function measureSides(img, pred, scale, key, opts = {}) {
+  const toImg = (p) => [p[0] * scale - 0.5, p[1] * scale - 0.5];
+  const toCompLine = (l) => l ? { ...l, c: [(l.c[0] + 0.5) / scale, (l.c[1] + 0.5) / scale] } : null;
+  const q = pred.map(toImg);
+  if (key) {
+    const fit = keyQuadFit(keyStrength(img, key, [0, 0, img.width, img.height]), q, opts);
+    if (!fit) return { lines: [null, null, null, null], sides: ["none", "none", "none", "none"] };
+    return { lines: fit.lines.map(toCompLine), sides: fit.lines.map((l) => l ? "outline" : "none") };
+  }
+  const se = quadSideEdges(toGray(img), q, sideEdgeBand(q, scale));
+  return { lines: se.sides.map((s) => toCompLine(s.status === "none" ? null : s.line)), sides: se.sides.map((s) => s.status === "none" ? `none (${s.reason})` : s.status) };
+}
+async function trackEdges(ctx, args) {
+  const toolName = "ae_track_edges";
+  const opId = ctx.bridge.newOpId();
+  const framesDir = defaultFramesDir();
+  fs57.mkdirSync(framesDir, { recursive: true });
+  const label2 = `ae_track_edges(${args.comp_id})`;
+  const isolate = args.isolate_layers;
+  const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
+  if (isolate && !expect) throw new PlanarError("bad_args", "isolate_layers writes to the project (a temporary comp), so `expect` is required.");
+  if (isolate && expect) ctx.quarantine.assertClear();
+  return queued8(ctx, label2, opId, async () => {
+    const comp = await readComp3(ctx, opId, args.comp_id, isolate, toolName);
+    const fps = comp.fps > 0 ? comp.fps : 25;
+    const src = await resolveTrackSource(ctx, opId, args.comp_id, args.track);
+    if (src.comp_size[0] !== comp.width || src.comp_size[1] !== comp.height) {
+      throw new PlanarError("refused", `The track was made in a ${src.comp_size[0]}x${src.comp_size[1]} comp and comp ${args.comp_id} is ${comp.width}x${comp.height}: the points are in comp pixels, so the sizes must match.`);
+    }
+    const refTime = Math.round((args.ref_time ?? src.ref_time) * fps) / fps;
+    const based = relativeTo(src, refTime);
+    const ref3 = based.frames.find((f) => Math.abs(f.time - refTime) < 0.5 / fps);
+    if (!ref3 || !ref3.ok) throw new PlanarError("bad_args", `The track has no solved frame at ref_time ${r216(refTime)} s.`);
+    const corners = args.corners;
+    const solved = based.frames.filter((f) => f.ok && f.H);
+    const frameT = (t) => Math.round(t * fps) / fps;
+    const start = frameT(Math.max(0, args.start ?? solved[0].time));
+    const end = frameT(Math.min(comp.duration - 1 / fps, args.end ?? solved[solved.length - 1].time));
+    if (end < start) throw new PlanarError("bad_args", `end (${r216(end)} s) is before start (${r216(start)} s).`);
+    const predAt = (t) => {
+      const f = based.frames.find((x) => Math.abs(x.time - t) < 0.5 / fps);
+      if (!f || !f.ok || !f.H) return null;
+      const q = corners.map((c) => applyH(f.H, c));
+      return q.some((p) => p === null) ? null : q;
+    };
+    const times = [];
+    for (let n = Math.round(start * fps); n <= Math.round(end * fps); n++) times.push(n / fps);
+    const solvedIn = times.filter((t) => predAt(t) !== null);
+    if (!solvedIn.length) throw new PlanarError("bad_args", `The track solved no frame between ${r216(start)} and ${r216(end)} s.`);
+    const gapPred = /* @__PURE__ */ new Map();
+    for (const t of times) {
+      if (t <= solvedIn[0] || t >= solvedIn[solvedIn.length - 1] || predAt(t) !== null) continue;
+      const before = solvedIn.filter((x) => x < t).pop();
+      const after = solvedIn.find((x) => x > t);
+      const a = predAt(before);
+      const b = predAt(after);
+      const k = (t - before) / (after - before);
+      gapPred.set(t, a.map((p, i) => [p[0] + (b[i][0] - p[0]) * k, p[1] + (b[i][1] - p[1]) * k]));
+    }
+    const tracked = times.filter((t) => predAt(t) !== null || gapPred.has(t));
+    const afterEnd = args.follow ? times.filter((t) => t > tracked[tracked.length - 1]) : [];
+    const beforeStart = args.follow ? times.filter((t) => t < tracked[0]).reverse() : [];
+    let note;
+    let checkpoint = null;
+    let showLayers = null;
+    if (isolate && expect) {
+      showLayers = comp.layers.map((l) => ({ index: l.index, id: l.id }));
+      if (showLayers.length === 0) throw new PlanarError("not_found", "isolate_layers matched no layer.");
+      ctx.quarantine.assertClear();
+      const guard = await verifyTargetGuard(ctx, expect, opId);
+      checkpoint = await autoCheckpoint(ctx, guard, toolName);
+      note = { opId, toolName, label: label2, expect, checkpoint: checkpoint?.path ?? null };
+      await noteBeforeWrite(ctx, note);
+    }
+    const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
+    const skipped = [];
+    const stops = [];
+    let blocked = false;
+    let markersFound = 0;
+    const measure2 = async (renderId) => {
+      const rows2 = [];
+      let lastLines = null;
+      let lastImage = null;
+      let key;
+      let marks = null;
+      let index2 = 0;
+      const one = async (t, pred, gate, followed) => {
+        if (budget.exhausted()) {
+          skipped.push(`${r216(t)} s: render budget reached`);
+          return null;
+        }
+        let image;
+        try {
+          image = (await renderFrame(ctx, opId, renderId, t, index2++, framesDir, toolName)).image;
+        } catch (err) {
+          if (/timed out|not responding|busy/i.test(errMessage14(err))) blocked = true;
+          skipped.push(`${r216(t)} s: ${errMessage14(err)}`);
+          return null;
+        }
+        budget.spend();
+        await yieldLoop8();
+        const scale = image.width / comp.width;
+        if (key === void 0) {
+          const sk = sampleKey(image, pred.map((p) => [p[0] * scale - 0.5, p[1] * scale - 0.5]));
+          key = sk && isKeyHue(sk.rgb) ? sk : null;
+        }
+        const m = measureSides(image, pred, scale, key, followed ? { minShare: FOLLOW_MIN_SHARE } : {});
+        const c = correctQuad(pred, m.lines, gate);
+        lastLines = m.lines;
+        lastImage = { image, scale };
+        return { time: r413(t), pred, got: c.corners, from: c.from, sides: m.sides.map((s, i) => m.lines[i] && !c.used[i] ? "too far" : s), used: c.used, followed, ...followed ? { how: "sides" } : {} };
+      };
+      const diag = (q) => Math.max(dist(q[0], q[2]), dist(q[1], q[3]));
+      const byMarkers = (r, est, prev) => {
+        if (!marks || !key || !lastImage || !lastLines) return null;
+        const mk = marks;
+        const Hest = solveModel("perspective", mk.quad, est);
+        const Hprev = prev ? solveModel("perspective", mk.quad, prev) : null;
+        const smear = mk.list.map((m) => {
+          const a = Hest ? applyH(Hest.H, m.at) : null;
+          const b = Hprev ? applyH(Hprev.H, m.at) : null;
+          return a && b ? 0.5 * dist(a, b) : 20;
+        });
+        const got = measureKeyMarkers(lastImage.image, key, lastImage.scale, mk.list, mk.quad, est, smear, Math.max(40, 0.06 * diag(est)));
+        const pts = got.filter((g) => g !== null).map((g) => ({ ref: mk.list[g.i].at, at: g.at }));
+        const sides = r.used.filter(Boolean).length;
+        if (!pts.length || 2 * sides + 2 * pts.length < 8) return null;
+        const lines = lastLines;
+        const fit = fitQuadToSidesAndMarkers(est, lines.map((l, i) => r.used[i] ? l : null), mk.quad, pts);
+        return fit && fit.markerRms <= MARKER_FIT_RMS ? { quad: fit.quad, n: pts.length } : null;
+      };
+      const refInRange = tracked.some((x) => Math.abs(x - refTime) < 0.5 / fps);
+      let prevGot = null;
+      for (const t of tracked) {
+        if (blocked) break;
+        const isGap = predAt(t) === null;
+        const pred = predAt(t) ?? gapPred.get(t);
+        const r = await one(t, pred, Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), false);
+        if (!r) continue;
+        if (key && !marks && lastImage && (refInRange ? Math.abs(t - refTime) < 0.5 / fps : r.from.every((v) => v === 2))) {
+          const img = lastImage;
+          const list2 = findKeyMarkers(img.image, key, r.got, img.scale);
+          if (list2.length) marks = { list: list2, quad: r.got.map((p) => [p[0], p[1]]) };
+          markersFound = list2.length;
+        }
+        if (isGap) {
+          r.gap = true;
+          if (r.used.filter(Boolean).length < 4) {
+            const bm = byMarkers(r, r.got, prevGot);
+            if (bm) Object.assign(r, { got: bm.quad, from: [2, 2, 2, 2], how: "markers", markers: bm.n });
+          }
+        }
+        prevGot = r.got;
+        rows2.push(r);
+      }
+      const follow = async (list2, dir) => {
+        if (!list2.length) return;
+        const onTrack2 = rows2.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
+        if (onTrack2.length < 2) {
+          stops.push(`not followed from ${r216(dir > 0 ? list2[0] : list2[0])} s: fewer than two tracked frames were measured`);
+          return;
+        }
+        const sm = smoothCorrections(onTrack2, args.smooth_frames);
+        const [ia, ib] = dir > 0 ? [onTrack2.length - 2, onTrack2.length - 1] : [1, 0];
+        let a = { t: onTrack2[ia].time, q: sm[ia] };
+        let b = { t: onTrack2[ib].time, q: sm[ib] };
+        let blind = 0;
+        for (const t of list2) {
+          if (blocked || budget.exhausted()) break;
+          const k = (t - b.t) / (b.t - a.t);
+          const pred = b.q.map((p, i) => [p[0] + (p[0] - a.q[i][0]) * k, p[1] + (p[1] - a.q[i][1]) * k]);
+          if (shownShare(pred, comp.width, comp.height) < FOLLOW_MIN_SHOWN) {
+            stops.push(`${r216(t)} s: the surface is out of the frame`);
+            break;
+          }
+          const r = await one(t, pred, FOLLOW_GATE_GAIN * Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), true);
+          if (!r) break;
+          let n = r.used.filter(Boolean).length;
+          const gate = FOLLOW_GATE_GAIN * Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred));
+          if (n >= 2 && r.got.some((p, i) => dist(p, pred[i]) > gate)) {
+            const near11 = r.used.map((u, i) => u && lastLines[i] ? lineToSide(lastLines[i], pred[i], pred[(i + 1) % 4]) : Infinity);
+            const best = near11.indexOf(Math.min(...near11));
+            r.used = r.used.map((_, i) => i === best);
+            n = 1;
+          }
+          const bm = n < 4 ? byMarkers(r, n >= 2 ? r.got : pred, b.q) : null;
+          let cov = null;
+          if (bm) {
+            r.got = bm.quad;
+            r.how = "markers";
+            r.markers = bm.n;
+          } else if (n === 1) {
+            r.got = shiftOntoSide(pred, r.used.indexOf(true), lastLines);
+            r.how = "shifted";
+            cov = key && lastImage ? coverKey(lastImage.image, key, r.got, lastImage.scale) : null;
+            if (cov) {
+              r.got = cov.quad;
+              r.how = "covered";
+            }
+          } else if (n === 0 && key && lastImage && (cov = coverKey(lastImage.image, key, pred, lastImage.scale))) {
+            r.got = cov.quad;
+            r.how = "covered";
+          } else if (n === 0) {
+            r.got = pred;
+            r.how = "predicted";
+            blind++;
+            if (blind > FOLLOW_BLIND) {
+              stops.push(`${r216(t)} s: no side of the surface measured on ${blind} frames running`);
+              break;
+            }
+          }
+          if (n > 0 || bm || cov) blind = 0;
+          rows2.push(r);
+          a = b;
+          b = { t, q: r.got };
+        }
+        while (rows2.length && rows2[rows2.length - 1].followed && rows2[rows2.length - 1].how === "predicted") rows2.pop();
+      };
+      await follow(afterEnd, 1);
+      await follow(beforeStart, -1);
+      return rows2;
+    };
+    let rows;
+    let temp = null;
+    if (showLayers && expect) {
+      try {
+        const wrapped = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, measure2);
+        rows = wrapped.value;
+        temp = wrapped.temp;
+      } finally {
+        try {
+          await noteAfterWrite(ctx, note, { addStep: true });
+        } catch {
+        }
+      }
+    } else {
+      rows = await measure2(args.comp_id);
+    }
+    const onTrack = rows.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
+    const smoothed = holdToMeasured(smoothCorrections(onTrack, args.smooth_frames), onTrack);
+    const final = /* @__PURE__ */ new Map();
+    onTrack.forEach((r, i) => {
+      if (!r.gap) final.set(r.time, { quad: smoothed[i], row: r });
+    });
+    const solvedFinal = [...final.values()].sort((p, q) => p.row.time - q.row.time);
+    for (const r of onTrack.filter((x) => x.gap)) {
+      const before = solvedFinal.filter((x) => x.row.time < r.time).pop();
+      const after = solvedFinal.find((x) => x.row.time > r.time);
+      if (!before || !after) {
+        final.set(r.time, { quad: r.got, row: r });
+        continue;
+      }
+      const k = (r.time - before.row.time) / (after.row.time - before.row.time);
+      const between = before.quad.map((p, i) => [p[0] + (after.quad[i][0] - p[0]) * k, p[1] + (after.quad[i][1] - p[1]) * k]);
+      final.set(r.time, { quad: holdToMeasured([between], [r])[0], row: r });
+    }
+    for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
+    const atRef = final.get(r413(refTime));
+    const refCorners = atRef ? atRef.quad.map((p) => [p[0], p[1]]) : corners;
+    const frames = based.frames.map((f) => {
+      const got = final.get(r413(f.time));
+      if (!got) return f;
+      const sol = solveModel("perspective", refCorners, got.quad);
+      return sol ? { ...f, ok: true, H: sol.H, note: "corners on the surface's own sides (ae_track_edges)" } : f;
+    });
+    for (const [t, got] of final) {
+      if (frames.some((f) => Math.abs(f.time - t) < 0.5 / fps)) continue;
+      const sol = solveModel("perspective", refCorners, got.quad);
+      if (!sol) continue;
+      frames.push({ time: t, ok: true, H: sol.H, points: based.ref_points.map(() => null), confidence: based.ref_points.map(() => null), rms_px: null, inliers: 0, note: "followed by the surface's own sides past the track (ae_track_edges)" });
+    }
+    frames.sort((p, q) => p.time - q.time);
+    if (args.outside === "drop") {
+      for (const f of frames) if (f.time < start - 0.5 / fps || f.time > end + 0.5 / fps) Object.assign(f, { ok: false, H: null, note: "outside the range ae_track_edges was given (outside: drop)" });
+    }
+    const out = { ...based, track_id: newTrackId(), frames, tracking: void 0, source: `${src.source} (corners on the surface's sides, from ${src.track_id})`, created: (/* @__PURE__ */ new Date()).toISOString() };
+    saveTrack(out);
+    const moved = [...final.entries()].map(([t, g]) => {
+      const pred = g.row.pred;
+      const per = g.quad.map((p, k) => r216(dist(p, pred[k])));
+      return { time: t, max_px: Math.max(...per), per_corner: per, sides: g.row.sides, followed: g.row.followed, how: g.row.how };
+    });
+    moved.sort((p, q) => p.time - q.time);
+    const trackedMoves = moved.filter((m) => !m.followed);
+    const worst = trackedMoves.reduce((m, x) => x.max_px > m.max_px ? x : m, trackedMoves[0] ?? { time: 0, max_px: 0, per_corner: [], sides: [], followed: false });
+    const followedN = moved.filter((m) => m.followed).length;
+    const notes = [];
+    if (trackedMoves.length && worst.max_px > 1) {
+      const over = trackedMoves.filter((m) => m.max_px > 1);
+      notes.push(
+        `On ${over.length} of ${trackedMoves.length} tracked frames a corner moved more than 1 px onto the surface's own sides (worst ${worst.max_px} px at ${r216(worst.time)} s, ${CORNER_NAMES3.map((n, k) => `${n} ${worst.per_corner[k]}`).join(", ")}): the track's quad had left the surface's outline there.`
+      );
+    }
+    if (followedN) {
+      const how = (h) => moved.filter((m) => m.followed && m.how === h).length;
+      notes.push(`${followedN} frame(s) past the track followed: ${how("sides")} put on two sides or more, ${how("markers")} on the sides measured and the screen's markers, ${how("shifted")} shifted onto the one side measured (the quad's shape carried on from the frames before), ${how("covered")} moved onto the key colour the frame shows (no side or marker measurable as it leaves the frame), ${how("predicted")} as predicted from the frames before. Past the track the corners are only as good as the sides and markers measured: keep the insert's overscan, and let ae_screen_foreground key the plate over it.`);
+    }
+    const gaps = rows.filter((r) => r.gap);
+    if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
+    const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
+    if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
+    return {
+      ok: true,
+      track_id: out.track_id,
+      source_track: src.track_id,
+      ref_time: r413(refTime),
+      // The corners to pin with this track at ref_time: the given ones put on the surface's sides there.
+      corners: refCorners.map((p) => [r216(p[0]), r216(p[1])]),
+      corners_moved_px: r216(Math.max(...refCorners.map((p, k) => dist(p, corners[k])))),
+      kind: rows.length ? rows[0].sides.some((s) => s === "outline") ? "outline" : "edges" : null,
+      frames_measured: rows.length,
+      frames_followed: followedN,
+      markers_found: markersFound,
+      first_time: frames.length ? r413(frames[0].time) : null,
+      last_time: frames.length ? r413(frames[frames.length - 1].time) : null,
+      moved: { worst: { time: worst.time, max_px: worst.max_px }, frames_over_1px: trackedMoves.filter((m) => m.max_px > 1).length },
+      per_frame: moved.slice(0, 400).map((m) => ({ time: m.time, max_px: m.max_px, sides: m.sides.map((s, i) => `${SIDE_NAMES[i]} ${s}`), ...m.followed ? { followed: m.how ?? "sides" } : {} })),
+      stops,
+      skipped: skipped.slice(0, 20),
+      budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
+      ...temp ? { isolate: temp } : {},
+      ...checkpoint ? { checkpoint } : {},
+      notes,
+      next: "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame."
+    };
+  });
+}
+var fs57, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
+var init_track_edges = __esm({
+  "src/tools/ext/track-edges.ts"() {
+    "use strict";
+    fs57 = __toESM(require("node:fs"), 1);
+    init_zod();
+    init_common();
+    init_mutate();
+    init_render();
+    init_edges();
+    init_planar_math();
+    init_planar();
+    init_screenrep();
+    init_key_markers();
+    init_screen_track();
+    init_session();
+    init_track();
+    r216 = (v) => Math.round(v * 100) / 100;
+    r413 = (v) => Math.round(v * 1e4) / 1e4;
+    errMessage14 = (err) => err instanceof Error ? err.message : String(err);
+    yieldLoop8 = () => new Promise((r) => setImmediate(r));
+    dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    CORNER_NAMES3 = ["UL", "UR", "LR", "LL"];
+    SIDE_NAMES = ["top", "right", "bottom", "left"];
+    EDGE_GATE_SHARE = 0.06;
+    EDGE_GATE_MIN = 12;
+    FOLLOW_GATE_GAIN = 1.5;
+    FOLLOW_MIN_SHARE = 0.3;
+    FOLLOW_BLIND = 2;
+    FOLLOW_MIN_SHOWN = 0.03;
+    SMOOTH_HOLD_PX = 2;
+    MARKER_FIT_RMS = 6;
+    SMOOTH_MEDIAN_HALF = 3;
+    Point3 = external_exports.array(external_exports.number().finite()).length(2);
+    AeTrackEdgesSchema = external_exports.object({
+      comp_id: external_exports.number().int(),
+      track: TrackSourceSchema.describe("The planar track of the surface (ae_track_multi): it predicts the quad on each frame."),
+      corners: external_exports.array(Point3).length(4).describe("The surface's four corners [UL, UR, LR, LL] in comp px at ref_time (from ae_screen_corners): the quad whose sides are measured."),
+      ref_time: external_exports.number().min(0).optional().describe("The frame the corners are on, in seconds. Default: the track's reference frame."),
+      start: external_exports.number().min(0).optional().describe("First frame to measure, in seconds. Default: the track's first solved frame. Before it, with follow, the surface is followed back by its sides."),
+      end: external_exports.number().min(0).optional().describe("Last frame, in seconds. Default: the track's last solved frame. Past it, with follow, the surface is followed by its sides (a screen lifted away out of the frame)."),
+      follow: external_exports.boolean().default(true).describe("Follow the surface by its own sides past the track's ends, up to start/end, while two sides or more can be measured. Default true."),
+      outside: external_exports.enum(["keep", "drop"]).default("keep").describe("The track's frames outside start..end: keep them as they were (default), or drop them, to join this track with another of the same surface where one of them is wrong (ae_track_join measures them on the frames both solved)."),
+      smooth_frames: external_exports.number().min(0).max(24).default(5).describe("On tracked frames, each corner's correction is smoothed over this many frames (a Gaussian's sigma, after a 7-frame median), so the measuring noise of single frames does not shake the corners. Default 5; 0 takes every frame's own."),
+      isolate_layers: external_exports.array(LayerSelectorSchema).min(1).max(100).optional().describe("Measure on these layers only (the plate): a temporary copy of the comp with every other layer off is rendered, so an insert already over the surface is not measured. Removed in the same call (two undo entries). Needs `expect`."),
+      max_renders: external_exports.number().int().min(1).max(3e3).default(600).describe("The most frames rendered. Default 600."),
+      max_seconds: external_exports.number().min(10).max(540).default(420).describe("The most seconds of rendering. Default 420."),
+      expect: ExpectSchema.optional().describe("Needed with isolate_layers.")
+    }).refine((v) => v.isolate_layers === void 0 || v.expect !== void 0, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
+    trackEdgesTools = [
+      {
+        name: "ae_track_edges",
+        description: "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
+        schema: AeTrackEdgesSchema,
+        handler: async (args, ctx) => {
+          try {
+            return await trackEdges(ctx, args);
+          } catch (err) {
+            if (err instanceof PlanarError) return { ok: false, error: err.code, message: err.message };
+            throw err;
+          }
+        }
+      }
+    ];
+  }
+});
+
+// src/tools/ext/photoshop.ts
+function fillMask(img, a) {
+  const { width: w, height: h } = img;
+  const inside = new Uint8Array(w * h);
+  for (const poly of a.polygons) {
+    const m = rasterizePolygon(w, h, poly, 0);
+    for (let i = 0; i < w * h; i++) if (m[i] >= 0.5) inside[i] = 1;
+  }
+  let sel2 = inside;
+  if (a.colour) {
+    const want = hueSat(a.colour.rgb[0] / 255, a.colour.rgb[1] / 255, a.colour.rgb[2] / 255).hue;
+    sel2 = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const hs = hueSat(img.data[i * 4] / 255, img.data[i * 4 + 1] / 255, img.data[i * 4 + 2] / 255);
+      let dh = Math.abs(hs.hue - want) % 360;
+      if (dh > 180) dh = 360 - dh;
+      if (hs.sat >= a.colour.min_saturation && dh <= a.colour.hue_deg) sel2[i] = 1;
+    }
+  }
+  const g = Math.round(a.grow_px);
+  const mask = new Uint8Array(w * h);
+  let px = 0;
+  if (g === 0) {
+    for (let i = 0; i < w * h; i++) if (sel2[i]) mask[i] = 255;
+  } else {
+    const offs = [];
+    for (let dy = -g; dy <= g; dy++) for (let dx = -g; dx <= g; dx++) if (dx * dx + dy * dy <= g * g) offs.push([dx, dy]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!sel2[y * w + x]) continue;
+        for (const [dx, dy] of offs) {
+          const X = x + dx;
+          const Y = y + dy;
+          if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < w * h; i++) if (mask[i]) px++;
+  return { mask, px };
+}
+function fillScript(job) {
+  const q = (s) => JSON.stringify(s.split(path54.sep).join("/"));
+  return `#target photoshop
+(function () {
+  function str(s) { return '"' + String(s).split("\\\\").join("\\\\\\\\").split('"').join('\\\\"').split("\\n").join(" ") + '"'; }
+  var res = { ok: false, error: "" };
+  var prev = app.displayDialogs;
+  app.displayDialogs = DialogModes.NO;
+  var doc = null, mdoc = null;
+  try {
+    mdoc = app.open(new File(${q(job.mask)}));
+    if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
+    doc = app.open(new File(${q(job.input)}));
+    if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
+    app.activeDocument = doc;
+    doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
+    var d = new ActionDescriptor();
+    d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
+    d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
+    d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
+    d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
+    executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
+    doc.selection.deselect();
+    // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
+    try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
+    var opts = new PNGSaveOptions();
+    opts.compression = 1;
+    doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
+    res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
+  } catch (e) {
+    res = { ok: false, error: String(e) + " (line " + e.line + ")" };
+  }
+  try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+  try { if (mdoc) mdoc.close(SaveOptions.DONOTSAVECHANGES); } catch (e3) {}
+  app.displayDialogs = prev;
+  var f = new File(${q(job.done)});
+  f.encoding = "UTF-8";
+  f.open("w");
+  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"error":' + str(res.error) + "}");
+  f.close();
+})();
+`;
+}
+function run(cmd, args, timeoutMs) {
+  return new Promise((resolve9) => {
+    (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+      resolve9({ code: error ? error.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error ? error.message : "")) });
+    });
+  });
+}
+async function photoshopThere() {
+  if (process.platform === "win32") {
+    const r = await run("reg", ["query", "HKCR\\Photoshop.Application"], 15e3);
+    return r.code === 0;
+  }
+  if (process.platform === "darwin") {
+    const r = await run("mdfind", ["kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'"], 15e3);
+    return r.out.trim().length > 0;
+  }
+  return false;
+}
+async function photoshopFill(_ctx, args) {
+  const file = path54.resolve(args.file);
+  if (!fs58.existsSync(file)) return { ok: false, error: "not_found", message: `No file at ${file}.` };
+  if (path54.extname(file).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
+  if (!await photoshopThere()) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
+  const png = import_pngjs6.PNG.sync.read(fs58.readFileSync(file));
+  const { mask, px } = fillMask(png, args);
+  if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
+  const work = fs58.mkdtempSync(path54.join(os5.tmpdir(), "chroma-psfill-"));
+  const maskPath = path54.join(work, "mask.png");
+  const mpng = new import_pngjs6.PNG({ width: png.width, height: png.height });
+  for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
+  fs58.writeFileSync(maskPath, import_pngjs6.PNG.sync.write(mpng));
+  const outPath = path54.join(work, "filled.png");
+  const donePath = path54.join(work, "done.json");
+  const jsxPath = path54.join(work, "fill.jsx");
+  fs58.writeFileSync(jsxPath, fillScript({ input: file, mask: maskPath, output: outPath, done: donePath }), "utf8");
+  const t0 = Date.now();
+  const timeoutMs = args.timeout_seconds * 1e3;
+  let ran;
+  if (process.platform === "win32") {
+    const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
+    ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
+  } else {
+    ran = await run("osascript", ["-e", `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`], timeoutMs);
+  }
+  const seconds = r217((Date.now() - t0) / 1e3);
+  let done = null;
+  try {
+    done = JSON.parse(fs58.readFileSync(donePath, "utf8"));
+  } catch {
+    done = null;
+  }
+  if (!done || !done.ok || !fs58.existsSync(outPath)) {
+    return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
+  }
+  const backup = file.replace(/\.png$/i, ".before_fill.png");
+  if (!fs58.existsSync(backup)) fs58.copyFileSync(file, backup);
+  fs58.copyFileSync(outPath, file);
+  fs58.rmSync(work, { recursive: true, force: true });
+  return {
+    ok: true,
+    file,
+    backup,
+    filled_px: px,
+    selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
+    photoshop: done.version ?? null,
+    seconds,
+    next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
+  };
+}
+var import_node_child_process3, fs58, os5, path54, import_pngjs6, r217, Point4, AePhotoshopFillSchema, photoshopTools;
+var init_photoshop = __esm({
+  "src/tools/ext/photoshop.ts"() {
+    "use strict";
+    import_node_child_process3 = require("node:child_process");
+    fs58 = __toESM(require("node:fs"), 1);
+    os5 = __toESM(require("node:os"), 1);
+    path54 = __toESM(require("node:path"), 1);
+    import_pngjs6 = __toESM(require_png(), 1);
+    init_zod();
+    init_win_exe();
+    init_region_math();
+    init_screenfg_math();
+    r217 = (v) => Math.round(v * 100) / 100;
+    Point4 = external_exports.array(external_exports.number().finite()).length(2);
+    AePhotoshopFillSchema = external_exports.object({
+      file: external_exports.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png'."),
+      polygons: external_exports.array(external_exports.array(Point4).min(3)).min(1).max(20).describe("Where to fill, in the still's own px (a comp-sized still: comp px at its frame). Their union is the selection, unless colour narrows it."),
+      colour: external_exports.object({
+        rgb: external_exports.array(external_exports.number().min(0).max(255)).length(3).describe("The colour to take out, 0-255 (a neon's lit tube, a logo)."),
+        hue_deg: external_exports.number().min(1).max(90).default(25).describe("How far in hue a pixel may be and still be that colour. Default 25."),
+        min_saturation: external_exports.number().min(0).max(1).default(0.25).describe("The least saturation (HSV) such a pixel has. Default 0.25.")
+      }).optional().describe("Only the pixels of this colour inside the polygons are filled (grown by grow_px to take their glow and edge), so the surface round them is kept for Photoshop to sample from."),
+      grow_px: external_exports.number().min(0).max(60).default(4).describe("How far the selection grows, px: a lit tube's glow on the board round it, an antialiased edge. Default 4."),
+      user_confirmed: external_exports.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
+      timeout_seconds: external_exports.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240.")
+    });
+    photoshopTools = [
+      {
+        name: "ae_photoshop_fill",
+        description: "Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png'; then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+        schema: AePhotoshopFillSchema,
+        handler: async (args, ctx) => photoshopFill(ctx, args)
+      }
+    ];
+  }
+});
+
+// src/tools/ext/occluder-math.ts
+function labOf(rgb, w, h, stride = 3) {
+  const n = w * h;
+  const L = new Float32Array(n);
+  const A = new Float32Array(n);
+  const B = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = LIN2[rgb[i * stride] | 0];
+    const g = LIN2[rgb[i * stride + 1] | 0];
+    const bl = LIN2[rgb[i * stride + 2] | 0];
+    const x = (0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047;
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    const z = (0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883;
+    const fx = fLab(x);
+    const fy = fLab(y);
+    const fz = fLab(z);
+    L[i] = 116 * fy - 16;
+    A[i] = 500 * (fx - fy);
+    B[i] = 200 * (fy - fz);
+  }
+  return { w, h, L, a: A, b: B };
+}
+function boxBlur(src, w, h, r) {
+  const W1 = w + 1;
+  const sat = new Float64Array(W1 * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += src[y * w + x];
+      sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + row;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w - 1, x + r);
+      const s = sat[(y1 + 1) * W1 + x1 + 1] - sat[y0 * W1 + x1 + 1] - sat[(y1 + 1) * W1 + x0] + sat[y0 * W1 + x0];
+      out[y * w + x] = s / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    }
+  }
+  return out;
+}
+function gaussBlur(src, w, h, sigma) {
+  if (!(sigma > 0)) return src.slice();
+  const r = Math.max(1, Math.ceil(3 * sigma));
+  const k = new Float32Array(2 * r + 1);
+  let s = 0;
+  for (let i = -r; i <= r; i++) s += k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let i = -r; i <= r; i++) v += k[i + r] * src[y * w + Math.min(w - 1, Math.max(0, x + i))];
+      tmp[y * w + x] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let i = -r; i <= r; i++) v += k[i + r] * tmp[Math.min(h - 1, Math.max(0, y + i)) * w + x];
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+function laplacian(src, w, h) {
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const c = src[y * w + x];
+      const l = src[y * w + Math.max(0, x - 1)];
+      const r = src[y * w + Math.min(w - 1, x + 1)];
+      const u = src[Math.max(0, y - 1) * w + x];
+      const d = src[Math.min(h - 1, y + 1) * w + x];
+      out[y * w + x] = l + r + u + d - 4 * c;
+    }
+  }
+  return out;
+}
+function lightGain(A, B, inside) {
+  const { w, h } = A;
+  const n = w * h;
+  const ratios = [];
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || B.L[i] < 5) continue;
+    const da = A.a[i] - B.a[i];
+    const db = A.b[i] - B.b[i];
+    if (da * da + db * db < GAIN_CHROMA * GAIN_CHROMA) ratios.push(A.L[i] / B.L[i]);
+  }
+  let overall = 1;
+  if (ratios.length >= 50) {
+    ratios.sort((p, q) => p - q);
+    overall = clampGain(ratios[ratios.length >> 1]);
+  }
+  const keep = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!inside[i]) continue;
+    const dL = A.L[i] - B.L[i] * overall;
+    const da = A.a[i] - B.a[i];
+    const db = A.b[i] - B.b[i];
+    keep[i] = Math.sqrt(WL * dL * dL + WAB * da * da + WAB * db * db) / COLOUR_UNIT <= GAIN_EXCLUDE ? 1 : 0;
+  }
+  const out = erodeMask2(keep, w, h, 3);
+  const wA = new Float32Array(n);
+  const wB = new Float32Array(n);
+  const wK = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!out[i]) continue;
+    wA[i] = A.L[i];
+    wB[i] = B.L[i];
+    wK[i] = 1;
+  }
+  const sA = boxBlur(wA, w, h, GAIN_RADIUS);
+  const sB = boxBlur(wB, w, h, GAIN_RADIUS);
+  const sK = boxBlur(wK, w, h, GAIN_RADIUS);
+  const gain = new Float32Array(n);
+  for (let i = 0; i < n; i++) gain[i] = sK[i] >= GAIN_MIN_SHARE && sB[i] > 1e-3 ? clampGain(sA[i] / sB[i]) : overall;
+  return { gain, overall };
+}
+function occluderScore(A, B, inside, persist2 = null) {
+  const { w, h } = A;
+  const n = w * h;
+  const { gain } = lightGain(A, B, inside);
+  const BL = new Float32Array(n);
+  for (let i = 0; i < n; i++) BL[i] = B.L[i] * gain[i];
+  const diff = new Float32Array(n).fill(Infinity);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let y = 0; y < h; y++) {
+        const ys = Math.min(h - 1, Math.max(0, y - dy));
+        for (let x = 0; x < w; x++) {
+          const xs = Math.min(w - 1, Math.max(0, x - dx));
+          const i = y * w + x;
+          const j = ys * w + xs;
+          const dL = A.L[i] - BL[j];
+          const da = A.a[i] - B.a[j];
+          const db = A.b[i] - B.b[j];
+          const d = Math.sqrt(WL * dL * dL + WAB * da * da + WAB * db * db);
+          if (d < diff[i]) diff[i] = d;
+        }
+      }
+    }
+  }
+  const lA = laplacian(gaussBlur(A.L, w, h, 1.2), w, h);
+  const lB = laplacian(gaussBlur(BL, w, h, 1.2), w, h);
+  const sd = new Float32Array(n);
+  for (let i = 0; i < n; i++) sd[i] = Math.abs(Math.abs(lA[i]) - Math.abs(lB[i]));
+  const s = gaussBlur(sd, w, h, 2);
+  const raw = new Float32Array(n);
+  for (let i = 0; i < n; i++) raw[i] = diff[i] / COLOUR_UNIT + s[i] / STRUCT_UNIT;
+  const score = gaussBlur(raw, w, h, 1);
+  for (let i = 0; i < n; i++) {
+    let v = inside[i] ? score[i] : 0;
+    if (persist2) v = Math.max(0, v - PERSIST_WEIGHT * persist2[i]);
+    score[i] = v;
+  }
+  return score;
+}
+function sharpnessMatch(AL, BL, w, h, inside) {
+  const n = w * h;
+  const gx = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      gx[i] = Math.abs(BL[i + 1] - BL[i - 1]) + Math.abs(BL[i + w] - BL[i - w]);
+    }
+  }
+  const cand = [];
+  for (let i = 0; i < n; i++) if (inside[i] && gx[i] > 0) cand.push(gx[i]);
+  if (cand.length < 200) return { sigmaA: 0, sigmaB: 0 };
+  const sorted = Float32Array.from(cand).sort();
+  const cut = sorted[Math.floor(sorted.length * (1 - SHARP_TEXTURE_SHARE))];
+  const idx2 = [];
+  for (let i = 0; i < n; i++) if (inside[i] && gx[i] >= cut && gx[i] > 2) idx2.push(i);
+  if (idx2.length < 100) return { sigmaA: 0, sigmaB: 0 };
+  const vals = new Float32Array(idx2.length);
+  const medDiff = (a, b) => {
+    for (let k = 0; k < idx2.length; k++) vals[k] = Math.abs(a[idx2[k]] - b[idx2[k]]);
+    vals.sort();
+    return vals[vals.length >> 1];
+  };
+  let best = medDiff(AL, BL);
+  let out = { sigmaA: 0, sigmaB: 0 };
+  const base = best;
+  for (const s of SHARP_SIGMAS) {
+    const dA = medDiff(gaussBlur(AL, w, h, s), BL);
+    if (dA < best) {
+      best = dA;
+      out = { sigmaA: s, sigmaB: 0 };
+    }
+    const dB = medDiff(AL, gaussBlur(BL, w, h, s));
+    if (dB < best) {
+      best = dB;
+      out = { sigmaA: 0, sigmaB: s };
+    }
+  }
+  return best <= base * SHARP_GAIN ? out : { sigmaA: 0, sigmaB: 0 };
+}
+function residualShift(AL, BL, w, h, inside, blockPx = ALIGN_BLOCK) {
+  const bs = Math.max(8, Math.round(blockPx));
+  const R = ALIGN_REACH;
+  const nbx = Math.max(1, Math.ceil(w / bs));
+  const nby = Math.max(1, Math.ceil(h / bs));
+  const nb = nbx * nby;
+  const sx = new Float32Array(nb);
+  const sy = new Float32Array(nb);
+  const ok = new Uint8Array(nb);
+  const side = 2 * R + 1;
+  const ncc = new Float64Array(side * side);
+  let matched = 0;
+  let maxPx = 0;
+  const idx2 = [];
+  for (let by = 0; by < nby; by++) {
+    for (let bx = 0; bx < nbx; bx++) {
+      const x0 = bx * bs;
+      const y0 = by * bs;
+      const x1 = Math.min(w, x0 + bs);
+      const y1 = Math.min(h, y0 + bs);
+      idx2.length = 0;
+      for (let y = Math.max(R, y0); y < Math.min(h - R, y1); y++) for (let x = Math.max(R, x0); x < Math.min(w - R, x1); x++) if (inside[y * w + x]) idx2.push(y * w + x);
+      if (idx2.length < ALIGN_MIN_INSIDE * (x1 - x0) * (y1 - y0) || idx2.length < 16) continue;
+      let ma = 0;
+      for (const i of idx2) ma += AL[i];
+      ma /= idx2.length;
+      let va = 0;
+      for (const i of idx2) va += (AL[i] - ma) ** 2;
+      if (Math.sqrt(va / idx2.length) < ALIGN_MIN_STD) continue;
+      let best = -2;
+      let bestAdj = -Infinity;
+      let bi = 0;
+      for (let oy = -R; oy <= R; oy++) {
+        for (let ox = -R; ox <= R; ox++) {
+          const off = oy * w + ox;
+          let mb = 0;
+          for (const i of idx2) mb += BL[i + off];
+          mb /= idx2.length;
+          let vb = 0;
+          let cov = 0;
+          for (const i of idx2) {
+            const d = BL[i + off] - mb;
+            vb += d * d;
+            cov += (AL[i] - ma) * d;
+          }
+          const c = vb > 1e-9 ? cov / Math.sqrt(va * vb) : -1;
+          const k = (oy + R) * side + (ox + R);
+          ncc[k] = c;
+          const ca = c - ALIGN_SHIFT_COST * (ox * ox + oy * oy);
+          if (ca > bestAdj) {
+            bestAdj = ca;
+            best = c;
+            bi = k;
+          }
+        }
+      }
+      if (best < ALIGN_NCC) continue;
+      const kx = bi % side - R;
+      const ky = Math.floor(bi / side) - R;
+      const frac = (m, c0, p) => {
+        const den = m - 2 * c0 + p;
+        return den < -1e-9 ? Math.max(-0.5, Math.min(0.5, 0.5 * (m - p) / den)) : 0;
+      };
+      const at = (ox, oy) => ncc[(oy + R) * side + (ox + R)];
+      const fx = kx > -R && kx < R ? frac(at(kx - 1, ky), best, at(kx + 1, ky)) : 0;
+      const fy = ky > -R && ky < R ? frac(at(kx, ky - 1), best, at(kx, ky + 1)) : 0;
+      const b = by * nbx + bx;
+      sx[b] = kx + fx;
+      sy[b] = ky + fy;
+      ok[b] = 1;
+      matched++;
+    }
+  }
+  const dx = new Float32Array(w * h);
+  const dy = new Float32Array(w * h);
+  if (!matched) return { dx, dy, blocks: nb, matched: 0, maxPx: 0 };
+  const have = ok.slice();
+  for (let pass = 0; pass < nbx + nby; pass++) {
+    const add = [];
+    for (let by = 0; by < nby; by++) {
+      for (let bx = 0; bx < nbx; bx++) {
+        const b = by * nbx + bx;
+        if (have[b]) continue;
+        let tx = 0;
+        let ty = 0;
+        let k = 0;
+        for (let qy = Math.max(0, by - 1); qy <= Math.min(nby - 1, by + 1); qy++) {
+          for (let qx = Math.max(0, bx - 1); qx <= Math.min(nbx - 1, bx + 1); qx++) {
+            const q = qy * nbx + qx;
+            if (!have[q]) continue;
+            tx += sx[q];
+            ty += sy[q];
+            k++;
+          }
+        }
+        if (k) add.push([b, tx / k, ty / k]);
+      }
+    }
+    if (!add.length) break;
+    for (const [b, tx, ty] of add) {
+      sx[b] = tx;
+      sy[b] = ty;
+      have[b] = 1;
+    }
+  }
+  const med = (src) => {
+    const out = new Float32Array(nb);
+    const v = [];
+    for (let by = 0; by < nby; by++) {
+      for (let bx = 0; bx < nbx; bx++) {
+        v.length = 0;
+        for (let qy = Math.max(0, by - 1); qy <= Math.min(nby - 1, by + 1); qy++) for (let qx = Math.max(0, bx - 1); qx <= Math.min(nbx - 1, bx + 1); qx++) v.push(src[qy * nbx + qx]);
+        v.sort((p, q) => p - q);
+        out[by * nbx + bx] = v[v.length >> 1];
+      }
+    }
+    return out;
+  };
+  const mx = med(sx);
+  const my = med(sy);
+  for (let b = 0; b < nb; b++) if (ok[b]) maxPx = Math.max(maxPx, Math.hypot(mx[b], my[b]));
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(nby - 1, Math.max(0, (y + 0.5) / bs - 0.5));
+    const y0 = Math.floor(gy);
+    const y1 = Math.min(nby - 1, y0 + 1);
+    const ty = gy - y0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(nbx - 1, Math.max(0, (x + 0.5) / bs - 0.5));
+      const x0 = Math.floor(gx);
+      const x1 = Math.min(nbx - 1, x0 + 1);
+      const tx = gx - x0;
+      const i = y * w + x;
+      const a = y0 * nbx;
+      const c = y1 * nbx;
+      dx[i] = (mx[a + x0] * (1 - tx) + mx[a + x1] * tx) * (1 - ty) + (mx[c + x0] * (1 - tx) + mx[c + x1] * tx) * ty;
+      dy[i] = (my[a + x0] * (1 - tx) + my[a + x1] * tx) * (1 - ty) + (my[c + x0] * (1 - tx) + my[c + x1] * tx) * ty;
+    }
+  }
+  return { dx, dy, blocks: nb, matched, maxPx };
+}
+function shiftPlanes(planes, s, w, h) {
+  return planes.map((p) => {
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const u = Math.min(Math.max(x + s.dx[i], 0), w - 1.001);
+        const v = Math.min(Math.max(y + s.dy[i], 0), h - 1.001);
+        const x0 = Math.floor(u);
+        const y0 = Math.floor(v);
+        const fx = u - x0;
+        const fy = v - y0;
+        const j = y0 * w + x0;
+        const x1 = Math.min(w - 1, x0 + 1) - x0;
+        const k = Math.min(h - 1, y0 + 1) * w + x0;
+        out[i] = (p[j] * (1 - fx) + p[j + x1] * fx) * (1 - fy) + (p[k] * (1 - fx) + p[k + x1] * fx) * fy;
+      }
+    }
+    return out;
+  });
+}
+function labelComponents(mask, w, h) {
+  const labels = new Int32Array(w * h);
+  const areas = [0];
+  const stack = new Int32Array(w * h);
+  let next = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || labels[i]) continue;
+    next++;
+    let area = 0;
+    let top = 0;
+    stack[top++] = i;
+    labels[i] = next;
+    while (top) {
+      const p = stack[--top];
+      area++;
+      const x = p % w;
+      const y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const X = x + dx;
+          const Y = y + dy;
+          if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          const q = Y * w + X;
+          if (mask[q] && !labels[q]) {
+            labels[q] = next;
+            stack[top++] = q;
+          }
+        }
+      }
+    }
+    areas.push(area);
+  }
+  return { labels, areas };
+}
+function morph(mask, w, h, r, grow) {
+  if (r <= 0) return mask.slice();
+  const tmp = new Uint8Array(w * h);
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) {
+        const m = mask[y * w + i];
+        if (grow ? m : !m) {
+          v = grow ? 1 : 0;
+          break;
+        }
+      }
+      tmp[y * w + x] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let i = Math.max(0, y - r); i <= Math.min(h - 1, y + r); i++) {
+        const m = tmp[i * w + x];
+        if (grow ? m : !m) {
+          v = grow ? 1 : 0;
+          break;
+        }
+      }
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+function occluderMatte(score, w, h, region, edge, border, o = {}) {
+  const high = o.high ?? 1.6;
+  const low = o.low ?? 0.7;
+  const minArea = o.minArea ?? 150;
+  const neck = o.neckPx ?? 4;
+  const n = w * h;
+  const lo = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lo[i] = score[i] > low ? 1 : 0;
+  const lc = labelComponents(lo, w, h);
+  const seeded = new Uint8Array(lc.areas.length);
+  for (let i = 0; i < n; i++) if (score[i] > high && lc.labels[i]) seeded[lc.labels[i]] = 1;
+  const full = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = lc.labels[i];
+    if (l && seeded[l] && lc.areas[l] > minArea) full[i] = 1;
+  }
+  const opened = dilateMask(erodeMask2(full, w, h, neck), w, h, neck);
+  const oc = labelComponents(opened, w, h);
+  const reach = new Uint8Array(oc.areas.length);
+  for (let i = 0; i < n; i++) if (edge[i] && oc.labels[i]) reach[oc.labels[i]] = 1;
+  let dropped = 0;
+  for (let l = 1; l < oc.areas.length; l++) if (!reach[l]) dropped++;
+  const kept = new Uint8Array(n);
+  for (let i = 0; i < n; i++) kept[i] = oc.labels[i] && reach[oc.labels[i]] ? 1 : 0;
+  const near11 = dilateMask(kept, w, h, neck);
+  const fg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) fg[i] = full[i] && near11[i] ? 1 : 0;
+  const bg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) bg[i] = region[i] && !fg[i] ? 1 : 0;
+  const bc = labelComponents(bg, w, h);
+  const open = new Uint8Array(bc.areas.length);
+  for (let i = 0; i < n; i++) if (border[i] && bc.labels[i]) open[bc.labels[i]] = 1;
+  let filledPx = 0;
+  for (let i = 0; i < n; i++) {
+    const l = bc.labels[i];
+    if (l && !open[l]) {
+      fg[i] = 1;
+      filledPx++;
+    }
+  }
+  const closed = erodeMask2(dilateMask(fg, w, h, 2), w, h, 2);
+  for (let i = 0; i < n; i++) closed[i] = closed[i] && region[i] ? 1 : fg[i];
+  const carried = dilateMask(closed, w, h, EDGE_CARRY);
+  for (let i = 0; i < n; i++) if (edge[i] && carried[i]) closed[i] = 1;
+  return { fg: closed, dropped, filledPx };
+}
+function solveSmall(A, b, n) {
+  const M = A.slice();
+  const x = b.slice();
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r * n + c]) > Math.abs(M[p * n + c])) p = r;
+    if (Math.abs(M[p * n + c]) < 1e-12) return new Float64Array(n);
+    if (p !== c) {
+      for (let k = 0; k < n; k++) [M[c * n + k], M[p * n + k]] = [M[p * n + k], M[c * n + k]];
+      [x[c], x[p]] = [x[p], x[c]];
+    }
+    for (let r = c + 1; r < n; r++) {
+      const f = M[r * n + c] / M[c * n + c];
+      if (!f) continue;
+      for (let k = c; k < n; k++) M[r * n + k] -= f * M[c * n + k];
+      x[r] -= f * x[c];
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    let s = x[r];
+    for (let k = r + 1; k < n; k++) s -= M[r * n + k] * x[k];
+    x[r] = s / M[r * n + r];
+  }
+  return x;
+}
+function smoothFit(planes, w, h, set2, where) {
+  const n = w * h;
+  const K = 6;
+  const hw = Math.max(1, w / 2);
+  const hh = Math.max(1, h / 2);
+  const phi = new Float64Array(K);
+  const basis = (i) => {
+    const x = i % w;
+    const u = (x - hw) / hw;
+    const v = ((i - x) / w - hh) / hh;
+    phi[0] = 1;
+    phi[1] = u;
+    phi[2] = v;
+    phi[3] = u * u;
+    phi[4] = u * v;
+    phi[5] = v * v;
+  };
+  const A = new Float64Array(K * K);
+  const rhs = planes.map(() => new Float64Array(K));
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    if (!set2[i]) continue;
+    count++;
+    basis(i);
+    for (let r = 0; r < K; r++) {
+      for (let c = 0; c < K; c++) A[r * K + c] += phi[r] * phi[c];
+      for (let p = 0; p < planes.length; p++) rhs[p][r] += phi[r] * planes[p][i];
+    }
+  }
+  if (count < K * 4) return null;
+  const coef = rhs.map((b) => solveSmall(A, b, K));
+  const out = planes.map(() => new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    if (!where[i]) continue;
+    basis(i);
+    for (let p = 0; p < planes.length; p++) {
+      let s = 0;
+      for (let k = 0; k < K; k++) s += coef[p][k] * phi[k];
+      out[p][i] = Math.max(0, Math.min(255, s));
+    }
+  }
+  return out;
+}
+function rigidParts(lums, invalid, w, h, region) {
+  const n = w * h;
+  const M = maskedMedian(lums, invalid, new Float32Array(n), 1);
+  const mM = boxBlur(M, w, h, RIGID_R);
+  const MM = boxBlur(M.map((v) => v * v), w, h, RIGID_R);
+  const varM = new Float32Array(n);
+  for (let i = 0; i < n; i++) varM[i] = Math.max(0, MM[i] - mM[i] * mM[i]);
+  const acc = new Float32Array(n);
+  const cnt = new Float32Array(n);
+  for (let k = 0; k < lums.length; k++) {
+    const S = lums[k];
+    const mS = boxBlur(S, w, h, RIGID_R);
+    const SS = boxBlur(S.map((v) => v * v), w, h, RIGID_R);
+    const SM = boxBlur(S.map((v, i) => v * M[i]), w, h, RIGID_R);
+    for (let i = 0; i < n; i++) {
+      if (invalid[k][i]) continue;
+      const den = Math.sqrt(Math.max(0, SS[i] - mS[i] * mS[i]) * varM[i]);
+      if (den < RIGID_FLAT) continue;
+      acc[i] += (SM[i] - mS[i] * mM[i]) / den;
+      cnt[i]++;
+    }
+  }
+  const ncc = new Float32Array(n);
+  let fg = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (cnt[i] < Math.max(1, lums.length * RIGID_MIN_SHARE)) continue;
+    ncc[i] = acc[i] / cnt[i];
+    fg[i] = region[i] && ncc[i] > RIGID_NCC ? 1 : 0;
+  }
+  fg = dilateMask(erodeMask2(fg, w, h, 1), w, h, 1);
+  const lc = labelComponents(fg, w, h);
+  for (let i = 0; i < n; i++) if (lc.labels[i] && lc.areas[lc.labels[i]] < RIGID_MIN_PX) fg[i] = 0;
+  return { fg: erodeMask2(fg, w, h, RIGID_ERODE), ncc };
+}
+function coverEdge(C, cover, region) {
+  const n = C.w * C.h;
+  const out = {
+    core: new Uint8Array(n),
+    alpha: new Float32Array(n),
+    r: new Float32Array(n),
+    g: new Float32Array(n),
+    b: new Float32Array(n),
+    bandPx: 0,
+    unmixedPx: 0,
+    softPx: 0
+  };
+  for (let i = 0; i < n; i++) {
+    if (!region[i]) continue;
+    const a = Math.min(1, Math.max(0, cover[i]));
+    if (a >= COVER_SOLID) {
+      out.core[i] = 1;
+      continue;
+    }
+    if (a <= COVER_NONE) continue;
+    out.alpha[i] = a;
+    out.r[i] = C.r[i];
+    out.g[i] = C.g[i];
+    out.b[i] = C.b[i];
+    out.bandPx++;
+    out.softPx++;
+  }
+  return out;
+}
+function lowerEnvelope(floor, w, h, set2, where) {
+  const n = w * h;
+  const keep = set2.slice();
+  let fit = null;
+  for (let round6 = 0; round6 < ENVELOPE_ROUNDS; round6++) {
+    const f = smoothFit(floor, w, h, keep, where);
+    if (!f) break;
+    fit = f;
+    const res = [];
+    const r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!set2[i]) continue;
+      r[i] = 0.299 * (floor[0][i] - f[0][i]) + 0.587 * (floor[1][i] - f[1][i]) + 0.114 * (floor[2][i] - f[2][i]);
+      res.push(r[i]);
+    }
+    res.sort((p, q) => p - q);
+    const cut = res[Math.min(res.length - 1, Math.floor(res.length * ENVELOPE_KEEP))];
+    for (let i = 0; i < n; i++) keep[i] = set2[i] && r[i] <= cut ? 1 : 0;
+  }
+  return fit;
+}
+function reflectionOf(crop, floor, region, hold, w, h, linear, sigma = 1) {
+  const n = w * h;
+  const out = new Uint8Array(n * 3);
+  for (let c = 0; c < 3; c++) {
+    const p = new Float32Array(n);
+    for (let i = 0; i < n; i++) p[i] = crop[i * 3 + c];
+    const s = sigma > 0 ? gaussBlur(p, w, h, sigma) : p;
+    for (let i = 0; i < n; i++) {
+      if (!region[i] || hold && hold[i]) continue;
+      const f = floor[c][i];
+      let v;
+      if (linear) v = srgbByte(Math.max(0, toLinear(s[i]) - toLinear(f)));
+      else v = Math.round(Math.max(0, s[i] - f));
+      out[i * 3 + c] = Math.min(255, v);
+    }
+  }
+  return out;
+}
+function maskedMedian(stack, masks, fallback, minCount = 3) {
+  return maskedQuantile(stack, masks, fallback, minCount, 0.5);
+}
+function maskedQuantile(stack, masks, fallback, minCount, q) {
+  const n = fallback.length;
+  const out = new Float32Array(n);
+  const vals = new Float64Array(stack.length);
+  for (let i = 0; i < n; i++) {
+    let c = 0;
+    for (let s = 0; s < stack.length; s++) {
+      const m = masks[s];
+      if (m && m[i]) continue;
+      vals[c++] = stack[s][i];
+    }
+    if (c < minCount) {
+      out[i] = fallback[i];
+      continue;
+    }
+    const v = vals.subarray(0, c).sort();
+    const at = q * (c - 1);
+    const lo = Math.floor(at);
+    const hi = Math.min(c - 1, lo + 1);
+    out[i] = v[lo] + (v[hi] - v[lo]) * (at - lo);
+  }
+  return out;
+}
+function polygonMasks(poly, x0, y0, w, h, bands) {
+  const inside = new Uint8Array(w * h);
+  const segs = poly.map((p, i) => [p, poly[(i + 1) % poly.length]]);
+  for (let y = 0; y < h; y++) {
+    const cy = y0 + y + 0.5;
+    const xs = [];
+    for (const [a, b] of segs) {
+      if (a[1] <= cy && b[1] > cy || b[1] <= cy && a[1] > cy) xs.push(a[0] + (cy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const from = Math.max(0, Math.ceil(xs[k] - x0 - 0.5));
+      const to = Math.min(w - 1, Math.floor(xs[k + 1] - x0 - 0.5));
+      for (let x = from; x <= to; x++) inside[y * w + x] = 1;
+    }
+  }
+  const outBands = bands.map((r) => {
+    const grown = dilateMask(inside, w, h, r);
+    const shrunk = erodeMask2(inside, w, h, r);
+    const band = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) band[i] = grown[i] && !shrunk[i] ? 1 : 0;
+    return band;
+  });
+  return { inside, bands: outBands };
+}
+function srgbByte(v) {
+  const s = v <= 0 ? 0 : v >= 1 ? 1 : v <= 31308e-7 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  return Math.round(s * 255);
+}
+function linOf(rgb, w, h, stride = 3) {
+  const n = w * h;
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    r[i] = LIN2[rgb[i * stride] | 0];
+    g[i] = LIN2[rgb[i * stride + 1] | 0];
+    b[i] = LIN2[rgb[i * stride + 2] | 0];
+  }
+  return { w, h, r, g, b };
+}
+function linOfLit(planes, L, gain, w, h) {
+  const n = w * h;
+  const out = {
+    w,
+    h,
+    r: new Float32Array(n),
+    g: new Float32Array(n),
+    b: new Float32Array(n)
+  };
+  for (let i = 0; i < n; i++) {
+    const y0 = yOfL(L[i]);
+    const k = y0 > 1e-6 ? yOfL(L[i] * gain[i]) / y0 : 1;
+    out.r[i] = toLinear(planes[0][i]) * k;
+    out.g[i] = toLinear(planes[1][i]) * k;
+    out.b[i] = toLinear(planes[2][i]) * k;
+  }
+  return out;
+}
+function insideDistance(M, w, h, cap2) {
+  const d = new Uint16Array(w * h);
+  const big = cap2 + 1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!M[i]) continue;
+      let v = big;
+      if (x === 0 || y === 0) v = 1;
+      else {
+        v = Math.min(v, d[i - 1] + 1, d[i - w] + 1, d[i - w - 1] + 1);
+        if (x < w - 1) v = Math.min(v, d[i - w + 1] + 1);
+      }
+      d[i] = v;
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (!M[i]) continue;
+      let v = d[i];
+      if (x === w - 1 || y === h - 1) v = 1;
+      else {
+        v = Math.min(v, d[i + 1] + 1, d[i + w] + 1, d[i + w + 1] + 1);
+        if (x > 0) v = Math.min(v, d[i + w - 1] + 1);
+      }
+      d[i] = Math.min(v, big);
+    }
+  }
+  return d;
+}
+function occluderColours(C, inside) {
+  const { w, h } = C;
+  const cw = Math.ceil(w / EDGE_CELL);
+  const chh = Math.ceil(h / EDGE_CELL);
+  const samples = new Float32Array(cw * chh * 9);
+  const counts = new Uint8Array(cw * chh);
+  for (let cy = 0; cy < chh; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      let lo = -1;
+      let hi = -1;
+      let loY = Infinity;
+      let hiY = -Infinity;
+      let mr = 0;
+      let mg = 0;
+      let mb = 0;
+      let k = 0;
+      const x1 = Math.min(w, (cx + 1) * EDGE_CELL);
+      const y1 = Math.min(h, (cy + 1) * EDGE_CELL);
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!inside[i]) continue;
+          const Y = 0.2126 * C.r[i] + 0.7152 * C.g[i] + 0.0722 * C.b[i];
+          if (Y < loY) {
+            loY = Y;
+            lo = i;
+          }
+          if (Y > hiY) {
+            hiY = Y;
+            hi = i;
+          }
+          mr += C.r[i];
+          mg += C.g[i];
+          mb += C.b[i];
+          k++;
+        }
+      }
+      if (!k) continue;
+      mr /= k;
+      mg /= k;
+      mb /= k;
+      let mid = lo;
+      let md = Infinity;
+      for (let y = cy * EDGE_CELL; y < y1; y++) {
+        for (let x = cx * EDGE_CELL; x < x1; x++) {
+          const i = y * w + x;
+          if (!inside[i]) continue;
+          const d = (C.r[i] - mr) ** 2 + (C.g[i] - mg) ** 2 + (C.b[i] - mb) ** 2;
+          if (d < md) {
+            md = d;
+            mid = i;
+          }
+        }
+      }
+      const c = cy * cw + cx;
+      const picks = lo === hi ? [lo] : mid === lo || mid === hi ? [lo, hi] : [lo, hi, mid];
+      picks.forEach((i, s) => {
+        samples[c * 9 + s * 3] = C.r[i];
+        samples[c * 9 + s * 3 + 1] = C.g[i];
+        samples[c * 9 + s * 3 + 2] = C.b[i];
+      });
+      counts[c] = picks.length;
+    }
+  }
+  return { cw, chh, samples, counts };
+}
+function peelSurface(C, B, M, soft, o = {}) {
+  const { w, h } = C;
+  const n = w * h;
+  const maxD = Math.max(2, Math.round(o.depthPx ?? PEEL_PX));
+  const depth = insideDistance(M, w, h, Math.max(maxD, PEEL_SAMPLE_DEPTH) + 1);
+  const deep = new Uint8Array(n);
+  const shallow = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    deep[i] = depth[i] > PEEL_SAMPLE_DEPTH && (!o.sampleFrom || o.sampleFrom[i]) ? 1 : 0;
+    shallow[i] = depth[i] > PEEL_SAMPLE_DEPTH_MIN && (!o.sampleFrom || o.sampleFrom[i]) ? 1 : 0;
+  }
+  const sets = [occluderColours(C, deep), occluderColours(C, shallow)];
+  const { cw, chh } = sets[0];
+  const like = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!M[i] || !soft[i] || depth[i] > maxD) continue;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      let jB = i;
+      let dB = Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ys = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          const j = ys * w + Math.min(w - 1, Math.max(0, x + dx));
+          const d = (cr - B.r[j]) ** 2 + (cg - B.g[j]) ** 2 + (cb - B.b[j]) ** 2;
+          if (d < dB) {
+            dB = d;
+            jB = j;
+          }
+        }
+      }
+      dB = Math.sqrt(dB);
+      const br = B.r[jB];
+      const bg = B.g[jB];
+      const bb = B.b[jB];
+      let dF = Infinity;
+      let fitA = -1;
+      let fitMiss = Infinity;
+      let fitScore = Infinity;
+      let fitE = 0;
+      const ccx = x / EDGE_CELL | 0;
+      const ccy = y / EDGE_CELL | 0;
+      for (const { samples, counts } of sets) {
+        if (Number.isFinite(dF)) break;
+        for (let qy = Math.max(0, ccy - EDGE_REACH); qy <= Math.min(chh - 1, ccy + EDGE_REACH); qy++) {
+          for (let qx = Math.max(0, ccx - EDGE_REACH); qx <= Math.min(cw - 1, ccx + EDGE_REACH); qx++) {
+            const c = qy * cw + qx;
+            for (let s = 0; s < counts[c]; s++) {
+              const fr = samples[c * 9 + s * 3];
+              const fgc = samples[c * 9 + s * 3 + 1];
+              const fbc = samples[c * 9 + s * 3 + 2];
+              const d = (fr - cr) ** 2 + (fgc - cg) ** 2 + (fbc - cb) ** 2;
+              if (d < dF) dF = d;
+              const er = fr - br;
+              const eg = fgc - bg;
+              const eb = fbc - bb;
+              const ee = er * er + eg * eg + eb * eb;
+              if (ee < EDGE_CONF_HI * EDGE_CONF_HI) continue;
+              const a = Math.min(1, Math.max(0, ((cr - br) * er + (cg - bg) * eg + (cb - bb) * eb) / ee));
+              const miss = Math.sqrt((cr - br - a * er) ** 2 + (cg - bg - a * eg) ** 2 + (cb - bb - a * eb) ** 2) / Math.sqrt(ee);
+              const sc = miss + EDGE_SOLID_BIAS * (1 - a);
+              if (sc < fitScore) {
+                fitScore = sc;
+                fitMiss = miss;
+                fitA = a;
+                fitE = Math.sqrt(ee);
+              }
+            }
+          }
+        }
+      }
+      if (!Number.isFinite(dF)) continue;
+      const mix = fitA >= 0 && fitA < PEEL_MIX && fitMiss <= EDGE_MAX_MISS && fitE >= PEEL_CONTRAST && Math.sqrt(dF) > PEEL_NEAR;
+      if (dB < PEEL_NEAR && dB < PEEL_RATIO * Math.sqrt(dF) || mix) like[i] = 1;
+    }
+  }
+  const fg = M.slice();
+  const queue2 = new Int32Array(n);
+  let qh = 0;
+  let qt = 0;
+  for (let i = 0; i < n; i++) {
+    if (like[i] && depth[i] === 1) {
+      queue2[qt++] = i;
+      fg[i] = 0;
+    }
+  }
+  while (qh < qt) {
+    const p = queue2[qh++];
+    const x = p % w;
+    const y = (p - x) / w;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X;
+        if (like[q] && fg[q]) {
+          fg[q] = 0;
+          queue2[qt++] = q;
+        }
+      }
+    }
+  }
+  return { fg, peeledPx: qt };
+}
+function edgeMatte(C, B, M, soft, o = {}) {
+  const { w, h } = C;
+  const n = w * h;
+  const inPx = Math.max(2, Math.round(o.inPx ?? 16));
+  const outPx = Math.max(1, Math.round(o.outPx ?? 4));
+  const depth = insideDistance(M, w, h, inPx + 1);
+  const core2 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) core2[i] = depth[i] > inPx && (!o.strong || o.strong[i]) ? 1 : 0;
+  const toCore = new Uint8Array(n);
+  {
+    let ring = core2;
+    for (let d = 1; d <= EDGE_EASE_PX; d++) {
+      const grown = dilateMask(ring, w, h, 1);
+      for (let i = 0; i < n; i++) if (grown[i] && !ring[i] && !core2[i] && !toCore[i]) toCore[i] = d;
+      ring = grown;
+    }
+  }
+  const outer = dilateMask(M, w, h, outPx);
+  let sampleMask = core2;
+  if (o.sampleFrom) {
+    sampleMask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) sampleMask[i] = core2[i] && o.sampleFrom[i] ? 1 : 0;
+  }
+  const { cw, chh, samples, counts } = occluderColours(C, sampleMask);
+  const fallback = gaussBlur(Float32Array.from(M), w, h, 1);
+  const alpha = new Float32Array(n);
+  const weight = new Float32Array(n);
+  const cf = new Float32Array(n);
+  const fe = new Float32Array(n);
+  const sR = new Float32Array(n);
+  const sG = new Float32Array(n);
+  const sB = new Float32Array(n);
+  const bR = new Float32Array(n);
+  const bG = new Float32Array(n);
+  const bB = new Float32Array(n);
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  let bandPx = 0;
+  let unmixedPx = 0;
+  let softPx = 0;
+  const dist2 = new Float32Array(n);
+  const inBand = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!outer[i] || core2[i] || !soft[i]) continue;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      let br = B.r[i];
+      let bg = B.g[i];
+      let bb = B.b[i];
+      let best = (cr - br) ** 2 + (cg - bg) ** 2 + (cb - bb) ** 2;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ys = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const j = ys * w + Math.min(w - 1, Math.max(0, x + dx));
+          const d = (cr - B.r[j]) ** 2 + (cg - B.g[j]) ** 2 + (cb - B.b[j]) ** 2;
+          if (d < best) {
+            best = d;
+            br = B.r[j];
+            bg = B.g[j];
+            bb = B.b[j];
+          }
+        }
+      }
+      bR[i] = br;
+      bG[i] = bg;
+      bB[i] = bb;
+      dist2[i] = Math.sqrt(best);
+      inBand[i] = 1;
+    }
+  }
+  const dSum = boxBlur(dist2, w, h, 2);
+  const dCount = boxBlur(inBand, w, h, 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!outer[i] || core2[i]) continue;
+      bandPx++;
+      const cr = C.r[i];
+      const cg = C.g[i];
+      const cb = C.b[i];
+      r[i] = cr;
+      g[i] = cg;
+      b[i] = cb;
+      if (!soft[i]) {
+        alpha[i] = M[i] ? 1 : 0;
+        continue;
+      }
+      const br = bR[i];
+      const bg = bG[i];
+      const bb = bB[i];
+      const best = dist2[i] * dist2[i];
+      const dr = cr - br;
+      const dg = cg - bg;
+      const db = cb - bb;
+      let fit = -1;
+      let fitMiss = Infinity;
+      let fitScore = Infinity;
+      let fitE = 0;
+      let nearF = Infinity;
+      const lambda = M[i] ? EDGE_SOLID_BIAS : 0;
+      const ccx = x / EDGE_CELL | 0;
+      const ccy = y / EDGE_CELL | 0;
+      for (let qy = Math.max(0, ccy - EDGE_REACH); qy <= Math.min(chh - 1, ccy + EDGE_REACH); qy++) {
+        for (let qx = Math.max(0, ccx - EDGE_REACH); qx <= Math.min(cw - 1, ccx + EDGE_REACH); qx++) {
+          const c = qy * cw + qx;
+          for (let s = 0; s < counts[c]; s++) {
+            const er = samples[c * 9 + s * 3] - br;
+            const eg = samples[c * 9 + s * 3 + 1] - bg;
+            const eb = samples[c * 9 + s * 3 + 2] - bb;
+            const nf = (samples[c * 9 + s * 3] - cr) ** 2 + (samples[c * 9 + s * 3 + 1] - cg) ** 2 + (samples[c * 9 + s * 3 + 2] - cb) ** 2;
+            if (nf < nearF) nearF = nf;
+            const ee = er * er + eg * eg + eb * eb;
+            if (ee < 1e-6) continue;
+            const a2 = Math.min(1, Math.max(0, (dr * er + dg * eg + db * eb) / ee));
+            const miss = Math.sqrt((dr - a2 * er) ** 2 + (dg - a2 * eg) ** 2 + (db - a2 * eb) ** 2) / Math.sqrt(ee);
+            const score = miss + lambda * (1 - a2);
+            if (score < fitScore) {
+              fitScore = score;
+              fitMiss = miss;
+              fit = a2;
+              fitE = Math.sqrt(ee);
+              sR[i] = samples[c * 9 + s * 3];
+              sG[i] = samples[c * 9 + s * 3 + 1];
+              sB[i] = samples[c * 9 + s * 3 + 2];
+            }
+          }
+        }
+      }
+      let conf = 0;
+      if (fit >= 0) conf = Math.min(1, Math.max(0, (fitE - EDGE_CONF_LO) / (EDGE_CONF_HI - EDGE_CONF_LO))) * (fitMiss <= EDGE_MAX_MISS ? 1 : 0);
+      const near11 = (d2) => {
+        const t = Math.min(1, Math.sqrt(d2) / EDGE_AMBIG);
+        return 1 - t * t * (3 - 2 * t);
+      };
+      const patch = dCount[i] > 1e-6 ? dSum[i] / dCount[i] : 0;
+      if (M[i] && depth[i] >= EDGE_AMBIG_DEPTH && patch > EDGE_AMBIG_PATCH) conf *= 1 - near11(best) * near11(nearF);
+      let a;
+      if (M[i]) {
+        a = conf * fit + (1 - conf) * fallback[i];
+        const t = toCore[i] && a >= EDGE_EASE_MIN ? (EDGE_EASE_PX + 1 - toCore[i]) / EDGE_EASE_PX : 0;
+        if (t > 0) {
+          const e = Math.min(1, t);
+          a += (1 - a) * e * e * (3 - 2 * e);
+        }
+      } else {
+        a = conf * Math.max(0, (fit - EDGE_NOISE) / (1 - EDGE_NOISE));
+      }
+      if (conf > 0.5) unmixedPx++;
+      alpha[i] = a;
+      cf[i] = conf;
+      fe[i] = fitE;
+      weight[i] = conf * Math.max(fitE * fitE, 1e-3) + (1 - conf) * EDGE_HOLD_WEIGHT;
+    }
+  }
+  const wa = new Float32Array(n);
+  const ww = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const wt = core2[i] || !outer[i] ? 0.05 : weight[i];
+    ww[i] = wt;
+    wa[i] = wt * (core2[i] ? 1 : alpha[i]);
+  }
+  const sa = gaussBlur(wa, w, h, EDGE_SMOOTH_PX);
+  const sw2 = gaussBlur(ww, w, h, EDGE_SMOOTH_PX);
+  const sa3 = gaussBlur(wa, w, h, EDGE_HAZE_PX);
+  const sw3 = gaussBlur(ww, w, h, EDGE_HAZE_PX);
+  const clamp012 = (v) => Math.min(1, Math.max(0, v));
+  const fine = new Float32Array(n);
+  const haze = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (core2[i] || !outer[i] || !soft[i]) continue;
+    fine[i] = sw2[i] > 1e-6 ? clamp012(sa[i] / sw2[i]) : alpha[i];
+    haze[i] = sw3[i] > 1e-6 ? clamp012(sa3[i] / sw3[i]) : fine[i];
+  }
+  const solid0 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) solid0[i] = core2[i] || outer[i] && (soft[i] ? fine[i] >= 0.5 : alpha[i] >= 0.5) ? 1 : 0;
+  const opened = dilateMask(erodeMask2(solid0, w, h, 1), w, h, 1);
+  const solid = new Uint8Array(n);
+  for (let i = 0; i < n; i++) solid[i] = solid0[i] && (opened[i] || core2[i] || !soft[i]) ? 1 : 0;
+  const lc = labelComponents(solid, w, h);
+  const held = new Uint8Array(lc.areas.length);
+  for (let l = 1; l < lc.areas.length; l++) if (lc.areas[l] >= EDGE_SPECK_PX) held[l] = 1;
+  for (let i = 0; i < n; i++) if (core2[i] && lc.labels[i]) held[lc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) {
+    if (core2[i] || !outer[i]) {
+      alpha[i] = 0;
+      continue;
+    }
+    if (!soft[i]) continue;
+    let a;
+    const l = lc.labels[i];
+    if (l && !held[l] || solid0[i] && !solid[i]) a = Math.min(fine[i], haze[i]);
+    else if (alpha[i] > EDGE_VEIL_LO && alpha[i] < EDGE_VEIL_HI) {
+      const t = clamp012((fine[i] - 0.5) / 0.4);
+      a = haze[i] + (fine[i] - haze[i]) * t * t * (3 - 2 * t);
+    } else a = fine[i];
+    const e = cf[i] * fe[i];
+    if ((1 - a) * e < EDGE_SNAP) a = 1;
+    else if (a * e < EDGE_SNAP && !M[i]) a = 0;
+    if (o.strong && M[i] && !o.strong[i] && depth[i] <= EDGE_WEAK_FEATHER_PX) {
+      const t = depth[i] / (EDGE_WEAK_FEATHER_PX + 1);
+      a *= t * t * (3 - 2 * t);
+    }
+    alpha[i] = a;
+    if (a > 0.02 && a < 0.98) softPx++;
+  }
+  const filled = new Uint8Array(n);
+  {
+    const low = new Uint8Array(n);
+    for (let i = 0; i < n; i++) low[i] = M[i] && !core2[i] && soft[i] && alpha[i] < 0.5 ? 1 : 0;
+    const lc2 = labelComponents(low, w, h);
+    const open = new Uint8Array(lc2.areas.length);
+    for (let i = 0; i < n; i++) if (lc2.labels[i] && depth[i] <= 2) open[lc2.labels[i]] = 1;
+    for (let i = 0; i < n; i++) {
+      const l = lc2.labels[i];
+      if (l && !open[l]) {
+        if (alpha[i] > 0.02 && alpha[i] < 0.98) softPx--;
+        alpha[i] = 1;
+        filled[i] = 1;
+      }
+    }
+  }
+  const pr = new Float32Array(n);
+  const pg = new Float32Array(n);
+  const pb = new Float32Array(n);
+  const pa = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let a = 0;
+    if (core2[i]) a = 1;
+    else if (outer[i]) a = alpha[i];
+    if (!(a > 0)) continue;
+    pa[i] = a;
+    if (core2[i] || !soft[i] || !(cf[i] > 0)) {
+      pr[i] = C.r[i] * a;
+      pg[i] = C.g[i] * a;
+      pb[i] = C.b[i] * a;
+    } else {
+      pr[i] = Math.min(a, Math.max(0, C.r[i] - (1 - a) * bR[i]));
+      pg[i] = Math.min(a, Math.max(0, C.g[i] - (1 - a) * bG[i]));
+      pb[i] = Math.min(a, Math.max(0, C.b[i] - (1 - a) * bB[i]));
+    }
+  }
+  const spr = gaussBlur(pr, w, h, EDGE_COLOUR_PX);
+  const spg = gaussBlur(pg, w, h, EDGE_COLOUR_PX);
+  const spb = gaussBlur(pb, w, h, EDGE_COLOUR_PX);
+  const spa = gaussBlur(pa, w, h, EDGE_COLOUR_PX);
+  for (let i = 0; i < n; i++) {
+    if (core2[i] || !outer[i] || !soft[i]) continue;
+    const a = alpha[i];
+    const conf = cf[i];
+    if (!(conf > 0) || !(a > 1 / 255)) continue;
+    let fr = sR[i];
+    let fg = sG[i];
+    let fb = sB[i];
+    if (spa[i] > 1e-3) {
+      fr = Math.min(1, spr[i] / spa[i]);
+      fg = Math.min(1, spg[i] / spa[i]);
+      fb = Math.min(1, spb[i] / spa[i]);
+    }
+    const k = Math.min(1, Math.max(0, (a - 0.55) / 0.4));
+    const ke = k * k * (3 - 2 * k);
+    const ur = fr + (pr[i] / a - fr) * ke;
+    const ug = fg + (pg[i] / a - fg) * ke;
+    const ub = fb + (pb[i] / a - fb) * ke;
+    r[i] = C.r[i] + (ur - C.r[i]) * conf;
+    g[i] = C.g[i] + (ug - C.g[i]) * conf;
+    b[i] = C.b[i] + (ub - C.b[i]) * conf;
+  }
+  return { core: core2, alpha, r, g, b, bandPx, unmixedPx, softPx };
+}
+var LIN2, fLab, WL, WAB, COLOUR_UNIT, STRUCT_UNIT, GAIN_RADIUS, PERSIST_WEIGHT, GAIN_CHROMA, GAIN_EXCLUDE, GAIN_MIN_SHARE, clampGain, SHARP_SIGMAS, SHARP_GAIN, SHARP_TEXTURE_SHARE, ALIGN_BLOCK, ALIGN_REACH, ALIGN_NCC, ALIGN_MIN_STD, ALIGN_MIN_INSIDE, ALIGN_SHIFT_COST, dilateMask, erodeMask2, EDGE_CARRY, RIGID_R, RIGID_NCC, RIGID_FLAT, RIGID_MIN_SHARE, RIGID_MIN_PX, RIGID_ERODE, ENVELOPE_ROUNDS, ENVELOPE_KEEP, COVER_SOLID, COVER_NONE, toLinear, yOfL, EDGE_NOISE, EDGE_CONF_LO, EDGE_CONF_HI, EDGE_MAX_MISS, EDGE_CELL, EDGE_REACH, EDGE_EASE_PX, EDGE_EASE_MIN, EDGE_SOLID_BIAS, EDGE_SMOOTH_PX, EDGE_SNAP, EDGE_AMBIG, EDGE_AMBIG_DEPTH, EDGE_WEAK_FEATHER_PX, EDGE_AMBIG_PATCH, EDGE_HOLD_WEIGHT, EDGE_HAZE_PX, EDGE_SPECK_PX, EDGE_VEIL_LO, EDGE_VEIL_HI, EDGE_COLOUR_PX, PEEL_PX, PEEL_NEAR, PEEL_RATIO, PEEL_SAMPLE_DEPTH, PEEL_SAMPLE_DEPTH_MIN, PEEL_MIX, PEEL_CONTRAST;
+var init_occluder_math = __esm({
+  "src/tools/ext/occluder-math.ts"() {
+    "use strict";
+    LIN2 = (() => {
+      const t = new Float32Array(256);
+      for (let i = 0; i < 256; i++) {
+        const v = i / 255;
+        t[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      }
+      return t;
+    })();
+    fLab = (t) => t > 8856e-6 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+    WL = 2.55 * 2.55;
+    WAB = 2;
+    COLOUR_UNIT = 18;
+    STRUCT_UNIT = 6 / 2.55;
+    GAIN_RADIUS = 30;
+    PERSIST_WEIGHT = 1;
+    GAIN_CHROMA = 6;
+    GAIN_EXCLUDE = 0.7;
+    GAIN_MIN_SHARE = 0.15;
+    clampGain = (g) => Math.min(1.4, Math.max(0.7, g));
+    SHARP_SIGMAS = [0.6, 1, 1.4, 1.9, 2.5];
+    SHARP_GAIN = 0.97;
+    SHARP_TEXTURE_SHARE = 0.3;
+    ALIGN_BLOCK = 32;
+    ALIGN_REACH = 6;
+    ALIGN_NCC = 0.85;
+    ALIGN_MIN_STD = 2.5;
+    ALIGN_MIN_INSIDE = 0.5;
+    ALIGN_SHIFT_COST = 1e-3;
+    dilateMask = (m, w, h, r) => morph(m, w, h, r, true);
+    erodeMask2 = (m, w, h, r) => morph(m, w, h, r, false);
+    EDGE_CARRY = 8;
+    RIGID_R = 2;
+    RIGID_NCC = 0.9;
+    RIGID_FLAT = 4;
+    RIGID_MIN_SHARE = 0.5;
+    RIGID_MIN_PX = 40;
+    RIGID_ERODE = 1;
+    ENVELOPE_ROUNDS = 5;
+    ENVELOPE_KEEP = 0.3;
+    COVER_SOLID = 0.98;
+    COVER_NONE = 0.02;
+    toLinear = (v) => {
+      const s = Math.min(1, Math.max(0, v / 255));
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    yOfL = (L) => L > 8 ? Math.pow((L + 16) / 116, 3) : L / 903.3;
+    EDGE_NOISE = 0.12;
+    EDGE_CONF_LO = 0.03;
+    EDGE_CONF_HI = 0.1;
+    EDGE_MAX_MISS = 0.35;
+    EDGE_CELL = 8;
+    EDGE_REACH = 4;
+    EDGE_EASE_PX = 3;
+    EDGE_EASE_MIN = 0.25;
+    EDGE_SOLID_BIAS = 0.15;
+    EDGE_SMOOTH_PX = 1.2;
+    EDGE_SNAP = 0.02;
+    EDGE_AMBIG = 0.05;
+    EDGE_AMBIG_DEPTH = 3;
+    EDGE_WEAK_FEATHER_PX = 3;
+    EDGE_AMBIG_PATCH = 0.04;
+    EDGE_HOLD_WEIGHT = 5e-3;
+    EDGE_HAZE_PX = 2.5;
+    EDGE_SPECK_PX = 60;
+    EDGE_VEIL_LO = 0.1;
+    EDGE_VEIL_HI = 0.9;
+    EDGE_COLOUR_PX = 2;
+    PEEL_PX = 10;
+    PEEL_NEAR = 0.06;
+    PEEL_RATIO = 0.5;
+    PEEL_SAMPLE_DEPTH = 12;
+    PEEL_SAMPLE_DEPTH_MIN = 6;
+    PEEL_MIX = 0.5;
+    PEEL_CONTRAST = 0.15;
+  }
+});
+
+// src/tools/ext/import-lut.ts
+function rampPng() {
+  const png = new import_pngjs7.PNG({ width: 256, height: ROWS });
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < 256; x++) {
+      const o = (y * 256 + x) * 4;
+      png.data[o] = y === 0 || y === 1 ? x : 0;
+      png.data[o + 1] = y === 0 || y === 2 ? x : 0;
+      png.data[o + 2] = y === 0 || y === 3 ? x : 0;
+      png.data[o + 3] = 255;
+    }
+  }
+  return png;
+}
+function invertCurve(f) {
+  const inv = new Uint8Array(256);
+  for (let t = 0; t < 256; t++) {
+    let best = t;
+    let bestD = Infinity;
+    for (let v = 0; v < 256; v++) {
+      const d = Math.abs(f[v] - t);
+      if (d < bestD || d === bestD && Math.abs(v - t) < Math.abs(best - t)) {
+        bestD = d;
+        best = v;
+      }
+    }
+    inv[t] = best;
+  }
+  return inv;
+}
+function lutFromRender(img) {
+  if (img.width < 256 || img.height < ROWS) throw new Error(`the probe rendered at ${img.width} x ${img.height}, not 256 x ${ROWS}`);
+  const at = (x, y, c) => img.data[(y * img.width + x) * 4 + c];
+  const forward = [0, 1, 2].map((c) => {
+    const f = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) f[v] = at(v, c + 1, c);
+    return f;
+  });
+  let mixing = 0;
+  for (let c = 0; c < 3; c++) {
+    for (let v = 0; v < 256; v++) {
+      for (let o = 0; o < 3; o++) if (o !== c) mixing = Math.max(mixing, at(v, c + 1, o));
+    }
+  }
+  const inverse = forward.map((f) => invertCurve(f));
+  let identity = true;
+  let maxError = 0;
+  for (let c = 0; c < 3; c++) {
+    for (let v = 0; v < 256; v++) {
+      if (Math.abs(forward[c][v] - v) > 1) identity = false;
+      maxError = Math.max(maxError, Math.abs(forward[c][inverse[c][v]] - v));
+    }
+  }
+  return { forward, inverse, identity, mixing, maxError };
+}
+function identityLut() {
+  const id = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) id[v] = v;
+  return { forward: [id, id, id], inverse: [id, id, id], identity: true, mixing: 0, maxError: 0 };
+}
+async function mutate(env, tag, host, args) {
+  const id = `${env.opId}_${tag}`;
+  beginInflight({ ...env.note, opId: id });
+  try {
+    const res = await env.ctx.bridge.evalRaw({ id, script: buildJsxCall(host, args), label: `${env.toolName} ${tag}`, mutates: true, toolName: env.toolName });
+    return res.result;
+  } finally {
+    endInflight(id);
+  }
+}
+async function measureImportLut(env) {
+  const known = cache.get(env.key);
+  if (known) return { lut: known, measured: true };
+  const file = path55.join(env.framesDir, `import_probe_${Date.now().toString(36)}.png`);
+  let made = null;
+  let leftover;
+  let out = { lut: identityLut(), measured: false };
+  try {
+    fs59.mkdirSync(env.framesDir, { recursive: true });
+    fs59.writeFileSync(file, import_pngjs7.PNG.sync.write(rampPng()));
+    made = await mutate(env, "probe", "occluderProbeBegin", { file, expect: env.expect });
+    if (!made || typeof made.comp_id !== "number") throw new Error("AE returned no probe comp");
+    const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: made.comp_id, time: 0, frameIndex: 900001, framesDir: env.framesDir, toolName: env.toolName });
+    let img;
+    try {
+      img = decodePngFile(shot.path);
+    } finally {
+      fs59.rmSync(shot.path, { force: true });
+    }
+    const lut = lutFromRender(img);
+    cache.set(env.key, lut);
+    out = { lut, measured: true };
+  } catch (err) {
+    out = { lut: identityLut(), measured: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (made && typeof made.comp_id === "number") {
+      try {
+        await mutate(env, "probe_end", "occluderProbeEnd", { comp_id: made.comp_id, item_id: made.item_id, expect: env.expect });
+      } catch (err) {
+        leftover = `The probe comp "_chroma_import_probe_comp" (id ${made.comp_id}) and its image were not removed: ${err instanceof Error ? err.message : String(err)}. Delete them in the Project panel.`;
+      }
+    }
+    fs59.rmSync(file, { force: true });
+  }
+  return leftover ? { ...out, leftover } : out;
+}
+var fs59, path55, import_pngjs7, ROWS, cache;
+var init_import_lut = __esm({
+  "src/tools/ext/import-lut.ts"() {
+    "use strict";
+    fs59 = __toESM(require("node:fs"), 1);
+    path55 = __toESM(require("node:path"), 1);
+    import_pngjs7 = __toESM(require_png(), 1);
+    init_jsx();
+    init_frames();
+    init_session();
+    ROWS = 4;
+    cache = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/tools/ext/occluder.ts
+function boxOf(poly, m, cw, ch) {
+  const xs = poly.map((p) => p[0]);
+  const ys = poly.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - m));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys) - m));
+  const x1 = Math.min(cw, Math.ceil(Math.max(...xs) + m));
+  const y1 = Math.min(ch, Math.ceil(Math.max(...ys) + m));
+  return { x0, y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+}
+function sampleRgb2(img, u, v, out, o) {
+  if (!(u >= 0 && v >= 0 && u <= img.width - 1 && v <= img.height - 1)) return false;
+  const x0 = Math.min(img.width - 2, Math.floor(u));
+  const y0 = Math.min(img.height - 2, Math.floor(v));
+  const fx = u - x0;
+  const fy = v - y0;
+  const d = img.data;
+  const i = (y0 * img.width + x0) * 4;
+  const j = i + img.width * 4;
+  for (let c = 0; c < 3; c++) {
+    const top = d[i + c] * (1 - fx) + d[i + 4 + c] * fx;
+    const bot = d[j + c] * (1 - fx) + d[j + 4 + c] * fx;
+    out[o + c] = Math.round(top * (1 - fy) + bot * fy);
+  }
+  return true;
+}
+function sampleF(f, w, h, u, v) {
+  const uc = Math.min(Math.max(u, 0), w - 1.001);
+  const vc = Math.min(Math.max(v, 0), h - 1.001);
+  const x0 = Math.floor(uc);
+  const y0 = Math.floor(vc);
+  const fx = uc - x0;
+  const fy = vc - y0;
+  const i = y0 * w + x0;
+  const x1 = Math.min(w - 1, x0 + 1);
+  const j = Math.min(h - 1, y0 + 1) * w;
+  return (f[i] * (1 - fx) + f[y0 * w + x1] * fx) * (1 - fy) + (f[j + x0] * (1 - fx) + f[j + x1] * fx) * fy;
+}
+function warpFrameToRef(frame, H, box, scale) {
+  const rgb = new Uint8Array(box.w * box.h * 3);
+  const valid = new Uint8Array(box.w * box.h);
+  for (let y = 0; y < box.h; y++) {
+    for (let x = 0; x < box.w; x++) {
+      const q = applyH(H, [box.x0 + x + 0.5, box.y0 + y + 0.5]);
+      if (!q) continue;
+      const i = y * box.w + x;
+      if (sampleRgb2(frame, q[0] * scale - 0.5, q[1] * scale - 0.5, rgb, i * 3)) valid[i] = 1;
+    }
+  }
+  return { rgb, valid };
+}
+function warpRefToFrame(planes, refBox, Hinv, frameBox) {
+  const out = planes.map(() => new Float32Array(frameBox.w * frameBox.h));
+  for (let y = 0; y < frameBox.h; y++) {
+    for (let x = 0; x < frameBox.w; x++) {
+      const p = applyH(Hinv, [frameBox.x0 + x + 0.5, frameBox.y0 + y + 0.5]);
+      if (!p) continue;
+      const u = p[0] - refBox.x0 - 0.5;
+      const v = p[1] - refBox.y0 - 0.5;
+      for (let c = 0; c < planes.length; c++) out[c][y * frameBox.w + x] = sampleF(planes[c], refBox.w, refBox.h, u, v);
+    }
+  }
+  return out;
+}
+function surfaceMasks(poly, box) {
+  const m = polygonMasks(poly, box.x0, box.y0, box.w, box.h, [7, 4]);
+  return { region: m.inside, inner: erodeMask2(m.inside, box.w, box.h, 3), edge: m.bands[0], border: m.bands[1] };
+}
+function cropFrame2(img, H, polyRef, cw, ch) {
+  const Hinv = invertH(H);
+  const polyT = polyRef.map((p) => applyH(H, p));
+  if (!Hinv || polyT.some((p) => p === null)) return null;
+  const s = img.width / cw;
+  const fb = boxOf(polyT, 16, cw, ch);
+  const rgb = new Uint8Array(fb.w * fb.h * 3);
+  for (let y = 0; y < fb.h; y++) for (let x = 0; x < fb.w; x++) sampleRgb2(img, (fb.x0 + x + 0.5) * s - 0.5, (fb.y0 + y + 0.5) * s - 0.5, rgb, (y * fb.w + x) * 3);
+  return { fb, rgb, H, Hinv, polyT };
+}
+function scoreFrame(fc, clean, persist2, rb) {
+  let warped = warpRefToFrame(persist2 ? [...clean, persist2] : clean, rb, fc.Hinv, fc.fb);
+  const fn = fc.fb.w * fc.fb.h;
+  const m = surfaceMasks(fc.polyT, fc.fb);
+  const { w, h } = fc.fb;
+  let A = labOf(fc.rgb, w, h);
+  let B = labOf(interleave(warped.slice(0, 3), fn), w, h);
+  const shift = residualShift(A.L, B.L, w, h, m.inner);
+  if (shift.matched > 0) {
+    warped = shiftPlanes(warped, shift, w, h);
+    B = labOf(interleave(warped.slice(0, 3), fn), w, h);
+  }
+  const sharp = sharpnessMatch(A.L, B.L, w, h, m.inner);
+  if (sharp.sigmaA > 0) {
+    const rgb = planesOf(fc.rgb, fn).map((p) => gaussBlur(Float32Array.from(p), w, h, sharp.sigmaA));
+    A = labOf(interleave(rgb, fn), w, h);
+  }
+  if (sharp.sigmaB > 0) B = labOf(interleave(warped.slice(0, 3).map((p) => gaussBlur(Float32Array.from(p), w, h, sharp.sigmaB)), fn), w, h);
+  return { m, A, B, clean: warped.slice(0, 3), score: occluderScore(A, B, m.inner, persist2 ? warped[3] : null), shiftPx: shift.maxPx, sharpen: sharp };
+}
+function frameToRef(f, fc, rb) {
+  const v = new Float32Array(rb.w * rb.h);
+  const valid = new Uint8Array(rb.w * rb.h);
+  const { fb } = fc;
+  for (let y = 0; y < rb.h; y++) {
+    for (let x = 0; x < rb.w; x++) {
+      const q = applyH(fc.H, [rb.x0 + x + 0.5, rb.y0 + y + 0.5]);
+      if (!q) continue;
+      const u = q[0] - fb.x0 - 0.5;
+      const w = q[1] - fb.y0 - 0.5;
+      if (!(u >= 0 && w >= 0 && u <= fb.w - 1 && w <= fb.h - 1)) continue;
+      const i = y * rb.w + x;
+      v[i] = sampleF(f, fb.w, fb.h, u, w);
+      valid[i] = 1;
+    }
+  }
+  return { v, valid };
+}
+function sampleOf(img, H, rb, polyRef, cw, ch) {
+  const fc = cropFrame2(img, H, polyRef, cw, ch);
+  if (!fc) return null;
+  const w = warpFrameToRef(img, H, rb, img.width / cw);
+  return { planes: planesOf(w.rgb, rb.w * rb.h), valid: w.valid, fc };
+}
+function persistNear(look, times, t) {
+  const pick5 = [];
+  for (let k = 0; k < times.length && k < look.levels.length; k++) if (Math.abs(times[k] - t) <= PERSIST_WINDOW_S) pick5.push(k);
+  if (pick5.length < 3) return look.persist;
+  return maskedQuantile(pick5.map((k) => look.levels[k]), pick5.map((k) => look.out[k]), look.persist, 3, PERSIST_QUANTILE);
+}
+async function cleanLook(samples, polyRef, rb, tick = async () => {
+}, cleanSet = null) {
+  const n = rb.w * rb.h;
+  const ref3 = surfaceMasks(polyRef, rb);
+  const invalid = samples.map((s) => s.valid.map((v) => v ? 0 : 1));
+  const zero2 = new Float32Array(n);
+  const primary = cleanSet && cleanSet.some(Boolean) ? samples.filter((_, k) => cleanSet[k]) : null;
+  const primaryOut = primary ? invalid.filter((_, k) => cleanSet[k]) : null;
+  const all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero2, 1));
+  const clean1 = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), primaryOut, all1[c], 3)) : all1;
+  const lab1 = labOf(interleave(clean1, n), rb.w, rb.h);
+  const covers = [];
+  for (let k = 0; k < samples.length; k++) {
+    const sc = occluderScore(labOf(interleave(samples[k].planes, n), rb.w, rb.h), lab1, ref3.inner, null);
+    const fg = occluderMatte(sc, rb.w, rb.h, ref3.region, ref3.edge, ref3.border).fg;
+    const cov = dilateMask(fg, rb.w, rb.h, 7);
+    for (let i = 0; i < n; i++) if (invalid[k][i]) cov[i] = 1;
+    covers.push(cov);
+    await tick();
+  }
+  const cleanAll = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), covers, clean1[c], 3));
+  const clean = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), covers.filter((_, k) => cleanSet[k]), cleanAll[c], 3)) : cleanAll;
+  const levels = [];
+  const out = [];
+  const outAll = [];
+  for (let k = 0; k < samples.length; k++) {
+    const back = frameToRef(scoreFrame(samples[k].fc, clean, null, rb).score, samples[k].fc, rb);
+    levels.push(back.v);
+    const o = covers[k].slice();
+    const oa = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!back.valid[i]) {
+        o[i] = 1;
+        oa[i] = 1;
+      }
+    }
+    out.push(o);
+    outAll.push(oa);
+    await tick();
+  }
+  const persistAll = maskedQuantile(levels, outAll, zero2, 1, PERSIST_QUANTILE);
+  return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
+}
+function movingMatte(fs72, Cl, o) {
+  const { m, A, B, clean: cl, score: sc } = fs72;
+  const { w, h } = A;
+  const n = w * h;
+  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border);
+  if (o.closePx > 0) {
+    const closed = erodeMask2(dilateMask(res.fg, w, h, o.closePx), w, h, o.closePx);
+    for (let i = 0; i < n; i++) if (closed[i] && m.region[i]) res.fg[i] = 1;
+  }
+  const { gain } = lightGain(A, B, m.inner);
+  const Bl = linOfLit(cl, B.L, gain, w, h);
+  const soft = erodeMask2(m.region, w, h, 2);
+  const peel = peelSurface(Cl, Bl, res.fg, soft, { depthPx: o.peelPx });
+  const depth = insideDistance(peel.fg, w, h, DEEP_SAMPLE_PX + 1);
+  const deep = new Uint8Array(n);
+  for (let i = 0; i < n; i++) deep[i] = depth[i] > DEEP_SAMPLE_PX ? 1 : 0;
+  const em = edgeMatte(Cl, Bl, peel.fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom: deep });
+  return { res: { ...res, fg: peel.fg }, em, peeledPx: peel.peeledPx };
+}
+function mergeEdges(a, b, n) {
+  if (a && !b) return a;
+  if (b && !a) return b;
+  if (!a || !b) return { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: 0, unmixedPx: 0, softPx: 0 };
+  const out = { core: new Uint8Array(n), alpha: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), bandPx: a.bandPx + b.bandPx, unmixedPx: a.unmixedPx + b.unmixedPx, softPx: 0 };
+  for (let i = 0; i < n; i++) {
+    if (a.core[i] || b.core[i]) {
+      out.core[i] = 1;
+      continue;
+    }
+    const s = a.alpha[i] >= b.alpha[i] ? a : b;
+    out.alpha[i] = s.alpha[i];
+    out.r[i] = s.r[i];
+    out.g[i] = s.g[i];
+    out.b[i] = s.b[i];
+    if (s.alpha[i] > 0.02 && s.alpha[i] < 0.98) out.softPx++;
+  }
+  return out;
+}
+async function readHost7(ctx, opId, tag, host, args) {
+  const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL4} ${tag}`, mutates: false, toolName: TOOL4 });
+  return res.result;
+}
+async function occluder(ctx, args) {
+  const label2 = `${TOOL4}(${args.comp_id})`;
+  const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const run2 = await plateRun(ctx, {
+    toolName: TOOL4,
+    label: label2,
+    compId: args.comp_id,
+    expect: args.expect,
+    layer: args.insert,
+    hide: args.hide_layers,
+    anyPixelAspect: true,
+    maxRenders: args.max_renders,
+    maxSeconds: args.max_seconds,
+    prepare: async (opId, info2) => {
+      const comp = { id: info2.comp.id, name: info2.comp.name, width: info2.comp.width, height: info2.comp.height };
+      try {
+        if (!args.moving && !args.fixed && !args.reflections) throw new PlanarError("bad_args", "Nothing to look for: moving, fixed and reflections are all off.");
+        const plan2 = planFrameTimes({
+          fps: info2.comp.fps,
+          duration: info2.comp.duration,
+          workStart: info2.comp.work_area_start,
+          workDuration: info2.comp.work_area_duration,
+          start: args.start,
+          end: args.end,
+          step: 1,
+          refTime: refTimeFor(args.track, args.ref_time),
+          maxFrames: 3e3
+        });
+        const track = await resolveTrack(ctx, opId, info2, args.track, plan2.ref_time);
+        if (!track) throw new PlanarError("bad_args", "A track is needed: the surface's look is carried by it.");
+        const polyRef = regionPolygon2(args.region);
+        const refBox = boxOf(polyRef, 24, info2.comp.width, info2.comp.height);
+        const samples = plan2.times.filter((_, i) => i % args.sample_every === 0).filter((t) => hAt(track, t));
+        const cf = args.clean_frames;
+        const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
+        if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
+        if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+        const name = args.name ?? `${info2.layer.name.replace(/ INSERT$/, "")} occluder`;
+        const dir = path56.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
+        const earlier = await readHost7(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info2.layer.id });
+        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id].filter((v) => typeof v === "number");
+        return { prep: { track, times: plan2.times, samples, cleanSet, polyRef, refBox, refTime: plan2.ref_time, dir, name }, hideIds };
+      } catch (err) {
+        if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
+        throw err;
+      }
+    },
+    body: async (env, prep2) => {
+      const comp = env.info.comp;
+      const rb = prep2.refBox;
+      const n = rb.w * rb.h;
+      const sampled = [];
+      const sampledClean = [];
+      const sampledTimes = [];
+      for (let si = 0; si < prep2.samples.length; si++) {
+        const t = prep2.samples[si];
+        const H = hAt(prep2.track, t);
+        if (!H) continue;
+        const smp = sampleOf(await env.snap("plate", t), H, rb, prep2.polyRef, comp.width, comp.height);
+        if (smp) {
+          sampled.push(smp);
+          sampledClean.push(prep2.cleanSet ? prep2.cleanSet[si] : false);
+          sampledTimes.push(t);
+        }
+        await yieldLoop9();
+      }
+      const invalid = sampled.map((s) => s.valid.map((v) => v ? 0 : 1));
+      let clean2;
+      let look = null;
+      if (args.moving) {
+        look = await cleanLook(sampled, prep2.polyRef, rb, yieldLoop9, prep2.cleanSet ? sampledClean : null);
+        clean2 = look.clean;
+      } else clean2 = [0, 1, 2].map((c) => maskedMedian(sampled.map((s) => s.planes[c]), invalid, new Float32Array(n), 1));
+      const ref3 = surfaceMasks(prep2.polyRef, rb);
+      let rigid = null;
+      if (args.fixed) {
+        const lums = sampled.map((s) => {
+          const o = new Float32Array(n);
+          for (let i = 0; i < n; i++) o[i] = 0.299 * s.planes[0][i] + 0.587 * s.planes[1][i] + 0.114 * s.planes[2][i];
+          return o;
+        });
+        rigid = rigidParts(lums, invalid, rb.w, rb.h, ref3.region).fg;
+        await yieldLoop9();
+      }
+      let envelope2 = null;
+      if (args.reflections) {
+        const blurred = sampled.map((s) => [0, 1, 2].map((c) => gaussBlur(Float32Array.from(s.planes[c]), rb.w, rb.h, 1)));
+        const floor = [0, 1, 2].map((c) => maskedQuantile(blurred.map((b) => b[c]), invalid, clean2[c], 3, FLOOR_QUANTILE));
+        const near11 = rigid ? dilateMask(rigid, rb.w, rb.h, 3) : null;
+        const set2 = new Uint8Array(n);
+        for (let i = 0; i < n; i++) set2[i] = ref3.inner[i] && !(near11 && near11[i]) ? 1 : 0;
+        envelope2 = lowerEnvelope(floor, rb.w, rb.h, set2, ref3.region);
+        await yieldLoop9();
+      }
+      const ci = env.info.comp;
+      const lutRun = await measureImportLut({ ctx: env.ctx, opId: env.opId, toolName: TOOL4, framesDir: env.framesDir, expect: env.expect, note: env.note, key: [args.expect.project_path, ci.working_space, ci.bits_per_channel, ci.linearize_working_space, ci.linear_blending].join("|") });
+      const inv = lutRun.lut.inverse;
+      const edgeDir = path56.join(prep2.dir, EDGE_FOLDER);
+      const reflDir = path56.join(prep2.dir, REFLECTION_FOLDER);
+      for (const d of [prep2.dir, edgeDir, reflDir]) {
+        fs60.mkdirSync(d, { recursive: true });
+        for (const f of fs60.readdirSync(d)) if (/\.png$/i.test(f)) fs60.rmSync(path56.join(d, f), { force: true });
+      }
+      const files = [];
+      const edgeFiles = [];
+      const reflFiles = [];
+      const stats = [];
+      const cw = comp.width;
+      const ch = comp.height;
+      const k = Math.min(4, Math.max(0.5, ch / 1080));
+      const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)) };
+      const linearBlend = ci.linear_blending === true;
+      const rigidF = rigid ? Float32Array.from(rigid) : null;
+      const base = prep2.name.replace(/[\\/:*?"<>|]/g, "_");
+      let best = null;
+      for (let fi = 0; fi < prep2.times.length; fi++) {
+        const t = prep2.times[fi];
+        const png = new import_pngjs8.PNG({ width: cw, height: ch });
+        const out = png.data;
+        out.fill(0);
+        for (let i = 3; i < out.length; i += 4) out[i] = 255;
+        const edgePng = new import_pngjs8.PNG({ width: cw, height: ch });
+        edgePng.data.fill(0);
+        const reflPng = envelope2 ? new import_pngjs8.PNG({ width: cw, height: ch }) : null;
+        if (reflPng) reflPng.data.fill(0);
+        let reflMean = 0;
+        let reflPeak = 0;
+        const H = hAt(prep2.track, t);
+        const fc = H ? cropFrame2(await env.snap("plate", t), H, prep2.polyRef, cw, ch) : null;
+        if (!fc) {
+          stats.push({ time: r414(t), px: 0, dropped: 0, filled: 0, soft: 0, skipped: "the track has no motion here: an empty matte" });
+        } else {
+          const { fb, rgb: crop } = fc;
+          const fn = fb.w * fb.h;
+          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb);
+          let peeled = 0;
+          const Cl = linOf(crop, fb.w, fb.h);
+          let res = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
+          let emMoving = null;
+          if (args.moving) {
+            const mv = movingMatte({ m, A, B, clean: cl, score: sc }, Cl, edgeOpts);
+            res = mv.res;
+            emMoving = mv.em;
+            peeled = mv.peeledPx;
+          }
+          let emFixed = null;
+          if (rigidF) {
+            const wf = warpRefToFrame([rigidF], rb, fc.Hinv, fb)[0];
+            emFixed = coverEdge(Cl, wf, m.region);
+            for (let i = 0; i < fn; i++) if (wf[i] > 0.5 && m.region[i]) res.fg[i] = 1;
+          }
+          const em = mergeEdges(emMoving, emFixed, fn);
+          if (reflPng && envelope2) {
+            const R = reflectionOf(crop, warpRefToFrame(envelope2, rb, fc.Hinv, fb), m.region, em.core, fb.w, fb.h, linearBlend, 1);
+            const rd = reflPng.data;
+            let count = 0;
+            for (let y = 0; y < fb.h; y++) {
+              for (let x = 0; x < fb.w; x++) {
+                const i = y * fb.w + x;
+                if (!m.region[i]) continue;
+                const o = ((fb.y0 + y) * cw + fb.x0 + x) * 4;
+                for (let c = 0; c < 3; c++) rd[o + c] = inv[c][R[i * 3 + c]];
+                rd[o + 3] = 255;
+                const Y = 0.299 * R[i * 3] + 0.587 * R[i * 3 + 1] + 0.114 * R[i * 3 + 2];
+                reflMean += Y;
+                if (Y > reflPeak) reflPeak = Y;
+                count++;
+              }
+            }
+            reflMean = count ? reflMean / count : 0;
+          }
+          let px = 0;
+          const ed = edgePng.data;
+          for (let y = 0; y < fb.h; y++) {
+            for (let x = 0; x < fb.w; x++) {
+              const i = y * fb.w + x;
+              if (res.fg[i]) px++;
+              const o = ((fb.y0 + y) * cw + fb.x0 + x) * 4;
+              if (em.core[i]) {
+                out[o] = inv[0][255];
+                out[o + 1] = inv[1][255];
+                out[o + 2] = inv[2][255];
+              }
+              const a = Math.round(255 * em.alpha[i]);
+              if (a > 0) {
+                ed[o] = inv[0][srgbByte(em.r[i])];
+                ed[o + 1] = inv[1][srgbByte(em.g[i])];
+                ed[o + 2] = inv[2][srgbByte(em.b[i])];
+                ed[o + 3] = a;
+              }
+            }
+          }
+          stats.push({ time: r414(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r218(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...reflPng ? { refl_mean: r218(reflMean), refl_peak: Math.round(reflPeak) } : {} });
+          if (!best || px > best.px) {
+            const prevPng = new import_pngjs8.PNG({ width: fb.w, height: fb.h });
+            const prev = prevPng.data;
+            const ins = [200, 40, 190];
+            for (let i = 0; i < fn; i++) {
+              const a = em.alpha[i];
+              for (let c = 0; c < 3; c++) {
+                const plate = crop[i * 3 + c];
+                const under = em.core[i] ? plate : m.region[i] ? ins[c] : plate;
+                const col = srgbByte(c === 0 ? em.r[i] : c === 1 ? em.g[i] : em.b[i]);
+                prev[i * 4 + c] = Math.round(col * a + under * (1 - a));
+              }
+              prev[i * 4 + 3] = 255;
+            }
+            best = { px, img: prevPng };
+          }
+        }
+        const stem2 = `${String(fi).padStart(5, "0")}.png`;
+        const file = path56.join(prep2.dir, `${base}_${stem2}`);
+        fs60.writeFileSync(file, encodePng(png));
+        files.push(file);
+        const edgeFile = path56.join(edgeDir, `${base}_edge_${stem2}`);
+        fs60.writeFileSync(edgeFile, encodePng(edgePng));
+        edgeFiles.push(edgeFile);
+        if (reflPng) {
+          const reflFile = path56.join(reflDir, `${base}_refl_${stem2}`);
+          fs60.writeFileSync(reflFile, encodePng(reflPng));
+          reflFiles.push(reflFile);
+        }
+        await yieldLoop9();
+      }
+      let preview = null;
+      if (best) {
+        preview = path56.join(env.framesDir, `occluder_c${comp.id}_${Date.now().toString(36)}.png`);
+        fs60.writeFileSync(preview, encodePng(best.img));
+      }
+      return { files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
+    }
+  });
+  if (run2.refused) return run2.refused;
+  const tail = plateTail(run2);
+  const body = run2.value;
+  if (!body) return { ok: false, error: "measure_failed", message: run2.bodyError ?? "the matte was not made", ...tail };
+  const prep = run2.prep;
+  const info = run2.info;
+  const nFrames = body.files.length;
+  let written;
+  try {
+    written = await runGuardedWrite(ctx, {
+      toolName: TOOL4,
+      label: `${label2} write`,
+      expect,
+      compId: args.comp_id,
+      read: () => ({ host: "occluderRead", args: { comp_id: args.comp_id, name: prep.name, insert_id: info.layer.id } }),
+      write: {
+        host: "occluderApply",
+        args: {
+          comp_id: args.comp_id,
+          name: prep.name,
+          plate: args.plate,
+          insert: { id: info.layer.id },
+          first_file: body.files[0],
+          edge_first_file: body.edgeFiles[0],
+          ...body.reflFiles.length ? { reflections_first_file: body.reflFiles[0] } : {},
+          fps: info.comp.fps,
+          start_time: prep.times[0],
+          pixel_aspect: info.comp.pixel_aspect,
+          frames: nFrames,
+          replace_existing: args.replace_existing
+        },
+        timeoutMs: SLOW_TIMEOUT_MS
+      },
+      check: (_b, after, w) => occluderMismatches(after, w, nFrames)
+    });
+  } catch (err) {
+    return { ok: false, error: err instanceof PlanarError ? err.code : "write_failed", message: err instanceof Error ? err.message : String(err), sequence_folder: prep.dir, ...tail };
+  }
+  const covered = body.stats.filter((s) => s.px > 0);
+  const reflStats = body.stats.filter((s) => s.refl_mean !== void 0);
+  const notes = [];
+  const skipped = body.stats.filter((s) => s.skipped).length;
+  if (skipped) notes.push(`${skipped} frame(s) have no track: their matte is empty (nothing in front there).`);
+  if (args.moving) notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
+  const lr = body.lut;
+  if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
+  else if (!lr.lut.identity) notes.push(`AE converts imported PNGs on this project (working space ${info.comp.working_space ?? "?"}): the sequences were written through the measured inverse (largest miss ${lr.lut.maxError} level(s))${lr.lut.mixing > 3 ? `; the working space also mixes the channels (up to ${lr.lut.mixing} levels), which a curve per channel cannot undo` : ""}.`);
+  if (lr.leftover) notes.push(lr.leftover);
+  notes.push(`'${prep.name} EDGE' is the soft edge (fine hair, motion blur): an alpha from the clean look, the colour with the old surface taken out, so print behind a veil of hair does not ride along. '${prep.name} FG' is the plate itself inside it.`);
+  if (body.fixedPx !== null) notes.push(body.fixedPx ? `Fixed parts: ${body.fixedPx} px of the surface's ${body.surfacePx} at ref_time (${Math.round(100 * body.fixedPx / Math.max(1, body.surfacePx))}%), the spots rigid with the track in every sampled frame. Print on a plain surface counts too: look at the preview.` : "No fixed parts were found: nothing in the region moves exactly with the track while the surface does not.");
+  if (args.reflections) {
+    if (!body.envelope) notes.push("The surface without reflections could not be fitted (too few of its pixels): no reflections layer was written.");
+    else notes.push(`'${prep.name} REFLECTIONS' adds the glass's reflections over the insert (Add mode): the plate less the surface's darkest look, never below 0. ${info.comp.linear_blending ? "The project blends at gamma 1.0: the reflections add as light does." : "The project blends encoded values: exact where the new picture is as light as the old surface, a little weaker over a darker picture than glass would show them ('Blend colors using 1.0 gamma' makes them add as light does)."}`);
+  }
+  return {
+    ok: true,
+    tool: TOOL4,
+    name: prep.name,
+    frames: nFrames,
+    range: [r414(prep.times[0]), r414(prep.times[prep.times.length - 1])],
+    ref_time: r414(prep.refTime),
+    clean_look_from: prep.samples.length,
+    ...prep.cleanSet ? { clean_frames_samples: prep.cleanSet.filter(Boolean).length } : {},
+    occluder: {
+      frames_with_it: covered.length,
+      largest_px: covered.length ? Math.max(...covered.map((s) => s.px)) : 0,
+      parts_dropped: body.stats.reduce((t, s) => t + s.dropped, 0),
+      holes_filled_px: body.stats.reduce((t, s) => t + s.filled, 0),
+      soft_edge_px_mean: covered.length ? Math.round(covered.reduce((t, s) => t + s.soft, 0) / covered.length) : 0,
+      fringe_peeled_px: body.stats.reduce((t, s) => t + (s.peeled ?? 0), 0)
+    },
+    // What the track left over and the sharpness the clean look was matched to, over the frames.
+    alignment: {
+      residual_shift_px_max: r218(Math.max(0, ...body.stats.map((s) => s.align_px ?? 0))),
+      frames_sharpened: body.stats.filter((s) => (s.sharpen_px ?? 0) !== 0).length
+    },
+    ...body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r414(body.fixedPx / Math.max(1, body.surfacePx)) } } : {},
+    ...body.reflFiles.length ? {
+      reflections: {
+        folder: path56.join(prep.dir, REFLECTION_FOLDER),
+        mean_level: r218(reflStats.reduce((t, s) => t + (s.refl_mean ?? 0), 0) / Math.max(1, reflStats.length)),
+        peak_level: Math.max(0, ...reflStats.map((s) => s.refl_peak ?? 0))
+      }
+    } : {},
+    sequence_folder: prep.dir,
+    edge_folder: path56.join(prep.dir, EDGE_FOLDER),
+    import_colour: { measured: body.lut.measured, round_trip_unchanged: body.lut.lut.identity, largest_miss_levels: body.lut.lut.maxError, channel_mixing_levels: body.lut.lut.mixing, ...body.lut.error ? { error: body.lut.error } : {} },
+    ...body.preview ? { preview_path: body.preview } : {},
+    write: written,
+    notes,
+    ...tail
+  };
+}
+function occluderMismatches(after, w, frames) {
+  const m = [];
+  if (!after) return m;
+  if (!after.fg) m.push({ path: "fg", expected: w.fg?.name, actual: void 0, message: "The FG layer is not in the comp" });
+  if (!after.matte) m.push({ path: "matte", expected: w.matte?.name, actual: void 0, message: "The MATTE layer is not in the comp" });
+  if (after.fg && after.matte) {
+    expectThat(m, after.fg.matte_layer_id === after.matte.id, "fg.matte_layer", after.matte.id, after.fg.matte_layer_id, "The FG layer is not matted by the MATTE layer");
+    if (w.luma_type !== void 0) expectThat(m, after.fg.track_matte_type === w.luma_type, "fg.track_matte_type", w.luma_type, after.fg.track_matte_type, "The FG layer's track matte is not luma");
+    expectThat(m, after.fg.enabled, "fg.enabled", true, after.fg.enabled, "The FG layer is switched off");
+    expectThat(m, after.matte.index === after.fg.index - 1, "matte.index", after.fg.index - 1, after.matte.index, "The MATTE layer is not directly above the FG layer");
+    const under = w.reflections ? after.reflections ? after.reflections.index : null : after.insert_index;
+    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : "The FG layer is not directly above the insert");
+  }
+  if (w.reflections) {
+    if (!after.reflections) m.push({ path: "reflections", expected: w.reflections.name, actual: void 0, message: "The REFLECTIONS layer is not in the comp" });
+    else {
+      expectThat(m, after.reflections.enabled, "reflections.enabled", true, after.reflections.enabled, "The REFLECTIONS layer is switched off");
+      if (typeof w.reflections.blending === "number") expectThat(m, after.reflections.blending === w.reflections.blending, "reflections.blending", w.reflections.blending, after.reflections.blending, "The REFLECTIONS layer is not in Add mode");
+      if (typeof after.insert_index === "number") expectThat(m, after.reflections.index === after.insert_index - 1, "reflections.index", after.insert_index - 1, after.reflections.index, "The REFLECTIONS layer is not directly above the insert");
+      if (typeof after.reflections.frames === "number") expectThat(m, after.reflections.frames === frames, "reflections.frames", frames, after.reflections.frames, "The reflections sequence has another number of frames");
+    }
+  }
+  if (after.sequence) expectThat(m, after.sequence.frames === frames, "sequence.frames", frames, after.sequence.frames, "The imported sequence has another number of frames");
+  if (w.edge) {
+    if (!after.edge) m.push({ path: "edge", expected: w.edge.name, actual: void 0, message: "The EDGE layer is not in the comp" });
+    else {
+      expectThat(m, after.edge.enabled, "edge.enabled", true, after.edge.enabled, "The EDGE layer is switched off");
+      if (after.matte) expectThat(m, after.edge.index === after.matte.index - 1, "edge.index", after.matte.index - 1, after.edge.index, "The EDGE layer is not directly above the MATTE layer");
+      if (typeof after.edge.frames === "number") expectThat(m, after.edge.frames === frames, "edge.frames", frames, after.edge.frames, "The edge sequence has another number of frames");
+    }
+  }
+  return m;
+}
+var fs60, path56, import_pngjs8, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r218, r414, yieldLoop9, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, PERSIST_WINDOW_S, occluderTools;
+var init_occluder = __esm({
+  "src/tools/ext/occluder.ts"() {
+    "use strict";
+    fs60 = __toESM(require("node:fs"), 1);
+    path56 = __toESM(require("node:path"), 1);
+    init_zod();
+    init_host();
+    init_common();
+    init_occluder_math();
+    init_jsx();
+    init_import_lut();
+    init_patchfit();
+    init_patchcheck();
+    init_planar_math();
+    init_planar();
+    import_pngjs8 = __toESM(require_png(), 1);
+    init_png_utils();
+    init_write_runner();
+    TOOL4 = "ae_occluder_matte";
+    EDGE_FOLDER = "edge";
+    EDGE_IN_PX = 3;
+    EDGE_OUT_PX = 4;
+    PEEL_DEPTH_PX = 16;
+    CLOSE_PX = 5;
+    DEEP_SAMPLE_PX = 10;
+    REFLECTION_FOLDER = "reflections";
+    FLOOR_QUANTILE = 0.1;
+    r218 = (v) => Math.round(v * 100) / 100;
+    r414 = (v) => Math.round(v * 1e4) / 1e4;
+    yieldLoop9 = () => new Promise((r) => setImmediate(r));
+    AeOccluderMatteSchema = external_exports.object({
+      comp_id: external_exports.number().int(),
+      insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it."),
+      plate: LayerSelectorSchema.describe("The plate layer: copied as '<name> FG', matted by the occluder."),
+      hide_layers: external_exports.array(LayerSelectorSchema).max(50).optional().describe("More layers to switch off in the plate copy: an earlier matte, other overlays above the plate."),
+      track: TrackSourceSchema.describe("The surface's planar track (ae_track_multi): it carries the surface's clean look into every frame."),
+      region: RegionShapeSchema.describe("The surface at ref_time, comp px: where whatever passes in front is looked for (the matte is inside it). Leave out what is not the surface (a wheel well, a window), or it counts as surface."),
+      ref_time: external_exports.number().min(0).optional().describe("The frame the region is drawn on. Default: the track's own reference frame."),
+      start: external_exports.number().min(0).optional().describe("First frame of the matte, seconds. Default: the work area's start."),
+      end: external_exports.number().min(0).optional().describe("Last frame, seconds. Default: the work area's end."),
+      sample_every: external_exports.number().int().min(1).max(30).default(4).describe("Every Nth frame goes into the clean look. Default 4."),
+      clean_frames: external_exports.tuple([external_exports.number().min(0), external_exports.number().min(0)]).optional().describe("[start, end] in seconds: frames where nothing stands in front of the surface. The clean look is built from them first (the other frames fill only what they do not show). Give it when someone stands in front of the same part of the surface for more than half the shot: there the median of every frame is that person, and the matte has a hole (a sweater taken for the truck's corner)."),
+      moving: external_exports.boolean().default(true).describe("Look for what passes in front during the shot (a person, a hand). Default true. false when nothing does, and always with `reflections` unless something does: the reflections sliding over a glass are taken for something in front."),
+      fixed: external_exports.boolean().default(false).describe("Also keep in front what is fixed to the surface and stands before it all shot: a picture frame's letters or ornaments over its opening, the rim round it, a sticker on a screen's glass. Those are the spots whose fine structure moves exactly with the track in every sampled frame; the surface behind a glass does not (its reflections slide over it), and a plain surface has no structure. So the surface must be plain or behind glass: print on it is fixed too. A fixed part's outline is where the track carries it (anti-aliased, the plate's own colour): its colour is not unmixed, since a rigid part may have the surface's colour. Default false."),
+      reflections: external_exports.boolean().default(false).describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
+      name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
+      replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
+      max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
+      max_seconds: external_exports.number().min(10).max(540).default(540).describe("The most seconds of rendering. Default 540."),
+      expect: ExpectSchema
+    });
+    interleave = (planes, n) => {
+      const out = new Uint8Array(n * 3);
+      for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) out[i * 3 + c] = Math.max(0, Math.min(255, Math.round(planes[c][i])));
+      return out;
+    };
+    planesOf = (rgb, n) => [0, 1, 2].map((c) => {
+      const p = new Uint8Array(n);
+      for (let i = 0; i < n; i++) p[i] = rgb[i * 3 + c];
+      return p;
+    });
+    PERSIST_QUANTILE = 0.8;
+    PERSIST_WINDOW_S = 1.5;
+    occluderTools = [
+      {
+        name: TOOL4,
+        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (switched to only the plate in a temporary comp copy, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not), thin necks cut, holes inside the silhouette filled. The edge (16 px in and 4 out at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Writes PNG sequences in '<project> chroma plates/<name>/' (the solid inside, the edge in 'edge/', the reflections in 'reflections/') and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers are left out of the plate it measures. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " + AGENT_SAFETY_GUIDANCE,
+        schema: AeOccluderMatteSchema,
+        handler: async (args, ctx) => {
+          try {
+            return await occluder(ctx, args);
+          } catch (err) {
+            if (err instanceof PlanarError) return { ok: false, error: err.code, message: err.message };
             throw err;
           }
         }
@@ -62961,7 +73496,7 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path64) => out.push({ message, path: path64 });
+  const bad4 = (message, path68) => out.push({ message, path: path68 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
@@ -63250,7 +73785,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path64] });
+      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path68] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -63324,7 +73859,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path64 });
+      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path68 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -63605,13 +74140,13 @@ function restoreToArgs(prev) {
   if (comp) {
     out.comp_id = comp.id;
     if (typeof comp.time === "number") out.time = { time: comp.time };
-    const select = { deselect_others: !truncated };
-    select.layers = (p.selected_layers ?? []).map((id) => ({ id }));
+    const select2 = { deselect_others: !truncated };
+    select2.layers = (p.selected_layers ?? []).map((id) => ({ id }));
     const props = p.selected_properties ?? [];
-    select.properties = props.map((e) => ({ layer: { id: e.layer_id }, path: e.path }));
+    select2.properties = props.map((e) => ({ layer: { id: e.layer_id }, path: e.path }));
     const withKeys = props.filter((e) => e.is_group !== true && (e.selected_keys?.length ?? 0) > 0);
-    if (withKeys.length) select.keys = withKeys.map((e) => ({ layer: { id: e.layer_id }, path: e.path, indexes: e.selected_keys }));
-    out.select = select;
+    if (withKeys.length) select2.keys = withKeys.map((e) => ({ layer: { id: e.layer_id }, path: e.path, indexes: e.selected_keys }));
+    out.select = select2;
   }
   if (p.selected_items) {
     out.select = { ...out.select ?? { deselect_others: !truncated }, items: p.selected_items };
@@ -63732,15 +74267,15 @@ async function runUiWrite(ctx, spec) {
       }
       const written = write.result ?? {};
       let after = null;
-      let failure2 = null;
+      let failure4 = null;
       try {
         after = await read3("after", written);
       } catch (err) {
-        failure2 = readBackMismatch(opId, "the read-back failed", err);
+        failure4 = readBackMismatch(opId, "the read-back failed", err);
       }
       let custom2 = [];
       let shown = written;
-      if (!failure2) {
+      if (!failure4) {
         try {
           custom2 = spec.check(after, written);
           shown = spec.present(before, after, written);
@@ -63749,11 +74284,11 @@ async function runUiWrite(ctx, spec) {
           shown = withPrevious(written, before);
         }
       } else {
-        custom2 = [failure2];
+        custom2 = [failure4];
         shown = withPrevious(written, before);
       }
       const receipt = buildReceipt({ before, after, customMismatches: custom2 });
-      await noteUiWrite(ctx, note, { skipRead: !!failure2 });
+      await noteUiWrite(ctx, note, { skipRead: !!failure4 });
       return { op_id: opId, applied: true, ...shown, receipt, ...sessionFields };
     });
   } catch (err) {
@@ -64284,7 +74819,7 @@ function layerOpsMismatches(args, beforeRaw, afterRaw, w) {
   }
   if (args.action === "trim") {
     const tol = (after.frameDuration ?? 0.05) * 1.01 + 1e-6;
-    const near10 = (a, b) => a !== void 0 && b !== void 0 && Math.abs(a - b) <= tol;
+    const near11 = (a, b) => a !== void 0 && b !== void 0 && Math.abs(a - b) <= tol;
     for (const t of w.trims ?? []) {
       if (!w.applied_ids?.includes(t.id)) {
         const lb = byId(before, t.id);
@@ -64297,7 +74832,7 @@ function layerOpsMismatches(args, beforeRaw, afterRaw, w) {
         ];
         for (const [field, got, was, planned] of pairs2) {
           if (got === void 0 || was === void 0) continue;
-          if (!near10(got, was) && !near10(got, planned)) {
+          if (!near11(got, was) && !near11(got, planned)) {
             m.push({ path: `layer[${la.name}].${field}`, expected: was, actual: got, message: `"${la.name}" was reported as not trimmed but its ${field} changed` });
           }
         }
@@ -64729,7 +75264,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path64) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path64 ? [path64] : void 0 });
+      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path68 ? [path68] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -64963,8 +75498,8 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
   const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path64, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path64, expected, actual, message });
+  const push2 = (path68, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path68, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -65143,7 +75678,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf4 = (layerId, path64, follower) => `${layerId}|${path64.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path68, follower) => `${layerId}|${path68.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -65594,9 +76129,9 @@ var init_plan = __esm({
       PLAN_TOOLS.add(tool);
       return { tool, does };
     };
-    extra = (title, tool, why, run) => {
+    extra = (title, tool, why, run2) => {
       PLAN_TOOLS.add(tool);
-      return { title, tool, why, run };
+      return { title, tool, why, run: run2 };
     };
     KEYWORDS = [
       ["render", /\b(render|export|deliver|output|encode)/i],
@@ -65725,7 +76260,7 @@ function checkDialogEdits(m, s, before, after, written, missing) {
   if (!before?.layer_state || !after.layer_state || before.layer_state_truncated || after.layer_state_truncated) return;
   const was = layerMap2(before.layer_state);
   const now = layerMap2(after.layer_state);
-  const near10 = (a, b, tol) => Math.abs(a - b) <= tol;
+  const near11 = (a, b, tol) => Math.abs(a - b) <= tol;
   if (written.resize) {
     const moved = /* @__PURE__ */ new Map();
     for (const e of written.moved_layers ?? []) moved.set(e.id, e);
@@ -65738,9 +76273,9 @@ function checkDialogEdits(m, s, before, after, written, missing) {
       const mv = moved.get(id);
       if (mv) {
         const want = [b.position[0] + mv.dx, b.position[1] + mv.dy];
-        expectThat(m, near10(a.position[0], want[0], 0.01) && near10(a.position[1], want[1], 0.01), `layers[${id}].position`, want, a.position, "The layer did not move by the anchor shift");
+        expectThat(m, near11(a.position[0], want[0], 0.01) && near11(a.position[1], want[1], 0.01), `layers[${id}].position`, want, a.position, "The layer did not move by the anchor shift");
       } else if (!capped3) {
-        expectThat(m, near10(a.position[0], b.position[0], 0.01) && near10(a.position[1], b.position[1], 0.01), `layers[${id}].position`, b.position, a.position, "The layer moved though the resize did not move it");
+        expectThat(m, near11(a.position[0], b.position[0], 0.01) && near11(a.position[1], b.position[1], 0.01), `layers[${id}].position`, b.position, a.position, "The layer moved though the resize did not move it");
       }
     }
   }
@@ -65748,12 +76283,12 @@ function checkDialogEdits(m, s, before, after, written, missing) {
   if (change) {
     for (const e of change.extended ?? []) {
       const a = now.get(e.id);
-      if (a?.out !== void 0) expectThat(m, near10(a.out, e.to, frameTol), `layers[${e.id}].out`, e.to, a.out, "The layer's out point did not move to the new end");
+      if (a?.out !== void 0) expectThat(m, near11(a.out, e.to, frameTol), `layers[${e.id}].out`, e.to, a.out, "The layer's out point did not move to the new end");
     }
     for (const e of change.skipped ?? []) {
       const a = now.get(e.id);
       const b = was.get(e.id);
-      if (a?.out !== void 0 && b?.out !== void 0) expectThat(m, near10(a.out, b.out, frameTol), `layers[${e.id}].out`, b.out, a.out, "A layer that was meant to stay changed its out point");
+      if (a?.out !== void 0 && b?.out !== void 0) expectThat(m, near11(a.out, b.out, frameTol), `layers[${e.id}].out`, b.out, a.out, "A layer that was meant to stay changed its out point");
     }
   }
   if (written.trim) {
@@ -65761,8 +76296,8 @@ function checkDialogEdits(m, s, before, after, written, missing) {
     for (const [id, b] of was) {
       const a = now.get(id);
       if (!a) continue;
-      if (a.in !== void 0 && b.in !== void 0) expectThat(m, near10(a.in, b.in - by, frameTol), `layers[${id}].in`, rounded(b.in - by), a.in, "The layer's in point did not shift with the trim");
-      if (a.out !== void 0 && b.out !== void 0) expectThat(m, near10(a.out, b.out - by, frameTol), `layers[${id}].out`, rounded(b.out - by), a.out, "The layer's out point did not shift with the trim");
+      if (a.in !== void 0 && b.in !== void 0) expectThat(m, near11(a.in, b.in - by, frameTol), `layers[${id}].in`, rounded(b.in - by), a.in, "The layer's in point did not shift with the trim");
+      if (a.out !== void 0 && b.out !== void 0) expectThat(m, near11(a.out, b.out - by, frameTol), `layers[${id}].out`, rounded(b.out - by), a.out, "The layer's out point did not shift with the trim");
     }
   }
 }
@@ -66137,7 +76672,7 @@ function parseCsv(text) {
   });
 }
 function parseDataFile(filePath) {
-  const text = fs56.readFileSync(filePath, "utf8");
+  const text = fs61.readFileSync(filePath, "utf8");
   if (/\.csv$/i.test(filePath)) return parseCsv(text);
   const parsed = JSON.parse(text.replace(/^﻿/, ""));
   const rows = Array.isArray(parsed) ? parsed : parsed?.rows;
@@ -66158,8 +76693,8 @@ function cellValue(target, cell) {
   if (target === "text") return { value: String(cell) };
   if (target === "footage") {
     const p = String(cell).trim();
-    if (!path53.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
-    if (!fs56.existsSync(p)) return { error: `file not found: ${p}` };
+    if (!path57.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
+    if (!fs61.existsSync(p)) return { error: `file not found: ${p}` };
     return { value: p.replace(/\\/g, "/") };
   }
   if (target === "color") {
@@ -66326,12 +76861,12 @@ async function templateInfo(ctx, compId) {
   });
   return res.result;
 }
-var fs56, path53, DataMappingSchema, AeBuildFromDataSchema, dataTools;
+var fs61, path57, DataMappingSchema, AeBuildFromDataSchema, dataTools;
 var init_data = __esm({
   "src/tools/ext/data.ts"() {
     "use strict";
-    fs56 = __toESM(require("node:fs"), 1);
-    path53 = __toESM(require("node:path"), 1);
+    fs61 = __toESM(require("node:fs"), 1);
+    path57 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -66370,7 +76905,7 @@ var init_data = __esm({
         handler: async (args, ctx) => {
           let rows;
           if (args.data_path) {
-            if (!path53.isAbsolute(args.data_path) || !fs56.existsSync(args.data_path)) {
+            if (!path57.isAbsolute(args.data_path) || !fs61.existsSync(args.data_path)) {
               return { ok: false, error: "bad_data", message: `Not an existing absolute path: ${args.data_path}` };
             }
             try {
@@ -66458,8 +76993,8 @@ var init_data = __esm({
                 const checked = checkAfterWrite(
                   opId,
                   () => checkBuild(prepared, args.mapping, readBack.value.result.comps),
-                  (failure2) => {
-                    mismatches.push(failure2);
+                  (failure4) => {
+                    mismatches.push(failure4);
                     return null;
                   }
                 );
@@ -66623,7 +77158,7 @@ async function runEffectWrite(args, ctx, spec) {
           mismatches: spec.check(args, before.result, after.result, written),
           shown: spec.present(args, before.result, after.result, written)
         }),
-        (failure2) => ({ mismatches: [failure2], shown: written })
+        (failure4) => ({ mismatches: [failure4], shown: written })
       );
       const receipt = buildReceipt({ before: before.result, after: after.result, customMismatches: mismatches });
       return {
@@ -66651,22 +77186,22 @@ function walkPresetsUnfiltered(folders, source) {
       if (depth > MAX_PRESET_DEPTH || scanned >= MAX_PRESET_FILES) return;
       let entries2;
       try {
-        entries2 = fs57.readdirSync(dir, { withFileTypes: true });
+        entries2 = fs62.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
       for (const e of entries2) {
-        const full = path54.join(dir, e.name);
+        const full = path58.join(dir, e.name);
         if (e.isDirectory()) {
           walk(full, depth + 1);
         } else if (/\.ffx$/i.test(e.name)) {
           scanned++;
-          const rawCategory = path54.relative(folder.path, dir).split(path54.sep).join("/");
+          const rawCategory = path58.relative(folder.path, dir).split(path58.sep).join("/");
           const name = e.name.replace(/\.ffx$/i, "");
           all.push({
             name,
             path: full,
-            category: rawCategory || path54.basename(folder.path),
+            category: rawCategory || path58.basename(folder.path),
             matchKey: `${rawCategory}/${name}`.toLowerCase(),
             source: kind
           });
@@ -66693,12 +77228,12 @@ function findPresets(folders, filter, source) {
   const presets = matched.map(({ matchKey, ...rest }) => rest);
   return { presets, scanned: cached2.scanned };
 }
-var fs57, path54, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
+var fs62, path58, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
 var init_effects = __esm({
   "src/tools/ext/effects.ts"() {
     "use strict";
-    fs57 = __toESM(require("node:fs"), 1);
-    path54 = __toESM(require("node:path"), 1);
+    fs62 = __toESM(require("node:fs"), 1);
+    path58 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -66867,12 +77402,12 @@ var init_effects = __esm({
         description: "Apply an animation preset (.ffx) to one layer, as Animation > Apply Animation Preset does, in one undo group guarded by `expect`. AE applies presets to the selected layers, so the target is selected alone for the call and the user's selection is restored. Presets can add effects, keyframes and expressions; the result lists the effects added (read back in a separate evalScript). This is how custom-data parameters such as Colorama's Output Cycle get in, and (best-known route, not yet probed live) how Layer Styles get onto a layer: save the layer with the style as an .ffx preset in AE, apply it here, then edit the style with ae_set_property on ['ADBE Layer Styles', '<style>/enabled', ...]. Find presets with ae_list_presets. " + AGENT_SAFETY_GUIDANCE,
         schema: AeApplyPresetSchema,
         handler: async (args, ctx) => {
-          if (!path54.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs57.existsSync(args.preset_path)) {
+          if (!path58.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs62.existsSync(args.preset_path)) {
             return { ok: false, error: "bad_preset", message: `Not an existing absolute .ffx path: ${args.preset_path}` };
           }
           return runEffectWrite(args, ctx, {
             toolName: "ae_apply_preset",
-            label: `ae_apply_preset(${path54.basename(args.preset_path)})`,
+            label: `ae_apply_preset(${path58.basename(args.preset_path)})`,
             host: "applyPreset",
             hostArgs: (a, expect) => ({ comp_id: a.comp_id, layer: a.layer, preset_path: a.preset_path.replace(/\\/g, "/"), expect }),
             check: (_a, before, after) => effectCount(after) >= effectCount(before) ? [] : [{ path: "effects.length", expected: `>= ${effectCount(before)}`, actual: effectCount(after), message: "Applying the preset removed effects" }],
@@ -67347,7 +77882,7 @@ function fontFileProblem(location, adobe) {
   if (!location) return { problem: "no_location", detail: "After Effects gives no file for this font." };
   let st;
   try {
-    st = fs58.statSync(location);
+    st = fs63.statSync(location);
   } catch (e) {
     const code = e.code ?? "";
     if (code === "ENOENT" || code === "ENOTDIR") return { problem: "missing", detail: "The file is not there (deleted, moved, or on a drive that is not connected)." };
@@ -67358,14 +77893,14 @@ function fontFileProblem(location, adobe) {
   let head3 = Buffer.alloc(0);
   let fd = null;
   try {
-    fd = fs58.openSync(location, "r");
+    fd = fs63.openSync(location, "r");
     const buf = Buffer.alloc(4);
-    const n = fs58.readSync(fd, buf, 0, 4, 0);
+    const n = fs63.readSync(fd, buf, 0, 4, 0);
     head3 = buf.subarray(0, n);
   } catch (e) {
     return { problem: "unreadable", detail: `The file cannot be read (${e.code ?? e.message}).` };
   } finally {
-    if (fd !== null) fs58.closeSync(fd);
+    if (fd !== null) fs63.closeSync(fd);
   }
   if (adobe !== true && /\.(ttf|otf|ttc|otc)$/i.test(location) && !FONT_SIGNATURES.some((sig) => head3.length === 4 && head3.equals(sig))) {
     return { problem: "not_a_font", detail: `The file does not start like a TrueType or OpenType font (first bytes ${head3.toString("hex") || "none"}).` };
@@ -67442,11 +77977,11 @@ async function checkFontFiles(ctx, budgetMs = FONT_SEARCH_BUDGET_MS) {
     note: total2 > 0 ? FONT_FILES_NOTE : "Every font file After Effects lists is there and readable. " + FONT_FILES_NOTE
   };
 }
-var fs58, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
+var fs63, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
 var init_inventory = __esm({
   "src/tools/ext/inventory.ts"() {
     "use strict";
-    fs58 = __toESM(require("node:fs"), 1);
+    fs63 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -67582,12 +78117,12 @@ function detectScreenColor(img, minCoverage = 0.1) {
   const blue = pick5(2);
   const best = green.coverage >= blue.coverage ? { ...green, kind: "green" } : { ...blue, kind: "blue" };
   if (best.coverage < minCoverage) return null;
-  const median7 = (v) => {
+  const median12 = (v) => {
     const s = [...v].sort((a, b) => a - b);
     return s[Math.floor(s.length / 2)];
   };
   const round6 = (v) => Math.round(v * 1e3) / 1e3;
-  return { color: [round6(median7(best.rs)), round6(median7(best.gs)), round6(median7(best.bs))], kind: best.kind, coverage: round6(best.coverage) };
+  return { color: [round6(median12(best.rs)), round6(median12(best.gs)), round6(median12(best.bs))], kind: best.kind, coverage: round6(best.coverage) };
 }
 function measureKey(before, after, screen, edge = 3) {
   const { width: w, height: h } = before;
@@ -67651,16 +78186,16 @@ function measureKey(before, after, screen, edge = 3) {
     }
   }
   const pct3 = (v, of) => of > 0 ? Math.round(v / of * 1e4) / 100 : 0;
-  const r410 = (v) => Math.round(v * 1e4) / 1e4;
+  const r415 = (v) => Math.round(v * 1e4) / 1e4;
   return {
     screen_pixels_pct: pct3(screenCount, n),
     subject_pixels_pct: pct3(subject, n),
     screen_left_pct: pct3(screenLeft, screenCount),
-    screen_residual_alpha: screenCount ? r410(residual / screenCount) : 0,
+    screen_residual_alpha: screenCount ? r415(residual / screenCount) : 0,
     holes_pct: pct3(holes, subject),
-    spill_before: spillN ? r410(spillB / spillN) : 0,
-    spill_after: spillN ? r410(spillA / spillN) : 0,
-    subject_color_shift: spillN ? r410(shift / spillN) : 0,
+    spill_before: spillN ? r415(spillB / spillN) : 0,
+    spill_after: spillN ? r415(spillA / spillN) : 0,
+    subject_color_shift: spillN ? r415(shift / spillN) : 0,
     recoloured_pct: pct3(recoloured, spillN)
   };
 }
@@ -67739,7 +78274,7 @@ function keyTimes(info) {
   const snap = (t) => Math.round(t * fps) / fps;
   return [.../* @__PURE__ */ new Set([snap(start), snap((start + end) / 2), snap(end)])];
 }
-async function queued9(ctx, label2, opId, fn) {
+async function queued10(ctx, label2, opId, fn) {
   try {
     return await ctx.queue.run(label2, fn);
   } catch (err) {
@@ -67747,12 +78282,12 @@ async function queued9(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs59, path55, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
+var fs64, path59, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
 var init_key = __esm({
   "src/tools/ext/key.ts"() {
     "use strict";
-    fs59 = __toESM(require("node:fs"), 1);
-    path55 = __toESM(require("node:path"), 1);
+    fs64 = __toESM(require("node:fs"), 1);
+    path59 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -67790,7 +78325,7 @@ var init_key = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs59.mkdirSync(framesDir, { recursive: true });
+          fs64.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_key_greenscreen(${args.comp_id})`;
           const readInfo2 = async (times, suffix) => (await ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
@@ -67800,7 +78335,7 @@ var init_key = __esm({
             toolName: "ae_key_greenscreen"
           })).result;
           const capture = async (t, i) => (await captureCompFrame({ ctx, opId, compId: args.comp_id, time: t, frameIndex: i, framesDir, toolName: "ae_key_greenscreen" })).path;
-          const run = await queued9(ctx, label2, opId, async () => {
+          const run2 = await queued10(ctx, label2, opId, async () => {
             const first = await readInfo2(args.times, "info");
             const times = args.times ?? keyTimes(first);
             const info = args.times ? first : await readInfo2(times, "info2");
@@ -67863,66 +78398,66 @@ var init_key = __esm({
             const finalInfo = write?.after ?? info;
             return { times, before, after, screen, detected, write, info: finalInfo, failure: write?.failure ?? renderFailure };
           });
-          if ("error" in run) {
+          if ("error" in run2) {
             return {
               ok: false,
               error: "no_screen",
               message: "No green or blue screen covers at least 10% of the plate. Pass screen_color, or check that the layer is the plate."
             };
           }
-          if (run.write && run.failure) {
+          if (run2.write && run2.failure) {
             return {
               ok: true,
               applied: true,
-              layer: run.info.layer,
-              times: run.times,
-              screen_color: run.screen,
-              added: run.write.result.added,
-              checkpoint: run.write.checkpoint,
-              receipt: buildReceipt({ before: null, after: run.write.after, customMismatches: [run.failure] })
+              layer: run2.info.layer,
+              times: run2.times,
+              screen_color: run2.screen,
+              added: run2.write.result.added,
+              checkpoint: run2.write.checkpoint,
+              receipt: buildReceipt({ before: null, after: run2.write.after, customMismatches: [run2.failure] })
             };
           }
           const analyse = () => {
-            const kl = run.info.keylight;
-            const pairs2 = run.after.map((a, i) => ({ before: run.before[i] ? decodePngFile(run.before[i]) : null, after: decodePngFile(a) }));
-            const previewPath = path55.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
-            fs59.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
-            const below = run.info.layers_below_visible;
-            const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run.screen !== null;
-            const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run.screen)) : [];
+            const kl = run2.info.keylight;
+            const pairs2 = run2.after.map((a, i) => ({ before: run2.before[i] ? decodePngFile(run2.before[i]) : null, after: decodePngFile(a) }));
+            const previewPath = path59.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
+            fs64.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
+            const below = run2.info.layers_below_visible;
+            const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run2.screen !== null;
+            const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run2.screen)) : [];
             const worst = perFrame.length ? worstMetrics(perFrame) : null;
             const target = {
               comp_id: args.comp_id,
-              layer_id: run.info.layer.id,
-              expect: { project_path: run.info.project_path, comp_id: args.comp_id }
+              layer_id: run2.info.layer.id,
+              expect: { project_path: run2.info.project_path, comp_id: args.comp_id }
             };
             const advice = worst && kl ? keyAdvice(worst, kl, target) : null;
             let receipt;
-            if (run.write) {
+            if (run2.write) {
               const mismatches = [];
               if (!kl) {
                 mismatches.push({ path: "keylight", expected: "present", actual: null, message: "No Keylight on the layer after keying" });
               } else {
-                compareValues([...run.screen, 1], kl.screen_colour, "keylight.screen_colour", mismatches);
+                compareValues([...run2.screen, 1], kl.screen_colour, "keylight.screen_colour", mismatches);
                 for (const k of KEYLIGHT_ARG_KEYS) if (args[k] !== void 0) compareValues(args[k], kl[k], `keylight.${k}`, mismatches);
               }
-              if ((args.cleanup ?? true) && !(run.info.has_key_cleaner && run.info.has_spill_suppressor)) {
-                mismatches.push({ path: "cleanup", expected: "Key Cleaner and Advanced Spill Suppressor", actual: run.info, message: "Cleanup effects missing after keying" });
+              if ((args.cleanup ?? true) && !(run2.info.has_key_cleaner && run2.info.has_spill_suppressor)) {
+                mismatches.push({ path: "cleanup", expected: "Key Cleaner and Advanced Spill Suppressor", actual: run2.info, message: "Cleanup effects missing after keying" });
               }
-              receipt = buildReceipt({ before: null, after: run.info, customMismatches: mismatches });
+              receipt = buildReceipt({ before: null, after: run2.info, customMismatches: mismatches });
             }
             let note;
             if (below.length > 0) note = `Layers below the plate show through (${below.join(", ")}), so the alpha can't be measured; precomp the plate or check the preview.`;
             else if (!canMeasure) note = "No frames from before the key are kept for this layer (a key made by hand or in another session), so only the preview is returned.";
             return {
               ok: true,
-              applied: run.write !== null,
-              layer: run.info.layer,
-              times: run.times,
-              screen_color: run.screen,
-              ...run.detected ? { screen_detected: { kind: run.detected.kind, coverage: run.detected.coverage } } : {},
+              applied: run2.write !== null,
+              layer: run2.info.layer,
+              times: run2.times,
+              screen_color: run2.screen,
+              ...run2.detected ? { screen_detected: { kind: run2.detected.kind, coverage: run2.detected.coverage } } : {},
               keylight: kl,
-              ...run.write ? { added: run.write.result.added, checkpoint: run.write.checkpoint, receipt } : {},
+              ...run2.write ? { added: run2.write.result.added, checkpoint: run2.write.checkpoint, receipt } : {},
               metrics: worst,
               per_frame: perFrame.length > 1 ? perFrame : void 0,
               verdict: advice?.verdict ?? "unchecked",
@@ -67931,19 +78466,19 @@ var init_key = __esm({
               preview_path: previewPath
             };
           };
-          if (!run.write) return analyse();
+          if (!run2.write) return analyse();
           try {
             return analyse();
           } catch (err) {
             return {
               ok: true,
               applied: true,
-              layer: run.info.layer,
-              times: run.times,
-              screen_color: run.screen,
-              added: run.write.result.added,
-              checkpoint: run.write.checkpoint,
-              receipt: buildReceipt({ before: null, after: run.info, customMismatches: [readBackMismatch(opId, "checking the keyed frames failed", err)] })
+              layer: run2.info.layer,
+              times: run2.times,
+              screen_color: run2.screen,
+              added: run2.write.result.added,
+              checkpoint: run2.write.checkpoint,
+              receipt: buildReceipt({ before: null, after: run2.info, customMismatches: [readBackMismatch(opId, "checking the keyed frames failed", err)] })
             };
           }
         }
@@ -68658,11 +79193,11 @@ function hexToRgb2(hex4) {
 function rgbToHex(c) {
   return `#${c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("")}`;
 }
-function toLinear(v) {
+function toLinear2(v) {
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 }
 function rgbToLab(c) {
-  const [r, g, b] = c.map(toLinear);
+  const [r, g, b] = c.map(toLinear2);
   const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
   const y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
   const z = (0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883;
@@ -68718,7 +79253,7 @@ function alignMismatches(args, afterRaw, written) {
     m.push({ path: "layers", expected: after.layers.length, actual: rects.length, message: "Some boxes could not be read back" });
     return m;
   }
-  const near10 = (a, b) => Math.abs(a - b) <= 0.5;
+  const near11 = (a, b) => Math.abs(a - b) <= 0.5;
   if (args.align) {
     const edge = {
       left: (r) => [r[0], box[0]],
@@ -68730,13 +79265,13 @@ function alignMismatches(args, afterRaw, written) {
     };
     after.layers.forEach((l, i) => {
       const [got, want] = edge[args.align](rects[i]);
-      expectThat(m, near10(got, want), `layers[${l.name}].${args.align}`, Math.round(want * 10) / 10, Math.round(got * 10) / 10, `"${l.name}" is not aligned`);
+      expectThat(m, near11(got, want), `layers[${l.name}].${args.align}`, Math.round(want * 10) / 10, Math.round(got * 10) / 10, `"${l.name}" is not aligned`);
     });
   } else {
     const h = args.distribute === "horizontal";
     const cs = rects.map((r) => centre(r, h)).sort((a, b) => a - b);
     const step3 = (cs[cs.length - 1] - cs[0]) / (cs.length - 1);
-    cs.forEach((c, i) => expectThat(m, near10(c, cs[0] + step3 * i), `centres[${i}]`, Math.round((cs[0] + step3 * i) * 10) / 10, Math.round(c * 10) / 10, "Centres are not evenly spaced"));
+    cs.forEach((c, i) => expectThat(m, near11(c, cs[0] + step3 * i), `centres[${i}]`, Math.round((cs[0] + step3 * i) * 10) / 10, Math.round(c * 10) / 10, "Centres are not evenly spaced"));
   }
   return m;
 }
@@ -68790,17 +79325,17 @@ function styleFindings(layers, opts) {
       if (seen.has(hex4)) continue;
       seen.add(hex4);
       if (opts.neutrals_ok && isNeutral(c.rgb)) continue;
-      const near10 = nearestBrand(c.rgb, opts.brand_colors);
-      if (near10 && near10.delta_e > opts.tolerance) {
+      const near11 = nearestBrand(c.rgb, opts.brand_colors);
+      if (near11 && near11.delta_e > opts.tolerance) {
         out.push({
           severity: "low",
           kind: "off_palette_colour",
           layer,
-          message: `"${l.name}" uses ${hex4} (${c.where}), ${near10.delta_e} delta E from the nearest brand colour ${near10.hex}.`,
+          message: `"${l.name}" uses ${hex4} (${c.where}), ${near11.delta_e} delta E from the nearest brand colour ${near11.hex}.`,
           colour: hex4,
           where: c.where,
-          nearest: near10.hex,
-          delta_e: near10.delta_e
+          nearest: near11.hex,
+          delta_e: near11.delta_e
         });
       }
     }
@@ -68812,12 +79347,12 @@ function removeEmptyDirs(dir, top) {
   let cur = dir;
   for (; ; ) {
     try {
-      fs60.rmdirSync(cur);
+      fs65.rmdirSync(cur);
     } catch {
       return;
     }
-    if (path56.resolve(cur) === path56.resolve(top)) return;
-    const up = path56.dirname(cur);
+    if (path60.resolve(cur) === path60.resolve(top)) return;
+    const up = path60.dirname(cur);
     if (up === cur) return;
     cur = up;
   }
@@ -68962,12 +79497,12 @@ async function reduceProjectMode(args, ctx) {
     })
   });
 }
-var fs60, path56, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
+var fs65, path60, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
 var init_layout = __esm({
   "src/tools/ext/layout.ts"() {
     "use strict";
-    fs60 = __toESM(require("node:fs"), 1);
-    path56 = __toESM(require("node:path"), 1);
+    fs65 = __toESM(require("node:fs"), 1);
+    path60 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -69099,8 +79634,8 @@ var init_layout = __esm({
         schema: AeExportMogrtSchema,
         handler: async (args, ctx) => {
           if (args.path !== void 0) {
-            if (!path56.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
-            if (fs60.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
+            if (!path60.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
+            if (fs65.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
           }
           ctx.quarantine.assertClear();
           const opId = ctx.bridge.newOpId();
@@ -69108,7 +79643,7 @@ var init_layout = __esm({
           try {
             return await ctx.queue.run(`ae_export_mogrt(${args.comp_id})`, async () => {
               await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-              const createdDir = args.path !== void 0 ? fs60.mkdirSync(path56.dirname(args.path), { recursive: true }) : void 0;
+              const createdDir = args.path !== void 0 ? fs65.mkdirSync(path60.dirname(args.path), { recursive: true }) : void 0;
               let res;
               try {
                 res = await ctx.bridge.evalRaw({
@@ -69120,15 +79655,15 @@ var init_layout = __esm({
                 });
               } catch (err) {
                 const refused = err instanceof BridgeError && (err.kind === "evalscript_error" || err.kind === "guard");
-                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path56.dirname(args.path), createdDir);
+                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path60.dirname(args.path), createdDir);
                 throw err;
               }
               const r = res.result;
-              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path56.dirname(args.path), createdDir);
+              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path60.dirname(args.path), createdDir);
               let file = null;
               if (args.path) {
                 try {
-                  const st = fs60.statSync(args.path);
+                  const st = fs65.statSync(args.path);
                   file = { path: args.path, size: st.size, fresh: st.mtimeMs >= started - 2e3 };
                 } catch {
                   file = null;
@@ -69259,15 +79794,15 @@ var init_layout = __esm({
 function cuesFromTranscript(t) {
   let text = t.text;
   if (t.path !== void 0) {
-    if (!path57.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
+    if (!path61.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs61.statSync(t.path);
+      stat = fs66.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES2) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs61.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs66.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segments = parseTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   return transcriptCues(segments, { unit: t.unit, speaker_labels: t.speaker_labels, offset: t.offset });
@@ -69293,7 +79828,7 @@ function addMarkersMismatches(beforeRaw, afterRaw, written) {
     return fresh.length;
   };
   if (!before.truncated) {
-    const lo = before.numMarkers + countFresh(near8);
+    const lo = before.numMarkers + countFresh(near9);
     const hi = before.numMarkers + countFresh((a, b) => Math.abs(a - b) <= SAME_KEY);
     expectThat(m, after.numMarkers >= lo && after.numMarkers <= hi, "numMarkers", lo === hi ? lo : `${lo}..${hi}`, after.numMarkers, "Marker count is not what adding should give");
   }
@@ -69306,7 +79841,7 @@ function addMarkersMismatches(beforeRaw, afterRaw, written) {
   const nearest = (time) => {
     let best;
     for (const x of after.markers) {
-      if (near8(x.time, time) && (!best || Math.abs(x.time - time) < Math.abs(best.time - time))) best = x;
+      if (near9(x.time, time) && (!best || Math.abs(x.time - time) < Math.abs(best.time - time))) best = x;
     }
     return best;
   };
@@ -69368,7 +79903,7 @@ function editMarkersMismatches(beforeRaw, afterRaw, written) {
   const edited = new Set(edits.map((e) => e.index));
   const nearest = (time) => {
     let best;
-    for (const x of after.markers) if (near8(x.time, time) && (!best || Math.abs(x.time - time) < Math.abs(best.time - time))) best = x;
+    for (const x of after.markers) if (near9(x.time, time) && (!best || Math.abs(x.time - time) < Math.abs(best.time - time))) best = x;
     return best;
   };
   for (const e of edits) {
@@ -69391,7 +79926,7 @@ function editMarkersMismatches(beforeRaw, afterRaw, written) {
     if (f.params !== void 0) expectThat(m, sameParams(f.params, got.params), `${at}.params`, f.params, got.params, `Marker at ${e.to}s has other parameters`);
     for (const field of e.copy_failed ?? []) m.push({ path: `${at}.${field}`, expected: "copied", actual: "failed", message: `${field} of marker ${e.index} could not be copied, so it may have been lost` });
     for (const field of e.refused ?? []) m.push({ path: `${at}.${field}`, expected: "set", actual: "refused", message: `AE refused ${field} at ${e.to}s` });
-    if (e.moved && !edits.some((o) => o !== e && near8(o.to, e.from)) && after.markers.some((x) => near8(x.time, e.from))) {
+    if (e.moved && !edits.some((o) => o !== e && near9(o.to, e.from)) && after.markers.some((x) => near9(x.time, e.from))) {
       m.push({ path: `markers@${e.from}`, expected: "moved away", actual: "present", message: `A marker is still at ${e.from}s` });
     }
   }
@@ -69412,7 +79947,7 @@ function removeMarkersMismatches(beforeRaw, afterRaw, written) {
   const want = before.numMarkers - count;
   expectThat(m, after.numMarkers === want, "numMarkers", want, after.numMarkers, "Marker count did not drop by the number removed");
   for (const r of removed) {
-    if (after.markers.some((x) => near8(x.time, r.time) && x.comment === r.comment)) {
+    if (after.markers.some((x) => near9(x.time, r.time) && x.comment === r.comment)) {
       m.push({ path: `markers@${r.time}`, expected: "removed", actual: r.comment, message: `Marker at ${r.time}s is still there` });
     }
   }
@@ -69464,12 +79999,12 @@ async function editMarkers(args, ctx) {
     })
   });
 }
-var fs61, path57, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near8, listRead, markersTools;
+var fs66, path61, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
 var init_markers = __esm({
   "src/tools/ext/markers.ts"() {
     "use strict";
-    fs61 = __toESM(require("node:fs"), 1);
-    path57 = __toESM(require("node:path"), 1);
+    fs66 = __toESM(require("node:fs"), 1);
+    path61 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
     init_common();
@@ -69546,7 +80081,7 @@ var init_markers = __esm({
       message: "Say which markers: all, start/end, comment_contains, or indexes."
     });
     listOf = (v) => v && typeof v === "object" ? v : null;
-    near8 = (a, b) => Math.abs(a - b) <= TIME_TOLERANCE2;
+    near9 = (a, b) => Math.abs(a - b) <= TIME_TOLERANCE2;
     listRead = (compId, layer) => ({ host: "listMarkers", args: layer ? { comp_id: compId, layer } : { comp_id: compId } });
     markersTools = [
       {
@@ -70210,7 +80745,7 @@ function hashFingerprint(fp) {
   return crypto21.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
 }
 function jobsPath(projectPath) {
-  return path58.join(path58.dirname(projectPath), `${path58.basename(projectPath, path58.extname(projectPath))}.jobs.json`);
+  return path62.join(path62.dirname(projectPath), `${path62.basename(projectPath, path62.extname(projectPath))}.jobs.json`);
 }
 function rememberJob(job) {
   memoryJobs.delete(job.id);
@@ -70224,7 +80759,7 @@ function rememberJob(job) {
 function readJobFile(file) {
   let raw;
   try {
-    raw = fs62.readFileSync(file, "utf8");
+    raw = fs67.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return { jobs: [] };
     throw e;
@@ -70234,7 +80769,7 @@ function readJobFile(file) {
     if (parsed && Array.isArray(parsed.jobs)) return parsed;
   } catch {
   }
-  fs62.renameSync(file, `${file}.${Date.now()}.bak`);
+  fs67.renameSync(file, `${file}.${Date.now()}.bak`);
   return { jobs: [] };
 }
 function saveJob(job) {
@@ -70248,8 +80783,8 @@ function saveJob(job) {
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs62.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs62.renameSync(tmp, file);
+    fs67.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs67.renameSync(tmp, file);
     return { file };
   } catch (e) {
     return { file: null, error: e.message };
@@ -70621,13 +81156,13 @@ function jobFileNotes(job, store) {
   }
   return {};
 }
-var crypto21, fs62, path58, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
+var crypto21, fs67, path62, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
 var init_multicomp = __esm({
   "src/tools/ext/multicomp.ts"() {
     "use strict";
     crypto21 = __toESM(require("node:crypto"), 1);
-    fs62 = __toESM(require("node:fs"), 1);
-    path58 = __toESM(require("node:path"), 1);
+    fs67 = __toESM(require("node:fs"), 1);
+    path62 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -70724,7 +81259,7 @@ var init_multicomp = __esm({
       return ALL_TOOLS2.find((t) => t.name === name);
     };
     lookupTool2 = registryLookup2;
-    sleep2 = (ms) => new Promise((resolve8) => setTimeout(resolve8, ms));
+    sleep2 = (ms) => new Promise((resolve9) => setTimeout(resolve9, ms));
     PROBE_NAME_LIMIT = 50;
     call = (ctx, fn, args, label2) => ctx.bridge.callHost(fn, args, { label: label2, mutates: false, toolName: "ae_multi_comp_apply" }).then((r) => r.result);
     bad3 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", applied: false, message, ...extra2 });
@@ -70747,23 +81282,23 @@ function defaultUiDir() {
   if (runtimeOverrides2.uiDir) {
     return runtimeOverrides2.uiDir;
   }
-  return path59.join(defaultDataDir(), "ui");
+  return path63.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
-  return new Promise((resolve8) => {
-    (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+  return new Promise((resolve9) => {
+    (0, import_node_child_process4.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = typeof stdout === "string" ? stdout.trim() : "";
-      if (err && !out) resolve8({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
-      else resolve8({ ok: true, stdout: out });
+      if (err && !out) resolve9({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
+      else resolve9({ ok: true, stdout: out });
     });
   });
 }
 function pngSize(file) {
   try {
-    const fd = fs63.openSync(file, "r");
+    const fd = fs68.openSync(file, "r");
     const buf = Buffer.alloc(24);
-    fs63.readSync(fd, buf, 0, 24, 0);
-    fs63.closeSync(fd);
+    fs68.readSync(fd, buf, 0, 24, 0);
+    fs68.closeSync(fd);
     if (buf.readUInt32BE(0) !== 2303741511 || buf.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
   } catch {
@@ -70783,13 +81318,13 @@ async function captureMacMainWindow(outDir) {
     if (!info.ok || !info.window) return { ok: false, error: info.error ?? "ae_window_not_found" };
     if (info.can_record === false) return { ok: false, error: "screen_recording_permission_needed" };
     if (!info.window.onscreen) return { ok: false, error: "ae_minimized" };
-    const out = path59.join(outDir, `ae_main_${Date.now()}.png`);
+    const out = path63.join(outDir, `ae_main_${Date.now()}.png`);
     const shot = await execText2("/usr/sbin/screencapture", ["-x", "-o", "-l", String(info.window.window_id), out]);
     const size = pngSize(out);
     if (shot.ok && size) return { ok: true, path: out, width: size.width, height: size.height };
     lastError = shot.error ? `screencapture_failed: ${shot.error}` : "screencapture_failed";
     try {
-      fs63.rmSync(out, { force: true });
+      fs68.rmSync(out, { force: true });
     } catch {
     }
     if (attempt === 1) await new Promise((r) => setTimeout(r, 500));
@@ -70817,8 +81352,8 @@ function runPowerShellScript2(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve8) => {
-    (0, import_node_child_process3.execFile)(
+  return new Promise((resolve9) => {
+    (0, import_node_child_process4.execFile)(
       powershellExe(),
       fullArgs,
       {
@@ -70829,11 +81364,11 @@ function runPowerShellScript2(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve8(outStr);
+          resolve9(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve8(
+        resolve9(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -70843,14 +81378,14 @@ function runPowerShellScript2(ps1Args) {
     );
   });
 }
-var import_node_child_process3, fs63, path59, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
+var import_node_child_process4, fs68, path63, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
 var init_panels = __esm({
   "src/tools/ext/panels.ts"() {
     "use strict";
     init_win_exe();
-    import_node_child_process3 = require("node:child_process");
-    fs63 = __toESM(require("node:fs"), 1);
-    path59 = __toESM(require("node:path"), 1);
+    import_node_child_process4 = require("node:child_process");
+    fs68 = __toESM(require("node:fs"), 1);
+    path63 = __toESM(require("node:path"), 1);
     init_zod();
     init_quarantine();
     init_render_gate();
@@ -71030,7 +81565,7 @@ var init_panels = __esm({
           }
           const outDir = defaultUiDir();
           try {
-            fs63.mkdirSync(outDir, { recursive: true });
+            fs68.mkdirSync(outDir, { recursive: true });
           } catch {
           }
           if (platform === "darwin") {
@@ -71422,7 +81957,7 @@ function trimLayoutReceipt(result, requested) {
 }
 function planSummary(plan2) {
   return {
-    regions: plan2.regions.slice(0, ROWS).map((r) => ({
+    regions: plan2.regions.slice(0, ROWS2).map((r) => ({
       name: r.name,
       rect: r.rect,
       ...r.rect_from ? { rect_from: r.rect_from } : {},
@@ -71435,7 +81970,7 @@ function planSummary(plan2) {
       content: r.content.kind,
       ...r.feed ? { creates: { comp: r.feed.name, size: [r.feed.width, r.feed.height], fit: r.feed.fit } } : {}
     })),
-    copies: plan2.copies.slice(0, ROWS).map((c) => ({ from_comp_id: c.from_comp_id, layer: c.from_layer_name, to_comp_id: c.to_comp_id, camera: c.camera, as_active_camera: c.camera ? c.as_active_camera : void 0 })),
+    copies: plan2.copies.slice(0, ROWS2).map((c) => ({ from_comp_id: c.from_comp_id, layer: c.from_layer_name, to_comp_id: c.to_comp_id, camera: c.camera, as_active_camera: c.camera ? c.as_active_camera : void 0 })),
     ...capWarnings(plan2.warnings)
   };
 }
@@ -71509,7 +82044,7 @@ function layoutMismatches2(plan2, args, before, after, w) {
           const now = cf.keys?.[key];
           if (was !== void 0 && now !== void 0 && was !== now) push2({ path: `copies[${cp.layer_id}].keys.${key}`, expected: was, actual: now, message: `The copied camera has another number of keys on ${key}` });
         }
-        if (sf.zoom !== void 0 && !near9(sf.zoom, cf.zoom)) push2({ path: `copies[${cp.layer_id}].zoom`, expected: sf.zoom, actual: cf.zoom, message: "The copied camera has another zoom" });
+        if (sf.zoom !== void 0 && !near10(sf.zoom, cf.zoom)) push2({ path: `copies[${cp.layer_id}].zoom`, expected: sf.zoom, actual: cf.zoom, message: "The copied camera has another zoom" });
         if (!nearList(sf.position, cf.position)) push2({ path: `copies[${cp.layer_id}].position`, expected: sf.position, actual: cf.position, message: "The copied camera has another position" });
         if (!nearList(sf.point_of_interest, cf.point_of_interest)) push2({ path: `copies[${cp.layer_id}].point_of_interest`, expected: sf.point_of_interest, actual: cf.point_of_interest, message: "The copied camera has another point of interest" });
       }
@@ -71538,11 +82073,11 @@ function layoutMismatches2(plan2, args, before, after, w) {
   if (capped3 > 0) m.push({ path: "mismatches", expected: "no more mismatches", actual: capped3, message: `${capped3} more mismatch(es) are not listed (the first ${CHECKS} are shown)` });
   return m;
 }
-async function readHost6(ctx, host, args, label2) {
+async function readHost8(ctx, host, args, label2) {
   const res = await ctx.bridge.callHost(host, args, { label: label2, mutates: false, toolName: CALL });
   return res.result;
 }
-var RectSchema, MaskRef, RegionSourceSchema, ContentSchema, RegionSchema2, CopySchema2, CreateMasterSchema, AeLayoutApplySchema, cmp, nearly, ROWS, WARNINGS_SHOWN, RECEIPT_FULL_LAYERS, readOf6, compOf2, CHECKS, near9, nearList, CAMERA_COPY_NOTE, CALL, placementTools;
+var RectSchema, MaskRef, RegionSourceSchema, ContentSchema, RegionSchema2, CopySchema2, CreateMasterSchema, AeLayoutApplySchema, cmp, nearly, ROWS2, WARNINGS_SHOWN, RECEIPT_FULL_LAYERS, readOf6, compOf2, CHECKS, near10, nearList, CAMERA_COPY_NOTE, CALL, placementTools;
 var init_placement = __esm({
   "src/tools/ext/placement.ts"() {
     "use strict";
@@ -71612,14 +82147,14 @@ var init_placement = __esm({
     }).refine((v) => v.comp_id === void 0 !== (v.create_master === void 0), { message: "Give exactly one of comp_id and create_master." }).refine((v) => (v.regions?.length ?? 0) + (v.copies?.length ?? 0) > 0, { message: "Give regions or copies." });
     cmp = (s) => s.toLowerCase();
     nearly = (a, b) => Math.abs(a - b) <= 1e-6;
-    ROWS = 200;
+    ROWS2 = 200;
     WARNINGS_SHOWN = 20;
     RECEIPT_FULL_LAYERS = 20;
     readOf6 = (v) => v && typeof v === "object" && Array.isArray(v.comps) ? v : null;
     compOf2 = (r, id) => r?.comps.find((c) => c.id === id);
     CHECKS = 50;
-    near9 = (a, b) => a !== void 0 && b !== void 0 && Math.abs(a - b) <= 1e-3;
-    nearList = (a, b) => !a || !b || a.length === b.length && a.every((v, i) => near9(v, b[i]));
+    near10 = (a, b) => a !== void 0 && b !== void 0 && Math.abs(a - b) <= 1e-3;
+    nearList = (a, b) => !a || !b || a.length === b.length && a.every((v, i) => near10(v, b[i]));
     CAMERA_COPY_NOTE = "Layer.copyToComp on a camera layer has not been measured on After Effects yet. The read-back compared, between the source and the copy, the value at time 0 of zoom, position and point of interest, how many keys each has, and one-node or two-node. Key times and values after the first, expressions, orientation and rotation, focus distance and aperture were NOT compared. Treat the copy as unverified until a live test has shown it faithful.";
     CALL = "ae_layout_apply";
     placementTools = [
@@ -71633,14 +82168,14 @@ var init_placement = __esm({
             await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, ctx.bridge.newOpId());
           }
           const request2 = factsRequest(args);
-          const facts = await readHost6(ctx, "layoutFacts", { ...request2, expect: { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } }, `${CALL} (${args.dry_run ? "dry run" : "plan"})`);
+          const facts = await readHost8(ctx, "layoutFacts", { ...request2, expect: { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } }, `${CALL} (${args.dry_run ? "dry run" : "plan"})`);
           const templates = {};
           const times = /* @__PURE__ */ new Set();
           for (const r of args.regions ?? []) if (r.from) times.add(String(r.from.time ?? args.time ?? "now"));
           if (times.size > 5) return { ok: false, error: "layout_rejected", applied: false, no_op: true, problems: [`\`from\` asks for ${times.size} different times; at most 5.`] };
           if (args.comp_id !== void 0) {
             for (const key of times) {
-              const raw = await readHost6(
+              const raw = await readHost8(
                 ctx,
                 "describeRead",
                 { comp_id: args.comp_id, layout: true, layout_time: key === "now" ? void 0 : Number(key), max_layers: 500, max_masks_per_layer: 50 },
@@ -71678,13 +82213,13 @@ var init_placement = __esm({
             check: (before, after, w) => w.refused ? [] : layoutMismatches2(plan2, args, before, after, w),
             present: (_before, _after, w) => {
               if (w.refused) return { ok: false, error: "layout_rejected", applied: false, no_op: true, problems: w.problems, message: "The project changed since the plan was made; nothing was written. Re-read and try again." };
-              const placed = (w.placed ?? []).slice(0, ROWS).map((p) => {
+              const placed = (w.placed ?? []).slice(0, ROWS2).map((p) => {
                 const r = plan2.regions.find((x) => x.name === p.name);
                 return { ...p, ...r ? { rect: r.layer_rect, scale: r.placement.scale, position: r.placement.position } : {} };
               });
               return {
                 comp_id: w.comp_id,
-                created: (w.created ?? []).slice(0, ROWS),
+                created: (w.created ?? []).slice(0, ROWS2),
                 placed,
                 copies: (w.copies ?? []).slice(0, 100),
                 ...capWarnings([.../* @__PURE__ */ new Set([...plan2.warnings, ...w.warnings ?? []])]),
@@ -71730,28 +82265,28 @@ function namePattern(name, sequence) {
 }
 function listDir(dir) {
   try {
-    return fs64.readdirSync(dir);
+    return fs69.readdirSync(dir);
   } catch {
     return [];
   }
 }
 function findVersions(file, sequence) {
-  const dir = path60.dirname(file);
-  const base = path60.basename(file);
+  const dir = path64.dirname(file);
+  const base = path64.basename(file);
   const own = versionToken(base);
-  const dirName = path60.basename(dir);
+  const dirName = path64.basename(dir);
   const dirTok = versionToken(dirName);
   const byVersion = /* @__PURE__ */ new Map();
   const add = (v, p) => byVersion.set(v, [...byVersion.get(v) ?? [], p]);
   if (dirTok && sequence && (!own || own.number === dirTok.number)) {
-    const parent = path60.dirname(dir);
+    const parent = path64.dirname(dir);
     const dirRe = new RegExp(`^${escapeRe4(dirTok.before)}(\\d{1,5})${escapeRe4(dirTok.after)}$`, process.platform === "win32" ? "i" : "");
     for (const sib of listDir(parent)) {
       const m = dirRe.exec(sib);
       if (!m) continue;
-      const ext2 = path60.extname(base).toLowerCase();
-      for (const f of listDir(path60.join(parent, sib))) {
-        if (path60.extname(f).toLowerCase() === ext2) add(Number(m[1]), path60.join(parent, sib, f));
+      const ext2 = path64.extname(base).toLowerCase();
+      for (const f of listDir(path64.join(parent, sib))) {
+        if (path64.extname(f).toLowerCase() === ext2) add(Number(m[1]), path64.join(parent, sib, f));
       }
     }
     return { current: dirTok.number, versions: firstOfEach(byVersion) };
@@ -71761,7 +82296,7 @@ function findVersions(file, sequence) {
   if (!pat) return { current: null, versions: [] };
   for (const n of listDir(dir)) {
     const m = pat.re.exec(n);
-    if (m) add(Number(m[1]), path60.join(dir, n));
+    if (m) add(Number(m[1]), path64.join(dir, n));
   }
   return { current: own.number, versions: firstOfEach(byVersion) };
 }
@@ -71776,15 +82311,15 @@ function planVersion(file, sequence, want) {
   return { current, latest, target, newer };
 }
 function versionLogPath(projectPath) {
-  const ext2 = path60.extname(projectPath);
-  return path60.join(path60.dirname(projectPath), `${path60.basename(projectPath, ext2)}.versions.json`);
+  const ext2 = path64.extname(projectPath);
+  return path64.join(path64.dirname(projectPath), `${path64.basename(projectPath, ext2)}.versions.json`);
 }
 function appendVersionLog(projectPath, entries2, notes) {
   const file = versionLogPath(projectPath);
   let log = { entries: [] };
   let raw = null;
   try {
-    raw = fs64.readFileSync(file, "utf8");
+    raw = fs69.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -71799,22 +82334,22 @@ function appendVersionLog(projectPath, entries2, notes) {
       log = parsed;
     } else {
       const aside = `${file}.${Date.now()}.bak`;
-      fs64.renameSync(file, aside);
+      fs69.renameSync(file, aside);
       if (notes) notes.aside = aside;
     }
   }
   log.entries.push(...entries2);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs64.writeFileSync(tmp, JSON.stringify(log, null, 2));
-  fs64.renameSync(tmp, file);
+  fs69.writeFileSync(tmp, JSON.stringify(log, null, 2));
+  fs69.renameSync(tmp, file);
   return file;
 }
-var fs64, path60, VERSION_RE2, escapeRe4;
+var fs69, path64, VERSION_RE2, escapeRe4;
 var init_versions = __esm({
   "src/versions.ts"() {
     "use strict";
-    fs64 = __toESM(require("node:fs"), 1);
-    path60 = __toESM(require("node:path"), 1);
+    fs69 = __toESM(require("node:fs"), 1);
+    path64 = __toESM(require("node:path"), 1);
     VERSION_RE2 = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
     escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
@@ -71876,16 +82411,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path64) {
+function shapeValueMismatches(want, got, path68) {
   const m = [];
   if (!isObject(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path64, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path68, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path64}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path68}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -71895,27 +82430,27 @@ function shapeValueMismatches(want, got, path64) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path64}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path68}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path64}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path68}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path64) {
+function markerValueMismatches(want, got, path68) {
   const m = [];
   if (!isObject(got)) {
-    m.push({ path: path64, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path68, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path64}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path64}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path64}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path68}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path68}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path68}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path64}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path68}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -72133,12 +82668,12 @@ var init_production = __esm({
           const res = (await ctx.bridge.callHost("renderTemplates", {}, { label: "ae_render_templates", mutates: false, toolName: "ae_render_templates" })).result;
           const cached2 = catalogFor(ctx);
           const sameNames = (c) => !!c && c.templates.map((t) => t.name).sort().join("\n") === [...res.output_modules].sort().join("\n");
-          const measure = args.allow_temp === true && !!args.expect && (res.needs_item === true || !sameNames(cached2));
+          const measure2 = args.allow_temp === true && !!args.expect && (res.needs_item === true || !sameNames(cached2));
           if (res.needs_item && !args.allow_temp) {
             return { ok: false, error: "empty_queue", message: "The render queue is empty. Add an item (ae_render_queue_add), or call again with allow_temp and expect." };
           }
           if (res.needs_item && !args.expect) return { ok: false, error: "bad_args", message: "allow_temp needs expect." };
-          if (measure && args.expect) {
+          if (measure2 && args.expect) {
             const out = await runGuardedWrite(ctx, {
               toolName: "ae_render_templates",
               label: "ae_render_templates (measure formats on a temporary item)",
@@ -72468,8 +83003,8 @@ async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BU
   try {
     return await Promise.race([
       pending,
-      new Promise((resolve8) => {
-        budget = setTimeout(() => resolve8([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
+      new Promise((resolve9) => {
+        budget = setTimeout(() => resolve9([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
         budget.unref?.();
       })
     ]);
@@ -72599,7 +83134,7 @@ function badIdempotencyKey(key) {
   if (key.length > IDEMPOTENCY_KEY_MAX) return `idempotency_key is at most ${IDEMPOTENCY_KEY_MAX} characters.`;
   return null;
 }
-async function withIdempotency(tool, key, args, run, now = Date.now, client = "") {
+async function withIdempotency(tool, key, args, run2, now = Date.now, client = "") {
   prune(now());
   const id = `${client}
 ${tool}
@@ -72622,7 +83157,7 @@ ${key}`;
   }
   if (found?.response) return { replayed: true, response: markReplay(found.response, found.at, false) };
   const entry = { hash, tool, at: now() };
-  entry.pending = run();
+  entry.pending = run2();
   entries.set(id, entry);
   let response;
   try {
@@ -73643,12 +84178,12 @@ function sanitizeCheckpointLabel(label2) {
   if (/^auto-/i.test(cleaned)) cleaned = `manual-${cleaned}`;
   return cleaned;
 }
-var fs65, path61, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
+var fs70, path65, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
 var init_receipts2 = __esm({
   "src/tools/ext/receipts.ts"() {
     "use strict";
-    fs65 = __toESM(require("node:fs"), 1);
-    path61 = __toESM(require("node:path"), 1);
+    fs70 = __toESM(require("node:fs"), 1);
+    path65 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -73813,6 +84348,7 @@ var init_receipts2 = __esm({
       "ae_patch_finish",
       "ae_screen_corners",
       "ae_screen_replace",
+      "ae_screen_foreground",
       "ae_create_comp",
       "ae_project_items",
       "ae_project_settings",
@@ -73927,7 +84463,7 @@ var init_receipts2 = __esm({
                   actual: { project_path: "<unsaved>" }
                 });
               }
-              if (!fs65.existsSync(actualProjectPath)) {
+              if (!fs70.existsSync(actualProjectPath)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -73936,16 +84472,16 @@ var init_receipts2 = __esm({
                   actual: { project_path: actualProjectPath }
                 });
               }
-              const ext2 = path61.extname(actualProjectPath) || ".aep";
-              const baseName = path61.basename(actualProjectPath, ext2);
+              const ext2 = path65.extname(actualProjectPath) || ".aep";
+              const baseName = path65.basename(actualProjectPath, ext2);
               const checkpointDir = checkpointDirFor(actualProjectPath);
-              fs65.mkdirSync(checkpointDir, { recursive: true });
+              fs70.mkdirSync(checkpointDir, { recursive: true });
               const stamp3 = formatBackupTimestamp(/* @__PURE__ */ new Date());
               const safeLabel = sanitizeCheckpointLabel(args.label);
               const checkpointFileName = `${baseName}_${stamp3}_${safeLabel}${ext2}`;
-              const checkpointPath = path61.join(checkpointDir, checkpointFileName);
-              fs65.copyFileSync(actualProjectPath, checkpointPath);
-              const stat = fs65.statSync(checkpointPath);
+              const checkpointPath = path65.join(checkpointDir, checkpointFileName);
+              fs70.copyFileSync(actualProjectPath, checkpointPath);
+              const stat = fs70.statSync(checkpointPath);
               const receipt = buildReceipt({
                 before: {
                   project_path: actualProjectPath,
@@ -73961,7 +84497,7 @@ var init_receipts2 = __esm({
                   checkpoint_exists: true
                 },
                 actualForExpected: {
-                  checkpoint_exists: fs65.existsSync(checkpointPath)
+                  checkpoint_exists: fs70.existsSync(checkpointPath)
                 }
               });
               return {
@@ -74004,7 +84540,7 @@ var init_receipts2 = __esm({
             });
           }
           const checkpointDir = checkpointDirFor(actualProjectPath);
-          if (!fs65.existsSync(checkpointDir)) {
+          if (!fs70.existsSync(checkpointDir)) {
             return {
               project_path: actualProjectPath,
               checkpoint_dir: checkpointDir,
@@ -74012,10 +84548,10 @@ var init_receipts2 = __esm({
               truncated: false
             };
           }
-          const entries2 = fs65.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
+          const entries2 = fs70.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
           const items = entries2.map((e) => {
-            const fullPath = path61.join(checkpointDir, e.name);
-            const stat = fs65.statSync(fullPath);
+            const fullPath = path65.join(checkpointDir, e.name);
+            const stat = fs70.statSync(fullPath);
             return {
               name: e.name,
               path: fullPath,
@@ -74068,7 +84604,7 @@ var init_receipts2 = __esm({
               ctx.quarantine.assertClear();
               const guardInfo = await verifyTargetGuard(ctx, args.expect, opId);
               const actualProjectPath = guardInfo.project_path ?? args.expect.project_path;
-              if (!fs65.existsSync(args.checkpoint_path)) {
+              if (!fs70.existsSync(args.checkpoint_path)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -74762,6 +85298,11 @@ var init_ext = __esm({
     init_mattes();
     init_patchfit();
     init_screenrep();
+    init_screenfg();
+    init_track_join();
+    init_track_edges();
+    init_photoshop();
+    init_occluder();
     init_projectitems();
     init_projectsettings();
     init_view();
@@ -74876,6 +85417,11 @@ var init_ext = __esm({
       ...mattesTools,
       ...patchfitTools,
       ...screenrepTools,
+      ...screenfgTools,
+      ...trackJoinTools,
+      ...trackEdgesTools,
+      ...photoshopTools,
+      ...occluderTools,
       ...projectitemsTools,
       ...projectsettingsTools,
       ...viewTools,
@@ -74965,8 +85511,8 @@ async function within2(ms, p) {
   try {
     return await Promise.race([
       p,
-      new Promise((resolve8) => {
-        timer = setTimeout(() => resolve8("late"), ms);
+      new Promise((resolve9) => {
+        timer = setTimeout(() => resolve9("late"), ms);
       })
     ]);
   } finally {
@@ -75316,15 +85862,15 @@ var AskStore = class {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve(null);
     if (e.answer) return Promise.resolve(e.answer);
-    return new Promise((resolve8) => {
+    return new Promise((resolve9) => {
       const waiter = (a) => {
         clearTimeout(timer);
-        resolve8(a);
+        resolve9(a);
       };
       const timer = setTimeout(() => {
         const i = e.waiters.indexOf(waiter);
         if (i >= 0) e.waiters.splice(i, 1);
-        resolve8(null);
+        resolve9(null);
       }, ms);
       e.waiters.push(waiter);
     });
@@ -75587,8 +86133,8 @@ var PopupCenter = class {
     let timer;
     await Promise.race([
       Promise.all([...this.pending]).then(() => void 0),
-      new Promise((resolve8) => {
-        timer = setTimeout(resolve8, maxMs);
+      new Promise((resolve9) => {
+        timer = setTimeout(resolve9, maxMs);
       })
     ]);
     if (timer) clearTimeout(timer);
@@ -75841,7 +86387,7 @@ function popupSaid(title, text) {
 }
 
 // src/panel-entry.ts
-var path63 = __toESM(require("node:path"), 1);
+var path67 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -75855,7 +86401,7 @@ var FAMILIES = [
   { name: "ae_captions", title: "Captions: plan, build, read, export, check.", actions: [["build", "ae_captions"], ["plan", "ae_captions_plan"], ["read", "ae_captions_read"], ["export", "ae_captions_export"], ["qa", "ae_captions_qa"]], default: "build" },
   { name: "ae_rig", title: "Expression Controls rigs: add controls, link, unlink, rename, list.", actions: [["add_controls", "ae_rig_add_controls"], ["link", "ae_rig_link"], ["unlink", "ae_rig_unlink"], ["rename", "ae_rig_rename"], ["list", "ae_rig_list"]] },
   { name: "ae_path", title: "Mask and shape paths: read, write, path operators, links, connectors.", actions: [["read", "ae_path_read"], ["write", "ae_path_write"], ["operator", "ae_path_operator"], ["link", "ae_path_link"], ["connector", "ae_path_connector"]] },
-  { name: "ae_track", title: "Tracking inside the MCP: one point, 1-8 points (planar), read a track, apply it.", actions: [["point", "ae_track_point"], ["multi", "ae_track_multi"], ["read", "ae_track_read"], ["apply", "ae_track_apply"]] },
+  { name: "ae_track", title: "Tracking inside the MCP: one point, 1-8 points (planar), read a track, apply it, join two tracks, put a track's corners on the surface's own sides.", actions: [["point", "ae_track_point"], ["multi", "ae_track_multi"], ["read", "ae_track_read"], ["apply", "ae_track_apply"], ["join", "ae_track_join"], ["edges", "ae_track_edges"]] },
   { name: "ae_patch", title: "Patches that sit in the plate: check, colour match, grain, finish.", actions: [["check", "ae_patch_check"], ["color_match", "ae_patch_color_match"], ["grain", "ae_patch_grain"], ["finish", "ae_patch_finish"]] },
   { name: "ae_checkpoint", title: "Project checkpoints (.aep copies): create, list, revert.", actions: [["create", "ae_checkpoint_create"], ["list", "ae_checkpoint_list"], ["revert", "ae_checkpoint_revert"]] },
   { name: "ae_skill", title: "AE skills (reusable recipes): list, save, run.", actions: [["list", "ae_skill_list"], ["save", "ae_skill_save"], ["run", "ae_skill_run"]] },
@@ -75867,7 +86413,7 @@ var FAMILIES = [
   { name: "ae_loudness", title: "Loudness: measure, then change the level.", actions: [["check", "ae_loudness_check"], ["apply", "ae_loudness_apply"]] },
   { name: "ae_stabilize", title: "Stabilizing a plate: apply from a track, or the stabilize-fix-unstabilize rig.", actions: [["apply", "ae_stabilize"], ["roundtrip", "ae_stabilize_roundtrip"]], default: "apply" },
   { name: "ae_cleanplate", title: "Clean plates for removals: pick the reference frame, build the patch rig.", actions: [["pick", "ae_cleanplate_pick"], ["setup", "ae_cleanplate_setup"]] },
-  { name: "ae_screen", title: "Screen replacement: snap the corners, replace the screen.", actions: [["corners", "ae_screen_corners"], ["replace", "ae_screen_replace"]] }
+  { name: "ae_screen", title: "Screen replacement: snap the corners, replace the screen, keep what crosses it in front.", actions: [["corners", "ae_screen_corners"], ["replace", "ae_screen_replace"], ["foreground", "ae_screen_foreground"]] }
 ];
 function ownActionField(action) {
   return `${action}_action`;
@@ -76164,9 +86710,9 @@ init_idempotency();
 init_registry();
 
 // src/usage-log.ts
-var fs66 = __toESM(require("node:fs"), 1);
+var fs71 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
-var path62 = __toESM(require("node:path"), 1);
+var path66 = __toESM(require("node:path"), 1);
 init_common();
 var USAGE_DIR_NAME = "usage";
 var RETENTION_MONTHS = 3;
@@ -76269,11 +86815,11 @@ function pruneOld(dir, now) {
   try {
     const cutoff = new Date(now.getFullYear(), now.getMonth() - RETENTION_MONTHS, 1);
     const keepFrom = monthOf(cutoff);
-    for (const name of fs66.readdirSync(dir)) {
+    for (const name of fs71.readdirSync(dir)) {
       const m = /^usage-(\d{4}-\d{2})\.jsonl$/.exec(name);
       if (m && m[1] < keepFrom) {
         try {
-          fs66.unlinkSync(path62.join(dir, name));
+          fs71.unlinkSync(path66.join(dir, name));
         } catch {
         }
       }
@@ -76293,7 +86839,7 @@ function startDrain() {
             madeDirs.add(item.dir);
             pruneOld(item.dir, item.now);
           }
-          await fsp.appendFile(path62.join(item.dir, item.file), item.text);
+          await fsp.appendFile(path66.join(item.dir, item.file), item.text);
         } catch {
           madeDirs.delete(item.dir);
         }
@@ -76342,7 +86888,7 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
       return;
     }
     queue.push({
-      dir: path62.join(dataDirOf(ctx), USAGE_DIR_NAME),
+      dir: path66.join(dataDirOf(ctx), USAGE_DIR_NAME),
       file: `usage-${monthOf(now)}.jsonl`,
       text: JSON.stringify(line) + "\n",
       now
@@ -76517,11 +87063,11 @@ async function callToolOnce(toolName, rawArgs, ctx, opts = {}) {
   try {
     const output = await tool.handler(parsed.data, ctx);
     ctx.log?.("ok", `tool ${toolName} ok (${Date.now() - started}ms)`);
-    const failure2 = resultFailureOf(output);
+    const failure4 = resultFailureOf(output);
     const waitedMs = waitedMsOf(output);
     const response = envelope(formatToolResponse(output), toolName);
     usage(
-      failure2 ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure2.kind, resultError: failure2.error, waitedMs } : { ms: Date.now() - started, ok: true, waitedMs },
+      failure4 ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure4.kind, resultError: failure4.error, waitedMs } : { ms: Date.now() - started, ok: true, waitedMs },
       extra2,
       response
     );
@@ -76673,6 +87219,9 @@ var TOOL_GROUPS = {
       "ae_track_multi",
       "ae_track_read",
       "ae_track_apply",
+      "ae_track_join",
+      "ae_track_edges",
+      "ae_occluder_matte",
       "ae_patch_check",
       "ae_patch_color_match",
       "ae_patch_grain",
@@ -76683,11 +87232,13 @@ var TOOL_GROUPS = {
       "ae_cleanplate_pick",
       "ae_cleanplate_setup",
       "ae_inpaint_plate",
+      "ae_photoshop_fill",
       "ae_mask_follow",
       "ae_garbage_matte",
       "ae_caf_prep",
       "ae_screen_corners",
       "ae_screen_replace",
+      "ae_screen_foreground",
       "ae_camera_solve_check",
       "ae_color_match_element",
       "ae_matte_check"
@@ -76830,7 +87381,13 @@ var SEARCH_HINTS = {
   ae_preflight: "missing frames gaps sequence exr",
   ae_render_queue_add: "render export queue output",
   ae_screen_replace: "replace phone tv monitor screen content corner pin",
-  ae_track_point: "track follow motion tracker point attach",
+  ae_screen_foreground: "hand finger in front of screen keep over insert green screen key light wrap spill",
+  ae_occluder_matte: "person walks in front hand over sign occluder foreground matte keep in front difference matte clean plate roto alternative holdout",
+  ae_track_join: "join merge two tracks reference frames keyframes close-up to wide zoom dolly scale change multiple references",
+  ae_photoshop_fill: "photoshop content aware fill clean plate remove sign logo neon letters paint still fill hole inpaint",
+  ae_track_edges: "edges outline snap corners refine track drift leaves frame follow screen lifted away exit plate top edge green screen outline per frame",
+  ae_track_point: "track follow motion tracker point attach reverse backward tracking forward-backward check flicker shadow light normalise",
+  ae_track_multi: "planar track mocha surface plane corner pin reverse backward tracking track backwards from a clean frame forward-backward look-alike high-pass pre-process flicker moving shadow local contrast normalise green cut-out keyed shape outline silhouette edge track round sign card any shape",
   ae_stabilize: "stabilize shaky camera smooth",
   ae_transcribe: "speech to text subtitles whisper",
   ae_captions: "subtitles lower thirds speech words"
@@ -76983,9 +87540,9 @@ function fieldListOf(node) {
   add(node);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path64) {
-  if (path64.split(".").length !== 2 || path64.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path64 || k.startsWith(`${path64}.`) || k.startsWith(`${path64}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path68) {
+  if (path68.split(".").length !== 2 || path68.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path68 || k.startsWith(`${path68}.`) || k.startsWith(`${path68}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -77000,8 +87557,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node, path64 = "") {
-  if (Array.isArray(node)) return node.map((n) => trimSchema(n, path64));
+function trimSchema(node, path68 = "") {
+  if (Array.isArray(node)) return node.map((n) => trimSchema(n, path68));
   if (node === null || typeof node !== "object") return node;
   const src = node;
   const out = {};
@@ -77009,23 +87566,23 @@ function trimSchema(node, path64 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path64)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path64];
+      if (EXPECT_FIELD.test(path68)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path68];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path64 ? `${path64}.${name}` : name;
+        const subPath = path68 ? `${path68}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path64}[]`);
+      out.items = trimSchema(value, `${path68}[]`);
     } else {
-      out[key] = trimSchema(value, path64);
+      out[key] = trimSchema(value, path68);
     }
   }
   return out;
@@ -78320,8 +88877,8 @@ var PanelHost = class {
           try {
             blocking = await Promise.race([
               this.describeDialogs(),
-              new Promise((resolve8) => {
-                budget = setTimeout(() => resolve8([]), DESCRIBE_DIALOGS_BUDGET_MS);
+              new Promise((resolve9) => {
+                budget = setTimeout(() => resolve9([]), DESCRIBE_DIALOGS_BUDGET_MS);
               })
             ]);
           } catch {
@@ -78438,9 +88995,9 @@ function sendResponse(res, statusCode, headers, body) {
   res.end(body);
 }
 function readRequestBody(req) {
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     if (typeof req.on !== "function") {
-      resolve8("");
+      resolve9("");
       return;
     }
     const chunks = [];
@@ -78450,7 +89007,7 @@ function readRequestBody(req) {
       );
     });
     req.on("end", () => {
-      resolve8(Buffer.concat(chunks).toString("utf8"));
+      resolve9(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", (err) => {
       reject(err instanceof Error ? err : new Error(String(err)));
@@ -78461,7 +89018,7 @@ function createPanelMcp(opts) {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path63.join(resolvedDataDir, "quarantine.json")
+    path67.join(resolvedDataDir, "quarantine.json")
   );
   const host = new PanelHost({
     evalScript: opts.evalScript,
@@ -78475,7 +89032,7 @@ function createPanelMcp(opts) {
     queue: queue2,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path63.join(resolvedDataDir, "settings.json")),
+    settings: new SettingsStore(path67.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     serviceInfo: opts.serviceInfo,

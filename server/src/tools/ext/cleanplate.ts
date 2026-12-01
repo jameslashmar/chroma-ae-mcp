@@ -766,9 +766,20 @@ export interface HostCleanplateRead {
   num_layers: number;
 }
 
-function checkComp(info: HostCleanplateRead): void {
+/** True when the comp's pixels are not square (DVCPRO HD's 1.5). */
+export function nonSquareComp(info: { comp: { pixel_aspect: number } }): boolean {
   const pa = Number(info.comp.pixel_aspect);
-  if (pa > 0 && Math.abs(pa - 1) > 1e-6) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only.`);
+  return pa > 0 && Math.abs(pa - 1) > 1e-6;
+}
+
+/**
+ * Square comp pixels, unless `cloneOk`: a clone_offset rig is a plate copy with a Corner Pin, mask keys and an
+ * unmoved patch layer, all in comp pixels when the plate's pixels are the comp's (the host checks that). A freeze or
+ * still is carried by the patch layer's transform, which is a similarity only in square pixels.
+ */
+function checkComp(info: HostCleanplateRead, cloneOk = false): void {
+  const pa = Number(info.comp.pixel_aspect);
+  if (nonSquareComp(info) && !cloneOk) throw new PlanarError("refused", `The comp's pixel aspect is ${pa}, not 1. The patch tools work on square pixels only${cloneOk ? "" : " (ae_cleanplate_setup's clone_offset works in any)"}.`);
 }
 
 const snapFrame = (t: number, fps: number): number => Math.round(t * fps) / fps;
@@ -1491,7 +1502,8 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
   // Lease 1: read, resolve the track, render the plate still, render the before frames.
   const prep = await queued(ctx, `${label} prepare`, opId, async () => {
     const info = await readHost<HostCleanplateRead>(ctx, opId, "read", "cleanplateRead", { comp_id: args.comp_id, plate: args.plate, ...(args.holdout ? { holdout: args.holdout } : {}), ref_time: refTime }, toolName);
-    checkComp(info);
+    checkComp(info, args.source === "clone_offset");
+    if (nonSquareComp(info)) notes.push(`The comp's pixels are ${info.comp.pixel_aspect} times as wide as tall: the clone's pin, the mask and its feather are in comp pixels, so across they cover ${info.comp.pixel_aspect} times as much of the picture.`);
     const plate = info.plate;
     if (!plate) throw new PlanarError("not_found", "The plate layer was not found.");
     const c = info.comp;
@@ -1538,7 +1550,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
     let plateSpace: { L: Mat3; size: Vec2 } | undefined;
     if (args.source === "clone_offset" && track && args.offset) {
       try {
-        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime]);
+        const [L] = await layerSpaceMatrices(ctx, opId, args.comp_id, { index: plate.index, id: plate.id }, [refTime], nonSquareComp(info));
         if (L && plate.width > 0 && plate.height > 0) plateSpace = { L, size: [plate.width, plate.height] };
       } catch {
         // Without it the clone is shifted by the region centre's motion, as before.
@@ -1739,6 +1751,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
         source: args.source,
         ref_time: refTime,
         name: patchName,
+        ...(nonSquareComp(prep.info) ? { any_pixel_aspect: true } : {}),
         still_path: prep.stillPath,
         still_footage_id: args.still_footage_id,
         regions: shapes.map((s, i) => ({ shape: s, keys: prep.plan.maskKeys ? prep.plan.maskKeys[i] : null })),

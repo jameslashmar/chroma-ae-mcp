@@ -382,6 +382,64 @@
     return null;
   }
 
+  // CC Power Pin's overscan. On AE 27.0 "Expansion (%)" (-0008) is only a group header with no value; the
+  // values are the four that follow it, Top, Left, Right and Bottom (-0009 to -0012, -200 to 200), each
+  // pushing its edge out by that percent of the source's height or width (measured: Top 10 on a 400 px
+  // layer moved the top edge 40 px). Found by match name first (any language), then by English name after
+  // the header; an AE with a single "Expansion" value gets that one. Empty when there is none.
+  var EXPANSION_SIDES = [
+    { side: "top", matchName: "CC Power Pin-0009", name: "Top" },
+    { side: "left", matchName: "CC Power Pin-0010", name: "Left" },
+    { side: "right", matchName: "CC Power Pin-0011", name: "Right" },
+    { side: "bottom", matchName: "CC Power Pin-0012", name: "Bottom" }
+  ];
+
+  function hasValue(p) {
+    try {
+      return p.propertyType === PropertyType.PROPERTY && p.propertyValueType !== PropertyValueType.NO_VALUE && isNum(p.value);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function expansionParams(fx) {
+    var out = [];
+    var i;
+    var p;
+    for (i = 0; i < EXPANSION_SIDES.length; i++) {
+      p = null;
+      try {
+        p = fx.property(EXPANSION_SIDES[i].matchName);
+      } catch (e) {
+        p = null;
+      }
+      if (!p || !hasValue(p)) break;
+      out.push({ prop: p, side: EXPANSION_SIDES[i].side, name: p.name, matchName: p.matchName });
+    }
+    if (out.length === EXPANSION_SIDES.length) return out;
+    out = [];
+    var header = 0;
+    for (i = 1; i <= fx.numProperties; i++) {
+      try {
+        p = fx.property(i);
+      } catch (e2) {
+        p = null;
+      }
+      if (!p) continue;
+      if (header === 0) {
+        if (/^expan/i.test(String(p.name))) {
+          if (hasValue(p)) return [{ prop: p, side: "all", name: p.name, matchName: p.matchName }];
+          header = i;
+        }
+        continue;
+      }
+      var k = out.length;
+      if (k >= EXPANSION_SIDES.length || !hasValue(p) || String(p.name).toLowerCase() !== EXPANSION_SIDES[k].name.toLowerCase()) break;
+      out.push({ prop: p, side: EXPANSION_SIDES[k].side, name: p.name, matchName: p.matchName });
+    }
+    return out.length === EXPANSION_SIDES.length ? out : [];
+  }
+
   function paramTable(fx) {
     var t = [];
     var p;
@@ -602,7 +660,9 @@
   A.screenrepApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
-    requireSquarePixels(comp);
+    // Non-square comp pixels: the server worked the pin values out for the square-pixel insert comp drawn
+    // narrower by the pixel aspect; a similarity on the layer transform (transform_pin) is square pixels only.
+    if (args.motion_blur === "transform_pin") requireSquarePixels(comp);
     var kind = args.pin;
     if (kind !== "power_pin" && kind !== "corner_pin") fail("bad_args", "pin must be power_pin or corner_pin");
     var name = args.name;
@@ -663,6 +723,16 @@
       if (!isNum(refl.threshold) || refl.threshold < 0 || refl.threshold > 1) fail("bad_args", "reflections.threshold must be 0..1");
       if (!isNum(refl.opacity) || refl.opacity < 0 || refl.opacity > 100) fail("bad_args", "reflections.opacity must be 0..100");
     }
+    var shapeArg = args.shape;
+    if (shapeArg) {
+      if (!(shapeArg.vertices instanceof Array) || shapeArg.vertices.length < 3) fail("bad_args", "shape.vertices needs 3 or more points");
+      for (var sv = 0; sv < shapeArg.vertices.length; sv++) {
+        var vv = shapeArg.vertices[sv];
+        if (!(vv instanceof Array) || vv.length !== 2 || !isNum(vv[0]) || !isNum(vv[1])) fail("bad_args", "shape.vertices[" + sv + "] is not [x, y]");
+      }
+      if (!isNum(shapeArg.expansion) || shapeArg.expansion < 0 || !isNum(shapeArg.feather) || shapeArg.feather < 0) fail("bad_args", "shape.expansion and shape.feather must be numbers >= 0");
+      if (typeof Shape === "undefined") fail("bad_args", "This AE has no Shape object for masks.");
+    }
     var got = resolveInsert(comp, args.insert, true);
     var srcLayer = got.layer;
     if (plate && srcLayer && srcLayer.id === plate.id) {
@@ -678,6 +748,18 @@
     // The insert comp must cover the whole shot from insert_start: a negative start would otherwise leave its last seconds empty.
     var insertDur = comp.duration;
     if (startAt < 0) insertDur = Math.min(10800, comp.duration - startAt);
+    // Motion blur samples half a shutter either side of a frame: a layer that starts on the comp's first frame
+    // (or ends on its last) is half see-through there (the shutter's other half is before or after the layer).
+    // A still insert has no timing, so its layer starts one frame early and ends one frame late; a moving
+    // insert keeps its own timing.
+    var stillInsert = false;
+    try {
+      stillInsert = got.item instanceof FootageItem && got.item.mainSource && got.item.mainSource.isStill === true;
+    } catch (eSt) {
+      stillInsert = false;
+    }
+    var padFrame = mbMode !== "none" && stillInsert ? 1 / fps : 0;
+    if (padFrame > 0) insertDur = Math.min(10800, insertDur + 2 * padFrame);
     var made = { comp: null, layer: null, dup: null };
     var result = {};
 
@@ -710,11 +792,28 @@
         setXY(child(tg, "ADBE Position"), cw / 2, ch / 2);
         if (plate) layer.moveBefore(plate);
         // Always set it: with "Create Layers at Composition Start Time" off, layers.add starts the layer at the CTI.
-        layer.startTime = startAt;
+        layer.startTime = startAt - padFrame;
+        // The screen's own outline as a mask, in the layer's own pixels: masks come before the effects, so the pin moves it.
+        var shapeOut = null;
+        if (shapeArg) {
+          var maskGroup = layer.property("ADBE Mask Parade");
+          var mask = maskGroup.addProperty("ADBE Mask Atom");
+          mask.name = "Screen shape";
+          var shp = new Shape();
+          shp.vertices = shapeArg.vertices;
+          shp.closed = true;
+          mask.property("ADBE Mask Shape").setValue(shp);
+          mask.property("ADBE Mask Feather").setValue([shapeArg.feather, shapeArg.feather]);
+          mask.property("ADBE Mask Offset").setValue(shapeArg.expansion);
+          shapeOut = { mask_index: mask.propertyIndex, vertices: shapeArg.vertices.length, expansion: shapeArg.expansion, feather: shapeArg.feather };
+        }
         if (args.trim_to_keys === true) {
           // A range write: the layer only shows over its own keys, so a second range's layer does not sit frozen over the first.
-          var tIn = times[0];
-          var tOut = times[n - 1] + 1 / fps;
+          // Under motion blur it reaches half a frame past the first and the last key: those frames get their whole
+          // shutter (a layer starting on its first key was half see-through there), the frames beyond stay hidden.
+          var halfFrame = mbMode !== "none" ? 0.5 / fps : 0;
+          var tIn = times[0] - halfFrame;
+          var tOut = times[n - 1] + (halfFrame > 0 ? halfFrame : 1 / fps);
           if (tIn > layer.inPoint) layer.inPoint = tIn;
           if (tOut < layer.outPoint) layer.outPoint = tOut;
         }
@@ -750,19 +849,29 @@
             fx = addEffect(comp, layer, PIN_MATCH[pinKind], "pin");
             addedIdx = indexOfFx(fx);
             if (pinKind === "power_pin") {
-              var ep = findParam(fx, ["Expansion", "Expand"], null);
-              if (ep && args.expansion_pct > 0) {
+              var eps = expansionParams(fx);
+              if (eps.length > 0 && args.expansion_pct > 0) {
                 try {
-                  var epWant = clampToLimits(ep.prop, args.expansion_pct);
-                  ep.prop.setValue(epWant);
+                  var setTo = [];
+                  for (var ei = 0; ei < eps.length; ei++) {
+                    var epWant = clampToLimits(eps[ei].prop, args.expansion_pct);
+                    eps[ei].prop.setValue(epWant);
+                    setTo.push({ side: eps[ei].side, name: eps[ei].name, matchName: eps[ei].matchName, value: epWant });
+                  }
                   useValues = args.exact;
-                  expansion = { mode: "param", name: ep.name, matchName: ep.matchName, value: epWant };
+                  expansion = { mode: "param", params: setTo, value: setTo[0].value };
                 } catch (eEp) {
+                  // Put back what was set, so the expanded corners are not expanded twice.
+                  for (var ej = 0; ej < eps.length; ej++) {
+                    try {
+                      eps[ej].prop.setValue(0);
+                    } catch (eReset) {}
+                  }
                   look_skipped.push({ step: "power_pin_expansion", reason: "Expansion could not be set (" + String(eEp.message || eEp) + "); the corners were pushed outward instead" });
                   expansion = { mode: "values" };
                 }
               } else {
-                if (!ep && args.expansion_pct > 0) look_skipped.push({ step: "power_pin_expansion", reason: "CC Power Pin has no parameter named Expansion on this AE; the corners were pushed outward instead", param_table: paramTable(fx) });
+                if (eps.length === 0 && args.expansion_pct > 0) look_skipped.push({ step: "power_pin_expansion", reason: "CC Power Pin has no Expansion (%) parameters (Top, Left, Right, Bottom) on this AE; the corners were pushed outward instead", param_table: paramTable(fx) });
                 if (args.expansion_pct > 0) expansion = { mode: "values" };
                 else useValues = args.exact;
               }
@@ -808,6 +917,30 @@
           try {
             addEffect(comp, layer, FORCE_BLUR_MATCH, "motion_blur");
             mbOut.force_effect_index = lastEffectOf(layer, FORCE_BLUR_MATCH).propertyIndex;
+            // Centred on the frame: the track follows the middle of the plate's blur, and the
+            // effect's own default phase 0 puts the blur half a shutter ahead of it.
+            var mbAngle = 180;
+            try {
+              if (Number(comp.shutterAngle) > 0) mbAngle = Number(comp.shutterAngle);
+            } catch (eSa) {
+              mbAngle = 180;
+            }
+            var fbFx = lastEffectOf(layer, FORCE_BLUR_MATCH);
+            var shutter = [["CC Force Motion Blur-0002", 1], ["CC Force Motion Blur-0003", mbAngle], ["CC Force Motion Blur-0005", -mbAngle / 2]];
+            var shutterSet = true;
+            for (var si = 0; si < shutter.length; si++) {
+              var sp = null;
+              try {
+                sp = fbFx.property(shutter[si][0]);
+              } catch (eSp) {
+                sp = null;
+              }
+              if (sp) sp.setValue(shutter[si][1]);
+              else shutterSet = false;
+              fbFx = lastEffectOf(layer, FORCE_BLUR_MATCH);
+            }
+            mbOut.shutter = shutterSet ? { angle: mbAngle, phase: -mbAngle / 2 } : null;
+            if (!shutterSet) look_skipped.push({ step: "force_motion_blur_shutter", reason: "CC Force Motion Blur's shutter parameters were not found: its blur may not be centred on the frame" });
           } catch (eFb) {
             look_skipped.push({ step: "force_motion_blur", reason: "CC Force Motion Blur could not be added: " + String(eFb.message || eFb) });
             dropEffect(layer, FORCE_BLUR_MATCH);
@@ -873,6 +1006,8 @@
 
         result = {
           insert_comp: { id: made.comp.id, name: made.comp.name, width: made.comp.width, height: made.comp.height, duration: made.comp.duration },
+          pad_frames: padFrame > 0 ? 1 : 0,
+          shape: shapeOut,
           insert_layer: { index: layer.index, id: layer.id, name: layer.name },
           source_item: { id: got.info.item_id, name: got.info.name, kind: got.info.kind },
           pin: {
@@ -991,6 +1126,27 @@
       d.opacity = null;
     }
     d.effects = effectsOf(layer);
+    d.masks = [];
+    try {
+      var mp = layer.property("ADBE Mask Parade");
+      for (var mi = 1; mp && mi <= mp.numProperties && mi <= 20; mi++) {
+        var ma = mp.property(mi);
+        var mv = null;
+        var mf = null;
+        var mo = null;
+        try {
+          var ms = ma.property("ADBE Mask Shape").value;
+          mv = ms && ms.vertices ? ms.vertices.length : null;
+        } catch (eMs) {}
+        try {
+          mf = ma.property("ADBE Mask Feather").value;
+        } catch (eMf) {}
+        try {
+          mo = ma.property("ADBE Mask Offset").value;
+        } catch (eMo) {}
+        d.masks.push({ name: ma.name, vertices: mv, feather: mf, expansion: mo });
+      }
+    } catch (eMp) {}
     return d;
   }
 
