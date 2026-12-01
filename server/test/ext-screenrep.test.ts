@@ -44,6 +44,8 @@ import {
   type ReplacePlan,
 } from "../src/tools/ext/screenrep.js";
 import { toGray } from "../src/tools/ext/track.js";
+import { AeTrackEdgesSchema, correctQuad, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
+import { loadTrack } from "../src/tools/ext/planar.js";
 import { polygonArea } from "../src/tools/ext/region-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
@@ -68,7 +70,7 @@ afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-const tool = (name: string) => screenrepTools.find((t) => t.name === name)!;
+const tool = (name: string) => [...screenrepTools, ...trackEdgesTools].find((t) => t.name === name)!;
 const expectArg = { project_path: "<unsaved>" };
 type Out = Record<string, any>;
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -2265,6 +2267,99 @@ describe("ae_screen_replace", () => {
     expect(w.exact).toEqual(w.expanded);
     expect(out.pin).toMatchObject({ kind: "corner_pin", values_used: "exact" });
     expect(out.receipt.mismatches).toEqual([]);
+  });
+});
+
+describe("ae_track_edges", () => {
+  const lineThrough = (a: Vec2, b: Vec2) => {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Vec2, dir: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] as Vec2, inliers: 10, total: 10, rms: 0 };
+  };
+  const sides = (q: Vec2[]) => q.map((p, i) => lineThrough(p, q[(i + 1) % 4]));
+
+  it("puts a predicted quad on the sides measured: two meet at a corner, one moves it across, none keeps it", () => {
+    const pred = SCREEN.map((p) => [p[0] + 3, p[1] - 2] as Vec2);
+    const all = correctQuad(pred, sides(SCREEN), 12);
+    all.corners.forEach((p, k) => expect(dist(p, SCREEN[k])).toBeLessThan(1e-6));
+    expect(all.from).toEqual([2, 2, 2, 2]);
+    // Only the top measured: UL and UR move onto it, LR and LL stay.
+    const top = correctQuad(pred, [sides(SCREEN)[0], null, null, null], 12);
+    expect(top.from).toEqual([1, 1, 0, 0]);
+    expect(dist(top.corners[2], pred[2])).toBe(0);
+    expect(Math.abs(top.corners[0][1] - (SCREEN[0][1] + (top.corners[0][0] - SCREEN[0][0]) * ((SCREEN[1][1] - SCREEN[0][1]) / (SCREEN[1][0] - SCREEN[0][0]))))).toBeLessThan(1e-6);
+    // A side measured further than the gate is not taken.
+    const far = correctQuad(pred, sides(SCREEN.map((p) => [160 + (p[0] - 160) * 1.6, 100 + (p[1] - 100) * 1.6] as Vec2)), 12);
+    expect(far.used).toEqual([false, false, false, false]);
+    // One side: the whole quad shifted onto it, its shape kept.
+    const moved = shiftOntoSide(pred, 0, sides(SCREEN));
+    expect(dist(moved[2], [pred[2][0] + moved[0][0] - pred[0][0], pred[2][1] + moved[0][1] - pred[0][1]])).toBeLessThan(1e-9);
+    expect(shownShare(SCREEN, W, H)).toBe(1);
+    expect(shownShare(SCREEN.map((p) => [p[0] + 400, p[1]] as Vec2), W, H)).toBe(0);
+  });
+
+  it("smooths the corrections without lag: a steady drift is followed to the shot's ends, a frame's noise is not", () => {
+    // A drift of 0.2 px a frame (08's was 0.1), with every fifth frame measured 2 px off.
+    const rows = Array.from({ length: 40 }, (_, i) => {
+      const pred = SCREEN.map((p) => [p[0], p[1]] as Vec2);
+      const err = i % 5 === 2 ? 2 : 0;
+      return { pred, got: pred.map((p) => [p[0] + 0.2 * i + err, p[1]] as Vec2), from: [2, 2, 2, 2] };
+    });
+    const sm = smoothCorrections(rows, 5);
+    sm.forEach((q, i) => expect(Math.abs(q[0][0] - (SCREEN[0][0] + 0.2 * i)), `frame ${i}`).toBeLessThan(0.25));
+    expect(smoothCorrections(rows, 0)[2][0][0]).toBe(rows[2].got[0][0]);
+  });
+
+  const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_track_edges").handler(AeTrackEdgesSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+
+  it("puts a track's corners back on the surface's own sides, and follows the surface past the track's end", async () => {
+    // The track says the screen drifts (1.2 px right and 0.4 px down a frame); the frames show it still. The edges win.
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 1.2, k * 0.4) })), { track_id: "trk_te_1" });
+    saveTrack(t);
+    for (const picture of [() => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content }), () => scene(W, H, SCREEN, { sigma: 0.7, outside: 60, inside: () => 200 })]) {
+      const { out, ae } = await run({ comp_id: 1, track: { track_id: "trk_te_1" }, corners: SCREEN, ref_time: 0, start: 0, end: 0.8, isolate_layers: [{ index: 2 }], expect: expectArg }, fakeAe({ picture }));
+      expect(out.ok).toBe(true);
+      expect(out.kind).toBe("edges");
+      // Rendered on a temporary copy, removed again.
+      expect(ae.fns()).toContain("planarIsolateBegin");
+      expect(ae.fns()).toContain("planarIsolateEnd");
+      expect(out.frames_followed).toBe(3);
+      const made = loadTrack(out.track_id)!;
+      expect(made.frames.filter((f) => f.ok)).toHaveLength(9);
+      // Tracked frames within a pixel; followed ones (each frame's own measure, nothing to smooth with) within 1.5.
+      for (const f of made.frames.filter((x) => x.ok)) {
+        const q = SCREEN.map((c) => applyH(f.H!, c)!);
+        q.forEach((p, k) => expect(dist(p, SCREEN[k]), `${f.time} s corner ${k}`).toBeLessThan(f.time > 0.55 ? 1.5 : 1));
+      }
+      // The track left the outline by up to 6.3 px (frame 0.5 s): the result says so.
+      expect(out.moved.worst.max_px).toBeGreaterThan(5.5);
+      expect(out.notes.join(" ")).toMatch(/moved more than 1 px onto the surface's own sides/);
+      // The source track is left as it was.
+      expect(loadTrack("trk_te_1")!.frames).toHaveLength(6);
+    }
+  });
+
+  it("follows a green screen by its outline, and keeps the track where no side can be measured", async () => {
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 2, 0) })), { track_id: "trk_te_2" });
+    saveTrack(t);
+    const green = () => {
+      const p = scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 180 });
+      for (let i = 0; i < p.data.length; i += 4) if (p.data[i] > 100) p.data.set([60, 210, 55], i);
+      return p;
+    };
+    const { out } = await run({ comp_id: 1, track: { track_id: "trk_te_2" }, corners: SCREEN, ref_time: 0, end: 0.5 }, fakeAe({ picture: green }));
+    expect(out.ok).toBe(true);
+    expect(out.kind).toBe("outline");
+    const made = loadTrack(out.track_id)!;
+    const last = made.frames.find((f) => Math.abs(f.time - 0.5) < 1e-6)!;
+    SCREEN.forEach((c, k) => expect(dist(applyH(last.H!, c)!, c)).toBeLessThan(1));
+    // A plain wall: no side to measure, so the track is kept as it was and nothing is followed.
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const flat = await run({ comp_id: 1, track: { track_id: "trk_te_2" }, corners: SCREEN, ref_time: 0, end: 0.7 }, fakeAe({ picture: wall }));
+    expect(flat.out.ok).toBe(true);
+    expect(flat.out.frames_followed).toBe(0);
+    expect(flat.out.notes.join(" ")).toMatch(/no side of the surface clear enough to measure/);
+    const kept = loadTrack(flat.out.track_id)!.frames.find((f) => Math.abs(f.time - 0.5) < 1e-6)!;
+    expect(dist(applyH(kept.H!, SCREEN[0])!, [SCREEN[0][0] + 10, SCREEN[0][1]])).toBeLessThan(0.01);
   });
 });
 

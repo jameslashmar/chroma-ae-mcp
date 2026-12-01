@@ -320,20 +320,36 @@ const KEY_QUAD_MIN_SHARE = 0.55;
  * guesses instead caught the bezel's outer edge on the HD tablet plate, whose guesses were 33 px off: the insert sat
  * at the wrong angle. Null when the inside is not one key region; corners null when a side has too few points on a line.
  */
-export function keyQuadFit(strength: GrayImage, guesses: Vec2[]): { corners: Vec2[] | null; sides: KeyQuadSide[] } | null {
+export function keyQuadFit(strength: GrayImage, guesses: Vec2[], opts: { minShare?: number } = {}): { corners: Vec2[] | null; sides: KeyQuadSide[]; lines: Array<Line | null> } | null {
+  const minShare = opts.minShare ?? KEY_QUAD_MIN_SHARE;
   const { width: w, height: h, data: d } = strength;
   const cx = mean(guesses.map((p) => p[0]));
   const cy = mean(guesses.map((p) => p[1]));
   const inner = guesses.map((p) => [cx + (p[0] - cx) * 0.5, cy + (p[1] - cy) * 0.5] as Vec2);
-  const vals: number[] = [];
+  let vals: number[] = [];
   const xs = inner.map((p) => p[0]);
   const ys = inner.map((p) => p[1]);
   for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(h - 1, Math.ceil(Math.max(...ys))); y += 2) {
     for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(w - 1, Math.ceil(Math.max(...xs))); x += 2) vals.push(d[y * w + x]);
   }
-  if (vals.length < 50) return null;
+  // A screen leaving the frame: its middle may be out of it. The key level and the seed are then taken from the part
+  // of the quad the frame shows (its key pixels: the upper quartile, since the rest of the quad may be off the screen).
+  const shown: number[] = [];
+  let partial = false;
+  if (vals.length < 50) {
+    partial = true;
+    const gx = guesses.map((p) => p[0]);
+    const gy = guesses.map((p) => p[1]);
+    for (let y = Math.max(0, Math.floor(Math.min(...gy))); y <= Math.min(h - 1, Math.ceil(Math.max(...gy))); y += 2) {
+      for (let x = Math.max(0, Math.floor(Math.min(...gx))); x <= Math.min(w - 1, Math.ceil(Math.max(...gx))); x += 2) {
+        if (insideConvex(guesses, [x, y])) shown.push(y * w + x);
+      }
+    }
+    vals = shown.map((i) => d[i]);
+    if (vals.length < 50) return null;
+  }
   vals.sort((a, b) => a - b);
-  const keyLevel = vals[vals.length >> 1];
+  const keyLevel = vals[partial ? Math.floor(0.75 * vals.length) : vals.length >> 1];
   if (!(keyLevel > 0)) return null;
   const thr = 0.5 * keyLevel;
   // The region: flood fill from the key pixel nearest the guesses' middle.
@@ -348,6 +364,17 @@ export function keyQuadFit(strength: GrayImage, guesses: Vec2[]): { corners: Vec
           seed = y * w + x;
           break;
         }
+      }
+    }
+  }
+  if (seed < 0 && partial) {
+    let best = Infinity;
+    for (const i of shown) {
+      if (d[i] < thr) continue;
+      const dd = Math.hypot((i % w) - cx, Math.floor(i / w) - cy);
+      if (dd < best) {
+        best = dd;
+        seed = i;
       }
     }
   }
@@ -400,10 +427,16 @@ export function keyQuadFit(strength: GrayImage, guesses: Vec2[]): { corners: Vec
       const len = Math.hypot(dx, dy);
       if (len < 4) continue;
       let last: Vec2 | null = null;
+      let entered = false;
       for (let s = 0; s < reach; s += 0.5) {
         const x = from[0] + (dx / len) * s;
         const y = from[1] + (dy / len) * s;
-        if (x < 0 || y < 0 || x > w - 1 || y > h - 1) break;
+        // A ray may start off the frame (a screen leaving it, the opposite side out): it counts from where it comes in.
+        if (x < 0 || y < 0 || x > w - 1 || y > h - 1) {
+          if (entered) break;
+          continue;
+        }
+        entered = true;
         if (inRegion(x, y)) last = [x, y];
       }
       // A region that runs to the frame's border goes on past it: no outline there.
@@ -422,18 +455,18 @@ export function keyQuadFit(strength: GrayImage, guesses: Vec2[]): { corners: Vec
       const inl = pts.filter((r) => Math.abs((r[0] - p[0]) * nx + (r[1] - p[1]) * ny) <= KEY_QUAD_TOL);
       if (inl.length > bestIn.length) bestIn = inl;
     }
-    const line = pts.length >= KEY_QUAD_MIN_RAYS && bestIn.length >= Math.max(KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE * pts.length) ? fitLine(bestIn, KEY_QUAD_TOL) : null;
+    const line = pts.length >= KEY_QUAD_MIN_RAYS && bestIn.length >= Math.max(KEY_QUAD_MIN_RAYS, minShare * pts.length) ? fitLine(bestIn, KEY_QUAD_TOL) : null;
     lines.push(line);
     sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r2(line.rms) : null });
   }
-  if (lines.some((l) => !l)) return { corners: null, sides };
+  if (lines.some((l) => !l)) return { corners: null, sides, lines };
   const corners: Vec2[] = [];
   for (let i = 0; i < 4; i++) {
     const m = intersectLines(lines[(i + 3) % 4]!, lines[i]!);
-    if (!m) return { corners: null, sides };
+    if (!m) return { corners: null, sides, lines };
     corners.push(m);
   }
-  return { corners, sides };
+  return { corners, sides, lines };
 }
 
 // ---------- any surface's own straight edges ----------
@@ -837,7 +870,7 @@ export function scaleQuad(q: Vec2[], k: number): Vec2[] {
   return q.map((p) => [cx + (p[0] - cx) * k, cy + (p[1] - cy) * k] as Vec2);
 }
 
-function insideConvex(q: Vec2[], p: Vec2): boolean {
+export function insideConvex(q: Vec2[], p: Vec2): boolean {
   let sign = 0;
   for (let i = 0; i < 4; i++) {
     const a = q[i];
@@ -1525,7 +1558,7 @@ function writePng(framesDir: string, tag: string, png: PNG): string {
 
 // ---------- queue and host plumbing ----------
 
-async function queued<T>(ctx: ToolContext, label: string, opId: string, fn: () => Promise<T>): Promise<T> {
+export async function queued<T>(ctx: ToolContext, label: string, opId: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await ctx.queue.run(label, fn);
   } catch (err) {
@@ -1551,7 +1584,7 @@ function isAeBlocked(err: unknown): boolean {
   return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
 }
 
-interface CompInfo {
+export interface CompInfo {
   id: number;
   name: string;
   width: number;
@@ -1565,7 +1598,7 @@ interface CompInfo {
   layers: Array<{ index: number; id: number; name: string; locked: boolean; enabled: boolean; three_d: boolean }>;
 }
 
-async function readComp(ctx: ToolContext, opId: string, compId: number, layers: LayerSelector[] | undefined, toolName: string): Promise<CompInfo> {
+export async function readComp(ctx: ToolContext, opId: string, compId: number, layers: LayerSelector[] | undefined, toolName: string): Promise<CompInfo> {
   return readHost<CompInfo>(ctx, opId, "comp", "planarComp", { comp_id: compId, ...(layers ? { layers } : {}) }, toolName);
 }
 
@@ -1581,7 +1614,7 @@ export function toDisplay(points: Vec2[], par: number): Vec2[] {
 }
 
 /** Renders one frame of a comp, decodes it and deletes the file. */
-async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string): Promise<{ image: PNG; time: number }> {
+export async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string): Promise<{ image: PNG; time: number }> {
   const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index, framesDir, toolName });
   try {
     return { image: decodePngFile(s.path), time: s.time };
