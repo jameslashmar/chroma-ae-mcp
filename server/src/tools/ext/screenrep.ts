@@ -2687,7 +2687,10 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     // Away from the reference: the corners can be right there and the track still leave the surface's edge elsewhere, or
     // something cover it (HD plate 08: the plate's top edge 7-9 px below the track's at the shot's start, the insert's
     // top strip over the car; only the reference frame had been looked at).
-    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX);
+    // Corners that run with the surface's lines at the reference: an "edge" missed elsewhere is a row of windows.
+    const refEntry = cc.find((x) => x.time === nearT);
+    const linesAgree = refEntry?.lines_turn_deg !== undefined && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
+    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX && !(linesAgree && x.source === "edges"));
     if (astray.length) {
       const worst = astray.reduce((m, x) => (x.max_px > m.max_px ? x : m), astray[0]);
       const SIDE_NAMES = ["top", "right", "bottom", "left"];
