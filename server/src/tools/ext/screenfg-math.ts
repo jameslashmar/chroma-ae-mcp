@@ -448,9 +448,11 @@ const PLAIN_HOLD = 1.1;
 const PLAIN_PRINT_IN = 0.9;
 const PLAIN_PRINT_OUT = 1.3;
 /** The rim round a print the hold-out also takes (frame px): its antialiased edge, and a pin a pixel off. */
-const PLAIN_RIM_PX = 2;
+const PLAIN_RIM_PX = 4;
 /** A mismatch inside a print up to this share of the smallest marker is a speck of it, not something in front. */
 const PLAIN_SPECK_SHARE = 0.02;
+/** A grey piece wholly inside a print, up to this share of the smallest marker, is the marker's too (a cross's edge a pixel off along its arms on the HD tablet). */
+const PLAIN_INSIDE_SHARE = 0.25;
 /** Where in the clean look a pixel is also compared (patch px, about 1.4 frame px each on the HD TV): up to 1.5 either way. */
 const PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
 /**
@@ -459,7 +461,7 @@ const PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
  * as thin lines). Each pixel adds at most PLAIN_ALIGN_CAP, so a face in front of a marker weighs the same at every
  * shift; a shift is taken only when it matches at least PLAIN_ALIGN_GAIN better than none.
  */
-const PLAIN_ALIGN_PX = 4;
+const PLAIN_ALIGN_PX = 6;
 const PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
 const PLAIN_ALIGN_GAIN = 0.05;
 /** The marker's own disk (radii) the shift is judged over: its print and a little of its rim. */
@@ -473,6 +475,10 @@ const PLAIN_ALIGN_DISK = 1.15;
 const PLAIN_FRINGE_DIST = 50;
 /** What stands in front runs on over a marker's matching pixels while the frame steps by at most this much (0..255) between neighbours. */
 const PLAIN_SMOOTH_STEP = 8;
+/** What stands in front seeds that only when this many of its px lie off the print and off the pins' edge band (a share of the screen each side: the bezel there, where the pins are a few px out, ran on through a whole cross on the lifting HD tablet). */
+const PLAIN_EDGE_BAND = 0.015;
+/** (see above) */
+const PLAIN_SEED_OUT_PX = 12;
 /** A fringe pixel is held out only with nothing in front within this many px. */
 const PLAIN_FRINGE_GUARD_PX = 3;
 const PLAIN_FRINGE_PX = 3;
@@ -904,6 +910,10 @@ function printOf(m: Disc & { patch: Uint8Array }, key: KeyColour): { mask: Uint8
   const n = PLAIN_PATCH;
   const non = new Uint8Array(n * n);
   for (let k = 0; k < n * n; k++) {
+    // On the screen only: past its edge is the bezel, which a corner marker touches (the HD tablet's crosses then
+    // ran on into it and borrowed the middle one's shape, a few px off theirs).
+    const q = patchToUnit(m, k % n, Math.floor(k / n));
+    if (q[0] < 0 || q[0] > 1 || q[1] < 0 || q[1] > 1) continue;
     if (excessOf(m.patch[k * 3] / 255, m.patch[k * 3 + 1] / 255, m.patch[k * 3 + 2] / 255, key.dom) < 0.5 * key.excess) non[k] = 1;
   }
   const mask = new Uint8Array(n * n);
@@ -1133,6 +1143,10 @@ export function plainMarkerHoldout(
   // Pixels that could be a speck of a marker: on its print, its clean look known there, grey (no colour of their own)
   // and near that look.
   const speckable = new Uint8Array(w * h);
+  // Pixels on a print with no colour of their own (grey, black, white, a tinted black), matching or not.
+  const greyIn = new Uint8Array(w * h);
+  // Pixels by the pins' edge, where the bezel shows when the pins are a few px out.
+  const band = new Uint8Array(w * h);
   const toUnit = invertH(toFrame);
   const shifts: Array<[number, number]> = [];
   let kept = 0;
@@ -1153,6 +1167,7 @@ export function plainMarkerHoldout(
         // and a hold-out there cuts a hole the insert does not fill.
         const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
         if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
+        if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
         const q = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
         if (!q) continue;
         const rr = discDist(m, q);
@@ -1188,6 +1203,7 @@ export function plainMarkerHoldout(
           zoneHere++;
         }
         if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
+        if (inZone && !ownColour) greyIn[i] = 1;
         if (marker && inZone) {
           alpha[i] = 255;
           if (ownColour) byFringe[i] = 1;
@@ -1201,8 +1217,12 @@ export function plainMarkerHoldout(
   // edge a pixel off, a fleck of dust), is the marker's: what stands in front of one reaches past its print, is
   // bigger, or has a colour (a sliver of skin cut off by the print's edge was painted out on the TV plate).
   const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  const insideMax = Math.max(4, PLAIN_INSIDE_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
   for (const blob of blobsOf(front, w, h)) {
-    if (blob.length > speckMax || blob.some((i) => !zone[i] || !speckable[i])) continue;
+    const speck = blob.length <= speckMax && blob.every((i) => zone[i] && speckable[i]);
+    // Or a grey piece wholly inside a print: what stands in front reaches past it (a finger, hair, a door frame).
+    const inside = blob.length <= insideMax && blob.every((i) => zone[i] && greyIn[i]);
+    if (!speck && !inside) continue;
     for (const i of blob) {
       front[i] = 0;
       alpha[i] = 255;
@@ -1212,8 +1232,15 @@ export function plainMarkerHoldout(
   // checker matches its white quarters and mismatches only its black ones, so on the TV plate the door frame was cut
   // where it crossed a white quarter. The print's own edges are steps in the frame; a door frame's are not.
   const queue: number[] = [];
-  // From what stands over a print only (a glare's haze or the bezel beside one is no seed).
-  for (let i = 0; i < w * h; i++) if (front[i] && zone[i]) queue.push(i);
+  // From what stands over a print and reaches past it (a door frame, a finger, hair): a glare's haze or the bezel
+  // beside one never touches the print, and a print's own edge a pixel off stays inside it, and once seeded ran on
+  // through the whole of a cross's even black on the HD tablet.
+  for (const blob of blobsOf(front, w, h)) {
+    let out = 0;
+    for (const i of blob) if (!zone[i] && !band[i]) out++;
+    if (out < PLAIN_SEED_OUT_PX) continue;
+    for (const i of blob) if (zone[i]) queue.push(i);
+  }
   for (let qi = 0; qi < queue.length; qi++) {
     const p = queue[qi];
     const x = p % w;
