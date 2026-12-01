@@ -64760,6 +64760,123 @@ var init_patchfit = __esm({
   }
 });
 
+// src/tools/ext/perspective-math.ts
+function rectVectors(corners) {
+  if (corners.length !== 4) return null;
+  const [ul, ur, lr, ll] = corners;
+  const m1 = [ul[0], ul[1], 1];
+  const m2 = [ur[0], ur[1], 1];
+  const m3 = [ll[0], ll[1], 1];
+  const m4 = [lr[0], lr[1], 1];
+  const k2 = dot3(cross3(m1, m4), m3) / dot3(cross3(m2, m4), m3);
+  const k3 = dot3(cross3(m1, m4), m2) / dot3(cross3(m3, m4), m2);
+  if (!Number.isFinite(k2) || !Number.isFinite(k3)) return null;
+  return {
+    n2: [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]],
+    n3: [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]]
+  };
+}
+function aspectAtFocal(v, principal, f) {
+  const [u0, v0] = principal;
+  const q = (n) => ((n[0] - u0 * n[2]) ** 2 + (n[1] - v0 * n[2]) ** 2) / (f * f) + n[2] * n[2];
+  return Math.sqrt(q(v.n2) / q(v.n3));
+}
+function focalForAspect(v, principal, aspect, lo, hi) {
+  const g = (f) => Math.log(aspectAtFocal(v, principal, f) / aspect);
+  let a = lo;
+  let b = hi;
+  let ga = g(a);
+  const gb2 = g(b);
+  if (!Number.isFinite(ga) || !Number.isFinite(gb2) || ga * gb2 > 0) return null;
+  for (let i = 0; i < 60; i++) {
+    const m = Math.sqrt(a * b);
+    const gm = g(m);
+    if (ga * gm <= 0) b = m;
+    else {
+      a = m;
+      ga = gm;
+    }
+  }
+  return Math.sqrt(a * b);
+}
+function solvePerspective2(quads, principal, frameWidth, knownAspect) {
+  const vs = quads.flatMap((q) => {
+    const v = rectVectors(q.corners);
+    return v ? [{ time: q.time, v }] : [];
+  });
+  if (!vs.length) return null;
+  const diag = Math.hypot(2 * principal[0], 2 * principal[1]);
+  const lo = 0.3 * diag;
+  const hi = 8 * diag;
+  const spreadAt = (f) => {
+    const as = vs.map((x) => aspectAtFocal(x.v, principal, f)).filter((a) => Number.isFinite(a) && a > 0);
+    if (!as.length) return { spread: Infinity, med: NaN, as };
+    const s = as.slice().sort((a, b) => a - b);
+    return { spread: s[s.length - 1] / s[0] - 1, med: s[s.length >> 1], as };
+  };
+  const N = 160;
+  let bestF = 0;
+  let best = Infinity;
+  const curve = [];
+  for (let i = 0; i <= N; i++) {
+    const f = lo * Math.pow(hi / lo, i / N);
+    const s = spreadAt(f).spread;
+    curve.push(s);
+    if (s < best) {
+      best = s;
+      bestF = f;
+    }
+  }
+  const ends = Math.min(curve[0], curve[N]);
+  let focal;
+  let source;
+  if (vs.length >= 3 && Number.isFinite(best) && best < 0.5 * ends && bestF > lo * 1.05 && bestF < hi / 1.05) {
+    focal = bestF;
+    source = "frames";
+  } else if (knownAspect && knownAspect > 0) {
+    const fs72 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs72.length) {
+      focal = fs72[fs72.length >> 1];
+      source = "known_aspect";
+    } else {
+      focal = Math.max(1, frameWidth);
+      source = "assumed";
+    }
+  } else {
+    focal = Math.max(1, frameWidth);
+    source = "assumed";
+  }
+  const at = spreadAt(focal);
+  const per = vs.map((x) => ({ time: x.time, aspect: aspectAtFocal(x.v, principal, focal) }));
+  let worst = null;
+  for (const p of per) if (!worst || Math.abs(Math.log(p.aspect / at.med)) > Math.abs(Math.log(worst.aspect / at.med))) worst = p;
+  const rangeAt = (f) => spreadAt(f).med;
+  const range = source === "assumed" ? [rangeAt(focal / 2), rangeAt(focal * 2)].sort((a, b) => a - b) : [at.med, at.med];
+  const known = source !== "assumed";
+  return {
+    frames: vs.length,
+    focal_px: known ? focal : null,
+    focal_source: source,
+    aspect: at.med,
+    aspect_range: range,
+    aspect_spread: at.spread,
+    consistent: at.spread <= PERSPECTIVE_CONSISTENT,
+    fov_h_deg: known ? 2 * Math.atan(frameWidth / 2 / focal) * 180 / Math.PI : null,
+    focal_mm_full_frame: known ? focal * 36 / frameWidth : null,
+    worst,
+    per_frame: per
+  };
+}
+var cross3, dot3, PERSPECTIVE_CONSISTENT;
+var init_perspective_math = __esm({
+  "src/tools/ext/perspective-math.ts"() {
+    "use strict";
+    cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    PERSPECTIVE_CONSISTENT = 0.03;
+  }
+});
+
 // src/tools/ext/screenrep.ts
 function cornerPeak(gr, cx, cy, r) {
   const { width: w, height: h, gx, gy } = gr;
@@ -64883,6 +65000,138 @@ function snapQuad(gray, guesses, o) {
   });
   return { corners, sides };
 }
+function keyQuadFit(strength, guesses) {
+  const { width: w, height: h, data: d } = strength;
+  const cx = mean2(guesses.map((p) => p[0]));
+  const cy = mean2(guesses.map((p) => p[1]));
+  const inner = guesses.map((p) => [cx + (p[0] - cx) * 0.5, cy + (p[1] - cy) * 0.5]);
+  const vals = [];
+  const xs = inner.map((p) => p[0]);
+  const ys = inner.map((p) => p[1]);
+  for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(h - 1, Math.ceil(Math.max(...ys))); y += 2) {
+    for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(w - 1, Math.ceil(Math.max(...xs))); x += 2) vals.push(d[y * w + x]);
+  }
+  if (vals.length < 50) return null;
+  vals.sort((a, b) => a - b);
+  const keyLevel = vals[vals.length >> 1];
+  if (!(keyLevel > 0)) return null;
+  const thr = 0.5 * keyLevel;
+  const region = new Uint8Array(w * h);
+  let seed = -1;
+  for (let r = 0; r < 60 && seed < 0; r++) {
+    for (let dy = -r; dy <= r && seed < 0; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = Math.round(cx) + dx;
+        const y = Math.round(cy) + dy;
+        if (x >= 0 && y >= 0 && x < w && y < h && d[y * w + x] >= thr) {
+          seed = y * w + x;
+          break;
+        }
+      }
+    }
+  }
+  if (seed < 0) return null;
+  const stack = [seed];
+  region[seed] = 1;
+  while (stack.length) {
+    const p = stack.pop();
+    const x = p % w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || region[q] || d[q] < thr) continue;
+      region[q] = 1;
+      stack.push(q);
+    }
+  }
+  const inRegion2 = (x, y) => {
+    const xi = Math.round(x);
+    const yi = Math.round(y);
+    return xi >= 0 && yi >= 0 && xi < w && yi < h && region[yi * w + xi] === 1;
+  };
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const reach = 2 * Math.max(...guesses.map((p, i) => Math.hypot(guesses[(i + 1) % 4][0] - p[0], guesses[(i + 1) % 4][1] - p[1])));
+  const rnd = (() => {
+    let a = 2654435769 >>> 0;
+    return () => {
+      a = a + 1831565813 >>> 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  })();
+  const sides = [];
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = guesses[i];
+    const b = guesses[(i + 1) % 4];
+    const c = guesses[(i + 2) % 4];
+    const e = guesses[(i + 3) % 4];
+    const pts = [];
+    for (let k = 0; k < KEY_QUAD_RAYS; k++) {
+      const t = (1 - KEY_QUAD_SPAN) / 2 + KEY_QUAD_SPAN * (k + 0.5) / KEY_QUAD_RAYS;
+      const onSide = lerp(a, b, t);
+      const opposite = lerp(e, c, t);
+      const from = lerp(onSide, opposite, 0.9);
+      const dx = onSide[0] - opposite[0];
+      const dy = onSide[1] - opposite[1];
+      const len = Math.hypot(dx, dy);
+      if (len < 4) continue;
+      let last = null;
+      for (let s = 0; s < reach; s += 0.5) {
+        const x = from[0] + dx / len * s;
+        const y = from[1] + dy / len * s;
+        if (x < 0 || y < 0 || x > w - 1 || y > h - 1) break;
+        if (inRegion2(x, y)) last = [x, y];
+      }
+      if (last && last[0] >= 1 && last[1] >= 1 && last[0] <= w - 2 && last[1] <= h - 2) pts.push([last[0] + dx / len * 0.25, last[1] + dy / len * 0.25]);
+    }
+    let bestIn = [];
+    for (let it = 0; it < 300 && pts.length >= 2; it++) {
+      const p = pts[Math.floor(rnd() * pts.length)];
+      const q = pts[Math.floor(rnd() * pts.length)];
+      const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (ll < 8) continue;
+      const nx = -(q[1] - p[1]) / ll;
+      const ny = (q[0] - p[0]) / ll;
+      const inl = pts.filter((r) => Math.abs((r[0] - p[0]) * nx + (r[1] - p[1]) * ny) <= KEY_QUAD_TOL);
+      if (inl.length > bestIn.length) bestIn = inl;
+    }
+    const line = pts.length >= KEY_QUAD_MIN_RAYS && bestIn.length >= Math.max(KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE * pts.length) ? fitLine(bestIn, KEY_QUAD_TOL) : null;
+    lines.push(line);
+    sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r213(line.rms) : null });
+  }
+  if (lines.some((l) => !l)) return { corners: null, sides };
+  const corners = [];
+  for (let i = 0; i < 4; i++) {
+    const m = intersectLines(lines[(i + 3) % 4], lines[i]);
+    if (!m) return { corners: null, sides };
+    corners.push(m);
+  }
+  return { corners, sides };
+}
+function perspectiveOut(p) {
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    frames: p.frames,
+    focal_px: p.focal_px === null ? null : Math.round(p.focal_px),
+    focal_source: p.focal_source,
+    fov_h_deg: p.fov_h_deg === null ? null : Math.round(p.fov_h_deg * 10) / 10,
+    focal_mm_full_frame: p.focal_mm_full_frame === null ? null : Math.round(p.focal_mm_full_frame * 10) / 10,
+    aspect: r314(p.aspect),
+    ...p.focal_source === "assumed" ? { aspect_range: [r314(p.aspect_range[0]), r314(p.aspect_range[1])] } : {},
+    ...p.frames >= 3 ? { aspect_spread_pct: Math.round(p.aspect_spread * 1e3) / 10, consistent: p.consistent, ...p.worst ? { worst: { time: Math.round(p.worst.time * 1e4) / 1e4, aspect: r314(p.worst.aspect) } } : {} } : {}
+  };
+}
+function perspectiveNotes(p, insertAspect) {
+  const notes = [];
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  if (p.focal_source === "frames") notes.push(`The corners over ${p.frames} frames agree on one lens: ${Math.round(p.focal_px)} px (${Math.round(p.fov_h_deg * 10) / 10} degrees across, ${Math.round(p.focal_mm_full_frame)} mm full-frame), at which the surface is ${r314(p.aspect)} wide for 1 high.`);
+  else if (p.focal_source === "known_aspect") notes.push(`With the surface ${r314(insertAspect)} wide for 1 high, the lens is ${Math.round(p.focal_px)} px (${Math.round(p.fov_h_deg * 10) / 10} degrees across, ${Math.round(p.focal_mm_full_frame)} mm full-frame).`);
+  else notes.push(`The corners do not tell the lens (one pair of sides runs nearly parallel in every frame): at a normal lens the surface is ${r314(p.aspect)} wide for 1 high, ${r314(p.aspect_range[0])}-${r314(p.aspect_range[1])} for half to double that focal length. Give insert_aspect when the panel's ratio is known.`);
+  if (p.frames >= 3 && !p.consistent) notes.push(`The corners do not hold as one rectangle over the shot: their proportions drift ${Math.round(p.aspect_spread * 1e3) / 10}% (over ${Math.round(PERSPECTIVE_CONSISTENT * 100)}% is more than a track's noise), worst at ${Math.round(p.worst.time * 100) / 100} s. A corner is off, or the track slips there.`);
+  if (insertAspect && p.focal_source === "frames" && Math.abs(p.aspect / insertAspect - 1) > PERSPECTIVE_ASPECT_NOTE) notes.push(`The insert is ${r314(insertAspect)} wide for 1 high but the corners make the surface ${r314(p.aspect)}: either a corner is off or the insert would be stretched ${Math.round(Math.abs(p.aspect / insertAspect - 1) * 100)}%.`);
+  return notes;
+}
 function nearestCommonRatio(aspect) {
   let best = null;
   let bestErr = Infinity;
@@ -64912,8 +65161,8 @@ function estimateAspect(corners, principal) {
     edge_ratio: edgeRatio,
     common_ratio: nearestCommonRatio(edgeRatio)
   });
-  const k2 = dot3(cross3(m1, m4), m3) / dot3(cross3(m2, m4), m3);
-  const k3 = dot3(cross3(m1, m4), m2) / dot3(cross3(m3, m4), m2);
+  const k2 = dot32(cross32(m1, m4), m3) / dot32(cross32(m2, m4), m3);
+  const k3 = dot32(cross32(m1, m4), m2) / dot32(cross32(m3, m4), m2);
   if (!Number.isFinite(k2) || !Number.isFinite(k3)) return plain2("edge_lengths");
   const n2 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]];
   const n3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]];
@@ -65582,11 +65831,35 @@ async function screenCorners(ctx, args) {
         }
       }
       const snap3 = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer, patchSize: patchImg, edgeImage });
+      let outline2 = null;
+      if (edgeImage && edgeUsed2 === "key") {
+        outline2 = keyQuadFit(edgeImage, guesses.map(toImg));
+        if (outline2?.corners && quadCheck(outline2.corners).ok) {
+          const share = Math.min(...outline2.sides.map((x) => x.inliers / Math.max(1, x.found)));
+          const rms = Math.max(...outline2.sides.map((x) => x.rms_px ?? 9));
+          snap3.corners = snap3.corners.map((c, i) => {
+            const p = outline2.corners[i];
+            const patch = extractPatch(gray, p[0], p[1], patchImg);
+            const std = patch ? makeTemplate2(patch).std : null;
+            return {
+              ...c,
+              snapped: p,
+              method: "key_outline",
+              shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]),
+              competing_share: 0,
+              template_std: std,
+              trackable: std !== null && std >= 3,
+              confidence: r213(clamp5(0.55 + 0.4 * Math.min(1, share / 0.9) - 0.1 * Math.max(0, rms - 1), 0, 0.97))
+            };
+          });
+        }
+      }
       await yieldLoop7();
       const snapped3 = snap3.corners.map((c) => toComp(c.snapped));
       const points3 = quadCheck(snapped3).ok ? suggestPoints(gray, snapped3, { scale: scale3, count: args.point_count, patchSize: args.pattern_size }) : [];
       let excursions3 = null;
       let trackNote2 = null;
+      const quads2 = quadCheck(snapped3).ok ? [{ time: refTime, corners: snapped3 }] : [];
       if (trackData) {
         const based = relativeTo(trackData, refTime);
         const refFrame = frameAt(based, refTime);
@@ -65594,9 +65867,17 @@ async function screenCorners(ctx, args) {
           trackNote2 = `The track has no solved motion at ${r213(refTime)} s, so the corners could not be followed; pass a ref_time inside the track.`;
         } else {
           excursions3 = cornerExcursions(based, quadCheck(snapped3).ok ? snapped3 : guesses, [comp2.width, comp2.height]);
+          if (quads2.length) {
+            const ok = based.frames.filter((fr) => fr.ok && fr.H && Math.abs(fr.time - refTime) > 1e-6);
+            const pick5 = ok.length <= PERSPECTIVE_FRAMES - 1 ? ok : Array.from({ length: PERSPECTIVE_FRAMES - 1 }, (_, k) => ok[Math.round(k * (ok.length - 1) / (PERSPECTIVE_FRAMES - 2))]);
+            for (const fr of pick5) {
+              const q = snapped3.map((c) => applyH(fr.H, c));
+              if (q.every((p) => p !== null) && quadCheck(q).ok) quads2.push({ time: fr.time, corners: q });
+            }
+          }
         }
       }
-      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2 };
+      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads2 };
     };
     let analysed;
     try {
@@ -65605,8 +65886,8 @@ async function screenCorners(ctx, args) {
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage12(err), temp, checkpoint, sessionFields } };
     }
-    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed } = analysed;
-    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, temp, checkpoint, sessionFields };
+    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads } = analysed;
+    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads, temp, checkpoint, sessionFields };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -65634,8 +65915,10 @@ async function screenCorners(ctx, args) {
   const par = parOf(comp.pixel_aspect);
   const principal = [comp.width / 2 * par, comp.height / 2];
   const est = quad.ok ? estimateAspect(toDisplay(snapped, par), principal) : null;
+  const persp = ran.quads.length ? solvePerspective2(ran.quads.map((q) => ({ time: q.time, corners: toDisplay(q.corners, par) })), principal, comp.width * par, args.insert_aspect) : null;
   const parNote = par !== 1 ? `The comp's pixels are not square (pixel aspect ${r312(par)}): the aspect was worked out as the screen shows; the corners and px are comp pixels.` : null;
-  const sidesToDraw = snap.sides.map((s, i) => {
+  const outlined = snap.corners.every((c) => c.method === "key_outline");
+  const sidesToDraw = outlined ? snapped.map((p, i) => [p, snapped[(i + 1) % 4]]) : snap.sides.map((s, i) => {
     if (!s.line) return null;
     const proj = (p) => {
       const t = (p[0] - s.line.c[0]) * s.line.dir[0] + (p[1] - s.line.c[1]) * s.line.dir[1];
@@ -65696,6 +65979,8 @@ async function screenCorners(ctx, args) {
   }
   if (points.length < 4) notes.push(`Only ${points.length} trackable point${points.length === 1 ? "" : "s"} found on the plane: the surface is flat or low in contrast. Track the corners, or add marks.`);
   if (ran.trackNote) notes.push(ran.trackNote);
+  if (persp) notes.push(...perspectiveNotes(persp, args.insert_aspect));
+  if (ran.outline && !ran.outline.corners) notes.push(`The key screen's outline did not give four sides (outline points on a line per side: ${ran.outline.sides.map((x) => `${x.inliers}/${x.found}`).join(", ")}): the corners come from the scan near the guesses. Check the preview, or guess again on a frame where the screen's edges are clear.`);
   if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r213(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
   if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
@@ -65728,6 +66013,8 @@ async function screenCorners(ctx, args) {
       ...est.common_ratio ? { nearest_common_ratio: est.common_ratio.name } : {},
       ...args.insert_aspect !== void 0 ? { given: args.insert_aspect, use: args.insert_aspect } : { use: r312(est.aspect) }
     } : { error: "The snapped corners do not make a quad, so no aspect was estimated." },
+    ...persp ? { perspective: perspectiveOut(persp) } : {},
+    ...ran.outline ? { outline: { used: snap.corners[0].method === "key_outline", sides: ran.outline.sides } } : {},
     ...excursions ? { track: excursions } : {},
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
@@ -65931,8 +66218,17 @@ async function measureLook(ctx, p) {
       p95s.push(stats.values[2]);
       p98s.push(stats.values[3]);
       whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
-      const sk = sampleKey(snap.image, quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]));
-      if (sk && isKeyHue(sk.rgb)) keyFrames++;
+      const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
+      const sk = sampleKey(snap.image, quadImg);
+      if (sk && isKeyHue(sk.rgb)) {
+        keyFrames++;
+        const fit = keyQuadFit(keyStrength(snap.image, sk, [0, 0, snap.image.width, snap.image.height]), quadImg);
+        if (fit?.corners) {
+          const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
+          const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
+          (out.corner_check ??= []).push({ time: r410(t), max_px: r213(Math.max(...per)), per_corner: per.map(r213), measured: measured.map((m) => [r213(m[0]), r213(m[1])]) });
+        }
+      }
       out.per_frame.push({ time: r410(t), p02: r410(stats.values[0]), p50: r410(stats.values[1]), p98: r410(stats.values[3]), visible_share: r312(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
@@ -66094,6 +66390,20 @@ async function screenReplace(ctx, args) {
         maxSeconds: args.max_seconds,
         trimmed: planned.trimmed
       });
+    }
+    const cc = measure3?.corner_check ?? [];
+    if (cc.length && !args.allow_corner_offset) {
+      const near11 = cc.reduce((b, x) => Math.abs(x.time - refTime2) < Math.abs(b.time - refTime2) ? x : b, cc[0]);
+      if (near11.max_px > CORNER_OFF_PX2) {
+        const H = frameAt(based2, near11.time)?.H;
+        const Hi = H ? invertH(H) : null;
+        const atRef = Hi ? near11.measured.map((p) => applyH(Hi, p)) : null;
+        const suggest = atRef && atRef.every((p) => p !== null) ? atRef.map((p) => [r213(p[0]), r213(p[1])]) : null;
+        throw new PlanarError(
+          "refused",
+          `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r213(near11.time)} s (UL, UR, LR, LL: ${near11.per_corner.join(", ")} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r213(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") + "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+        );
+      }
     }
     let shapePoly2 = null;
     if (args.shape === "track") {
@@ -66373,6 +66683,7 @@ async function screenReplace(ctx, args) {
         plate_white_share: measure2.white_share === null ? null : r312(measure2.white_share),
         plate_p95: measure2.p95 === null ? null : r410(measure2.p95),
         edge: measure2.edge,
+        ...measure2.corner_check?.length ? { corner_check: { frames: measure2.corner_check.length, max_px: Math.max(...measure2.corner_check.map((x) => x.max_px)), per_frame: measure2.corner_check.map((x) => ({ time: x.time, max_px: x.max_px })) } } : {},
         insert: measure2.insert,
         per_frame: measure2.per_frame.slice(0, 100),
         skipped: measure2.skipped.slice(0, 50),
@@ -66389,7 +66700,7 @@ async function screenReplace(ctx, args) {
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
 }
-var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, cross3, dot3, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs55, path52, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, CORNER_OFF_PX2, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross32, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -66409,6 +66720,7 @@ var init_screenrep = __esm({
     init_png_utils();
     init_region_math();
     init_screen_track();
+    init_perspective_math();
     init_session();
     init_track();
     init_write_runner();
@@ -66432,8 +66744,16 @@ var init_screenrep = __esm({
     };
     mean2 = (a) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
     MIN_CORNER_SCORE = 30;
-    cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    KEY_QUAD_TOL = 1.5;
+    KEY_QUAD_RAYS = 48;
+    KEY_QUAD_SPAN = 0.8;
+    KEY_QUAD_MIN_RAYS = 10;
+    KEY_QUAD_MIN_SHARE = 0.55;
+    CORNER_OFF_PX2 = 4;
+    PERSPECTIVE_FRAMES = 9;
+    PERSPECTIVE_ASPECT_NOTE = 0.05;
+    cross32 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    dot32 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     COMMON_RATIOS = [
       ["1:1", 1],
       ["5:4", 5 / 4],
@@ -66494,6 +66814,7 @@ var init_screenrep = __esm({
       name: external_exports.string().min(1).max(190).optional().describe("Base name. The comp and layer are called '<name> INSERT' (the reflections '<name> reflections'). Default: the insert's name."),
       fit: external_exports.enum(["fill", "fit"]).default("fill").describe("fill: the insert covers the whole screen and the overflow is cropped. fit: the whole insert is shown with empty bars. Either way it keeps its proportions."),
       insert_aspect: external_exports.number().min(0.1).max(10).optional().describe("The screen's real width / height (16/9 = 1.778). Default: estimated from the corners in perspective (see ae_screen_corners), which is an estimate; give it when you know the panel's ratio."),
+      allow_corner_offset: external_exports.boolean().default(false).describe("On a green or blue screen the corners are checked against the screen's own outline on the measured frames, and the call is refused when they are more than 4 px off (the insert would sit at the wrong angle). True pins to the corners as given."),
       insert_start: external_exports.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
       plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
       pin: external_exports.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -66538,7 +66859,7 @@ var init_screenrep = __esm({
     screenrepTools = [
       {
         name: "ae_screen_corners",
-        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
+        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: on a green or blue screen, its corners come from its own outline wherever the guesses are (the connected key region, each side fitted by RANSAC across its middle, so markers, a glare or a hand at the edge and the display's rounded corners do not bend it). Otherwise each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. With `track`, the corners are carried over the shot and read as fSpy reads vanishing lines (`perspective`): the lens (focal px, field of view, full-frame mm) when the frames or a known insert_aspect tell it, the surface's true width over height, and whether the corners hold as one rectangle over the shot. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
         schema: AeScreenCornersSchema,
         handler: async (args, ctx) => {
           try {

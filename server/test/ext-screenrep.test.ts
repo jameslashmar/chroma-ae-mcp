@@ -1837,6 +1837,38 @@ describe("ae_screen_replace", () => {
     expect(out.notes.join(" ")).toMatch(/key colour on the measured frames/);
   });
 
+  it("refuses corners a key screen's own outline puts elsewhere (the insert would sit at the wrong angle), and names the right ones", async () => {
+    storeTrack("trk_sr_off");
+    const green = () => {
+      const p = scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 180 });
+      for (let i = 0; i < p.data.length; i += 4) {
+        if (p.data[i] > 100) {
+          p.data[i] = 60;
+          p.data[i + 1] = 210;
+          p.data[i + 2] = 55;
+        }
+      }
+      return p;
+    };
+    // The top two corners 12 px out to the sides, as the HD tablet's were.
+    const off = SCREEN.map((p, k) => (k === 0 ? [p[0] - 12, p[1]] : k === 1 ? [p[0] + 12, p[1]] : p)) as Vec2[];
+    const bad = await run(base("trk_sr_off", { corners: off }), fakeAe({ picture: green }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/key screen's own corners/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    // The message names the screen's own corners at ref_time: within a pixel of the scene's.
+    const named = JSON.parse(/are (\[\[.*?\]\]);/.exec(bad.out.message)![1]) as Vec2[];
+    named.forEach((p, k) => expect(Math.hypot(p[0] - SCREEN[k][0], p[1] - SCREEN[k][1])).toBeLessThan(1.5));
+    // Asked for, it pins to the corners as given.
+    const forced = await run(base("trk_sr_off", { corners: off, allow_corner_offset: true }), fakeAe({ picture: green }));
+    expect(forced.out.ok).toBe(true);
+    // The right corners pass, and the result says how close they are.
+    const good = await run(base("trk_sr_off"), fakeAe({ picture: green }));
+    expect(good.out.ok).toBe(true);
+    // (The fake renders one still picture while the track turns the screen: only the reference frame is the screen.)
+    expect(good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0).max_px).toBeLessThan(1.5);
+  });
+
   it("measures the plate, writes in one guarded call, reads back separately, and writes the before / after sheet", async () => {
     storeTrack("trk_sr_1");
     const { out, ae } = await run(base("trk_sr_1"));
