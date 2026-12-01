@@ -1448,6 +1448,20 @@ async function main() {
         `${j.frames_ok}/${j.frames} frames ${j.first_time}-${j.last_time} s; shared ${j.join?.shared_frames}; disagreement ${js(j.join?.disagreement_px, 80)}; ${why(j)}`
       );
     }
+    // ae_track_edges: the track's corners put on the plate's own sides frame by frame (a short range), saved as a new track.
+    {
+      const te = typeof planarTrack === "string" ? await call("ae_track_edges", { comp_id: PL, track: { track_id: planarTrack }, corners: [[120, 70], [360, 70], [360, 200], [120, 200]], ref_time: 0, start: 0, end: 0.12, follow: false }) : { ok: false, message: "no track" };
+      check(
+        "ae_track_edges (a track's corners measured on the plate's own sides)",
+        te.ok === true && typeof te.track_id === "string" && te.frames_measured >= 3 && Array.isArray(te.corners) && te.corners.length === 4,
+        `${te.frames_measured} frames measured (${te.kind}), moved ${js(te.moved, 80)}; ${why(te)}`
+      );
+    }
+    // ae_photoshop_fill: a still that is not there is refused before Photoshop is started.
+    {
+      const pf = await call("ae_photoshop_fill", { file: path.join(os.tmpdir(), "chroma-smoke-no-such-still.png"), polygons: [[[0, 0], [10, 0], [10, 10]]], user_confirmed: true });
+      check("ae_photoshop_fill (a missing still refused, Photoshop not started)", pf.ok === false && pf.error === "not_found", why(pf));
+    }
     // A small budget stops with a continue id; the continue finishes the track.
     r = await call("ae_track_multi", { comp_id: PL, auto_points: { region: wholePlate, count: 4 }, ref_time: 0, start: 0, end: 0.2, max_frames: 3, preview: false });
     if (r.ok && r.complete === false && r.continue_track_id) {
