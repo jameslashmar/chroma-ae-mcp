@@ -527,6 +527,20 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(ho.alpha[px(0.7, 0.7, -0.1, 0.5)]).toBe(0);
   });
 
+  it("follows a marker given by place out to its own print when its radius is given too small", () => {
+    const frames3 = [scene(marks), scene(marks), scene(marks)].map((img) => ({ img, inside, toFrame }));
+    // Given at 0.6 of its reach: its print ran past 1.3 radii, was taken for something joined to it, and dropped.
+    const given = findPlainMarkers(frames3, k, [{ u: 0.3, v: 0.3, r: 0.6 * R }]);
+    expect(given).toHaveLength(1);
+    expect(given[0].r).toBeGreaterThan(0.95 * R);
+    expect(given[0].r).toBeLessThan(1.1 * R);
+    const ho = plainMarkerHoldout(scene(marks), toFrame, given, k);
+    // The whole print held out, not only its middle; the other marker, not given, left alone.
+    expect(ho.alpha[px(0.3, 0.3, -0.1, 0.5)]).toBe(255);
+    expect(ho.alpha[px(0.3, 0.3, 0.6, -0.6)]).toBe(255);
+    expect(ho.alpha[px(0.7, 0.7, -0.1, 0.5)]).toBe(0);
+  });
+
   it("holds a marker out where it is on a frame whose pins are a few px off", () => {
     const found = find([scene(marks), scene(marks), scene(marks)]);
     expect(found).toHaveLength(2);

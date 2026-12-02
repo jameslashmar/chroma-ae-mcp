@@ -61,6 +61,7 @@ import {
   findPlainMarkers,
   plainMarkerHoldout,
   plainMarkerPaint,
+  PLAIN_GIVEN_GROW,
   unitToQuad,
   type PlainMarker,
   hueSat,
@@ -115,7 +116,7 @@ export const AeScreenForegroundSchema = z.object({
       z.object({
         at: z.array(z.array(z.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
         time: z.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
-        radius_px: z.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20."),
+        radius_px: z.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (a cross's arm tip; a square checker's corner, 1.41 times its half width; a little over). A print reaching further is followed out to 2.5 times this. Default 20."),
       }),
     ])
     .default("auto")
@@ -1007,6 +1008,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
           return q && e ? [{ u: q[0], v: q[1], r: Math.max(0.005, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
         });
         plain = findPlainMarkers(sampled, key, places);
+        if (plain.length < given.at.length) {
+          notes.push(`${given.at.length - plain.length} of the ${given.at.length} marker(s) given by place were left out: each one's print runs on past where a marker reaches, even followed out to ${PLAIN_GIVEN_GROW} times radius_px (${given.radius_px} px), so it was taken for something joined to it (the bezel, a glare), or the place is off the screen. They stay in the key: give radius_px as how far each reaches from its centre (a cross's arm tip, a square checker's corner), a little over.`);
+        }
       } else notes.push(`The insert has no pins at ${r2(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain.length) {

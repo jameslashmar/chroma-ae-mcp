@@ -75,9 +75,9 @@ function plainAt(x: number, y: number, t: number): number[] | null {
 }
 
 /** The plate's pixel; a screen that is no key colour (`grey`) for the refusal test; with or without markers. */
-function platePx(x: number, y: number, t: number, grey: boolean, markers = false, plain = false): number[] {
+function platePx(x: number, y: number, t: number, grey: boolean, markers = false, plain = false, bar = false): number[] {
   const a = cover(x, y, t);
-  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : plain && inArea(x, y) ? (plainAt(x, y, t) ?? GREEN) : GREEN;
+  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : bar && y >= 95 && y < 99 ? [10, 10, 12] : plain && inArea(x, y) ? (plainAt(x, y, t) ?? GREEN) : GREEN;
   if (!inArea(x, y)) return [40, 40, 45];
   // The old screen bleeds into the subject's edge: its colour mixed in where the coverage is under 1.
   return [0, 1, 2].map((c) => a * SKIN[c] + (1 - a) * screen[c]);
@@ -120,6 +120,8 @@ interface FakeOpts {
   breakRead?: (read: any) => void;
   /** Part comps the host's remove kept because other comps still use them. */
   kept?: Array<{ name: string; used_in: string[] }>;
+  /** A black bar right across the screen (y 95-98): plain, but it runs on, so it is no marker. */
+  bar?: boolean;
   /** Seconds each render takes on a faked clock. */
   renderSeconds?: number;
   /** The plain markers' pass renders the KEY comp at half size (its frames are 2000 and up). */
@@ -283,7 +285,7 @@ function fakeAe(opts: FakeOpts = {}) {
         else if (args.comp_id === IDS.key) {
           const ho = holdoutAt(t);
           pic = png((x, y) => {
-            const p = platePx(x, y, t, !!opts.grey, !!opts.markers, !!opts.plain);
+            const p = platePx(x, y, t, !!opts.grey, !!opts.markers, !!opts.plain, !!opts.bar);
             const cut = ho ? 1 - ho.data[(y * W + x) * 4 + 3] / 255 : 1;
             const plainOpaque = !!opts.plain && plainAt(x, y, t) !== null && inArea(x, y) && cover(x, y, t) < 0.5;
             const a = plainOpaque ? 1 : keyAlpha(x, y, t, key, !!opts.markers, !!ctc);
@@ -395,6 +397,20 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(g).toBeGreaterThan(b + 40);
     expect(px(64, 60)[3]).toBe(0);
     expect(out.notes.join(" ")).toContain("painted out with the screen round them");
+  });
+
+  it("keeps a marker given by place with too small a radius, and says when one given is left out", async () => {
+    const proj = path.join(dataDir, "given", "proj.aep");
+    // The first checker's centre at 0 s (8 x 8 px: its corners reach 5.7 px), given at 3 px: before, dropped with no word.
+    const small = await run({ expect: { project_path: proj }, markers: { at: [[42, 37]], radius_px: 3 } }, fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(small.out.ok).toBe(true);
+    expect(small.out.key.plain_markers).toMatchObject({ found: 1, frames: 10 });
+    expect(small.out.key.plain_markers.held_out_px_mean).toBeGreaterThan(40);
+    // A place on a black bar right across the screen: its print runs on however far it is followed, so it is no marker.
+    const bar = await run({ expect: { project_path: proj }, markers: { at: [[80, 96.5]], radius_px: 3 } }, fakeAe({ bar: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(bar.out.ok).toBe(true);
+    expect(bar.out.key.plain_markers).toBeNull();
+    expect(bar.out.notes.join(" ")).toMatch(/1 of the 1 marker\(s\) given by place were left out: each one's print runs on past where a marker reaches, even followed out to 2.5 times radius_px \(3 px\)/);
   });
 
   it("says when a long insert's pins, and so the markers' hold-out, stop before its end", async () => {
