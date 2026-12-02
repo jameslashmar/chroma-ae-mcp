@@ -179,17 +179,61 @@ export function resolveRuntime(o: RuntimeOptions = {}): RuntimeCheck {
 /** A run's frames, numbered from 0 in render order: f_00000.png ... */
 export const frameName = (i: number): string => `f_${String(i).padStart(5, "0")}.png`;
 
+const JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
+
 /**
- * Keeps the newest `keep` job folders (their stats.json and review.png) and deletes the rest, never `except`.
- * Only folders named like our job ids are touched.
+ * How long a job's frames/ may sit unchanged before it counts as left over. A run deletes its frames as soon as the
+ * helper is done with them; frames that stay belong to a run cut short (After Effects quit or crashed, the panel
+ * restarted). The wait spares a run that another After Effects on the same segRoot is rendering or segmenting now.
  */
-export function pruneJobs(root: string, keep: number, except: string[] = []): string[] {
+export const STALE_FRAMES_MS = 60 * 60_000;
+
+/**
+ * Deletes the frames/ folder of every job folder not in `except` whose frames have not changed for `staleMs`, and
+ * returns those jobs' names. stats.json and review.png stay (pruneJobs keeps the newest folders). Only folders named
+ * like our job ids are touched. `remove` deletes one frames folder (the worker passes one that does it in the
+ * background).
+ */
+export function sweepJobFrames(
+  root: string,
+  except: string[] = [],
+  staleMs: number = STALE_FRAMES_MS,
+  now: number = Date.now(),
+  remove: (dir: string) => void = (dir) => fs.rmSync(dir, { recursive: true, force: true })
+): string[] {
+  const dir = jobsDir(root);
+  const swept: string[] = [];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+  } catch {
+    return swept;
+  }
+  for (const name of names) {
+    const frames = path.join(dir, name, "frames");
+    try {
+      const st = fs.lstatSync(frames);
+      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
+      remove(frames);
+      swept.push(name);
+    } catch {
+      // no frames, or housekeeping that can wait for the next sweep
+    }
+  }
+  return swept;
+}
+
+/**
+ * Keeps the newest `keep` job folders (their stats.json and review.png) and deletes the rest, never `except`; frames
+ * left over in the kept ones go too (sweepJobFrames). Only folders named like our job ids are touched.
+ */
+export function pruneJobs(root: string, keep: number, except: string[] = [], staleMs: number = STALE_FRAMES_MS): string[] {
   const dir = jobsDir(root);
   const removed: string[] = [];
   try {
     const entries = fs
       .readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^seg_[A-Za-z0-9_-]{1,80}$/.test(e.name) && !except.includes(e.name))
+      .filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name))
       .map((e) => ({ name: e.name, t: fs.statSync(path.join(dir, e.name)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     for (const old of entries.slice(keep)) {
@@ -199,5 +243,6 @@ export function pruneJobs(root: string, keep: number, except: string[] = []): st
   } catch {
     // housekeeping only
   }
+  sweepJobFrames(root, except, staleMs);
   return removed;
 }

@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MAX_JOB_WAIT_S, newSegJobId, SegmentJobs } from "../src/segment/jobs.js";
-import { frameName, helperEnv, helperSpawnEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, workerLogPath } from "../src/segment/paths.js";
+import { frameName, helperEnv, helperSpawnEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, sweepJobFrames, workerLogPath } from "../src/segment/paths.js";
 import { DEFAULT_SETTINGS, isSegmentModel, SettingsStore } from "../src/settings.js";
 import { clampWaitSeconds, MAX_WAIT_SECONDS, waitForChange } from "../src/wait-for-change.js";
 
@@ -159,6 +159,34 @@ describe("segment paths", () => {
     expect(removed.sort()).toEqual(["seg_1", "seg_2", "seg_3", "seg_4"]);
     expect(fs.readdirSync(path.join(root, "jobs")).sort()).toEqual(["not-ours", "seg_0", "seg_5", "seg_6", "seg_7"]);
     expect(pruneJobs(path.join(root, "missing"), 3)).toEqual([]);
+  });
+
+  it("deletes frames a run cut short left behind, in the folders it keeps too, never a running job's or a recent one's", () => {
+    const root = tmp("root");
+    const frames = (job: string, agoMin: number) => {
+      const d = path.join(jobDir(root, job), "frames");
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, frameName(0)), "x");
+      fs.writeFileSync(path.join(jobDir(root, job), "stats.json"), "{}");
+      const t = new Date(Date.now() - agoMin * 60_000);
+      fs.utimesSync(d, t, t);
+      return d;
+    };
+    const crashed = frames("seg_crashed", 120);
+    const running = frames("seg_running", 120);
+    const recent = frames("seg_recent", 5);
+    const notOurs = path.join(root, "jobs", "other", "frames");
+    fs.mkdirSync(notOurs, { recursive: true });
+    const t = new Date(Date.now() - 120 * 60_000);
+    fs.utimesSync(notOurs, t, t);
+    expect(sweepJobFrames(root, ["seg_running"])).toEqual(["seg_crashed"]);
+    expect([crashed, running, recent, notOurs].map((d) => fs.existsSync(d))).toEqual([false, true, true, true]);
+    expect(fs.existsSync(path.join(jobDir(root, "seg_crashed"), "stats.json"))).toBe(true);
+    // pruneJobs sweeps as it prunes: the newest folders stay, without frames nobody will use.
+    frames("seg_crashed", 120);
+    expect(pruneJobs(root, 5, ["seg_running"])).toEqual([]);
+    expect(fs.existsSync(path.join(jobDir(root, "seg_crashed"), "frames"))).toBe(false);
+    expect(sweepJobFrames(path.join(root, "missing"))).toEqual([]);
   });
 });
 

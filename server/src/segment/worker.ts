@@ -8,17 +8,23 @@
  * - Spawn: the absolute Python, `-I` (isolated: no user site, no PYTHON* variables, no script folder on sys.path),
  *   windowsHide, pipes; the environment of the panel without the variables that would move the model cache, plus
  *   the helper's own (paths.ts helperSpawnEnv: caches in segRoot, offline). Never through a shell, never PATH.
- * - Liveness: a ping on start, answered within 120 s (a cold CUDA start took 31 s). A worker that exits with requests
- *   in flight is restarted once and they are sent again; a second exit fails them (worker_crashed) with the end of
- *   its stderr. An exit it announced (idle, quit, end of input) does not count as a crash.
+ * - Liveness: a ping on start, answered within 120 s (a cold CUDA start took 31 s); a helper that exits before it
+ *   answers cannot run (runtime_broken). A worker that exits with requests in flight is restarted once and they are
+ *   sent again (a cancel meanwhile ends them instead); a second exit fails them (worker_crashed) with the end of its
+ *   stderr. An exit it announced (idle, quit, end of input) does not count as a crash.
+ * - The probe (the models present) is the helper's answer to its first ping, and the helper keeps it for its life:
+ *   once the model cache changes (an install, a fetch by hand) or invalidate() is called, the next start restarts an
+ *   idle helper so that its probe is new.
+ * - Housekeeping: each start deletes the frames of runs cut short earlier (paths.ts sweepJobFrames).
  * - Logs: stderr goes to logs/worker.log (rotated at 5 MB); the last few KB are kept for error messages.
- * - The process is killed when the panel's Node exits; its stdin closing makes it exit by itself too.
+ * - The process is killed when the panel's Node exits or the panel service stops (shutdownSegment, which also runs
+ *   the onSegmentShutdown hooks: a running install is killed there); its stdin closing makes it exit by itself too.
  */
 
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { helperSpawnEnv, workerLogPath } from "./paths.js";
+import { helperDirs, helperSpawnEnv, sweepJobFrames, workerLogPath } from "./paths.js";
 
 export type SpawnLike = (command: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess;
 
@@ -91,26 +97,104 @@ interface Pending {
   retried: boolean;
   cancelled: boolean;
   timer?: ReturnType<typeof setTimeout>;
+  /** The start's ping: never sent again, and an exit before its answer means the runtime cannot run. */
+  ping?: boolean;
+  /** A segment request's frames_dir: the frames sweep spares its job folder. */
+  framesDir?: string;
 }
 
 const STDERR_TAIL = 4000;
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
-/** Every live helper, killed when this Node exits. */
+/** Every live helper process, killed when this Node exits or the panel shuts down. */
 const live = new Set<childProcess.ChildProcess>();
+/** The workers whose helper is running (segmentWorkers). */
+const liveWorkers = new Set<SegmentWorker>();
+/** Synchronous work for the panel's shutdown (onSegmentShutdown). */
+const shutdownHooks = new Set<() => void>();
 let exitHookInstalled = false;
 function installExitHook(): void {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
-  process.on("exit", () => {
-    for (const c of live) {
-      try {
-        c.kill();
-      } catch {
-        // already gone
-      }
+  process.on("exit", () => shutdownSegment());
+}
+
+/**
+ * Adds synchronous work to the panel's shutdown: the process exit, and the panel service's stop (a page unload, where
+ * Node may live on). ae_segment_setup kills a running install here: on Windows uv and Python outlive Node otherwise.
+ * Returns the function that removes it.
+ */
+export function onSegmentShutdown(fn: () => void): () => void {
+  shutdownHooks.add(fn);
+  installExitHook();
+  return () => {
+    shutdownHooks.delete(fn);
+  };
+}
+
+/**
+ * The panel is shutting down: runs the onSegmentShutdown hooks and kills every live helper, without restarting it or
+ * sending its requests again (they fail as stopped). Synchronous, and safe to call more than once.
+ */
+export function shutdownSegment(): void {
+  for (const fn of [...shutdownHooks]) {
+    try {
+      fn();
+    } catch {
+      // the other hooks and the helpers still go
     }
-  });
+  }
+  for (const w of [...liveWorkers]) w.halt();
+  for (const c of [...live]) {
+    try {
+      c.kill();
+    } catch {
+      // already gone
+    }
+  }
+}
+
+/** The workers whose helper is running now (ae_segment_setup stops them before a remove and refreshes them after an install). */
+export function segmentWorkers(): SegmentWorker[] {
+  return [...liveWorkers];
+}
+
+/**
+ * What the model cache holds: per repo, its main ref and its snapshots' file names. A change (weights fetched or
+ * deleted) makes a running helper's probe stale. A few directory reads; the weights themselves are never read.
+ */
+export function modelCacheStamp(hubCache: string): string {
+  let repos: string[];
+  try {
+    repos = fs.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
+  } catch {
+    return "";
+  }
+  const parts: string[] = [];
+  for (const repo of repos.slice(0, 50)) {
+    const dir = path.join(hubCache, repo);
+    let ref = "";
+    try {
+      ref = fs.readFileSync(path.join(dir, "refs", "main"), "utf8").trim();
+    } catch {
+      // no ref yet
+    }
+    let snaps: string[] = [];
+    try {
+      snaps = fs.readdirSync(path.join(dir, "snapshots")).sort();
+    } catch {
+      // no snapshot yet
+    }
+    const files = snaps.slice(0, 20).map((s) => {
+      try {
+        return `${s}:${fs.readdirSync(path.join(dir, "snapshots", s)).sort().join(",")}`;
+      } catch {
+        return s;
+      }
+    });
+    parts.push(`${repo}@${ref}[${files.join(";")}]`);
+  }
+  return parts.join("|");
 }
 
 export class SegmentWorker {
@@ -122,12 +206,17 @@ export class SegmentWorker {
   private starting: Promise<ProbeInfo> | null = null;
   private probe: ProbeInfo | null = null;
   private readonly pending = new Map<string, Pending>();
+  /** Requests of a helper that exited, waiting for its restart to be sent again; cancel() still finds them. */
+  private readonly resending = new Map<string, Pending>();
   private seq = 0;
   private buf = "";
   private stderrTail = "";
   private announcedExit: string | null = null;
   private stopping = false;
   private logBytes = -1;
+  /** The model cache when the running helper was started (modelCacheStamp); its probe is stale once this changes. */
+  private probeStamp: string | null = null;
+  private invalidated = false;
   /** Spawns so far (tests and the result's notes). */
   starts = 0;
 
@@ -161,10 +250,31 @@ export class SegmentWorker {
     return this.stderrTail;
   }
 
-  /** A running, answering helper: spawned and pinged when needed. Rejects with SegmentWorkerError. */
+  /** Requests in flight (a run, or one waiting to be sent again after a restart). */
+  get busy(): boolean {
+    for (const p of this.pending.values()) if (!p.ping) return true;
+    return this.resending.size > 0;
+  }
+
+  /** The next start, once nothing is in flight, starts the helper again, so that its probe (the models present) is new. */
+  invalidate(): void {
+    this.invalidated = true;
+  }
+
+  /**
+   * A running, answering helper: spawned and pinged when needed. A running one whose probe is stale (the model cache
+   * changed, or invalidate()) is started again first, unless it is busy. Rejects with SegmentWorkerError.
+   */
   start(): Promise<ProbeInfo> {
-    if (this.running && this.probe && !this.starting) return Promise.resolve(this.probe);
     if (this.starting) return this.starting;
+    if (this.running && this.probe) {
+      if (this.busy || !this.probeIsStale()) return Promise.resolve(this.probe);
+      const r = this.restart().finally(() => {
+        if (this.starting === r) this.starting = null;
+      });
+      this.starting = r;
+      return r;
+    }
     this.stopping = false;
     const p = this.launch().finally(() => {
       if (this.starting === p) this.starting = null;
@@ -184,6 +294,7 @@ export class SegmentWorker {
     return new Promise<WorkerMessage>((resolve, reject) => {
       const line = JSON.stringify({ ...payload, id, cmd });
       const p: Pending = { id, line, onEvent, resolve, reject, retried: false, cancelled: false };
+      if (typeof payload.frames_dir === "string") p.framesDir = payload.frames_dir;
       this.pending.set(id, p);
       this.send(line);
       onSent?.(id);
@@ -195,13 +306,24 @@ export class SegmentWorker {
     return this.request("segment", job, onEvent, onSent);
   }
 
-  /** Asks the helper to stop a request (it answers it with error "cancelled" at its next frame). False when it is not ours. */
+  /**
+   * Asks the helper to stop a request (it answers it with error "cancelled" at its next frame). A request waiting to be
+   * sent again after a restart is not sent: it ends as cancelled. False when it is not ours.
+   */
   cancel(requestId: string): boolean {
-    const p = this.pending.get(requestId);
-    if (!p) return false;
+    const sent = this.pending.get(requestId);
+    const p = sent ?? this.resending.get(requestId);
+    if (!p || p.ping) return false;
     p.cancelled = true;
-    if (this.running) this.send(JSON.stringify({ id: `c${++this.seq}`, cmd: "cancel", target: requestId }));
+    if (sent && this.running) this.send(JSON.stringify({ id: `c${++this.seq}`, cmd: "cancel", target: requestId }));
     return true;
+  }
+
+  /** Kills the helper at once, for the panel's shutdown: what it had in flight fails as stopped, nothing restarts. */
+  halt(): void {
+    this.stopping = true;
+    const c = this.child;
+    if (c && this.running) this.kill(c);
   }
 
   /** Quits the helper (its running job stops at the next frame), then kills it after the grace time. */
@@ -226,12 +348,39 @@ export class SegmentWorker {
 
   // ---------- the process ----------
 
+  private probeIsStale(): boolean {
+    return this.invalidated || (this.probeStamp !== null && modelCacheStamp(helperDirs(this.root).hubCache) !== this.probeStamp);
+  }
+
+  /** An idle helper with a stale probe: quit it and start a new one. */
+  private async restart(): Promise<ProbeInfo> {
+    this.o.log?.("info", "segment helper restarted: its model cache changed since it started");
+    await this.stop();
+    this.stopping = false;
+    return this.launch();
+  }
+
+  /** Frames of runs cut short earlier go, in the background; the job folders of requests in flight stay. */
+  private sweepFrames(): void {
+    const own = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path.basename(path.dirname(p.framesDir as string)));
+    try {
+      sweepJobFrames(this.root, own, undefined, Date.now(), (dir) => {
+        fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      });
+    } catch {
+      // housekeeping only
+    }
+  }
+
   private async launch(): Promise<ProbeInfo> {
     const spawnFn = this.o.spawn ?? childProcess.spawn;
     const args = [...(this.o.pythonArgs ?? ["-I"]), this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
     const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
     this.announcedExit = null;
     this.buf = "";
+    // Taken before the helper reads the cache: a change after this point restarts it once more, never too few times.
+    this.probeStamp = modelCacheStamp(helperDirs(this.root).hubCache);
+    this.invalidated = false;
     let cwd: string | undefined;
     try {
       fs.mkdirSync(this.root, { recursive: true });
@@ -239,6 +388,7 @@ export class SegmentWorker {
     } catch {
       cwd = undefined;
     }
+    this.sweepFrames();
     let child: childProcess.ChildProcess;
     try {
       child = spawnFn(this.python, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env, cwd });
@@ -248,6 +398,7 @@ export class SegmentWorker {
     this.child = child;
     this.starts++;
     live.add(child);
+    liveWorkers.add(this);
     installExitHook();
     const spawnError = new Promise<never>((_, reject) => {
       child.once("error", (err) => {
@@ -267,7 +418,7 @@ export class SegmentWorker {
     // The first ping: its answer is the probe.
     const id = `w${++this.seq}`;
     const ping = new Promise<WorkerMessage>((resolve, reject) => {
-      const p: Pending = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve, reject, retried: true, cancelled: false };
+      const p: Pending = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve, reject, retried: true, cancelled: false, ping: true };
       p.timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round((this.o.startTimeoutMs ?? 120000) / 1000)} s.${this.tailNote()}`));
@@ -349,6 +500,7 @@ export class SegmentWorker {
   private onDead(child: childProcess.ChildProcess): void {
     live.delete(child);
     if (this.child !== child) return;
+    liveWorkers.delete(this);
     this.child = null;
     this.probe = null;
     for (const p of [...this.pending.values()]) {
@@ -361,6 +513,7 @@ export class SegmentWorker {
   private onExit(child: childProcess.ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
     live.delete(child);
     if (this.child !== child) return;
+    liveWorkers.delete(this);
     this.child = null;
     this.probe = null;
     const announced = this.announcedExit;
@@ -369,10 +522,19 @@ export class SegmentWorker {
     const left = [...this.pending.values()];
     if (!left.length) return;
     // An announced exit (idle, end of input) raced a request: send it again without counting it. A crash sends
-    // each request again once; a second crash, or a stop, fails it.
+    // each request again once; a second crash, or a stop, fails it. The start's ping is never sent again: a helper
+    // that exits before answering it cannot run with this Python (and sending it again would wait on itself).
     for (const p of left) {
       this.pending.delete(p.id);
       if (p.timer) clearTimeout(p.timer);
+      if (p.ping) {
+        p.reject(
+          this.stopping
+            ? new SegmentWorkerError("stopped", "The segmentation helper was stopped.")
+            : new SegmentWorkerError("runtime_broken", `The segmentation helper ${why} before answering its first ping: ${this.python} cannot run it.${this.tailNote()}`)
+        );
+        continue;
+      }
       const again = !this.stopping && !p.cancelled && (announced ? true : !p.retried);
       if (!again) {
         const err = this.stopping
@@ -383,12 +545,22 @@ export class SegmentWorker {
         continue;
       }
       if (!announced) p.retried = true;
+      // Until the new helper answers, the request waits here, where cancel() still finds it.
+      this.resending.set(p.id, p);
       this.start()
         .then(() => {
-          this.pending.set(p.id, p);
-          this.send(p.line);
+          this.resending.delete(p.id);
+          if (p.cancelled) p.resolve({ id: p.id, ok: false, error: "cancelled", message: "cancelled while the helper restarted" });
+          else if (this.stopping) p.reject(new SegmentWorkerError("stopped", "The segmentation helper was stopped."));
+          else {
+            this.pending.set(p.id, p);
+            this.send(p.line);
+          }
         })
-        .catch((err: Error) => p.reject(err));
+        .catch((err: Error) => {
+          this.resending.delete(p.id);
+          p.reject(err);
+        });
     }
   }
 
