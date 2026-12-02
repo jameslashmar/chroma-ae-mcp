@@ -23,6 +23,7 @@ import {
   warpRefToFrame,
   type Sample,
 } from "../src/tools/ext/occluder.js";
+import type { SegLayerRead, SegRead } from "../src/tools/ext/occluder-seg.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
 import type { Mat3, PlanarTrack } from "../src/tools/ext/planar-math.js";
 import { FakeLayer, FakeProject, loadHost, type FakeComp } from "./support/fake-ae.js";
@@ -232,6 +233,8 @@ interface FakeOpts {
   glass?: boolean;
   failProbe?: boolean;
   failApply?: boolean;
+  /** What occluderSegRead answers: a SEG layer (on top of the comp, its video on) and its sequence. */
+  seg?: SegRead;
 }
 
 function fakeAe(projPath: string, opts: FakeOpts = {}) {
@@ -246,8 +249,8 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false },
     layer: { index: earlierIds ? 4 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
     hidden: [],
-    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 5, id: 101 }] : [{ index: 2, id: 101 }],
-    total_layers: earlierIds ? 5 : 2,
+    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 5, id: 101 }] : opts.seg ? [{ index: 1, id: opts.seg.layers[0].id }, { index: 3, id: 101 }] : [{ index: 2, id: 101 }],
+    total_layers: earlierIds ? 5 : opts.seg ? 3 : 2,
   });
   const read = () => {
     if (state.applied && opts.glass) {
@@ -304,6 +307,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
       if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
       if (fn === "occluderRead") return ok(read());
+      if (fn === "occluderSegRead" && opts.seg) return ok(opts.seg);
       if (fn === "occluderProbeBegin") {
         if (opts.failProbe) throw new Error("import refused");
         return ok({ comp_id: PROBE_COMP, item_id: 951 });
@@ -455,6 +459,127 @@ describe("ae_occluder_matte", () => {
     const fewClean = (await tool.handler(argsFor(proj, { clean_frames: [0, 0.1] }), fakeAe(proj).ctx)) as Out;
     expect(fewClean.ok).toBe(false);
     expect(fewClean.message).toMatch(/clean_frames takes in 1 sampled frame/);
+  });
+});
+
+// ---------- seg_layer ----------
+
+// A raised arm of the surface's own colour (invisible against it) above and right of the head: only a segmentation knows it.
+const inArm = (k: number, x: number, y: number) => {
+  const d = disc(k);
+  return x >= d.x + 10 && x < d.x + 30 && y >= 24 && y < 44;
+};
+
+/** The SEG sequence ae_segment would write for the figure and its arm (RGB white, the matte in alpha), and occluderSegRead's answer for it. */
+function segSequence(skip: number[] = []): SegRead {
+  const dir = tmp("seg");
+  for (let k = 0; k < 10; k++) {
+    if (skip.includes(k)) continue;
+    const png = new PNG({ width: W, height: H });
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        png.data[o] = png.data[o + 1] = png.data[o + 2] = 255;
+        png.data[o + 3] = inFigure(k, x, y) || inArm(k, x, y) ? 255 : 0;
+      }
+    }
+    fs.writeFileSync(path.join(dir, `New side_fig_${String(k).padStart(5, "0")}.png`), PNG.sync.write(png));
+  }
+  const layer: SegLayerRead = {
+    id: 500,
+    index: 1,
+    name: "New side SEG fig",
+    enabled: true,
+    start_time: 0,
+    in_point: 0,
+    out_point: 1,
+    stretch: 100,
+    time_remap: false,
+    three_d: false,
+    parented: false,
+    transform_default: true,
+    source: { id: 600, name: "New side fig", kind: "footage", file: path.join(dir, "New side_fig_00000.png"), is_still: false, width: W, height: H, frame_rate: FPS, frames: 10 },
+  };
+  return { layers: [layer] };
+}
+
+describe("ae_occluder_matte with seg_layer", () => {
+  const matte6 = (out: Out) => PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, "New side occluder_00006.png")));
+  const arm = { x: disc(6).x + 20, y: 34 };
+
+  it("follows seg: a part of the surface's own colour is kept (lost without it), the SEG layer is left out of the plate", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    // today: the arm cannot be told from the surface
+    const plain = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Out;
+    expect(plain.ok).toBe(true);
+    expect(plain.seg).toBeUndefined();
+    expect(matte6(plain).data[(arm.y * W + arm.x) * 4]).toBe(0);
+    // with seg: kept solid, the figure too, the surface clear
+    const seg = segSequence();
+    const ae = fakeAe(proj, { seg });
+    const out = (await tool.handler(argsFor(proj, { seg_layer: { name: "New side SEG fig" }, replace_existing: true }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    const m6 = matte6(out);
+    expect(m6.data[(arm.y * W + arm.x) * 4]).toBe(255);
+    expect(m6.data[(disc(6).y * W + disc(6).x) * 4]).toBe(255);
+    expect(m6.data[(95 * W + 135) * 4]).toBe(0);
+    // the SEG layer (its video on here) is not part of the plate measured; it was read once, before any render
+    const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
+    expect(iso.args.show_layers).toEqual([{ index: 3, id: 101 }]);
+    const segCall = ae.calls.findIndex((c) => c.fn === "occluderSegRead");
+    expect(segCall).toBeGreaterThanOrEqual(0);
+    expect(ae.calls[segCall].args.layers).toEqual([{ name: "New side SEG fig" }]);
+    expect(segCall).toBeLessThan(ae.calls.findIndex((c) => c.fn === "snapshotFrame"));
+    // recorded in the result and the write
+    expect(out.seg).toMatchObject({ layers: [{ id: 500, name: "New side SEG fig" }], frames_with_file: 10, frames_without_file: 0, edge_out_px: 4 });
+    expect(out.write.matte_from).toEqual({ seg_layers: [{ id: 500, name: "New side SEG fig" }] });
+    // the self-check: seg in front where the frame matches the clean look (the arm), and nothing seg lacks
+    expect(out.seg.check.leak_frames).toBeGreaterThan(0);
+    expect(out.seg.check.missed_frames).toBe(0);
+    expect(out.notes.join(" ")).toMatch(/follows 'New side SEG fig'/);
+    expect(out.notes.join(" ")).toMatch(/surface's own colour/);
+  });
+
+  it("a frame with no seg file has an empty matte; edge_out_px is taken as given", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const out = (await tool.handler(argsFor(proj, { seg_layer: [{ name: "New side SEG fig" }], edge_out_px: 3 }), fakeAe(proj, { seg: segSequence([6]) }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    const m6 = matte6(out);
+    let lit = 0;
+    for (let i = 0; i < W * H; i++) if (m6.data[i * 4] > 0) lit++;
+    expect(lit).toBe(0);
+    expect(out.seg).toMatchObject({ frames_with_file: 9, frames_without_file: 1, edge_out_px: 3 });
+    expect(out.notes.join(" ")).toMatch(/1 frame\(s\) of the range have no seg file/);
+  });
+
+  it("refuses seg_layer without moving, and a seg layer it cannot read, before any render", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const still = (await tool.handler(argsFor(proj, { seg_layer: { id: 500 }, moving: false, fixed: true }), fakeAe(proj, { seg: segSequence() }).ctx)) as Out;
+    expect(still.ok).toBe(false);
+    expect(still.message).toMatch(/needs `moving`/);
+    const seg = segSequence();
+    seg.layers[0].stretch = 50;
+    const ae = fakeAe(proj, { seg });
+    const stretched = (await tool.handler(argsFor(proj, { seg_layer: { id: 500 } }), ae.ctx)) as Out;
+    expect(stretched.ok).toBe(false);
+    expect(stretched.message).toMatch(/time-stretched/);
+    expect(ae.fns()).not.toContain("planarIsolateBegin");
+    // more than 4 layers is a schema error
+    expect(() => argsFor(proj, { seg_layer: [1, 2, 3, 4, 5].map((id) => ({ id })) })).toThrow();
+  });
+
+  it("without seg_layer nothing reads a seg layer and the result has no seg", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj);
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(ae.fns()).not.toContain("occluderSegRead");
+    expect(out.seg).toBeUndefined();
+    expect(out.write.matte_from).toBeUndefined();
   });
 });
 
