@@ -149,14 +149,23 @@ function hasPrompt(p: { box?: Box; points?: Point[] }): boolean {
  * How long a run takes where SAM runs on the CPU (no supported GPU), from the measured seconds a frame, so the agent
  * can tell the user before waiting on it. A model that was not timed (small, base-plus, a repo id) gets large's time
  * as a bound. `again`: the frames the corrections' first pass goes through as well (correctionPassFrames).
+ * `auto` (from_occluders): the coverage check may run SAM over the frames a second time, so `up_to_seconds` counts
+ * that pass too; the detection before SAM adds seconds per sampled frame.
  */
-export function cpuEstimate(model: string, frames: number, again = 0): { device: "cpu"; model: string; frames: number; first_pass_frames?: number; s_per_frame: number; seconds: number; message: string } {
+export function cpuEstimate(
+  model: string,
+  frames: number,
+  again = 0,
+  auto = false
+): { device: "cpu"; model: string; frames: number; first_pass_frames?: number; s_per_frame: number; seconds: number; up_to_seconds?: number; message: string } {
   const measured = CPU_S_PER_FRAME[model];
   const perFrame = measured ?? CPU_S_PER_FRAME.large;
   const seconds = Math.round((frames + again) * perFrame);
-  const span = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${seconds} s`;
+  const spanOf = (s: number): string => (s >= 90 ? `${Math.round(s / 60)} min` : `${s} s`);
   const about = measured === undefined ? "up to" : "about";
   const what = again > 0 ? `${frames} frames and ${again} more for the corrections' first pass` : `${frames} frames`;
+  const most = auto ? Math.round((2 * frames + again) * perFrame) : seconds;
+  const second = auto ? `, and up to ${spanOf(most)} if the coverage check runs SAM a second time (the detection before SAM adds a few seconds per sampled frame)` : "";
   return {
     device: "cpu",
     model,
@@ -164,7 +173,8 @@ export function cpuEstimate(model: string, frames: number, again = 0): { device:
     ...(again > 0 ? { first_pass_frames: again } : {}),
     s_per_frame: perFrame,
     seconds,
-    message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${span} for ${what}. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
+    ...(auto ? { up_to_seconds: most } : {}),
+    message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${spanOf(seconds)} for ${what}${second}. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
   };
 }
 
@@ -851,7 +861,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         segDir,
         plates: prep.plates,
         model,
-        estimate: probe.device === "cpu" ? cpuEstimate(model, n, correctionPassFrames(prep.objects)) : null,
+        estimate: probe.device === "cpu" ? cpuEstimate(model, n, correctionPassFrames(prep.objects), prep.auto !== null) : null,
         render: renderInfo,
         worker,
         requestId: null,

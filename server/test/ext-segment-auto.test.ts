@@ -14,7 +14,7 @@ import { cleanLookSamples } from "../src/tools/ext/occluder.js";
 import { pointInPolygon } from "../src/tools/ext/occluder-prompts.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
 import { applyH, invertH, type Mat3, type PlanarTrack } from "../src/tools/ext/planar-math.js";
-import { AeSegmentSchema, createSegmentTools, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
+import { AeSegmentSchema, createSegmentTools, ourSegFolders, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
 import { helperObjectsOf, matteSources, samMaskReader, writeUnionSequence } from "../src/tools/ext/segment-auto.js";
 
 // The track store and the frame folder live under the data dir: keep them out of the real one.
@@ -111,7 +111,9 @@ class FakeSam implements SegmentWorkerLike {
   cancels: string[] = [];
   mode: "instant" | "manual" = "instant";
   private pending: Array<{ done: () => void; cancel: () => void }> = [];
-  probe: ProbeInfo = { ok: true, device: "cpu", default_model: "tiny", models: { tiny: true, small: false, "base-plus": false, large: false }, hf_home: "X/hf" };
+  // large is the model on every device unless the call or the setting names another (the probe's default is not
+  // used), so the cache has it; a CPU, so the run carries the time estimate.
+  probe: ProbeInfo = { ok: true, device: "cpu", default_model: "tiny", models: { tiny: true, small: false, "base-plus": false, large: true }, hf_home: "X/hf" };
   async start(): Promise<ProbeInfo> {
     return this.probe;
   }
@@ -174,12 +176,9 @@ function fakeAe(projPath: string, opts: { figure?: boolean } = {}) {
   const info = () => ({
     comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 4, time: 0, work_area_start: 0.5, work_area_duration: 3, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: null, linearize_working_space: null },
     layer: null,
-    hidden: [],
-    // the plate, and the new picture over the surface (switched off with hide_layers)
-    show: [
-      { index: 1, id: 101 },
-      { index: 2, id: 102 },
-    ],
+    // the plate, and the new picture over the surface (switched off with hide_layers, as the host resolves it)
+    hidden: [{ index: 2, id: 102, name: "New side", enabled: true, has_video: true }],
+    show: [{ index: 1, id: 101 }],
     total_layers: 2,
   });
   const read = () => {
@@ -269,6 +268,13 @@ describe("ae_segment from_occluders", () => {
     expect(snaps.length).toBe(N);
     expect(new Set(snaps.map((c) => c.args.time)).size).toBe(N);
     expect(ae.calls.find((c) => c.fn === "patchfitInfo")!.args.hide_layers).toEqual([{ id: 102 }]);
+    expect(out.render.hidden_layers).toEqual(["New side"]);
+    // large on every device; on a CPU the estimate counts the second pass the coverage check may run
+    expect(worker.calls.every((c) => c.model === "large")).toBe(true);
+    expect(out.estimate).toMatchObject({ device: "cpu", model: "large", frames: N, s_per_frame: 8.9, seconds: 267, up_to_seconds: 534 });
+    expect(out.estimate.message).toMatch(/and up to 9 min if the coverage check runs SAM a second time/);
+    // Exactly on the run's first frame, never rounded.
+    expect(ae.state.applied.start_time).toBe(F0 / FPS);
     // First pass: one object, one prompt (one appearance), in the run's frame numbers.
     expect(worker.calls.length).toBe(2);
     const first = worker.calls[0];
@@ -326,6 +332,8 @@ describe("ae_segment from_occluders", () => {
     expect(auto.notes.join(" ")).toMatch(/on 15 sampled frame\(s\) \(sample_every 2\)/);
     // The write: the object's layer and '<name> SEG all', from the run's folder.
     const seg = path.join(p.plates, "Truck seg");
+    // marked as the tool's, as a run with prompts is (only marked folders count as a run's)
+    expect(ourSegFolders(p.plates, "Truck")).toEqual([seg]);
     expect(ae.state.applied.objects).toEqual([
       { obj: "occluder 1", first_file: path.join(seg, "occluder 1", "Truck_occluder 1_00000.png"), frames: N },
       { obj: "all", first_file: path.join(seg, "all", "Truck_all_00000.png"), frames: N },
