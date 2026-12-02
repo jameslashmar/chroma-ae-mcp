@@ -31,7 +31,7 @@ let stopping = false;
 
 function probe() {
   if (process.env.FAKE_SEG_PROBE_BAD === "1") return { ok: false, error: "import_failed", message: "torch could not be imported: No module named 'torch'" };
-  return { ok: true, helper: 1, python: "3.12.0", torch: "fake", transformers: "5.25.0", device: "cpu", gpu: null, vram_gb: null, bf16: false, default_model: "tiny", models: { tiny: true, small: false, "base-plus": false, large: false }, hf_home: process.env.HF_HOME ?? null };
+  return { ok: true, helper: 1, python: "3.12.0", torch: "fake", transformers: "5.25.0", device: "cpu", gpu: null, vram_gb: null, bf16: false, default_model: "large", models: { tiny: true, small: false, "base-plus": false, large: false }, hf_home: process.env.HF_HOME ?? null };
 }
 
 function crashNow() {

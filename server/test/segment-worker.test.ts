@@ -39,7 +39,7 @@ describe("SegmentWorker", () => {
   it("starts with a ping, passes the helper's environment, and answers a segment job with progress and a final line", async () => {
     const { w, root } = worker();
     const probe = await w.start();
-    expect(probe).toMatchObject({ ok: true, device: "cpu", default_model: "tiny" });
+    expect(probe).toMatchObject({ ok: true, device: "cpu", default_model: "large" });
     // HF_HOME is the helper's own, inside segRoot
     expect(probe.hf_home).toBe(path.join(root, "hf"));
     expect(w.running).toBe(true);

@@ -29,7 +29,7 @@ import type { ReceiptMismatch } from "../../receipts.js";
 import { SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
 import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type WorkerMessage } from "../../segment/worker.js";
-import { isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
+import { DEFAULT_SEGMENT_MODEL, isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
 import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { captureCompFrame } from "./frames.js";
 import { compPlateRun, planFrameTimes, type CompHostInfo } from "./patchfit.js";
@@ -48,6 +48,8 @@ const KEEP_JOBS = 5;
 /** The matte's alpha: smoothstep from p = 0.05 to 0.35 (0.2, its middle, matched an independent key's edge best). */
 const MATTE_LO = 0.05;
 const MATTE_HI = 0.35;
+/** Seconds a frame SAM 2.1 takes on a CPU (a machine without a supported GPU), measured: large and tiny. */
+const CPU_S_PER_FRAME: Readonly<Record<string, number>> = { large: 8.9, tiny: 3.4 };
 const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 const yieldLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -87,7 +89,7 @@ export const AeSegmentSchema = z
     start: z.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
     end: z.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
     hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
-    model: z.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else by device (NVIDIA GPU large, Apple base-plus, CPU tiny)."),
+    model: z.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
     name: z.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
     replace_existing: z.boolean().default(false).describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them)."),
     wait_s: z.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
@@ -125,6 +127,27 @@ type Point = z.infer<typeof PointSchema>;
 
 function hasPrompt(p: { box?: Box; points?: Point[] }): boolean {
   return p.box !== undefined || (p.points ?? []).some((q) => (q.label ?? "object") === "object");
+}
+
+/**
+ * How long a run takes where SAM runs on the CPU (no supported GPU), from the measured seconds a frame, so the agent
+ * can tell the user before waiting on it. A model that was not timed (small, base-plus, a repo id) gets large's time
+ * as a bound.
+ */
+export function cpuEstimate(model: string, frames: number): { device: "cpu"; model: string; frames: number; s_per_frame: number; seconds: number; message: string } {
+  const measured = CPU_S_PER_FRAME[model];
+  const perFrame = measured ?? CPU_S_PER_FRAME.large;
+  const seconds = Math.round(frames * perFrame);
+  const span = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${seconds} s`;
+  const about = measured === undefined ? "up to" : "about";
+  return {
+    device: "cpu",
+    model,
+    frames,
+    s_per_frame: perFrame,
+    seconds,
+    message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${span} for ${frames} frames. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
+  };
 }
 
 /** A name as it can be a file or folder name on every system. */
@@ -339,6 +362,8 @@ interface RunData {
   segDir: string;
   plates: string;
   model: string;
+  /** On a machine where SAM runs on the CPU: how long the run should take (cpuEstimate). */
+  estimate: ReturnType<typeof cpuEstimate> | null;
   render: Record<string, unknown>;
   worker: SegmentWorkerLike;
   requestId: string | null;
@@ -581,6 +606,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       sequence_folder: d.segDir,
       ...(removedFolders.length ? { removed_folders: removedFolders } : {}),
       timing: { render: d.render, helper: r.timing ?? null },
+      ...(d.estimate ? { estimate: d.estimate } : {}),
       write: written,
       next: [
         `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
@@ -603,7 +629,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         job_id: job.id,
         frames: d.frames,
         progress: progressOf(job),
-        message: `SAM is segmenting ${d.frames} frames in the background (After Effects is free). Call ae_segment again with job_id "${job.id}" and expect to wait for it and write the layers.`,
+        message: `SAM is segmenting ${d.frames} frames in the background (After Effects is free). Call ae_segment again with job_id "${job.id}" and expect to wait for it and write the layers.${d.estimate ? ` ${d.estimate.message}` : ""}`,
+        ...(d.estimate ? { estimate: d.estimate } : {}),
         ...extra,
       };
     }
@@ -643,7 +670,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     } catch (err) {
       return startFailure(err, rt.runtime);
     }
-    const model = args.model ?? ctx.settings?.get().segment.model ?? probe.default_model ?? "large";
+    // large on every device unless the call or the setting names another (the helper's probe default is not used)
+    const model = args.model ?? ctx.settings?.get().segment.model ?? DEFAULT_SEGMENT_MODEL;
     if ((SEGMENT_MODEL_NAMES as readonly string[]).includes(model) && probe.models && probe.models[model] === false) {
       const have = Object.entries(probe.models).filter(([, v]) => v).map(([k]) => k);
       return {
@@ -782,6 +810,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         segDir,
         plates: prep.plates,
         model,
+        estimate: probe.device === "cpu" ? cpuEstimate(model, n) : null,
         render: renderInfo,
         worker,
         requestId: null,
@@ -806,6 +835,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time. " +
         "SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. " +
         "Needs a local Python with torch, transformers>=5.25,<6, numpy and pillow and the SAM 2.1 weights (the segment.python setting in the server's settings.json); without it the answer is segment_runtime_missing with what to do. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
+        "The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " +
         AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,
       handler: async (args: AeSegmentArgs, ctx: ToolContext) => {

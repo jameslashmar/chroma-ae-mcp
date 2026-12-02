@@ -67,7 +67,9 @@ MODEL_IDS = {
     "base-plus": "facebook/sam2.1-hiera-base-plus",
     "large": "facebook/sam2.1-hiera-large",
 }
-DEFAULT_MODEL = {"cuda": "large", "mps": "base-plus", "cpu": "tiny"}
+# The model a job uses when it names none: large on every device. A smaller one (faster, rougher edges) only when
+# the job asks for it; on a CPU large takes about 8.9 s a frame, tiny 3.4 s.
+DEFAULT_MODEL = "large"
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$")
 FRAME_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 # A name or id goes into file and folder names: nothing a path or Windows would read as special.
@@ -327,7 +329,7 @@ def probe_info():
         except Exception as e:
             info["gpu_error"] = str(e)
     info["bf16"] = bf16_ok(torch) if cuda else False
-    info["default_model"] = DEFAULT_MODEL[device]
+    info["default_model"] = DEFAULT_MODEL
     info["models"] = {name: model_cached(repo) for name, repo in MODEL_IDS.items()}
     return info
 
@@ -710,7 +712,7 @@ def run_job(engine, job, emit, cancel):
         raise JobError("import_failed", "torch could not be imported: %s" % e)
     progress = Progress(emit)
     device = spec["device"] or pick_device(torch)
-    model_name = spec["model"] or DEFAULT_MODEL[device]
+    model_name = spec["model"] or DEFAULT_MODEL
     repo = resolve_repo(model_name)
     dtype = pick_dtype(torch, device)
     objects = spec["objects"]

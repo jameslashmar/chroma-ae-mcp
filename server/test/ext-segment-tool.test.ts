@@ -10,7 +10,7 @@ import { SegmentJobs } from "../src/segment/jobs.js";
 import type { RuntimeCheck } from "../src/segment/paths.js";
 import { SegmentWorkerError, type ProbeInfo, type WorkerMessage } from "../src/segment/worker.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { AeSegmentSchema, createSegmentTools, fileSafe, freshSegFolder, helperObjects, ourSegFolders, pngSize, segmentMismatches, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
+import { AeSegmentSchema, cpuEstimate, createSegmentTools, fileSafe, freshSegFolder, helperObjects, ourSegFolders, pngSize, segmentMismatches, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
 
 // The frame folder lives under the data dir: keep it out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-segment-tool-"));
@@ -51,7 +51,7 @@ const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 class FakeWorker implements SegmentWorkerLike {
   calls: Array<Record<string, any>> = [];
   cancels: string[] = [];
-  probe: ProbeInfo = { ok: true, device: "cpu", default_model: "tiny", models: { tiny: true, small: false, "base-plus": false, large: false }, hf_home: "X/hf" };
+  probe: ProbeInfo = { ok: true, device: "cuda", default_model: "large", models: { tiny: true, small: false, "base-plus": false, large: true }, hf_home: "X/hf" };
   startError: Error | null = null;
   /** "instant": done at once; "manual": done when release() is called; or a failure to answer. */
   mode: "instant" | "manual" = "instant";
@@ -255,7 +255,8 @@ describe("ae_segment", () => {
     expect(out.render).toMatchObject({ frames: 10, size: { width: W, height: H }, hidden_layers: ["Old SEG x", "Side FG"] });
     // the helper's job: frame indexes from comp time, comp px, the folder and file names
     const job = worker.calls[0];
-    expect(job.model).toBe("tiny");
+    expect(job.model).toBe("large");
+    expect(out.estimate).toBeUndefined();
     expect(job.size).toEqual([W, H]);
     expect(job.objects).toEqual([
       {
@@ -306,10 +307,38 @@ describe("ae_segment", () => {
     s.worker.startError = new SegmentWorkerError("start_timeout", "no answer");
     expect(((await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out).error).toBe("segment_worker_failed");
     s.worker.startError = null;
-    const noLarge = (await s.tool.handler(argsFor(p.aep, { model: "large" }), ae.ctx)) as Out;
+    const noSmall = (await s.tool.handler(argsFor(p.aep, { model: "small" }), ae.ctx)) as Out;
+    expect(noSmall).toMatchObject({ ok: false, error: "model_missing" });
+    expect(noSmall.message).toMatch(/The small weights .* It has: tiny, large/);
+    // the default is large on every device, also where only tiny is cached: never a smaller model unasked
+    s.worker.probe = { ...s.worker.probe, device: "cpu", models: { tiny: true, small: false, "base-plus": false, large: false } };
+    const noLarge = (await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out;
     expect(noLarge).toMatchObject({ ok: false, error: "model_missing" });
-    expect(noLarge.message).toMatch(/It has: tiny/);
+    expect(noLarge.message).toMatch(/The large weights .* It has: tiny \(pass model\)/);
     expect(ae.calls.length).toBe(0);
+  });
+
+  it("uses large on a CPU too and says how long the run will take there", async () => {
+    const p = project();
+    const { worker, tool } = setup();
+    worker.probe = { ...worker.probe, device: "cpu" };
+    worker.mode = "manual";
+    const ae = fakeAe(p.aep);
+    const first = (await tool.handler(argsFor(p.aep, { wait_s: 0 }), ae.ctx)) as Out;
+    expect(worker.calls[0].model).toBe("large");
+    expect(first).toMatchObject({ ok: true, state: "running", estimate: { device: "cpu", model: "large", frames: 10, s_per_frame: 8.9, seconds: 89 } });
+    expect(first.message).toMatch(/runs on the CPU here, about 8\.9 s a frame with large, so about 89 s for 10 frames\. Tell the user/);
+    worker.release();
+    const done = (await tool.handler(AeSegmentSchema.parse({ job_id: first.job_id, wait_s: 10, expect: { project_path: p.aep } }), ae.ctx)) as Out;
+    expect(done).toMatchObject({ ok: true, state: "written", estimate: { seconds: 89 } });
+    // the setting picks a smaller model; one that was never timed gets large's time as a bound
+    const s2 = setup();
+    s2.worker.probe = { ...s2.worker.probe, device: "cpu" };
+    const tiny = (await s2.tool.handler(argsFor(p.aep, { model: "tiny" }), fakeAe(p.aep).ctx)) as Out;
+    expect(tiny.estimate).toMatchObject({ model: "tiny", s_per_frame: 3.4, seconds: 34 });
+    expect(cpuEstimate("large", 189)).toMatchObject({ seconds: 1682 });
+    expect(cpuEstimate("large", 189).message).toMatch(/about 28 min for 189 frames/);
+    expect(cpuEstimate("base-plus", 100).message).toMatch(/up to 8\.9 s a frame with base-plus, so up to 15 min/);
   });
 
   it("refuses a prompt outside the range, one off the comp, an unsaved project and earlier layers without replace_existing, before rendering", async () => {
