@@ -81,6 +81,20 @@ describe("motion guidance: generated module", () => {
     expect(GUIDANCE_FILES["NOTICE.md"]).toBeTruthy();
     expect(GUIDANCE_FILES["references/review.md"]).toBeTruthy();
   });
+
+  it("in After Effects keeps the motion spec in the brief, never in a file next to the .aep", () => {
+    // Everything the MCP keeps for a project is in Chroma/MCP, and a MOTION.md beside the .aep is a spec no check reads:
+    // ae_motion_review, ae_timing_check and ae_house_style_check read the brief's motion field.
+    const spec = GUIDANCE_FILES["references/spec.md"];
+    expect(spec).not.toContain("in AE projects, next to the `.aep`");
+    expect(spec).toContain("`ae_brief` `set: {motion: {...}}`");
+    expect(spec).toContain("Write nothing beside the `.aep`");
+    expect(GUIDANCE_FILES["SKILL.md"]).toMatch(/in After\s+Effects the brief's `motion` field, saved with `ae_brief`, never a file beside the `\.aep`/);
+    expect(GUIDANCE_FILES["references/review.md"]).toContain("the brief's `motion.banned`");
+    // Caption exports go to Chroma/MCP/<project> captions/ by default, as ae_captions_export says.
+    expect(CAPTIONS_GUIDANCE_FILES["references/chroma-ae-workflow.md"]).toContain("by default in `Chroma/MCP/<project> captions/` in the project's folder");
+    expect(CAPTIONS_GUIDANCE_FILES["references/chroma-ae-workflow.md"]).not.toContain("by default next to the project");
+  });
 });
 
 describe("motion guidance: MCP prompts and resources", () => {

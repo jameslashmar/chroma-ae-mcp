@@ -11,7 +11,7 @@ says when to use which.
 | `ae_captions` | writes captions to the comp (guarded, one undo step) |
 | `ae_captions_read` | reads existing captions back: text, timing, extents against the safe area |
 | `ae_captions_qa` | lints an SRT/VTT file, a plan or the caption layers against a standard |
-| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default next to the project |
+| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default in `Chroma/MCP/<project> captions/` in the project's folder |
 | `ae_export_mogrt` | exports a template comp (from `ae_captions` `make_template`) as a .mogrt for Premiere |
 
 ## ae_captions_plan options (ae_captions takes the same)
