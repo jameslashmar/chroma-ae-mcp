@@ -793,6 +793,24 @@ describe("occluder.jsx", () => {
     expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(0);
   });
 
+  it("puts the set above ae_screen_replace's reflections layer, which stays on the insert, and the read-back agrees", () => {
+    // ae_screen_replace reflections: a plate copy in Screen mode, matted by the insert, directly above it. Under it the
+    // person got the glass's glare screened over them a second time.
+    for (const withRefl of [false, true]) {
+      const s = scene();
+      const glare = s.comp.layers.add(s.plateLayer.source) as FakeLayer;
+      glare.name = "New side reflections";
+      glare.setTrackMatte(s.insert, 5013);
+      glare.moveBefore(s.insert);
+      const r = s.A.occluderApply(applyArgs(s, withRefl ? { reflections_first_file: s.reflFirst } : {}));
+      expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["W EDGE", "W MATTE", "W FG", ...(withRefl ? ["W REFLECTIONS"] : []), "New side reflections", "New side INSERT", "Plate"]);
+      expect(glare.trackMatteLayer).toBe(s.insert);
+      const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id });
+      expect(d.base_index).toBe(glare.index);
+      expect(occluderMismatches(d, r, d.sequence.frames)).toEqual([]);
+    }
+  });
+
   it("refuses a second pair without replace_existing, and replaces the earlier one with it", () => {
     const s = scene();
     s.A.occluderApply(applyArgs(s));

@@ -1078,6 +1078,19 @@ describe("screenfg.jsx", () => {
     expect(info2.existing.owner).toMatchObject({ id: s.ins.id, name: "Phone INSERT" });
   });
 
+  it("builds the parts above ae_screen_replace's reflections layer, which stays on the insert", () => {
+    // ae_screen_replace reflections: a plate copy in Screen mode, matted by the insert, directly above it. Under it the
+    // hand got the glass's glare screened over it a second time.
+    const s = fgScene();
+    const refl = s.comp.layers.add(s.clip) as FakeLayer;
+    refl.name = "Phone reflections";
+    refl.setTrackMatte(s.ins, 5013);
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    expect(names(s.comp)).toEqual(["Phone wrap IN (new screen)", "Phone wrap OUT (old screen)", "Phone WRAP", "Phone KEY", "Phone AREA", "Phone reflections", "Phone INSERT", "Plate"]);
+    expect(refl.trackMatteLayer).toBe(s.ins);
+  });
+
   it("builds KEY, AREA, WRAP and the two wrap layers above the insert in one undo group", () => {
     const s = fgScene();
     const { A, undo } = s.hostLoad();

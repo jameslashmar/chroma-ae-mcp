@@ -55,7 +55,7 @@ export const MAX_SECONDS_CAP = 3600;
 
 export const AeOccluderMatteSchema = z.object({
   comp_id: z.number().int(),
-  insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it."),
+  insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it (above the reflections layer ae_screen_replace put on it, when it has one, so the glass's glare stays under the person)."),
   plate: LayerSelectorSchema.describe("The plate layer: copied as '<name> FG', matted by the occluder."),
   hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("More layers to switch off in the plate copy: an earlier matte, other overlays above the plate."),
   track: TrackSourceSchema.describe("The surface's planar track (ae_track_multi): it carries the surface's clean look into every frame."),
@@ -1032,6 +1032,8 @@ interface OccluderRead {
   /** The MATTE's sequence: `file` is its first frame on disk. */
   sequence: { id: number; frames: number | null; file?: string | null } | null;
   insert_index?: number | null;
+  /** What the set sits directly on: the insert, or the reflections layer ae_screen_replace put on it (matted by it). */
+  base_index?: number | null;
   /** Asked with `plate`: the plate layer, or null (and plate_error) when the selector finds none. */
   plate?: { index: number; id: number; name: string; locked: boolean } | null;
   plate_error?: string;
@@ -1049,6 +1051,9 @@ interface OccluderWritten extends Record<string, unknown> {
 export function occluderMismatches(after: OccluderRead | null, w: OccluderWritten, frames: number): ReceiptMismatch[] {
   const m: ReceiptMismatch[] = [];
   if (!after) return m;
+  // The set sits on the insert, or on the reflections layer ae_screen_replace put on it (the glass's glare stays under the person).
+  const base = after.base_index ?? after.insert_index;
+  const onWhat = after.base_index !== undefined && after.base_index !== null && after.base_index !== after.insert_index ? "the insert's reflections layer" : "the insert";
   if (!after.fg) m.push({ path: "fg", expected: w.fg?.name, actual: undefined, message: "The FG layer is not in the comp" });
   if (!after.matte) m.push({ path: "matte", expected: w.matte?.name, actual: undefined, message: "The MATTE layer is not in the comp" });
   if (after.fg && after.matte) {
@@ -1056,16 +1061,16 @@ export function occluderMismatches(after: OccluderRead | null, w: OccluderWritte
     if (w.luma_type !== undefined) expectThat(m, after.fg.track_matte_type === w.luma_type, "fg.track_matte_type", w.luma_type, after.fg.track_matte_type, "The FG layer's track matte is not luma");
     expectThat(m, after.fg.enabled, "fg.enabled", true, after.fg.enabled, "The FG layer is switched off");
     expectThat(m, after.matte.index === after.fg.index - 1, "matte.index", after.fg.index - 1, after.matte.index, "The MATTE layer is not directly above the FG layer");
-    // With reflections the FG sits on the REFLECTIONS layer, which sits on the insert.
-    const under = w.reflections ? (after.reflections ? after.reflections.index : null) : after.insert_index;
-    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : "The FG layer is not directly above the insert");
+    // With reflections the FG sits on the REFLECTIONS layer, which sits on the insert (or its reflections layer).
+    const under = w.reflections ? (after.reflections ? after.reflections.index : null) : base;
+    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : `The FG layer is not directly above ${onWhat}`);
   }
   if (w.reflections) {
     if (!after.reflections) m.push({ path: "reflections", expected: w.reflections.name, actual: undefined, message: "The REFLECTIONS layer is not in the comp" });
     else {
       expectThat(m, after.reflections.enabled, "reflections.enabled", true, after.reflections.enabled, "The REFLECTIONS layer is switched off");
       if (typeof w.reflections.blending === "number") expectThat(m, after.reflections.blending === w.reflections.blending, "reflections.blending", w.reflections.blending, after.reflections.blending, "The REFLECTIONS layer is not in Add mode");
-      if (typeof after.insert_index === "number") expectThat(m, after.reflections.index === after.insert_index - 1, "reflections.index", after.insert_index - 1, after.reflections.index, "The REFLECTIONS layer is not directly above the insert");
+      if (typeof base === "number") expectThat(m, after.reflections.index === base - 1, "reflections.index", base - 1, after.reflections.index, `The REFLECTIONS layer is not directly above ${onWhat}`);
       if (typeof after.reflections.frames === "number") expectThat(m, after.reflections.frames === frames, "reflections.frames", frames, after.reflections.frames, "The reflections sequence has another number of frames");
     }
   }
@@ -1090,7 +1095,7 @@ export const occluderTools: ToolDefinition<any>[] = [
       "The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and 4 out at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. " +
       "On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. " +
       "A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. " +
-      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) are left out of the plate it measures; without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate or a locked layer of the set being replaced. If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
+      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) are left out of the plate it measures; without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate or a locked layer of the set being replaced. If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
       "Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeOccluderMatteSchema,

@@ -9,7 +9,8 @@
 //   '<name> MATTE', a copy of the plate as '<name> FG' directly above the insert (luma-matted by it), and the soft
 //   edge (RGBA, straight alpha) as '<name> EDGE' above them; with a reflections sequence, '<name> REFLECTIONS'
 //   in Add mode directly above the insert, under the FG; with replace_existing, the earlier layers (and their
-//   sequence items) go first
+//   sequence items) go first. When ae_screen_replace put its reflections layer on the insert (matted by it), the set
+//   goes directly above that instead.
 //
 // Rules:
 // - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
@@ -88,6 +89,21 @@
       if (comp.layer(i).name === name) return comp.layer(i);
     }
     return null;
+  }
+
+  // The layer directly above the insert that the insert mattes: ae_screen_replace's '<name> reflections' (a copy of the
+  // plate in Screen mode, the glass's glare). What passes in front goes above it, or the glare was screened over the
+  // person a second time. Null when there is none.
+  function glassOver(comp, ins) {
+    if (!ins || ins.index <= 1) return null;
+    var up = comp.layer(ins.index - 1);
+    var m = null;
+    try {
+      m = up.trackMatteLayer;
+    } catch (e) {
+      m = null;
+    }
+    return m && m.id === ins.id ? up : null;
   }
 
   function isNum(v) {
@@ -239,6 +255,9 @@
     d.num_layers = comp.numLayers;
     var ins = args.insert_id !== undefined && args.insert_id !== null ? layerById(comp, args.insert_id) : null;
     d.insert_index = ins ? ins.index : null;
+    // What the set sits directly on: the insert, or the reflections layer ae_screen_replace put on it.
+    var glassR = glassOver(comp, ins);
+    d.base_index = glassR ? glassR.index : d.insert_index;
     if (args.plate) {
       try {
         var pl = findLayer(comp, args.plate);
@@ -288,6 +307,9 @@
     if (oldMt && oldMt.locked) fail("bad_args", "'" + oldMt.name + "' is locked.");
     if (oldEd && oldEd.locked) fail("bad_args", "'" + oldEd.name + "' is locked.");
     if (oldRf && oldRf.locked) fail("bad_args", "'" + oldRf.name + "' is locked.");
+    // The set goes directly on the insert, or on the reflections layer ae_screen_replace put on it.
+    var glass = glassOver(comp, insert);
+    var base = glass ? glass : insert;
     var result = null;
     A.withUndo("Chroma AE MCP: occluder matte", function () {
       var removedItems = [];
@@ -320,7 +342,7 @@
           refl.name = name + " REFLECTIONS";
           refl.startTime = args.start_time;
           refl.blendingMode = BlendingMode.ADD;
-          refl.moveBefore(insert);
+          refl.moveBefore(base);
         }
         seq = importSequence(first, args.fps, args.pixel_aspect, false);
         made.push(seq);
@@ -333,7 +355,7 @@
         made.push(fg);
         fg.name = name + " FG";
         fg.enabled = true;
-        fg.moveBefore(refl ? refl : insert);
+        fg.moveBefore(refl ? refl : base);
         mt.moveBefore(fg);
         fg.setTrackMatte(mt, TrackMatteType.LUMA);
         mt.enabled = false;

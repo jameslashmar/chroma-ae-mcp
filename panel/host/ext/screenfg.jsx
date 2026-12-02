@@ -585,6 +585,20 @@
     return rows;
   }
 
+  // The layer directly above the insert that the insert mattes: ae_screen_replace's '<name> reflections' (a copy of the
+  // plate in Screen mode, the glass's glare). What crosses the screen goes above it. Null when there is none.
+  function glassOver(comp, ins) {
+    if (ins.index <= 1) return null;
+    var up = comp.layer(ins.index - 1);
+    var m = null;
+    try {
+      m = up.trackMatteLayer;
+    } catch (e) {
+      m = null;
+    }
+    return m && m.id === ins.id ? up : null;
+  }
+
   // A layer of this comp, not a part, that shows `sourceId`: the insert the parts were copied from.
   function ownerOf(comp, name, sourceId) {
     for (var i = 1; i <= comp.numLayers; i++) {
@@ -869,6 +883,10 @@
       checkNumber(a.insert_mb.angle, 0, 720, "insert_mb.angle");
       checkNumber(a.insert_mb.phase, -360, 360, "insert_mb.phase");
     }
+    // ae_screen_replace's '<name> reflections' (the glass's glare, a plate copy in Screen mode the insert mattes) sits
+    // directly above the insert: the parts go above it, or the hand in front got the glare screened over it again.
+    var glass = glassOver(comp, ins);
+    var glassId = glass ? glass.id : null;
 
     return A.withUndo("ae_screen_foreground: build", function () {
       var madeLayers = [];
@@ -977,9 +995,10 @@
         wi.property("ADBE Transform Group").property("ADBE Opacity").setValue(0);
         wi.setTrackMatte(wrapLayer, TrackMatteType.LUMA);
 
-        // Order, top down: wrap IN, wrap OUT, WRAP, KEY, AREA, the insert.
+        // Order, top down: wrap IN, wrap OUT, WRAP, KEY, AREA, the insert's reflections (when it has them), the insert.
         ins = layerById(comp, a.insert.id);
-        areaLayer.moveBefore(ins);
+        var base = glassId !== null ? layerById(comp, glassId) : null;
+        areaLayer.moveBefore(base ? base : ins);
         keyLayer.moveBefore(areaLayer);
         wrapLayer.moveBefore(keyLayer);
         wo.moveBefore(wrapLayer);
