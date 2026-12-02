@@ -708,8 +708,9 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
 
 describe("ae_screen_foreground planning", () => {
   it("plans frames inside the insert's span, snapped", () => {
-    // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s.
-    expect(planTimes(undefined, { start: 0, end: 2 }, 24, 4)).toEqual([0.25, 0.75, 1.2083, 1.7083]);
+    // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s: the frame times themselves, not rounded
+    // (1.2083 s is 33 µs before frame 29 starts, where footage shows frame 28).
+    expect(planTimes(undefined, { start: 0, end: 2 }, 24, 4)).toEqual([6, 18, 29, 41].map((k) => k / 24));
     expect(planTimes([0.51, 3, 0.51], { start: 0, end: 2 }, 24, 4)).toEqual([0.5]);
     expect(planTimes([5], { start: 0, end: 2 }, 24, 4)).toEqual([]);
     // An insert cut half a frame before its first key (frame 10 at 10 fps) and after its last (frame 20), as

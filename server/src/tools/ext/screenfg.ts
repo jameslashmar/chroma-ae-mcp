@@ -267,7 +267,9 @@ export function planTimes(given: number[] | undefined, span: { start: number; en
   let ks: number[];
   if (given && given.length) ks = given.map((t) => Math.round(t * f)).filter((k) => k >= k0 && k <= k1);
   else ks = Array.from({ length: n }, (_, j) => Math.round(k0 + ((k1 - k0) * (j + 0.5)) / n));
-  return [...new Set(ks.map((k) => r4(k / f)))].sort((a, b) => a - b);
+  // The frame times themselves, not rounded: at 0.1 ms, a third or more of them fell up to 50 µs before their frame
+  // starts at 23.976, 24 or 29.97 fps, where footage shows the frame before. Only the reported times are rounded.
+  return [...new Set(ks)].sort((a, b) => a - b).map((k) => k / f);
 }
 
 export interface MbPlan {
