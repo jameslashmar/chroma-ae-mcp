@@ -6,13 +6,15 @@
  * body of a function, like ae_run_jsx code.
  *
  * Two places:
- * - project: <folder of the .aep>/ae-skills/<name>/, travels with the project
+ * - project: <folder of the .aep>/Chroma/MCP/skills/<name>/, travels with the project
+ *   (ae-skills/ beside the .aep for a project that has only that one, from earlier versions)
  * - global:  <data dir>/skills/<name>/, for every project on this machine
  * A project skill hides a global one with the same name.
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { subfolderInUse } from "./project-files.js";
 
 export type SkillScope = "project" | "global";
 
@@ -48,7 +50,6 @@ export const RESERVED_SKILL_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 export function isValidSkillName(name: string): boolean {
   return SKILL_NAME_RE.test(name) && !RESERVED_SKILL_NAME_RE.test(name);
 }
-export const PROJECT_SKILLS_DIR = "ae-skills";
 const STEP_RE = /^(\d{1,3})\.jsx$/i;
 export const MAX_STEP_BYTES = 256 * 1024;
 
@@ -65,7 +66,7 @@ export function oversizedSteps(steps: string[]): string[] {
 }
 
 export function projectSkillsRoot(projectPath: string): string {
-  return path.join(path.dirname(projectPath), PROJECT_SKILLS_DIR);
+  return subfolderInUse(projectPath, "skills");
 }
 
 export function globalSkillsRoot(dataDir: string): string {

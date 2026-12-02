@@ -481,6 +481,7 @@ describe("ae_multi_comp_apply flow", () => {
     const job = loadJob(aep, first.job_id)!;
     // The same record found for a different open project: refused.
     const other = projectDir();
+    fs.mkdirSync(path.dirname(jobsPath(other)), { recursive: true });
     fs.copyFileSync(jobsPath(aep), jobsPath(other));
     const { ctx: ctx2 } = fakeAe(SCENE, other);
     const wrong = await run(AeMultiCompApplySchema.parse({ resume_job_id: job.id, expect: { project_path: other } }), ctx2);
@@ -491,10 +492,11 @@ describe("ae_multi_comp_apply flow", () => {
   it("keeps a job file it cannot parse beside the new one", async () => {
     const { ctx } = fakeAe(SCENE, aep);
     fakeWriteTool();
+    fs.mkdirSync(path.dirname(jobsPath(aep)), { recursive: true });
     fs.writeFileSync(jobsPath(aep), "{ not json");
     const out = await run(base(aep, { name_pattern: "^Promo 16x9" }), ctx);
     expect(out.ok).toBe(true);
-    const aside = fs.readdirSync(path.dirname(aep)).filter((f) => f.endsWith(".bak"));
+    const aside = fs.readdirSync(path.dirname(jobsPath(aep))).filter((f) => f.endsWith(".bak"));
     expect(aside).toHaveLength(1);
     expect(JSON.parse(fs.readFileSync(jobsPath(aep), "utf8")).jobs).toHaveLength(1);
   });

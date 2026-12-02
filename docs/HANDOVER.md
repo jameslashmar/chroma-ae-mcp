@@ -1,5 +1,24 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## Everything the MCP writes for a project in Chroma/MCP, 2026-12-02 (`feat/chroma-folder`)
+
+- **Why.** Jay: "shift the MCP folders into Chroma sub-folder ... so you don't get a million spam folders next to your ae file". VoxMark and Gulp already keep theirs in a `Chroma` folder beside the .aep. A live smoke run left nine MCP entries beside `Smoke.aep`:
+  - `_mcp_backups/`, `_mcp_checkpoints/`, `_assets/`, `ae-skills/`, `Smoke chroma plates/`;
+  - `Smoke.brief.json`, `.deliver.json`, `.jobs.json`, `.versions.json`.
+- **Where.** `server/src/project-files.ts` names every place, under `<project folder>/Chroma/MCP/`:
+  - `backups/`, `checkpoints/`, `assets/`, `skills/`, `collect/`;
+  - `<name> plates/`, `<name> captions/`, `<name>.brief.json` and the other state files.
+- **A copy opened from the backups or checkpoints** (new place or old) belongs to the folder they are kept for (`projectHome`), so its checkpoints do not nest inside them.
+- **Nothing already there is moved.** Footage imported from the old folders keeps its path.
+  - Outputs always go to `Chroma/MCP`.
+  - `ae_checkpoint_list`, `ae_project_session` recover and `ae_collect_report` also read the old `_mcp_checkpoints` / `_mcp_backups`. `ae_checkpoint_list` names the old folder in `older_checkpoint_dir`.
+  - The asset folder, project skills and the state files stay where they are while only the old one exists, so a project's state never splits (`subfolderInUse`, `projectStateFile`).
+  - Renders and `save_as` refuse both places (`insideMcpStore`).
+- **Checked.**
+  - Unit tests: 7,025, with `project-files.test.ts` new and the old-folder cases kept (a project with only `_assets/`, `Job.brief.json` or `_mcp_checkpoints` beside it).
+  - The live smoke test now ends by checking that none of the old names is left beside `Smoke.aep` and that `Chroma/MCP` holds the backups and checkpoints.
+- **One constant to change** if VoxMark and Gulp lay out `Chroma/` differently: `MCP_FOLDER` (and the names in `MCP_SUBFOLDERS`).
+
 ## Every surface held to its own outline, edges or lines; tracks put on them; Photoshop's fill, 2026-12-01 (`feat/planar-real-footage`)
 
 - **Why.** After the HD tablet's angle, Emre went through every clip again:

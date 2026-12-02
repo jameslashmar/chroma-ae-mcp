@@ -19,6 +19,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { pathsMatchForGuard } from "../../jsx.js";
@@ -339,9 +340,9 @@ export function hashFingerprint(fp: unknown): string {
 
 // ---------- job store ----------
 
-/** `<project>.jobs.json` next to the .aep. */
+/** `<project folder>/Chroma/MCP/<project>.jobs.json` (or the old one beside the .aep while only that exists). */
 export function jobsPath(projectPath: string): string {
-  return path.join(path.dirname(projectPath), `${path.basename(projectPath, path.extname(projectPath))}.jobs.json`);
+  return projectStateFile(projectPath, ".jobs.json");
 }
 
 // Jobs of this server process, for unsaved projects and for a job file that can't be written.
@@ -394,6 +395,7 @@ export function saveJob(job: JobRecord): { file: string | null; error?: string }
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file}.${process.pid}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
     fs.renameSync(tmp, file);
     return { file };

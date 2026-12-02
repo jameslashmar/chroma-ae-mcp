@@ -95,7 +95,7 @@ export function sanitizeTasteRules(raw: unknown): TasteRule[] {
   return [...byId.values()].slice(-MAX_TASTE_RULES);
 }
 
-/** Auto-import of new files in `<project dir>/_assets/` into the `_Assets` bin (ae_import_assets watch). */
+/** Auto-import of new files in `<project dir>/Chroma/MCP/assets/` into the `_Assets` bin (ae_import_assets watch). */
 export interface AssetWatchSettings {
   enabled: boolean;
   /** When watching was turned on (ISO); only files changed after it are imported automatically. */

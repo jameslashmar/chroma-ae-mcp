@@ -45,7 +45,7 @@ export const AeTranscribeSchema = z
     diarize: z.boolean().optional().describe("Label who speaks. Default true."),
     num_speakers: z.number().int().min(1).max(32).optional().describe("Number of speakers if known."),
     tag_audio_events: z.boolean().optional().describe("Mark laughter, applause and similar as audio events. Default true."),
-    out_path: z.string().min(1).optional().describe("Absolute .json path for the raw response. Default: the project's 'chroma captions' folder, '<comp or file name>.elevenlabs.json'. An existing file is never overwritten: ' 2', ' 3' is added."),
+    out_path: z.string().min(1).optional().describe("Absolute .json path for the raw response. Default: the project's captions folder (Chroma/MCP/<project> captions), '<comp or file name>.elevenlabs.json'. An existing file is never overwritten: ' 2', ' 3' is added."),
     wait_s: z.number().min(0).max(120).optional().describe("Seconds this call waits for the render and upload before returning the job_id. Default 20."),
   })
   .refine((v) => [v.comp_id, v.path, v.job_id].filter((x) => x !== undefined).length === 1, {

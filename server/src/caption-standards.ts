@@ -10,6 +10,7 @@
  * (chroma-skills repo, captions/references/) has the sources and links.
  */
 import * as path from "node:path";
+import { projectOutputFolder } from "./project-files.js";
 
 export const CAPTION_STANDARD_IDS = ["netflix_adult", "netflix_kids", "bbc", "dcmp", "social_9x16"] as const;
 export type CaptionStandardId = (typeof CAPTION_STANDARD_IDS)[number];
@@ -220,14 +221,12 @@ export function wpmOf(lines: string[], start: number, end: number): number {
 
 // ---------- files ----------
 
-/** `<project folder>/<project name> chroma captions/`, where caption exports and transcripts go by default. */
+/** `<project folder>/Chroma/MCP/<project name> captions/`, where caption exports and transcripts go by default. */
 export function captionsFolderFor(projectPath: string): string {
   if (!projectPath || projectPath === "<unsaved>") {
     throw new Error("The project has not been saved, so there is no folder to put caption files next to. Save it first, or give an absolute path.");
   }
-  const dir = path.dirname(projectPath);
-  const name = path.basename(projectPath, path.extname(projectPath));
-  return path.join(dir, `${name} chroma captions`) + path.sep;
+  return projectOutputFolder(projectPath, "captions");
 }
 
 // ---------- speakers ----------

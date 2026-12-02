@@ -98,6 +98,7 @@ describe("ae_brief motion", () => {
 
     const aep = path.join(tempDir(), "Shot.aep");
     expect(await loadMotionSpec(ctxFor(aep))).toMatchObject({ register: "brand_film", brief_path: null });
+    fs.mkdirSync(path.dirname(briefPath(aep)), { recursive: true });
     fs.writeFileSync(briefPath(aep), JSON.stringify({ goal: "x" }));
     expect(await loadMotionSpec(ctxFor(aep))).toMatchObject({ register: "brand_film", from_brief: [], brief_path: briefPath(aep) });
 
@@ -113,6 +114,7 @@ describe("ae_brief motion", () => {
 
   it("salvages the valid keys of a partly invalid stored motion and warns about the dropped ones", async () => {
     const aep = path.join(tempDir(), "Shot.aep");
+    fs.mkdirSync(path.dirname(briefPath(aep)), { recursive: true });
     fs.writeFileSync(briefPath(aep), JSON.stringify({ motion: { register: "energetic", platform: "feed_4_5", overshoot_max_pct: 500, beats: [{ start_s: 3, end_s: 2 }] } }));
     const spec = await loadMotionSpec(ctxFor(aep));
     expect(spec.register).toBe("energetic");

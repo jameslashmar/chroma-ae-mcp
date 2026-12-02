@@ -278,6 +278,11 @@ describe("render batch pure logic", () => {
   it("protects backup and checkpoint folders and the project file", () => {
     expect(protectedReason("D:\\x\\_MCP_Checkpoints\\a.mov")).toContain("_mcp_checkpoints");
     expect(protectedReason("/x/_mcp_backups/a.mov")).toContain("_mcp_backups");
+    expect(protectedReason("D:\\job\\chroma\\mcp\\Checkpoints\\a.mov")).toContain("Chroma/MCP/checkpoints");
+    expect(protectedReason("/job/Chroma/MCP/backups/a.mov")).toContain("Chroma/MCP/backups");
+    // Renders may go anywhere else, the rest of Chroma/MCP included.
+    expect(protectedReason("/job/Chroma/MCP/renders/a.mov")).toBeNull();
+    expect(protectedReason("/job/backups/a.mov")).toBeNull();
     expect(protectedReason("C:\\p\\job.aep", ["c:/p/job.aep"])).toContain("project file");
     expect(protectedReason("/x/out/a.mov", ["/x/job.aep"])).toBeNull();
   });

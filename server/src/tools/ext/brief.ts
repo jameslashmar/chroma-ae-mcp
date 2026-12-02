@@ -14,6 +14,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { buildJsxCall, normalizeGuardPath } from "../../jsx.js";
 import type { ToolContext, ToolDefinition } from "../common.js";
@@ -271,8 +272,9 @@ export const BRIEF_QUESTIONS: Record<(typeof BRIEF_FIELDS)[number], { question: 
   },
 };
 
+/** `<project folder>/Chroma/MCP/<project>.brief.json` (or the old one beside the .aep while only that exists). */
 export function briefPath(projectPath: string): string {
-  return path.join(path.dirname(projectPath), `${path.basename(projectPath, path.extname(projectPath))}.brief.json`);
+  return projectStateFile(projectPath, ".brief.json");
 }
 
 function isEmpty(v: unknown): boolean {
@@ -498,6 +500,7 @@ export const briefTools: ToolDefinition<any>[] = [
         swatchReport = { ...swatchReport, confirmed: true, added: merge.added, already_present: merge.already_present, not_added: merge.not_added };
       }
       if (writes && file && brief) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         const tmp = `${file}.tmp-${process.pid}`;
         // Match settings.ts/quarantine.ts's tmp+rename stores: restrictive permissions,
         // not the process umask default.

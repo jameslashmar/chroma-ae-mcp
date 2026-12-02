@@ -175,7 +175,7 @@
   // { needs_user: {...} } when the user has to answer first, else { mode: CloseOptions }.
   // A clean project closes with PROMPT_TO_SAVE_CHANGES, which raises no prompt.
   // DO_NOT_SAVE_CHANGES is used only for an explicit if_dirty: "discard".
-  // SAVE_CHANGES overwrites the file: the server copies it to _mcp_backups first.
+  // SAVE_CHANGES overwrites the file: the server copies it to the backups first.
   function leaveDecision(ifDirty, backupTaken) {
     var policy = ifDirty;
     if (policy === undefined || policy === null) policy = "ask";
@@ -198,7 +198,7 @@
       if (backupTaken !== true) {
         // The server copies the file before a save. If it did not (the project became
         // dirty after the server's read), SAVE_CHANGES would overwrite the file unbacked.
-        return { needs_user: needsUser("The project changed after the backup check, so the file was not copied to _mcp_backups before saving. Nothing was changed: call again to retry with a backup, or ask the user.", dirty) };
+        return { needs_user: needsUser("The project changed after the backup check, so the file was not copied to the backups before saving. Nothing was changed: call again to retry with a backup, or ask the user.", dirty) };
       }
       return { mode: CloseOptions.SAVE_CHANGES, dirty: dirty, discarded: false, saved: true };
     }

@@ -166,6 +166,7 @@ describe("ae_version_footage tool (C74, C80)", () => {
   it("reports an unreadable log set aside next to the new one", async () => {
     const dir = tree(["a_v001.mov", "a_v002.mov"]);
     const aep = path.join(dir, "Job.aep");
+    fs.mkdirSync(path.dirname(versionLogPath(aep)), { recursive: true });
     fs.writeFileSync(versionLogPath(aep), '{"entries":[');
     const v1 = path.join(dir, "a_v001.mov");
     const v2 = path.join(dir, "a_v002.mov");
@@ -212,6 +213,7 @@ describe("versions.ts (C34, C82, C83)", () => {
     const root = tree([]);
     const aep = path.join(root, "Job.aep");
     const log = versionLogPath(aep);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
     fs.writeFileSync(log, '{"entries":[{"item_id":1');
     const notes: { aside?: string } = {};
     const entry = { at: "t", item_id: 2, name: "n", from: "a", to: "b", from_version: 1, to_version: 2 };
@@ -230,6 +232,7 @@ describe("versions.ts (C34, C82, C83)", () => {
   it("sets aside a log that is JSON but has no entries list", () => {
     const root = tree([]);
     const aep = path.join(root, "Job.aep");
+    fs.mkdirSync(path.dirname(versionLogPath(aep)), { recursive: true });
     fs.writeFileSync(versionLogPath(aep), '{"hello":1}');
     const notes: { aside?: string } = {};
     appendVersionLog(aep, [], notes);
@@ -239,7 +242,7 @@ describe("versions.ts (C34, C82, C83)", () => {
   it("throws, leaving the log alone, when it can't be read at all", () => {
     const root = tree([]);
     const aep = path.join(root, "Job.aep");
-    fs.mkdirSync(versionLogPath(aep)); // reading a directory fails with EISDIR
+    fs.mkdirSync(versionLogPath(aep), { recursive: true }); // reading a directory fails with EISDIR
     expect(() => appendVersionLog(aep, [])).toThrow();
     expect(fs.statSync(versionLogPath(aep)).isDirectory()).toBe(true);
   });

@@ -454,15 +454,16 @@ describe("store", () => {
 
   it("keeps a file it cannot parse aside instead of overwriting it", () => {
     const projectPath = tempProject();
+    fs.mkdirSync(path.dirname(deliverPath(projectPath)), { recursive: true });
     fs.writeFileSync(deliverPath(projectPath), "{ not json");
     expect(loadStore(projectPath).recipes).toEqual([]);
-    expect(fs.readdirSync(path.dirname(projectPath)).some((n) => n.endsWith(".bak"))).toBe(true);
+    expect(fs.readdirSync(path.dirname(deliverPath(projectPath))).some((n) => n.endsWith(".bak"))).toBe(true);
   });
 
   it("does not fall back to an empty store when the file exists but cannot be read, so nothing overwrites it", () => {
     const projectPath = tempProject();
     // a directory where the file should be: reading it fails with EISDIR, not ENOENT (as a file locked by Dropbox would)
-    fs.mkdirSync(deliverPath(projectPath));
+    fs.mkdirSync(deliverPath(projectPath), { recursive: true });
     expect(() => loadStore(projectPath)).toThrow(StoreUnreadableError);
     expect(() => loadStore(projectPath)).toThrow(/could not be read/);
     // a file that is simply not there is an empty store
@@ -1737,7 +1738,7 @@ describe("ae_deliver_step: a full delivery", () => {
   it("removes the temporary file when the rename fails", () => {
     const projectPath = tempProject();
     // a directory where the record goes: the temporary file is written, the rename onto the directory fails
-    fs.mkdirSync(deliverPath(projectPath));
+    fs.mkdirSync(deliverPath(projectPath), { recursive: true });
     const saved = saveStore(projectPath, { version: 1, recipes: [], runs: [] });
     expect(saved.error).toBeDefined();
     expect(fs.readdirSync(path.dirname(projectPath)).filter((n) => n.endsWith(".tmp"))).toEqual([]);

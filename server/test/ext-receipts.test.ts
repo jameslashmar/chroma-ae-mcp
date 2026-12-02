@@ -470,7 +470,7 @@ describe("ext/receipts (G1)", () => {
 
       expect(created.applied).toBe(true);
       expect(created.checkpoint_path).toMatch(
-        /_mcp_checkpoints[\\/]spots_\d{8}-\d{6}_before-batch\.aep$/
+        /Chroma[\\/]MCP[\\/]checkpoints[\\/]spots_\d{8}-\d{6}_before-batch\.aep$/
       );
       expect(fs.existsSync(created.checkpoint_path)).toBe(true);
       expect(fs.readFileSync(created.checkpoint_path, "utf8")).toBe(

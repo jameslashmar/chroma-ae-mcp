@@ -107,7 +107,7 @@ them and the script fails inside After Effects, or quietly does the wrong thing.
   `mutates: false`, or use `ae_get_layer_props`.
 - **Before a mutating call**, with automatic checkpoints on (the default, for project files up to
   250 MB; `ae_auto_checkpoint` changes it), the server copies the saved `.aep` to
-  `<projectdir>/_mcp_checkpoints/` (the last save, not unsaved work:
+  `<projectdir>/Chroma/MCP/checkpoints/` (the last save, not unsaved work:
   `checkpoint.unsaved_changes_not_included` says so). `checkpoint` in the result says whether it was
   made or skipped, and why.
 - A script that throws part-way has already run its earlier statements inside the undo group. A

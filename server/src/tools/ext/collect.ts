@@ -34,6 +34,7 @@ import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { formatRanges, missingRanges } from "../../seqscan.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { checkpointDirFor, verifyTargetGuard } from "../mutate.js";
+import { mcpRelative, mcpSubfolder, readableSubfolders } from "../../project-files.js";
 import { readAfterWrite } from "../read-back.js";
 import { getSessionTracker } from "./session.js";
 import { expectThat } from "./write-runner.js";
@@ -51,7 +52,7 @@ const DestSchema = z
   .min(1)
   .refine((p) => path.isAbsolute(p), "dest must be an absolute path")
   .optional()
-  .describe("The collect folder (absolute). Default: _collect next to the .aep. The .aep copy, _Footage/, manifest.json and the report go in it.");
+  .describe(`The collect folder (absolute). Default: ${mcpRelative("collect")} in the .aep's folder. The .aep copy, _Footage/, manifest.json and the report go in it.`);
 
 export const AeCollectFilesSchema = z.object({
   dest: DestSchema,
@@ -1038,7 +1039,7 @@ async function resolveAll(entries: FootageEntry[], opts: { include_proxies?: boo
 }
 
 function destFolder(project: string, dest?: string): string {
-  return path.resolve(dest ?? path.join(path.dirname(project), "_collect"));
+  return path.resolve(dest ?? mcpSubfolder(project, "collect"));
 }
 
 const bad = (message: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, error: "bad_args", message, ...extra });
@@ -1642,12 +1643,17 @@ async function buildReport(
   let checkpoints: VersionReport["checkpoints"] = { dir: "", count: 0, latest: [] };
   if (project !== "<unsaved>") {
     const dir = checkpointDirFor(project);
-    try {
-      const names = (await fs.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith(".aep")).sort();
-      checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
-    } catch {
-      checkpoints = { dir, count: 0, latest: [] };
+    // The old _mcp_checkpoints beside the .aep counts too.
+    const names: string[] = [];
+    for (const d of readableSubfolders(project, "checkpoints")) {
+      try {
+        names.push(...(await fs.promises.readdir(d)).filter((n) => n.toLowerCase().endsWith(".aep")));
+      } catch {
+        // A folder that is not there holds no checkpoints.
+      }
     }
+    names.sort();
+    checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
   }
   const m = opts.manifest === undefined ? await readManifest(opts.dest) : opts.manifest;
   const report: VersionReport = {

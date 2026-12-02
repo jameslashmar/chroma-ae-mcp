@@ -3,7 +3,7 @@
  *
  * Asset staging and import:
  * - ae_import_assets: imports what is new in the asset folder
- *   (`<project dir>/_assets/` by default), or an explicit list of files, into
+ *   (`<project dir>/Chroma/MCP/assets/` by default), or an explicit list of files, into
  *   the `_Assets` bin (or a project folder by id), mirroring subfolders, with
  *   numbered stills as sequences, and sets each item's interpretation
  *   (shared settings plus rules by name / extension / sequence / subfolder)
@@ -17,6 +17,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { subfolderInUse } from "../../project-files.js";
 import { z } from "zod";
 import {
   DEFAULT_ASSET_BIN,
@@ -77,7 +78,7 @@ export const AeImportAssetsSchema = z
       .string()
       .min(1)
       .optional()
-      .describe(`Absolute folder to import from. Default: ${DEFAULT_ASSET_FOLDER}/ next to the open .aep (created if missing).`),
+      .describe(`Absolute folder to import from. Default: ${DEFAULT_ASSET_FOLDER}/ in the open .aep's folder (created if missing; a project that has only the old _assets/ beside it keeps that one).`),
     paths: z
       .array(z.string().min(1))
       .min(1)
@@ -102,7 +103,7 @@ export const AeImportAssetsSchema = z
     watch: z
       .boolean()
       .optional()
-      .describe(`Turn auto-import on or off: while on, files that arrive in ${DEFAULT_ASSET_FOLDER}/ next to whichever project is open are imported into ${DEFAULT_ASSET_BIN} within seconds. Persists across restarts.`),
+      .describe(`Turn auto-import on or off: while on, files that arrive in ${DEFAULT_ASSET_FOLDER}/ in the folder of whichever project is open are imported into ${DEFAULT_ASSET_BIN} within seconds. Persists across restarts.`),
     expect: z
       .object({ project_path: z.string().min(1) })
       .describe("The open project's path; the import is refused if another project is open."),
@@ -287,7 +288,7 @@ export async function importAssetFiles(
 }
 
 /**
- * Imports files that arrive in `<project dir>/_assets/` while the setting is
+ * Imports files that arrive in `<project dir>/Chroma/MCP/assets/` while the setting is
  * on. Polls every few seconds with quiet evalScripts (not logged unless they
  * fail); an import is an ordinary guarded write and shows in the log.
  */
@@ -358,7 +359,7 @@ export class AssetWatcher {
       });
       const projectPath = status.result?.project_path ?? "<unsaved>";
       if (projectPath === "<unsaved>") return null;
-      const folder = path.join(path.dirname(projectPath), DEFAULT_ASSET_FOLDER);
+      const folder = subfolderInUse(projectPath, "assets");
       if (!fs.existsSync(folder)) return null;
       const key = normalizeGuardPath(projectPath);
       const seen = this.seen.get(key) ?? new Set<string>();
@@ -431,11 +432,11 @@ export const assetsTools: ToolDefinition<any>[] = [
   {
     name: "ae_import_assets",
     description:
-      `Import staged assets: files in the asset folder (${DEFAULT_ASSET_FOLDER}/ next to the open .aep unless \`folder\` says otherwise), or exactly the files in \`paths\`, that are not in the project yet go into the ${DEFAULT_ASSET_BIN} bin (\`bin\`, or an existing project folder by \`target_folder_id\`), with subfolders mirrored and numbered stills (shot_0001.png ...; at least 3 frames, 3-7 digits, not v002-style versions) as one sequence, which waits until 10 s after its newest frame so a render in progress is not imported half-done. ` +
+      `Import staged assets: files in the asset folder (${DEFAULT_ASSET_FOLDER}/ in the open .aep's folder unless \`folder\` says otherwise), or exactly the files in \`paths\`, that are not in the project yet go into the ${DEFAULT_ASSET_BIN} bin (\`bin\`, or an existing project folder by \`target_folder_id\`), with subfolders mirrored and numbered stills (shot_0001.png ...; at least 3 frames, 3-7 digits, not v002-style versions) as one sequence, which waits until 10 s after its newest frame so a render in progress is not imported half-done. ` +
       "Save generated or delivered files (images, renders, voice-overs) there, then call this; files already in the project are skipped, and files still being written wait. " +
       "`interpret` (alpha, field separation, pulldown, conform_frame_rate, loop, pixel_aspect) and `rules` (by name pattern, extension, sequence or subfolder) set each file's interpretation in the same undo step: a setting a file can't take (alpha on a file without alpha, a frame rate on a still) is skipped and listed on its row, and a failed interpretation never fails the import. Footage colour profiles are not scriptable; the project's working space is in ae_project_settings. " +
       "More than 200 new files (frames of a sequence count as one) are refused with a report: use a subfolder as `folder`, or `paths`. A tree with more than 100000 importable files is cut by the scan; the folders it cut are left out and listed under incomplete_folders. `max_seconds` (default 45) is checked between files: a long batch stops there, may be two undo steps, and lists the rest under not_attempted_paths; call again to continue (imported files are skipped). A file that throws is listed under failed with its stage (import or interpret) and the files before it stay imported in the same undo step. The lists are capped at 100 rows with totals. A sequence with frames missing between its first and last frame is left out and listed under missing_frames with the ranges, because After Effects would stop the import with a modal warning (missing_frames: \"import\" imports it anyway). After Effects dialogs are never suppressed: read them with ae_dialogs. " +
-      `\`watch: true\` turns on auto-import: files that arrive in ${DEFAULT_ASSET_FOLDER}/ next to whichever project is open are imported within seconds, until \`watch: false\` (turn it on only when the user wants it; it imports without interpretation). ` +
+      `\`watch: true\` turns on auto-import: files that arrive in ${DEFAULT_ASSET_FOLDER}/ in the folder of whichever project is open are imported within seconds, until \`watch: false\` (turn it on only when the user wants it; it imports without interpretation). ` +
       "The import is one undo group guarded by `expect`, with an auto checkpoint, and the bin and each applied setting are read back in separate evalScripts. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeImportAssetsSchema,
@@ -475,7 +476,7 @@ export const assetsTools: ToolDefinition<any>[] = [
         if (projectPath === "<unsaved>" && !args.folder) {
           return { ok: false, error: "unsaved_project", message: "The project has not been saved, so it has no asset folder. Save it, or pass an absolute folder.", watch };
         }
-        folder = args.folder ?? path.join(path.dirname(projectPath), DEFAULT_ASSET_FOLDER);
+        folder = args.folder ?? subfolderInUse(projectPath, "assets");
         if (!path.isAbsolute(folder)) return { ok: false, error: "bad_args", message: `folder must be absolute: ${folder}` };
         // A dry run never creates the folder; a real import or watch:true does.
         if (!args.folder && (!args.dry_run || args.watch === true)) fs.mkdirSync(folder, { recursive: true });
