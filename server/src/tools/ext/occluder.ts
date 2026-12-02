@@ -905,8 +905,9 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
   if (!value || "stopped" in value) {
     // Stopped part-way: what it wrote is no use to anyone (nothing imported it), and only that goes.
     const cleared = own.dir ? removeOwnRun(own.dir, own.files) : true;
-    const why = value ? { error: "budget_exhausted", message: value.stopped } : { error: "measure_failed", message: run.bodyError ?? "the matte was not made" };
-    return { ok: false, ...why, ...(own.dir && !cleared ? { partial_folder: own.dir } : {}), ...tail };
+    const message = value ? value.stopped : (run.bodyError ?? "the matte was not made");
+    const left = own.dir && !cleared ? ` Some of the frames it wrote could not be removed (held open): '${own.dir}' can be deleted.` : "";
+    return { ok: false, error: value ? "budget_exhausted" : "measure_failed", message: message + left, ...(own.dir && !cleared ? { partial_folder: own.dir } : {}), ...tail };
   }
   const body = value;
   const prep = run.prep;
