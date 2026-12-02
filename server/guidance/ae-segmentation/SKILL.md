@@ -5,7 +5,7 @@ metadata:
   version: "1.0.0"
 ---
 
-<!-- TODO(lead): confirm name/field: the description above names ae_segment_setup and seg_layer -->
+<!-- TODO(lead): confirm name/field: the description above names seg_layer -->
 
 # Segmentation: a matte of what passes in front
 
@@ -39,7 +39,7 @@ as "keep in front"), read a tool's schema with `ae_get_tool_schema { names: [...
 use (the schema has the last word on field names), and call it with
 `ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there
 `ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as
-`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`. <!-- TODO(lead): confirm name/field: ae_segment_setup and its group -->
+`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.
 
 `ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take
 `expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every
@@ -61,21 +61,27 @@ answers `segment_runtime_missing` (with `message` and `missing`) before it rende
 anything. Then:
 
 1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install
-   downloads, how large it is and into which folder. <!-- TODO(lead): confirm name/field: ae_segment_setup, action "status" -->
-   If `supported` is false (an Intel Mac, an NVIDIA card too old for current PyTorch), do not offer
-   the install: tell the user why and go to section 8. <!-- TODO(lead): confirm name/field: supported -->
+   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.
+   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why
+   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too
+   little free space, a Windows folder path too long for PyTorch's files): tell the user what it says
+   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.
 2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,
    with the figures `status` gave:
-   - a one-time download and install of about 6 GB on a machine with an NVIDIA GPU (Python,
-     PyTorch, the SAM 2.1 weights);
+   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on
+     Windows with an NVIDIA GPU; under 1 GB without one) of Python, PyTorch and the SAM 2.1 weights;
    - into the chroma-ae-mcp data folder of their user account, not into the project or After
      Effects: by default `%LOCALAPPDATA%\chroma-ae-mcp\seg` on Windows,
      `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;
    - it runs on this machine: no frame is uploaded, and runs need no internet;
    - what you need it for in this shot, and what you will do if they say no.
 3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the
-   background, a few minutes on a fast line: follow it with `action: "status"`, stop it with
-   `action: "cancel"`. <!-- TODO(lead): confirm name/field: action "install", user_confirmed, "cancel", how progress is read -->
+   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise
+   answers `state: "running"` with a `job_id` and `progress` (step, percent): call
+   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.
+   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure
+   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in
+   a loop.
    Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old
    key replays the old refusal).
 4. On a no: do not install, and do not ask again in this conversation. Go on with
@@ -84,7 +90,8 @@ anything. Then:
 
 `user_confirmed: true` means the user said yes to this install in this conversation. Never set it on
 your own judgement, from a yes to something else, or from an earlier conversation.
-`ae_segment_setup { action: "remove" }` deletes the runtime: only when the user asks. <!-- TODO(lead): confirm name/field: user_confirmed, action "remove" -->
+`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user
+asks for it.
 
 What to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not
 installed yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1
@@ -99,7 +106,9 @@ over a dark panel), one that stays over the same spot for more than half the sho
 
 Other answers:
 
-- `model_missing`: that model's weights are not installed. Pass a `model` the message lists.
+- `model_missing`: that model's weights are not installed. Pass a `model` the message lists, or, once
+  the user agreed to its size, fetch it: `ae_segment_setup { action: "install", models: ["large"],
+  user_confirmed: true }` adds only that model to a finished install.
 - `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or
   broke off; the message says why and names its log. Tell the user. Do not retry in a loop.
 - `out_of_memory` (a failed run): a smaller `model` (`base-plus`, `small`, `tiny`), fewer objects or

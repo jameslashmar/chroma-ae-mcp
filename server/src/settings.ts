@@ -114,8 +114,8 @@ export interface PlanSettings {
 
 /**
  * The segmentation helper (ae_segment, server/src/segment/): which Python runs it, where its files live, which model.
- * Null is the default for each. Set by hand in settings.json until ae_segment_setup manages them; ae_segment reads
- * the file again when it changed.
+ * Null is the default for each. Set by hand in settings.json: ae_segment_setup installs into `root` and only reads
+ * the others. ae_segment and ae_segment_setup read the file again when it changed.
  */
 export interface SegmentSettings {
   /** Absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow. Null: the managed one. */
@@ -201,12 +201,18 @@ function isCurve(v: unknown): v is number[] {
  * Server settings, held in memory and mirrored to
  * `%LOCALAPPDATA%\chroma-ae-mcp\settings.json` so they survive a restart.
  * Unknown or invalid values on disk fall back to the defaults.
+ *
+ * A change reads the file again first when it changed on disk (a hand edit), so it lands on top of that edit. A file
+ * that cannot be read or parsed (a hand edit with a stray backslash) changes nothing: the settings in memory stay as
+ * they were (the defaults at startup), the file is not written over until it reads again (a change in the meantime
+ * lives in memory only), and `loadError` says why, for the tools to report.
  */
 export class SettingsStore {
   private readonly filePath: string;
   private settings: Settings = cloneDefaults();
   /** The file's mtime when this store last read or wrote it (null: no file). */
   private seenMtimeMs: number | null = null;
+  private loadErrorText: string | null = null;
 
   constructor(filePath: string = defaultSettingsFilePath()) {
     this.filePath = filePath;
@@ -215,6 +221,11 @@ export class SettingsStore {
 
   get path(): string {
     return this.filePath;
+  }
+
+  /** Why the file could not be read the last time it was, or null. While it is set, changes do not touch the file. */
+  get loadError(): string | null {
+    return this.loadErrorText;
   }
 
   get(): Settings {
@@ -229,18 +240,19 @@ export class SettingsStore {
 
   /**
    * Reads the file again when it changed since this store last read or wrote it (a hand edit while the panel runs),
-   * and says whether it did. Values that do not validate keep their defaults, as at startup.
+   * and says whether it did. Values that do not validate keep their defaults, as at startup; a file that does not
+   * parse leaves the settings as they were (loadError).
    */
   refreshIfChanged(): boolean {
     const m = this.mtimeOnDisk();
     if (m === this.seenMtimeMs) return false;
-    this.settings = cloneDefaults();
     this.loadFromDisk();
     return true;
   }
 
   /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
   updateSegment(patch: Partial<SegmentSettings>): Settings {
+    this.refreshIfChanged();
     const next = { ...this.settings.segment };
     if (patch.python !== undefined) {
       if (patch.python !== null && !absolutePath(patch.python)) throw new Error("segment.python must be an absolute path, or null");
@@ -260,6 +272,7 @@ export class SettingsStore {
   }
 
   updatePlan(patch: Partial<PlanSettings>): Settings {
+    this.refreshIfChanged();
     const next = { ...this.settings.plan };
     if (typeof patch.ask_first === "boolean") next.ask_first = patch.ask_first;
     this.settings = { ...this.settings, plan: next };
@@ -268,6 +281,7 @@ export class SettingsStore {
   }
 
   updateAssetWatch(patch: Partial<AssetWatchSettings>): Settings {
+    this.refreshIfChanged();
     const next = { ...this.settings.asset_watch };
     if (patch.enabled !== undefined) next.enabled = patch.enabled;
     if (patch.since !== undefined) next.since = patch.since;
@@ -279,6 +293,7 @@ export class SettingsStore {
   }
 
   updateTaste(patch: Partial<TasteSettings>): Settings {
+    this.refreshIfChanged();
     const next = cloneTaste(this.settings.taste);
     if (patch.preferred_ease !== undefined) next.preferred_ease = isCurve(patch.preferred_ease) ? [...patch.preferred_ease] : null;
     if (patch.allow_linear_non_motion !== undefined) next.allow_linear_non_motion = patch.allow_linear_non_motion;
@@ -291,6 +306,7 @@ export class SettingsStore {
   }
 
   updateAutoCheckpoint(patch: Partial<AutoCheckpointSettings>): Settings {
+    this.refreshIfChanged();
     const next = { ...this.settings.auto_checkpoint };
     if (patch.enabled !== undefined) next.enabled = patch.enabled;
     if (patch.max_mb !== undefined) next.max_mb = patch.max_mb;
@@ -307,54 +323,69 @@ export class SettingsStore {
     }
   }
 
+  /**
+   * Reads the file into fresh settings and takes them only when it parsed. No file: the defaults. A file that cannot
+   * be read or parsed: the settings stay as they were and loadError says why.
+   */
   private loadFromDisk(): void {
     this.seenMtimeMs = this.mtimeOnDisk();
-    try {
-      if (!fs.existsSync(this.filePath)) return;
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as {
-        auto_checkpoint?: Partial<AutoCheckpointSettings>;
-        taste?: Partial<TasteSettings>;
-        asset_watch?: Partial<AssetWatchSettings>;
-        plan?: Partial<PlanSettings>;
-        segment?: Partial<SegmentSettings>;
-      };
-      const ac = parsed?.auto_checkpoint;
-      if (ac && typeof ac === "object") {
-        if (typeof ac.enabled === "boolean") this.settings.auto_checkpoint.enabled = ac.enabled;
-        if (typeof ac.max_mb === "number" && ac.max_mb > 0) this.settings.auto_checkpoint.max_mb = ac.max_mb;
-      }
-      const t = parsed?.taste;
-      if (t && typeof t === "object") {
-        if (isCurve(t.preferred_ease)) this.settings.taste.preferred_ease = [...t.preferred_ease];
-        if (typeof t.allow_linear_non_motion === "boolean") this.settings.taste.allow_linear_non_motion = t.allow_linear_non_motion;
-        if (typeof t.avoid_overshoot === "boolean") this.settings.taste.avoid_overshoot = t.avoid_overshoot;
-        if (typeof t.notes === "string") this.settings.taste.notes = t.notes;
-        if (Array.isArray(t.rules)) {
-          const rules = sanitizeTasteRules(t.rules);
-          if (rules.length > 0) this.settings.taste.rules = rules;
-        }
-      }
-      const aw = parsed?.asset_watch;
-      if (aw && typeof aw === "object") {
-        if (typeof aw.enabled === "boolean") this.settings.asset_watch.enabled = aw.enabled;
-        if (typeof aw.since === "string" && !Number.isNaN(Date.parse(aw.since))) this.settings.asset_watch.since = aw.since;
-        if (typeof aw.recursive === "boolean") this.settings.asset_watch.recursive = aw.recursive;
-        if (typeof aw.sequences === "boolean") this.settings.asset_watch.sequences = aw.sequences;
-      }
-      const pl = parsed?.plan;
-      if (pl && typeof pl === "object" && typeof pl.ask_first === "boolean") this.settings.plan.ask_first = pl.ask_first;
-      const sg = parsed?.segment;
-      if (sg && typeof sg === "object") {
-        if (absolutePath(sg.python)) this.settings.segment.python = sg.python;
-        if (absolutePath(sg.root)) this.settings.segment.root = sg.root;
-        if (isSegmentModel(sg.model)) this.settings.segment.model = sg.model;
-      }
-    } catch {
-      // Ignore a corrupt or unreadable file on startup; keep the defaults
+    if (!fs.existsSync(this.filePath)) {
+      this.settings = cloneDefaults();
+      this.loadErrorText = null;
+      return;
     }
+    let parsed: {
+      auto_checkpoint?: Partial<AutoCheckpointSettings>;
+      taste?: Partial<TasteSettings>;
+      asset_watch?: Partial<AssetWatchSettings>;
+      plan?: Partial<PlanSettings>;
+      segment?: Partial<SegmentSettings>;
+    } | null;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
+    } catch (err) {
+      this.loadErrorText = err instanceof Error ? err.message : String(err);
+      return;
+    }
+    const next = cloneDefaults();
+    const ac = parsed?.auto_checkpoint;
+    if (ac && typeof ac === "object") {
+      if (typeof ac.enabled === "boolean") next.auto_checkpoint.enabled = ac.enabled;
+      if (typeof ac.max_mb === "number" && ac.max_mb > 0) next.auto_checkpoint.max_mb = ac.max_mb;
+    }
+    const t = parsed?.taste;
+    if (t && typeof t === "object") {
+      if (isCurve(t.preferred_ease)) next.taste.preferred_ease = [...t.preferred_ease];
+      if (typeof t.allow_linear_non_motion === "boolean") next.taste.allow_linear_non_motion = t.allow_linear_non_motion;
+      if (typeof t.avoid_overshoot === "boolean") next.taste.avoid_overshoot = t.avoid_overshoot;
+      if (typeof t.notes === "string") next.taste.notes = t.notes;
+      if (Array.isArray(t.rules)) {
+        const rules = sanitizeTasteRules(t.rules);
+        if (rules.length > 0) next.taste.rules = rules;
+      }
+    }
+    const aw = parsed?.asset_watch;
+    if (aw && typeof aw === "object") {
+      if (typeof aw.enabled === "boolean") next.asset_watch.enabled = aw.enabled;
+      if (typeof aw.since === "string" && !Number.isNaN(Date.parse(aw.since))) next.asset_watch.since = aw.since;
+      if (typeof aw.recursive === "boolean") next.asset_watch.recursive = aw.recursive;
+      if (typeof aw.sequences === "boolean") next.asset_watch.sequences = aw.sequences;
+    }
+    const pl = parsed?.plan;
+    if (pl && typeof pl === "object" && typeof pl.ask_first === "boolean") next.plan.ask_first = pl.ask_first;
+    const sg = parsed?.segment;
+    if (sg && typeof sg === "object") {
+      if (absolutePath(sg.python)) next.segment.python = sg.python;
+      if (absolutePath(sg.root)) next.segment.root = sg.root;
+      if (isSegmentModel(sg.model)) next.segment.model = sg.model;
+    }
+    this.settings = next;
+    this.loadErrorText = null;
   }
 
   private saveToDisk(): void {
+    // A file that did not read stays as the user left it; the change lives in memory until the file reads again.
+    if (this.loadErrorText !== null) return;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const tmpFile = `${this.filePath}.tmp-${process.pid}`;
     fs.writeFileSync(tmpFile, JSON.stringify(this.settings, null, 2), { encoding: "utf8", mode: 0o600 });

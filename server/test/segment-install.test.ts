@@ -27,7 +27,9 @@ import {
   httpsDownload,
   install,
   installStatus,
+  killInstallsSync,
   killTree,
+  killTreeSync,
   longPathNeed,
   nodeFs,
   parseDfAvailableBytes,
@@ -37,244 +39,18 @@ import {
   removeTree,
   rootLayout,
   rootProblem,
+  runningInstall,
   runProgram,
   startInstall,
   uvEnv,
 } from "../src/segment/install.js";
 import { LOCKS, MODELS, type ModelName } from "../src/segment/manifest.js";
+import { fakeMachine, fakeSystem, machineFs, parentEnv, RTX, SYSROOT, systemPaths, waitFor } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
 const HOST = process.platform;
 const HOST_ARCH = HOST === "darwin" ? "arm64" : "x64";
 const P = HOST === "win32" ? path.win32 : path.posix;
-
-// ---------- fake programs ----------
-
-interface Script {
-  stdout?: string[];
-  stderr?: string[];
-  code?: number;
-  /** Never exits by itself (a cancel or a timeout has to end it). */
-  hang?: boolean;
-  effect?: () => void | Promise<void>;
-}
-
-class FakeChild extends EventEmitter {
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  constructor(public pid: number) {
-    super();
-  }
-  finish(code: number | null, signal: NodeJS.Signals | null): void {
-    if (this.exitCode !== null || this.signalCode !== null) return;
-    this.exitCode = code;
-    this.signalCode = signal;
-    this.stdout.end();
-    this.stderr.end();
-    this.emit("exit", code, signal);
-    setImmediate(() => this.emit("close", code, signal));
-  }
-  kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
-    this.finish(null, signal);
-    return true;
-  }
-}
-
-interface Call {
-  cmd: string;
-  base: string;
-  args: string[];
-  opts: SpawnOptions;
-  env: Record<string, string>;
-  pid: number;
-}
-
-/** Programs by base name (lower case, no .exe); taskkill and kill end the fake process they name. */
-function fakeSystem(handler: (base: string, args: string[], call: Call) => Script | undefined) {
-  const calls: Call[] = [];
-  const kills: Array<{ pid: number; signal: NodeJS.Signals }> = [];
-  const byPid = new Map<number, FakeChild>();
-  let next = 4100;
-  const spawn = (cmd: string, args: readonly string[], opts: SpawnOptions): ChildProcess => {
-    const child = new FakeChild(next++);
-    byPid.set(child.pid, child);
-    const base = path.basename(cmd.replace(/\\/g, "/")).toLowerCase().replace(/\.exe$/, "");
-    const call: Call = { cmd, base, args: [...args], opts, env: (opts.env ?? {}) as Record<string, string>, pid: child.pid };
-    calls.push(call);
-    setImmediate(async () => {
-      try {
-        let script: Script | undefined;
-        if (base === "taskkill") {
-          const target = byPid.get(Number(args[args.indexOf("/PID") + 1]));
-          target?.finish(1, null);
-          script = { code: target ? 0 : 128 };
-        } else script = handler(base, [...args], call);
-        if (script?.effect) await script.effect();
-        for (const l of script?.stdout ?? []) child.stdout.write(`${l}\n`);
-        for (const l of script?.stderr ?? []) child.stderr.write(`${l}\n`);
-        await new Promise((r) => setImmediate(r));
-        if (!script?.hang) child.finish(script?.code ?? 0, null);
-      } catch (e) {
-        child.emit("error", e);
-      }
-    });
-    return child as unknown as ChildProcess;
-  };
-  const kill = (pid: number, signal: NodeJS.Signals) => {
-    kills.push({ pid, signal });
-    const c = byPid.get(Math.abs(pid));
-    if (!c || c.exitCode !== null || c.signalCode !== null) {
-      const e = new Error("kill ESRCH") as NodeJS.ErrnoException;
-      e.code = "ESRCH";
-      throw e;
-    }
-    c.finish(null, signal);
-  };
-  return { spawn, kill, calls, kills, byPid };
-}
-
-async function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > until) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
-
-// ---------- a machine ----------
-
-const SYSROOT = "C:\\FakeWindows";
-const RTX = "NVIDIA GeForce RTX 3080 Ti, 12288, 8.6, 610.88";
-
-function systemPaths(platform: NodeJS.Platform, gpu: boolean): string[] {
-  if (platform === "win32") {
-    const s = `${SYSROOT}\\System32`;
-    const list = [`${s}\\tar.exe`, `${s}\\taskkill.exe`, `${s}\\reg.exe`, `${s}\\WindowsPowerShell\\v1.0\\powershell.exe`];
-    if (gpu) list.push(`${s}\\nvidia-smi.exe`);
-    return list;
-  }
-  const list = ["/usr/bin/tar", "/bin/df"];
-  if (gpu && platform === "linux") list.push("/usr/bin/nvidia-smi");
-  return list;
-}
-
-/** The real fs on temp folders, plus system programs that "exist" at their fixed paths. */
-function machineFs(extra: string[]): FsOps {
-  const virtual = new Set(extra);
-  return { ...nodeFs, existsSync: (p: string) => virtual.has(p) || fs.existsSync(p) };
-}
-
-function parentEnv(platform: NodeJS.Platform): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    PATH: platform === "win32" ? "C:\\Junk\\bin;C:\\Python39" : "/opt/junk/bin:/usr/local/bin",
-    VIRTUAL_ENV: "/somewhere/venv",
-    CONDA_PREFIX: "/somewhere/conda",
-    UV_INDEX_URL: "https://evil.example/simple",
-    UV_CACHE_DIR: "/somewhere/uv-cache",
-    PIP_INDEX_URL: "https://evil.example/pip",
-    PYTHONPATH: "/somewhere/py",
-    HF_TOKEN: "hf_secret",
-    HTTPS_PROXY: "http://proxy.example:3128",
-  };
-  if (platform === "win32") Object.assign(env, { SystemRoot: SYSROOT, ProgramFiles: "C:\\FakePF", USERPROFILE: "C:\\Users\\someone", LOCALAPPDATA: "C:\\Users\\someone\\AppData\\Local" });
-  else Object.assign(env, { HOME: "/home/someone", USER: "someone" });
-  return env;
-}
-
-interface Machine {
-  deps: Partial<InstallDeps>;
-  sys: ReturnType<typeof fakeSystem>;
-  downloads: string[];
-  fetched: ModelName[];
-}
-
-interface MachineOptions {
-  platform?: NodeJS.Platform;
-  arch?: string;
-  gpu?: string | null;
-  freeBytes?: number;
-  longPaths?: boolean;
-  pip?: Script;
-  selftest?: Script;
-  /** Override any program: return a script to replace the default. */
-  override?: (base: string, args: string[], call: Call) => Script | undefined;
-}
-
-function fakeMachine(home: string, o: MachineOptions = {}): Machine {
-  const platform = o.platform ?? HOST;
-  const gpu = o.gpu === undefined ? RTX : o.gpu;
-  const downloads: string[] = [];
-  const fetched: ModelName[] = [];
-  const p = platform === "win32" ? path.win32 : path.posix;
-  const sys = fakeSystem((base, args, call) => {
-    const own = o.override?.(base, args, call);
-    if (own) return own;
-    if (base === "nvidia-smi") return gpu ? { stdout: [gpu] } : { code: 9 };
-    if (base === "powershell") return { stdout: [String(o.freeBytes ?? 200e9)] };
-    if (base === "df") return { stdout: ["Filesystem 1024-blocks Used Available Capacity Mounted on", `/dev/disk1 900000000 100000000 ${Math.floor((o.freeBytes ?? 200e9) / 1024)} 11% /`] };
-    if (base === "reg") return o.longPaths === false ? { stdout: ["    LongPathsEnabled    REG_DWORD    0x0"] } : { stdout: ["    LongPathsEnabled    REG_DWORD    0x1"] };
-    if (base === "tar") {
-      const dir = args[args.indexOf("-C") + 1];
-      return { effect: () => fs.writeFileSync(p.join(dir, platform === "win32" ? "uv.exe" : "uv"), "fake uv") };
-    }
-    if (base === "uv") {
-      const env = call.env;
-      if (args[0] === "--version") return { stdout: ["uv 0.13.12 (093e301bd 2026-12-01 fake)"] };
-      if (args[0] === "python") return { stderr: ["Installed Python 3.12.16 in 2.19s"], effect: () => fs.mkdirSync(env.UV_PYTHON_INSTALL_DIR, { recursive: true }) };
-      if (args[0] === "venv") {
-        const venv = args[1];
-        const py = platform === "win32" ? p.join(venv, "Scripts", "python.exe") : p.join(venv, "bin", "python");
-        return { effect: () => (fs.mkdirSync(p.dirname(py), { recursive: true }), fs.writeFileSync(py, "fake python")) };
-      }
-      if (args[0] === "pip") return o.pip ?? { stderr: ["Resolved 45 packages in 559ms", "Downloading torch (2.6GiB)", " Downloaded torch", "Prepared 45 packages in 46.28s", "Installed 45 packages in 4.37s"] };
-      if (args[0] === "cache") return { stderr: ["Pruning cache at: ...", "Removed 3 files"] };
-    }
-    if (base === "python") {
-      const mode = args[3];
-      if (mode === "fetch") {
-        const m = args[args.indexOf("--model") + 1] as ModelName;
-        return {
-          stdout: [JSON.stringify({ event: "start", model: m }), JSON.stringify({ event: "progress", phase: "download", done: 3, total: 5 }), JSON.stringify({ ok: true, event: "done", model: m })],
-          effect: () => {
-            fetched.push(m);
-            fs.mkdirSync(call.env.HF_HOME, { recursive: true });
-            fs.writeFileSync(p.join(call.env.HF_HOME, `fetched-${m}`), m);
-          },
-        };
-      }
-      if (mode === "selftest") {
-        const m = args[args.indexOf("--model") + 1];
-        const d = args[args.indexOf("--device") + 1];
-        return o.selftest ?? { stdout: [JSON.stringify({ ok: true, iou: 0.97, model: m, device: d, dtype: "bfloat16", seconds: 3.2 })] };
-      }
-    }
-    return undefined;
-  });
-  const download: DownloadFn = async (req) => {
-    downloads.push(req.url);
-    fs.mkdirSync(path.dirname(req.dest), { recursive: true });
-    fs.writeFileSync(req.dest, "fake archive");
-    req.onProgress?.(12, 12);
-    return { bytes: 12, sha256: req.sha256, url: req.url };
-  };
-  const deps: Partial<InstallDeps> = {
-    platform,
-    arch: o.arch ?? (platform === "darwin" ? "arm64" : "x64"),
-    env: parentEnv(platform),
-    spawn: sys.spawn,
-    kill: sys.kill,
-    download,
-    fs: machineFs(systemPaths(platform, !!gpu)),
-    homedir: () => home,
-    checkModel: async (hfHome, name) => {
-      const ok = fs.existsSync(path.join(hfHome, `fetched-${name}`));
-      return { model: name, present: ok, ok, problems: ok ? [] : ["missing"] };
-    },
-  };
-  return { deps, sys, downloads, fetched };
-}
 
 let tmp: string;
 let home: string;
@@ -721,6 +497,40 @@ describe("install (fake programs, real folders)", () => {
     expect(fs.existsSync(path.join(root, "logs", "install.log.1"))).toBe(true);
   });
 
+  it("at the panel's shutdown, killInstallsSync kills the running program's tree at once and cancels the install", async () => {
+    const m = fakeMachine(home, { pip: { stderr: ["Resolved 45 packages in 559ms"], hang: true } });
+    // taskkill run to its end (spawnSync): here it ends the fake process it names, as the fake taskkill does.
+    const syncCalls: Array<{ cmd: string; args: string[] }> = [];
+    const spawnSync = (cmd: string, args: readonly string[]) => {
+      syncCalls.push({ cmd, args: [...args] });
+      m.sys.byPid.get(Number(args[args.indexOf("/PID") + 1]))?.finish(1, null);
+      return { status: 0 };
+    };
+    const job = startInstall(root, helper, { deps: { ...m.deps, spawnSync }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    await waitFor(() => m.sys.calls.some((c) => c.base === "uv" && c.args[0] === "pip"));
+    const pipPid = m.sys.calls.find((c) => c.base === "uv" && c.args[0] === "pip")?.pid as number;
+    expect(killInstallsSync()).toBe(1);
+    if (HOST === "win32") expect(syncCalls[0]).toEqual({ cmd: `${SYSROOT}\\System32\\taskkill.exe`, args: ["/T", "/F", "/PID", String(pipPid)] });
+    else expect(m.sys.kills[0]).toEqual({ pid: -pipPid, signal: "SIGKILL" });
+    const out = await job.promise;
+    expect(out).toMatchObject({ ok: false, status: "partial", error: { code: "cancelled", step: "packages" } });
+    expect(readStateFile()).toMatchObject({ status: "partial", phase: "cancelled" });
+    expect(killInstallsSync()).toBe(0);
+  });
+
+  it("killTreeSync runs taskkill /T /F to its end on Windows, nothing without a spawnSync, and SIGKILLs a POSIX group", () => {
+    const m = fakeMachine(home, { platform: "win32" });
+    const calls: string[][] = [];
+    killTreeSync(4321, { ...(m.deps as InstallDeps), spawnSync: (cmd, args) => (calls.push([cmd, ...args]), { status: 0 }) });
+    expect(calls).toEqual([[`${SYSROOT}\\System32\\taskkill.exe`, "/T", "/F", "/PID", "4321"]]);
+    // A stand-in spawn comes without a spawnSync: its pids are not real processes.
+    expect(() => killTreeSync(4321, { ...(m.deps as InstallDeps), spawnSync: undefined })).not.toThrow();
+    expect(m.sys.calls).toEqual([]);
+    const posix = fakeMachine(home, { platform: "linux" });
+    expect(() => killTreeSync(77, posix.deps as InstallDeps)).not.toThrow();
+    expect(posix.sys.kills).toEqual([{ pid: -77, signal: "SIGKILL" }]);
+  });
+
   it("starts clean from a partial state left by an interrupted run, keeping the cache and the weights", async () => {
     fs.mkdirSync(path.join(root, "venv", "Lib"), { recursive: true });
     for (const d of ["uv", "py", "cache", "hf", "jobs"]) fs.mkdirSync(path.join(root, d), { recursive: true });
@@ -804,6 +614,26 @@ describe("install (fake programs, real folders)", () => {
     const out = await install(root, helper, { deps: m.deps, lockDir, timeouts: fastTimeouts });
     expect(out.error?.code).toBe("lock_mismatch");
     expect(fs.existsSync(root)).toBe(false);
+  });
+
+  it("an error outside the steps (the folder cannot be made) ends the job as failed, never left running", async () => {
+    const m = fakeMachine(home);
+    const fsx: FsOps = {
+      ...(m.deps.fs as FsOps),
+      mkdir: async (p: string) => {
+        if (p === root) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${root}'`), { code: "EACCES" });
+        return nodeFs.mkdir(p);
+      },
+    };
+    const job = startInstall(root, helper, { deps: { ...m.deps, fs: fsx }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    const out = await job.promise;
+    expect(out).toMatchObject({ ok: false, status: "partial", error: { code: "internal" } });
+    expect(out.error?.message).toMatch(/EACCES/);
+    expect(job.progress().state).toBe("failed");
+    expect(runningInstall(root)?.state).toBe("failed");
+    // The next install is not blocked by it.
+    const again = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(again.ok).toBe(true);
   });
 });
 

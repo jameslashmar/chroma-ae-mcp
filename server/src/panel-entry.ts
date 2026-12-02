@@ -22,6 +22,7 @@ import { PanelHost, type PanelEvalScriptFn } from "./panel-host.js";
 import { defaultDataDir, QuarantineStore } from "./quarantine.js";
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
+import { shutdownSegment } from "./segment/worker.js";
 import { SettingsStore } from "./settings.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
 import type { CepBridge, ToolContext } from "./tools/common.js";
@@ -402,6 +403,8 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     stop: () => {
       assetWatcher.stop();
       popups.stop();
+      // The segmentation helper and a running ae_segment_setup install (on Windows uv and Python outlive Node).
+      shutdownSegment();
     },
     saveDiagnostics: () => writeDiagnostics(ctx, opts.serviceInfo?.()),
     renderLock: () => {

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { SegmentWorker, SegmentWorkerError, type WorkerMessage } from "../src/segment/worker.js";
+import { onSegmentShutdown, SegmentWorker, SegmentWorkerError, segmentWorkers, shutdownSegment, type WorkerMessage } from "../src/segment/worker.js";
 
 // The worker runs the real child-process code against a fake helper (test/support/fake-segment-helper.mjs) started
 // with Node: the same JSON-lines protocol, no Python.
@@ -146,5 +146,119 @@ describe("SegmentWorker", () => {
     const { w, root } = worker();
     expect(w.matches({ python: process.execPath, helper: FAKE, root })).toBe(true);
     expect(w.matches({ python: process.execPath, helper: FAKE, root: root + "x" })).toBe(false);
+  });
+
+  it("a helper that exits before its first answer cannot run: runtime_broken, named, after one start", async () => {
+    const { w } = worker({ FAKE_SEG_DIE_AT_START: "1" });
+    const err = await w.start().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SegmentWorkerError);
+    expect((err as SegmentWorkerError).code).toBe("runtime_broken");
+    expect((err as Error).message).toMatch(/exited with code 103 before answering its first ping/);
+    expect((err as Error).message).toContain(process.execPath);
+    expect((err as Error).message).not.toMatch(/again after a restart/);
+    expect(w.starts).toBe(1);
+    await waitFor(() => w.stderr.includes("No Python at"));
+  });
+
+  it("a cancel while the helper restarts after a crash ends the job instead of sending it again", async () => {
+    const counter = path.join(tmp("c"), "crash");
+    fs.writeFileSync(counter, "1");
+    // The restarted helper answers its ping after 1.5 s: the window between the crash and the restart.
+    const { w } = worker({ FAKE_SEG_CRASH_FILE: counter, FAKE_SEG_RESTART_PING_MS: "1500" });
+    let id = "";
+    let afterCancel = 0;
+    let cancelled = false;
+    const p = w.segment({ frames: 40, objects: [] }, (e) => {
+      if (e.event === "progress" && cancelled) afterCancel++;
+    }, (rid) => (id = rid));
+    await waitFor(() => w.starts === 2);
+    expect(w.busy).toBe(true);
+    cancelled = true;
+    expect(w.cancel(id)).toBe(true);
+    const res = await p;
+    expect(res).toMatchObject({ ok: false, error: "cancelled" });
+    expect(afterCancel).toBe(0);
+    expect(w.busy).toBe(false);
+    // The restarted helper serves the next request.
+    expect(await w.segment({ frames: 2, objects: [] })).toMatchObject({ ok: true, frames: 2 });
+    expect(w.starts).toBe(2);
+  });
+
+  it("starts an idle helper again once its model cache changed, so the probe sees new weights; a busy one keeps going", async () => {
+    const { w, root } = worker({ FAKE_SEG_FRAME_MS: "20" });
+    const first = await w.start();
+    expect(first.models).toMatchObject({ large: false });
+    expect(first.hf_hub_cache).toBe(path.join(root, "hf", "hub"));
+    // Weights fetched while the helper runs (an install, or a fetch by hand).
+    const snap = path.join(root, "hf", "hub", "models--facebook--sam2.1-hiera-large", "snapshots", "665f8e2");
+    fs.mkdirSync(snap, { recursive: true });
+    fs.writeFileSync(path.join(snap, "model.safetensors"), "w");
+    const second = await w.start();
+    expect(w.starts).toBe(2);
+    expect(second.models).toMatchObject({ large: true });
+    expect(await w.start()).toBe(second);
+    expect(w.starts).toBe(2);
+    // A helper with a run in flight is never restarted under it.
+    const run = w.segment({ frames: 30, objects: [] });
+    await waitFor(() => w.busy);
+    fs.mkdirSync(path.join(root, "hf", "hub", "models--facebook--sam2.1-hiera-tiny", "snapshots", "de431c4"), { recursive: true });
+    expect(await w.start()).toBe(second);
+    expect(w.starts).toBe(2);
+    expect(await run).toMatchObject({ ok: true });
+    await w.start();
+    expect(w.starts).toBe(3);
+    // invalidate() (ae_segment_setup after an install) does the same without a change on disk.
+    w.invalidate();
+    await w.start();
+    expect(w.starts).toBe(4);
+  });
+
+  it("keeps the helper's model cache inside segRoot whatever the panel's environment says", async () => {
+    const elsewhere = tmp("elsewhere");
+    const { w, root } = worker({}, { baseEnv: { ...process.env, HUGGINGFACE_HUB_CACHE: elsewhere, HF_HUB_CACHE: path.join(elsewhere, "hub"), HF_HOME: elsewhere } });
+    const probe = await w.start();
+    expect(probe.hf_home).toBe(path.join(root, "hf"));
+    expect(probe.hf_hub_cache).toBe(path.join(root, "hf", "hub"));
+    expect(probe.inherited_hub_cache).toBeNull();
+  });
+
+  it("deletes the frames of runs cut short earlier when it starts, sparing recent ones and the rest of the job folder", async () => {
+    const { w, root } = worker();
+    const old = path.join(root, "jobs", "seg_old", "frames");
+    const recent = path.join(root, "jobs", "seg_recent", "frames");
+    for (const d of [old, recent]) {
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, "f_00000.png"), "x");
+    }
+    fs.writeFileSync(path.join(root, "jobs", "seg_old", "stats.json"), "{}");
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+    fs.utimesSync(old, twoHoursAgo, twoHoursAgo);
+    await w.start();
+    await waitFor(() => !fs.existsSync(old));
+    expect(fs.existsSync(path.join(root, "jobs", "seg_old", "stats.json"))).toBe(true);
+    expect(fs.existsSync(path.join(recent, "f_00000.png"))).toBe(true);
+  });
+
+  it("shutdownSegment runs the shutdown hooks and kills every helper without restarting it; what was in flight fails as stopped", async () => {
+    const a = worker({ FAKE_SEG_FRAME_MS: "50" }).w;
+    const b = worker().w;
+    await Promise.all([a.start(), b.start()]);
+    expect(segmentWorkers()).toEqual(expect.arrayContaining([a, b]));
+    let hooks = 0;
+    const off = onSegmentShutdown(() => hooks++);
+    const inFlight = a.segment({ frames: 400, objects: [] }).catch((e: unknown) => e);
+    await waitFor(() => a.busy);
+    shutdownSegment();
+    off();
+    expect(hooks).toBe(1);
+    const err = await inFlight;
+    expect((err as SegmentWorkerError).code).toBe("stopped");
+    await waitFor(() => !a.running && !b.running);
+    await new Promise((r) => setTimeout(r, 200));
+    expect([a.starts, b.starts]).toEqual([1, 1]);
+    expect(segmentWorkers()).not.toContain(a);
+    expect(segmentWorkers()).not.toContain(b);
+    shutdownSegment();
+    expect(hooks).toBe(1);
   });
 });
