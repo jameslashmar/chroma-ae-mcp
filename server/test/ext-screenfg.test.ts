@@ -888,14 +888,25 @@ function fgScene(opts: { fail?: string[] } = {}) {
       const d = new FakeLayer(l.comp, l.name);
       d.source = l.source;
       d.rect = { ...l.rect };
+      // Its span and its transform (keys too), as AE's duplicate does.
+      Object.assign(d, { startTime: l.startTime, inPoint: l.inPoint, outPoint: l.outPoint });
+      for (const n of ["ADBE Anchor Point", "ADBE Position", "ADBE Scale", "ADBE Rotate Z", "ADBE Opacity"]) {
+        const from = l.transform(n);
+        const to = d.transform(n);
+        if (!from || !to) continue;
+        to.staticValue = from.staticValue;
+        to.keys = from.keys.map((k: any) => ({ ...k }));
+      }
       l.comp.stack.splice(l.comp.stack.indexOf(l), 0, d);
       wrap(d);
-      // Effects and their values are copied, as AE's duplicate does.
+      // Effects and their values (keys too) are copied, as AE's duplicate does.
       for (const e of (l.property("ADBE Effect Parade") as any).props) {
         const c = (d.property("ADBE Effect Parade") as any).addProperty(e.matchName);
         for (const p of e.props) {
           const q = c.props.find((x: any) => x.matchName === p.matchName);
-          if (q) q.setValue(p.value);
+          if (!q) continue;
+          if (p.keys?.length) q.keys = p.keys.map((k: any) => ({ ...k }));
+          else q.setValue(p.value);
         }
       }
       return d;
@@ -1041,6 +1052,30 @@ describe("screenfg.jsx", () => {
     // In the first comp they are its own.
     const info1 = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
     expect(info1.existing.comps.key).not.toBeNull();
+  });
+
+  it("reads what the parts copied from their insert: its source, span and pin, against the insert now, and whose they are", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { id: s.ins.id } });
+    expect(info.insert.source_id).toBe(s.ins.source!.id);
+    expect(info.existing.copies.map((c: any) => c.part)).toEqual(["wrap_in", "wrap_out", "area"]);
+    for (const c of info.existing.copies) expect(c).toMatchObject({ source_id: s.ins.source!.id, in_point: s.ins.inPoint, out_point: s.ins.outPoint });
+    expect(info.existing.copies[0].pin_px).toBe(0);
+    expect(info.existing.owner).toBeNull();
+    // The track fixed and applied again: the insert's pin re-keyed, the copies left on the old quad.
+    const tl = (s.ins.property("ADBE Effect Parade") as any).props.find((g: any) => g.matchName === "CC Power Pin").props[0] as FakeProperty;
+    tl.setValueAtTime(1, [36, 18]);
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { id: s.ins.id } }).existing.copies[0].pin_px).toBeCloseTo(20, 6);
+    // A second insert of the same name (an ae_screen_replace `range` write: its own comp, its own span): the parts
+    // are the first one's.
+    const ins2 = s.comp.layers.add(s.project.addComp("Phone INSERT", 160, 90, 4)) as FakeLayer;
+    ins2.name = "Phone INSERT";
+    ins2.inPoint = 2;
+    ins2.outPoint = 3.9;
+    const info2 = A.screenfgInfo({ comp_id: s.comp.id, insert: { id: ins2.id }, plate: { id: s.plate.id } });
+    expect(info2.existing.owner).toMatchObject({ id: s.ins.id, name: "Phone INSERT" });
   });
 
   it("builds KEY, AREA, WRAP and the two wrap layers above the insert in one undo group", () => {

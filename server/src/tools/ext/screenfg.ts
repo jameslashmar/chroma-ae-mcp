@@ -218,6 +218,8 @@ interface FgInfo {
     out_point: number;
     source_kind: string;
     source_pixel_aspect: number;
+    /** The insert's source item (each ae_screen_replace call makes its own '<name> INSERT' comp). */
+    source_id?: number | null;
     motion_blur: boolean;
     opacity_keyed: boolean;
     effects: Array<{ index: number; match: string; name: string; enabled: boolean }>;
@@ -239,7 +241,19 @@ interface FgInfo {
   existing: {
     layers: Record<"key" | "area" | "wrap" | "wrap_in" | "wrap_out", PartRef | null>;
     comps: Record<"key" | "area" | "wrap", { id: number; many?: boolean; marked?: boolean } | null>;
+    /** What the parts copied from their insert at the build: each copy's source, span (this comp's time) and, for wrap IN, how far its pin corners and Position are from the insert's now (px). */
+    copies?: PartCopy[];
+    /** The layer here the parts were copied from, when that is not this insert. */
+    owner?: { index: number; id: number; name: string } | null;
   };
+}
+
+interface PartCopy {
+  part: "wrap_in" | "wrap_out" | "area";
+  source_id: number | null;
+  in_point: number;
+  out_point: number;
+  pin_px?: number;
 }
 
 interface Parts {
@@ -689,6 +703,25 @@ export function setMismatches(read: FgRead, plan: SetPlan): ReceiptMismatch[] {
 
 // ---------- the tool ----------
 
+/**
+ * Whether the parts found by name are this insert's as it is now. The AREA's layer and the two wrap layers are copies
+ * of the insert made at the build, and a re-tune only sets their parameters. `owner`: another layer here is the insert
+ * they were copied from (a second insert of the same name, as every `range` write of ae_screen_replace makes). `stale`:
+ * what changed on this insert since (its source, its span, its pin or Position: a track fixed and applied again).
+ */
+export function partsDrift(info: Pick<FgInfo, "comp" | "insert" | "existing">): { owner: { index: number; id: number; name: string } | null; stale: string[] } {
+  const copies = info.existing.copies ?? [];
+  const stale: string[] = [];
+  const src = info.insert.source_id;
+  if (src !== undefined && src !== null && copies.some((c) => c.source_id !== null && c.source_id !== src)) stale.push("they were copied from another source than it shows now");
+  const tol = 0.5 / (info.comp.fps > 0 ? info.comp.fps : 25);
+  const off = copies.find((c) => Math.abs(c.in_point - info.insert.in_point) > tol || Math.abs(c.out_point - info.insert.out_point) > tol);
+  if (off) stale.push(`it runs ${r2(info.insert.in_point)}-${r2(info.insert.out_point)} s, its copies ${r2(off.in_point)}-${r2(off.out_point)} s`);
+  const moved = Math.max(0, ...copies.map((c) => c.pin_px ?? 0));
+  if (moved > 0.5) stale.push(`its pin corners or Position moved by up to ${r2(moved)} px`);
+  return { owner: info.existing.owner ?? null, stale };
+}
+
 function partsFromExisting(ex: FgInfo["existing"], insert: { index: number; id: number }): Parts | null {
   const l = ex.layers;
   const c = ex.comps;
@@ -739,6 +772,15 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   const insertRef = { index: info.insert.index, id: info.insert.id };
   const existing = partsFromExisting(ex, insertRef);
   const anyExisting = Object.values(ex.layers).some(Boolean) || Object.values(ex.comps).some(Boolean);
+  // The parts found by name are this insert's as it is now, or nothing is written: a second insert of the same name took
+  // the first one's parts (and switched its key off), and after a track fix a re-tune kept keying the old quad.
+  const drift = partsDrift(info);
+  if (drift.owner && (args.remove || existing)) {
+    throw new PlanarError("refused", `The parts named "${name}" were built for another insert layer here ("${drift.owner.name}", layer ${drift.owner.index}, id ${drift.owner.id}): ${args.remove ? "removed" : "re-tuned"} from this one they would take that insert's foreground. Pass that layer as \`insert\` to re-tune or remove them, or another \`name\` ("${name} 2") to build this insert's own.`);
+  }
+  if (existing && !args.remove && drift.stale.length) {
+    throw new PlanarError("refused", `The AREA and the wrap layers of "${name}" are copies of the insert as it was when they were built, and it has changed since (${drift.stale.join("; ")}): re-tuned, they would key and wrap the old quad. Call with remove: true, then again, to build them on the insert as it is now.`);
+  }
 
   if (args.remove) {
     if (!anyExisting) return { ok: true, applied: false, no_op: true, name, message: `No parts of ae_screen_foreground named "${name}" are in the project.` };
@@ -1302,7 +1344,7 @@ export const screenfgTools: ToolDefinition<any>[] = [
       "It builds, above the insert: '<name> KEY' (a precomp of a copy of the plate with Keylight, Replace Method Source so the subject keeps the plate's colour; no Key Cleaner or Advanced Spill Suppressor), matted by '<name> AREA' (the insert's alpha grown by grow_px, so the key acts only on the screen); " +
       "'<name> WRAP' (blur(1 - alpha) x alpha, the band just inside the subject's edge) as the luma matte of '<name> wrap OUT (old screen)' (the insert filled with the old screen colour, blurred, Subtract) and '<name> wrap IN (new screen)' (the insert blurred, Add). " +
       "Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). " +
-      "insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. " +
+      "insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. The AREA and the wrap layers are copies of the insert as it is at the build: a re-tune after its track, span or source changed (a track fixed and applied again) is refused (remove: true, then again), and parts built for another insert layer of the same name (each ae_screen_replace `range` makes one) are neither re-tuned nor removed from this one (pass another `name`). " +
       "Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. " +
       "Refuses before writing on a locked insert or plate, a parented or 3D insert or plate (their copies in the KEY and AREA precomps would sit elsewhere), a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " +
       AGENT_SAFETY_GUIDANCE,
