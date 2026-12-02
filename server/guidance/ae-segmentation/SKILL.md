@@ -1,11 +1,9 @@
 ---
 name: ae-segmentation
-description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags (gap, jump, pop_spike, faint) and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."
+description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."
 metadata:
   version: "1.0.0"
 ---
-
-<!-- TODO(lead): confirm name/field: the description above names seg_layer -->
 
 # Segmentation: a matte of what passes in front
 
@@ -18,7 +16,7 @@ picture. What is in front needs a matte, and you make it: do not ask the user fo
 - `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the
   surface's track.
 - `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface's
-  clean look. <!-- TODO(lead): confirm name/field: seg_layer -->
+  clean look.
 
 A raw SEG layer is not a final edge (section 7). After Effects' own Object Matte and Roto Brush cannot
 be scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was
@@ -28,7 +26,6 @@ Some tool notes still say a hand or a person needs a roto layer of the user's ow
 (`ae_screen_replace`, `ae_screen_foreground`'s `not_a_key_screen`, `ae_garbage_matte`). Read them as
 this workflow: make the matte with `ae_segment`, and ask for the user's roto only in the cases of
 section 8.
-<!-- TODO(lead): drop or reword this paragraph once those tool notes point at ae_segment -->
 
 ## Reaching the tools
 
@@ -50,7 +47,7 @@ call. The `ae-live-session` skill has the rules for writes.
 | The shot | Do |
 |---|---|
 | Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |
-| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. <!-- TODO(lead): confirm name/field: seg_layer --> |
+| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |
 | The user already has a roto layer of it | Use theirs: section 8. |
 | No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |
 
@@ -69,7 +66,8 @@ anything. Then:
 2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,
    with the figures `status` gave:
    - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on
-     Windows with an NVIDIA GPU; under 1 GB without one) of Python, PyTorch and the SAM 2.1 weights;
+     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and
+     the SAM 2.1 `large` weights;
    - into the chroma-ae-mcp data folder of their user account, not into the project or After
      Effects: by default `%LOCALAPPDATA%\chroma-ae-mcp\seg` on Windows,
      `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;
@@ -86,7 +84,7 @@ anything. Then:
    key replays the old refusal).
 4. On a no: do not install, and do not ask again in this conversation. Go on with
    `ae_occluder_matte` without `seg_layer`, or with the user's own roto layer (section 8), and say
-   what that costs. <!-- TODO(lead): confirm name/field: seg_layer -->
+   what that costs.
 
 `user_confirmed: true` means the user said yes to this install in this conversation. Never set it on
 your own judgement, from a yes to something else, or from an earlier conversation.
@@ -106,13 +104,15 @@ over a dark panel), one that stays over the same spot for more than half the sho
 
 Other answers:
 
-- `model_missing`: that model's weights are not installed. Pass a `model` the message lists, or, once
-  the user agreed to its size, fetch it: `ae_segment_setup { action: "install", models: ["large"],
-  user_confirmed: true }` adds only that model to a finished install.
+- `model_missing`: that model's weights are not installed. Once the user agreed to its size, fetch it:
+  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that
+  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):
+  only if the user prefers that.
 - `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or
   broke off; the message says why and names its log. Tell the user. Do not retry in a loop.
-- `out_of_memory` (a failed run): a smaller `model` (`base-plus`, `small`, `tiny`), fewer objects or
-  a shorter range.
+- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher
+  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a
+  game) leave SAM less: `ae_status { detail: true }` shows the GPU's memory.
 - A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in
   `settings.json` in the same data folder. That file is theirs to edit, not yours.
 
@@ -140,10 +140,16 @@ and finds where it enters and leaves.
 - **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`
   and its own `time`.
 - **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front
-  of the tracked surface (the surface's `track` and `region`, as for `ae_occluder_matte`) and prompts
-  SAM itself, at most 6 objects, the largest first. It also adds one layer for all of them, ending in
-  `SEG all`. Use it when several things cross, or when you cannot tell from one frame what will.
-  Give your own `prompts` for one particular thing, or before there is a track. <!-- TODO(lead): confirm name/field: from_occluders { track, region }, the 6-object cap, the 'SEG all' layer -->
+  of the tracked surface (the surface's `track` and `region`, as for `ae_occluder_matte`, with its
+  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the
+  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame
+  (default 4, at most 64 frames), checks SAM's mattes against what it detected and runs SAM once more
+  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds
+  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several
+  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one
+  particular thing, or before there is a track. Its result's `auto` says what it found (`objects`,
+  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed
+  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.
 
 ## 3. The run
 
@@ -173,15 +179,18 @@ ae_segment {
   After Effects is free.
 - **Speed.** Measured on HCW's U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a
   second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine
-  without a GPU runs `tiny` and is far slower: keep the range short. Before a long range tell the
-  user how long it will take; a `running` answer's `progress` (`phase`, `done`, `total`, `seconds`)
-  shows the pace.
+  without a GPU runs `large` on the CPU, about 9 s a frame: the answer's `estimate` (`seconds`, and
+  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep
+  the range short. A `running` answer's `progress` (`phase`, `done`, `total`, `seconds`) shows the
+  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"
+  and "detect").
 - **`render_budget`**: the range did not render in time, and the message says how many frames fit.
   Split the range into runs, each with its own `name` and a prompt on one of its own frames.
 - **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it
   returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is
   `"written"`. Do not start a second run of the same thing meanwhile.
-  `{ job_id, cancel: true, expect }` stops a run.
+  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished
+  stays unwritten until a call without `cancel`.
 - **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same
   arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`
   never finishes.
@@ -189,9 +198,13 @@ ae_segment {
 - A run that finished but whose layers were not written says so: call again with its `job_id`. A
   `job_id` already written returns its result again with `already_written: true` and writes nothing.
 
-The write adds one layer per object at the top of the comp, switched off, in one undo step. Leave
-those layers as they are: off, not moved, scaled, parented, time-stretched or made 3D. `seg_layer`
-reads their files frame by frame from the layer's start. <!-- TODO(lead): confirm name/field: what seg_layer refuses on a changed SEG layer -->
+The write adds one layer per object at the top of the comp, switched off, starting exactly on the
+run's first frame, in one undo step (all or nothing). With `replace_existing` an object's earlier
+layer gets the new sequence in place: its effects and the layers that use it as a track matte stay.
+Earlier sequence folders are never deleted (undo and saved versions may read them); the result's
+`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,
+parented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from
+the layer's start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.
 
 ## 4. Read the result, then look at it
 
@@ -204,6 +217,9 @@ reads their files frame by frame from the layer's start. <!-- TODO(lead): confir
 - `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the
   frames per flag.
 - `at_frame_edge`: where it touches the frame's edge. Not a fault.
+- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).
+- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older
+  transformers, where a background click alone does less).
 
 | Flag | It means | Usual cause |
 |---|---|---|
@@ -211,6 +227,7 @@ reads their files frame by frame from the layer's start. <!-- TODO(lead): confir
 | `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |
 | `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |
 | `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |
+| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |
 
 Flags only say where the matte changed oddly from frame to frame. A matte that steadily follows the
 wrong thing has none. So, flagged or not:
@@ -240,14 +257,17 @@ its worst frame.
   that object `more: [{ time, box?, points? }]` with `time` set to the stretch's `worst` (or the
   tile's frame). Up to 8 `more` entries per object.
 - Look at that frame first, as in section 2: the object has moved since the first prompt.
-- Every `more` entry needs a box or at least one `object` point.
-  - A leak: one `object` click on the thing and a `background` click on the leak.
-  - A lost part: a box round the whole thing on that frame, and an `object` click on the part.
+- Every `more` entry needs a box or at least one point, of either label. It refines the mask the
+  track already has on that frame (SAM 2's own correction), and the run tracks again from it.
+  - A leak: a `background` click on the leak is enough.
+  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.
   - A `gap` while it is in view: a box round it.
 - Put all corrections into one rerun: the whole range is rendered and segmented again each time.
-- After a `from_occluders` run there are no prompts of yours to add to: run the wrong object again
-  with your own `prompts` (a box on a good frame, the `more` entry on the bad one) under another
-  `name`, and pass that layer on in place of the wrong one. <!-- TODO(lead): confirm name/field: how a from_occluders run is corrected -->
+- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form
+  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them
+  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new
+  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the
+  object layers to `seg_layer` instead (up to 4).
 - Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames
   in view, and a `pop_spike` on a fast move whose outline is still on the object.
 - Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred
@@ -272,19 +292,24 @@ its worst frame.
 A track made before you segmented, or the one `from_occluders` needs first, may be pulled while the
 object is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object's
 time, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again
-with the holdout and use the new `track_id`. <!-- TODO(lead): confirm name/field: from_occluders -->
+with the holdout and use the new `track_id`. After a `from_occluders` run, hold out its
+`<name> SEG all` layer.
 
 **In front of the new picture.**
 `ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG
 layers in `seg_layer` (their union is used). SAM's object then
 decides what is in front, and the tool makes the edge: a soft alpha against the surface's clean look,
 with the old surface's colour taken out. No `clean_frames` is needed: the SEG matte keeps the object
-out of the clean look even where it stands over one spot all shot. <!-- TODO(lead): confirm name/field: seg_layer, up to 4 layers, clean_frames not needed -->
+out of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with
+`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly
+motion-blurred occluder, and look at the EDGE layer for a halo.
 
-- Its result lists the frames where the segmentation and its own colour check disagree: a leak (SEG
-  says in front, the pixels match the clean surface) or a miss (something large in front that SEG
-  lacks). Look at those frames. A leak that is a real sleeve of the surface's colour stays; fix any
-  other with a corrective prompt, and add what was missed as another object. <!-- TODO(lead): confirm name/field: the self-check's result fields -->
+- Its result's `seg.check` lists the frames where the segmentation and its own colour check
+  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the
+  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).
+  Look at those frames. A leak that is a real sleeve of the surface's colour stays; fix any other
+  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part
+  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.
 - Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at
   `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the
   fastest motion and where the object enters and leaves, with `ae_annotate_frame`'s `zoom` on the
@@ -306,7 +331,17 @@ Measured against an independent green-screen key (a hand over a laptop screen, 1
   coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.
 - **Neighbours.** Objects that touch leave 2 to 5 px between them.
 - **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,
-  `tiny` 26. A machine without a GPU runs `tiny` unless told otherwise, so expect more to correct.
+  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.
+
+On clips never used for tuning, also:
+
+- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops
+  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.
+- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.
+- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind
+  them (a dark object in front of a dark coat).
+- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held
+  it with no flag. Only looking at the sheet, and `ae_occluder_matte`'s `seg.check`, catch that.
 
 SAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a
 holdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the
@@ -319,7 +354,7 @@ makes that edge.
   mention). Use it; do not segment again what a person has drawn. A live roto layer goes to
   `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to
   `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a
-  comp-size PNG sequence with the matte in its alpha. <!-- TODO(lead): confirm name/field: what seg_layer accepts besides a SEG layer -->
+  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.
 - **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a
   person in motion blur.
 - **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright
@@ -341,10 +376,10 @@ After Effects), or the result as it is, with what is wrong with it named.
 3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.
 4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.
 5. Look at `review_path` before you say anything about the matte, flagged or not.
-6. A wrong stretch: a `more` prompt at its `worst` time, `replace_existing: true`, every correction
-   in one rerun, at most two rounds.
+6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),
+   `replace_existing: true`, every correction in one rerun, at most two rounds.
 7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to
-   `ae_occluder_matte` as `seg_layer`. <!-- TODO(lead): confirm name/field: seg_layer -->
+   `ae_occluder_matte` as `seg_layer`.
 8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest
    motion.
 9. Tell the user what you made, what you looked at and what is still not right.
