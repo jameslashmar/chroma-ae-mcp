@@ -57,6 +57,7 @@ import { dataTools } from "./data.js";
 import { diagnosticsTools } from "./diagnostics.js";
 import { dialogsTools } from "./dialogs.js";
 import { effectsTools } from "./effects.js";
+import { cryptomatteTools } from "./cryptomatte.js";
 import { exploreTools } from "./explore.js";
 import { framesTools } from "./frames.js";
 import { inventoryTools } from "./inventory.js";
@@ -88,6 +89,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...receiptsTools,
   ...animateTools,
   ...effectsTools,
+  ...cryptomatteTools,
   ...dataTools,
   ...reframeTools,
   ...assetsTools,
