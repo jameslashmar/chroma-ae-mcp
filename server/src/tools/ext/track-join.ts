@@ -198,7 +198,10 @@ export function joinTracks(base: PlanarTrack, add: PlanarTrack, opts: { limitPx:
     }
     if (src === "add") {
       const fa = aAt.get(k)!;
-      out.push({ ...fa, time, ok: true, H: mulH(fa.H!, G), points: [], confidence: [], note: undefined });
+      const H = mulH(fa.H!, G);
+      // The add's points index its own ref_points: give the frame the base's points where the joined motion puts
+      // them, so what reads points (a refit_model, the per-point nulls) sees this frame too.
+      out.push({ ...fa, time, ok: true, H, points: base.ref_points.map((p) => applyH(H, p)), confidence: base.ref_points.map(() => null), note: undefined });
       continue;
     }
     const fb = bAt.get(k)!;
@@ -220,7 +223,8 @@ export function joinTracks(base: PlanarTrack, add: PlanarTrack, opts: { limitPx:
     }
     const s = from.length === 4 ? solveModel("perspective", from, to) : null;
     if (s) blended++;
-    out.push({ ...fb, time, H: s ? s.H : fb.H });
+    // The points go with the blend too (the base's own tracked ones would undo it for whatever reads points).
+    out.push(s ? { ...fb, time, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time });
   }
   const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r4(d.k / fps), px: r2(d.px) }));
   // How much larger the surface shows on the frames taken from either side than on the shared ones.
