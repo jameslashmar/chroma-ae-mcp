@@ -15,6 +15,12 @@ const tmp = (tag: string) => {
 };
 const GUARD = { project_path: "<unsaved>" };
 
+// AVLayer.replaceSource as AE has it: the layer (its id, effects, track-matte users) stays, its source changes. Only for
+// this file: other tests rely on fake layers without it.
+(FakeLayer.prototype as any).replaceSource = function (this: FakeLayer, item: unknown) {
+  this.source = item;
+};
+
 function scene() {
   const project = new FakeProject();
   const comp = project.addComp("Main", 64, 36, 2) as FakeComp;
@@ -32,9 +38,11 @@ function scene() {
   };
   // The fake reads frames and rate from the file name: <w>x<h>_<fps>fps_<frames>f.
   const seq = tmp("seq");
-  const first = (obj: string) => {
-    const dir = path.join(seq, "Walk seg", obj);
+  // a run folder of ours carries the tool's marker
+  const first = (obj: string, run = "Walk seg", marked = true) => {
+    const dir = path.join(seq, run, obj);
     fs.mkdirSync(dir, { recursive: true });
+    if (marked) fs.writeFileSync(path.join(seq, run, ".chroma-segment.json"), "{}");
     const f = path.join(dir, `Walk_${obj}_64x36_10fps_10f_00000.png`);
     fs.writeFileSync(f, "x");
     return f;
@@ -115,14 +123,62 @@ describe("segment.jsx", () => {
     const s = scene();
     s.A.segmentApply(applyArgs(s));
     expect(() => s.A.segmentApply(applyArgs(s))).toThrow(/already in the comp: pass replace_existing/);
-    const r = s.A.segmentApply(applyArgs(s, { objects: [{ obj: "hand", first_file: s.first("hand"), frames: 10 }], replace_existing: true }));
+    const handId = s.comp.stack[0].id;
+    const r = s.A.segmentApply(applyArgs(s, { objects: [{ obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 }], replace_existing: true }));
     expect(r.replaced).toBe(true);
-    expect(r.removed_layers.sort()).toEqual(["Walk SEG arm", "Walk SEG hand"]);
+    // the hand's layer stays and shows the new sequence; the arm's goes; both old sequences go
+    expect(r.layers).toMatchObject([{ obj: "hand", id: handId, reused: true }]);
+    expect(r.removed_layers).toEqual(["Walk SEG arm"]);
     expect(r.removed_items.length).toBe(2);
+    expect(s.comp.stack[0].source.file.fsName).toBe(s.first("hand", "Walk seg 2"));
     expect(r.folder.created).toBe(false);
     expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["Walk SEG hand", "Plate"]);
     expect(s.project.all.filter((it: any) => / SEG /.test(it.name)).length).toBe(1);
     expect(s.project.all.filter((it: any) => it.name === "Chroma MCP").length).toBe(1);
+  });
+
+  it("a run again keeps the SEG layer a track matte points at, and never touches a user's layer of the same name", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s));
+    const hand = s.comp.stack[0];
+    const user = s.comp.layers.add(s.project.addFootage("insert.mov", 64, 36)) as FakeLayer;
+    user.name = "Insert";
+    user.setTrackMatte!(hand, 5012);
+    // a layer of the user's that only shares the prefix
+    const notes = s.comp.layers.add(s.project.addFootage("notes.png", 64, 36)) as FakeLayer;
+    notes.name = "Walk SEG notes";
+    s.A.segmentApply(applyArgs(s, { replace_existing: true, objects: [{ obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 }, { obj: "arm", first_file: s.first("arm", "Walk seg 2"), frames: 10 }] }));
+    expect(user.trackMatteLayer).toBe(hand);
+    expect(s.comp.stack).toContain(hand);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toContain("Walk SEG notes");
+    expect(s.A.segmentRead({ comp_id: s.comp.id, name: "Walk" }).layers.map((l: any) => l.obj).sort()).toEqual(["arm", "hand"]);
+    // a user's layer with the very name a new one would take: refused before anything changes
+    const clash = s.comp.layers.add(s.project.addFootage("x.png", 64, 36)) as FakeLayer;
+    clash.name = "Walk SEG leg";
+    expect(() => s.A.segmentApply(applyArgs(s, { replace_existing: true, objects: [{ obj: "leg", first_file: s.first("leg", "Walk seg 3"), frames: 10 }] }))).toThrow(/ae_segment did not make it/);
+  });
+
+  it("a write that fails half way leaves nothing of itself behind, so it can be written again", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s));
+    const before = s.comp.stack.map((l: FakeLayer) => [l.id, l.source]);
+    const items = s.project.all.length;
+    const importFile = s.project.importFile.bind(s.project);
+    let calls = 0;
+    s.project.importFile = (io: any) => {
+      if (++calls === 2) throw new Error("disk full");
+      return importFile(io);
+    };
+    const objects = [
+      { obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 },
+      { obj: "leg", first_file: s.first("leg", "Walk seg 2"), frames: 10 },
+    ];
+    expect(() => s.A.segmentApply(applyArgs(s, { replace_existing: true, objects }))).toThrow(/disk full/);
+    expect(s.comp.stack.map((l: FakeLayer) => [l.id, l.source])).toEqual(before);
+    expect(s.project.all.length).toBe(items);
+    s.project.importFile = importFile;
+    const r = s.A.segmentApply(applyArgs(s, { replace_existing: true, objects }));
+    expect(r.layers.map((l: any) => l.obj)).toEqual(["hand", "leg"]);
   });
 
   it("keeps an earlier sequence another comp still uses", () => {

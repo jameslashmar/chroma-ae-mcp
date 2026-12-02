@@ -647,7 +647,11 @@
       for (i = 0; i < args.hide_layers.length && i < MAX_LIST; i++) {
         var h = findLayer(comp, args.hide_layers[i]);
         hidden[h.index] = true;
-        hideList.push(layerBrief(h));
+        var hb = layerBrief(h);
+        // whether the render switches it off: only a layer that is on and has video
+        hb.enabled = h.enabled === true;
+        hb.has_video = hasVideo(h);
+        hideList.push(hb);
       }
     }
     var show = [];

@@ -11,8 +11,8 @@
  *   stays free. A call waits up to wait_s; a longer run is picked up by calling again with its job_id.
  * - Write: the call that sees the run done imports one PNG sequence per object (written by the helper into
  *   `Chroma/MCP/<project> plates/<name> seg/<obj>/`) and adds '<name> SEG <obj>' layers, switched off, in one guarded
- *   write with its receipt. A run again writes into a fresh folder; the old one is deleted once no footage item reads
- *   from it.
+ *   write with its receipt. A run again writes into a fresh folder; earlier ones are never deleted (undo, the
+ *   automatic checkpoint and saved versions of the project may read them).
  *
  * SAM decides which pixels are the object: identity, holes, where it goes behind something, where it enters and
  * leaves. Its edge sits about 2 px inside a motion-blurred edge and is not the final soft edge (measured on the HCW
@@ -71,7 +71,7 @@ const PointSchema = z
 const MoreSchema = z.object({
   time: z.number().min(0).describe("Another frame (comp seconds), to correct the object there."),
   box: BoxSchema.optional(),
-  points: z.array(PointSchema).max(10).optional(),
+  points: z.array(PointSchema).max(10).optional().describe("Clicks that refine the mask the track has on that frame: one background click alone cuts a leak off."),
 });
 
 const PromptSchema = z.object({
@@ -79,7 +79,13 @@ const PromptSchema = z.object({
   time: z.number().min(0).describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen."),
   box: BoxSchema.optional(),
   points: z.array(PointSchema).max(10).optional().describe("Up to 10 clicks; with a box they refine it (a background click inside the box cuts out what is not the object)."),
-  more: z.array(MoreSchema).max(8).optional().describe("Corrections on other frames (a flagged frame from an earlier run), each with a box or an object point."),
+  more: z
+    .array(MoreSchema)
+    .max(8)
+    .optional()
+    .describe(
+      "Corrections on other frames (a flagged frame from an earlier run), each a box or at least one point of either label. Each refines the mask the track already has on its frame (SAM 2's own correction): a background click cuts a leak off there, an object click adds a missed part. The run then tracks again from them, which takes a first pass up to the farthest correction."
+    ),
 });
 
 export const AeSegmentSchema = z
@@ -96,6 +102,10 @@ export const AeSegmentSchema = z
     job_id: z.string().min(1).max(100).optional().describe("Continue a run: wait for it and write its layers when it is done."),
     cancel: z.boolean().optional().describe("With job_id: stop that run."),
     max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds one call renders for (it holds the AE queue). Default 540."),
+    clean: z
+      .boolean()
+      .default(true)
+      .describe("Remove from each matte the parts SAM is unsure of (no pixel at 0.8 or more): stray bits of background beside the object, which would punch flickering holes as a holdout. The object's largest part always stays; frames where much was removed are flagged 'islands'. Default true; false keeps every part."),
     expect: ExpectSchema,
   })
   .superRefine((v, ctx) => {
@@ -114,7 +124,7 @@ export const AeSegmentSchema = z
       seen.add(key);
       if (!hasPrompt(p)) issue(`"${p.name}" needs a box or at least one point labelled 'object'.`, ["prompts", k]);
       (p.more ?? []).forEach((m, j) => {
-        if (!hasPrompt(m)) issue(`"${p.name}" more[${j}] needs a box or at least one point labelled 'object'.`, ["prompts", k, "more", j]);
+        if (m.box === undefined && !(m.points ?? []).length) issue(`"${p.name}" more[${j}] needs a box or at least one point.`, ["prompts", k, "more", j]);
       });
     });
     if (v.model !== undefined && !isSegmentModel(v.model)) issue(`model must be one of ${SEGMENT_MODEL_NAMES.join(", ")} or a Hugging Face repo id ("owner/name").`, ["model"]);
@@ -132,31 +142,51 @@ function hasPrompt(p: { box?: Box; points?: Point[] }): boolean {
 /**
  * How long a run takes where SAM runs on the CPU (no supported GPU), from the measured seconds a frame, so the agent
  * can tell the user before waiting on it. A model that was not timed (small, base-plus, a repo id) gets large's time
- * as a bound.
+ * as a bound. `again`: the frames the corrections' first pass goes through as well (correctionPassFrames).
  */
-export function cpuEstimate(model: string, frames: number): { device: "cpu"; model: string; frames: number; s_per_frame: number; seconds: number; message: string } {
+export function cpuEstimate(model: string, frames: number, again = 0): { device: "cpu"; model: string; frames: number; first_pass_frames?: number; s_per_frame: number; seconds: number; message: string } {
   const measured = CPU_S_PER_FRAME[model];
   const perFrame = measured ?? CPU_S_PER_FRAME.large;
-  const seconds = Math.round(frames * perFrame);
+  const seconds = Math.round((frames + again) * perFrame);
   const span = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${seconds} s`;
   const about = measured === undefined ? "up to" : "about";
+  const what = again > 0 ? `${frames} frames and ${again} more for the corrections' first pass` : `${frames} frames`;
   return {
     device: "cpu",
     model,
     frames,
+    ...(again > 0 ? { first_pass_frames: again } : {}),
     s_per_frame: perFrame,
     seconds,
-    message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${span} for ${frames} frames. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
+    message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${span} for ${what}. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
   };
 }
 
-/** A name as it can be a file or folder name on every system. */
+/**
+ * The frames the helper tracks once more when objects have corrections: from the earliest first prompt to the farthest
+ * correction on each side (it reaches each correction's frame before refining the mask there).
+ */
+export function correctionPassFrames(objects: HelperObject[]): number {
+  const fixes = objects.flatMap((o) => o.prompts.slice(1).map((p) => p.frame));
+  if (!fixes.length) return 0;
+  const first = Math.min(...objects.map((o) => o.prompts[0].frame));
+  const after = fixes.filter((f) => f >= first);
+  const before = fixes.filter((f) => f < first);
+  return (after.length ? Math.max(...after) - first + 1 : 0) + (before.length ? first - Math.min(...before) + 1 : 0);
+}
+
+/**
+ * A name as it can be a file or folder name on every system: no separators or reserved characters, no trailing dot
+ * (Windows drops it), and not one of Windows' device names (CON, NUL, COM1, ... with any extension).
+ */
 export function fileSafe(s: string): string {
-  const t = s
+  const base = s
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
     .replace(/\s+/g, " ")
     .trim();
-  return /^\.*$/.test(t) ? "_" : t;
+  if (/^\.*$/.test(base)) return "_";
+  const t = base.replace(/\.+$/, (dots) => "_".repeat(dots.length));
+  return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i.test(t) ? `_${t}` : t;
 }
 
 // ---------- frames and prompts ----------
@@ -218,7 +248,9 @@ export function helperObjects(prompts: PromptArgs[], o: { fps: number; f0: numbe
         }
       }
     }
-    return { id: k + 1, name: fileSafe(p.name), display: p.name, prompts: [...byFrame.values()].sort((a, b) => a.frame - b.frame) };
+    // The first prompt starts the track, the corrections follow in frame order: the helper tells them apart so.
+    const [primary, ...fixes] = [...byFrame.values()];
+    return { id: k + 1, name: fileSafe(p.name), display: p.name, prompts: [primary, ...fixes.sort((a, b) => a.frame - b.frame)] };
   });
 }
 
@@ -549,24 +581,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       const kind = err instanceof BridgeError ? err.kind : "write_failed";
       return { ok: false, state: "done", job_id: job.id, error: kind, message: `The segmentation finished but its layers were not written: ${errMessage(err)} Call again with this job_id to write them.`, sequence_folder: d.segDir };
     }
-    // The run's earlier folders go once no footage item reads from them (replace_existing removed theirs).
-    const old = ourSegFolders(d.plates, d.fileBase).filter((p) => normPath(p) !== normPath(d.segDir));
-    const removedFolders: string[] = [];
-    const keptFolders: string[] = [];
-    if (old.length) {
-      try {
-        const opId = ctx.bridge.newOpId();
-        const use = await ctx.queue.run(`${TOOL} folder use`, () => readHost<{ counts: number[] }>(ctx, opId, "folders", "segmentFootageIn", { folders: old }));
-        old.forEach((p, k) => {
-          if (use.counts?.[k] === 0) {
-            removeOurs(p);
-            removedFolders.push(p);
-          } else keptFolders.push(p);
-        });
-      } catch {
-        keptFolders.push(...old);
-      }
-    }
+    // The run's earlier folders stay: undo, the automatic checkpoint and the saved project can still read them.
+    const keptFolders = ourSegFolders(d.plates, d.fileBase).filter((p) => normPath(p) !== normPath(d.segDir));
     pruneJobs(d.root, KEEP_JOBS, jobs.list().filter((j) => j.state === "running").map((j) => j.id));
     const layers = written.layers ?? [];
     const flaggedAny = helperObjs.some((h) => Array.isArray(h.stretches) && h.stretches.length > 0);
@@ -585,15 +601,18 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         flagged: stretches.map((s: any) => ({ from: timeOf(d, s.from), to: timeOf(d, s.to), worst: timeOf(d, s.worst), flags: s.flags })),
         ...(h.stretches_truncated ? { flagged_truncated: true } : {}),
         ...(Array.isArray(h.edge_of_frame) && h.edge_of_frame.length ? { at_frame_edge: h.edge_of_frame.map((e: number[]) => [timeOf(d, e[0]), timeOf(d, e[1])]) } : {}),
+        ...(h.dropped && h.dropped.frames > 0 ? { islands_removed: { frames: h.dropped.frames, parts: h.dropped.parts, area_px: h.dropped.area } } : {}),
         folder: x.dir,
       };
     });
     const layerNames = outObjects.map((o) => `'${o.layer}'`).join(", ");
     const notes = [
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
-      "Flags: gap (absent between frames where it is present), jump (the area changes by over 35% while it hardly moves), pop_spike (a flicker of over a pixel along the outline), faint (barely seen). at_frame_edge lists where it touches the frame's edge (not a fault).",
+      "Flags: gap (absent between frames where it is present), jump (the area changes by over 35% while it hardly moves), pop_spike (a flicker of over a pixel along the outline), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run.",
     ];
-    if (keptFolders.length) notes.push(`Earlier sequence folders still read by footage items were kept: ${keptFolders.join(", ")}.`);
+    const fixes = Array.isArray(r.corrections) ? (r.corrections as Array<{ object: number; frame: number; how: string }>) : [];
+    if (fixes.some((c) => c.how !== "refined")) notes.push("This transformers could not refine a tracked frame's mask: the corrections marked 'memory' used that frame's memory without its mask, so a background click alone may do less there.");
+    if (keptFolders.length) notes.push(`This run's earlier sequence folders are kept (undo and saved versions of the project may read them); delete them by hand once nothing needs them: ${keptFolders.join(", ")}.`);
     const result: Record<string, unknown> = {
       ok: true,
       tool: TOOL,
@@ -608,7 +627,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       review_path: r.review_path ?? null,
       stats_path: r.stats_path ?? null,
       sequence_folder: d.segDir,
-      ...(removedFolders.length ? { removed_folders: removedFolders } : {}),
+      ...(fixes.length ? { corrections: fixes.map((c) => ({ object: d.objects.find((o) => o.id === c.object)?.display ?? c.object, time: timeOf(d, c.frame), how: c.how })) } : {}),
       timing: { render: d.render, helper: r.timing ?? null },
       ...(d.estimate ? { estimate: d.estimate } : {}),
       write: written,
@@ -720,8 +739,11 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
             throw new PlanarError("bad_args", `${read.layers.map((l) => `'${l.name}'`).join(", ")} ${read.layers.length === 1 ? "is" : "are"} already in the comp: pass replace_existing (they and their sequences go), or another name.`);
           }
           const hide = [...read.seg_layers, ...read.occluder_layers].filter((l) => l.enabled);
+          // what the render switches off: those, and the hide_layers that were on (with video)
+          const asked = info.hidden.filter((l) => l.enabled !== false && l.has_video !== false && !hide.some((x) => x.id === l.id));
+          const off = [...hide, ...asked].sort((a, b) => a.index - b.index).map((l) => l.name);
           return {
-            prep: { name, fileBase: fileSafe(name), fps, f0, times: plan.times, objects, plates, pixelAspect: Number(info.comp.pixel_aspect) || 1, width: info.comp.width, height: info.comp.height, hidden: hide.map((l) => l.name) },
+            prep: { name, fileBase: fileSafe(name), fps, f0, times: plan.times, objects, plates, pixelAspect: Number(info.comp.pixel_aspect) || 1, width: info.comp.width, height: info.comp.height, hidden: off },
             hideIds: hide.map((l) => l.id),
           };
         } catch (err) {
@@ -791,6 +813,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       size: [prep.width, prep.height],
       objects: prep.objects.map((o) => ({ id: o.id, name: o.name, prompts: o.prompts })),
       outputs: [{ kind: "matte_rgba", dir: path.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
+      // the helper cleans by default
+      ...(args.clean === false ? { clean: false } : {}),
       review: { path: path.join(dir, "review.png"), tiles: 6 },
       stats_path: path.join(dir, "stats.json"),
     };
@@ -814,7 +838,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         segDir,
         plates: prep.plates,
         model,
-        estimate: probe.device === "cpu" ? cpuEstimate(model, n) : null,
+        estimate: probe.device === "cpu" ? cpuEstimate(model, n, correctionPassFrames(prep.objects)) : null,
         render: renderInfo,
         worker,
         requestId: null,
@@ -836,7 +860,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
         "The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. " +
         "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +
-        "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time. " +
+        "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. " +
         "SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. " +
         "Needs a local Python with torch, transformers>=5.25,<6, numpy and pillow and the SAM 2.1 weights (the segment.python setting in the server's settings.json); without it the answer is segment_runtime_missing with what to do. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
         "The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " +
@@ -855,6 +879,12 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
                 job.data.cancelRequested = true;
                 if (job.data.requestId) job.data.worker.cancel(job.data.requestId);
                 await jobs.wait(job.id, Math.min(args.wait_s, 15));
+              }
+              // A cancel never writes: a run that finished before it stays unwritten until a call without cancel.
+              if (job.state === "done") {
+                return job.data.final
+                  ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." }
+                  : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with this job_id without cancel to write its layers, or leave it." };
               }
               return respond(job, args, ctx);
             }
