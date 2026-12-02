@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
+import * as vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HostTransport } from "../src/host.js";
 import { QuarantineStore } from "../src/quarantine.js";
@@ -1371,6 +1372,58 @@ describe("ae_dialogs / ae_dialog_respond on AE-painted dialogs (OCR boxes and sc
       expect(t.description).toMatch(/destructive/i);
       expect(t.description).toMatch(/default/i);
     }
+  });
+});
+
+// ---------- ae-dialogs-mac.js, run against a fake System Events ----------
+
+describe("ae-dialogs-mac.js respond (JXA run with a fake System Events)", () => {
+  const scriptPath = path.resolve(__dirname, "../../panel/tools/ae-dialogs-mac.js");
+
+  /** An accessibility element as System Events hands it to JXA: attributes by name, children, AXPress. */
+  function axEl(role: string, o: { name?: string; desc?: string; subrole?: string; modal?: boolean; kids?: any[]; pressed?: string[] } = {}): any {
+    const attrs: Record<string, unknown> = { AXRole: role, AXSubrole: o.subrole ?? "", AXModal: o.modal ?? false, AXTitle: "", AXDescription: o.desc ?? "" };
+    return {
+      attributes: { byName: (n: string) => ({ value: () => attrs[n] ?? null }) },
+      name: () => o.name ?? "",
+      title: () => "",
+      uiElements: () => o.kids ?? [],
+      sheets: () => [],
+      position: () => [0, 0],
+      size: () => [300, 120],
+      enabled: () => true,
+      value: () => "",
+      actions: { byName: () => ({ perform: () => o.pressed?.push(o.name || o.desc || "(unlabeled)") }) },
+    };
+  }
+  /** One AE dialog (handle 100) holding these buttons; returns what the script printed and what was pressed. */
+  function respond(buttons: Array<{ name?: string; desc?: string }>, want: string) {
+    const pressed: string[] = [];
+    const win = axEl("AXLayoutArea", { subrole: "AXDialog", modal: true, name: "After Effects", kids: buttons.map((b) => axEl("AXButton", { ...b, pressed })) });
+    const proc = { uiElements: () => [win], windows: () => [win], unixId: () => 501 };
+    const se = { applicationProcesses: { whose: () => () => [proc] } };
+    const ctx = vm.createContext({ Application: () => se, delay: () => {}, argv: ["respond", "100", want, "", "", ""], out: "" });
+    vm.runInContext(`${fs.readFileSync(scriptPath, "utf8")}\nout = run(argv);`, ctx);
+    return { res: JSON.parse(ctx.out as string), pressed };
+  }
+
+  it("presses the one button with that label (AE's typographic apostrophe matched)", () => {
+    const r = respond([{ desc: "Cancel" }, { desc: "Don’t Save" }, { desc: "Save" }], "Don't Save");
+    expect(r.res).toMatchObject({ ok: true, pressed: "Don't Save" });
+    expect(r.pressed).toEqual(["Don’t Save"]);
+  });
+
+  it("a name of nothing but spaces presses nothing, not an unlabeled button", () => {
+    const r = respond([{ desc: "OK" }, {}], "  ");
+    expect(r.res).toEqual({ ok: false, error: "missing_button_name" });
+    expect(r.pressed).toEqual([]);
+  });
+
+  it("a label two buttons share is not pressed: which one is meant is not certain", () => {
+    const r = respond([{ desc: "Reset" }, { desc: "OK" }, { desc: "reset" }], "Reset");
+    expect(r.res.ok).toBe(false);
+    expect(r.res.error).toMatch(/^button_not_answerable: 2 buttons/);
+    expect(r.pressed).toEqual([]);
   });
 });
 

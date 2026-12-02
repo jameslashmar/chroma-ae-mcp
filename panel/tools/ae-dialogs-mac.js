@@ -215,11 +215,18 @@ function run(argv) {
         if (safe(function () { return box.value(); }, 0) !== 1) box.actions.byName("AXPress").perform();
         checked = check;
       }
+      // A name of nothing but spaces would match an unlabeled button, and a label two buttons share
+      // names neither for sure: nothing is pressed (as ae-dialogs.ps1 refuses a blank name).
+      if (String(buttonName).replace(/\s+/g, "") === "") return JSON.stringify({ ok: false, error: "missing_button_name" });
       var buttons = byRole(el, "AXButton", 2);
-      var target = null;
+      var matches = [];
       for (var k = 0; k < buttons.length; k++) {
-        if (sameLabel(label(buttons[k]), buttonName)) target = buttons[k];
+        if (sameLabel(label(buttons[k]), buttonName)) matches.push(buttons[k]);
       }
+      if (matches.length > 1) {
+        return JSON.stringify({ ok: false, error: "button_not_answerable: " + matches.length + " buttons have this label, so which one is meant is not certain; ask the user to click it" });
+      }
+      var target = matches.length === 1 ? matches[0] : null;
       if (!target) return JSON.stringify({ ok: false, error: "button_not_found" });
       target.actions.byName("AXPress").perform();
       delay(0.3);
