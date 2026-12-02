@@ -1107,19 +1107,58 @@
     }
   }
 
+  // A read that fails counts as not straight, so the part is set as before.
+  function spatialAutoAt(prop, k) {
+    try {
+      return prop.keySpatialAutoBezier(k) !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function spatialContinuousAt(prop, k) {
+    try {
+      return prop.keySpatialContinuous(k) !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function tangentsZeroAt(prop, k) {
+    try {
+      return isZero(prop.keyInSpatialTangent(k)) && isZero(prop.keyOutSpatialTangent(k));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Makes key k straight, changing only the parts of it that are not straight yet (each change costs AE work).
+  function straightenKey(prop, k, spatial, zero) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    if (!keyIsStraight(prop, k, false)) prop.setInterpolationTypeAtKey(k, lin, lin);
+    // A spatial property (Position, the pin points) also has a path between keys: zero tangents make it straight.
+    if (!spatial) return;
+    try {
+      if (spatialAutoAt(prop, k)) prop.setSpatialAutoBezierAtKey(k, false);
+      if (spatialContinuousAt(prop, k)) prop.setSpatialContinuousAtKey(k, false);
+      if (!tangentsZeroAt(prop, k)) prop.setSpatialTangentsAtKey(k, zero, zero);
+    } catch (eTan) {}
+  }
+
   // Keys set by script take the defaults: linear in time, and in space Auto Bezier unless Preferences > General >
   // "Default Spatial Interpolation to Linear" is on (it was on the machine measured, AE 26.2.1, 2026-12-01). The keys
   // of one setValuesAtTimes share them, so when the first, middle and last key are already straight, none is touched.
-  // Straightening costs four calls a key, and in a heavy project After Effects stalled on thousands of them in one
-  // script (the HD plates, 2026-12-01: a 563-frame pin waited minutes between keys with the CPU idle; four 354-key
-  // pins wrote in a second each in an empty project).
+  // Otherwise each key is read and only what is not straight yet is changed: on AE's own default the path (Auto
+  // Bezier, continuity, tangents: three changes a key), not the interpolation in time, which the keys already have.
+  // In a heavy project After Effects stalled on thousands of changes in one script (the HD plates, 2026-12-01: a
+  // 563-frame pin waited minutes between keys with the CPU idle; four 354-key pins wrote in a second each in an empty
+  // project).
   function writeSeries(prop, times, values, width, replace) {
     var k;
     if (replace) {
       for (k = prop.numKeys; k >= 1; k--) prop.removeKey(k);
     }
     prop.setValuesAtTimes(times, shaped(prop, values, width));
-    var lin = KeyframeInterpolationType.LINEAR;
     var spatial = false;
     try {
       spatial = prop.isSpatial === true;
@@ -1130,17 +1169,7 @@
     if (n === 0) return 0;
     if (keyIsStraight(prop, 1, spatial) && keyIsStraight(prop, Math.ceil(n / 2), spatial) && keyIsStraight(prop, n, spatial)) return n;
     var zero = tangentZero(prop);
-    for (k = 1; k <= n; k++) {
-      prop.setInterpolationTypeAtKey(k, lin, lin);
-      // A spatial property (Position, the pin points) also has a path between keys: zero tangents make it straight.
-      if (spatial) {
-        try {
-          prop.setSpatialAutoBezierAtKey(k, false);
-          prop.setSpatialContinuousAtKey(k, false);
-          prop.setSpatialTangentsAtKey(k, zero, zero);
-        } catch (eTan) {}
-      }
-    }
+    for (k = 1; k <= n; k++) straightenKey(prop, k, spatial, zero);
     return n;
   }
 

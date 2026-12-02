@@ -20,6 +20,7 @@ import {
   type TrackOptions,
 } from "../src/tools/ext/track.js";
 import { ALL_TOOLS } from "../src/tools/registry.js";
+import { FakeProject, GUARD, keyChanges, KeyframeInterpolationType, loadHost, type FakeLayer } from "./support/fake-ae.js";
 
 const W = 320;
 const H = 200;
@@ -240,6 +241,35 @@ describe("ae_track_point's forward-backward distances", () => {
       expect(small.fb_limit_px).toBe(3);
     } finally {
       step.mockRestore();
+    }
+  });
+});
+
+describe("track.jsx createTrackNull", () => {
+  it("changes only the keys that are not linear: none of the keys setValuesAtTimes made, the same keys as setting every one", () => {
+    const n = 60;
+    const times = Array.from({ length: n }, (_, i) => i * 0.04);
+    const values = times.map((_, i) => [100 + 3 * i, 80 + 0.1 * i * i]);
+    const make = (everyKey: boolean) => {
+      const project = new FakeProject();
+      const comp = project.addComp("Main", 640, 360, 4);
+      const { A } = loadHost(project, ["track.jsx"]);
+      // Without core's linearizeKeys (an older core) the null's keys are set one by one, as before.
+      if (everyKey) A.linearizeKeys = undefined;
+      keyChanges.count = 0;
+      const out = A.createTrackNull({ comp_id: comp.id, name: "Track", times, values, expect: GUARD });
+      const pos = (comp.layer(out.layer_index) as FakeLayer).transform("ADBE Position");
+      return { changes: keyChanges.count, keys: pos.keys, numKeys: out.numKeys };
+    };
+    const now = make(false);
+    const before = make(true);
+    expect(before.changes).toBe(n);
+    expect(now.changes).toBe(0);
+    expect(now.numKeys).toBe(n);
+    expect(now.keys).toEqual(before.keys);
+    for (const k of now.keys) {
+      expect(k.inI).toBe(KeyframeInterpolationType.LINEAR);
+      expect(k.outI).toBe(KeyframeInterpolationType.LINEAR);
     }
   });
 });

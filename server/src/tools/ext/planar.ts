@@ -363,7 +363,7 @@ export const AeTrackMultiSchema = z
       })
       .optional()
       .describe(
-        "Follow the surface by all of its textured pixels instead of a few points (the default choice for a textured planar surface): every frame is aligned to the reference frame's area (perspective, no drift); anything crossing in front is pushed out of the fit and remembered on the next frame. Every frame is checked against the surface and one that does not line up is reported, not keyed; and against the surface's own distinct points (its marks and corners, at least 4): a frame where most of them sit over 1.5 px from where the track puts them is not ok (the region is following something off the surface's plane: a second wall, the curve of a cyc, a stand in front). Refused on a flat area (a plain green screen): use points on its markers or corners."
+        "Follow the surface by all of its textured pixels instead of a few points (the default choice for a textured planar surface): every frame is aligned to the reference frame's area (perspective, no drift); anything crossing in front is pushed out of the fit and remembered on the next frame. Every frame is checked against the surface and one that does not line up is reported, not keyed; and against the surface's own distinct points (its marks and corners, at least 4): a frame where most of them sit over 1.5 px at 1080 lines (scaled with the comp's height: 3 px at 2160) from where the track puts them is not ok (the region is following something off the surface's plane: a second wall, the curve of a cyc, a stand in front). A frame where fewer than 4 of them are found within about 40 px is not judged by them (surface_check.marks_unjudged), and after a frame they put over the limit it is not ok either. Refused on a flat area (a plain green screen): use points on its markers or corners."
       ),
     screen: z
       .object({
@@ -1066,6 +1066,22 @@ export const maxMissesFor = (fps: number): number => Math.max(12, Math.round(2 *
  */
 export const SURFACE_POINT_LIMIT_PX = 1.5;
 
+/**
+ * How far off (comp px) a stored region track's marks were where its direction stopped, when they were over
+ * `limitPx` there (or not found after a frame they were over it): a continued chunk keeps its frames not ok until
+ * the marks are found where the track puts them.
+ */
+export function marksOffAtEnd(track: PlanarTrack, dir: "forward" | "backward", limitPx: number): number | null {
+  const looked = track.frames.filter((f) => f.marks_px !== undefined && (dir === "forward" ? f.time > track.ref_time : f.time < track.ref_time));
+  if (dir === "backward") looked.reverse();
+  for (let i = looked.length - 1; i >= 0; i--) {
+    const m = looked[i].marks_px;
+    if (typeof m === "number") return m > limitPx ? m : null;
+    if (looked[i].ok) return null;
+  }
+  return null;
+}
+
 export class RegionDirection implements DirectionTracker {
   private readonly rt: RegionTracker;
 
@@ -1098,8 +1114,9 @@ export class RegionDirection implements DirectionTracker {
     return imgToCompH(this.rt.Hprev2, this.scale);
   }
 
-  restore(last: Mat3, prev: Mat3 | null): void {
-    this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null);
+  /** `marksOffPx` (comp px): the surface's own marks were this far off on the last frame they judged, over the limit. */
+  restore(last: Mat3, prev: Mat3 | null, marksOffPx: number | null = null): void {
+    this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null, marksOffPx === null ? null : marksOffPx * this.scale);
   }
 
   step(gray: GrayImage, time: number, rgba?: RgbaImage, matte?: GrayImage): StepResult {
@@ -1120,6 +1137,7 @@ export class RegionDirection implements DirectionTracker {
         inliers: r.ok ? this.quad.length : 0,
         ncc: r.ncc === null ? null : r4(r.ncc),
         coverage: r.coverage === null ? null : r4(r.coverage),
+        ...(r.points !== undefined ? { marks_px: r.points === null ? null : r4(r.points.px / this.scale) } : {}),
         ...(r.ok ? {} : { note: r.note ?? "the region could not be aligned" }),
       },
       stop: null,
@@ -1864,6 +1882,9 @@ export function trackSummary(track: PlanarTrack, maxFrames = 500): Record<string
       const notOk = track.frames.filter((f) => !f.ok);
       const checked = track.frames.filter((f) => typeof f.ncc === "number" && f.time !== track.ref_time);
       const okChecked = checked.filter((f) => f.ok);
+      // Region tracks: the frames whose own marks were looked for, and those too few of them were found on to judge.
+      const marked = checked.filter((f) => f.marks_px !== undefined);
+      const unjudged = marked.filter((f) => f.marks_px === null);
       return {
         ...(notOk.length ? { frames_not_ok: { count: notOk.length, first: notOk.slice(0, 12).map((f) => ({ time: r4(f.time), note: f.note ?? null })) } } : {}),
         ...(checked.length
@@ -1873,7 +1894,18 @@ export function trackSummary(track: PlanarTrack, maxFrames = 500): Record<string
                 frames_failed: checked.length - okChecked.length,
                 ncc_min_ok: okChecked.length ? r4(Math.min(...okChecked.map((f) => f.ncc as number))) : null,
                 coverage_min_ok: okChecked.length ? r4(Math.min(...okChecked.map((f) => (typeof f.coverage === "number" ? f.coverage : 1)))) : null,
-                note: "Each frame was aligned to the reference frame's surface: ncc is the correlation over the pixels that line up, coverage the share of the visible surface that does (lower while something crosses in front). A frame that does not line up is not ok and is not written.",
+                ...(marked.length
+                  ? {
+                      marks_checked: marked.length,
+                      marks_unjudged: unjudged.length,
+                      ...(unjudged.length ? { marks_unjudged_ok: unjudged.filter((f) => f.ok).length, marks_unjudged_first: unjudged.slice(0, 12).map((f) => r4(f.time)) } : {}),
+                    }
+                  : {}),
+                note:
+                  "Each frame was aligned to the reference frame's surface: ncc is the correlation over the pixels that line up, coverage the share of the visible surface that does (lower while something crosses in front). A frame that does not line up is not ok and is not written." +
+                  (marked.length
+                    ? " marks_checked: frames the surface's own marks were looked for on (each frame's marks_px: how far they sat from where the track puts them, comp px). marks_unjudged: frames where fewer than 4 of them were found within their search (about 40 px round where the track puts them; or hidden, under a holdout matte, out of the frame), so the marks could not judge them: those that are ok (marks_unjudged_ok) rest on the region's own checks alone; after a frame the marks put over the limit, such a frame is not ok."
+                    : ""),
               },
             }
           : {}),
@@ -2886,8 +2918,9 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
           return d;
         }
         if (o.method === "region") {
-          const d = new RegionDirection(aligner!, quad, scale, maxMisses, (g) => g, null, surfacePoints, SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080));
-          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          const limit = SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080);
+          const d = new RegionDirection(aligner!, quad, scale, maxMisses, (g) => g, null, surfacePoints, limit);
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null, marksOffAtEnd(stored, dir, limit));
           return d;
         }
         if (o.method === "screen") {

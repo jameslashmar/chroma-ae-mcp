@@ -17,7 +17,8 @@
  *
  * Points that are not on the surface's plane, or matched on something passing in front, are left out: with
  * 8 points or more, the ones that one homography explains (RANSAC, 1.5 px) and at least half of them; with 4
- * to 7, all of them, and only when every match is strong. Fewer than 4: no verdict. Pure: no AE, no files.
+ * to 7, the strong matches (a weak one may be on a hand over the mark), when at least 4 are. Fewer than 4: no
+ * verdict. Pure: no AE, no files.
  */
 
 import { goodFeatures, jacobianAt, mulH, ransacModel, translationH, applyH, type Mat3, type Vec2 } from "./planar-math.js";
@@ -49,7 +50,7 @@ const COARSE_REACH = 20;
 const FINE_REACH = 3;
 const COARSE_MIN_SCORE = 0.6;
 const FINE_MIN_SCORE = 0.7;
-/** With 4 to 7 points, every match must be at least this good. */
+/** With 4 to 7 points, only matches at least this good are judged. */
 const FEW_MIN_SCORE = 0.8;
 const RANSAC_PX = 1.5;
 
@@ -196,7 +197,7 @@ export class SurfacePoints {
 
   /**
    * How far the track `H` (reference image px -> frame image px) is off at the surface's points in `frame`.
-   * Null when fewer than MIN_SURFACE_POINTS were matched, or when 4 to 7 were and one match was weak.
+   * Null when fewer than MIN_SURFACE_POINTS were matched, or when 4 to 7 were and fewer than 4 of them strongly.
    */
   check(frame: GrayImage, H: Mat3, seed = 1, skip?: (x: number, y: number) => boolean): SurfacePointsCheck | null {
     if (this.points.length < MIN_SURFACE_POINTS) return null;
@@ -226,8 +227,10 @@ export class SurfacePoints {
         const inl = shifts.filter((_, i) => fit.inliers[i]);
         if (inl.length >= Math.max(MIN_SURFACE_POINTS, 0.5 * shifts.length)) use = inl;
       }
-    } else if (!shifts.every((s) => s.score >= FEW_MIN_SCORE)) {
-      return null;
+    } else {
+      // No vote among so few: a weak match (part of the mark hidden, or something else matched) is left out.
+      use = shifts.filter((s) => s.score >= FEW_MIN_SCORE);
+      if (use.length < MIN_SURFACE_POINTS) return null;
     }
     // A shift in the reference at point p is J(p) times it in the frame (J: the track's local linear part there).
     const inFrame = use.map((s) => {
