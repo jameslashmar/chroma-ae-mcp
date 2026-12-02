@@ -1297,6 +1297,34 @@ describe("production.jsx: batch with paths, markers, ranges and expression error
     expect(prop.staticValue).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
   });
 
+  it("refuses up front a Source Text change After Effects does not take, a key checked at its own time (fixes-32-34-35-2)", () => {
+    const { A, G, comp, solid, undo, op } = batchScene();
+    const text = comp.layers.addText("Hi") as FakeLayer;
+    const textPath = ["ADBE Text Properties", "ADBE Text Document"];
+    const prop = (text.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+    G.ComposerEngine = { LATIN_CJK_ENGINE: 6912, UNIVERSAL_TYPE_ENGINE: 6913 };
+    G.BoxVerticalAlignment = { TOP: 7012, CENTER: 7013, BOTTOM: 7014, JUSTIFY: 7015 };
+    G.BoxAutoFitPolicy = { NONE: 7112, HEIGHT_CURSOR: 7113, HEIGHT_PRECISE_BOUNDS: 7114, HEIGHT_BASELINE: 7115 };
+    Object.assign(prop.staticValue as object, { composerEngine: 6913, pointText: false, boxText: true, boxVerticalAlignment: 7012, boxAutoFitPolicy: 7112 });
+    const check = (ops: unknown[]) => A.batchValidate({ comp_id: comp.id, ops });
+    const first = { layer: { id: solid.id }, path: opacity, value: 50 };
+    const composer = [first, { layer: { id: text.id }, path: textPath, value: { text: "x", composerEngine: "latin_cjk_engine" } }];
+    expect(check(composer).error).toContain('Op 2: value.composerEngine: After Effects only takes "universal"');
+    expect(() => A.batchSet({ comp_id: comp.id, ops: composer, expect: GUARD })).toThrow(/only takes "universal"/);
+    // Keys: top-aligned at 0 s (the current time), centred at 2 s. A height auto fit keyed at 2 s is refused here,
+    // checked against the 2 s document as setProperty would build it, not the current one.
+    const top = Object.assign(new (G.TextDocument as any)("A"), prop.staticValue as object, { text: "A" });
+    const centred = Object.assign(new (G.TextDocument as any)("B"), prop.staticValue as object, { text: "B", boxVerticalAlignment: 7013 });
+    prop.setValueAtTime(0, top);
+    prop.setValueAtTime(2, centred);
+    const keyed = [first, { layer: { id: text.id }, path: textPath, keyframes: [{ time: 2, value: { boxAutoFitPolicy: "height_cursor" } }] }];
+    expect(check(keyed).error).toContain('Op 2: keyframes[0].value.boxAutoFitPolicy "height_cursor" only works with boxVerticalAlignment "top" (it is "center")');
+    expect(() => A.batchSet({ comp_id: comp.id, ops: keyed, expect: GUARD })).toThrow(/only works with boxVerticalAlignment "top"/);
+    expect(check([first, { layer: { id: text.id }, path: textPath, keyframes: [{ time: 0, value: { boxAutoFitPolicy: "height_cursor" } }] }])).toEqual({ ok: true, checked: 2 });
+    expect(undo.begun).toBe(0);
+    expect(op.staticValue).toBe(100);
+  });
+
   it("validates path vertex counts and fonts up front, as setProperty would", () => {
     const { A, comp, solid, shapeLayer, shapePath } = batchScene();
     const check = (ops: unknown[]) => A.batchValidate({ comp_id: comp.id, ops });
