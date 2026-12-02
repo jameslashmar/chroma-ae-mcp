@@ -491,7 +491,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     return {
       ok: false,
       error: broken ? "segment_runtime_missing" : "segment_worker_failed",
-      message: `${errMessage(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow (see the segment.python setting).` : `The helper's log: ${path.join(rt.root, "logs", "worker.log")}.`}`,
+      message: `${errMessage(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` :`The helper's log: ${path.join(rt.root, "logs", "worker.log")}.`}`,
       python: rt.python,
     };
   }
@@ -888,7 +888,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +
         "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. " +
         "SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. " +
-        "Needs a local Python with torch, transformers>=5.25,<6, numpy and pillow and the SAM 2.1 weights (the segment.python setting in the server's settings.json); without it the answer is segment_runtime_missing with what to do. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
+        "Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
         "The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " +
         AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,

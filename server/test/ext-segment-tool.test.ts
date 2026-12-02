@@ -326,6 +326,8 @@ describe("ae_segment", () => {
     const broken = (await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out;
     expect(broken).toMatchObject({ ok: false, error: "segment_runtime_missing" });
     expect(broken.message).toMatch(/torch could not be imported/);
+    expect(broken.message).toMatch(/ae_segment_setup status says what is wrong/);
+    expect(s.tool.description).toMatch(/ae_segment_setup installs it \(status first, then install only with user_confirmed/);
     s.worker.startError = new SegmentWorkerError("start_timeout", "no answer");
     expect(((await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out).error).toBe("segment_worker_failed");
     s.worker.startError = null;
@@ -337,6 +339,7 @@ describe("ae_segment", () => {
     const noLarge = (await s.tool.handler(argsFor(p.aep), ae.ctx)) as Out;
     expect(noLarge).toMatchObject({ ok: false, error: "model_missing" });
     expect(noLarge.message).toMatch(/The large weights .* It has: tiny \(pass model\)/);
+    expect(noLarge.message).toMatch(/ae_segment_setup \{ action: "install", models: \["large"\] \}/);
     expect(ae.calls.length).toBe(0);
   });
 
