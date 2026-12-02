@@ -94,6 +94,23 @@ describe("segment.jsx", () => {
     expect(d.folder).toMatchObject({ name: "Chroma MCP" });
   });
 
+  it("starts the layers exactly on the first frame, also from a rounded time (23.976 and 24 fps)", () => {
+    for (const fps of [24, 23.976]) {
+      const s = scene();
+      s.comp.frameRate = fps;
+      s.A.segmentApply(applyArgs(s, { fps, start_time: 7 / fps }));
+      expect(s.comp.stack.slice(0, 2).map((l: FakeLayer) => l.startTime)).toEqual([7 / fps, 7 / fps]);
+      // 7/fps rounded to four decimals is after frame 7 (the layer would be off there): back on the frame grid
+      s.A.segmentApply(applyArgs(s, { fps, start_time: Math.round((7 / fps) * 10000) / 10000, replace_existing: true }));
+      expect(s.comp.stack.slice(0, 2).map((l: FakeLayer) => l.startTime)).toEqual([7 / fps, 7 / fps]);
+    }
+    // a time far from any frame is kept as given
+    const s = scene();
+    s.comp.frameRate = 24;
+    s.A.segmentApply(applyArgs(s, { fps: 24, start_time: 0.31 }));
+    expect(s.comp.stack[0].startTime).toBe(0.31);
+  });
+
   it("refuses a second run without replace_existing; with it the earlier layers and their sequences go and the folder is reused", () => {
     const s = scene();
     s.A.segmentApply(applyArgs(s));

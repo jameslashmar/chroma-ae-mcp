@@ -126,6 +126,8 @@ interface AeOpts {
   failApply?: number;
   workStart?: number;
   workDuration?: number;
+  /** The comp's frame rate (default FPS). */
+  fps?: number;
 }
 
 function fakeAe(projPath: string, opts: AeOpts = {}) {
@@ -136,7 +138,7 @@ function fakeAe(projPath: string, opts: AeOpts = {}) {
   const state: { applied: any | null; failsLeft: number } = { applied: null, failsLeft: opts.failApply ?? 0 };
   const earlier = opts.earlier ?? [];
   const info = () => ({
-    comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 2, time: 0, work_area_start: opts.workStart ?? 0.5, work_area_duration: opts.workDuration ?? 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: null, linearize_working_space: null },
+    comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: opts.fps ?? FPS, frame_duration: 1 / (opts.fps ?? FPS), duration: 2, time: 0, work_area_start: opts.workStart ?? 0.5, work_area_duration: opts.workDuration ?? 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: null, linearize_working_space: null },
     layer: null,
     hidden: [],
     show: [
@@ -460,6 +462,21 @@ describe("ae_segment", () => {
     const again = (await tool.handler(AeSegmentSchema.parse({ job_id: out.job_id, expect: { project_path: p.aep } }), ae.ctx)) as Out;
     expect(again).toMatchObject({ ok: true, state: "written" });
   });
+
+  it("starts the SEG layers exactly on the run's first frame, not on a rounded time (23.976 and 24 fps)", async () => {
+    for (const fps of [24, 23.976]) {
+      const p = project();
+      const { tool } = setup();
+      // the work area from comp frame 7 on: 7/24 is 0.29166..., 0.2917 s rounded, which is after frame 7
+      const ae = fakeAe(p.aep, { fps, workStart: 7 / fps, workDuration: 10 / fps });
+      const out = (await tool.handler(argsFor(p.aep, { prompts: [{ name: "hand", time: 10 / fps, box: HAND.box }] }), ae.ctx)) as Out;
+      expect(out).toMatchObject({ ok: true, state: "written", frames: 10 });
+      expect(ae.state.applied.start_time).toBe(7 / fps);
+      expect(out.write.receipt.matches).toBe(true);
+      // rounding stays for what is read, the result's times
+      expect(out.range[0]).toBe(Math.round((7 / fps) * 10000) / 10000);
+    }
+  });
 });
 
 describe("ae_segment schema and helpers", () => {
@@ -499,6 +516,10 @@ describe("ae_segment schema and helpers", () => {
     const paths = (layers: any[]) => segmentMismatches(read(layers), want).map((m) => m.path);
     expect(paths([])).toEqual(["layers.hand"]);
     expect(paths([{ ...row, enabled: true, start_time: 0.7 }])).toEqual(["layers.hand.enabled", "layers.hand.start_time"]);
+    // a hair after the first frame is a frame late: 7/24 rounded to 0.2917
+    const at7 = { ...want, start: 7 / 24, fps: 24 };
+    expect(segmentMismatches(read([{ ...row, start_time: 0.2917 }]), at7).map((m) => m.path)).toEqual(["layers.hand.start_time"]);
+    expect(segmentMismatches(read([{ ...row, start_time: 7 / 24 }]), at7)).toEqual([]);
     expect(paths([{ ...row, source: { ...row.source, frames: 9, file: "C:/p/Walk seg/hand/a.png" } }])).toEqual(["layers.hand.frames", "layers.hand.file"]);
     expect(paths([row, { ...row, obj: "arm", name: "Walk SEG arm" }])).toEqual(["layers"]);
   });

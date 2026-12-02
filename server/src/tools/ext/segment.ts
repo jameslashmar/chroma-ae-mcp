@@ -327,7 +327,9 @@ export function segmentMismatches(after: SegmentRead | null, want: { objects: st
       continue;
     }
     expectThat(m, row.enabled === false, `layers.${obj}.enabled`, false, row.enabled, `'${row.name}' is switched on (a SEG layer is a matte for other layers, kept off)`);
-    expectThat(m, Math.abs(row.start_time - want.start) <= 0.5 / want.fps, `layers.${obj}.start_time`, want.start, row.start_time, `'${row.name}' does not start on the run's first frame`);
+    // Not even a hair after the first frame: such a layer is off on it, and every matte shows a frame late.
+    const onFirst = row.start_time <= want.start + 1e-6 && row.start_time > want.start - 0.5 / want.fps;
+    expectThat(m, onFirst, `layers.${obj}.start_time`, want.start, row.start_time, `'${row.name}' does not start on the run's first frame`);
     if (row.source && typeof row.source.frames === "number") expectThat(m, row.source.frames === want.frames, `layers.${obj}.frames`, want.frames, row.source.frames, `'${row.name}''s sequence has another number of frames`);
     if (row.source?.file) expectThat(m, normPath(row.source.file).startsWith(folder), `layers.${obj}.file`, want.folder, row.source.file, `'${row.name}' reads another folder`);
   }
@@ -532,14 +534,16 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
             name: d.name,
             objects: objects.map((x) => ({ obj: x.o.display, first_file: x.first, frames: d.frames })),
             fps: d.fps,
-            start_time: r4(d.f0 / d.fps),
+            // exact, never rounded: a layer that starts a hair after its first frame is off on it, and every matte
+            // then shows a frame late (7/24 rounded to 0.2917 s did that)
+            start_time: d.f0 / d.fps,
             pixel_aspect: d.pixelAspect,
             replace_existing: d.replaceExisting,
             folder_name: SEG_FOLDER_NAME,
           },
           timeoutMs: SLOW_TIMEOUT_MS,
         },
-        check: (_b, after) => segmentMismatches(after as SegmentRead, { objects: d.objects.map((o) => o.display), frames: d.frames, start: r4(d.f0 / d.fps), fps: d.fps, folder: d.segDir }),
+        check: (_b, after) => segmentMismatches(after as SegmentRead, { objects: d.objects.map((o) => o.display), frames: d.frames, start: d.f0 / d.fps, fps: d.fps, folder: d.segDir }),
       });
     } catch (err) {
       const kind = err instanceof BridgeError ? err.kind : "write_failed";

@@ -203,8 +203,18 @@
     return seq;
   }
 
-  // args: { comp_id, name, objects: [{ obj, first_file, frames }], fps, start_time, pixel_aspect, replace_existing,
-  // folder_name, expect }
+  // A time on the comp's frame grid when it is within a hundredth of a frame of it. A layer that starts even a hair
+  // after a frame is off on that frame: 0.2917 s for frame 7 at 24 fps (7/24 rounded) showed every matte a frame late.
+  function onFrameGrid(comp, t) {
+    var fr = comp.frameRate;
+    if (!isNum(fr) || fr <= 0) return t;
+    var k = Math.round(t * fr);
+    if (Math.abs(t * fr - k) < 0.01) return k / fr;
+    return t;
+  }
+
+  // args: { comp_id, name, objects: [{ obj, first_file, frames }], fps, start_time (exact: first frame / fps),
+  // pixel_aspect, replace_existing, folder_name, expect }
   A.segmentApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
@@ -234,6 +244,7 @@
       if (old[i].locked) fail("bad_args", "'" + old[i].name + "' is locked.");
     }
     var folderName = String(args.folder_name || "Chroma MCP");
+    var startTime = onFrameGrid(comp, args.start_time);
     var result = null;
     A.withUndo("Chroma AE MCP: segment", function () {
       var removedLayers = [];
@@ -272,7 +283,7 @@
         } catch (eF) {}
         var l = comp.layers.add(seq);
         l.name = label;
-        l.startTime = args.start_time;
+        l.startTime = startTime;
         l.enabled = false;
         sequences.unshift({ obj: objs[k].obj, id: seq.id, name: seq.name, file: fileOf(seq), frames: Math.round(seq.duration * args.fps) });
         layers.unshift({ obj: objs[k].obj, id: l.id, name: l.name });
