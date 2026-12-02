@@ -81,8 +81,12 @@ export interface PromptOptions {
    * "none" (no box, points only).
    */
   exitBox?: "major" | "frame" | "part" | "none";
-  /** A part whose mean score is under this is a faint difference, not something in front (default 1.6, the occluder's seed level). Only where a score is given. */
-  minMeanScore?: number;
+  /**
+   * A part whose median score is under this is a faint difference, not something in front (default 1.6, the occluder's
+   * seed level: the occluder grows a part from a few seeded spots, so most of such a part is barely different; light
+   * drifting over a laptop's screen as the camera moved). Only where a score is given.
+   */
+  minMedianScore?: number;
   /** Most objects (default 6). */
   maxObjects?: number;
   /** Object points: at most (default 3). */
@@ -102,7 +106,9 @@ export interface DetectedPart {
   /** Pixel box, comp px. */
   bbox: BoxXYXY;
   area: number;
+  /** The occluder's score over the part (1 where none was given). */
   meanScore: number;
+  medianScore: number;
   /** bbox-sized, 1 = the part. */
   mask: Uint8Array;
   /** The bbox's corners carried back to the reference frame. */
@@ -162,7 +168,7 @@ export interface PromptPlan {
 
 const DEFAULTS = {
   minPartPx: 150,
-  minMeanScore: 1.6,
+  minMedianScore: 1.6,
   boxPadPx: 4,
   exitBox: "major" as const,
   maxObjects: 6,
@@ -218,7 +224,7 @@ export function pointInPolygon(poly: Pt[], x: number, y: number): boolean {
   return c;
 }
 
-/** Distance from (x, y) to segment a-b, and the segment's normal pointing out of the polygon. */
+/** Distance from (x, y) to segment a-b. */
 function segDistance(a: Pt, b: Pt, x: number, y: number): number {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
@@ -267,7 +273,7 @@ const unionBox = (bs: BoxXYXY[]): BoxXYXY => [Math.min(...bs.map((b) => b[0])), 
  */
 export function partsOfSample(sample: DetectionSample, geom: PromptGeometry, opts: PromptOptions = {}): SampleParts | null {
   const minPart = opts.minPartPx ?? DEFAULTS.minPartPx;
-  const minScore = sample.score ? (opts.minMeanScore ?? DEFAULTS.minMeanScore) : -Infinity;
+  const minScore = sample.score ? (opts.minMedianScore ?? DEFAULTS.minMedianScore) : -Infinity;
   const { width: W, height: Hh } = geom;
   const sb = sample.box ?? { x0: 0, y0: 0, w: W, h: Hh };
   if (sample.matte.length !== sb.w * sb.h) throw new Error(`the matte of frame ${sample.frame} has ${sample.matte.length} px, its box ${sb.w * sb.h}`);
@@ -343,9 +349,21 @@ export function partsOfSample(sample: DetectionSample, geom: PromptGeometry, opt
       }
     }
   }
+  // Each part's scores, for its median.
+  const vals: Array<Float32Array | null> = lc.areas.map((a, l) => (l > 0 && a > minPart ? new Float32Array(a) : null));
+  const filled = new Int32Array(L);
+  for (let i = 0; i < n; i++) {
+    const l = lc.labels[i];
+    const v = l ? vals[l] : null;
+    if (v) v[filled[l]++] = scoreAt[i];
+  }
   const parts: DetectedPart[] = [];
   for (let l = 1; l < L; l++) {
-    if (lc.areas[l] <= minPart || sum[l] / lc.areas[l] < minScore) continue;
+    const sc = vals[l];
+    if (!sc) continue;
+    sc.sort();
+    const median = sc[Math.floor(sc.length / 2)];
+    if (median < minScore) continue;
     const w = bx1[l] - bx0[l] + 1;
     const h = by1[l] - by0[l] + 1;
     const mask = new Uint8Array(w * h);
@@ -354,7 +372,7 @@ export function partsOfSample(sample: DetectionSample, geom: PromptGeometry, opt
     const v = votes[l];
     const total = v[0] + v[1] + v[2] + v[3];
     const is = (k: number) => v[k] >= 3 && v[k] >= EXIT_SHARE * total;
-    parts.push({ frame: sample.frame, bbox, area: lc.areas[l], meanScore: sum[l] / lc.areas[l], mask, refBox: carryBox(Hinv, bbox), exits: { left: is(0), top: is(1), right: is(2), bottom: is(3) }, exitPx: [v[0], v[1], v[2], v[3]] });
+    parts.push({ frame: sample.frame, bbox, area: lc.areas[l], meanScore: sum[l] / lc.areas[l], medianScore: median, mask, refBox: carryBox(Hinv, bbox), exits: { left: is(0), top: is(1), right: is(2), bottom: is(3) }, exitPx: [v[0], v[1], v[2], v[3]] });
   }
   parts.sort((a, b) => b.area - a.area);
   return { frame: sample.frame, H: sample.H, region, rb, inside, detected, parts };

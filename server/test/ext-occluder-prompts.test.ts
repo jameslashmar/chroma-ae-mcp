@@ -110,15 +110,23 @@ describe("partsOfSample", () => {
     expect(moved.parts[0].refBox.map(Math.round)).toEqual([100, 80, 140, 120]);
   });
 
-  it("takes a part whose mean score is under the seed level for a faint difference, not something in front", () => {
+  it("takes a part whose median score is under the seed level for a faint difference, not something in front", () => {
     // Light drifting over a screen: a large part seeded at a few spots, mostly just over the low threshold.
     const s = sample(0, [{ x: 120, y: 100, r: 30 }], I, 1.0);
     const sp = partsOfSample(s, geom)!;
     expect(sp.parts).toEqual([]);
     expect(sp.detected[(100 - sp.rb.y0) * sp.rb.w + (120 - sp.rb.x0)]).toBe(1); // still kept off by background points
-    expect(partsOfSample(s, geom, { minMeanScore: 0.5 })!.parts).toHaveLength(1);
+    expect(partsOfSample(s, geom, { minMedianScore: 0.5 })!.parts).toHaveLength(1);
     // Without a score there is no floor.
     expect(partsOfSample({ ...s, score: null }, geom)!.parts).toHaveLength(1);
+    // A few seeded spots do not make a faint part solid: the median, not the mean, is held against the floor.
+    const seeded = sample(0, [{ x: 120, y: 100, r: 30 }], I, 1.0);
+    let k = 0;
+    for (let i = 0; i < seeded.matte.length; i++) if (seeded.matte[i] && k++ % 5 === 0) (seeded.score as Float32Array)[i] = 6;
+    const faint = partsOfSample(seeded, geom, { minMedianScore: 0 })!.parts[0];
+    expect(faint.meanScore).toBeGreaterThan(1.6);
+    expect(faint.medianScore).toBeCloseTo(1, 5);
+    expect(partsOfSample(seeded, geom)!.parts).toEqual([]);
   });
 
   it("reads a detection given in its own box, refuses a wrong size, and skips an untracked frame", () => {
