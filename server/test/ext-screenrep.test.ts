@@ -882,6 +882,9 @@ describe("schemas", () => {
     const base = { comp_id: 1, corners, track: { track_id: "t" }, insert: { item_id: 5 }, expect: expectArg };
     const a = AeScreenReplaceSchema.parse(base);
     expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 1, motion_blur: "none", match_look: true, white_mode: "auto", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
+    // The tool's description gives the same default as the schema (it said 2% after the default became 1).
+    const described = tool("ae_screen_replace").description.match(/`expansion_pct` \(default ([\d.]+)/);
+    expect(Number(described?.[1])).toBe(a.expansion_pct);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: {} }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { item_id: 5, layer: { index: 1 } } }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { layer: { name: "Clip" } } }).success).toBe(true);
