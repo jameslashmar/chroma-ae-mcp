@@ -187,4 +187,54 @@ describe("segment settings", () => {
     expect(s.get().auto_checkpoint.max_mb).toBe(40);
     expect(s.refreshIfChanged()).toBe(false);
   });
+
+  const touch = (file: string, aheadS: number) => {
+    const t = new Date(Date.now() + aheadS * 1000);
+    fs.utimesSync(file, t, t);
+  };
+
+  it("a hand edit that does not parse keeps the settings and the file, and says why", () => {
+    const file = path.join(tmp("set"), "settings.json");
+    const s = new SettingsStore(file);
+    s.updatePlan({ ask_first: true });
+    s.updateAutoCheckpoint({ enabled: false });
+    s.updateTaste({ notes: "slow eases" });
+    s.updateSegment({ python: "C:/py/python.exe" });
+    // A Windows path pasted with single backslashes: "\p" is not a JSON escape.
+    const broken = fs.readFileSync(file, "utf8").replace('"C:/py/python.exe"', '"C:\\py\\python.exe"');
+    fs.writeFileSync(file, broken);
+    touch(file, 5);
+    expect(s.refreshIfChanged()).toBe(true);
+    expect(s.loadError).toMatch(/JSON|escape|position/i);
+    expect(s.get()).toMatchObject({ plan: { ask_first: true }, auto_checkpoint: { enabled: false }, taste: { notes: "slow eases" }, segment: { python: "C:/py/python.exe" } });
+    // A change meanwhile lives in memory only: the file stays as the user left it.
+    s.updatePlan({ ask_first: false });
+    expect(s.get().plan.ask_first).toBe(false);
+    expect(fs.readFileSync(file, "utf8")).toBe(broken);
+    // At startup the same file gives the defaults and the error, and is not written over either.
+    const fresh = new SettingsStore(file);
+    expect(fresh.loadError).not.toBeNull();
+    expect(fresh.get().auto_checkpoint.enabled).toBe(true);
+    fresh.updateTaste({ notes: "x" });
+    expect(fs.readFileSync(file, "utf8")).toBe(broken);
+    // Fixed by hand: the next change reads it first and lands on top of it.
+    fs.writeFileSync(file, JSON.stringify({ plan: { ask_first: true }, segment: { python: "D:/py/python.exe" } }));
+    touch(file, 10);
+    s.updateAutoCheckpoint({ max_mb: 99 });
+    expect(s.loadError).toBeNull();
+    expect(s.get()).toMatchObject({ plan: { ask_first: true }, segment: { python: "D:/py/python.exe" }, auto_checkpoint: { max_mb: 99 } });
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ plan: { ask_first: true }, segment: { python: "D:/py/python.exe" }, auto_checkpoint: { max_mb: 99 } });
+  });
+
+  it("a change lands on top of a valid hand edit made since the file was read", () => {
+    const file = path.join(tmp("set"), "settings.json");
+    const s = new SettingsStore(file);
+    s.updatePlan({ ask_first: true });
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw.segment = { python: "/opt/sam/bin/python", root: null, model: "tiny" };
+    fs.writeFileSync(file, JSON.stringify(raw));
+    touch(file, 5);
+    s.updateTaste({ avoid_overshoot: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ plan: { ask_first: true }, segment: { python: "/opt/sam/bin/python", model: "tiny" }, taste: { avoid_overshoot: true } });
+  });
 });
