@@ -12,10 +12,49 @@ import { powershellExe } from "../../win-exe.js";
 export const JAY_DIALOG_RULES =
   "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). " +
   "(2) Answer ONLY dialogs that our own operation caused (caused_by_op is non-null), unless the user gave an explicit user_instruction. " +
-  "(3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
+  "(3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert, in any of After Effects' languages) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
 
 export const DESTRUCTIVE_BUTTON_PATTERN =
   /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i;
+
+/**
+ * Save (Don't Save), Replace, Delete, Overwrite, Discard, Remove and Revert as stems, in After Effects' UI languages
+ * (English, German, French, Spanish, Italian, Brazilian Portuguese, Russian, Japanese, Korean, Chinese) and in the
+ * wording of macOS's own sheets (German "Sichern"). Matched inside the label's skeleton, so a longer label
+ * ("Nicht speichern", "Ne pas enregistrer", "保存しない") is caught by its stem. None of these is in a Cancel, OK, Yes,
+ * No, Close or Continue of those languages (Spanish "Cancelar" is not Italian "Cancella").
+ */
+const DESTRUCTIVE_STEMS = [
+  "save", "replace", "delete", "overwrite", "discard", "remove", "revert",
+  "speicher", "sichern", "ersetz", "losch", "uberschreib", "verwerf", "entfern", "zurucksetz",
+  "enregistr", "remplac", "supprim", "ecras", "retirer", "retablir",
+  "guardar", "reemplaz", "sustituir", "elimin", "borrar", "sobrescrib", "descart", "quitar",
+  "salva", "sostitu", "cancella", "sovrascriv", "scarta", "rimuov", "ripristin",
+  "substituir", "excluir", "apagar", "sobrescrev",
+  "сохран", "замен", "удал", "перезапис", "убрать", "вернуть", "восстанов",
+  "保存", "置き換", "置換", "削除", "上書", "破棄", "除去", "取り除", "元に戻", "復帰",
+  "저장", "바꾸", "대체", "교체", "삭제", "덮어", "버리", "폐기", "제거", "되돌", "복귀",
+  "儲存", "替换", "替換", "取代", "删除", "刪除", "覆盖", "覆蓋", "覆寫", "放弃", "放棄", "丢弃", "丟棄", "捨棄", "移除", "还原", "還原", "復原",
+];
+
+/**
+ * A label's letters with OCR's look-alikes made one, for the destructive check only (it can only add matches):
+ * compatibility forms folded (fullwidth Ｓａｖｅ), accents dropped (Löschen read as Loschen), lower case, 0 → o,
+ * 1 / i / | / ! → l, 5 → s; spaces and punctuation dropped.
+ */
+function skeleton(s: string): string {
+  return (s ?? "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[|!]/g, "l")
+    .replace(/[^\p{L}\p{N}]/gu, "")
+    .replace(/0/g, "o")
+    .replace(/[1i]/g, "l")
+    .replace(/5/g, "s");
+}
+
+const DESTRUCTIVE_SKELETONS = DESTRUCTIVE_STEMS.map(skeleton);
 
 export const DIALOG_EXEC_TIMEOUT_MS = 15_000;
 export const MAX_DIALOG_TEXT_CHARS = 4_000;
@@ -413,6 +452,8 @@ export function normalizeOcrLabel(name: string): string {
 
 const CANCEL_LIKE = /^(cancel|no|close)$/;
 const OK_LIKE = /^(ok|yes|continue)$/;
+/** The answers whose meaning is checked (keys): a painted dialog's other labels are clicked only on the user's pick. */
+const KNOWN_ANSWER = /^(ok|yes|continue|cancel|no|close)$/;
 
 /**
  * A button label the way two reads of it are compared: NFKC, lower case, 0 read as o (OCR's misread of OK), and only
@@ -472,6 +513,7 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
     if (viaEscape.length > 0) how.push(`"${viaEscape.join('", "')}" with Escape`);
     how.push(`"${viaClick.join('", "')}" with a click on the label`);
     const rest = buttons.map((b) => normalizeOcrLabel(b.name)).filter((n) => !answerable.includes(n));
+    const userPick = viaClick.filter((n) => !KNOWN_ANSWER.test(labelKey(n)));
     return {
       answerable,
       default_button: defaultName,
@@ -479,6 +521,9 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
         "AE painted this dialog itself; its buttons are pressed without focusing AE: " +
         how.join(", ") +
         "." +
+        (userPick.length > 0
+          ? ` "${userPick.join('", "')}" only with a user_instruction quoting the user's pick (only OK, Yes, Continue, Cancel, No and Close are clicked without it); a destructive one also needs allow_destructive.`
+          : "") +
         (rest.length > 0 ? ` "${rest.join('", "')}" needs the user.` : ""),
     };
   }
@@ -507,7 +552,7 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
 
 /** What the buttons of a listed dialog say about it (advisory). */
 export function dialogKind(buttons: DialogButton[], checkboxes: DialogCheckbox[]): DialogKind {
-  if (buttons.some((b) => DESTRUCTIVE_BUTTON_PATTERN.test(b.name ?? ""))) return "destructive";
+  if (buttons.some((b) => isDestructiveButton(b.name) || isDestructiveButton(b.raw_name ?? ""))) return "destructive";
   if (buttons.length === 1 && checkboxes.length === 0 && OK_LIKE.test(labelKey(buttons[0].name))) return "info";
   return "question";
 }
@@ -811,9 +856,19 @@ function runMacScript(args: string[]): Promise<string> {
   });
 }
 
+/**
+ * Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove or Revert, in English or in After Effects' other UI
+ * languages ("Nicht speichern", "Remplacer", "保存しない"), and as OCR misreads them ("0verwrite", "Rem0ve", "De1ete").
+ */
 export function isDestructiveButton(buttonName: string): boolean {
-  return DESTRUCTIVE_BUTTON_PATTERN.test(buttonName ?? "");
+  const name = buttonName ?? "";
+  if (DESTRUCTIVE_BUTTON_PATTERN.test(name)) return true;
+  const s = skeleton(name);
+  return s !== "" && DESTRUCTIVE_SKELETONS.some((w) => s.includes(w));
 }
+
+const DESTRUCTIVE_WORDS_SAID =
+  "Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove and Revert (in After Effects' other languages too, and as OCR misreads them)";
 
 export interface RespondPolicyCheckResult {
   allowed: boolean;
@@ -849,8 +904,8 @@ export function evaluateRespondPolicy(params: {
         allowed: false,
         error: "refused_destructive_button",
         message:
-          `Refused to click destructive button "${params.button}": buttons matching ` +
-          `${DESTRUCTIVE_BUTTON_PATTERN.toString()} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`,
+          `Refused to click destructive button "${params.button}": ${DESTRUCTIVE_WORDS_SAID} ` +
+          "require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.",
       };
     }
   }
@@ -1101,13 +1156,13 @@ export const AeDialogRespondSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Must be true (along with user_instruction) to press destructive buttons matching /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i."
+      "Must be true (along with user_instruction) to press a destructive button: Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove or Revert, also in After Effects' other languages (Nicht speichern, Remplacer, 保存しない...) and as OCR misreads them (0verwrite)."
     ),
   user_instruction: z
     .string()
     .optional()
     .describe(
-      "Verbatim quote of the user's explicit instruction authorizing answering an external dialog or pressing a destructive button."
+      "Verbatim quote of the user's explicit instruction authorizing answering an external dialog or pressing a destructive button. Also needed to click a button of an AE-painted dialog other than OK, Yes, Continue, Cancel, No or Close (quote the user's pick)."
     ),
 });
 
@@ -1332,6 +1387,21 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
               } else if (decision.action === "click" && !d.window_rect) {
                 refuse("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
               } else if (
+                // The label as read, not only the name asked for: "Deete" asked matches a "De|ete" read as Delete.
+                [d.buttons[decision.index].name, d.buttons[decision.index].raw_name ?? ""].some(isDestructiveButton) &&
+                !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
+              ) {
+                refuse(
+                  "refused_destructive_button",
+                  `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
+                );
+              } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
+                // Its meaning cannot be checked here (another button, the same words in another language, a misread label): the user picks it.
+                refuse(
+                  "refused_unverified_button",
+                  `on a dialog AE painted itself only OK, Yes, Continue, Cancel, No and Close are clicked without the user. "${d.buttons[decision.index].name}" (another button, the same words in another language, or a label OCR may have misread) is clicked only with a user_instruction quoting the user's pick: ask the user which button (the screenshot shows the dialog), then answer with their words.`
+                );
+              } else if (
                 (decision.action === "enter" || (decision.action === "click" && OK_LIKE.test(labelKey(args.button)))) &&
                 (d.buttons.length > 1 || d.other_pill_unread === true) &&
                 DESTRUCTIVE_BODY_PATTERN.test(d.text) &&
@@ -1427,7 +1497,7 @@ export const dialogsTools: ToolDefinition<any>[] = [
   {
     name: "ae_dialogs",
     description:
-      "READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE's blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: \"ocr\"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source \"ring\", \"fill\" or \"only_button\"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27's white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked); two buttons that read the same, or a label with no letter or digit, are never listed there. Look at the screenshot when in doubt. " +
+      "READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE's blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work, in any of After Effects' languages; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: \"ocr\"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source \"ring\", \"fill\" or \"only_button\"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27's white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked); two buttons that read the same, or a label with no letter or digit, are never listed there. Look at the screenshot when in doubt. " +
       JAY_DIALOG_RULES +
       " " +
       AGENT_SAFETY_GUIDANCE,
@@ -1451,7 +1521,7 @@ export const dialogsTools: ToolDefinition<any>[] = [
   {
     name: "ae_dialog_respond",
     description:
-      "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read, or a name that matches no read label, several of them, or has no letter or digit: labels are compared in any script, case and punctuation aside), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " +
+      "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. Such a click on a label other than OK/Yes/Continue/Cancel/No/Close (another button, the same words in another language, a label OCR may have misread) needs a user_instruction quoting the user's pick (refused_unverified_button); destructive buttons, also in After Effects' other languages and as OCR misreads them, need allow_destructive too (refused_destructive_button). The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read, or a name that matches no read label, several of them, or has no letter or digit: labels are compared in any script, case and punctuation aside), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " +
       JAY_DIALOG_RULES +
       " " +
       AGENT_SAFETY_GUIDANCE,
