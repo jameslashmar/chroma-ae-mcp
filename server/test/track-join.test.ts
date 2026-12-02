@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applyH, identityH, invertH, mulH, refitFrames, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { applyH, identityH, invertH, mulH, refitFrames, solveModel, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { loadTrack, saveTrack } from "../src/tools/ext/planar.js";
 import { AeTrackJoinSchema, joinQuad, joinTracks, trackJoinTools } from "../src/tools/ext/track-join.js";
 import type { ToolContext } from "../src/tools/common.js";
@@ -145,6 +145,29 @@ describe("ae_track_join (the tool)", () => {
     const stored = loadTrack(out.track_id)!;
     expect(stored.source).toMatch(/join of trk_join_base \(base\) and trk_join_add/);
     expect(stored.frames.find((f: PlanarFrame) => Math.abs(f.time - 1.5) < 1e-6).H).toEqual(identityH());
+  });
+
+  it("checks the joined corners' paths with the comp's own limits: a UHD join is not held to 1080-line ones", async () => {
+    // The add's UR corner jumps 1.7 px on frame 7, next to the seam (a jump of about 0.85 px once the surface's
+    // own similarity is taken out): over the 0.6 px limit of a comp of 1080 lines or less, under 2160 lines' 1.2.
+    const ticked = (t: PlanarTrack): PlanarTrack => ({
+      ...t,
+      frames: t.frames.map((f, k) => (k === 7 && f.H ? { ...f, H: solveModel("perspective", t.ref_points, t.ref_points.map((p, c) => applyH(f.H!, p)!.map((v, a) => v + (c === 1 && a === 0 ? 1.7 : 0)) as Vec2))!.H } : f)),
+    });
+    const seamNote = /next to a seam \(0\.7 s/;
+    saveTrack({ ...base(), track_id: "trk_join_hd_base" });
+    saveTrack({ ...ticked(add()), track_id: "trk_join_hd_add" });
+    const hd = await run({ base: { track_id: "trk_join_hd_base" }, add: { track_id: "trk_join_hd_add" } });
+    expect(hd.ok).toBe(true);
+    expect(hd.path_check.flags.map((f: { time: number }) => f.time)).toEqual([0.7]);
+    expect(hd.notes.join(" ")).toMatch(seamNote);
+    const uhd = (t: PlanarTrack, id: string): PlanarTrack => ({ ...t, track_id: id, comp_size: [3840, 2160] });
+    saveTrack(uhd(base(), "trk_join_uhd_base"));
+    saveTrack(uhd(ticked(add()), "trk_join_uhd_add"));
+    const out = await run({ base: { track_id: "trk_join_uhd_base" }, add: { track_id: "trk_join_uhd_add" } });
+    expect(out.ok).toBe(true);
+    expect(out.path_check.frames_flagged).toBe(0);
+    expect(out.notes.join(" ")).not.toMatch(seamNote);
   });
 
   it("refuses tracks of different comp sizes, and a join that disagrees", async () => {

@@ -1151,7 +1151,12 @@ describe("ae_track_multi", () => {
   it("tracks a comp with non-square pixels in its own pixels; refuses a bad reference time and too few usable points before rendering", async () => {
     // AE renders a comp of wider pixels on its own pixel grid, so it is tracked like any other.
     const odd = fakeAe({ comp: { pixel_aspect: 2 } });
-    expect(await tool("ae_track_multi").handler(multi({}), odd.ctx)).toMatchObject({ ok: true });
+    const oddOut = (await tool("ae_track_multi").handler(multi({}), odd.ctx)) as Out;
+    expect(oddOut).toMatchObject({ ok: true });
+    // Its pixel aspect is kept, so the path check works in square pixels (a roll is a similarity there).
+    expect(loadTrack(oddOut.track_id)!.pixel_aspect).toBe(2);
+    const squareOut = (await tool("ae_track_multi").handler(multi({}), fakeAe().ctx)) as Out;
+    expect(loadTrack(squareOut.track_id)!.pixel_aspect).toBeUndefined();
     const late = fakeAe();
     expect(await tool("ae_track_multi").handler(multi({ ref_time: 5 }), late.ctx)).toMatchObject({ ok: false, error: "bad_args" });
     expect(late.fns()).not.toContain("snapshotFrame");

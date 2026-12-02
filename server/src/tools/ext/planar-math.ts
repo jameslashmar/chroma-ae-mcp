@@ -78,6 +78,8 @@ export interface PlanarTrack {
   track_id: string;
   comp_id: number;
   comp_size: Vec2;
+  /** The comp's pixel aspect when it is not 1 (a track is made and kept in comp pixels): absent on square comps and older tracks. */
+  pixel_aspect?: number;
   fps: number;
   ref_time: number;
   model: MotionModel;

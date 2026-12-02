@@ -267,6 +267,7 @@ async function trackJoin(ctx: ToolContext, args: AeTrackJoinArgs): Promise<Recor
     track_id: newTrackId(),
     comp_id: base.comp_id,
     comp_size: base.comp_size,
+    ...(base.pixel_aspect ? { pixel_aspect: base.pixel_aspect } : {}),
     fps: base.fps,
     ref_time: base.ref_time,
     model: "perspective",
@@ -286,7 +287,8 @@ async function trackJoin(ctx: ToolContext, args: AeTrackJoinArgs): Promise<Recor
     .filter((f) => f.ok && f.H)
     .map((f) => ({ frame: Math.round(f.time * fps), points: quad.map((c) => applyH(f.H!, c)) }))
     .filter((s) => s.points.every((p) => p !== null)) as Array<{ frame: number; points: Vec2[] }>;
-  const pc = checkPaths(samples, {});
+  // The same limits as the tracker's own check: scaled to the comp's height, in square pixels.
+  const pc = checkPaths(samples, { compHeight: base.comp_size[1], pixelAspect: base.pixel_aspect });
   const seamFrames = new Set(report.seams.map((t) => Math.round(t * fps)));
   const nearSeam = pc ? pc.flags.filter((f) => [...seamFrames].some((s) => Math.abs(f.frame - s) <= 2)) : [];
   const notes: string[] = [];

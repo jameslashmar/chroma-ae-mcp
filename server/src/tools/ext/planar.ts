@@ -1550,14 +1550,14 @@ export function flagUnreliableFrames(track: PlanarTrack): number[] {
 const CORNER_NAMES = ["UL", "UR", "LR", "LL"];
 const cornerName = (k: number, n: number) => (n === 4 ? CORNER_NAMES[k] : `point ${k + 1}`);
 
-/** The corners' paths of a track's solved frames (path-check.ts), comp px. */
+/** The corners' paths of a track's solved frames (path-check.ts): comp px, checked in square ones (pixel_aspect). */
 function pathCheckOf(track: PlanarTrack): { res: PathCheckResult | null; quad: Vec2[] } {
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   const samples = track.frames
     .filter((f) => f.ok && f.H)
     .map((f) => ({ frame: Math.round(f.time * track.fps), points: quad.map((p) => applyH(f.H as Mat3, p)) }))
     .filter((x) => x.points.every((p) => p !== null)) as Array<{ frame: number; points: Vec2[] }>;
-  return { res: checkPaths(samples, { compHeight: track.comp_size[1] }), quad };
+  return { res: checkPaths(samples, { compHeight: track.comp_size[1], pixelAspect: track.pixel_aspect }), quad };
 }
 
 /** The bounded report of a path check. */
@@ -2971,14 +2971,18 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       await run("forward", fwd);
       await run("backward", bwd);
 
-      // The track, merged with what earlier chunks stored.
+      // The track, merged with what earlier chunks stored. A comp of non-square pixels is tracked in its own
+      // pixels; its pixel aspect is kept so the path check can work in square ones.
+      const par = Number(comp.pixel_aspect);
+      const parField = par > 0 && Math.abs(par - 1) > 1e-6 ? { pixel_aspect: par } : {};
       const track: PlanarTrack = stored
-        ? { ...stored, frames: mergeFrames(stored.frames, added, fps), tracking: state }
+        ? { ...stored, ...parField, frames: mergeFrames(stored.frames, added, fps), tracking: state }
         : {
             version: 1,
             track_id: newTrackId(),
             comp_id: args.comp_id,
             comp_size: compSize,
+            ...parField,
             fps,
             ref_time: refTime,
             model: o.model,
