@@ -135,6 +135,8 @@ export interface RuntimeOptions {
   settings?: SegmentSettings | null;
   /** Where settings.json is, for the message. */
   settingsPath?: string;
+  /** Why settings.json could not be read (SettingsStore.loadError): the message leads with it. */
+  settingsError?: string | null;
   dataDir?: string;
   /** The helper script; default: located under panel/tools. Null: not found. */
   helper?: string | null;
@@ -164,15 +166,19 @@ export function resolveRuntime(o: RuntimeOptions = {}): RuntimeCheck {
   if (!helper || !exists(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path.sep).join("/")} is not in this install`);
   if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
   const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
+  const unreadable = o.settingsError
+    ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). `
+    : "";
   return {
     ok: false,
     error: "segment_runtime_missing",
     missing,
     root,
     message:
-      `Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ` +
-      `Point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python that has them (a venv works; ae_segment reads the file again on its next call), ` +
-      `and put the weights in ${path.join(root, "hf")} (or point segment.root at a folder whose hf/ holds them). A later version installs all of this with ae_segment_setup.`,
+      `${unreadable}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ` +
+      `ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). ` +
+      `Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), ` +
+      `with the weights in ${path.join(root, "hf")} (or a segment.root whose hf/ holds them).`,
   };
 }
 

@@ -376,7 +376,7 @@ function defaultWorkerFor(rt: SegmentRuntime, ctx: ToolContext): SegmentWorkerLi
 
 function defaultRuntime(ctx: ToolContext): RuntimeCheck {
   ctx.settings?.refreshIfChanged();
-  return resolveRuntime({ settings: ctx.settings?.get().segment ?? null, settingsPath: ctx.settings?.path, dataDir: dataDirOf(ctx) });
+  return resolveRuntime({ settings: ctx.settings?.get().segment ?? null, settingsPath: ctx.settings?.path, settingsError: ctx.settings?.loadError, dataDir: dataDirOf(ctx) });
 }
 
 // ---------- the tool ----------
@@ -610,7 +610,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     if (job.state !== "done") {
       const err = job.error ?? { code: "failed", message: "the run failed" };
       let hint = "";
-      if (err.code === "model_missing") hint = " A later version fetches weights with ae_segment_setup; until then they go in the helper's hf folder.";
+      if (err.code === "model_missing") hint = " ae_segment_setup { action: \"install\", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).";
       if (err.code === "cancelled") hint = " Its partial sequences were deleted.";
       return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra };
     }
@@ -649,7 +649,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       return {
         ok: false,
         error: "model_missing",
-        message: `The ${model} weights are not in the helper's model cache (${probe.hf_home ?? "?"}).${have.length ? ` It has: ${have.join(", ")} (pass model).` : ""} A later version fetches them with ae_segment_setup.`,
+        message: `The ${model} weights are not in the helper's model cache (${probe.hf_home ?? "?"}).${have.length ? ` It has: ${have.join(", ")} (pass model).` : ""} ae_segment_setup { action: "install", models: ["${model}"] } fetches them into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).`,
       };
     }
     const jobId = newSegJobId();

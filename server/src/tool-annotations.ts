@@ -38,6 +38,7 @@ const SIDE_EFFECTS = new Set([
   "ae_diagnostics", // writes a diagnostics file
   "ae_open_panel", // toggles a panel
   "ae_transcribe", // uploads audio to ElevenLabs
+  "ae_segment_setup", // downloads and installs, or deletes, the segmentation runtime (never After Effects)
   "ae_captions_export", // writes (and may overwrite) a sidecar file
   "ae_collect_report",
 ]);
@@ -132,8 +133,8 @@ const IDEMPOTENT = new Set([
   "ae_view",
 ]);
 
-/** The only tools that reach outside this machine. */
-const OPEN_WORLD = new Set(["ae_transcribe"]);
+/** The only tools that reach outside this machine (ae_segment_setup downloads the segmentation runtime). */
+const OPEN_WORLD = new Set(["ae_transcribe", "ae_segment_setup"]);
 
 export function annotationsFor(name: string): ToolAnnotations {
   const fam = familyTool(name);

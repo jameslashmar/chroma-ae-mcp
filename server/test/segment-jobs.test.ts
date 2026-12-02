@@ -143,7 +143,18 @@ describe("segment paths", () => {
     expect(miss.message).toMatch(/helper/);
     expect(miss.message).toMatch(/C:\/x\/settings\.json/);
     expect(miss.message).toMatch(/torch, transformers>=5\.25,<6, numpy and pillow/);
-    expect(miss.message).toMatch(/ae_segment_setup/);
+    // The managed install first, with the consent rule; the user's own Python second.
+    expect(miss.message).toMatch(/ae_segment_setup installs one into .*seg \(action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true\)\. Or point the setting/);
+    expect(miss.message).not.toMatch(/A later version/);
+  });
+
+  it("leads with a settings file that could not be read", () => {
+    const data = tmp("data");
+    const miss = resolveRuntime({ settings: null, dataDir: data, helper: null, settingsPath: "C:/x/settings.json", settingsError: "Bad escaped character in JSON at position 70" });
+    expect(miss.ok).toBe(false);
+    if (miss.ok) return;
+    expect(miss.message).toMatch(/^The settings file C:\/x\/settings\.json could not be read \(Bad escaped character in JSON at position 70\), so the segment settings from before that edit apply/);
+    expect(miss.message).toContain("a Windows path needs / or \\\\ in JSON");
   });
 
   it("keeps the newest job folders and the running ones", () => {
