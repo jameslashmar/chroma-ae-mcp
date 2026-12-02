@@ -575,9 +575,10 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
         const name = args.name ?? `${info.layer.name.replace(/ INSERT$/, "")} occluder`;
         const dir = path.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
-        // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out.
+        // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out,
+        // and the reflections (on, in Add mode) would be measured as part of the surface (twice as bright on a re-run).
         const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
-        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id].filter((v): v is number => typeof v === "number");
+        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id].filter((v): v is number => typeof v === "number");
         return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };

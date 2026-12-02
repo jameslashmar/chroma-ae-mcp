@@ -263,13 +263,14 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
   const quarantine = new QuarantineStore(path.join(dir, "quarantine.json"));
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
   const state: { applied: any | null } = { applied: null };
-  const earlierIds = opts.earlier ? { fg: 300, matte: 301, edge: 302 } : null;
+  // An earlier set, top down: EDGE, MATTE (off), FG, REFLECTIONS (Add), then the insert and the plate.
+  const earlierIds = opts.earlier ? { fg: 300, matte: 301, edge: 302, reflections: 303 } : null;
   const info = () => ({
     comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false },
-    layer: { index: earlierIds ? 4 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
+    layer: { index: earlierIds ? 5 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
     hidden: [],
-    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 5, id: 101 }] : [{ index: 2, id: 101 }],
-    total_layers: earlierIds ? 5 : 2,
+    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 4, id: earlierIds.reflections }, { index: 6, id: 101 }] : [{ index: 2, id: 101 }],
+    total_layers: earlierIds ? 6 : 2,
   });
   const read = () => {
     if (state.applied && opts.glass) {
@@ -298,9 +299,10 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
         fg: { index: 3, id: earlierIds.fg, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: earlierIds.matte },
         matte: { index: 2, id: earlierIds.matte, name: "New side occluder MATTE", enabled: false },
         edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        reflections: { index: 4, id: earlierIds.reflections, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
         sequence: { id: 6, frames: 10 },
-        num_layers: 5,
-        insert_index: 4,
+        num_layers: 6,
+        insert_index: 5,
       };
     }
     return { fg: null, matte: null, edge: null, sequence: null, num_layers: 2, insert_index: 1 };
@@ -456,14 +458,14 @@ describe("ae_occluder_matte", () => {
     expect(f5.data[(disc(5).y * W + disc(5).x) * 4]).toBe(255);
   });
 
-  it("its own earlier layers are left out of the plate it measures", async () => {
+  it("its own earlier layers are left out of the plate it measures, REFLECTIONS (Add mode, on) included", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
     const ae = fakeAe(proj, { earlier: true });
     const out = (await tool.handler(argsFor(proj, { replace_existing: true }), ae.ctx)) as Out;
     expect(out.ok).toBe(true);
     const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
-    expect(iso.args.show_layers).toEqual([{ index: 5, id: 101 }]);
+    expect(iso.args.show_layers).toEqual([{ index: 6, id: 101 }]);
   });
 
   it("a probe that fails writes the sequences as they are and says so", async () => {
