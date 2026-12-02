@@ -4,11 +4,13 @@
  * Where the segmentation helper and its files are, and which Python runs it (ae_segment).
  *
  * <segRoot> = the `segment.root` setting, else `<data dir>/seg`:
- *   venv/                 the managed venv (a later version installs it): Scripts/python.exe | bin/python
- *   hf/                   HF_HOME, the model weights
+ *   venv/                 the managed venv (ae_segment_setup installs it): Scripts/python.exe | bin/python
+ *   hf/                   HF_HOME, the model weights (hf/hub is HF_HUB_CACHE)
  *   torch/, cuda/         TORCH_HOME and CUDA_CACHE_PATH
  *   jobs/<job id>/        frames/ rendered for one run (deleted after the write), stats.json, review.png
  *   logs/worker.log       the helper's stderr, rotated at 5 MB
+ * The installer's own entries (uv/, py/, cache/, state.json, ...) are in install.ts; it takes the venv's Python and the
+ * helper's folders and environment from here, so the worker and the installer agree on them.
  *
  * The Python, in this order: the `segment.python` setting (an absolute path), the managed venv, else nothing. PATH is
  * never searched: After Effects started from Finder has launchd's PATH, and a stray Python on it would be a guess.
@@ -26,13 +28,17 @@ export const HELPER_SCRIPT = path.join("segment", "chroma_segment.py");
 /** The Python packages the helper needs, as people install them. */
 export const HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
 
+/** That platform's path functions (a Windows path stays one in a test run on macOS, and the other way round). */
+const pathFor = (platform: NodeJS.Platform): path.PlatformPath => (platform === "win32" ? path.win32 : path.posix);
+
 export function segRoot(settings: Pick<SegmentSettings, "root"> | null | undefined, dataDir: string = defaultDataDir()): string {
   return settings?.root ? settings.root : path.join(dataDir, "seg");
 }
 
-/** The managed venv's python, whether or not it exists. */
+/** The managed venv's python, whether or not it exists (the installer makes it there). */
 export function managedPython(root: string, platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? path.join(root, "venv", "Scripts", "python.exe") : path.join(root, "venv", "bin", "python");
+  const p = pathFor(platform);
+  return platform === "win32" ? p.join(root, "venv", "Scripts", "python.exe") : p.join(root, "venv", "bin", "python");
 }
 
 export function locateHelper(startDir?: string): string | null {
@@ -44,21 +50,73 @@ export const jobDir = (root: string, jobId: string): string => path.join(jobsDir
 export const logsDir = (root: string): string => path.join(root, "logs");
 export const workerLogPath = (root: string): string => path.join(logsDir(root), "worker.log");
 
-/** The helper's own environment variables: its caches inside segRoot, runs offline, nothing reported back. */
-export function helperEnv(root: string): Record<string, string> {
-  return {
-    HF_HOME: path.join(root, "hf"),
-    TORCH_HOME: path.join(root, "torch"),
-    CUDA_CACHE_PATH: path.join(root, "cuda"),
+/** The helper's cache folders inside segRoot. `hfHome` moves the weights elsewhere (the installer's option). */
+export function helperDirs(root: string, platform: NodeJS.Platform = process.platform, hfHome?: string): { hfHome: string; hubCache: string; torchHome: string; cudaCache: string } {
+  const p = pathFor(platform);
+  const hf = hfHome ?? p.join(root, "hf");
+  return { hfHome: hf, hubCache: p.join(hf, "hub"), torchHome: p.join(root, "torch"), cudaCache: p.join(root, "cuda") };
+}
+
+export interface HelperEnvOptions {
+  platform?: NodeJS.Platform;
+  /** The weights' folder when it is not <root>/hf. */
+  hfHome?: string;
+  /** Only the installer's fetch goes online; every other run of the helper is offline. */
+  online?: boolean;
+}
+
+/**
+ * The helper's own environment variables, for the worker and for the installer's fetch and self-test: its caches
+ * inside segRoot, offline except for a fetch, nothing reported back. HF_HUB_CACHE is set as well as HF_HOME because
+ * huggingface_hub takes HF_HUB_CACHE first: one inherited from the panel's environment would look for the weights
+ * outside segRoot (and see HELPER_ENV_DROP for the older names).
+ */
+export function helperEnv(root: string, o: HelperEnvOptions = {}): Record<string, string> {
+  const dirs = helperDirs(root, o.platform, o.hfHome);
+  const env: Record<string, string> = {
+    HF_HOME: dirs.hfHome,
+    HF_HUB_CACHE: dirs.hubCache,
+    TORCH_HOME: dirs.torchHome,
+    CUDA_CACHE_PATH: dirs.cudaCache,
     // -I ignores PYTHON* variables; the helper sets UTF-8 and line buffering itself. Kept for a Python run without -I.
     PYTHONUNBUFFERED: "1",
     PYTHONIOENCODING: "utf-8",
-    // A run never touches the network: weights come from HF_HOME or the run fails with model_missing.
-    HF_HUB_OFFLINE: "1",
+    PYTHONNOUSERSITE: "1",
     HF_HUB_DISABLE_TELEMETRY: "1",
     HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
     PYTORCH_ENABLE_MPS_FALLBACK: "1",
   };
+  // A run never touches the network: weights come from HF_HUB_CACHE or the run fails with model_missing.
+  if (!o.online) env.HF_HUB_OFFLINE = "1";
+  return env;
+}
+
+/**
+ * Variables of the parent's environment that would send the helper's model cache elsewhere (huggingface_hub and
+ * transformers read them before HF_HOME): removed before the helper starts. HF_HUB_CACHE is not here: helperEnv
+ * sets it.
+ */
+export const HELPER_ENV_DROP = [
+  "HUGGINGFACE_HUB_CACHE",
+  "HF_ASSETS_CACHE",
+  "HF_XET_CACHE",
+  "TRANSFORMERS_CACHE",
+  "PYTORCH_TRANSFORMERS_CACHE",
+  "PYTORCH_PRETRAINED_BERT_CACHE",
+] as const;
+
+/**
+ * The environment the worker starts the helper with: the parent's, without HELPER_ENV_DROP (by name in any case on
+ * Windows, where a copy of process.env keeps the names' own case), then the helper's own, then `extra`.
+ */
+export function helperSpawnEnv(base: NodeJS.ProcessEnv, root: string, extra: Record<string, string> = {}, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const own = helperEnv(root, { platform });
+  const drop = new Set<string>([...HELPER_ENV_DROP, ...Object.keys(own)].map((k) => (platform === "win32" ? k.toUpperCase() : k)));
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!drop.has(platform === "win32" ? k.toUpperCase() : k)) env[k] = v;
+  }
+  return { ...env, ...own, ...extra };
 }
 
 export interface SegmentRuntime {

@@ -65,6 +65,7 @@ import {
   type PlatformKey,
   type SizeEstimate,
 } from "./manifest.js";
+import { helperDirs, helperEnv, managedPython } from "./paths.js";
 
 // ---------- types ----------
 
@@ -318,21 +319,23 @@ export const MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"] as const;
 /** Every entry this installer or the helper (worker, ae_segment) creates in the root. */
 export const KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"] as const;
 
+/** The root's folders. The venv's Python and the helper's caches come from paths.ts, where the worker finds them. */
 export function rootLayout(root: string, platform: NodeJS.Platform, overrides: { cacheDir?: string; hfHome?: string } = {}): RootLayout {
   const p = platform === "win32" ? path.win32 : path.posix;
   const venv = p.join(root, "venv");
+  const helper = helperDirs(root, platform, overrides.hfHome);
   return {
     root,
     uvDir: p.join(root, "uv"),
     uvExe: p.join(root, "uv", platform === "win32" ? "uv.exe" : "uv"),
     pyDir: p.join(root, "py"),
     venv,
-    venvPython: platform === "win32" ? p.join(venv, "Scripts", "python.exe") : p.join(venv, "bin", "python"),
+    venvPython: managedPython(root, platform),
     sitePackages: platform === "win32" ? p.join(venv, "Lib", "site-packages") : p.join(venv, "lib", "python3.12", "site-packages"),
     cacheDir: overrides.cacheDir ?? p.join(root, "cache"),
-    hfHome: overrides.hfHome ?? p.join(root, "hf"),
-    torchHome: p.join(root, "torch"),
-    cudaCache: p.join(root, "cuda"),
+    hfHome: helper.hfHome,
+    torchHome: helper.torchHome,
+    cudaCache: helper.cudaCache,
     tmp: p.join(root, "tmp"),
     binDir: p.join(root, "bin"),
     logs: p.join(root, "logs"),
@@ -1080,18 +1083,12 @@ export function uvEnv(deps: InstallDeps, layout: RootLayout): Record<string, str
   return env;
 }
 
-/** The helper's environment for fetch and selftest: the worker's folders (paths.ts helperEnv), online only for fetch. */
+/**
+ * The helper's environment for fetch and selftest: a clean base (baseEnv) plus the variables the worker gives it
+ * (paths.ts helperEnv, the same folders), online only for fetch.
+ */
 export function helperRunEnv(deps: InstallDeps, layout: RootLayout, online: boolean): Record<string, string> {
-  const env = baseEnv(deps, layout);
-  env.HF_HOME = layout.hfHome;
-  env.TORCH_HOME = layout.torchHome;
-  env.CUDA_CACHE_PATH = layout.cudaCache;
-  env.HF_HUB_DISABLE_TELEMETRY = "1";
-  env.HF_HUB_DISABLE_SYMLINKS_WARNING = "1";
-  env.PYTORCH_ENABLE_MPS_FALLBACK = "1";
-  env.PYTHONNOUSERSITE = "1";
-  if (!online) env.HF_HUB_OFFLINE = "1";
-  return env;
+  return { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
 }
 
 // ---------- weights ----------

@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MAX_JOB_WAIT_S, newSegJobId, SegmentJobs } from "../src/segment/jobs.js";
-import { frameName, helperEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, workerLogPath } from "../src/segment/paths.js";
+import { frameName, helperEnv, helperSpawnEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, workerLogPath } from "../src/segment/paths.js";
 import { DEFAULT_SETTINGS, isSegmentModel, SettingsStore } from "../src/settings.js";
 import { clampWaitSeconds, MAX_WAIT_SECONDS, waitForChange } from "../src/wait-for-change.js";
 
@@ -83,8 +83,9 @@ describe("segment paths", () => {
   it("puts everything under <data dir>/seg unless segment.root says otherwise", () => {
     expect(segRoot(null, "D:/data")).toBe(path.join("D:/data", "seg"));
     expect(segRoot({ root: "E:/seg" }, "D:/data")).toBe("E:/seg");
-    expect(managedPython("R", "win32")).toBe(path.join("R", "venv", "Scripts", "python.exe"));
-    expect(managedPython("R", "darwin")).toBe(path.join("R", "venv", "bin", "python"));
+    expect(managedPython("R", "win32")).toBe(path.win32.join("R", "venv", "Scripts", "python.exe"));
+    expect(managedPython("R", "darwin")).toBe(path.posix.join("R", "venv", "bin", "python"));
+    expect(managedPython("R")).toBe(path.join("R", "venv", ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"])));
     expect(jobDir("R", "seg_1")).toBe(path.join("R", "jobs", "seg_1"));
     expect(workerLogPath("R")).toBe(path.join("R", "logs", "worker.log"));
     expect(frameName(7)).toBe("f_00007.png");
@@ -92,6 +93,21 @@ describe("segment paths", () => {
     expect(env).toMatchObject({ HF_HOME: path.join("R", "hf"), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1", PYTORCH_ENABLE_MPS_FALLBACK: "1", HF_HUB_DISABLE_TELEMETRY: "1" });
     expect(env.TORCH_HOME).toBe(path.join("R", "torch"));
     expect(env.CUDA_CACHE_PATH).toBe(path.join("R", "cuda"));
+  });
+
+  it("starts the helper with its own model cache, whatever the panel's environment says", () => {
+    const base = { PATH: "x", HF_HUB_CACHE: "D:/global/hub", huggingface_hub_cache: "D:/old", TRANSFORMERS_CACHE: "D:/t", HF_HOME: "D:/hf", HF_HUB_OFFLINE: "0", KEEP: "1" };
+    const win = helperSpawnEnv(base, "C:\\seg", {}, "win32");
+    expect(win).toMatchObject({ HF_HOME: "C:\\seg\\hf", HF_HUB_CACHE: "C:\\seg\\hf\\hub", TORCH_HOME: "C:\\seg\\torch", HF_HUB_OFFLINE: "1", KEEP: "1", PATH: "x" });
+    // Windows names are case-insensitive: the lower-case copy goes too.
+    expect(Object.keys(win).filter((k) => /hub_cache|transformers_cache|^hf_home$|offline/i.test(k)).sort()).toEqual(["HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE"]);
+    const posix = helperSpawnEnv({ huggingface_hub_cache: "/x", HUGGINGFACE_HUB_CACHE: "/y", HF_XET_CACHE: "/z" }, "/seg", { EXTRA: "1" }, "linux");
+    expect(posix).toMatchObject({ HF_HUB_CACHE: "/seg/hf/hub", EXTRA: "1", huggingface_hub_cache: "/x" });
+    expect(posix.HUGGINGFACE_HUB_CACHE).toBeUndefined();
+    expect(posix.HF_XET_CACHE).toBeUndefined();
+    // The installer's fetch is the only online run, with the same folders.
+    expect(helperEnv("/seg", { platform: "linux", online: true }).HF_HUB_OFFLINE).toBeUndefined();
+    expect(helperEnv("/seg", { platform: "linux", hfHome: "/w" })).toMatchObject({ HF_HOME: "/w", HF_HUB_CACHE: "/w/hub", TORCH_HOME: "/seg/torch", HF_HUB_OFFLINE: "1" });
   });
 
   it("finds the helper under panel/tools with a sub-path", () => {

@@ -6,8 +6,8 @@
  * kept loaded between runs and stopped by the helper itself when idle.
  *
  * - Spawn: the absolute Python, `-I` (isolated: no user site, no PYTHON* variables, no script folder on sys.path),
- *   windowsHide, pipes; the environment of the panel plus the helper's own (paths.ts helperEnv: caches in segRoot,
- *   offline). Never through a shell, never PATH.
+ *   windowsHide, pipes; the environment of the panel without the variables that would move the model cache, plus
+ *   the helper's own (paths.ts helperSpawnEnv: caches in segRoot, offline). Never through a shell, never PATH.
  * - Liveness: a ping on start, answered within 120 s (a cold CUDA start took 31 s). A worker that exits with requests
  *   in flight is restarted once and they are sent again; a second exit fails them (worker_crashed) with the end of
  *   its stderr. An exit it announced (idle, quit, end of input) does not count as a crash.
@@ -18,7 +18,7 @@
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { helperEnv, workerLogPath } from "./paths.js";
+import { helperSpawnEnv, workerLogPath } from "./paths.js";
 
 export type SpawnLike = (command: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess;
 
@@ -229,7 +229,7 @@ export class SegmentWorker {
   private async launch(): Promise<ProbeInfo> {
     const spawnFn = this.o.spawn ?? childProcess.spawn;
     const args = [...(this.o.pythonArgs ?? ["-I"]), this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
-    const env: NodeJS.ProcessEnv = { ...(this.o.baseEnv ?? process.env), ...helperEnv(this.root), ...(this.o.env ?? {}) };
+    const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
     this.announcedExit = null;
     this.buf = "";
     let cwd: string | undefined;
