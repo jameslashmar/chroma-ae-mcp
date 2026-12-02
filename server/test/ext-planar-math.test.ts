@@ -226,6 +226,20 @@ describe("track helpers", () => {
     close(t.ref_points[0], [110, 100]);
   });
 
+  it("carries the surface quad and an outline track's outline to the new reference frame, as it does the points", () => {
+    const quad: Vec2[] = [[50, 40], [150, 40], [150, 120], [50, 120]];
+    const outline: Vec2[] = [[60, 50], [140, 50], [145, 80], [140, 110], [60, 110]];
+    const tracking = { options: { method: "outline", outline_ref: outline }, range: { start: 0, end: 0.4 }, quad, forward: null as never, backward: null as never, dropped: [] };
+    const t = relativeTo({ ...trackOf(frames), tracking }, 0.2);
+    close(t.tracking!.quad.flat(), quad.map((p) => [p[0] + 10, p[1]]).flat());
+    close((t.tracking!.options.outline_ref as Vec2[]).flat(), outline.map((p) => [p[0] + 10, p[1]]).flat());
+    // The stored track is left as it was.
+    expect(tracking.quad[0]).toEqual([50, 40]);
+    // Carried on through the re-based track, the outline lands where the original puts it at that frame.
+    const at4 = frameAt(t, 0.4)!.H!;
+    close(applyH(at4, (t.tracking!.options.outline_ref as Vec2[])[2])!, [145 + 20, 80]);
+  });
+
   it("nulls every H when the new reference frame is not ok", () => {
     const t = relativeTo(trackOf(frames), 0.3);
     expect(t.frames.every((f) => f.H === null && !f.ok)).toBe(true);

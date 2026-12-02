@@ -1966,6 +1966,17 @@ describe("ae_screen_replace", () => {
     expect(out.receipt.matches).toBe(true);
     expect(out.shape).toEqual({ vertices: outline.length, expansion: wrote.shape.expansion, feather: wrote.shape.feather });
     expect(out.notes.join(" ")).toMatch(/masked to the screen's own outline/);
+    // The reference time given in the track source instead (the track is re-based before it is read), or in both:
+    // the same mask. The outline used to stay where it was at 0 s, about 94 insert px off.
+    for (const extra of [{ track: { track_id: "trk_sr_shape", ref_time: 0.2 }, ref_time: undefined }, { track: { track_id: "trk_sr_shape", ref_time: 0.2 } }]) {
+      const viaSource = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true, ...extra }));
+      expect(viaSource.out.ok).toBe(true);
+      const v = viaSource.ae.calls.find((c) => c.fn === "screenrepApply")!.args.shape.vertices as Vec2[];
+      v.forEach((p, i) => {
+        expect(p[0]).toBeCloseTo(wrote.shape.vertices[i][0], 3);
+        expect(p[1]).toBeCloseTo(wrote.shape.vertices[i][1], 3);
+      });
+    }
     // A track with no outline: refused before anything is written.
     storeTrack("trk_sr_noshape");
     const none = await run(base("trk_sr_noshape", { shape: "track" }));

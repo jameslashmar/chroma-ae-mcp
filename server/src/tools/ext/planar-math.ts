@@ -664,7 +664,10 @@ export function frameAt(track: PlanarTrack, time: number): PlanarFrame | null {
   return null;
 }
 
-/** Re-bases every H so `refTime` is the identity frame. Frames stay null (and not ok) where the reference frame has no H. */
+/**
+ * Re-bases every H so `refTime` is the identity frame. Frames stay null (and not ok) where the reference frame has no H.
+ * What is in comp px at the reference frame moves with it: the points, the surface quad and an outline track's outline.
+ */
 export function relativeTo(track: PlanarTrack, refTime: number): PlanarTrack {
   const ref = frameAt(track, refTime);
   const inv = ref && ref.ok && ref.H ? invertH(ref.H) : null;
@@ -672,11 +675,16 @@ export function relativeTo(track: PlanarTrack, refTime: number): PlanarTrack {
     if (!inv || !fr.ok || !fr.H) return { ...fr, ok: false, H: null, note: fr.note ?? (inv ? undefined : "the new reference frame has no solved H") };
     return { ...fr, H: mulH(fr.H, inv) };
   });
-  const refPoints: Vec2[] = track.ref_points.map((p) => {
-    const q = ref && ref.H ? applyH(ref.H, p) : null;
-    return q ?? p;
-  });
-  return { ...track, ref_time: ref ? ref.time : refTime, ref_points: refPoints, frames };
+  const move = (p: Vec2): Vec2 => (ref && ref.H ? applyH(ref.H, p) : null) ?? p;
+  const refPoints: Vec2[] = track.ref_points.map(move);
+  const st = track.tracking;
+  const outline = st?.options?.outline_ref;
+  const tracking: TrackingState | undefined = st && {
+    ...st,
+    quad: Array.isArray(st.quad) ? st.quad.map(move) : st.quad,
+    options: Array.isArray(outline) ? { ...st.options, outline_ref: (outline as Vec2[]).map(move) } : st.options,
+  };
+  return { ...track, ref_time: ref ? ref.time : refTime, ref_points: refPoints, frames, ...(tracking ? { tracking } : {}) };
 }
 
 /**
