@@ -27,7 +27,7 @@ Planned on 2026-11-08 after reading premiere-pro-mcp's commits up to v1.30.0 (MI
 - [ ] **Tool groups** (partly done in 0.8.0: `TOOL_GROUPS` and tool families behind `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool` (#19), and core as every client's default (#23). Still to do: `CHROMA_AE_MCP_TOOLSET` taking group names, and `CHROMA_AE_MCP_TOOL_LIST`. S; `src/workflows/tool-packs.ts`, b4699c66, c15fb464). `CHROMA_AE_MCP_TOOLSET` takes `full`, `core` or group names from `TOOL_GROUPS` (`core,render,captions`); `CHROMA_AE_MCP_TOOL_LIST` names tools; unknown names stop startup with a clear error.
 - [ ] The three items left open by the 0.7.0 live check (below): stopping a render in AE, long H.264 renders, the rest of the checklist.
 - [x] **zod 4.** On zod 4.6.7 (the high-severity zod 3 advisory, memory exhaustion on oversized constrained collections, is fixed from 4.6.6). The tool list clients see is byte-identical to zod 3's, and defaults under `.optional()` were dropped where zod 4 would fill them in and change the parsed arguments.
-- [ ] Dev tooling: vitest 2 and esbuild 0.24 carry advisories (dev only, not shipped in the panel); move to current majors.
+- [x] **Dev tooling.** On vitest 4.1.12, and `npm audit` reports nothing, dev dependencies included. The advisories were in vitest 2 and its tinypool, vite, vite's esbuild 0.24, glob and minimatch; none of them ships in the panel. Vitest 5 needs Node 22, and CI still tests Node 20.
 
 **0.10.0: delivery checks**
 - [ ] **Sampled-frame render check** (M; `verify_temporal_render_artifact`). `ae_verify_render sample_frames: N` renders N frames of the imported output and of the comp and diffs them with the `ae_compare_frames` code.
