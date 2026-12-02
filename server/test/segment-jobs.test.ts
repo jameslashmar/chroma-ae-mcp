@@ -1,0 +1,190 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { MAX_JOB_WAIT_S, newSegJobId, SegmentJobs } from "../src/segment/jobs.js";
+import { frameName, helperEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, workerLogPath } from "../src/segment/paths.js";
+import { DEFAULT_SETTINGS, isSegmentModel, SettingsStore } from "../src/settings.js";
+import { clampWaitSeconds, MAX_WAIT_SECONDS, waitForChange } from "../src/wait-for-change.js";
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+const tmp = (tag: string) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), `chroma-segj-${tag}-`));
+  tmpDirs.push(d);
+  return d;
+};
+
+describe("SegmentJobs", () => {
+  it("tracks a job from running to done, and a waiting call ends when it finishes", async () => {
+    const jobs = new SegmentJobs();
+    const job = jobs.create("segment", { x: 1 });
+    expect(job.id).toMatch(/^seg_[a-z0-9]+_[0-9a-f]{6}$/);
+    expect(job.state).toBe("running");
+    jobs.progress(job.id, { phase: "forward", done: 3, total: 10 });
+    expect(jobs.get(job.id)!.progress).toEqual({ phase: "forward", done: 3, total: 10 });
+    setTimeout(() => jobs.finish(job.id, "done", { result: { ok: true } }), 50);
+    const t0 = Date.now();
+    const w = await jobs.wait(job.id, 5);
+    expect(w.changed).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(jobs.get(job.id)).toMatchObject({ state: "done", result: { ok: true } });
+    // a finished job is not waited for, and the first end wins
+    expect((await jobs.wait(job.id, 5)).waited_ms).toBe(0);
+    expect(jobs.finish(job.id, "failed", { error: { code: "x", message: "y" } })).toBe(false);
+    jobs.progress(job.id, { phase: "write", done: 1, total: 1 });
+    expect(jobs.get(job.id)!.progress!.phase).toBe("forward");
+    expect((await jobs.wait("nope", 5)).changed).toBe(false);
+  });
+
+  it("wakes waiting calls on progress without ending them, and gives up after the time", async () => {
+    const jobs = new SegmentJobs();
+    const job = jobs.create("segment", {});
+    let wakes = 0;
+    const off = jobs.onUpdate(() => wakes++);
+    const timer = setInterval(() => jobs.progress(job.id, { phase: "forward", done: wakes, total: 100 }), 10);
+    const w = await jobs.wait(job.id, 0.2, 50);
+    clearInterval(timer);
+    off();
+    expect(w.changed).toBe(false);
+    expect(w.waited_ms).toBeGreaterThanOrEqual(150);
+    expect(wakes).toBeGreaterThan(3);
+  });
+
+  it("keeps the newest finished jobs and every running one", () => {
+    const jobs = new SegmentJobs(2);
+    const run = jobs.create("segment", {}, "seg_running");
+    for (let i = 0; i < 5; i++) {
+      const j = jobs.create("segment", {}, `seg_${i}`);
+      jobs.finish(j.id, "done");
+    }
+    const ids = jobs.list().map((j) => j.id);
+    expect(ids).toContain(run.id);
+    expect(ids.length).toBe(3);
+    expect(MAX_JOB_WAIT_S).toBe(60);
+    expect(newSegJobId()).not.toBe(newSegJobId());
+  });
+});
+
+describe("waitForChange cap", () => {
+  it("keeps 30 s for the existing callers and takes a larger cap when asked", async () => {
+    expect(clampWaitSeconds(45)).toBe(MAX_WAIT_SECONDS);
+    expect(clampWaitSeconds(45, 60)).toBe(45);
+    expect(clampWaitSeconds(90, 60)).toBe(60);
+    expect(clampWaitSeconds(-1, 60)).toBe(0);
+    const r = await waitForChange({ seconds: 0.05, maxSeconds: 60, changed: () => false, tickMs: 10 });
+    expect(r.changed).toBe(false);
+  });
+});
+
+describe("segment paths", () => {
+  it("puts everything under <data dir>/seg unless segment.root says otherwise", () => {
+    expect(segRoot(null, "D:/data")).toBe(path.join("D:/data", "seg"));
+    expect(segRoot({ root: "E:/seg" }, "D:/data")).toBe("E:/seg");
+    expect(managedPython("R", "win32")).toBe(path.join("R", "venv", "Scripts", "python.exe"));
+    expect(managedPython("R", "darwin")).toBe(path.join("R", "venv", "bin", "python"));
+    expect(jobDir("R", "seg_1")).toBe(path.join("R", "jobs", "seg_1"));
+    expect(workerLogPath("R")).toBe(path.join("R", "logs", "worker.log"));
+    expect(frameName(7)).toBe("f_00007.png");
+    const env = helperEnv("R");
+    expect(env).toMatchObject({ HF_HOME: path.join("R", "hf"), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1", PYTORCH_ENABLE_MPS_FALLBACK: "1", HF_HUB_DISABLE_TELEMETRY: "1" });
+    expect(env.TORCH_HOME).toBe(path.join("R", "torch"));
+    expect(env.CUDA_CACHE_PATH).toBe(path.join("R", "cuda"));
+  });
+
+  it("finds the helper under panel/tools with a sub-path", () => {
+    const found = locateHelper(__dirname);
+    expect(found).not.toBeNull();
+    expect(found!.endsWith(path.join("panel", "tools", HELPER_SCRIPT))).toBe(true);
+  });
+
+  it("runs the segment.python setting first, then the managed venv, and never guesses", () => {
+    const data = tmp("data");
+    const helper = path.join(data, "chroma_segment.py");
+    fs.writeFileSync(helper, "");
+    const py = path.join(data, "python.exe");
+    fs.writeFileSync(py, "");
+    const set = resolveRuntime({ settings: { python: py, root: null, model: null }, dataDir: data, helper });
+    expect(set).toEqual({ ok: true, runtime: { python: py, helper, root: path.join(data, "seg"), source: "setting" } });
+    // no setting: the managed venv, when it is there
+    const managed = managedPython(path.join(data, "seg"));
+    expect(resolveRuntime({ settings: null, dataDir: data, helper }).ok).toBe(false);
+    fs.mkdirSync(path.dirname(managed), { recursive: true });
+    fs.writeFileSync(managed, "");
+    expect(resolveRuntime({ settings: null, dataDir: data, helper })).toMatchObject({ ok: true, runtime: { python: managed, source: "managed" } });
+  });
+
+  it("says what is missing and how to get it", () => {
+    const data = tmp("data");
+    const miss = resolveRuntime({ settings: { python: path.join(data, "nope.exe"), root: null, model: null }, dataDir: data, helper: null, settingsPath: "C:/x/settings.json" });
+    expect(miss.ok).toBe(false);
+    if (miss.ok) return;
+    expect(miss.error).toBe("segment_runtime_missing");
+    expect(miss.missing.length).toBe(2);
+    expect(miss.message).toMatch(/does not exist/);
+    expect(miss.message).toMatch(/helper/);
+    expect(miss.message).toMatch(/C:\/x\/settings\.json/);
+    expect(miss.message).toMatch(/torch, transformers>=5\.25,<6, numpy and pillow/);
+    expect(miss.message).toMatch(/ae_segment_setup/);
+  });
+
+  it("keeps the newest job folders and the running ones", () => {
+    const root = tmp("root");
+    for (let i = 0; i < 8; i++) {
+      const d = jobDir(root, `seg_${i}`);
+      fs.mkdirSync(d, { recursive: true });
+      const t = new Date(Date.now() - (10 - i) * 60_000);
+      fs.utimesSync(d, t, t);
+    }
+    fs.mkdirSync(path.join(root, "jobs", "not-ours"));
+    const removed = pruneJobs(root, 3, ["seg_0"]);
+    expect(removed.sort()).toEqual(["seg_1", "seg_2", "seg_3", "seg_4"]);
+    expect(fs.readdirSync(path.join(root, "jobs")).sort()).toEqual(["not-ours", "seg_0", "seg_5", "seg_6", "seg_7"]);
+    expect(pruneJobs(path.join(root, "missing"), 3)).toEqual([]);
+  });
+});
+
+describe("segment settings", () => {
+  it("defaults to nulls, keeps valid values from disk and drops the rest", () => {
+    const dir = tmp("set");
+    const file = path.join(dir, "settings.json");
+    expect(new SettingsStore(file).get().segment).toEqual(DEFAULT_SETTINGS.segment);
+    fs.writeFileSync(file, JSON.stringify({ segment: { python: "C:/venv/Scripts/python.exe", root: "relative/root", model: "large" } }));
+    expect(new SettingsStore(file).get().segment).toEqual({ python: "C:/venv/Scripts/python.exe", root: null, model: "large" });
+    fs.writeFileSync(file, JSON.stringify({ segment: { python: 5, model: "not a model" } }));
+    expect(new SettingsStore(file).get().segment).toEqual(DEFAULT_SETTINGS.segment);
+  });
+
+  it("updates and validates, and survives a restart", () => {
+    const file = path.join(tmp("set"), "settings.json");
+    const s = new SettingsStore(file);
+    s.updateSegment({ python: "/opt/venv/bin/python", model: "facebook/sam2.1-hiera-large" });
+    expect(new SettingsStore(file).get().segment).toEqual({ python: "/opt/venv/bin/python", root: null, model: "facebook/sam2.1-hiera-large" });
+    expect(() => s.updateSegment({ python: "python" })).toThrow(/absolute/);
+    expect(() => s.updateSegment({ root: "seg" })).toThrow(/absolute/);
+    expect(() => s.updateSegment({ model: "huge" })).toThrow(/model/);
+    s.updateSegment({ python: null });
+    expect(s.get().segment.python).toBeNull();
+    expect(isSegmentModel("base-plus")).toBe(true);
+    expect(isSegmentModel("a/b")).toBe(true);
+    expect(isSegmentModel("../x")).toBe(false);
+  });
+
+  it("reads the file again after a hand edit, and only then", () => {
+    const file = path.join(tmp("set"), "settings.json");
+    const s = new SettingsStore(file);
+    s.updateAutoCheckpoint({ max_mb: 40 });
+    expect(s.refreshIfChanged()).toBe(false);
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw.segment = { python: "C:/py/python.exe", root: null, model: null };
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(file, later, later);
+    expect(s.refreshIfChanged()).toBe(true);
+    expect(s.get().segment.python).toBe("C:/py/python.exe");
+    expect(s.get().auto_checkpoint.max_mb).toBe(40);
+    expect(s.refreshIfChanged()).toBe(false);
+  });
+});

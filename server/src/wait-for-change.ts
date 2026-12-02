@@ -12,8 +12,10 @@ export const MAX_WAIT_SECONDS = 30;
 export const WAIT_TICK_MS = 1000;
 
 export interface WaitOptions {
-  /** Seconds to wait at most; clamped to 0..MAX_WAIT_SECONDS. */
+  /** Seconds to wait at most; clamped to 0..maxSeconds. */
   seconds: number;
+  /** The cap on `seconds`; default MAX_WAIT_SECONDS. A job tool that has no status tool of its own may wait longer (ae_segment: 60). */
+  maxSeconds?: number;
   /** True once the thing being waited for happened (state changed, a file appeared). */
   changed: () => boolean;
   /** Registers a wake-up callback with the job store; returns the function that removes it. */
@@ -27,13 +29,13 @@ export interface WaitResult {
   changed: boolean;
 }
 
-export function clampWaitSeconds(seconds: number | undefined): number {
+export function clampWaitSeconds(seconds: number | undefined, max: number = MAX_WAIT_SECONDS): number {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return 0;
-  return Math.min(MAX_WAIT_SECONDS, seconds);
+  return Math.min(max, seconds);
 }
 
 export function waitForChange(opts: WaitOptions): Promise<WaitResult> {
-  const seconds = clampWaitSeconds(opts.seconds);
+  const seconds = clampWaitSeconds(opts.seconds, opts.maxSeconds ?? MAX_WAIT_SECONDS);
   const started = Date.now();
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1000;

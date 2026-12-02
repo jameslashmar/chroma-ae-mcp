@@ -112,11 +112,39 @@ export interface PlanSettings {
   ask_first: boolean;
 }
 
+/**
+ * The segmentation helper (ae_segment, server/src/segment/): which Python runs it, where its files live, which model.
+ * Null is the default for each. Set by hand in settings.json until ae_segment_setup manages them; ae_segment reads
+ * the file again when it changed.
+ */
+export interface SegmentSettings {
+  /** Absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow. Null: the managed one. */
+  python: string | null;
+  /** Absolute folder for the helper's weights, job frames and logs. Null: `<data dir>/seg`. */
+  root: string | null;
+  /** tiny, small, base-plus, large or a Hugging Face repo id. Null: by device (CUDA large, Apple base-plus, CPU tiny). */
+  model: string | null;
+}
+
+/** The SAM 2.1 sizes the helper knows by name; anything else must be a Hugging Face repo id ("owner/name"). */
+export const SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large"] as const;
+const SEGMENT_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;
+
+export function isSegmentModel(v: unknown): v is string {
+  return typeof v === "string" && ((SEGMENT_MODEL_NAMES as readonly string[]).includes(v) || SEGMENT_REPO_ID.test(v));
+}
+
+/** An absolute path (either platform's form), at most 1000 characters. */
+function absolutePath(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0 && v.length <= 1000 && (path.isAbsolute(v) || path.win32.isAbsolute(v) || path.posix.isAbsolute(v));
+}
+
 export interface Settings {
   auto_checkpoint: AutoCheckpointSettings;
   taste: TasteSettings;
   asset_watch: AssetWatchSettings;
   plan: PlanSettings;
+  segment: SegmentSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -124,6 +152,7 @@ export const DEFAULT_SETTINGS: Settings = {
   taste: { preferred_ease: null, allow_linear_non_motion: false, avoid_overshoot: false, notes: "" },
   asset_watch: { enabled: false, since: null, recursive: true, sequences: true },
   plan: { ask_first: false },
+  segment: { python: null, root: null, model: null },
 };
 
 export function defaultSettingsFilePath(): string {
@@ -142,6 +171,7 @@ function cloneDefaults(): Settings {
     taste: cloneTaste(DEFAULT_SETTINGS.taste),
     asset_watch: { ...DEFAULT_SETTINGS.asset_watch },
     plan: { ...DEFAULT_SETTINGS.plan },
+    segment: { ...DEFAULT_SETTINGS.segment },
   };
 }
 
@@ -170,6 +200,8 @@ function isCurve(v: unknown): v is number[] {
 export class SettingsStore {
   private readonly filePath: string;
   private settings: Settings = cloneDefaults();
+  /** The file's mtime when this store last read or wrote it (null: no file). */
+  private seenMtimeMs: number | null = null;
 
   constructor(filePath: string = defaultSettingsFilePath()) {
     this.filePath = filePath;
@@ -186,7 +218,40 @@ export class SettingsStore {
       taste: cloneTaste(this.settings.taste),
       asset_watch: { ...this.settings.asset_watch },
       plan: { ...this.settings.plan },
+      segment: { ...this.settings.segment },
     };
+  }
+
+  /**
+   * Reads the file again when it changed since this store last read or wrote it (a hand edit while the panel runs),
+   * and says whether it did. Values that do not validate keep their defaults, as at startup.
+   */
+  refreshIfChanged(): boolean {
+    const m = this.mtimeOnDisk();
+    if (m === this.seenMtimeMs) return false;
+    this.settings = cloneDefaults();
+    this.loadFromDisk();
+    return true;
+  }
+
+  /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
+  updateSegment(patch: Partial<SegmentSettings>): Settings {
+    const next = { ...this.settings.segment };
+    if (patch.python !== undefined) {
+      if (patch.python !== null && !absolutePath(patch.python)) throw new Error("segment.python must be an absolute path, or null");
+      next.python = patch.python;
+    }
+    if (patch.root !== undefined) {
+      if (patch.root !== null && !absolutePath(patch.root)) throw new Error("segment.root must be an absolute path, or null");
+      next.root = patch.root;
+    }
+    if (patch.model !== undefined) {
+      if (patch.model !== null && !isSegmentModel(patch.model)) throw new Error(`segment.model must be one of ${SEGMENT_MODEL_NAMES.join(", ")} or a Hugging Face repo id, or null`);
+      next.model = patch.model;
+    }
+    this.settings = { ...this.settings, segment: next };
+    this.saveToDisk();
+    return this.get();
   }
 
   updatePlan(patch: Partial<PlanSettings>): Settings {
@@ -229,7 +294,16 @@ export class SettingsStore {
     return this.get();
   }
 
+  private mtimeOnDisk(): number | null {
+    try {
+      return fs.statSync(this.filePath).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
   private loadFromDisk(): void {
+    this.seenMtimeMs = this.mtimeOnDisk();
     try {
       if (!fs.existsSync(this.filePath)) return;
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as {
@@ -237,6 +311,7 @@ export class SettingsStore {
         taste?: Partial<TasteSettings>;
         asset_watch?: Partial<AssetWatchSettings>;
         plan?: Partial<PlanSettings>;
+        segment?: Partial<SegmentSettings>;
       };
       const ac = parsed?.auto_checkpoint;
       if (ac && typeof ac === "object") {
@@ -263,6 +338,12 @@ export class SettingsStore {
       }
       const pl = parsed?.plan;
       if (pl && typeof pl === "object" && typeof pl.ask_first === "boolean") this.settings.plan.ask_first = pl.ask_first;
+      const sg = parsed?.segment;
+      if (sg && typeof sg === "object") {
+        if (absolutePath(sg.python)) this.settings.segment.python = sg.python;
+        if (absolutePath(sg.root)) this.settings.segment.root = sg.root;
+        if (isSegmentModel(sg.model)) this.settings.segment.model = sg.model;
+      }
     } catch {
       // Ignore a corrupt or unreadable file on startup; keep the defaults
     }
@@ -273,5 +354,6 @@ export class SettingsStore {
     const tmpFile = `${this.filePath}.tmp-${process.pid}`;
     fs.writeFileSync(tmpFile, JSON.stringify(this.settings, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmpFile, this.filePath);
+    this.seenMtimeMs = this.mtimeOnDisk();
   }
 }
