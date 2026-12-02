@@ -558,6 +558,12 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
           refTime: refTimeFor(args.track, args.ref_time),
           maxFrames: 3000,
         });
+        // The sequence is the range alone, every frame: AE plays file i at times[0] + i / fps. planFrameTimes also
+        // takes the reference frame in wherever it is (a frame to measure, so a sample here): written into the
+        // sequence, a reference frame before start put every matte early by the frames between them.
+        const fps = info.comp.fps > 0 ? info.comp.fps : 24;
+        const times: number[] = [];
+        for (let f = Math.round(plan.range[0] * fps); f <= Math.round(plan.range[1] * fps); f++) times.push(f / fps);
         const track = await resolveTrack(ctx, opId, info, args.track, plan.ref_time);
         if (!track) throw new PlanarError("bad_args", "A track is needed: the surface's look is carried by it.");
         const polyRef = regionPolygon(args.region) as Pt[];
@@ -572,7 +578,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out.
         const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
         const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id].filter((v): v is number => typeof v === "number");
-        return { prep: { track, times: plan.times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
+        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;

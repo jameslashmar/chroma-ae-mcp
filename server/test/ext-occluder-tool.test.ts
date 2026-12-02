@@ -433,6 +433,29 @@ describe("ae_occluder_matte", () => {
     expect(out.notes.join(" ")).toMatch(/clean look does not cover/);
   });
 
+  it("the sequence is start to end, frame by frame, wherever the track's reference frame is", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    // The reference frame before start: file 0 is frame 5, played at 0.5 s.
+    trackOf("trk_occ_ref0");
+    const a = fakeAe(proj);
+    const outA = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_ref0" }, start: 0.5, end: 0.9, sample_every: 1 }), a.ctx)) as Out;
+    expect(outA.ok).toBe(true);
+    expect(a.state.applied).toMatchObject({ start_time: 0.5, frames: 5 });
+    expect(outA).toMatchObject({ frames: 5, range: [0.5, 0.9], ref_time: 0 });
+    expect(fs.readdirSync(outA.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(5);
+    const f0 = PNG.sync.read(fs.readFileSync(path.join(outA.sequence_folder, "New side occluder_00000.png")));
+    expect(f0.data[(disc(5).y * W + disc(5).x) * 4]).toBe(255);
+    // The reference frame after end: no extra frame at end + 1.
+    trackOf("trk_occ_ref9", { refFrame: 9 });
+    const b = fakeAe(proj);
+    const outB = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_ref9" }, start: 0, end: 0.5, sample_every: 1 }), b.ctx)) as Out;
+    expect(outB.ok).toBe(true);
+    expect(b.state.applied).toMatchObject({ start_time: 0, frames: 6 });
+    expect(outB).toMatchObject({ frames: 6, range: [0, 0.5], ref_time: 0.9 });
+    const f5 = PNG.sync.read(fs.readFileSync(path.join(outB.sequence_folder, "New side occluder_00005.png")));
+    expect(f5.data[(disc(5).y * W + disc(5).x) * 4]).toBe(255);
+  });
+
   it("its own earlier layers are left out of the plate it measures", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
