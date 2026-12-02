@@ -17,6 +17,7 @@ import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGu
 import { coverEdge, dilateMask, edgeMatte, erodeMask, gaussBlur, labOf, lightGain, linOf, linOfLit, lowerEnvelope, maskedMedian, maskedQuantile, occluderMatte, occluderScore, peelSurface, polygonMasks, reflectionOf, residualShift, rigidParts, sharpnessMatch, shiftPlanes, srgbByte, insideDistance, type EdgeMatteResult, type Lab, type LinRgb, type MatteResult } from "./occluder-math.js";
 import { buildJsxCall } from "../../jsx.js";
 import { measureImportLut, type ImportLut } from "./import-lut.js";
+import { resolveSeg, SegReader, segCheck, segInBox, segToRef, type SegRead, type SegSource } from "./occluder-seg.js";
 import { hAt, plateRun, plateTail, planFrameTimes, refTimeFor, regionPolygon, resolveTrack } from "./patchfit.js";
 import { RegionShapeSchema } from "./patchcheck.js";
 import { applyH, invertH, type Mat3, type PlanarTrack } from "./planar-math.js";
@@ -36,11 +37,25 @@ const EDGE_FOLDER = "edge";
  */
 const EDGE_IN_PX = 3;
 const EDGE_OUT_PX = 4;
+/**
+ * With seg_layer: how far outside the segmentation the soft edge is read, px at 1080 lines. SAM's matte sits about
+ * half a pixel inside a sharp edge and 2-2.5 px inside a motion-blurred one, so 6-8 was expected. Measured on HCW's
+ * Laptop plate against its green-screen key (150 frames of a hand over the screen), 4, 6 and 8 gave the same error
+ * at the hand's edge (mean 0.105, p95 0.26); wider took in a little more of a blurred fingertip's tail and added more
+ * faint halo than that (alpha over the key's by 0.1 or more, 4+ px out: 1.4k, 20k and 45k px). On the U-Haul plate
+ * 4, 6 and 8 looked the same at her hair, shoulders and moving hair. So 4, as without seg.
+ */
+const SEG_EDGE_OUT_PX = 4;
 /** How deep the surface's fringe is peeled off the matte's outline (a moving head's blurred top is that deep), and the widest gap closed in it, px at 1080 lines. */
 const PEEL_DEPTH_PX = 16;
 const CLOSE_PX = 5;
 /** The edge samples the occluder's colours this deep inside it, px. */
 const DEEP_SAMPLE_PX = 10;
+/**
+ * With seg_layer: where no pixel that deep is this near (edgeMatte looks for colours 4 cells of 8 px either way), the
+ * colours come from seg's strong inside instead, px.
+ */
+const SEG_SAMPLE_REACH_PX = 32;
 /** The reflections sequence's folder inside the matte's. */
 const REFLECTION_FOLDER = "reflections";
 /** The surface's darkest look over the shot, as a quantile of the sampled frames (each smoothed by a pixel). */
@@ -69,6 +84,19 @@ export const AeOccluderMatteSchema = z.object({
     .optional()
     .describe("[start, end] in seconds: frames where nothing stands in front of the surface. The clean look is built from them first (the other frames fill only what they do not show). Give it when someone stands in front of the same part of the surface for more than half the shot: there the median of every frame is that person, and the matte has a hole (a sweater taken for the truck's corner)."),
   moving: z.boolean().default(true).describe("Look for what passes in front during the shot (a person, a hand). Default true. false when nothing does, and always with `reflections` unless something does: the reflections sliding over a glass are taken for something in front."),
+  seg_layer: z
+    .union([LayerSelectorSchema, z.array(LayerSelectorSchema).min(1).max(4)])
+    .optional()
+    .describe(
+      "A segmentation matte of what passes in front: the '<name> SEG <obj>' layer ae_segment made (or up to 4 of them: their union), or any PNG sequence with the matte in alpha at comp size, one file per frame, untransformed. It then decides what is in front (alpha 0.5 and over): an occluder of the surface's own colour is kept whole, and someone over the same spot for most of the shot no longer becomes the clean look (no clean_frames needed). The soft edge and its colour still come from the clean look (`edge_out_px`). Read from its files, no render; a frame with no file is empty. Needs `moving`."
+    ),
+  edge_out_px: z
+    .number()
+    .int()
+    .min(1)
+    .max(16)
+    .optional()
+    .describe(`How far outside the occluder its soft edge is read, px at 1080 lines (motion blur, flyaway hair). Default ${EDGE_OUT_PX}, ${SEG_EDGE_OUT_PX} with seg_layer too (measured on HCW plates: wider added a faint halo round a hand and took in little more of its blur). Raise it for a strongly motion-blurred occluder; look at the EDGE layer for a halo.`),
   fixed: z
     .boolean()
     .default(false)
@@ -383,17 +411,38 @@ export function persistNear(look: CleanLook, times: number[], t: number): Float3
   return maskedQuantile(pick.map((k) => look.levels[k]), pick.map((k) => look.out[k]), look.persist, 3, PERSIST_QUANTILE);
 }
 
-export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}, cleanSet: boolean[] | null = null): Promise<CleanLook> {
+/** How far what stood in front in a sample is grown before it is left out of the clean look, px. */
+const COVER_GROW_PX = 7;
+
+/**
+ * `segFg` (with seg_layer): per sample, the segmentation's matte carried into the reference box (segToRef). It is
+ * left out of the clean look from the first median on, grown as the detection's cover is: where someone stands over
+ * the same spot in more than half the samples, the median of every frame is that person, and pass 1 then finds
+ * nothing in front there.
+ */
+export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick: () => Promise<void> = async () => {}, cleanSet: boolean[] | null = null, segFg: Array<Uint8Array | null> | null = null): Promise<CleanLook> {
   const n = rb.w * rb.h;
   const ref = surfaceMasks(polyRef, rb);
   const invalid = samples.map((s) => s.valid.map((v) => (v ? 0 : 1)) as Uint8Array);
   const zero = new Float32Array(n);
+  // The segmentation's cover per sample (grown), with what the sample does not show.
+  const segOut = segFg
+    ? samples.map((_, k) => {
+        const f = segFg[k];
+        const o = f ? dilateMask(f, rb.w, rb.h, COVER_GROW_PX) : new Uint8Array(n);
+        for (let i = 0; i < n; i++) if (invalid[k][i]) o[i] = 1;
+        return o;
+      })
+    : null;
   // The frames said to be clean come first: where someone stands in front of a spot in more than half the shot,
   // the median of every frame is that person (a sweater took the place of a truck's corner). Pixels those frames
   // do not show (3 or fewer of them) take the median of every frame.
   const primary = cleanSet && cleanSet.some(Boolean) ? samples.filter((_, k) => cleanSet[k]) : null;
-  const primaryOut = primary ? invalid.filter((_, k) => cleanSet![k]) : null;
-  const all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero, 1));
+  const first = segOut ?? invalid;
+  const primaryOut = primary ? first.filter((_, k) => cleanSet![k]) : null;
+  let all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), invalid, zero, 1));
+  // Without what seg covers where any sample shows the spot clear; the plain median where none does.
+  if (segOut) all1 = [0, 1, 2].map((c) => maskedMedian(samples.map((s) => s.planes[c]), segOut, all1[c], 1));
   const clean1 = primary ? [0, 1, 2].map((c) => maskedMedian(primary.map((s) => s.planes[c]), primaryOut!, all1[c], 3)) : all1;
   const lab1 = labOf(interleave(clean1, n), rb.w, rb.h);
   // Pass 1 mattes in the reference box, and what they cover (grown), to leave out of the clean look.
@@ -401,8 +450,8 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
   for (let k = 0; k < samples.length; k++) {
     const sc = occluderScore(labOf(interleave(samples[k].planes, n), rb.w, rb.h), lab1, ref.inner, null);
     const fg = occluderMatte(sc, rb.w, rb.h, ref.region, ref.edge, ref.border, { cut: ref.cut }).fg;
-    const cov = dilateMask(fg, rb.w, rb.h, 7);
-    for (let i = 0; i < n; i++) if (invalid[k][i]) cov[i] = 1;
+    const cov = dilateMask(fg, rb.w, rb.h, COVER_GROW_PX);
+    for (let i = 0; i < n; i++) if (invalid[k][i] || (segOut && segOut[k][i])) cov[i] = 1;
     covers.push(cov);
     await tick();
   }
@@ -428,6 +477,32 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
   }
   const persistAll = maskedQuantile(levels, outAll, zero, 1, PERSIST_QUANTILE);
   return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
+}
+
+/**
+ * The clean look's sampled frames: every `every`th of `times` that the track places, each flagged when inside
+ * `cleanFrames` (null without them). Refuses (PlanarError) clean_frames that take in under 3 of them, and under 5 in
+ * all. `at` gives each sample's index in `times`.
+ *
+ * `max` (ae_segment, which samples a range of up to 3000 frames and holds each sample's pixels): at most that many,
+ * spread evenly; the ones inside clean_frames are kept first (up to half of `max`, spread), so the rule above still
+ * holds where sample_every alone would meet it.
+ */
+export function cleanLookSamples(times: number[], track: PlanarTrack | null, every: number, cleanFrames?: [number, number] | null, max?: number): { samples: number[]; at: number[]; cleanSet: boolean[] | null } {
+  let at = times.map((_, i) => i).filter((i) => i % every === 0 && hAt(track, times[i]));
+  const cf = cleanFrames ?? null;
+  const isClean = (t: number) => cf !== null && t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6;
+  if (max !== undefined && at.length > max) {
+    const spreadOf = (xs: number[], n: number) => (xs.length <= n ? xs : Array.from(new Set(Array.from({ length: n }, (_, k) => xs[n === 1 ? 0 : Math.round((k * (xs.length - 1)) / (n - 1))]))));
+    const clean = spreadOf(at.filter((i) => isClean(times[i])), Math.floor(max / 2));
+    const rest = spreadOf(at.filter((i) => !isClean(times[i])), max - clean.length);
+    at = [...clean, ...rest].sort((a, b) => a - b);
+  }
+  const samples = at.map((i) => times[i]);
+  const cleanSet = cf ? samples.map(isClean) : null;
+  if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
+  if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+  return { samples, at, cleanSet };
 }
 
 /**
@@ -495,6 +570,8 @@ interface Prep {
   name: string;
   /** The folder an earlier set's matte sequence is in (it stays there), when this comp has one. */
   earlierFolder: string | null;
+  /** seg_layer's layers, resolved to their files; null without it. */
+  seg: SegSource[] | null;
 }
 
 interface FrameStat {
@@ -514,6 +591,10 @@ interface FrameStat {
   /** With `reflections`: the reflections' mean and peak level over the surface (luma, 0-255). */
   refl_mean?: number;
   refl_peak?: number;
+  /** With seg_layer: whether a seg file was there, and where seg and the colour difference disagree (segCheck), px. */
+  seg_file?: boolean;
+  leak_px?: number;
+  missed_px?: number;
   skipped?: string;
 }
 
@@ -557,24 +638,54 @@ export function outOfTime(o: { maxSeconds: number; seconds: number; renders: num
  * outline (peelSurface); then the edge, a thin soft band round a solid inside, against the clean look as lit in this
  * frame where it holds (the surface's inside). The occluder's colours for the peel and the edge come from deep inside
  * it, where the mixed fringe along the outline cannot reach.
+ *
+ * With `seg` (the segmentation's matte in the frame box, 0/1) seg decides what is in front: the matte is seg on the
+ * surface and across its edge band (where the detection's is carried past the outline), with no peel (it took off
+ * parts of the occluder that share the surface's colour) and no closing or hole filling (seg's object is the
+ * authority on its shape). The edge is read against the clean look as without it, `strong` being seg's inside
+ * (`strongPx` in). Its outline is not feathered as a weak detection's is, a band pixel outside seg that no colour
+ * explains is clear, and where no part of seg is deep enough within the edge's reach (a fingertip, a strand) the
+ * occluder's colours come from seg's inside: measured on HCW's Laptop plate against its green-screen key, each of
+ * these took a visible fault off the hand's edge. `featherWeak`, `clearUnexplained` and `thinSamples` override them
+ * (for measuring).
  */
-export function movingMatte(fs: Pick<FrameScore, "m" | "A" | "B" | "clean" | "score">, Cl: LinRgb, o: { inPx: number; outPx: number; peelPx: number; closePx: number }): { res: MatteResult; em: EdgeMatteResult; peeledPx: number } {
+export function movingMatte(
+  fs: Pick<FrameScore, "m" | "A" | "B" | "clean" | "score">,
+  Cl: LinRgb,
+  o: { inPx: number; outPx: number; peelPx: number; closePx: number; strongPx?: number; featherWeak?: boolean; clearUnexplained?: boolean; thinSamples?: boolean },
+  seg: Uint8Array | null = null
+): { res: MatteResult; em: EdgeMatteResult; peeledPx: number } {
   const { m, A, B, clean: cl, score: sc } = fs;
   const { w, h } = A;
   const n = w * h;
+  const { gain } = lightGain(A, B, m.inner);
+  const Bl = linOfLit(cl, B.L, gain, w, h);
+  const soft = erodeMask(m.region, w, h, 2);
+  const deepOf = (fg: Uint8Array) => {
+    const depth = insideDistance(fg, w, h, DEEP_SAMPLE_PX + 1);
+    const deep = new Uint8Array(n);
+    for (let i = 0; i < n; i++) deep[i] = depth[i] > DEEP_SAMPLE_PX ? 1 : 0;
+    return deep;
+  };
+  if (seg) {
+    const fg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) fg[i] = seg[i] && (m.region[i] || m.edge[i]) ? 1 : 0;
+    const strong = erodeMask(fg, w, h, Math.max(1, Math.round(o.strongPx ?? EDGE_IN_PX)));
+    let sampleFrom = deepOf(fg);
+    if (o.thinSamples !== false) {
+      const near = dilateMask(sampleFrom, w, h, SEG_SAMPLE_REACH_PX);
+      sampleFrom = sampleFrom.map((d, i) => (d || (strong[i] && !near[i]) ? 1 : 0));
+    }
+    const em = edgeMatte(Cl, Bl, fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom, strong, featherWeak: o.featherWeak ?? false, clearUnexplained: o.clearUnexplained ?? true });
+    return { res: { fg, dropped: 0, filledPx: 0 }, em, peeledPx: 0 };
+  }
   const res = occluderMatte(sc, w, h, m.region, m.edge, m.border, { cut: m.cut });
   if (o.closePx > 0) {
     const closed = erodeMask(dilateMask(res.fg, w, h, o.closePx), w, h, o.closePx);
     for (let i = 0; i < n; i++) if (closed[i] && m.region[i]) res.fg[i] = 1;
   }
-  const { gain } = lightGain(A, B, m.inner);
-  const Bl = linOfLit(cl, B.L, gain, w, h);
-  const soft = erodeMask(m.region, w, h, 2);
   const peel = peelSurface(Cl, Bl, res.fg, soft, { depthPx: o.peelPx });
-  const depth = insideDistance(peel.fg, w, h, DEEP_SAMPLE_PX + 1);
-  const deep = new Uint8Array(n);
-  for (let i = 0; i < n; i++) deep[i] = depth[i] > DEEP_SAMPLE_PX ? 1 : 0;
-  const em = edgeMatte(Cl, Bl, peel.fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom: deep });
+  const em = edgeMatte(Cl, Bl, peel.fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom: deepOf(peel.fg) });
   return { res: { ...res, fg: peel.fg }, em, peeledPx: peel.peeledPx };
 }
 
@@ -600,6 +711,24 @@ export function mergeEdges(a: EdgeMatteResult | null, b: EdgeMatteResult | null,
     if (s.alpha[i] > 0.02 && s.alpha[i] < 0.98) out.softPx++;
   }
   return out;
+}
+
+/** The result's account of seg_layer: its layers, the frames with a file, and where the self-check disagreed (worst first). */
+function segSummary(seg: SegSource[], stats: FrameStat[]) {
+  const read = stats.filter((s) => s.seg_file !== undefined);
+  const leak = read.filter((s) => (s.leak_px ?? 0) > 0).sort((a, b) => (b.leak_px ?? 0) - (a.leak_px ?? 0));
+  const missed = read.filter((s) => (s.missed_px ?? 0) > 0).sort((a, b) => (b.missed_px ?? 0) - (a.missed_px ?? 0));
+  return {
+    layers: seg.map((s) => ({ id: s.id, name: s.name, folder: s.folder })),
+    frames_with_file: read.filter((s) => s.seg_file).length,
+    frames_without_file: read.filter((s) => !s.seg_file).length,
+    check: {
+      leak_frames: leak.length,
+      missed_frames: missed.length,
+      worst_leak: leak.slice(0, 5).map((s) => ({ time: s.time, px: s.leak_px ?? 0 })),
+      worst_missed: missed.slice(0, 5).map((s) => ({ time: s.time, px: s.missed_px ?? 0 })),
+    },
+  };
 }
 
 async function readHost<T>(ctx: ToolContext, opId: string, tag: string, host: string, args: unknown): Promise<T> {
@@ -662,15 +791,21 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         if (!track) throw new PlanarError("bad_args", "A track is needed: the surface's look is carried by it.");
         const polyRef = regionPolygon(args.region) as Pt[];
         const refBox = boxOf(polyRef, 24, info.comp.width, info.comp.height);
-        const samples = plan.times.filter((_, i) => i % args.sample_every === 0).filter((t) => hAt(track, t));
-        const cf = args.clean_frames;
-        const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
-        if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
-        if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+        const { samples, cleanSet } = cleanLookSamples(plan.times, track, args.sample_every, args.clean_frames);
         // Every sampled frame is rendered once, then every frame of the range: the count is known now.
         const renders = samples.length + times.length;
         if (renders > args.max_renders) {
           throw new PlanarError("bad_args", `The range needs ${renders} renders (${samples.length} sampled frames, then its ${times.length} frames); max_renders is ${args.max_renders}. Raise max_renders (at most 3000) or sample_every, or narrow start / end.`);
+        }
+        // The segmentation's files, checked before anything renders.
+        let seg: SegSource[] | null = null;
+        const segSel = args.seg_layer === undefined ? [] : Array.isArray(args.seg_layer) ? args.seg_layer : [args.seg_layer];
+        if (segSel.length) {
+          if (!args.moving) throw new PlanarError("bad_args", "seg_layer marks what passes in front: it needs `moving` (on by default).");
+          const read = await readHost<SegRead>(ctx, opId, "seg", "occluderSegRead", { comp_id: args.comp_id, layers: segSel });
+          const byId = new Map<number, SegSource>();
+          for (const s of resolveSeg(read, { width: info.comp.width, height: info.comp.height, fps: info.comp.fps })) byId.set(s.id, s);
+          seg = [...byId.values()];
         }
         const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id, plate: args.plate });
         // What the write would refuse is known now, before minutes of rendering (the write refuses it too): a plate
@@ -691,11 +826,12 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         if (lockedOld) throw new PlanarError("refused", `'${lockedOld.name}' is locked: unlock it to replace it.`);
         // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out,
         // and the reflections (on, in Add mode) would be measured as part of the surface (twice as bright on a re-run).
-        // Nor does ae_screen_replace's reflections layer on the insert (the plate in Screen mode, matted by the insert).
-        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id, earlier.screen_reflections?.id].filter((v): v is number => typeof v === "number");
+        // Nor does ae_screen_replace's reflections layer on the insert (the plate in Screen mode, matted by the insert),
+        // nor the seg layers (white where their matte is, when their video is on).
+        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id, earlier.screen_reflections?.id, ...(seg ?? []).map((s) => s.id)].filter((v): v is number => typeof v === "number");
         const earlierFile = earlier.sequence?.file;
         const earlierFolder = typeof earlierFile === "string" && earlierFile ? path.dirname(earlierFile) : null;
-        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, plates, folder, name, earlierFolder }, hideIds };
+        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, plates, folder, name, earlierFolder, seg }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;
@@ -705,6 +841,8 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const comp = env.info.comp;
       const rb = prep.refBox;
       const n = rb.w * rb.h;
+      // The segmentation, read from its files (no render).
+      const segReader = prep.seg ? new SegReader(prep.seg, comp.width, comp.height) : null;
       // max_seconds is checked before every render: the call holds AE's queue all along. Out of time it stops, and
       // what it wrote is taken back (nothing is written before the last frame is done).
       const stop = (samplesDone: number, framesDone: number): Stopped => {
@@ -715,6 +853,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const sampled: Sample[] = [];
       const sampledClean: boolean[] = [];
       const sampledTimes: number[] = [];
+      const sampledSeg: Array<Uint8Array | null> = [];
       for (let si = 0; si < prep.samples.length; si++) {
         const t = prep.samples[si];
         const H = hAt(prep.track, t);
@@ -725,6 +864,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
           sampled.push(smp);
           sampledClean.push(prep.cleanSet ? prep.cleanSet[si] : false);
           sampledTimes.push(t);
+          if (segReader) sampledSeg.push(segToRef(segReader.alphaAt(t).alpha, comp.width, comp.height, H, rb));
         }
         await yieldLoop();
       }
@@ -735,7 +875,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       let clean2: Float32Array[];
       let look: CleanLook | null = null;
       if (args.moving) {
-        look = await cleanLook(sampled, prep.polyRef, rb, yieldLoop, prep.cleanSet ? sampledClean : null);
+        look = await cleanLook(sampled, prep.polyRef, rb, yieldLoop, prep.cleanSet ? sampledClean : null, segReader ? sampledSeg : null);
         clean2 = look.clean;
       } else clean2 = [0, 1, 2].map((c) => maskedMedian(sampled.map((s) => s.planes[c]), invalid, new Float32Array(n), 1));
       const ref = surfaceMasks(prep.polyRef, rb);
@@ -783,7 +923,8 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const cw = comp.width;
       const ch = comp.height;
       const k = Math.min(4, Math.max(0.5, ch / 1080));
-      const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)) };
+      const edgeOut = args.edge_out_px ?? (segReader ? SEG_EDGE_OUT_PX : EDGE_OUT_PX);
+      const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(edgeOut * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)), strongPx: Math.max(1, Math.round(EDGE_IN_PX * k)) };
       const linearBlend = ci.linear_blending === true;
       const rigidF = rigid ? Float32Array.from(rigid) : null;
       const base = prep.folder;
@@ -813,8 +954,19 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
           const Cl = linOf(crop, fb.w, fb.h);
           let res: { fg: Uint8Array; dropped: number; filledPx: number } = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
           let emMoving: EdgeMatteResult | null = null;
+          // With seg_layer: its matte in this frame's box (empty where it has no file), and the self-check against
+          // what the colour difference alone would find.
+          let segStat: Pick<FrameStat, "seg_file" | "leak_px" | "missed_px"> = {};
+          let segFb: Uint8Array | null = null;
+          if (segReader) {
+            const s = segReader.alphaAt(t);
+            segFb = segInBox(s.alpha, cw, fb);
+            const det = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border, { cut: m.cut }).fg;
+            const chk = segCheck(segFb, det, sc, m.inner, fb.w, fb.h, k, m.edge);
+            segStat = { seg_file: s.found, leak_px: chk.leakPx, missed_px: chk.missedPx };
+          }
           if (args.moving) {
-            const mv = movingMatte({ m, A, B, clean: cl, score: sc }, Cl, edgeOpts);
+            const mv = movingMatte({ m, A, B, clean: cl, score: sc }, Cl, edgeOpts, segFb);
             res = mv.res;
             emMoving = mv.em;
             peeled = mv.peeledPx;
@@ -867,7 +1019,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
               }
             }
           }
-          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r2(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...(m.hiddenPx ? { unseen_px: m.hiddenPx } : {}), ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}) });
+          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r2(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...(m.hiddenPx ? { unseen_px: m.hiddenPx } : {}), ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}), ...segStat });
           if (!best || px > best.px) {
             // The busiest frame for the preview: the occluder as it will sit, magenta where the new surface shows.
             const prevPng = new PNG({ width: fb.w, height: fb.h });
@@ -950,6 +1102,8 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         timeoutMs: SLOW_TIMEOUT_MS,
       },
       check: (_b, after, w) => occluderMismatches(after as OccluderRead, w as OccluderWritten, nFrames),
+      // The write's record says where the matte came from.
+      present: (_b, _a, w) => (prep.seg ? { ...w, matte_from: { seg_layers: prep.seg.map((s) => ({ id: s.id, name: s.name })) } } : w),
     });
   } catch (err) {
     // What the write did to the project (the host's own refusal before its undo group is not_applied) and what to do.
@@ -973,8 +1127,16 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
   const skipped = body.stats.filter((s) => s.skipped).length;
   if (skipped) notes.push(`${skipped} frame(s) have no track: their matte is empty (nothing in front there).`);
   const unseen = body.stats.filter((s) => s.unseen_px);
-  if (unseen.length) notes.push(`${unseen.length} frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later; up to ${Math.max(...unseen.map((s) => s.unseen_px ?? 0))} px): nothing is looked for there, so whatever passes in front of it goes behind the new picture. A ref_time where all of the surface is in view covers it.`);
-  if (args.moving) notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
+  if (unseen.length) notes.push(`${unseen.length} frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later; up to ${Math.max(...unseen.map((s) => s.unseen_px ?? 0))} px): nothing is looked for there${prep.seg ? " (seg_layer included)" : ""}, so whatever passes in front of it goes behind the new picture. A ref_time where all of the surface is in view covers it.`);
+  const edgeOut = args.edge_out_px ?? (prep.seg ? SEG_EDGE_OUT_PX : EDGE_OUT_PX);
+  const segBlock = prep.seg ? segSummary(prep.seg, body.stats) : null;
+  if (prep.seg && segBlock) {
+    notes.push(`What stands in front follows ${prep.seg.map((s) => `'${s.name}'`).join(" + ")} (alpha 0.5 and over, on the surface): no part of it is dropped for sharing the surface's colour. The soft edge (${EDGE_IN_PX} px in, ${edgeOut} out at 1080 lines) and its colour are read against the clean look, which leaves out what seg covers in each sampled frame.`);
+    if (segBlock.frames_without_file) notes.push(`${segBlock.frames_without_file} frame(s) of the range have no seg file: nothing is in front there.`);
+    const at = (fr: Array<{ time: number }>) => fr.map((f) => `${f.time} s`).join(", ");
+    if (segBlock.check.leak_frames) notes.push(`Self-check: on ${segBlock.check.leak_frames} frame(s) seg puts something in front where the frame matches the clean look (worst at ${at(segBlock.check.worst_leak)}). That is seg spilling onto the surface, or an occluder of the surface's own colour (kept on purpose): look at those frames.`);
+    if (segBlock.check.missed_frames) notes.push(`Self-check: on ${segBlock.check.missed_frames} frame(s) the colour difference finds a large part seg lacks (worst at ${at(segBlock.check.worst_missed)}): another object or a part seg lost (run ae_segment again with a prompt there, or pass that object's SEG layer too), or print or light beside the occluder that the clean look does not match, which seg rightly leaves out (on HCW's U-Haul plate, letters and the picture above her head). Look at those frames.`);
+  } else if (args.moving) notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
   const lr = body.lut;
   if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
   else if (!lr.lut.identity) notes.push(`AE converts imported PNGs on this project (working space ${info.comp.working_space ?? "?"}): the sequences were written through the measured inverse (largest miss ${lr.lut.maxError} level(s))${lr.lut.mixing > 3 ? `; the working space also mixes the channels (up to ${lr.lut.mixing} levels), which a curve per channel cannot undo` : ""}.`);
@@ -997,6 +1159,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     ref_time: r4(prep.refTime),
     clean_look_from: prep.samples.length,
     ...(prep.cleanSet ? { clean_frames_samples: prep.cleanSet.filter(Boolean).length } : {}),
+    ...(segBlock ? { seg: { ...segBlock, edge_out_px: edgeOut } } : {}),
     occluder: {
       frames_with_it: covered.length,
       largest_px: covered.length ? Math.max(...covered.map((s) => s.px)) : 0,
@@ -1102,10 +1265,11 @@ export const occluderTools: ToolDefinition<any>[] = [
     description:
       "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (a temporary comp copy with the insert switched off, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. " +
       "Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not; where the frame cuts the surface off, the frame's edge is its edge), thin necks cut, holes inside the silhouette filled. Surface that was out of frame at ref_time and comes into view later has no clean look: nothing is looked for there (the result counts it per frame; a ref_time with all of the surface in view avoids it). " +
-      "The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and 4 out at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. " +
+      "The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and `edge_out_px` out (4 by default) at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. " +
       "On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. " +
+      "With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). " +
       "A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. " +
-      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) and ae_screen_replace's reflections layer on the insert are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
+      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS), ae_screen_replace's reflections layer on the insert and seg_layer's layers are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
       "Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeOccluderMatteSchema,

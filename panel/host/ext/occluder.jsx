@@ -5,6 +5,8 @@
 //
 // - occluderRead (read): the '<name> FG', '<name> MATTE', '<name> EDGE' and '<name> REFLECTIONS' layers, the
 //   FG's track matte, and the sequences
+// - occluderSegRead (read): seg_layer's layers (a '<name> SEG <obj>' from ae_segment): timing, transform, and the
+//   source sequence's first file, size, frame rate and length, so the server reads the matte from the PNGs
 // - occluderApply (guarded write): imports the two sequences the server wrote, adds the solid inside as
 //   '<name> MATTE', a copy of the plate as '<name> FG' directly above the insert (luma-matted by it), and the soft
 //   edge (RGBA, straight alpha) as '<name> EDGE' above them; with a reflections sequence, '<name> REFLECTIONS'
@@ -287,6 +289,124 @@
       }
     });
     return { removed: removed };
+  };
+
+  // Whether the layer's transform leaves its pixels where they are: the anchor point on the position, scale 100%, no
+  // rotation, none of them keyed. Null when it cannot be read.
+  function transformDefault(l) {
+    try {
+      var t = l.property("ADBE Transform Group");
+      var ap = t.property("ADBE Anchor Point");
+      var pos = t.property("ADBE Position");
+      var sc = t.property("ADBE Scale");
+      var ro = t.property("ADBE Rotate Z");
+      if (ap.numKeys > 0 || pos.numKeys > 0 || sc.numKeys > 0 || ro.numKeys > 0) return false;
+      if (pos.dimensionsSeparated === true) {
+        var px = t.property("ADBE Position_0");
+        var py = t.property("ADBE Position_1");
+        if ((px && px.numKeys > 0) || (py && py.numKeys > 0)) return false;
+      }
+      var a = ap.value;
+      var p = pos.value;
+      var s = sc.value;
+      if (Math.abs(a[0] - p[0]) > 0.01 || Math.abs(a[1] - p[1]) > 0.01) return false;
+      if (Math.abs(s[0] - 100) > 0.01 || Math.abs(s[1] - 100) > 0.01) return false;
+      if (Math.abs(ro.value) > 0.001) return false;
+      return true;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // A layer as a segmentation matte: its timing, transform and source (the sequence's first file, size, frame
+  // rate and length), so the server can read its PNGs frame by frame.
+  function segInfo(l) {
+    var src = null;
+    try {
+      src = l.source;
+    } catch (e0) {
+      src = null;
+    }
+    var s = null;
+    if (src) {
+      var kind = "other";
+      if (src instanceof CompItem) kind = "comp";
+      else if (src instanceof FootageItem) kind = "footage";
+      try {
+        if (src.mainSource instanceof SolidSource) kind = "solid";
+      } catch (e1) {}
+      var file = null;
+      if (kind === "footage") {
+        try {
+          if (src.file) file = src.file.fsName;
+        } catch (e2) {
+          file = null;
+        }
+        if (!file) {
+          try {
+            if (src.mainSource && src.mainSource.file) file = src.mainSource.file.fsName;
+          } catch (e3) {
+            file = null;
+          }
+        }
+      }
+      var still = false;
+      try {
+        still = src.mainSource && src.mainSource.isStill === true;
+      } catch (e4) {
+        still = false;
+      }
+      var fr = null;
+      try {
+        fr = src.frameRate;
+      } catch (e5) {
+        fr = null;
+      }
+      var dur = 0;
+      try {
+        dur = src.duration;
+      } catch (e6) {
+        dur = 0;
+      }
+      s = { id: src.id, name: src.name, kind: kind, file: file, is_still: still === true, width: src.width, height: src.height, frame_rate: isNum(fr) && fr > 0 ? fr : null, frames: isNum(fr) && fr > 0 && isNum(dur) ? Math.round(dur * fr) : null };
+    }
+    var remap = false;
+    try {
+      remap = l.timeRemapEnabled === true;
+    } catch (e7) {
+      remap = false;
+    }
+    var parented = false;
+    try {
+      parented = !!l.parent;
+    } catch (e8) {
+      parented = false;
+    }
+    return {
+      id: l.id,
+      index: l.index,
+      name: l.name,
+      enabled: l.enabled === true,
+      start_time: l.startTime,
+      in_point: l.inPoint,
+      out_point: l.outPoint,
+      stretch: isNum(l.stretch) ? l.stretch : 100,
+      time_remap: remap,
+      three_d: l.threeDLayer === true,
+      parented: parented,
+      transform_default: transformDefault(l),
+      source: s
+    };
+  }
+
+  // args: { comp_id, layers: [selector, ...] } (read). The seg layers for ae_occluder_matte's seg_layer.
+  A.occluderSegRead = function (args) {
+    var comp = requireComp(args.comp_id);
+    var sels = args.layers || [];
+    if (!sels.length) fail("bad_args", "layers is empty");
+    var out = [];
+    for (var i = 0; i < sels.length; i++) out.push(segInfo(findLayer(comp, sels[i])));
+    return { layers: out, comp: { width: comp.width, height: comp.height, fps: comp.frameRate } };
   };
 
   // args: { comp_id, name, insert_id?, plate? }. With `plate` (a selector): the plate the FG is copied from, or

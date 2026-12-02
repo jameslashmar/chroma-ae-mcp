@@ -2,13 +2,17 @@
 // qa/smoke-mcp.mjs — live smoke test of every chroma-ae-mcp tool, through the
 // panel's MCP endpoint (POST /mcp), against the After Effects on this machine.
 //
-//   node qa/smoke-mcp.mjs [--dir <work dir>]
+//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment]
 //
 // It follows the harness's isolation rules: it refuses to start unless AE has
 // an unsaved empty project, a QA-owned one, or one under /_work/qa open, and
 // it builds its own project. The work dir defaults to
 // <tmp>/_work/qa/mcp-smoke/<stamp>, so the project it leaves open passes the
 // guard on the next run. Writes qa/out/smoke.json and exits 1 on any failure.
+// --only <step> runs one step by itself in a project of its own (ONLY_STEPS:
+// segment), for working on that step: its results go to qa/out/smoke-only.json,
+// it exits 1 when that step was skipped as well, and the evidence a pull request
+// needs still takes the whole run.
 // Plain Node 20, no dependencies.
 
 import { spawnSync } from "node:child_process";
@@ -17,11 +21,15 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPng } from "./bench/png.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dirArg = process.argv.indexOf("--dir");
+const onlyArg = process.argv.indexOf("--only");
+/** The one step to run (a key of ONLY_STEPS), or null for the whole test. */
+const ONLY = onlyArg > 0 ? String(process.argv[onlyArg + 1] ?? "") : null;
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
 const ROOT = path.resolve(
   dirArg > 0 ? process.argv[dirArg + 1] : path.join(os.tmpdir(), "_work", "qa", "mcp-smoke", stamp)
@@ -384,7 +392,459 @@ async function fontSearchAnsweringWarnings(args) {
   return { result: await pending, answered, leftOpen: last.open - last.answered - last.notOurs, notOurs: last.notOurs, texts, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
+// ---- helpers for the ae_segment step ----
+/** The IoU a SEG matte must reach with the ellipse it was made from, on every frame checked. */
+const SEG_MIN_IOU = 0.9;
+/** The longest one ae_segment run may take, from its first call to its written layers, before the smoke cancels it. */
+const SEG_MAX_MS = 3 * 60_000;
+/** After Effects' own Auto-Save folder beside a project (the pattern of projectsession.ts): not the MCP's doing. */
+const AE_AUTO_SAVE_FOLDER = /^Adobe After Effects.*Auto-Save$/i;
+
+/** The names in a folder; none when it is not there. */
+function listDir(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+const isPng = (name) => /\.png$/i.test(name);
+/** An error in a few words with any path taken out: the notes of failed checks go into the evidence report. */
+const shortErr = (e) => String(e?.message ?? e).replace(/[A-Za-z]:[\\/][^'"]*|\/[^'" ]*\/[^'"]*/g, "<path>").slice(0, 90);
+/** A path as the file system has it (8.3 short names, links and letter case resolved), or as written when nothing is there. */
+function realPath(p) {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+const samePath = (a, b) => path.relative(realPath(a), realPath(b)) === "";
+/** True when `file` is somewhere inside `dir`. */
+function insideDir(dir, file) {
+  const rel = path.relative(realPath(dir), realPath(file));
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+/**
+ * A matte against an ellipse: intersection over union. The matte is the alpha of a decoded RGBA PNG at half or more
+ * (its 50% edge); the ellipse { cx, cy, rx, ry } is in the pixels of a `compW` x `compH` comp (a pixel's centre is at
+ * +0.5), scaled to the PNG when that is another size.
+ */
+function ellipseIou(png, e, compW, compH) {
+  if (png.channels !== 4) throw new Error(`the matte PNG has ${png.channels} channels, so no alpha`);
+  const sx = png.width / compW;
+  const sy = png.height / compH;
+  let inter = 0;
+  let union = 0;
+  for (let y = 0; y < png.height; y++) {
+    const dy = ((y + 0.5) / sy - e.cy) / e.ry;
+    for (let x = 0; x < png.width; x++) {
+      const dx = ((x + 0.5) / sx - e.cx) / e.rx;
+      const inEllipse = dx * dx + dy * dy <= 1;
+      const inMatte = png.data[(y * png.width + x) * 4 + 3] >= 128;
+      if (inEllipse && inMatte) inter++;
+      if (inEllipse || inMatte) union++;
+    }
+  }
+  return union ? inter / union : 0;
+}
+
+/**
+ * When ae_segment's answer is its typed refusal for a machine without a segmentation runtime (segment_runtime_missing:
+ * no Python for the helper, a Python without the helper's packages, or no helper script), what is missing in a few
+ * words with no path in them (it is the reason of the SKIP, which goes into the evidence report). Null for any other
+ * answer: model_missing (a runtime without the weights) and every other refusal are failures.
+ */
+function segmentRuntimeGap(r) {
+  if (!r || r.ok !== false || r.error !== "segment_runtime_missing") return null;
+  const text = [...(Array.isArray(r.missing) ? r.missing : []), String(r.message ?? "")].join(" | ");
+  const what = [
+    [/no segment\.python setting and no managed Python/, "no segment.python setting and no managed Python"],
+    [/segment\.python setting \(.*\) does not exist/, "the segment.python setting names a Python that is not there"],
+    [/is not in this install/, "the helper script is not in this install"],
+    [/could not be imported|; the helper needs/, "the configured Python lacks a package the helper needs"],
+    [/could not be started/, "the configured Python could not be started"],
+  ]
+    .filter(([re]) => re.test(text))
+    .map(([, say]) => say);
+  return what.length ? what.join("; ") : "the tool's message says what is missing";
+}
+
+/**
+ * One ae_segment run: the first call, then calls with its job_id until the layers are written, the run has failed, or
+ * SEG_MAX_MS has passed. A run still going then is cancelled, so it does not run on under the steps after this one.
+ */
+async function segmentRun(args, expect) {
+  const started = Date.now();
+  const first = await call("ae_segment", args);
+  let last = first;
+  let polls = 0;
+  while (last.ok === true && last.state === "running" && typeof last.job_id === "string" && Date.now() - started < SEG_MAX_MS) {
+    polls++;
+    last = await call("ae_segment", { job_id: last.job_id, wait_s: 30, expect });
+  }
+  let cancelled = false;
+  if (last.ok === true && last.state === "running" && typeof last.job_id === "string") {
+    cancelled = true;
+    last = await call("ae_segment", { job_id: last.job_id, cancel: true, expect });
+  }
+  return { first, last, polls, cancelled, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+/**
+ * ExtendScript (a read): the comp's layers, the layers named `label` with their footage, the ids of every project item
+ * (one string: a list stops at 500 entries), the render's temporary comps left (planar.jsx's "_chroma_plate_" copies)
+ * and the footage items named `label`.
+ */
+const segStateCode = (compId, label) =>
+  [
+    `var c = app.project.itemByID(${compId});`,
+    `var label = ${JSON.stringify(label)};`,
+    'var out = { num_layers: c.numLayers, layers: [], seg: [], item_ids: "", temp_comps: 0, footage_named: 0 };',
+    "for (var i = 1; i <= c.numLayers; i++) {",
+    "  var l = c.layer(i);",
+    "  out.layers.push({ index: l.index, id: l.id, name: l.name });",
+    "  if (l.name !== label) continue;",
+    "  var row = { index: l.index, id: l.id, enabled: l.enabled === true, start_time: l.startTime, in_point: l.inPoint, out_point: l.outPoint, stretch: l.stretch, source: null };",
+    "  var s = l.source;",
+    "  if (s && s instanceof FootageItem) {",
+    "    var fp = null;",
+    "    try { fp = s.file ? s.file.fsName : null; } catch (eF) { fp = null; }",
+    "    var ms = s.mainSource;",
+    "    row.source = { id: s.id, width: s.width, height: s.height, duration: s.duration, frame_rate: s.frameRate, is_still: ms.isStill === true, has_alpha: ms.hasAlpha === true, straight: ms.alphaMode === AlphaMode.STRAIGHT, file: fp, bin: s.parentFolder ? s.parentFolder.name : null };",
+    "  }",
+    "  out.seg.push(row);",
+    "}",
+    "var ids = [];",
+    "for (var k = 1; k <= app.project.numItems; k++) {",
+    "  var it = app.project.item(k);",
+    "  ids.push(it.id);",
+    '  if (it instanceof CompItem && String(it.name).indexOf("_chroma_plate_") === 0) out.temp_comps++;',
+    "  if (it instanceof FootageItem && it.name === label) out.footage_named++;",
+    "}",
+    'out.item_ids = ids.join(",");',
+    "return out;",
+  ].join("\n");
+
+/**
+ * ae_segment, live: a SAM 2.1 matte of an ellipse moving over a noise plate, in a comp of its own (640 x 360, 1 s at
+ * 24 fps), from a box round it at mid-time. It needs a segmentation runtime (the segment settings group in the server's
+ * settings.json, or the managed venv); without one the tool's typed refusal is logged as SKIP "no segmentation
+ * runtime", never as a pass. The first run covers frames 7 to 19 and is picked up by its job_id; the second
+ * (replace_existing) covers the whole work area. Checked: the '<name> SEG <obj>' layer (on top, video off, exactly on
+ * the run's first frame, its length), its footage (a numbered PNG sequence under Chroma/MCP, nothing new beside the
+ * .aep), the matte against the ellipse on five frames (IoU of the PNG files' alpha), the receipts, and that the second
+ * run gives the first's layer its new sequence in place (the same layer), removes the first's footage item, keeps the
+ * first's folder on disk (undo and saved versions may read it) and deletes nothing else.
+ */
+async function segmentStep(expect) {
+  const CW = 640;
+  const CH = 360;
+  const FPS = 24;
+  const SECONDS = 1;
+  const N = FPS * SECONDS;
+  const RX = 80;
+  const RY = 55;
+  // About 8.5 px a frame: the ellipse of the frame before or after overlaps the right one by an IoU of about 0.87, under
+  // SEG_MIN_IOU, so a matte sequence that is a frame out fails.
+  const FROM = [210, 150];
+  const TO = [410, 195];
+  const RUN = "Shape";
+  const OBJ = "ellipse";
+  const LABEL = `${RUN} SEG ${OBJ}`;
+  // The first run starts on frame 7. At 24 fps that is 0.291666... s, which four decimals (0.2917) put 33 millionths of
+  // a second after the frame: a layer starting there is not on yet at frame 7 and shows every matte a frame late. So
+  // this run tells a start time that sits on the frame from one that was rounded. The second run starts at 0.
+  const F0 = 7;
+  const F1 = 19;
+  const n1 = F1 - F0 + 1;
+  // The prompt's frame in both runs: mid-time.
+  const MID = N / 2;
+  const step = (what) => `ae_segment (${what})`;
+  const f4 = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(4) : "none");
+
+  const scene = await call("ae_run_jsx", {
+    mutates: true,
+    label: "qa smoke: segment scene",
+    expect,
+    code: [
+      `var c = app.project.items.addComp("W8 Seg", ${CW}, ${CH}, 1, ${SECONDS}, ${FPS});`,
+      `var bg = c.layers.addSolid([0.5, 0.5, 0.5], "Seg Plate", ${CW}, ${CH}, 1);`,
+      // Without Fractal Noise the plate stays plain grey, which SAM tells from the ellipse as well.
+      'try { bg.property("ADBE Effect Parade").addProperty("ADBE Fractal Noise"); } catch (e0) {}',
+      'var s = c.layers.addShape(); s.name = "Seg Ellipse";',
+      'var g = s.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");',
+      `g.addProperty("ADBE Vector Shape - Ellipse").property("ADBE Vector Ellipse Size").setValue([${2 * RX}, ${2 * RY}]);`,
+      'g.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([0.95, 0.3, 0.1, 1]);',
+      // A straight, linear move across the plate, the whole of it inside the frame.
+      'var p = s.property("ADBE Transform Group").property("ADBE Position");',
+      `p.setValueAtTime(0, [${FROM.join(", ")}]); p.setValueAtTime(${SECONDS}, [${TO.join(", ")}]);`,
+      "p.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "p.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "return { comp_id: c.id };",
+    ].join("\n"),
+  });
+  const SG = scene.result?.comp_id;
+  if (typeof SG !== "number") {
+    check(step("the scene for it: an ellipse moving over a noise plate"), false, `could not be built: ${why(scene) || brief(scene)}`);
+    return;
+  }
+
+  // Where the ellipse is on each frame, as After Effects has it (a read of its own); its keyed line if that read fails.
+  const truth = await call("ae_run_jsx", {
+    mutates: false,
+    label: "qa smoke: segment truth",
+    code: [
+      `var p = app.project.itemByID(${SG}).layer("Seg Ellipse").property("ADBE Transform Group").property("ADBE Position");`,
+      "var pos = [];",
+      `for (var f = 0; f < ${N}; f++) { var v = p.valueAtTime(f / ${FPS}, false); pos.push([v[0], v[1]]); }`,
+      "return pos;",
+    ].join("\n"),
+  });
+  const aePos = Array.isArray(truth.result) && truth.result.length === N ? truth.result : null;
+  const keyed = (f) => [FROM[0] + ((TO[0] - FROM[0]) * f) / N, FROM[1] + ((TO[1] - FROM[1]) * f) / N];
+  const ellipseAt = (f) => {
+    const [cx, cy] = aePos?.[f] ?? keyed(f);
+    return { cx, cy, rx: RX, ry: RY };
+  };
+  const truthNote = aePos ? "the ellipse where After Effects has it" : "the ellipse on its keyed line (After Effects' positions could not be read)";
+
+  const state = async (label) => (await call("ae_run_jsx", { mutates: false, label, code: segStateCode(SG, LABEL) })).result ?? null;
+  const itemIds = (st) => String(st?.item_ids ?? "").split(",").filter(Boolean).map(Number);
+  const mcp = path.join(ROOT, "Chroma", "MCP");
+  const plates = path.join(mcp, `${path.basename(AEP, path.extname(AEP))} plates`);
+  // What is on disk before the tool is called: only what is new afterwards is this step's.
+  const besideBefore = new Set(listDir(ROOT));
+  const chromaBefore = new Set(listDir(path.join(ROOT, "Chroma")));
+  const runFolders = () => listDir(plates).filter((x) => new RegExp(`^${RUN} seg( \\d+)?$`, "i").test(x));
+  const runFoldersBefore = runFolders();
+
+  const at = ellipseAt(MID);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const prompt = { name: OBJ, time: MID / FPS, box: { left: r2(at.cx - RX - 4), top: r2(at.cy - RY - 4), right: r2(at.cx + RX + 4), bottom: r2(at.cy + RY + 4) } };
+  const common = { comp_id: SG, prompts: [prompt], name: RUN, max_seconds: 120, expect };
+
+  // ---- the first run: frames 7 to 19, wait_s 0, so the first answer is "running" and the run is picked up by its job_id ----
+  const one = await segmentRun({ ...common, start: F0 / FPS, end: F1 / FPS, wait_s: 0 }, expect);
+
+  // No runtime on this machine: the tool's own refusal, naming the setting to fill and leaving nothing behind, is a SKIP.
+  const gap = segmentRuntimeGap(one.first);
+  if (gap) {
+    const st = await state("qa smoke: segment read (no runtime)");
+    const left = [];
+    if (!st) left.push("the comp could not be read back");
+    else {
+      if (st.num_layers !== 2 || st.footage_named !== 0) left.push(`${st.num_layers} layers in the comp (2 before), ${st.footage_named} footage item(s) named '${LABEL}'`);
+      if (st.temp_comps !== 0) left.push(`${st.temp_comps} temporary plate comp(s)`);
+    }
+    const newFolders = runFolders().filter((x) => !runFoldersBefore.includes(x));
+    if (newFolders.length) left.push(`sequence folder(s) ${newFolders.join(", ")}`);
+    const told = /segment\.python/.test(String(one.first.message ?? ""));
+    if (told && left.length === 0) {
+      skip(step("a SAM 2.1 matte of a moving ellipse: SEG layer, sequence, IoU, replace_existing"), `no segmentation runtime: ${gap} (segment_runtime_missing; the refusal names the segment.python setting and left nothing behind)`);
+    } else {
+      check(step("no segmentation runtime: the refusal names the setting to fill and leaves nothing behind"), false, `${gap}; names segment.python: ${told}; left behind: ${left.join(", ") || "nothing"}`);
+    }
+    return;
+  }
+
+  const done = one.last;
+  const obj = done.objects?.[0];
+  const written = done.ok === true && done.state === "written";
+  check(
+    step("a moving ellipse over noise: rendered, segmented in the background, picked up by its job_id, written"),
+    written &&
+      one.first.ok === true &&
+      one.first.state === "running" &&
+      typeof one.first.job_id === "string" &&
+      one.polls >= 1 &&
+      done.frames === n1 &&
+      done.objects?.length === 1 &&
+      obj?.layer === LABEL &&
+      obj?.frames_present === n1 &&
+      Math.round(obj?.first_time * FPS) === F0 &&
+      Math.round(obj?.last_time * FPS) === F1,
+    written
+      ? `${done.frames} frames ${js(done.range, 30)}, the ellipse on ${obj?.frames_present} (${f4(obj?.first_time)} to ${f4(obj?.last_time)} s); ${done.model} on ${done.device}; first answer ${one.first.state ?? one.first.error}, then ${one.polls} call(s) with its job_id, ${one.seconds} s in all; render ${js(one.first.render, 80)}; flags ${js(obj?.flag_counts, 60)}`
+      : `${[done.state, done.error].filter(Boolean).join(" ") || "no answer"}${one.cancelled ? ` (still running after ${one.seconds} s: cancelled)` : ""}; first answer ${one.first.state ?? one.first.error ?? "none"}, then ${one.polls} call(s) with its job_id; ${why(done)}`
+  );
+  // Without layers there is nothing more to look at.
+  if (!written) return;
+
+  const s1 = await state("qa smoke: segment read (after the first run)");
+  const L1 = s1?.seg?.length === 1 ? s1.seg[0] : null;
+  const src1 = L1?.source ?? null;
+  check(
+    step("the SEG layer: on top, video off, the run's length; its footage a sequence at the comp's rate and size, straight alpha"),
+    L1 !== null &&
+      L1.index === 1 &&
+      L1.enabled === false &&
+      L1.stretch === 100 &&
+      Math.round((L1.out_point - L1.in_point) * FPS) === n1 &&
+      s1.num_layers === 3 &&
+      s1.footage_named === 1 &&
+      src1 !== null &&
+      src1.is_still === false &&
+      Math.abs(src1.frame_rate - FPS) < 1e-6 &&
+      Math.round(src1.duration * FPS) === n1 &&
+      src1.width === CW &&
+      src1.height === CH &&
+      src1.has_alpha === true &&
+      src1.straight === true,
+    L1
+      ? `#${L1.index} of ${s1.num_layers}, video ${L1.enabled ? "on" : "off"}, ${f4(L1.in_point)} to ${f4(L1.out_point)} s, stretch ${L1.stretch}; footage ${js(src1 && { frames: Math.round(src1.duration * FPS), fps: src1.frame_rate, size: [src1.width, src1.height], still: src1.is_still, alpha: src1.has_alpha, straight: src1.straight }, 140)}`
+      : `${s1 ? s1.seg.length : "no read of the comp, so ?"} layer(s) named '${LABEL}'`
+  );
+  // To a millionth of a second: a start rounded to four decimals is within any looser limit.
+  const offUs = L1 ? Math.round((L1.start_time - F0 / FPS) * 1e6) : null;
+  check(
+    step("the SEG layer starts exactly on the run's first frame (frame 7 at 24 fps)"),
+    L1 !== null && Math.abs(L1.start_time - F0 / FPS) < 1e-6,
+    L1
+      ? `starts at ${L1.start_time} s; frame ${F0} is at ${(F0 / FPS).toFixed(6)} s: ${offUs === 0 ? "on it" : `${Math.abs(offUs)} microseconds ${offUs > 0 ? "late (the layer is not on yet at that frame, and shows each matte a frame late)" : "early"}`}`
+      : "no SEG layer to read"
+  );
+
+  const seq1 = String(done.sequence_folder ?? "");
+  const dir1 = String(obj?.folder ?? "");
+  const pngs1 = listDir(dir1).filter(isPng).sort();
+  const numbered = (names, n) => names.length === n && names.every((f, i) => f.endsWith(`_${String(i).padStart(5, "0")}.png`));
+  const newBeside = listDir(ROOT).filter((x) => !besideBefore.has(x) && x !== "Chroma" && !AE_AUTO_SAVE_FOLDER.test(x));
+  const newInChroma = listDir(path.join(ROOT, "Chroma")).filter((x) => !chromaBefore.has(x) && x !== "MCP");
+  check(
+    step("its footage: a numbered PNG sequence under Chroma/MCP beside the project, in the project folder 'Chroma MCP'; nothing new beside the .aep"),
+    // Which frame's file a sequence's FootageItem.file names is not measured yet (LIVE-CHECKLIST F): one of this folder's.
+    typeof src1?.file === "string" &&
+      isPng(src1.file) &&
+      insideDir(dir1, src1.file) &&
+      insideDir(seq1, dir1) &&
+      insideDir(plates, seq1) &&
+      numbered(pngs1, n1) &&
+      src1.bin === "Chroma MCP" &&
+      newBeside.length === 0 &&
+      newInChroma.length === 0,
+    `${pngs1.length} PNG(s) in Chroma/MCP/${path.relative(mcp, dir1).split(path.sep).join("/")}, ${pngs1[0] ?? "none"} first; the footage reads ${src1?.file ? path.basename(src1.file) : "no file"}, in '${src1?.bin}'; new beside the .aep: ${[...newBeside, ...newInChroma.map((x) => `Chroma/${x}`)].join(", ") || "nothing"}`
+  );
+
+  /** IoU of a run's matte files with the ellipse, on five frames spread over the run (its first and last among them). */
+  const measure = (dir, f0, n) => {
+    const files = listDir(dir).filter(isPng).sort();
+    const rows = [...new Set([0, 0.25, 0.5, 0.75, 1].map((u) => Math.round(u * (n - 1))))].map((i) => {
+      try {
+        return { frame: f0 + i, iou: ellipseIou(readPng(path.join(dir, files[i])), ellipseAt(f0 + i), CW, CH) };
+      } catch (e) {
+        return { frame: f0 + i, iou: null, err: shortErr(e) };
+      }
+    });
+    return {
+      ok: rows.length === 5 && rows.every((r) => typeof r.iou === "number" && r.iou >= SEG_MIN_IOU),
+      note: `frame ${rows.map((r) => `${r.frame} ${r.iou === null ? `unread (${r.err})` : r.iou.toFixed(3)}`).join(", ")}; against ${truthNote}`,
+    };
+  };
+  const m1 = measure(dir1, F0, n1);
+  check(step(`the matte is the ellipse: IoU of ${SEG_MIN_IOU} or more on 5 frames (the PNG files' alpha, at 50%)`), m1.ok, m1.note);
+
+  check(
+    step("the receipts: the render's temporary comp removed, the layer write read back clean, the review sheet and stats written"),
+    one.first.receipt?.matches === true &&
+      one.first.temp_comp?.copy_removed === true &&
+      s1?.temp_comps === 0 &&
+      done.write?.applied === true &&
+      done.write?.receipt?.matches === true &&
+      fs.existsSync(String(done.review_path)) &&
+      fs.existsSync(String(done.stats_path)),
+    `render: receipt ${one.first.receipt?.matches}, copy removed ${one.first.temp_comp?.copy_removed}, ${s1?.temp_comps ?? "?"} left; write: applied ${done.write?.applied}, receipt ${done.write?.receipt?.matches}${(done.write?.receipt?.mismatches ?? []).length ? ` (${done.write.receipt.mismatches.slice(0, 2).map((x) => x.message).join("; ")})` : ""}; ${cpNote(one.first)}; review sheet ${fs.existsSync(String(done.review_path)) ? "written" : "missing"}, stats ${fs.existsSync(String(done.stats_path)) ? "written" : "missing"}`
+  );
+
+  // ---- the second run: the whole work area, replace_existing ----
+  // A folder named like a run's but without the tool's marker file is not the tool's to delete: it must still be there afterwards.
+  const decoy = path.join(plates, `${RUN} seg 9`);
+  try {
+    fs.mkdirSync(decoy, { recursive: true });
+    fs.writeFileSync(path.join(decoy, "keep.txt"), "not ae_segment's: the smoke test put this here");
+  } catch {
+    // the check below says so
+  }
+  const before2 = await state("qa smoke: segment read (before the second run)");
+  const platesBefore = listDir(plates);
+  const two = await segmentRun({ ...common, replace_existing: true }, expect);
+  const d2 = two.last;
+  const s2 = await state("qa smoke: segment read (after the second run)");
+  const L2 = s2?.seg?.length === 1 ? s2.seg[0] : null;
+  const others = (before2?.layers ?? []).filter((l) => l.name !== LABEL);
+  const othersKept = others.length === 2 && others.every((l) => (s2?.layers ?? []).some((x) => x.id === l.id && x.name === l.name));
+  const lostItems = itemIds(before2).filter((id) => id !== src1?.id && !itemIds(s2).includes(id));
+  check(
+    step("replace_existing: the earlier SEG layer gets the new sequence in place, its old footage goes, none stale, nothing else removed"),
+    d2.ok === true &&
+      d2.state === "written" &&
+      d2.frames === N &&
+      two.first.receipt?.matches === true &&
+      d2.write?.replaced === true &&
+      d2.write?.receipt?.matches === true &&
+      js(d2.write?.removed_layers) === js([]) &&
+      d2.write?.layers?.[0]?.reused === true &&
+      d2.write?.removed_items?.length === 1 &&
+      L1 !== null &&
+      src1 !== null &&
+      L2 !== null &&
+      L2.id === L1.id &&
+      L2.index === 1 &&
+      L2.enabled === false &&
+      Math.abs(L2.start_time) < 1e-6 &&
+      Math.round((L2.out_point - L2.in_point) * FPS) === N &&
+      typeof L2.source?.id === "number" &&
+      L2.source.id !== src1.id &&
+      !itemIds(s2).includes(src1.id) &&
+      s2.footage_named === 1 &&
+      s2.num_layers === 3 &&
+      s2.temp_comps === 0 &&
+      before2 !== null &&
+      othersKept &&
+      lostItems.length === 0,
+    `${d2.state ?? d2.error ?? "no answer"}${two.cancelled ? ` (still running after ${two.seconds} s: cancelled)` : ""}, ${d2.frames} frames, ${two.seconds} s; render receipt ${two.first.receipt?.matches}; replaced ${d2.write?.replaced}, layer reused ${d2.write?.layers?.[0]?.reused}, removed ${js(d2.write?.removed_layers, 60)} and ${d2.write?.removed_items?.length ?? "?"} item(s), write receipt ${d2.write?.receipt?.matches}; now ${s2?.seg?.length ?? "?"} layer(s) and ${s2?.footage_named ?? "?"} footage item(s) named '${LABEL}', ${s2?.num_layers ?? "?"} layers${L2 ? `, layer ${L1?.id} -> ${L2.id} from ${f4(L2.start_time)} s` : ""}; the first footage ${s2 && src1 && !itemIds(s2).includes(src1.id) ? "removed" : "still there"}; other layers kept: ${othersKept}; other items lost: ${lostItems.length}; ${why(d2)}`
+  );
+
+  const seq2 = String(d2.sequence_folder ?? "");
+  const dir2 = String(d2.objects?.[0]?.folder ?? "");
+  const pngs2 = listDir(dir2).filter(isPng).sort();
+  // Nothing in the plates folder goes: earlier run folders stay (undo, the checkpoint and saved versions of the
+  // project may read them), and the result's notes name them for the user to delete by hand.
+  const platesLost = platesBefore.filter((x) => !listDir(plates).includes(x));
+  const decoyKept = fs.existsSync(path.join(decoy, "keep.txt"));
+  const keptNote = (d2.notes ?? []).some((x) => /earlier sequence folders are kept/.test(String(x)) && String(x).includes(path.basename(seq1)));
+  check(
+    step("replace_existing on disk: a fresh sequence folder, the earlier one kept and named in the notes, nothing deleted"),
+    d2.ok === true &&
+      seq2 !== "" &&
+      insideDir(plates, seq2) &&
+      !samePath(seq2, seq1) &&
+      insideDir(seq2, dir2) &&
+      numbered(pngs2, N) &&
+      fs.existsSync(seq1) &&
+      keptNote &&
+      decoyKept &&
+      platesLost.length === 0,
+    `new ${path.basename(seq2) || "none"} with ${pngs2.length} PNG(s); earlier ${path.basename(seq1)} ${fs.existsSync(seq1) ? "kept" : "DELETED"}, named in the notes: ${keptNote}; a look-alike folder without the tool's marker ${decoyKept ? "kept" : "DELETED"}; anything else deleted: ${platesLost.join(", ") || "nothing"}`
+  );
+
+  if (d2.ok === true && d2.state === "written") {
+    const m2 = measure(dir2, 0, N);
+    check(step(`the new matte over the whole work area: IoU of ${SEG_MIN_IOU} or more on 5 frames`), m2.ok, m2.note);
+  }
+  try {
+    fs.rmSync(decoy, { recursive: true, force: true });
+  } catch {
+    // the smoke's own folder; leaving it does no harm
+  }
+}
+
+/** Steps that can run by themselves (--only <name>), each given the expect guard of the project named for it. */
+const ONLY_STEPS = { segment: segmentStep };
+
 async function main() {
+  if (ONLY !== null && !Object.hasOwn(ONLY_STEPS, ONLY)) throw new Error(`--only takes one of: ${Object.keys(ONLY_STEPS).join(", ")} (got "${ONLY}"). Nothing was run.`);
   const client = createClient();
   await assertSafeInitialProject(client);
   await resetQaProject(client);
@@ -396,6 +856,14 @@ async function main() {
   });
 
   fs.mkdirSync(MEDIA, { recursive: true });
+  // --only <step>: that step alone. Its tool needs a saved project, so the empty one is named first (the whole run names
+  // its project after the scene, below); the font warm-up and the other scenes are left out.
+  if (ONLY !== null) {
+    const named = await call("ae_save", { expect: { project_path: "<unsaved>" }, save_as: { path: AEP, overwrite: true } });
+    if (named.applied !== true) throw new Error(`Could not name the project for --only ${ONLY} with ae_save save_as: ${why(named) || brief(named)}`);
+    await ONLY_STEPS[ONLY]({ project_path: AEP });
+    return;
+  }
   fs.writeFileSync(path.join(MEDIA, "a.png"), Buffer.from(RED_PNG, "base64"));
   fs.writeFileSync(path.join(MEDIA, "b.png"), Buffer.from(BLUE_PNG, "base64"));
   fs.writeFileSync(CLICKS_WAV, clickWav(120, 4));
@@ -1862,8 +2330,13 @@ async function main() {
         r.ok === true && r.write?.receipt?.matches === true && typeof r.fixed?.px_at_ref === "number" && fs.existsSync(String(r.reflections?.folder)),
         `${js(r.fixed, 80)}; ${js(r.reflections, 160)}; ${why(r)}`
       );
+      // TODO(seg_layer): no smoke step yet for ae_occluder_matte's seg_layer (run live on HCW's U-Haul Walk only): segment the Walker here (ae_segment, a box round it, the insert in hide_layers) and run the occluder with seg_layer "<name> SEG <obj>".
     }
   }
+
+  // ---------- wave 8: a matte of an object from SAM 2.1, run on this machine (ae_segment) ----------
+  // In a comp of its own; logged as SKIP when this machine has no segmentation runtime. Also runs alone: --only segment.
+  await segmentStep(expect);
 
   // ---------- wave 6: tool families, 3D projection, camera solve check, element colour match, slip along a track ----------
   {
@@ -3166,8 +3639,13 @@ const passed = results.filter((x) => x.ok).length;
 console.log(`\n${passed}/${results.length} passed${fatal ? " (stopped early)" : ""}${skipped.length ? `, ${skipped.length} skipped` : ""}. Project: ${AEP}`);
 const outDir = path.join(__dirname, "out");
 fs.mkdirSync(outDir, { recursive: true });
+// One step's results never replace the whole run's: qa/live-evidence.mjs reads smoke.json.
+const outName = ONLY === null ? "smoke.json" : "smoke-only.json";
+// --only: a step that was skipped checked nothing, which is no pass either, so it exits 1 like a failure.
+const onlyChecked = ONLY === null || results.length > 0;
+if (ONLY !== null) console.log(`Only "${ONLY}" ran${onlyChecked ? "" : ", and checked nothing (skipped)"}: results in qa/out/${outName} (qa/out/smoke.json, the whole run's, is left as it was).`);
 fs.writeFileSync(
-  path.join(outDir, "smoke.json"),
-  JSON.stringify({ project: AEP, passed, total: results.length, fatal, skipped, results }, null, 2)
+  path.join(outDir, outName),
+  JSON.stringify({ project: AEP, ...(ONLY !== null ? { only: ONLY } : {}), passed, total: results.length, fatal, skipped, results }, null, 2)
 );
-process.exitCode = fatal || passed !== results.length ? 1 : 0;
+process.exitCode = fatal || passed !== results.length || !onlyChecked ? 1 : 0;

@@ -38,6 +38,7 @@ const SIDE_EFFECTS = new Set([
   "ae_diagnostics", // writes a diagnostics file
   "ae_open_panel", // toggles a panel
   "ae_transcribe", // uploads audio to ElevenLabs
+  "ae_segment_setup", // downloads and installs, or deletes, the segmentation runtime (never After Effects)
   "ae_captions_export", // writes (and may overwrite) a sidecar file
   "ae_collect_report",
   "ae_photoshop_fill", // opens Photoshop on the user's screen and writes the filled still over the file
@@ -80,6 +81,7 @@ const ADDITIVE = new Set([
   "ae_screen_replace",
   "ae_track_point",
   "ae_track_multi",
+  "ae_segment",
   "ae_variants",
   // start background work whose output goes to new files
   "ae_aerender_start",
@@ -132,8 +134,8 @@ const IDEMPOTENT = new Set([
   "ae_view",
 ]);
 
-/** The only tools that reach outside this machine. */
-const OPEN_WORLD = new Set(["ae_transcribe"]);
+/** The only tools that reach outside this machine (ae_segment_setup downloads the segmentation runtime). */
+const OPEN_WORLD = new Set(["ae_transcribe", "ae_segment_setup"]);
 
 export function annotationsFor(name: string): ToolAnnotations {
   const fam = familyTool(name);
