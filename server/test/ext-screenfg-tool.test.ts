@@ -397,6 +397,18 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.notes.join(" ")).toContain("painted out with the screen round them");
   });
 
+  it("says when a long insert's pins, and so the markers' hold-out, stop before its end", async () => {
+    const proj = path.join(dataDir, "long", "proj.aep");
+    // The host read the pins on the first frames only (3000 in AE; 10 here) of an insert 3250 frames long.
+    const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100], frames_truncated: true, span_frames: 3250 }, projectPath: proj });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    expect(out.key.plain_markers).toMatchObject({ frames: 10, of: 3250 });
+    const notes = out.notes.join(" ");
+    expect(notes).toMatch(/The insert runs 3250 frames; its pins are read on the first 10 only/);
+    expect(notes).toMatch(/covers the first 10 of the insert's 3250 frames, all its pins were read on/);
+  });
+
   it("writes each call's hold-out to a folder of its own, never over files already there, and a re-tune leaves the last call's", async () => {
     const proj = path.join(dataDir, "fresh", "proj.aep");
     const plates = path.join(path.dirname(proj), "Chroma", "MCP", "proj plates");

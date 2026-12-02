@@ -213,6 +213,8 @@ interface FgInfo {
     rotation?: number | null;
     frames: PinFrame[];
     frames_truncated: boolean;
+    /** How many frames the layer shows (its pins are read on the first 3000). */
+    span_frames?: number;
   };
   plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string; parent?: string | null; three_d?: boolean } | null;
   plate_has_keylight: boolean;
@@ -494,6 +496,8 @@ async function plainMarkerPass(p: {
   key: KeyColour;
   plain: PlainMarker[];
   span: FgInfo["insert"]["frames"];
+  /** The frames the insert shows: more than `span` when its pins were read on the first 3000 only. */
+  total: number;
   toFrameAt: (t: number, img: RgbaImage) => Mat3 | null;
   shutterAt?: (t: number, img: RgbaImage) => { open: Mat3; close: Mat3 } | null;
   framesDir: string;
@@ -590,10 +594,11 @@ async function plainMarkerPass(p: {
       ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).`
       : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
   );
-  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.total} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  else if (files.length < p.total) notes.push(`The markers' hold-out covers the first ${files.length} of the insert's ${p.total} frames, all its pins were read on: after that the markers stay in the key. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
   return {
     receipt: (res as { receipt?: unknown }).receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.total, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
     notes,
   };
 }
@@ -741,6 +746,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   }
   if (!existing && info.insert.opacity_keyed) throw new PlanarError("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
   if (!info.insert.pin) notes.push("The insert has no CC Power Pin or Corner Pin: its alpha is used as the area as it is, and its speed could not be read.");
+  // The pins are read on 3000 frames at most: a longer insert's speed, and its plain markers' hold-out, cover only those.
+  const spanFrames = info.insert.frames_truncated ? Math.max(info.insert.frames.length, info.insert.span_frames ?? Math.ceil(Math.min(info.comp.duration, info.insert.out_point) * info.comp.fps - 1e-6) - Math.ceil(Math.max(0, info.insert.in_point) * info.comp.fps - 1e-6)) : info.insert.frames.length;
+  if (info.insert.frames_truncated) notes.push(`The insert runs ${spanFrames} frames; its pins are read on the first ${info.insert.frames.length} only, so its speed, and any plain markers' hold-out, cover those. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
 
   const comp = info.comp;
   const par = parOf(comp.pixel_aspect);
@@ -1005,7 +1013,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       // The pass renders every frame of the span under its own limit (markers_max_seconds): its time is left out of
       // the measuring budget, which would otherwise run out before Keylight's matte is rendered.
       const plainStarted = Date.now();
-      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, total: spanFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
       budget.exclude(Date.now() - plainStarted);
       receipts.push(run.receipt);
       plainOut = run.out;

@@ -602,6 +602,8 @@
     // the frame before, and the hold-out landed a frame late.
     var f0 = Math.ceil(Math.max(0, ins.inPoint) * fps - 1e-6);
     var t0Info = f0 / fps;
+    // How many frames the layer shows; its pins are read on the first MAX_FRAMES of them.
+    var spanFrames = Math.max(0, Math.ceil(Math.min(comp.duration, ins.outPoint) * fps - 1e-6) - f0);
     if (pin) {
       var props = pinCornerProps(pin.effect);
       var tgI = ins.property("ADBE Transform Group");
@@ -614,7 +616,7 @@
       var ancMoves = moves(anc);
       var sclMoves = moves(scl);
       var rotMoves = moves(rot);
-      var n = Math.ceil(Math.min(comp.duration, ins.outPoint) * fps - 1e-6) - f0;
+      var n = spanFrames;
       if (n > MAX_FRAMES) {
         n = MAX_FRAMES;
         truncated = true;
@@ -695,7 +697,8 @@
         scale: layerVec(ins, "ADBE Scale", t0Info),
         rotation: layerNum(ins, "ADBE Rotate Z", t0Info),
         frames: frames,
-        frames_truncated: truncated
+        frames_truncated: truncated,
+        span_frames: spanFrames
       },
       plate: brief(plate),
       plate_has_keylight: keylightOnPlate,

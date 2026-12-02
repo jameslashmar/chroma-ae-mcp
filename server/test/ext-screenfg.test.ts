@@ -963,6 +963,17 @@ describe("screenfg.jsx", () => {
     expect(info.insert.frames[0].c[0]).toEqual([16, 18]);
   });
 
+  it("reads the pins on the first 3000 frames of a longer insert, and says how long it runs", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    s.comp.duration = 400;
+    s.ins.outPoint = 400;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert.frames).toHaveLength(3000);
+    expect(info.insert.frames_truncated).toBe(true);
+    expect(info.insert.span_frames).toBe(4000);
+  });
+
   it("reads the insert's Rotation, Scale and Anchor Point on every frame they change on (transform_pin keys them)", () => {
     const s = fgScene();
     const { A } = s.hostLoad();
