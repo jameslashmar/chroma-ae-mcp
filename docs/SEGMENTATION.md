@@ -59,7 +59,7 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 - **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three). Then it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag the call is refused. Nothing is ever asked in After Effects or in the panel.
 - **What install does**, as a background job with steps and percentages (`status` follows it):
   1. Checks the platform, 8 GB of free space on the drive, on Windows the length of the folder's path ([below](#troubleshooting)), and the GPU (through `nvidia-smi`: name, memory, compute capability, driver).
-  2. Downloads uv 0.13.12 (Astral's Python installer; MIT or Apache-2.0) and checks its SHA-256.
+  2. Downloads uv 0.13.12 (a Python package manager; MIT or Apache-2.0) and checks its SHA-256.
   3. Installs a private CPython 3.12 (a python-build-standalone build) with `--no-registry --no-bin`. Nothing is registered system-wide: no PATH entry, no registry key, no entry for the `py` launcher.
   4. Makes a virtual environment and installs the packages from the lock file for this platform, every one pinned and checked against its hash: torch 2.11.0, transformers, numpy, pillow and what they need.
   5. Downloads the default model's weights from Hugging Face, at a pinned revision.
@@ -86,7 +86,7 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 - **SAM runs on this machine.** Frames, mattes and project data are never uploaded. A run cannot reach the network: the helper runs with Hugging Face's offline mode and its telemetry off (`HF_HUB_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`).
 - **The network is used only to install:** uv and Python from GitHub, the packages from download.pytorch.org and PyPI, the weights from huggingface.co. The requests ask for those files and carry nothing of your work. The SAM 2.1 weights are Apache-2.0 and ungated: no Hugging Face account or token is needed.
 - **Frames.** A run's frames go to `seg/jobs/<job id>/frames/` in the data folder. They are deleted as soon as the helper is done with them, whether the run worked, failed or was cancelled. A run cut short by closing After Effects can leave its frames there until later runs prune the job folders (the newest 5 are kept).
-- **What stays in the data folder.** For each of the last 5 runs, `stats.json` (numbers per frame) and `review.png`, which shows crops of your frames. `logs/worker.log` (rotated at 5 MB) and `logs/install.log` hold the helper's messages, with file paths that name your projects. Removing the helper deletes all of it.
+- **What stays in the data folder.** For each of the last 5 runs, `stats.json` (numbers per frame) and `review.png`, which shows crops of your frames. `logs/worker.log` (rotated at 5 MB) and `logs/install.log` hold the helper's and the install's messages, with file paths that name your projects. Removing the helper deletes all of it.
 - **What goes into your project.** The matte sequences in `Chroma/MCP/<project> plates/<name> seg/`, and the SEG layers. They are the project's files, and they stay when the helper is removed.
 
 ## Removal
@@ -131,7 +131,7 @@ For a studio that manages its own Python, or for development:
 - **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, under an arm held close.
 - **Neighbours.** Two objects that touch leave a band of 2-5 px between them that is in neither matte.
 - **Prompts.** Boxes and clicks only. Text prompts ("the woman in red") need SAM 3, which is gated on Hugging Face under Meta's SAM License. It is not in this release; it may come later, with your own Hugging Face token.
-- **Size of a run.** Up to 8 objects and 3000 frames. The render holds the After Effects queue for at most `max_seconds` (540 s) a call. A range that does not fit is refused with `render_budget`, which says how many frames would.
+- **Size of a run.** Up to 8 objects and 3000 frames. The render holds the After Effects queue for at most `max_seconds` (540 s) a call. A range that takes longer stops with `render_budget`, which says about how many frames fit in one call.
 - **The comp, not the footage.** SAM sees the comp as it renders, so switch off what covers the object (`hide_layers`). The SEG layer has the comp's size and frame rate and must stay as it was added: not moved, scaled, stretched, time-remapped, parented or 3D (`ae_occluder_matte` refuses it otherwise).
 - **A saved project.** The mattes are written beside it.
 - **A run lives in memory** until the panel restarts. A `job_id` from before a restart is unknown: start the run again.
