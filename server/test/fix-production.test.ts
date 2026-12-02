@@ -221,6 +221,8 @@ describe("versions.ts (C34, C82, C83)", () => {
     expect(notes.aside).toBeDefined();
     expect(fs.readFileSync(notes.aside!, "utf8")).toBe('{"entries":[{"item_id":1');
     expect(JSON.parse(fs.readFileSync(log, "utf8")).entries).toEqual([entry]);
+    // The temporary file is written beside the log (Chroma/MCP), so that is the folder to look in; nothing lands beside the .aep either.
+    expect(fs.readdirSync(path.dirname(log)).some((f) => f.endsWith(".tmp"))).toBe(false);
     expect(fs.readdirSync(root).some((f) => f.endsWith(".tmp"))).toBe(false);
     // A readable log is appended to and nothing is set aside.
     const again: { aside?: string } = {};

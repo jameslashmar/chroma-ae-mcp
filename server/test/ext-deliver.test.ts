@@ -1741,6 +1741,8 @@ describe("ae_deliver_step: a full delivery", () => {
     fs.mkdirSync(deliverPath(projectPath), { recursive: true });
     const saved = saveStore(projectPath, { version: 1, recipes: [], runs: [] });
     expect(saved.error).toBeDefined();
+    // The temporary file is written beside the record (Chroma/MCP), so that is the folder to look in; nothing lands beside the .aep either.
+    expect(fs.readdirSync(path.dirname(deliverPath(projectPath))).filter((n) => n.endsWith(".tmp"))).toEqual([]);
     expect(fs.readdirSync(path.dirname(projectPath)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
