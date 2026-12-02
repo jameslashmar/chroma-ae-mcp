@@ -1192,7 +1192,7 @@ async function compLease<T>(ctx: ToolContext, toolName: string, label: string, c
 }
 
 /** The region's track, resolved inside the lease and saved so a continued call uses the same one. */
-export async function resolveTrack(ctx: ToolContext, opId: string, info: HostInfo, track: unknown, refTime: number): Promise<PlanarTrack | null> {
+export async function resolveTrack(ctx: ToolContext, opId: string, info: Pick<HostInfo, "comp">, track: unknown, refTime: number): Promise<PlanarTrack | null> {
   if (track === undefined || track === null) return null;
   // A stored track is read, never written back here: the re-based copy below is a copy.
   const src = { ...(track as Record<string, unknown>), ref_time: refTime } as Parameters<typeof resolveTrackSource>[3];

@@ -406,6 +406,32 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
   return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
 }
 
+/**
+ * The clean look's sampled frames: every `every`th of `times` that the track places, each flagged when inside
+ * `cleanFrames` (null without them). Refuses (PlanarError) clean_frames that take in under 3 of them, and under 5 in
+ * all. `at` gives each sample's index in `times`.
+ *
+ * `max` (ae_segment, which samples a range of up to 3000 frames and holds each sample's pixels): at most that many,
+ * spread evenly; the ones inside clean_frames are kept first (up to half of `max`, spread), so the rule above still
+ * holds where sample_every alone would meet it.
+ */
+export function cleanLookSamples(times: number[], track: PlanarTrack | null, every: number, cleanFrames?: [number, number] | null, max?: number): { samples: number[]; at: number[]; cleanSet: boolean[] | null } {
+  let at = times.map((_, i) => i).filter((i) => i % every === 0 && hAt(track, times[i]));
+  const cf = cleanFrames ?? null;
+  const isClean = (t: number) => cf !== null && t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6;
+  if (max !== undefined && at.length > max) {
+    const spreadOf = (xs: number[], n: number) => (xs.length <= n ? xs : Array.from(new Set(Array.from({ length: n }, (_, k) => xs[n === 1 ? 0 : Math.round((k * (xs.length - 1)) / (n - 1))]))));
+    const clean = spreadOf(at.filter((i) => isClean(times[i])), Math.floor(max / 2));
+    const rest = spreadOf(at.filter((i) => !isClean(times[i])), max - clean.length);
+    at = [...clean, ...rest].sort((a, b) => a - b);
+  }
+  const samples = at.map((i) => times[i]);
+  const cleanSet = cf ? samples.map(isClean) : null;
+  if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
+  if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+  return { samples, at, cleanSet };
+}
+
 interface Prep {
   track: PlanarTrack;
   times: number[];
@@ -593,11 +619,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         if (!track) throw new PlanarError("bad_args", "A track is needed: the surface's look is carried by it.");
         const polyRef = regionPolygon(args.region) as Pt[];
         const refBox = boxOf(polyRef, 24, info.comp.width, info.comp.height);
-        const samples = plan.times.filter((_, i) => i % args.sample_every === 0).filter((t) => hAt(track, t));
-        const cf = args.clean_frames;
-        const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
-        if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
-        if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+        const { samples, cleanSet } = cleanLookSamples(plan.times, track, args.sample_every, args.clean_frames);
         const name = args.name ?? `${info.layer.name.replace(/ INSERT$/, "")} occluder`;
         const dir = path.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
         // The segmentation's files, checked before anything renders.
