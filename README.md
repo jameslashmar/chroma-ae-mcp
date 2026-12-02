@@ -34,7 +34,7 @@ This is an internal Chroma tool, not a consumer product.
 - **Look at motion**: render frames, tile them into contact sheets, graph a property's value and speed, and review a comp's animation the way an animator would, with ready easing fixes.
 - **Produce versions**: one comp per CSV/JSON row, social reframes to 16:9, 1:1, 4:5 and 9:16, assets dropped in a folder imported into a bin, and saved recipes ("skills") for house rigs and lower thirds.
 - **Track and key** inside AE: a sub-pixel point tracker and a measured green-screen key, with nothing extra installed.
-- **Composite**: track a plane with 1 to 8 points, stabilize a shot, remove something from it (a freeze, clone or filled-in clean plate, tracked back), make the patch match the shot's colour and grain, check it over time, replace a screen, and let masks and mattes follow a track. All of it is measured from rendered frames. Content-Aware Fill, Roto Brush and Mocha have no scripting; `docs/HANDOVER.md` says what is used instead.
+- **Composite**: track a plane with 1 to 8 points, stabilize a shot, remove something from it (a freeze, clone or filled-in clean plate, tracked back), make the patch match the shot's colour and grain, check it over time, replace a screen, and let masks and mattes follow a track. All of it is measured from rendered frames. A moving object (a hand, a person) gets its matte from SAM 2.1 run on this machine, in a helper installed only after you agree (about 5.9 GB on Windows with an NVIDIA GPU; nothing is uploaded; see [docs/SEGMENTATION.md](docs/SEGMENTATION.md)). Content-Aware Fill, Roto Brush (Object Matte in AE 2026 and 2027) and Mocha have no scripting; `docs/HANDOVER.md` says what is used instead.
 - **Look after the project**: make comps, tidy the Project panel, read and set Project Settings, find, check and replace fonts, find cuts in an edit, and hand the view back to the user (open, select, park the playhead).
 - **Build** layers of every kind, precomps, track mattes (AE 23+ layer mattes), shape contents, masks and text animators, align and distribute, and set hundreds of properties in one undo step.
 - **Work to sound**: render a comp's audio in the background and read its level, hits, tempo and beats; put markers or pulses on the beats; turn a transcript into VO markers.
@@ -178,7 +178,7 @@ Full details, including what can't be undone: [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Tools
 
-192 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
+192 tools (the last three, `ae_render_queue_render`, its status and `ae_layout_apply`, are not in the released 0.6.0), from reads and writes to planar tracking, object segmentation (SAM 2.1, run on this machine), captions (standards, QA, export and transcription), batch renders and delivery checks, plus Chroma's motion-director guidance and the `captions` guidance as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get five skills over MCP (`/chroma-ae:<skill>`), see [docs/SKILLS.md](docs/SKILLS.md). The full list: [docs/TOOLS.md](docs/TOOLS.md).
 
 **Other Chroma products.** Products such as Gulp publish their own actions and skills; chroma-ae finds them, lists them with `ae_products` and runs them with `ae_product_call`, with the same guard, checkpoint, queue, receipt and quarantine as its own writes, and serves their skills over MCP next to its own. The contract a product follows: [docs/PRODUCT-AUTOMATION.md](docs/PRODUCT-AUTOMATION.md).
 
@@ -220,7 +220,8 @@ Building, the dev install, releasing and QA are in [docs/DEVELOP.md](docs/DEVELO
 - `docs/TOOLS.md`: every tool by group, the motion guidance, and where the MCP keeps its files.
 - `docs/SKILLS.md`: the skills served over MCP (MCP 2026-07-28), how Claude Code loads them, and how to add one.
 - `docs/PRODUCT-AUTOMATION.md`: the contract between chroma-ae and other Chroma products (Gulp, VoxMark): their manifest, the CEP events, deadlines, write outcomes and skills.
-- `docs/SAFETY.md`: the safety model in full.
+- `docs/SAFETY.md`: the safety model in full, and the outside programs a tool may use, each only with your OK.
+- `docs/SEGMENTATION.md`: object segmentation with SAM 2.1: when to use it, installing and removing the helper, disk and GPU needs, privacy, limits and troubleshooting.
 - `docs/DEVELOP.md`: building, releasing and QA.
 - `docs/LIVE-EVIDENCE.md`: the live After Effects report every pull request that changes AE code must carry.
 - `docs/ROADMAP.md`: test status, open items and what each release added.
