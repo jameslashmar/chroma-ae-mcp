@@ -4657,7 +4657,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve11) {
+function isRecursive(inst, stack, resolve12) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -4667,7 +4667,7 @@ function isRecursive(inst, stack, resolve11) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve11);
+      const answer = isRecursive(child, stack, resolve12);
       if (answer > result)
         result = answer;
     }
@@ -4678,7 +4678,7 @@ function isRecursive(inst, stack, resolve11) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread2 && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve11) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve12) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -4742,7 +4742,7 @@ function isRecursive(inst, stack, resolve11) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve11 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve12 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -20653,7 +20653,7 @@ function emptyRow(over) {
 }
 function within(fn, ms) {
   if (hungFsCalls >= HUNG_FS_LIMIT) return Promise.resolve({ done: false });
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     let p;
     try {
       p = Promise.resolve(fn());
@@ -20670,19 +20670,19 @@ function within(fn, ms) {
       abandoned = true;
       hungFsCalls++;
       p.then(settled, settled);
-      resolve11({ done: false });
+      resolve12({ done: false });
       return;
     }
     const timer = setTimeout(() => {
       abandoned = true;
       hungFsCalls++;
-      resolve11({ done: false });
+      resolve12({ done: false });
     }, ms);
     p.then(
       (value) => {
         clearTimeout(timer);
         settled();
-        resolve11({ done: true, value });
+        resolve12({ done: true, value });
       },
       (err) => {
         clearTimeout(timer);
@@ -21448,22 +21448,22 @@ var init_jsx = __esm({
 // src/call-context.ts
 function requestFromClient(notify, method, params, timeoutMs) {
   const id = `chroma-srv-${++serverRequestSeq}`;
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     const timer = setTimeout(() => {
       waitingForClient.delete(id);
-      resolve11(null);
+      resolve12(null);
     }, timeoutMs);
     waitingForClient.set(id, (message) => {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve11(message);
+      resolve12(message);
     });
     try {
       notify({ jsonrpc: "2.0", id, method, params });
     } catch {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve11(null);
+      resolve12(null);
     }
   });
 }
@@ -21748,13 +21748,13 @@ var init_queue = __esm({
           return Promise.resolve(this.createLease(op, 0, null));
         }
         const behind = this.holder ?? this.waiting.find((w) => !w.done)?.op ?? "unknown";
-        return new Promise((resolve11, reject) => {
+        return new Promise((resolve12, reject) => {
           const waiter = {
             op,
             enqueuedAt: Date.now(),
             behind,
             done: false,
-            resolve: resolve11,
+            resolve: resolve12,
             reject,
             cleanup: () => {
             }
@@ -24876,9 +24876,9 @@ function locateProbe() {
   }
   return null;
 }
-function execText(file2, args) {
-  return new Promise((resolve11) => {
-    (0, import_node_child_process.execFile)(file2, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve11(typeof stdout === "string" ? stdout : ""));
+function execText(file2, args, timeoutMs = PROBE_TIMEOUT_MS) {
+  return new Promise((resolve12) => {
+    (0, import_node_child_process.execFile)(file2, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve12(typeof stdout === "string" ? stdout : ""));
   });
 }
 function parseProbeOutput(text) {
@@ -24912,15 +24912,15 @@ function parsePsOutput(text, pattern) {
   }
   return processes;
 }
-async function defaultRun(platform) {
+async function defaultRun(platform, timeoutMs = PROBE_TIMEOUT_MS) {
   const pattern = [...GPU_HEAVY_APPS.map((a) => a.match.source), AE_PROCESSES.source].join("|");
   if (platform === "win32") {
     const script = locateProbe();
     if (!script) return null;
-    return parseProbeOutput(await execText(powershellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Pattern", pattern]));
+    return parseProbeOutput(await resourceDeps.exec(powershellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Pattern", pattern], timeoutMs));
   }
   if (platform === "darwin") {
-    return { ok: true, counters: false, adapters: [], totals: [], processes: parsePsOutput(await execText("ps", ["-axo", "pid=,comm="]), new RegExp(pattern, "i")) };
+    return { ok: true, counters: false, adapters: [], totals: [], processes: parsePsOutput(await resourceDeps.exec("ps", ["-axo", "pid=,comm="], timeoutMs), new RegExp(pattern, "i")) };
   }
   return null;
 }
@@ -24937,8 +24937,8 @@ async function readResources() {
         let timer;
         const raw = await Promise.race([
           resourceDeps.run(platform).catch(() => null),
-          new Promise((resolve11) => {
-            timer = setTimeout(() => resolve11(null), PROBE_TIMEOUT_MS + 500);
+          new Promise((resolve12) => {
+            timer = setTimeout(() => resolve12(null), PROBE_TIMEOUT_MS + 500);
           })
         ]);
         if (timer) clearTimeout(timer);
@@ -25014,7 +25014,8 @@ var init_system_resources = __esm({
     resourceDeps = {
       run: defaultRun,
       now: () => Date.now(),
-      platform: () => process.platform
+      platform: () => process.platform,
+      exec: execText
     };
     cached2 = null;
     inflight = null;
@@ -25032,7 +25033,7 @@ function waitForChange(opts) {
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1e3;
   const tickMs = opts.tickMs ?? WAIT_TICK_MS;
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     let timer = null;
     let unsubscribe = null;
     let done = false;
@@ -25045,7 +25046,7 @@ function waitForChange(opts) {
         unsubscribe?.();
       } catch {
       }
-      resolve11({ waited_ms: Math.max(0, Date.now() - started), changed });
+      resolve12({ waited_ms: Math.max(0, Date.now() - started), changed });
     };
     const arm = () => {
       if (done) return;
@@ -25491,10 +25492,10 @@ function selectWholeQueue(read3) {
   };
 }
 function execFileText(file2, args, timeoutMs) {
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     const cp = childProcess.execFile(file2, args, { windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) reject(err);
-      else resolve11(String(stdout));
+      else resolve12(String(stdout));
     });
     try {
       cp.stdin?.end();
@@ -28353,7 +28354,7 @@ var init_mutate = __esm({
         "Property path from the layer root (e.g. ['Transform', 'Opacity'] or ['ADBE Transform Group', 'ADBE Opacity']). A number is a 1-based index inside an indexed group (masks, effects, shape contents), as ae_status detail gives when two siblings share a name."
       ),
       value: external_exports.unknown().optional().describe(
-        "Static value to set on the property (when not keyframed; on a keyframed property it sets a key at the comp's current time). Numbers for a one-dimensional property, [x, y] / [x, y, z] arrays for the others, [r, g, b] or [r, g, b, a] (0-1) for a colour: the count and the property's min/max are checked before anything changes. Source Text takes a string or { text, font (PostScript name), fontSize, fillColor, justification }, justification being 'left', 'center', 'right', 'full_left', 'full_center', 'full_right' or 'full'; the other TextDocument enum fields (fontCapsOption, fontBaselineOption, autoKernType, lineJoinType, direction, ...) also go by the names ae_get_layer_props reads back, and an unknown name is refused with the list. A mask or shape path (ADBE Mask Shape, ADBE Vector Shape) takes { vertices: [[x, y], ...], inTangents?: [[x, y], ...], outTangents?: [[x, y], ...], closed?: boolean } (missing tangents are zeros; every path key needs the same vertex count; ae_path_write keeps feather points and can change the vertex count). A marker is written as a keyframe: keyframes: [{ time, value: { comment, duration?, chapter?, url?, frameTarget?, cuePointName?, label?, protectedRegion?, params? } }]."
+        "Static value to set on the property (when not keyframed; on a keyframed property it sets a key at the comp's current time). Numbers for a one-dimensional property, [x, y] / [x, y, z] arrays for the others, [r, g, b] or [r, g, b, a] (0-1) for a colour: the count and the property's min/max are checked before anything changes. Source Text takes a string or { text, font (PostScript name), fontSize, fillColor, justification }, justification being 'left', 'center', 'right', 'full_left', 'full_center', 'full_right' or 'full'; what it leaves out keeps the document's value (in a key, the document's at the key's time); the other TextDocument enum fields (fontCapsOption, fontBaselineOption, autoKernType, lineJoinType, direction, ...) also go by the names ae_get_layer_props reads back, and an unknown name is refused with the list. A mask or shape path (ADBE Mask Shape, ADBE Vector Shape) takes { vertices: [[x, y], ...], inTangents?: [[x, y], ...], outTangents?: [[x, y], ...], closed?: boolean } (missing tangents are zeros; every path key needs the same vertex count; ae_path_write keeps feather points and can change the vertex count). A marker is written as a keyframe: keyframes: [{ time, value: { comment, duration?, chapter?, url?, frameTarget?, cuePointName?, label?, protectedRegion?, params? } }]."
       ),
       keyframes: external_exports.array(KeyframeItemSchema).optional().describe("Keyframes to set on the property."),
       expression: external_exports.string().optional().describe("Expression string to assign to the property. The read-back evaluates it once and reports `expression_error` (a non-empty one is a receipt mismatch)."),
@@ -28514,7 +28515,7 @@ var init_mutate = __esm({
       },
       {
         name: "ae_set_property",
-        description: "Mutate a layer property's value, keyframes, or expression within one undo group, guarded by `expect`, and verified by a separate read-back evalScript receipt. Everything that can fail is checked before the undo group opens: the value's dimension count and the property's min/max, a path value's shape, a marker written as a plain value, separated dimensions (write the X/Y followers), a font that is not installed (refused with near matches unless allow_substitute), a Source Text enum name (justification and the like) it does not know, and path keys with different vertex counts. For paths use { vertices, inTangents?, outTangents?, closed? } (see `value`); for markers use keyframes. An expression is evaluated once in the read-back: `expression_error` carries After Effects' message and a non-empty one is a receipt mismatch, and so is an assigned expression that reads back as switched off, even with no error text. `expression_enabled` switches an expression on or off. Read what a property accepts first with ae_get_layer_props meta: true (value type, units, min, max, separation, dropdown items). " + AGENT_SAFETY_GUIDANCE,
+        description: "Mutate a layer property's value, keyframes, or expression within one undo group, guarded by `expect`, and verified by a separate read-back evalScript receipt. Everything that can fail is checked before the undo group opens: the value's dimension count and the property's min/max, a path value's shape, a marker written as a plain value, separated dimensions (write the X/Y followers), a font that is not installed (refused with near matches unless allow_substitute), a Source Text enum name (justification and the like) it does not know or a change ae_set_text refuses (a composer other than universal, box fields on point text, a height auto fit off the top alignment), and path keys with different vertex counts. For paths use { vertices, inTangents?, outTangents?, closed? } (see `value`); for markers use keyframes. An expression is evaluated once in the read-back: `expression_error` carries After Effects' message and a non-empty one is a receipt mismatch, and so is an assigned expression that reads back as switched off, even with no error text. `expression_enabled` switches an expression on or off. Read what a property accepts first with ae_get_layer_props meta: true (value type, units, min, max, separation, dropdown items). " + AGENT_SAFETY_GUIDANCE,
         schema: AeSetPropertySchema,
         handler: async (args, ctx) => {
           ctx.quarantine.assertClear();
@@ -29885,6 +29886,22 @@ var init_assets2 = __esm({
   }
 });
 
+// src/arg-issues.ts
+function argIssues(issues) {
+  const wrongType = new Set(issues.filter((i) => i.code === "invalid_type").map((i) => pathKey(i.path)));
+  return issues.filter((i) => !((i.code === "too_big" || i.code === "too_small") && wrongType.has(pathKey(i.path))));
+}
+function formatArgIssues(issues) {
+  return argIssues(issues).map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+}
+var pathKey;
+var init_arg_issues = __esm({
+  "src/arg-issues.ts"() {
+    "use strict";
+    pathKey = (p) => p.map(String).join("\0");
+  }
+});
+
 // src/guidance/content.generated.ts
 var SKILL_TEXT, MCP_SKILLS, GUIDANCE_FILES, CAPTIONS_GUIDANCE_FILES;
 var init_content_generated = __esm({
@@ -29907,7 +29924,7 @@ var init_content_generated = __esm({
         "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
         "SKILL.md": "---\nname: captions\ndescription: \"Make, check and ship captions and subtitles that meet a published standard: transcribe, chunk, time, break lines, style, QA and export. Use for captions, subtitles, SDH, closed captions, open captions, burn-in, SRT, VTT, WebVTT, TTML, IMSC, SCC, karaoke captions, word highlight, kinetic captions, social captions, TikTok / Reels / Shorts captions, transcript, transcribe, Whisper, ElevenLabs Scribe, reading speed, cps, line breaks, caption QA, safe zone, Netflix / BBC / DCMP / Ofcom standards, accessibility and WCAG, in After Effects (chroma-ae MCP), Premiere, Remotion, HyperFrames or any other tool. Trigger phrases: 'add captions', 'subtitle this', 'caption this reel', 'burn in subtitles', 'make an SRT', 'check these captions', 'too fast to read', 'TikTok captions', 'word by word captions', 'accessible captions'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Captions\n\nOne skill for turning speech into captions that people can read, from a transcript to a delivered\nfile. The rules are numbers from published guides, so a caption can be measured, not admired.\nWritten in Chroma's own words; sources and licences are in `NOTICE.md`.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Which limits apply; sources and links | `references/standards.md` |\n| Chunking, timing, gaps, line breaks, shot changes | `references/timing-and-breaks.md` |\n| Sound events, speakers, colours, music, contrast | `references/sdh-and-speakers.md` |\n| 9:16 reels, shorts, word highlight, platform zones | `references/social-and-platforms.md` |\n| Transcribing, Whisper and Scribe failure modes, clean-up | `references/asr.md` |\n| SRT, WebVTT, TTML/IMSC, SCC, sidecars, After Effects limits | `references/formats.md` |\n| Doing it with the chroma-ae MCP tools, Remotion, HyperFrames | `references/chroma-ae-workflow.md` |\n\nFor motion rules around captions (beats, keeping them out of the action), see\n`chroma-motion-director` (`references/sound-and-captions.md`). This skill owns the caption rules.\n\n## Pick the destination first\n\nNo target means no answer to \"are these captions OK?\". Ask, or state the default you used.\n\n| Destination | Standard | Notes |\n|---|---|---|\n| Netflix, streaming, most online video | Netflix English (adult) | the default when nothing is named |\n| Children's programmes | Netflix English (children's) | 17 cps instead of 20 |\n| UK broadcast and iPlayer-style delivery | BBC | words per minute, 37 characters broadcast |\n| US education, training, e-learning | DCMP Captioning Key | 32 characters, slower rates |\n| 9:16 social (TikTok, Reels, Shorts) | house social preset | short chunks, platform safe zones |\n| Legal or accessibility claim | WCAG 2.x plus the above | 1.2.2 (A) prerecorded, 1.2.4 (AA) live |\n\n## Key numbers\n\n| Rule | Netflix adult | Netflix kids | BBC | DCMP |\n|---|---|---|---|---|\n| Reading speed | 20 cps | 17 cps | 160-180 wpm (about 0.33 s a word) | 130-160 wpm by level |\n| Characters per line | 42 | 42 | 37 broadcast; online 68% of a 16:9 frame | 32 |\n| Lines | 2 | 2 | 2 | 2 |\n| Shortest caption | 20 frames at 24 fps (5/6 s) | same | not fixed | 40 frames |\n| Longest caption | 7 s | 7 s | not fixed | 6 s |\n| Gap between captions | 2 frames minimum | same | if a pause is left, 1 s or more (1.5 s better) | not fixed |\n\nFull table with links: `references/standards.md`.\n\nAlways:\n- Appear on speech onset (or a frame or two before); linger about 0.5 s after speech where space allows.\n- Two lines at most, bottom-heavy (the lower line longer) when both are needed.\n- Break at grammar, not at the character count (`references/timing-and-breaks.md`).\n- Colour is never the only cue for a speaker (colour-blind viewers, monochrome sets).\n- Text contrast 4.5:1 or better; a black box behind the text at 60% opacity or more (75% over busy footage).\n- Ship a plain sidecar (SRT or VTT) next to any burned-in version.\n- Review every name, number and brand word by eye. Speech-to-text gets them wrong with confidence.\n\n## The workflow\n\nSeven steps. In After Effects each maps to a chroma-ae tool (`references/chroma-ae-workflow.md`).\n\n1. **Destination and style.** Standard preset, caption kind (subtitle-style, phrase chunks, single\n   word), language, SDH or dialogue only.\n2. **Transcribe, or take the client's file.** Transcribing with Scribe sends the audio to a\n   third-party service: ask first. A supplied SRT or VTT skips this step.\n3. **Read the transcript.** Invented lines over silence or music, wrong language, lost\n   punctuation, names. Fix before chunking, not after (`references/asr.md`).\n4. **Plan against the standard, with cut times.** Chunk, break, time, merge, then list what\n   changed and what still violates. Give the planner the shot changes so it can respect them.\n5. **Review the plan.** Read the change list and every violation. A violation that retiming\n   cannot fix is a rewording decision for a human; never silently cut the speaker's words.\n6. **Write the captions** into the comp (layers, one layer, per word, or a template), inside the\n   platform safe zones, with a backing box if the footage is busy.\n7. **Check, export, look.** Read them back, lint against the standard again, export the sidecar,\n   then look at frames (first caption, a two-line caption, the fastest caption, a cut, the last\n   caption) at phone width. Say which checks were measured and which were only looked at.\n\n## Chunking modes\n\n| Mode | Shape | Use for | Avoid for |\n|---|---|---|---|\n| Subtitle-style | 1-2 lines, a full phrase, standard limits | dialogue, interviews, anything going to a platform or broadcaster | nothing; the safe default |\n| Phrase chunks | 2-4 words at a time, capped with `max_words` | punchy social edits, product films, explainers | fast speech with long sentences |\n| Single word | one word at a time | very short hooks and slogans (under about 8 words) | anything longer; fast speech |\n\nSingle-word display hurts comprehension: no word lands next to its neighbours, viewers who read\nahead lose the line, and fast speech flashes words for under 8 frames. Two to four words is the\nworking minimum for speech. Merge any word shorter than 8 frames into its neighbour. Keep numbers\nwith their units (\"40 per cent\", \"3 million\") and names together. Start a word highlight a frame\nor two early so it reads as in sync, not late.\n\n## Common mistakes\n\n- Using 42 characters per line for 9:16 social; a portrait phone line holds about 25 (`references/social-and-platforms.md`).\n- Burning in with no sidecar. Nobody can then fix a typo, translate, or search the text.\n- Trusting word timestamps to the frame; they drift 50-100 ms.\n- Ending a line on \"the\", \"of\", \"and\", \"to\", \"I\", or splitting a first name from its surname.\n- Captions over the platform UI (bottom 660-672 px, right-hand button column on 1080x1920).\n- Red and green speaker colours with no label.\n- Fitting the reading speed but ignoring the cut: a caption that straddles a shot change by two frames flashes.\n",
         "references/asr.md": '# Speech to text\n\n## Which tool\n\n- `ae_transcribe` uses ElevenLabs Scribe. It uploads the audio to a third-party service. For\n  client audio, ask first, then pass `confirm_upload: true`.\n- Whisper (local, open) keeps audio on the machine. Choose it for confidential work.\n- A client-supplied SRT or VTT is better than either; use it and skip transcription.\n\n## Failure modes (read the transcript before using it)\n\n| Failure | Sign | Response |\n|---|---|---|\n| Invented text over silence or music (hallucination) | "Thank you.", "Thanks for watching", repeated lines, words starting inside a silent tail | drop words starting inside silence below about -35 dB for 0.6 s or more (`cleanup`) |\n| `.en` models translating non-English audio | English output for foreign speech | use a multilingual model and set the language |\n| Word timestamp drift | words 50-100 ms off the audio | nudge the whole track; do not trust the frame |\n| Word-level output loses punctuation and casing | a stream of lowercase words | restore from sentence-level output or a script, then chunk |\n| Music-note tokens | more than 20% of tokens are note symbols or `?` blocks | retry with a different or larger model, or take lyrics from the person |\n| Unspaced scripts (Chinese, Japanese) | a whole sentence as one word, wrong script | split into short phrases and spread the time by character count; check characters |\n| Names, numbers, brands | confident but wrong | always review by eye |\n| Speaker labels | missing or swapped | add by hand for SDH |\n\n## Clean-up options\n\n`ae_captions_plan` takes a `cleanup` option to drop non-word tokens, drop words inside trailing\nsilence, and merge fragments, and reports what it removed in the `CleanupReport`. It does not\ncheck spelling or meaning.\n\n## Review pass\n\nWatch it once with sound at normal speed with the captions on. Note: every proper name, every\nnumber, every place the caption disagrees with what was said, every caption on screen over music\nor silence. Fix the transcript, then plan.\n',
-        "references/chroma-ae-workflow.md": '# Doing it with the chroma-ae MCP tools\n\nTool names are exact. Read each tool\'s own description for its full input shape; this page\nsays when to use which.\n\n| Tool | Does |\n|---|---|\n| `ae_transcribe` | ElevenLabs Scribe word-level transcript of a comp\'s audio (rendered in the background) or an audio/video file. Uploads client audio to a third-party US service: ask first, then `confirm_upload: true`. Returns `transcript_path` and `offset` for the planner |\n| `ae_captions_plan` | chunks, breaks and times words against a standard; returns the plan, the `changes` and the `violations`. Writes nothing |\n| `ae_detect_cuts` | finds shot changes; `mode: "list"` returns the cut times for `cut_times` |\n| `ae_captions` | writes captions to the comp (guarded, one undo step) |\n| `ae_captions_read` | reads existing captions back: text, timing, extents against the safe area |\n| `ae_captions_qa` | lints an SRT/VTT file, a plan or the caption layers against a standard |\n| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default next to the project |\n| `ae_export_mogrt` | exports a template comp (from `ae_captions` `make_template`) as a .mogrt for Premiere |\n\n## ae_captions_plan options (ae_captions takes the same)\n\n| Option | Values and use |\n|---|---|\n| `standard` | `netflix_adult`, `netflix_kids`, `bbc`, `dcmp`, `social_9x16`: sets the limits and turns on fixing |\n| `fix` | default true with a standard: extend, then merge, then split; `false` only reports |\n| `min_gap_frames`, `close_gaps_under` | gap rules (default 2 frames; gaps under 0.5 s close to 2 frames) |\n| `cut_times` | shot changes from `ae_detect_cuts` (comp seconds); in/out times respect them |\n| `cleanup` | `drop_after_s`, `drop_music_tokens`, `min_word_s`, `remove_fillers`, `remove_stutters`, `glossary`, `case`, `strip_punctuation` |\n| `max_words` | cap on words per caption (phrase chunks) |\n| `single_word` | one word at a time (hooks only); short words merge, names and numbers stay whole |\n| `highlight_lead_frames` | how many frames early a word highlight starts (default 1) |\n| `speaker_style` | `color` (BBC order), `hyphen` (two speakers, one caption), `label` (`NAME: `); `speaker_names`, `speaker_colors` |\n| `accessibility` | never colour alone: adds a label at each speaker change when `speaker_style` is `color` |\n| `sdh` | `sound_events` (default on: `[laughter]` captions from ElevenLabs audio events), `lyric_ranges` (italic, music notes) |\n| `transcript.offset` | the `offset` that `ae_transcribe` returns |\n\n## ae_captions modes\n\n| `mode` | Result | Use for |\n|---|---|---|\n| `layers` | one text layer per caption | most work; easy to edit and animate per caption |\n| `single` | one text layer whose text changes over time | clean timeline, simple styles |\n| `words` | one layer per word, laid out as the caption; words build on as spoken | per-word animation |\n| `template` | one instance per caption of an Essential Graphics template comp, its fields (e.g. "Line 1", "Line 2") filled | brand-styled designs |\n\nOther options: `platform` (`reels_9_16` = safe on all three apps, the 9:16 default; `tiktok_9_16`,\n`instagram_reels_9_16`, `youtube_shorts_9_16`), `parent_to_null` (one null moves the whole set),\n`precompose`, `match: "time"` (update existing captions by time instead of by name), `highlight`\n(the current word), `look` (`pop`, `pill_slide`, `fill_sweep`, with `look_options`), `box` (the\nbacking box; 60% opacity or more), and `make_template` (a styled caption comp with Essential\nGraphics controllers, then `ae_save` and `ae_export_mogrt` for Premiere).\n\n## Recommended workflow\n\n1. `ae_transcribe` (after asking) or take the client\'s SRT.\n2. Read the transcript; fix the problems in `asr.md`.\n3. `ae_detect_cuts` with `mode: list` to get `cut_times`.\n4. `ae_captions_plan` with a standard, `cut_times`, `cleanup`, and the chunking options.\n5. Read the changes and the violations. Decide the rewordings a human has to make.\n6. `ae_captions` to write (layers, single, words or template), with the platform zone and box.\n7. `ae_captions_read` to confirm what is in the comp, then `ae_captions_qa` against the standard.\n8. `ae_captions_export` for the SRT or VTT sidecar.\n9. Look at frames: `ae_contact_sheet` or `ae_snapshot_frame` at the first caption, the busiest,\n   a cut, and the last. Check at phone width.\n\n## Other tools\n\n- Remotion: `@remotion/captions` defines a `Caption` type and parsers; `createTikTokStyleCaptions`\n  groups words into pages that switch on a time window (a combine-tokens-within-milliseconds\n  setting controls chunk size). See the [Remotion captions docs](https://www.remotion.dev/docs/captions)\n  and the `remotion-captions` skill. It does not enforce a broadcast standard; run the numbers\n  from this skill over its output.\n- HyperFrames ([heygen-com/hyperframes](https://github.com/heygen-com/hyperframes), Apache-2.0)\n  has a `transcribe` command that writes word timings (and `--to srt` or `--to vtt` sidecars) and a\n  caption-style registry. Its default model translates non-English speech to English; pass the\n  model and language explicitly (`asr.md`).\n',
+        "references/chroma-ae-workflow.md": '# Doing it with the chroma-ae MCP tools\n\nTool names are exact. Read each tool\'s own description for its full input shape; this page\nsays when to use which.\n\n| Tool | Does |\n|---|---|\n| `ae_transcribe` | ElevenLabs Scribe word-level transcript of a comp\'s audio (rendered in the background) or an audio/video file. Uploads client audio to a third-party US service: ask first, then `confirm_upload: true`. Returns `transcript_path` and `offset` for the planner |\n| `ae_captions_plan` | chunks, breaks and times words against a standard; returns the plan, the `changes` and the `violations`. Writes nothing |\n| `ae_detect_cuts` | finds shot changes; `mode: "list"` returns the cut times for `cut_times` |\n| `ae_captions` | writes captions to the comp (guarded, one undo step) |\n| `ae_captions_read` | reads existing captions back: text, timing, extents against the safe area |\n| `ae_captions_qa` | lints an SRT/VTT file, a plan or the caption layers against a standard |\n| `ae_captions_export` | writes an SRT, VTT or TTML sidecar, by default in `Chroma/MCP/<project> captions/` in the project\'s folder |\n| `ae_export_mogrt` | exports a template comp (from `ae_captions` `make_template`) as a .mogrt for Premiere |\n\n## ae_captions_plan options (ae_captions takes the same)\n\n| Option | Values and use |\n|---|---|\n| `standard` | `netflix_adult`, `netflix_kids`, `bbc`, `dcmp`, `social_9x16`: sets the limits and turns on fixing |\n| `fix` | default true with a standard: extend, then merge, then split; `false` only reports |\n| `min_gap_frames`, `close_gaps_under` | gap rules (default 2 frames; gaps under 0.5 s close to 2 frames) |\n| `cut_times` | shot changes from `ae_detect_cuts` (comp seconds); in/out times respect them |\n| `cleanup` | `drop_after_s`, `drop_music_tokens`, `min_word_s`, `remove_fillers`, `remove_stutters`, `glossary`, `case`, `strip_punctuation` |\n| `max_words` | cap on words per caption (phrase chunks) |\n| `single_word` | one word at a time (hooks only); short words merge, names and numbers stay whole |\n| `highlight_lead_frames` | how many frames early a word highlight starts (default 1) |\n| `speaker_style` | `color` (BBC order), `hyphen` (two speakers, one caption), `label` (`NAME: `); `speaker_names`, `speaker_colors` |\n| `accessibility` | never colour alone: adds a label at each speaker change when `speaker_style` is `color` |\n| `sdh` | `sound_events` (default on: `[laughter]` captions from ElevenLabs audio events), `lyric_ranges` (italic, music notes) |\n| `transcript.offset` | the `offset` that `ae_transcribe` returns |\n\n## ae_captions modes\n\n| `mode` | Result | Use for |\n|---|---|---|\n| `layers` | one text layer per caption | most work; easy to edit and animate per caption |\n| `single` | one text layer whose text changes over time | clean timeline, simple styles |\n| `words` | one layer per word, laid out as the caption; words build on as spoken | per-word animation |\n| `template` | one instance per caption of an Essential Graphics template comp, its fields (e.g. "Line 1", "Line 2") filled | brand-styled designs |\n\nOther options: `platform` (`reels_9_16` = safe on all three apps, the 9:16 default; `tiktok_9_16`,\n`instagram_reels_9_16`, `youtube_shorts_9_16`), `parent_to_null` (one null moves the whole set),\n`precompose`, `match: "time"` (update existing captions by time instead of by name), `highlight`\n(the current word), `look` (`pop`, `pill_slide`, `fill_sweep`, with `look_options`), `box` (the\nbacking box; 60% opacity or more), and `make_template` (a styled caption comp with Essential\nGraphics controllers, then `ae_save` and `ae_export_mogrt` for Premiere).\n\n## Recommended workflow\n\n1. `ae_transcribe` (after asking) or take the client\'s SRT.\n2. Read the transcript; fix the problems in `asr.md`.\n3. `ae_detect_cuts` with `mode: list` to get `cut_times`.\n4. `ae_captions_plan` with a standard, `cut_times`, `cleanup`, and the chunking options.\n5. Read the changes and the violations. Decide the rewordings a human has to make.\n6. `ae_captions` to write (layers, single, words or template), with the platform zone and box.\n7. `ae_captions_read` to confirm what is in the comp, then `ae_captions_qa` against the standard.\n8. `ae_captions_export` for the SRT or VTT sidecar.\n9. Look at frames: `ae_contact_sheet` or `ae_snapshot_frame` at the first caption, the busiest,\n   a cut, and the last. Check at phone width.\n\n## Other tools\n\n- Remotion: `@remotion/captions` defines a `Caption` type and parsers; `createTikTokStyleCaptions`\n  groups words into pages that switch on a time window (a combine-tokens-within-milliseconds\n  setting controls chunk size). See the [Remotion captions docs](https://www.remotion.dev/docs/captions)\n  and the `remotion-captions` skill. It does not enforce a broadcast standard; run the numbers\n  from this skill over its output.\n- HyperFrames ([heygen-com/hyperframes](https://github.com/heygen-com/hyperframes), Apache-2.0)\n  has a `transcribe` command that writes word timings (and `--to srt` or `--to vtt` sidecars) and a\n  caption-style registry. Its default model translates non-English speech to English; pass the\n  model and language explicitly (`asr.md`).\n',
         "references/formats.md": "# File formats\n\nAlways ship a plain sidecar next to a burned-in version. It can be fixed, translated, searched\nand read by assistive tech. The burned-in file cannot.\n\n| Format | Use | Gotchas |\n|---|---|---|\n| SRT | the universal sidecar | see below |\n| WebVTT (.vtt) | web video, HTML5 `<track>` | see below |\n| TTML / IMSC | broadcast and streaming delivery | see below |\n| SCC (CEA-608) | US broadcast and legacy | see below |\n\n## SRT\n\n- Numbered cues, a timecode line, text, a blank line.\n- Timecode `00:00:01,000 --> 00:00:03,500`: a comma before the milliseconds.\n- UTF-8 (no byte-order mark if the player is picky).\n- No styling standard. `<i>` works in many players but is not part of the format; test the\n  target. Colours and positions do not travel.\n- Cue numbers must run in order, times must not go backwards.\n\n## WebVTT\n\n- First line `WEBVTT`, then a blank line.\n- Timecode with a period: `00:00:01.000 --> 00:00:03.500`; hours may be dropped.\n- Cue settings after the times: `line`, `position`, `align`, `size`.\n- `<v Name>` voice spans identify speakers; `<i>`, `<b>`, `<c.class>` allowed.\n- Style with `::cue` CSS. Support differs by player.\n- `NOTE` blocks are comments.\n\n## TTML and IMSC\n\n- XML. Regions use `tts:origin` and `tts:extent` in percent, so they scale with the frame.\n- `ttp:timeBase` (media, smpte); `ttp:frameRate` for frame timing; check the profile\n  (IMSC1 text or image) the receiver needs.\n- Styles are explicit in the file; BBC's guide gives the EBU-TT-D details for online delivery.\n- A schema-valid file can still be rejected by a platform's own checker.\n\n## SCC (CEA-608)\n\n- Frame-based timecode, usually 29.97 drop-frame (semicolon before frames).\n- 32 columns by 15 rows on screen; for pop-on captions, 2-4 lines are usable in practice.\n- Heavy character restrictions; no full Unicode. Treat it as a delivery conversion, not an\n  authoring format.\n\n## After Effects\n\nAfter Effects has no native SRT or VTT import. The chroma-ae MCP parses transcripts in Node\n(`ae_captions` takes cues; `ae_captions_read` gives them back) and builds text layers. A caption\nset in After Effects can be exported again as SRT, VTT or TTML with `ae_captions_export`. For\nPremiere, `ae_export_mogrt` makes a caption template; Premiere's own caption track takes\nSRT or VTT.\n",
         "references/sdh-and-speakers.md": "# SDH, speakers and contrast\n\nSDH (subtitles for the deaf and hard of hearing) adds what the ear gets and the eye does not.\nPlain captions carry dialogue only. State which you are making.\n\n## Sound events\n\n- In square brackets, lower case: [door slams], [phone buzzing], [applause].\n- Only sounds that matter to the story or the mood. Not every footstep.\n- Put it on its own caption or its own line, timed to the sound.\n- Off-screen speech: the speaker's name in brackets before it, or a colour, plus position if\n  the format allows. Narrator: [Narrator] or the narrator colour.\n- Tone only where the words do not carry it: [sarcastically], [whispering].\n- Do not describe the picture.\n\n## Music\n\n- Song lyrics: italic, with a music note (a note symbol) at the start of each caption and at the\n  end of the last line of the lyric.\n- Instrumental that matters: [tense music] or [upbeat music playing].\n- Silence that matters: [silence]. Rare.\n\n## Speakers\n\n- Two people in one caption: a hyphen at the start of each line, one speaker per line.\n- A new speaker starts a new caption where it can, so the colour or label change is clear.\n- Name labels (\"MARCUS:\") on first appearance when the speaker is off-screen or unclear.\n\n### Speaker colours\n\nBBC's order for identifying speakers is white first, then yellow, cyan, green:\n\n| Order | Colour | Hex |\n|---|---|---|\n| 1 | white | #FFFFFF |\n| 2 | yellow | #FFFF00 |\n| 3 | cyan | #00FFFF |\n| 4 | green | #00FF00 |\n\nBy BBC convention a narrator takes yellow. Reuse a colour for the same person through the whole\npiece.\n\nColour must never be the only cue. About 1 man in 12 has a colour-vision deficiency, and many\nplayers and monochrome displays drop colour. Pair every colour with a label, a hyphen, or a\nposition. Chroma's `speaker_style` option in `ae_captions_plan` takes a colour, label or dash\nstyle; for accessibility work use a combination.\n\n## Contrast\n\nText against its background: 4.5:1 or better (WCAG 1.4.3; large text 3:1). Over moving footage,\nput a box behind the text rather than hoping the picture behaves.\n\nWhite text over a black box, WCAG contrast ratio by box opacity. Computed with the WCAG\nluminance formula for a pure white backdrop behind the box, which is the worst case (a bright\nsky or a white wall):\n\n| Box opacity | Contrast | Verdict |\n|---|---|---|\n| 50% | about 4.0:1 | fails 4.5:1 |\n| 60% | about 5.7:1 | passes |\n| 75% | about 10.4:1 | passes with margin |\n\nOver a mid-tone image (a mid-grey around sRGB 128), the same boxes score higher: 50% gives\nabout 10.4:1, so the table is a conservative guide. In practice, the box is not the only\nvariable: the picture changes under it. Use 60% as the floor and 75% for busy or bright\nfootage. A box also makes captions readable for viewers with low vision. Outline plus drop\nshadow with no box usually fails over bright areas.\n\nThe box covers the text block plus padding. Do not stretch it to full width: it hides picture.\n",
         "references/social-and-platforms.md": "# Social and 9:16\n\nSocial captions are read on a phone, in a hurry, often with the sound off. They keep the\ntiming and break rules, with shorter lines and bigger text.\n\n## Defaults for 9:16\n\n- Phrase chunks of 2-4 words. Single words only for a short hook.\n- A portrait line holds about 25 characters at BBC's guide (37 in a 75% 16:9 frame is about 25 in\n  a 90% portrait frame). Do not use 42.\n- Large type: 60-80 px on a 1080 x 1920 frame at minimum; check at 360 px wide.\n- Two lines at most; one usually.\n- Put a box or heavy outline behind the text (contrast rules in `sdh-and-speakers.md`).\n- Highlight the current word with colour or scale of at most about 10%; start it a frame or two\n  early. Avoid bounce on every word: it tires the eye and fights the speaker's face.\n- Keep it off the speaker's mouth and eyes, and away from important graphics.\n\n## Platform UI zones (1080 x 1920), approximate\n\nThese are the areas the apps cover with their own buttons and text. They come from ad specs\nand third-party templates, not from the platforms' documentation; apps change their UI, so\nre-check once a year.\n\n| Platform | Top | Bottom | Left | Right |\n|---|---|---|---|---|\n| YouTube Shorts | 288 | 672 | 48 | 192 |\n| Instagram Reels | 269 | 672 | 65 | 65 |\n| TikTok | 240 | 660 | 120 | 120, widening to about 300 below y 840 |\n\nSafe on all three: x 120-888, y 288-1248. Place captions inside it, in the lower part (around\ny 900-1200) so they are clear of the face and the platform's description text.\n\n`ae_captions` has `platform` safe zones for these three and a `safe` option for the combined box.\n\n## Burned-in versus sidecar\n\n- Open (burned-in) captions are the only kind that survive every platform and download; use them\n  for social.\n- Upload a sidecar too (SRT or VTT) wherever the platform accepts one: it makes the post\n  searchable, translatable and correctable, and screen readers can use it.\n- Keep the clean, caption-free master. A burned-in file can never be corrected.\n\n## Speed\n\nSocial viewers read fast, but not that fast: stay near 17-20 cps for dialogue. For hook text,\nshorter is better than faster. Do not shorten a caption's time to make a beat; extend the\nspeech or cut words.\n",
@@ -29916,7 +29933,7 @@ var init_content_generated = __esm({
       },
       "motion-director": {
         "NOTICE.md": '# Sources and licences\n\nThis skill is Chroma\'s own synthesis, written in its own words. It adapts ideas and numbers from\nthe sources below; where they disagreed, the choice made is noted in the text (mostly by the\n"register" table in SKILL.md). No source text was copied verbatim. Researched 2026-11-05.\n\n| Source | Licence | Used for |\n|---|---|---|\n| [lottiefiles/motion-design-skill](https://github.com/lottiefiles/motion-design-skill) | MIT, (c) 2025 LottieFiles | duration and easing tables, archetypes, springs, Disney principles with numbers, stagger budgets, the 1/3 rules, ambient loops, severity tiers, symptom fixes |\n| [charlie947/motion-graphics-skills](https://github.com/charlie947/motion-graphics-skills) | MIT, (c) Charlie Hills | brand-first workflow, facts discipline, the 8 s move/hold/return loop, effect techniques, safe zones and hero sizes, banned defaults, one-change revisions, delivery specs |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes): hyperframes-animation, hyperframes-core, general-video, motion-graphics, and the later `skills/hyperframes/references` | Apache-2.0, (c) HeyGen | ease by role, motion budget, transitions as handoffs, velocity matching and recipes, beat grid, reading time, type floors, captions, audio levels, beat shares, pacing and staleness, review loop (measure then look, contact sheets, P0-P2 notes), the "looks generated" list |\n| [Sunwood-ai-labs/hyperframes-motion-reel-skill](https://github.com/Sunwood-ai-labs/hyperframes-motion-reel-skill) | MIT, (c) 2026 Sunwood AI Labs | beat-grid-first timing, contrast of pace, text as image, motion-blur limits, state as a function of time |\n| [geekjourneyx/hyperframes-motion-director](https://github.com/geekjourneyx/hyperframes-motion-director) | AGPL-3.0 | **ideas only, paraphrased, nothing copied**: brief then confirm, stills before motion, layout as rectangles, vertical title tiers, hook timing gates, primitives chosen by meaning, inspectable transition midpoints, rendered-frame evidence, learning rules from defects |\n\nCaption note: an earlier draft of `references/sound-and-captions.md` followed the HyperFrames\ncaptions references too closely. That section is now rewritten in Chroma\'s own words and kept to\nmotion points; the caption rules moved to the separate `captions` skill, whose `NOTICE.md`\ncredits the HyperFrames caption ideas (Apache-2.0, (c) HeyGen: Whisper failure modes, word\ngrouping by energy, clean-up of words over silence) along with the other sources.\n\nChanges from the sources: rewritten for any toolchain with After Effects as the main target\n(frame conversions, bezier to AE influence and speed, chroma-ae MCP tool mapping); conflicting\nadvice reconciled by register; web-, HTML- and GSAP-specific material removed.\n',
-        "SKILL.md": "---\nname: chroma-motion-director\ndescription: \"Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion (\\\"it feels robotic / cheap / like slides / too fast\\\") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Chroma motion director\n\nOne skill for directing motion, from a one-line brief to a delivered file. It merges eight\npublic skills (see `NOTICE.md`) and resolves where they disagree. The numbers are the point:\nevery rule below is meant to be measured, not admired.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Any new piece | this file, then `references/spec.md` |\n| Timing, easing, springs, ms to frames, AE ease values | `references/timing-and-easing.md` |\n| Groups, stagger, cameras, transitions between scenes | `references/choreography.md` |\n| Text sizes, reading time, safe zones, layout, colour | `references/type-and-layout.md` |\n| Structure, beat shares, pacing, scene recipes | `references/story-and-pacing.md` |\n| Music, voice, sound effects, levels, captions | `references/sound-and-captions.md` |\n| Checking a piece, writing notes, the \"looks generated\" list | `references/review.md` |\n\nFor anything made for Chroma, `chroma-brand-guidelines` sets the look (palette, type, voice);\nthis skill sets the motion. In After Effects, drive the work through the `chroma-ae` MCP tools\n(`ae_motion_review`, `ae_contact_sheet`, `ae_check_legibility`, `ae_set_keyframe_ease`,\n`ae_stagger`, `ae_loudness_check` and so on) rather than raw JSX.\n\n## The process\n\nSix gates. Do not skip one because the brief is short; shrink it instead.\n\n1. **Brief, then stop.** One sentence of intent (what the viewer should feel or know at the\n   end), the audience, the format (size, fps, length, platform), the single message, the arc,\n   and what must not happen. Ask at most one clarifying question; where something is unknown,\n   write `ASK ME` rather than guess (never guess a hex colour or a fact). Show the beat sheet and\n   wait for a yes before building.\n2. **Spec: adjectives into numbers.** Write the piece's `MOTION.md` from\n   `references/spec.md`: register, signature ease, a three-tier duration palette, stagger,\n   overshoot budget, colour roles, type sizes, safe zones, the banned list, and the beat table.\n   \"Premium\" means 350-600 ms, ease (0.4, 0, 0.2, 1), no overshoot; it does not mean \"nice\".\n   A project that already has a `MOTION.md` or brand file: read it first and follow it.\n3. **Stills before motion.** Build the end state of every beat as a still and check it: one\n   hero, readable at phone size, inside the safe zones, nothing touching an edge it shouldn't.\n   Animate *from and to* those stills. A frame that fails as a still will not be saved by motion.\n4. **Choreograph.** One primary motion idea per scene, at most one supporting motion, one\n   signature moment per film. Ease by role, stagger by importance, overlap the next element when\n   the last is 30-50 % done, hand scenes off without fading out. Drive cuts and hits from one\n   beat grid when there is music.\n5. **Review: measure, then look.** Run the measured checks first (`references/review.md`), then\n   contact sheets: each beat's start and middle, a strip across every cut (\u22120.2 s to +0.2 s), and\n   the beat frames at phone width (360 px). Notes are `t=4.2s \xB7 where \xB7 problem \u2192 exact change \xB7\n   what stays`, ranked P0/P1/P2. Report only what you actually saw; say so when there is nothing.\n6. **Deliver and verify the file.** Check the rendered file, not the preview: duration, fps,\n   size, codec, colour range, loudness, frame 0 (it is the thumbnail: never black, never a lone\n   logo). State what was measured and what was only looked at.\n\n**Revisions:** one change per note. Keep the motion, timing and approved parts exactly as they\nare, and say what changed. Build exactly what was asked; offer extras instead of adding them.\n\n## Pick a register first\n\nMost conflicts between the sources disappear once the register is fixed. Pick one per piece\n(a 90/10 mix at most) and write it in the spec.\n\n| Register | Use for | Durations | Overshoot | Stagger, total | Character |\n|---|---|---|---|---|---|\n| **UI micro** | product UI in a demo, buttons, toggles, cards | 80-450 ms | 0-5 % | 20-60 ms, under 400 ms | quick, functional, no bounce on UI |\n| **Brand film** (default) | launches, promos, reels, titles, stings | moves 300-800 ms, reveals 0.8-1.6 s | 0 % premium, 3-10 % energetic | 40-120 ms, about 500 ms | arrive slow, leave clean, still when landed |\n| **Energetic** | social hooks, sport, music-led cuts | 150-400 ms | 10-25 % on position or scale only | 30-60 ms | beat-driven, hard accents, contrast of pace |\n| **Handmade** | editorial, explainer, collage, Vox-like | on twos (hold each pose 2 frames at 24 fps) | none | per element, loose | stepped, tactile, never smooth corporate easing |\n\nChroma's own work defaults to **brand film, premium**: no overshoot, no glow, no bounce,\nlanded type dead still.\n\n## Core rules (the short version)\n\n**Easing**\n- Out for arrivals, in for exits, in-out for moves between positions and for camera. Linear only\n  for rotation, progress, timers and genuinely mechanical motion.\n- Use at least three different eases in a piece; no more than two tweens with the same ease and\n  duration in a scene. Everything on one ease at 0.5 s is the clearest sign of generated motion.\n- Arrivals take long-tailed ease-outs (expo or quart out). Exits are 40-50 % shorter than\n  entrances and ease in.\n- Springs: damping ratio 0.7-0.85 reads premium, 0.4-0.6 playful, under 0.3 cartoon. Position\n  and scale may overshoot; opacity, colour and numbers never do.\n\n**Choreography**\n- One hero per moment; at most a third of a group moves at once. Dim the others to 40-60 %.\n- Stagger by importance, not by layer order: letters 1 frame apart, words 60-120 ms, list items\n  40-80 ms, and keep a group's total stagger near 500 ms so it reads as one beat.\n- Nothing travels more than a third of the frame without an intermediate key or an arc.\n- After a group resolves, leave 100-200 ms of stillness; a landed title stays dead still.\n- First move 0.1-0.3 s in, never at frame 0 of a scene unless it is a cut-in.\n\n**Transitions**\n- Hand off, don't fade out then in: the outgoing and incoming motion happen together, with the\n  ease mirrored across the seam (in on the way out, out on the way in) and the fastest frames at\n  the cut. Match direction, axis and the sign of any scale change across the cut.\n- Three to five kinds of transition per film, each with a cause on screen. One primary for\n  60-70 % of seams. At most a third are hard cuts. Never crossfade between two different worlds.\n- Every transition has a midpoint frame worth looking at. A blank midpoint is a failure.\n\n**Type**\n- Readable text is at least 2.6 % of the frame's short side (28 px at 1080). Titles 4-9 % of\n  frame height; hero words can fill 60-90 % of the width.\n- Hold a line 0.5 s + 0.3 s per word; the last line at least 2 s; at most 6 words a line.\n- Text is still before it has to be read. Animate text with a device (mask, split, scan,\n  compress, assemble, path handoff), not opacity plus a 20 px slide on everything.\n\n**Pace**\n- The hook is readable by 0.8-1.2 s; frame 0 is never empty. Something new every 2-4 s.\n  Alternate dense and still beats; the slowest scene is about three times the fastest.\n- Over 3 s with nothing changing is a dead stretch. Any single treatment goes stale after about\n  6 s.\n\n**Sound**\n- Voice leads; music sits about 14 % under it and is carved around it, not just ducked. Social\n  mixes at \u221216 to \u221214 LUFS, peaks at \u22121 dBTP or lower. A hit's peak lands one frame after its\n  picture. Effects only for real on-screen causes.\n\n**Content**\n- Every name, date and number on screen comes from an approved list. Sample data carries a\n  visible \"illustrative data\" label.\n- Deletion test for every element: if removing it changes nothing, remove it.\n\n## Working in After Effects\n\n- Convert ms to frames at the comp's frame rate before keying (200 ms is 6 f at 30 fps, 4.8 f\n  at 24, so round to 5 and say so). Beat frames come from the beat index, never accumulated.\n- Cubic-bezier eases become AE keyframe influence and speed: the table is in\n  `references/timing-and-easing.md`. Apply them with `ae_set_keyframe_ease`; check them with\n  `ae_motion_review` (linear keys, abrupt starts and stops, overshoot, speed jumps).\n- Seed every random (`seedRandom(n, true)` in expressions) so any frame renders the same.\n- Use `ae_contact_sheet` for the sheets in step 5, `ae_check_legibility` and `ae_measure_text`\n  for type, `ae_loudness_check` for levels, `ae_check_delivery_file` on the render.\n",
+        "SKILL.md": "---\nname: chroma-motion-director\ndescription: \"Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion (\\\"it feels robotic / cheap / like slides / too fast\\\") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.\"\nmetadata:\n  version: \"1.0.0\"\n  sources: see NOTICE.md\n---\n\n# Chroma motion director\n\nOne skill for directing motion, from a one-line brief to a delivered file. It merges eight\npublic skills (see `NOTICE.md`) and resolves where they disagree. The numbers are the point:\nevery rule below is meant to be measured, not admired.\n\n**Load only what the task needs:**\n\n| Task | Read |\n|---|---|\n| Any new piece | this file, then `references/spec.md` |\n| Timing, easing, springs, ms to frames, AE ease values | `references/timing-and-easing.md` |\n| Groups, stagger, cameras, transitions between scenes | `references/choreography.md` |\n| Text sizes, reading time, safe zones, layout, colour | `references/type-and-layout.md` |\n| Structure, beat shares, pacing, scene recipes | `references/story-and-pacing.md` |\n| Music, voice, sound effects, levels, captions | `references/sound-and-captions.md` |\n| Checking a piece, writing notes, the \"looks generated\" list | `references/review.md` |\n\nFor anything made for Chroma, `chroma-brand-guidelines` sets the look (palette, type, voice);\nthis skill sets the motion. In After Effects, drive the work through the `chroma-ae` MCP tools\n(`ae_motion_review`, `ae_contact_sheet`, `ae_check_legibility`, `ae_set_keyframe_ease`,\n`ae_stagger`, `ae_loudness_check` and so on) rather than raw JSX.\n\n## The process\n\nSix gates. Do not skip one because the brief is short; shrink it instead.\n\n1. **Brief, then stop.** One sentence of intent (what the viewer should feel or know at the\n   end), the audience, the format (size, fps, length, platform), the single message, the arc,\n   and what must not happen. Ask at most one clarifying question; where something is unknown,\n   write `ASK ME` rather than guess (never guess a hex colour or a fact). Show the beat sheet and\n   wait for a yes before building.\n2. **Spec: adjectives into numbers.** Write the piece's spec from `references/spec.md` (in After\n   Effects the brief's `motion` field, saved with `ae_brief`, never a file beside the `.aep`;\n   elsewhere a `MOTION.md`): register, signature ease, a three-tier duration palette, stagger,\n   overshoot budget, colour roles, type sizes, safe zones, the banned list, and the beat table.\n   \"Premium\" means 350-600 ms, ease (0.4, 0, 0.2, 1), no overshoot; it does not mean \"nice\".\n   A project that already has a spec (a brief with `motion`, a `MOTION.md`) or brand file: read\n   it first and follow it.\n3. **Stills before motion.** Build the end state of every beat as a still and check it: one\n   hero, readable at phone size, inside the safe zones, nothing touching an edge it shouldn't.\n   Animate *from and to* those stills. A frame that fails as a still will not be saved by motion.\n4. **Choreograph.** One primary motion idea per scene, at most one supporting motion, one\n   signature moment per film. Ease by role, stagger by importance, overlap the next element when\n   the last is 30-50 % done, hand scenes off without fading out. Drive cuts and hits from one\n   beat grid when there is music.\n5. **Review: measure, then look.** Run the measured checks first (`references/review.md`), then\n   contact sheets: each beat's start and middle, a strip across every cut (\u22120.2 s to +0.2 s), and\n   the beat frames at phone width (360 px). Notes are `t=4.2s \xB7 where \xB7 problem \u2192 exact change \xB7\n   what stays`, ranked P0/P1/P2. Report only what you actually saw; say so when there is nothing.\n6. **Deliver and verify the file.** Check the rendered file, not the preview: duration, fps,\n   size, codec, colour range, loudness, frame 0 (it is the thumbnail: never black, never a lone\n   logo). State what was measured and what was only looked at.\n\n**Revisions:** one change per note. Keep the motion, timing and approved parts exactly as they\nare, and say what changed. Build exactly what was asked; offer extras instead of adding them.\n\n## Pick a register first\n\nMost conflicts between the sources disappear once the register is fixed. Pick one per piece\n(a 90/10 mix at most) and write it in the spec.\n\n| Register | Use for | Durations | Overshoot | Stagger, total | Character |\n|---|---|---|---|---|---|\n| **UI micro** | product UI in a demo, buttons, toggles, cards | 80-450 ms | 0-5 % | 20-60 ms, under 400 ms | quick, functional, no bounce on UI |\n| **Brand film** (default) | launches, promos, reels, titles, stings | moves 300-800 ms, reveals 0.8-1.6 s | 0 % premium, 3-10 % energetic | 40-120 ms, about 500 ms | arrive slow, leave clean, still when landed |\n| **Energetic** | social hooks, sport, music-led cuts | 150-400 ms | 10-25 % on position or scale only | 30-60 ms | beat-driven, hard accents, contrast of pace |\n| **Handmade** | editorial, explainer, collage, Vox-like | on twos (hold each pose 2 frames at 24 fps) | none | per element, loose | stepped, tactile, never smooth corporate easing |\n\nChroma's own work defaults to **brand film, premium**: no overshoot, no glow, no bounce,\nlanded type dead still.\n\n## Core rules (the short version)\n\n**Easing**\n- Out for arrivals, in for exits, in-out for moves between positions and for camera. Linear only\n  for rotation, progress, timers and genuinely mechanical motion.\n- Use at least three different eases in a piece; no more than two tweens with the same ease and\n  duration in a scene. Everything on one ease at 0.5 s is the clearest sign of generated motion.\n- Arrivals take long-tailed ease-outs (expo or quart out). Exits are 40-50 % shorter than\n  entrances and ease in.\n- Springs: damping ratio 0.7-0.85 reads premium, 0.4-0.6 playful, under 0.3 cartoon. Position\n  and scale may overshoot; opacity, colour and numbers never do.\n\n**Choreography**\n- One hero per moment; at most a third of a group moves at once. Dim the others to 40-60 %.\n- Stagger by importance, not by layer order: letters 1 frame apart, words 60-120 ms, list items\n  40-80 ms, and keep a group's total stagger near 500 ms so it reads as one beat.\n- Nothing travels more than a third of the frame without an intermediate key or an arc.\n- After a group resolves, leave 100-200 ms of stillness; a landed title stays dead still.\n- First move 0.1-0.3 s in, never at frame 0 of a scene unless it is a cut-in.\n\n**Transitions**\n- Hand off, don't fade out then in: the outgoing and incoming motion happen together, with the\n  ease mirrored across the seam (in on the way out, out on the way in) and the fastest frames at\n  the cut. Match direction, axis and the sign of any scale change across the cut.\n- Three to five kinds of transition per film, each with a cause on screen. One primary for\n  60-70 % of seams. At most a third are hard cuts. Never crossfade between two different worlds.\n- Every transition has a midpoint frame worth looking at. A blank midpoint is a failure.\n\n**Type**\n- Readable text is at least 2.6 % of the frame's short side (28 px at 1080). Titles 4-9 % of\n  frame height; hero words can fill 60-90 % of the width.\n- Hold a line 0.5 s + 0.3 s per word; the last line at least 2 s; at most 6 words a line.\n- Text is still before it has to be read. Animate text with a device (mask, split, scan,\n  compress, assemble, path handoff), not opacity plus a 20 px slide on everything.\n\n**Pace**\n- The hook is readable by 0.8-1.2 s; frame 0 is never empty. Something new every 2-4 s.\n  Alternate dense and still beats; the slowest scene is about three times the fastest.\n- Over 3 s with nothing changing is a dead stretch. Any single treatment goes stale after about\n  6 s.\n\n**Sound**\n- Voice leads; music sits about 14 % under it and is carved around it, not just ducked. Social\n  mixes at \u221216 to \u221214 LUFS, peaks at \u22121 dBTP or lower. A hit's peak lands one frame after its\n  picture. Effects only for real on-screen causes.\n\n**Content**\n- Every name, date and number on screen comes from an approved list. Sample data carries a\n  visible \"illustrative data\" label.\n- Deletion test for every element: if removing it changes nothing, remove it.\n\n## Working in After Effects\n\n- Convert ms to frames at the comp's frame rate before keying (200 ms is 6 f at 30 fps, 4.8 f\n  at 24, so round to 5 and say so). Beat frames come from the beat index, never accumulated.\n- Cubic-bezier eases become AE keyframe influence and speed: the table is in\n  `references/timing-and-easing.md`. Apply them with `ae_set_keyframe_ease`; check them with\n  `ae_motion_review` (linear keys, abrupt starts and stops, overshoot, speed jumps).\n- Seed every random (`seedRandom(n, true)` in expressions) so any frame renders the same.\n- Use `ae_contact_sheet` for the sheets in step 5, `ae_check_legibility` and `ae_measure_text`\n  for type, `ae_loudness_check` for levels, `ae_check_delivery_file` on the render.\n",
         "references/choreography.md": `# Choreography, cameras and transitions
 
 ## Groups
@@ -30051,9 +30068,9 @@ Choose the device by what the moment means, not from a menu of effects:
 Lines and connectors are anchored at both ends to something with a job, or replaced by a signal
 on the component itself (a dot, an edge highlight, a progress strip).
 `,
-        "references/review.md": "# Review: measure, then look\n\nTrust the numbers over your eye, then use your eye for what numbers can't see.\n\n## 1. Measure\n\nRun these before anyone watches it. Each has a fix.\n\n| Check | Fails when | In AE (chroma-ae) |\n|---|---|---|\n| Linear spatial keys | position, scale or rotation of a non-mechanical element moves at constant speed | `ae_motion_review` |\n| Abrupt start or stop | speed jumps from or to zero without an ease | `ae_motion_review` |\n| One ease everywhere | more than two tweens in a scene share the same ease and duration | `ae_get_keyframes` across layers |\n| Wrong direction | an entrance eases in, or an exit eases out | `ae_get_keyframes` |\n| Overshoot where it shouldn't | opacity, colour or a counting number overshoots | `ae_motion_review` |\n| Exit too long | an exit is not 40-50 % shorter than its entrance | keyframe spans |\n| Stagger | sibling start offsets outside the table, or the group spread far over 500 ms | `ae_stagger` plan / keyframe starts |\n| Density | more than a third of a group moving at once | keyframe overlap |\n| First move at 0 | a scene's first move starts on its first frame | keyframe starts |\n| Unread line | a text layer is on screen for less than 0.5 s + 0.3 s per word | text layer in/out and word count |\n| Text below the floor | text under 2.6 % of the short side at its smallest on-screen scale | `ae_check_legibility`, `ae_measure_text` |\n| Outside safe zones | text or logo outside title-safe or the platform's bands | `ae_check_legibility`, `ae_house_style_check` |\n| Overlap | text overlapping text or the subject | `ae_check_text_overlap` |\n| Dead stretch | over 3 s with nothing changing | per-frame change across the timeline |\n| First frame empty | frame 0 is black, empty or a lone logo | `ae_snapshot_frame` at 0 |\n| Silent film | over 15 s with no sound | `ae_audio_analyze` |\n| Loudness | outside \u221216 to \u221214 LUFS or peaks over \u22121 dBTP | `ae_loudness_check` |\n| Loop seam | the last frame of a loop differs from frame 0 | `ae_compare_frames` |\n| Nothing moves | the biggest change against frame 0 is near zero in a \"motion\" piece | `ae_compare_frames` |\n| Late or out of order | an element appears after its intended time, or before one it should follow | markers against layer in-points |\n| Facts | a name or number on screen isn't on the approved list | text layers against the list |\n| Delivery | duration, fps, size, codec, colour range or audio streams differ from the spec | `ae_check_delivery_file`, `ae_verify_render` |\n\n## 2. Look\n\nThree contact sheets:\n\n1. **Beats:** each scene just after it starts, at its middle, and at every beat or hit.\n2. **Seams:** a strip across every cut, from \u22120.2 s to +0.2 s. Look for a jump in position,\n   scale or colour at the seam, a speed mismatch, and a blank midpoint.\n3. **Phone:** the beat frames at 360 px wide, with the sound off.\n\nDescribe each beat frame as a stranger would, in one sentence. Ask: does it read as what it is?\nDoes the subject separate from the background? Is anything you'd have to explain? Would the\npictures alone tell the story? Then the screenshot test: a good motion piece loses meaning when\nreduced to stills; slides don't.\n\nUse the rendered file for this, not the preview: the two can differ. Pull the same frames from\nthe render and compare them.\n\n## 3. Write notes\n\nOne line each:\n\n```\nt=4.2s \xB7 headline \xB7 lands then keeps scaling \u2192 stop the scale key at 4.0s \xB7 keep the ease and timing\n```\n\nRank them **P0** (breaks the read), **P1** (weakens it), **P2** (polish). Don't score out of 10.\nReport only what you actually saw; if there is nothing, say so. If the film feels busy, remove a\nthird of the motion before adding anything.\n\nOptionally ask a fresh agent to critique from only the brief and the sheets, without seeing the\nbuild, then compare.\n\nEnd with a short delivery note: the calls made, what was measured and what was only looked at,\nthe weakest shot, and any warnings deliberately kept and why. Every \"pass\" names the frame and\ntime it was checked on.\n\n## 4. Learn\n\nEach defect found late gets a cause and a rule: add it to the project's `MOTION.md` banned list\nor to the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and\n`ae_taste_rules` keep these per project.\n\n## Looks generated\n\nThe tells. Any of these in a piece needs a reason.\n\n- Everything fades and slides up; every scene enters the same way; the same ease at 0.5 s on\n  everything.\n- Titles that keep drifting, breathing or scaling after they land; floating or pulsing loops on\n  titles or UI as fake life.\n- Bounce on UI; click rings; typewriter headlines (typing belongs inside an input box); glow and\n  bloom as decoration; gradients on text.\n- A dark void with small centred things; purple-to-blue backgrounds; glass cards; three cards in a\n  row; grids of KPI tiles; HUD corners; a logo docked in a corner.\n- Grey placeholder bars, stock icons, emoji, clip art, rockets and sparkles.\n- A late, slow push-in after the frame has been read.\n- Crossfades between unrelated worlds; a fade out then a fade in at every cut.\n- A pie chart, a legend, gridlines.\n\n## Symptoms to fixes\n\n| It feels | Try |\n|---|---|\n| Robotic | ease every spatial key, add arcs, offset starts by 50-150 ms |\n| Cheap or flat | a secondary layer, follow-through, 3-10 % overshoot on position or scale (not in premium) |\n| Too slow | shorten holds before shortening moves; check the duration tier for the register |\n| Too fast | slow the zooms and pans to about 0.7x, leave the rest |\n| Like slides | enter each scene through an object already on screen; vary the entrances |\n| Busy or distracting | one hero per moment; remove a third of the motion |\n| No personality | pick a register and a signature ease and use it for 80 % of moves |\n| Inconsistent | one duration palette, one entrance pattern, the same ease family per group |\n",
+        "references/review.md": "# Review: measure, then look\n\nTrust the numbers over your eye, then use your eye for what numbers can't see.\n\n## 1. Measure\n\nRun these before anyone watches it. Each has a fix.\n\n| Check | Fails when | In AE (chroma-ae) |\n|---|---|---|\n| Linear spatial keys | position, scale or rotation of a non-mechanical element moves at constant speed | `ae_motion_review` |\n| Abrupt start or stop | speed jumps from or to zero without an ease | `ae_motion_review` |\n| One ease everywhere | more than two tweens in a scene share the same ease and duration | `ae_get_keyframes` across layers |\n| Wrong direction | an entrance eases in, or an exit eases out | `ae_get_keyframes` |\n| Overshoot where it shouldn't | opacity, colour or a counting number overshoots | `ae_motion_review` |\n| Exit too long | an exit is not 40-50 % shorter than its entrance | keyframe spans |\n| Stagger | sibling start offsets outside the table, or the group spread far over 500 ms | `ae_stagger` plan / keyframe starts |\n| Density | more than a third of a group moving at once | keyframe overlap |\n| First move at 0 | a scene's first move starts on its first frame | keyframe starts |\n| Unread line | a text layer is on screen for less than 0.5 s + 0.3 s per word | text layer in/out and word count |\n| Text below the floor | text under 2.6 % of the short side at its smallest on-screen scale | `ae_check_legibility`, `ae_measure_text` |\n| Outside safe zones | text or logo outside title-safe or the platform's bands | `ae_check_legibility`, `ae_house_style_check` |\n| Overlap | text overlapping text or the subject | `ae_check_text_overlap` |\n| Dead stretch | over 3 s with nothing changing | per-frame change across the timeline |\n| First frame empty | frame 0 is black, empty or a lone logo | `ae_snapshot_frame` at 0 |\n| Silent film | over 15 s with no sound | `ae_audio_analyze` |\n| Loudness | outside \u221216 to \u221214 LUFS or peaks over \u22121 dBTP | `ae_loudness_check` |\n| Loop seam | the last frame of a loop differs from frame 0 | `ae_compare_frames` |\n| Nothing moves | the biggest change against frame 0 is near zero in a \"motion\" piece | `ae_compare_frames` |\n| Late or out of order | an element appears after its intended time, or before one it should follow | markers against layer in-points |\n| Facts | a name or number on screen isn't on the approved list | text layers against the list |\n| Delivery | duration, fps, size, codec, colour range or audio streams differ from the spec | `ae_check_delivery_file`, `ae_verify_render` |\n\n## 2. Look\n\nThree contact sheets:\n\n1. **Beats:** each scene just after it starts, at its middle, and at every beat or hit.\n2. **Seams:** a strip across every cut, from \u22120.2 s to +0.2 s. Look for a jump in position,\n   scale or colour at the seam, a speed mismatch, and a blank midpoint.\n3. **Phone:** the beat frames at 360 px wide, with the sound off.\n\nDescribe each beat frame as a stranger would, in one sentence. Ask: does it read as what it is?\nDoes the subject separate from the background? Is anything you'd have to explain? Would the\npictures alone tell the story? Then the screenshot test: a good motion piece loses meaning when\nreduced to stills; slides don't.\n\nUse the rendered file for this, not the preview: the two can differ. Pull the same frames from\nthe render and compare them.\n\n## 3. Write notes\n\nOne line each:\n\n```\nt=4.2s \xB7 headline \xB7 lands then keeps scaling \u2192 stop the scale key at 4.0s \xB7 keep the ease and timing\n```\n\nRank them **P0** (breaks the read), **P1** (weakens it), **P2** (polish). Don't score out of 10.\nReport only what you actually saw; if there is nothing, say so. If the film feels busy, remove a\nthird of the motion before adding anything.\n\nOptionally ask a fresh agent to critique from only the brief and the sheets, without seeing the\nbuild, then compare.\n\nEnd with a short delivery note: the calls made, what was measured and what was only looked at,\nthe weakest shot, and any warnings deliberately kept and why. Every \"pass\" names the frame and\ntime it was checked on.\n\n## 4. Learn\n\nEach defect found late gets a cause and a rule: add it to the spec's banned list (in After\nEffects the brief's `motion.banned`, through `ae_brief`; elsewhere the project's `MOTION.md`) or\nto the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and\n`ae_taste_rules` keep these per project.\n\n## Looks generated\n\nThe tells. Any of these in a piece needs a reason.\n\n- Everything fades and slides up; every scene enters the same way; the same ease at 0.5 s on\n  everything.\n- Titles that keep drifting, breathing or scaling after they land; floating or pulsing loops on\n  titles or UI as fake life.\n- Bounce on UI; click rings; typewriter headlines (typing belongs inside an input box); glow and\n  bloom as decoration; gradients on text.\n- A dark void with small centred things; purple-to-blue backgrounds; glass cards; three cards in a\n  row; grids of KPI tiles; HUD corners; a logo docked in a corner.\n- Grey placeholder bars, stock icons, emoji, clip art, rockets and sparkles.\n- A late, slow push-in after the frame has been read.\n- Crossfades between unrelated worlds; a fade out then a fade in at every cut.\n- A pie chart, a legend, gridlines.\n\n## Symptoms to fixes\n\n| It feels | Try |\n|---|---|\n| Robotic | ease every spatial key, add arcs, offset starts by 50-150 ms |\n| Cheap or flat | a secondary layer, follow-through, 3-10 % overshoot on position or scale (not in premium) |\n| Too slow | shorten holds before shortening moves; check the duration tier for the register |\n| Too fast | slow the zooms and pans to about 0.7x, leave the rest |\n| Like slides | enter each scene through an object already on screen; vary the entrances |\n| Busy or distracting | one hero per moment; remove a third of the motion |\n| No personality | pick a register and a signature ease and use it for 80 % of moves |\n| Inconsistent | one duration palette, one entrance pattern, the same ease family per group |\n",
         "references/sound-and-captions.md": "# Sound and captions\n\n## Voice\n\n- Narration runs 2.2-2.5 words a second. A scene of about 9 s carries about 19 words, 26 at most.\n  A 30-90 s piece is about 155 words or fewer.\n- Script first, then real timings: the recorded (or synthesised) voice's word timestamps set the\n  scene boundaries, not the written estimate. If the voice runs longer than the picture, trim the\n  script; never stretch the motion to fill.\n- Write numbers as they are spoken.\n\n## Music and effects\n\n- Voice leads. Music under voice sits at about 14 % volume and is **carved** (an EQ dip where the\n  voice lives, around 1-4 kHz), not just ducked. Drop the score entirely while the voice must be\n  heard clearly.\n- Music enters on its strongest bar and ends on a bar line with a short fade. Looping beds: 0.4 s\n  fade in, 1.5 s fade out. Anything over 15 s that tells a story gets a bed plus effects.\n- Effects only for real causes on screen: a click, a whoosh on a cut, a key tick, a pop, one\n  riser into the payoff. Each hit sits 3-6 dB above the bed. Rotate two or three takes of a\n  repeated sound.\n- Timing: a sound's peak lands one frame after its picture. A move that lands on a hit starts\n  40-190 ms early; a reaction starts 0-45 ms after it.\n- A bed whose energy is mostly under 150 Hz disappears on phone speakers.\n- A generated score is possible in code (low bed, a hit per shot, a lift at the end): kick as a\n  falling sine, hats as filtered noise, an impact as sub plus noise with a short decay.\n- Audio-reactive motion stays micro: text and logos pulse at most 5 % in scale, backgrounds\n  10-30 %. No equaliser bars, no strobing.\n- Never claim a beat analysis that did not happen; a hand-made beat map is fine if it says so.\n\n## Levels\n\n| Target | Value |\n|---|---|\n| Social and web mix | \u221216 to \u221214 LUFS integrated |\n| True peak | \u22121 dBTP or lower |\n| Speech level in a clean recording | roughly \u221226 to \u221216 dB |\n| Broadcast | the platform's spec (EBU R128 \u221223 LUFS, ATSC A/85 \u221224 LKFS) |\n\nEQ starting points: high-pass at 80 Hz for rumble; reduce mud at 250 Hz, \u22123 dB, Q 1.2; reduce\nboxiness at 400 Hz, \u22123 dB; clarity at 3 kHz, +2.5 dB; soften harshness at 3.2 kHz, \u22123 dB.\nSubtract before adding; the limiter goes last.\n\n## Captions\n\nThe caption rules (standards, reading speed, line breaks, speakers, file formats, tools) live in\nthe `captions` skill. This section covers only how captions meet the motion.\n\n- Time a caption to the speech, then check it against the beat grid: a caption change that lands\n  within a few frames of a cut or a hit looks planned; one that lands just off it looks like a\n  mistake. Move the caption, not the cut.\n- Keep captions out of the action: not over the speaker's mouth or eyes, the hero, or the\n  platform UI. Give them one fixed home so the eye learns where to look.\n- Caption motion is quiet. A fade or a short rise of 100-150 ms is enough; save big moves for\n  the hero. A word highlight starts a frame or two early.\n- One caption style per film: same font, size, colour roles and box. Change it only with the\n  scene, and on purpose.\n- Over footage with a busy background, use a backing box (60% black or more) before reaching for\n  blend modes.\n- Check captions in the silent pass: the film should work with the sound off.\n\n## Review with and without sound\n\nThree passes: **silent** (can the story be followed with the sound off, at phone size?),\n**audio** (do the hits land on their causes?), **frame** (is each hit frame readable as a\nstill?). Say which of these were measured and which were only judged by eye or ear; a loudness\nreading is a measurement, \"the mix sounds fine\" is not.\n",
-        "references/spec.md": "# The spec: MOTION.md\n\nEvery piece gets a `MOTION.md` beside its project (in AE projects, next to the `.aep`). It turns\nthe brief's adjectives into numbers, and it is what the review checks against. Read an existing\none before touching the piece; if the brand has one, copy it in and only add the piece's beats.\n\nFill every field. Where the answer is unknown, write `ASK ME`; never invent a colour or a fact.\n\n```markdown\n# MOTION.md: <piece name>\n\n## Goal\nOne sentence: what the viewer feels or knows at the end.\nAudience: ...   Platform: ...   Sound: on / off by default\n\n## Format\nSize: 1920x1080 | 1080x1920 | 1080x1350 | 1080x1080     Fps: 24 | 25 | 30 | 60\nLength: ... s    Music: ... BPM (or none)    Safe zones: see type-and-layout.md for the format\n\n## Register\nbrand film / premium     (UI micro | brand film | energetic | handmade; at most a 90/10 mix)\n\n## Motion language\nSignature ease: (0.4, 0, 0.2, 1)  for about 80 % of moves\nArrival ease: expo out    Exit ease: cubic in, 40-50 % shorter than entrances\nCamera ease: sine in-out\nDurations: short 300 ms / medium 500 ms / long 800 ms   (in frames: ... / ... / ...)\nStagger: words 80 ms, items 60 ms, group total about 500 ms\nOvershoot: 0 % (position and scale only, never opacity, colour or numbers)\nEntrance pattern: mask reveal from below\nTransitions: primary = <kind> for most seams; accents = <kind>, <kind>; hard cuts at most 1/3\nMotion blur: fast moves only\n\n## Look\nColours (hex, with a role each): background ..., text ..., accent ..., data ...\nType: display <font> <weight>, body <font> <weight>; title ... px, body ... px, floor 2.6 % of short side\nTexture: grain / none     Background: never flat #000\n\n## Facts\nThe approved names, dates and numbers. Nothing else appears on screen.\nSample data: labelled \"illustrative data\" on every frame it appears.\n\n## Banned\nFive things this piece must never do (start from review.md \"Looks generated\").\n\n## Beats\n| # | Time (s or beats) | Role | On screen | Hero frame at | Enter / lock / exit / bridge | Sound |\n|---|---|---|---|---|---|---|\n| 1 | 0-1.2 | hook | ... | 0.8 | ... | hit at 0.8 |\n\n## Checks\nThe measured checks in review.md that apply, and any extra ones for this piece.\n```\n\n## Brand defaults\n\nFor Chroma's own pieces, the register is brand film, premium: signature ease (0.4, 0, 0.2, 1),\nno overshoot, no glow or bounce, type still once landed, colours and fonts from\n`chroma-brand-guidelines`, and the brand's spectrum used once per piece.\n",
+        "references/spec.md": "# The spec: MOTION.md\n\nEvery piece gets a spec. It turns the brief's adjectives into numbers, and it is what the review\nchecks against. Read an existing one before touching the piece; if the brand has one, copy it in\nand only add the piece's beats.\n\n- **In After Effects (the chroma-ae MCP)** the spec is the brief's `motion` field: save it with\n  `ae_brief` `set: {motion: {...}}` (register, signature_ease, durations_ms, stagger_ms,\n  overshoot_max_pct, exit_ratio, platform, min_text_pct, facts, banned, beats). It is kept in\n  `Chroma/MCP/` in the `.aep`'s folder, and `ae_motion_review`, `ae_timing_check` and\n  `ae_house_style_check` take their thresholds from it. Write nothing beside the `.aep`: if you\n  also keep the prose template below as a file, put it in `Chroma/MCP/` as `MOTION.md`.\n- **Anywhere else** (Remotion, HyperFrames, Lottie, code) the spec is a `MOTION.md` beside the\n  project.\n\nFill every field. Where the answer is unknown, write `ASK ME` (in the brief's `motion`, leave the\nfield out and ask: the register's defaults stand in until then); never invent a colour or a fact.\n\n```markdown\n# MOTION.md: <piece name>\n\n## Goal\nOne sentence: what the viewer feels or knows at the end.\nAudience: ...   Platform: ...   Sound: on / off by default\n\n## Format\nSize: 1920x1080 | 1080x1920 | 1080x1350 | 1080x1080     Fps: 24 | 25 | 30 | 60\nLength: ... s    Music: ... BPM (or none)    Safe zones: see type-and-layout.md for the format\n\n## Register\nbrand film / premium     (UI micro | brand film | energetic | handmade; at most a 90/10 mix)\n\n## Motion language\nSignature ease: (0.4, 0, 0.2, 1)  for about 80 % of moves\nArrival ease: expo out    Exit ease: cubic in, 40-50 % shorter than entrances\nCamera ease: sine in-out\nDurations: short 300 ms / medium 500 ms / long 800 ms   (in frames: ... / ... / ...)\nStagger: words 80 ms, items 60 ms, group total about 500 ms\nOvershoot: 0 % (position and scale only, never opacity, colour or numbers)\nEntrance pattern: mask reveal from below\nTransitions: primary = <kind> for most seams; accents = <kind>, <kind>; hard cuts at most 1/3\nMotion blur: fast moves only\n\n## Look\nColours (hex, with a role each): background ..., text ..., accent ..., data ...\nType: display <font> <weight>, body <font> <weight>; title ... px, body ... px, floor 2.6 % of short side\nTexture: grain / none     Background: never flat #000\n\n## Facts\nThe approved names, dates and numbers. Nothing else appears on screen.\nSample data: labelled \"illustrative data\" on every frame it appears.\n\n## Banned\nFive things this piece must never do (start from review.md \"Looks generated\").\n\n## Beats\n| # | Time (s or beats) | Role | On screen | Hero frame at | Enter / lock / exit / bridge | Sound |\n|---|---|---|---|---|---|---|\n| 1 | 0-1.2 | hook | ... | 0.8 | ... | hit at 0.8 |\n\n## Checks\nThe measured checks in review.md that apply, and any extra ones for this piece.\n```\n\n## Brand defaults\n\nFor Chroma's own pieces, the register is brand film, premium: signature ease (0.4, 0, 0.2, 1),\nno overshoot, no glow or bounce, type still once landed, colours and fonts from\n`chroma-brand-guidelines`, and the brand's spectrum used once per piece.\n",
         "references/story-and-pacing.md": "# Story, structure and pacing\n\n## The brief\n\nBefore anything is built, the brief answers:\n\n- **Intent:** what the viewer feels or knows at the end, in one sentence.\n- **Essence:** the core point, the main tension, the emotional centre, the one word to amplify,\n  one visual metaphor.\n- **Format:** size, fps, length, platform, safe zones, sound on or off by default.\n- **Facts:** the approved list of names, dates and numbers that may appear.\n- **Arc** (below), **risks**, and **what must not happen**.\n\nThen a beat sheet: for each beat its time range, on-screen text, the hero-frame time (the frame\nthat has to work as a still), how text enters, locks, is emphasised, exits and bridges to the\nnext beat, and what would be lost if the motion were removed. Show it and wait for approval.\n\nTreat a short prompt as a seed: expand it into a world, a story, keywords, colour, type, shapes,\ncamera and sound, but anything the user specified wins. Don't settle on the safe option.\n\n## Arcs\n\n| Length | Arc |\n|---|---|\n| 10 s | hook, tension, reveal, CTA |\n| 15 s | hook, tension, reveal, proof, CTA |\n| 30 s | pattern interrupt, conflict, reveal, proof, outcome, CTA |\n| Launch, 20-45 s | hook 8 %, tension 12 %, reveal 8 % (placed 20-30 % in), proof 40 %, payoff 20 % (placed 60-80 % in), claim 8 %, end card 8 % (holds 2-3 s) |\n\nNarrative roles for scenes: hook, problem, product intro, key feature, benefits, social proof,\nCTA, brand outro. A product promo climbs a ladder: pain, mechanism, proof, confidence, CTA.\n\n**Reference durations:**\n- 15 s promo: hook 0-3 s, proof 3-11 s at about 2.5 s a point, end card 11-15 s.\n- 45 s launch: 0-4, 4-9, 9-17, 17-22, 22-32, 32-38, 38-45 s; the CTA holds at least 3 s.\n- Apple-style product film: 6-8 scenes of about 2.5 s.\n- Explainer: 8-14 shots, one sentence each; the question shown big and a first surprise within\n  5 s.\n\n## Pacing\n\n- **Hook:** the first readable thing by 0.8-1.2 s (about 0.5 s for an unnarrated sting). The\n  first 0-2 s name the first place the eye goes, the largest word or object, and a motion event\n  that stops the scroll. The first 2 s are the densest. Frame 0 is the thumbnail: never black,\n  never a lone logo.\n- **Rhythm:** shots average 1.8-3 s; montage cuts 0.13-0.8 s; a product demo holds one framing\n  7-10 s; vertical shots 1-2 s with a new beat every 2-4 s. Hold 0.3-0.75 s before a payoff.\n- **Contrast of pace:** fast, stop, explode; dense, release. Alternate high-motion and still\n  beats, and don't give every beat the same length. The slowest scene is about three times the\n  fastest.\n- **Staleness:** something new every 2-4 s. Over 3 s with nothing changing is a dead stretch. A\n  static card dies after about 8 s (stage a reveal inside anything over 15 s). Any single\n  treatment goes stale after about 6 s. Over a talking head, one card every 6-8 s (under a\n  minute), 8-12 s (up to 3 min), 12-20 s (up to 10 min).\n- **Pattern interrupt:** past about 2.5 s, change exactly one thing.\n- **Holds:** title 0.6-1.2 s after it lands \xB7 proof or stat 0.8-1.5 s \xB7 CTA at least 1 s and the\n  calmest hold in the film \xB7 after-state of a transformation at least 1.2 s.\n- **Music-led:** every cut, impact, title entrance and camera switch sits on a beat, half beat or\n  quarter beat. Write times in beats, not seconds.\n\n## Scene recipes\n\n- **Stat:** the count runs 1.2-1.6 s on a decelerating ease, then holds; a ring or bar finishes\n  with the count; the label appears after the number lands (value, then meaning). About 4-6 s in\n  all. No overshoot.\n- **Logo reveal:** 3-5 s. Vector logos draw on; raster logos reveal through a mask or a scale.\n  An underline or light sweep, then hold. Export with alpha for stings.\n- **Lower third:** 3-6 s. A bar wipes in from the left (scale X 0 to 100 %), the text slides up\n  behind it, hold, then slide out. Bottom 30 %, title-safe, alpha.\n- **Highlight a phrase:** the sentence slides up 52 px over 0.8 s (quart out), and after it has\n  settled a highlight band sweeps left to right over 0.5-1.5 s scaled to the phrase length. The\n  text is never zoomed to emphasise it.\n- **Title card (the breather):** one move, then a still hold of 3-5 s.\n- **Kinetic beat slam:** one beat list drives every entrance; each phrase gets its own entrance\n  (scale slam, side snap, rise and rotate), never the same punch-in reused; hits 0.35-0.6 s,\n  exits 0.25 s or less; end on a locked final frame.\n- **Press and success:** container scale 0.9 to 1.0 with 5-10 % overshoot over 200 ms, a tick\n  drawn over 150 ms starting 100 ms later, 400-500 ms in all.\n- **Loading or dashboard build:** skeleton at 0, hero at 100-250 ms, widgets from 200 ms at 60 ms\n  apart, chart at 350 ms, all landed by 500 ms, ambient from 650 ms.\n\n## Variants and references\n\n- Build the first 10 s in two or three styles and choose before building the rest.\n- Breaking down a reference in five lines: pace, what changes, type, colour and light, the one\n  idea. Take moves from a reference video and the look from a still; never copy a logo, copy or\n  palette. Note the exact source, at least three observed visual properties and what must not\n  drift from the story.\n",
         "references/timing-and-easing.md": "# Timing and easing\n\n## Durations\n\n**By element (UI register):** tooltip 80-120 ms \xB7 button or toggle 120-180 ms \xB7 icon\n150-250 ms \xB7 card 200-350 ms \xB7 modal 300-400 ms \xB7 page 400-600 ms \xB7 dramatic reveal\n600-1200 ms \xB7 ambient loop 2-20 s. Hover under 100 ms, press under 150 ms, settle 200-300 ms,\nerror shake 300-400 ms with 2-3 swings of \xB110-15 px.\n\n**By speed tier (film register):** fast 0.15-0.3 s (energy) \xB7 medium 0.3-0.5 s \xB7 slow\n0.5-0.8 s (luxury) \xB7 very slow 0.8-2.0 s (cinematic). A fast move across the frame is\n0.3-0.6 s. A premium reveal is 0.8-1.6 s. A tween over 2.0 s is usually too slow unless it is a\ncamera drift or an ambient loop.\n\n**By distance:** scale the base duration by 0.8x at 50 px, 1.0x at 100 px, 1.3x at 200 px,\n1.6x at 400 px, 1.8-2.0x across the full frame.\n\n**By material:** rigid 1.2x and no overshoot \xB7 elastic 0.8x and 15-25 % \xB7 fluid 1.5x and 5 % \xB7\npaper 1.0x and 3-5 % \xB7 gas 2.0x and none \xB7 glass 0.9x and none.\n\n**Exits** are 40-50 % shorter than the entrance (0.4 s in, 0.25 s out) and ease in. **Landing\nis longer than leaving.** If entrances feel snappy to the point of glitching, slow the whole\npiece by about 1 s before tuning single moves.\n\n## Brand identity in three constants\n\nA piece (or a brand) has one **signature ease** used for about 80 % of moves, a **three-tier\nduration palette** (for example 200 / 300 / 450 ms) and **one entrance pattern**. Everything else\nis an accent. Write all three in the spec.\n\n| Archetype | Durations | Signature ease | Overshoot |\n|---|---|---|---|\n| Premium | 350-600 ms | (0.4, 0, 0.2, 1) | 0 % |\n| Corporate | 200-400 ms | (0.2, 0, 0, 1) | 0-3 % |\n| Playful | 150-300 ms | back out | 10-20 % |\n| Energetic | 100-250 ms | expo out | 15-30 % |\n\n## Ease by role\n\n| Role | Ease | Bezier |\n|---|---|---|\n| Arrival, hero or title | expo out / quart out | (0.16, 1, 0.3, 1) / (0.25, 1, 0.5, 1) |\n| Ordinary arrival | quad or cubic out | (0.2, 0, 0, 1) |\n| Exit | cubic in | (0.3, 0, 1, 1) |\n| Move between positions | cubic in-out | (0.65, 0, 0.35, 1) |\n| Camera, colour flood, crossfade | sine or quad in-out | (0.37, 0, 0.63, 1) |\n| Zoom-through, push into a cut | cubic in, strong | (0.5, 0, 0.75, 0) |\n| Ambient loop | sine in-out | (0.37, 0, 0.63, 1) |\n| Typing, counters, stepped looks | hold keys / steps | n/a |\n| Rotation, progress, timers | linear | (0, 0, 1, 1) |\n\nNamed presets worth keeping: Material standard (0.2, 0, 0, 1), emphasised (0.05, 0.7, 0.1, 1),\ndecelerate (0, 0, 0, 1), accelerate (0.3, 0, 1, 1); Apple (0.25, 0.1, 0.25, 1); gentle float\n(0.4, 0, 0.2, 1).\n\n**Emotion to motion:** joy, back out at 200-400 ms \xB7 calm, sine at 500-1000 ms \xB7 urgency, ease\nout at 100-200 ms \xB7 sadness, cubic in-out at 600-1200 ms \xB7 surprise, expo out at 150-300 ms \xB7\nelegance, (0.4, 0, 0.2, 1) at 400-700 ms. Angular paths read tense, curved friendly, rising\ngrowth, horizontal progress.\n\n## Springs and overshoot\n\n- Damping ratio 1.0 never bounces \xB7 0.7-0.85 premium \xB7 0.4-0.6 playful \xB7 under 0.3 cartoon.\n- Back-out strength: 1.2 elegant \xB7 1.7-2.0 the usual pop \xB7 2.5 playful.\n- Overshoot budget by context: success 5-10 % \xB7 feedback 2-5 % \xB7 celebration 15-25 % \xB7 error 0 %\n  \xB7 premium 0 %.\n- Only position and scale may overshoot. Opacity, colour and counting numbers never do (an\n  overshooting number reads as wrong data).\n- Press and release: scale 0.88 / 0.92 / 0.96 (dramatic / default / subtle), never below 0.85 or\n  above 0.98; press straight in, release on a spring.\n\n## Classic principles, with numbers\n\n- **Anticipation:** 100-200 ms at 10-20 % of the move, opposite direction. Skip it on moves\n  under 150 ms.\n- **Squash and stretch:** squash [1.2, 0.8], stretch [0.85, 1.15]; impact 2-4 frames, recovery\n  4-8 frames. Keep volume roughly constant.\n- **Follow-through:** children lag 50-150 ms; trailing parts stop 100-200 ms after the lead.\n- **Arcs:** push the path midpoint 10-20 px off the straight line.\n- **Exaggeration:** playful 15-25 % \xB7 energetic 20-30 % \xB7 corporate 0-5 % \xB7 premium 0 %.\n- **Layers of motion:** primary at 100 % amplitude; secondary at 30-50 %, 50-100 ms later, on a\n  different ease; ambient at 10-20 % (only on backgrounds, never on titles or UI).\n\n## Ambient (backgrounds only)\n\nBreathing scale 0.98-1.02 over 2-4 s (beyond \xB15 % it demands attention) \xB7 float \xB15-15 px over\n3-5 s, with layered periods such as 3.5 / 4.0 / 5.5 s so elements never sync \xB7 gradient shift\n8-20 s \xB7 shimmer sweep 1.5-2.5 s with 2-5 s between sweeps \xB7 slow background orbit 3-5\xB0 a\nsecond \xB7 fewer than 20 particles \xB7 ambient energy at most 20 % of the primary motion.\n\n## Motion blur\n\nOnly on fast, short moves (slams, whips, scale punches). Blur peaks at the fastest frame and\nreaches 0 at the settle, on the same ease and window as the move: 6-12 px on text-sized\nelements, 15-20 px full-frame, horizontal-only on a horizontal move. Never on text being read,\nslow moves or fades.\n\n## Milliseconds to frames\n\n| ms | 24 fps | 25 fps | 30 fps | 60 fps |\n|---|---|---|---|---|\n| 100 | 2.4 \u2192 2 | 2.5 \u2192 3 | 3 | 6 |\n| 150 | 3.6 \u2192 4 | 3.75 \u2192 4 | 4.5 \u2192 5 | 9 |\n| 200 | 4.8 \u2192 5 | 5 | 6 | 12 |\n| 250 | 6 | 6.25 \u2192 6 | 7.5 \u2192 8 | 15 |\n| 300 | 7.2 \u2192 7 | 7.5 \u2192 8 | 9 | 18 |\n| 400 | 9.6 \u2192 10 | 10 | 12 | 24 |\n| 500 | 12 | 12.5 \u2192 13 | 15 | 30 |\n| 800 | 19.2 \u2192 19 | 20 | 24 | 48 |\n| 1000 | 24 | 25 | 30 | 60 |\n\nRound to whole frames and keep keys on whole frames (sub-frame keys render unpredictably).\nUnder 24 fps a 100 ms move is two frames and reads as a cut; give it at least three.\n\n**Beat grid:** frames per beat = fps \xD7 60 / BPM. Compute beat *n* as `round(n \xD7 fps \xD7 60 / BPM)`,\nnever by adding a rounded beat repeatedly: at 128 BPM and 30 fps that drifts 2 frames in 32\nbeats. Cut on the beat, change layout on the bar.\n\n## Cubic-bezier to After Effects keyframe ease\n\nA bezier (x1, y1, x2, y2) between key A and key B, with the value changing by \u0394 over duration D\n(so the average speed is \u0394 / D):\n\n- **A, outgoing:** influence = x1 \xD7 100 %, speed = (y1 / x1) \xD7 \u0394 / D.\n- **B, incoming:** influence = (1 \u2212 x2) \xD7 100 %, speed = ((1 \u2212 y2) / (1 \u2212 x2)) \xD7 \u0394 / D.\n\nAE influence must be between 0.1 % and 100 %. A bezier with y outside 0-1 (back, elastic) has no\ntwo-key equivalent: add an overshoot key (for example 105 % at 70 % of the time, then settle) or\nuse a spring expression.\n\n| Ease | A out (influence / speed) | B in (influence / speed) |\n|---|---|---|\n| AE Easy Ease | 33.33 % / 0 | 33.33 % / 0 |\n| (0.2, 0, 0, 1) standard | 20 % / 0 | 100 % / 0 |\n| (0.4, 0, 0.2, 1) premium | 40 % / 0 | 80 % / 0 |\n| (0.16, 1, 0.3, 1) expo out | 16 % / 6.25 \xD7 avg | 70 % / 0 |\n| (0.25, 1, 0.5, 1) quart out | 25 % / 4 \xD7 avg | 50 % / 0 |\n| (0.3, 0, 1, 1) exit | 30 % / 0 | 0.1 % / 2-3 \xD7 avg (it leaves at speed; match the next shot's entry speed) |\n| (0.65, 0, 0.35, 1) in-out | 65 % / 0 | 65 % / 0 |\n\nFor multi-dimensional spatial properties, apply the ease to the speed graph (the whole move),\nnot per axis, unless the dimensions are separated.\n",
         "references/type-and-layout.md": '# Type, layout and colour\n\n## Sizes\n\n**Floor:** readable text is at least 2.6 % of the frame\'s short side: 28 px at 1080, 50 px at\n1920 wide in a vertical. Check every text layer at its smallest scale on screen.\n\n| Role | Landscape 1920x1080 | Notes |\n|---|---|---|\n| Hero word | fills 60-90 % of the width | 1-2 words |\n| Title | 4-9 % of frame height (64-120 px) | at most 6 words a line |\n| Quiet line, subtitle | 2.5-4 % of height | |\n| Body | 28-42 px | 1-2 lines |\n| Label | 18-24 px only if it is not meant to be read; otherwise 28 px+ | |\n\n- Portrait type is landscape \xD7 1.3 (titles \xD7 1.35, stats \xD7 1.4).\n- Social feed headlines 90 px or more on 1080 wide; full-screen viewing headlines 60 px+, body\n  20 px+ is the absolute floor and only for viewing at full size.\n- Vertical title tiers by line length (1080x1920): 1 short line 118-156 px, line height\n  0.95-1.05 \xB7 a longer single line 96-118 px \xB7 two short lines 78-96 px \xB7 two longer lines\n  62-78 px \xB7 three lines or legal copy 48-62 px. Support text 30-44 px, CTA 28-40 px. 24-48 px\n  between title and support, 40-72 px between support and CTA, at least 72 px from a text block to\n  the edge of its field.\n- Tracking at display sizes \u22120.03 to \u22120.05 em. Weight contrast 300 against 900, not 400 against\n  700. Light text on dark: body weight about 350 and line height 0.05-0.1 more.\n- Numbers that count use tabular figures and round to the displayed precision.\n- Never let the text box be wider than the frame allows: fit it (`ae_fit_text`), don\'t rely on\n  manual line breaks in body copy.\n\n## Reading time\n\n- Hold a line 0.5 s + 0.3 s per word. The last line holds at least 2 s. A one- or two-word chapter\n  line can hold 0.4 s. A key element stays readable at least 0.3 s even in a montage.\n- A typographer\'s check: 3 s on screen must be readable in 2.\n- One line on screen at a time for titles (explainers can run to about 10 words).\n- Text is still before it has to be read. A landed title does not drift, breathe or scale.\n- Exit with a 0.13-0.25 s blur-out or a mirrored move, not a long fade.\n\n## Copy on screen\n\n- One idea per beat. Short, strong words; at most about five words on screen for social.\n- Kinetic type: 3-7 words a scene, 1-2 emphasis words, scenes tagged hook, build, punch, resolve.\n- On-screen text is shorter than the voiceover saying it.\n- Avoid launch clich\xE9s in copy: "introducing", "meet", "unlock", "seamless", "supercharge".\n\n## Safe zones\n\n| Format | Keep text and logos |\n|---|---|\n| Any | inside an 80 % title-safe box (10 % in from each edge) |\n| 16:9 captions | 80-120 px above the bottom |\n| 9:16 reels and shorts (1080x1920) | safe on TikTok, Reels and Shorts: x 120-888, y 288-1248 (approximate, from ad specs; per-app zones in the `captions` skill); below y 840 keep clear of the right rail (end text by x 780); headline around y 360-520 |\n| 9:16 promo layout | CTA, subtitles and proof above the bottom 15 %; the main title above the bottom 22 %; avoid the top 8-10 % |\n| Lower third | inside the bottom 30 %, inside title-safe |\n| Picture-in-picture | inset 28 px from the edges |\n\nBelow y 1248 on a vertical, only texture.\n\n## Layout\n\n- The hero of a shot fills at least 40 % of frame height or width (60-70 % for a single-object\n  shot). Small objects floating in empty space look like a template.\n- At least three layers per scene: background, content, accents. Two focal points at most. Anchor\n  things to edges rather than centring everything.\n- Write the layout as rectangles before building: text box, subject box, quiet zone, safe bottom,\n  motion bounds. A vertical text side often takes 42-48 % of the width as a quiet zone with the\n  subject opposite it, or the subject in the central 60 %.\n- Three or more beats with the same text box, the same entrance and the same rhythm look like\n  slides; change one of them.\n- Hook frames on short vertical pieces put the text impact in the centre or upper centre; keep\n  the lower half for CTA, proof and subject.\n- Overshooting or pulsing elements need clearance at their largest size.\n- Data: one number at a time, the biggest thing on screen, with a proportional visual (bar, ring).\n  Related stats share one visual space; only the value changes. Build a chart in reading order:\n  axis, reference line, data drawing in, one annotation. Highlight one series and grey the rest.\n  Avoid pie charts, dual axes, legends, gridlines and dashboards of six or more panels. Values\n  never change during a morph between chart types. Lines are drawn, not faded in.\n\n## Colour\n\n- Never a flat #000 background, and no full-screen linear gradients on dark: they band in H.264.\n  Use a solid with a glow, or a radial.\n- Atmosphere sits at 15-25 % opacity; 5 % vanishes after compression. Focal elements at full\n  saturation. Tint the neutrals.\n- Contrast for text meets WCAG AA (4.5:1 body, 3:1 large).\n- Move into the "success" colour rather than starting there; flash an error colour, then settle.\n- Over footage, pick the text blend by the brightness behind it: under 60 (of 255) screen, 60-180\n  overlay, over 180 normal with an opaque colour. Plain subtitles over anything brighter than 60\n  get a 30-40 % scrim sized to the text, never a full-width bar.\n'
@@ -30100,7 +30117,7 @@ on the component itself (a dot, an edge highlight, a progress strip).
           { "path": "SKILL.md", "sha256": "d3db0ca1df66a487a05978d097e9fc3e4bf0c32f2563c2ac895462fb39a03de1", "size": 7006 },
           { "path": "NOTICE.md", "sha256": "d37b435f5f2d78372baf54a099f5af93d357f30037f85a65865d3dca8f3aedee", "size": 3490 },
           { "path": "references/asr.md", "sha256": "be3777d019a86588d719c44200f7805fa3d4ede911a7e8eb9a0e288bc9292f44", "size": 2015 },
-          { "path": "references/chroma-ae-workflow.md", "sha256": "1506bf52ec0610e0ceb70718a641b5ebfd5c8e4d5dec0048c5da77ab70e0554f", "size": 5115 },
+          { "path": "references/chroma-ae-workflow.md", "sha256": "e14d2e84b8eefc0b0e337241a99eb5570e6440b8cc69d2963d4dbec6fd1fa072", "size": 5155 },
           { "path": "references/formats.md", "sha256": "7f0c627038269ff8a3b9df895c7e60322057dafd88068463cb57b18c390ac892", "size": 2295 },
           { "path": "references/sdh-and-speakers.md", "sha256": "20efbb630c6117604501c100703a8213173746d31845aafca8258aebfc1f755f", "size": 2946 },
           { "path": "references/social-and-platforms.md", "sha256": "71e7e3b0a3922a4ac2193b79149612a8e286f8e71220a8cb170a89a0285aa0e9", "size": 2205 },
@@ -30113,12 +30130,12 @@ on the component itself (a dot, an edge highlight, a progress strip).
         name: "chroma-motion-director",
         frontmatter: { "name": "chroma-motion-director", "description": `Direct and build motion pieces end to end: brief, numeric spec, still frames, choreography, sound, review and delivery, with measured timing, easing, stagger, transition, type, caption and audio rules. Use for any motion graphics, launch or promo film, social reel, explainer, title sequence, logo sting, lower third, stat or chart animation, kinetic type, or motion review, whether it is built in After Effects (through the chroma-ae MCP), Remotion, HyperFrames, Lottie or code. Also use to critique motion ("it feels robotic / cheap / like slides / too fast") and to turn adjectives into numbers. Trigger phrases: 'motion', 'animate', 'animation', 'promo', 'launch video', 'reel', 'sting', 'lower third', 'kinetic type', 'title sequence', 'explainer', 'easing', 'stagger', 'transition', 'make it feel premium', 'review this animation'.`, "metadata": { "version": "1.0.0", "sources": "see NOTICE.md" } },
         files: [
-          { "path": "SKILL.md", "sha256": "1350b528e38f503d81a46687113bbe8c4013ba6c7df15a1d98dcf593cd59313a", "size": 9400 },
+          { "path": "SKILL.md", "sha256": "dec8be0d47ad492b731425a595ab962d7eaf5e616db5f041422d5882fa389f3c", "size": 9557 },
           { "path": "NOTICE.md", "sha256": "0dcba5d2a8a4318151015e5ce9aee92f7a4da46e18e09247f62a4abd7c082e81", "size": 2779 },
           { "path": "references/choreography.md", "sha256": "af3fab44a27a11a133ba9d6bf7f88269b5f56d39104b73608dda83253b051d2e", "size": 7213 },
-          { "path": "references/review.md", "sha256": "2ea84a9ff5b03f0b315d9f2b7c52ed6ac8a01be846cdd926707c87e1c22a45e0", "size": 5877 },
+          { "path": "references/review.md", "sha256": "ff1b6302e4069ca630aade7bb0e38b0e018eebaaa16b5eed72a76706561fa090", "size": 5966 },
           { "path": "references/sound-and-captions.md", "sha256": "69a748ef606167bceedbf76372ceca64a8e4ece1709470922b3d3f0ea2dd9417", "size": 3642 },
-          { "path": "references/spec.md", "sha256": "e0fea1e6b86526f785210eec2400df84cccead58b81b61cabe6fce828fc285be", "size": 2473 },
+          { "path": "references/spec.md", "sha256": "2446626c88230469967bbd86de9e37aeaed8d8e647f88a9d2c8ea58c42a089a9", "size": 3166 },
           { "path": "references/story-and-pacing.md", "sha256": "d66c0b050c502e18a615548d8cfb341b46b8b7bbc8b9c8d841a723ddbc331ee6", "size": 5149 },
           { "path": "references/timing-and-easing.md", "sha256": "11098eb667c639636d94c78d4dbd4affffd3c58db6def2e199aad4a2cc0f98e2", "size": 7020 },
           { "path": "references/type-and-layout.md", "sha256": "2c6154fd70627778070d36ca2a9149499b1a0b44b639cdb647ee73ac7beb156e", "size": 5221 }
@@ -31711,7 +31728,7 @@ var init_transport = __esm({
           const wanted = opts.products && opts.products.length > 0 ? opts.products : null;
           const id = newPingId();
           const pongs = /* @__PURE__ */ new Map();
-          return await new Promise((resolve11) => {
+          return await new Promise((resolve12) => {
             let done = false;
             let timer = null;
             const finish2 = () => {
@@ -31723,7 +31740,7 @@ var init_transport = __esm({
                 clearTimeout(timer);
                 this.pingTimers.delete(timer);
               }
-              resolve11(Array.from(pongs.values()));
+              resolve12(Array.from(pongs.values()));
             };
             this.pingFinishers.add(finish2);
             this.pingWatchers.set(id, {
@@ -31802,7 +31819,7 @@ var init_transport = __esm({
           clearTimeout(stale.timer);
           this.late.delete(req.id);
         }
-        return new Promise((resolve11) => {
+        return new Promise((resolve12) => {
           let done = false;
           let lastPong = null;
           let ackedAt = 0;
@@ -31837,7 +31854,7 @@ var init_transport = __esm({
             if (r.kind === "timeout" || r.kind === "not_ready") {
               this.watchLate(req.id, req.product, r.kind, req.onLate);
             }
-            resolve11(r);
+            resolve12(r);
           };
           const stageTimeout = (fn, ms) => {
             const h = setTimeout(() => {
@@ -32286,7 +32303,7 @@ async function findProductActionTool(ctx, name) {
 function productCallArguments(t, args) {
   const parsed = AliasSchema.safeParse(args ?? {});
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+    const issues = formatArgIssues(parsed.error.issues);
     const hint = ` Put the action's own arguments under \`args\`: { name: "${t.name}", arguments: { args: { ... }, expect } }.`;
     return { ok: false, message: `Invalid arguments for ${t.name}: ${issues}.${hint}`.slice(0, 700) };
   }
@@ -32331,6 +32348,7 @@ var init_action_entries = __esm({
   "src/products/action-entries.ts"() {
     "use strict";
     init_zod();
+    init_arg_issues();
     init_schema();
     init_common();
     init_runtime();
@@ -34762,6 +34780,9 @@ var init_dialog_geometry = __esm({
 });
 
 // src/tools/ext/dialogs.ts
+function skeleton(s) {
+  return (s ?? "").normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[|!]/g, "l").replace(/[^\p{L}\p{N}]/gu, "").replace(/0/g, "o").replace(/[1i]/g, "l").replace(/5/g, "s");
+}
 function noteOpStarted(opId) {
   if (!opId || typeof opId !== "string") return;
   const existingIdx = inFlightOps.indexOf(opId);
@@ -34874,17 +34895,22 @@ function normalizeOcrLabel(name) {
   if (/^0k$/i.test(t)) return "OK";
   return name;
 }
-function psLabel(name) {
-  return (name ?? "").trim().toLowerCase().replace(/0/g, "o").replace(/[^a-z ]/g, "").trim();
+function labelKey(name) {
+  return (name ?? "").normalize("NFKC").toLowerCase().replace(/0/g, "o").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+}
+function distinctKeys(buttons) {
+  const keys = buttons.map((b) => labelKey(b.name));
+  return keys.map((k) => k !== "" && keys.indexOf(k) === keys.lastIndexOf(k));
 }
 function unattendedAnswers(buttons) {
-  const labels = buttons.map((b) => psLabel(b.name));
+  const labels = buttons.map((b) => labelKey(b.name));
+  const distinct = distinctKeys(buttons);
   const answerable = [];
   const viaEscape = [];
   let viaEnter = null;
   const hasCancel = labels.includes("cancel");
   for (let i = 0; i < labels.length; i++) {
-    if (CANCEL_LIKE.test(labels[i]) && (labels[i] === "cancel" || !hasCancel)) {
+    if (distinct[i] && CANCEL_LIKE.test(labels[i]) && (labels[i] === "cancel" || !hasCancel)) {
       answerable.push(normalizeOcrLabel(buttons[i].name));
       viaEscape.push(normalizeOcrLabel(buttons[i].name));
     }
@@ -34892,14 +34918,14 @@ function unattendedAnswers(buttons) {
   let defaultIdx = buttons.findIndex((b) => b.default === true);
   if (defaultIdx === -1 && buttons.length === 1 && buttons[0].default === void 0) defaultIdx = 0;
   const defaultName = defaultIdx >= 0 ? normalizeOcrLabel(buttons[defaultIdx].name) : null;
-  if (defaultIdx >= 0 && OK_LIKE.test(labels[defaultIdx])) {
+  if (defaultIdx >= 0 && distinct[defaultIdx] && OK_LIKE.test(labels[defaultIdx])) {
     answerable.push(normalizeOcrLabel(buttons[defaultIdx].name));
     viaEnter = normalizeOcrLabel(buttons[defaultIdx].name);
   }
   const viaClick = [];
   for (let i = 0; i < buttons.length; i++) {
     const name = normalizeOcrLabel(buttons[i].name);
-    if (buttons[i].box && !answerable.includes(name)) {
+    if (distinct[i] && buttons[i].box && !answerable.includes(name)) {
       answerable.push(name);
       viaClick.push(name);
     }
@@ -34910,10 +34936,11 @@ function unattendedAnswers(buttons) {
     if (viaEscape.length > 0) how.push(`"${viaEscape.join('", "')}" with Escape`);
     how.push(`"${viaClick.join('", "')}" with a click on the label`);
     const rest = buttons.map((b) => normalizeOcrLabel(b.name)).filter((n) => !answerable.includes(n));
+    const userPick = viaClick.filter((n) => !KNOWN_ANSWER.test(labelKey(n)));
     return {
       answerable,
       default_button: defaultName,
-      note: "AE painted this dialog itself; its buttons are pressed without focusing AE: " + how.join(", ") + "." + (rest.length > 0 ? ` "${rest.join('", "')}" needs the user.` : "")
+      note: "AE painted this dialog itself; its buttons are pressed without focusing AE: " + how.join(", ") + "." + (userPick.length > 0 ? ` "${userPick.join('", "')}" only with a user_instruction quoting the user's pick (only OK, Yes, Continue, Cancel, No and Close are clicked without it); a destructive one also needs allow_destructive.` : "") + (rest.length > 0 ? ` "${rest.join('", "')}" needs the user.` : "")
     };
   }
   const outlined = buttons.length > 1;
@@ -34935,8 +34962,8 @@ function unattendedAnswers(buttons) {
   return { answerable, default_button: defaultName, note };
 }
 function dialogKind(buttons, checkboxes) {
-  if (buttons.some((b) => DESTRUCTIVE_BUTTON_PATTERN.test(b.name ?? ""))) return "destructive";
-  if (buttons.length === 1 && checkboxes.length === 0 && OK_LIKE.test(psLabel(buttons[0].name))) return "info";
+  if (buttons.some((b) => isDestructiveButton(b.name) || isDestructiveButton(b.raw_name ?? ""))) return "destructive";
+  if (buttons.length === 1 && checkboxes.length === 0 && OK_LIKE.test(labelKey(buttons[0].name))) return "info";
   return "question";
 }
 function textKey(text, ignoreDigits = false) {
@@ -35130,7 +35157,7 @@ function runPowerShellScript(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     (0, import_node_child_process2.execFile)(
       powershellExe(),
       fullArgs,
@@ -35142,11 +35169,11 @@ function runPowerShellScript(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve11(outStr);
+          resolve12(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve11(
+        resolve12(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -35164,7 +35191,7 @@ function runMacScript(args) {
   if (!scriptPath) {
     return Promise.resolve(JSON.stringify({ ok: false, error: "ae_dialogs_mac_script_not_found" }));
   }
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     (0, import_node_child_process2.execFile)(
       "osascript",
       ["-l", "JavaScript", scriptPath, ...args],
@@ -35172,17 +35199,20 @@ function runMacScript(args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve11(outStr);
+          resolve12(outStr);
           return;
         }
         const errMsg2 = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
-        resolve11(JSON.stringify({ ok: false, error: errMsg2 }));
+        resolve12(JSON.stringify({ ok: false, error: errMsg2 }));
       }
     );
   });
 }
 function isDestructiveButton(buttonName) {
-  return DESTRUCTIVE_BUTTON_PATTERN.test(buttonName ?? "");
+  const name = buttonName ?? "";
+  if (DESTRUCTIVE_BUTTON_PATTERN.test(name)) return true;
+  const s = skeleton(name);
+  return s !== "" && DESTRUCTIVE_SKELETONS.some((w) => s.includes(w));
 }
 function evaluateRespondPolicy(params) {
   const hasUserInstruction = typeof params.user_instruction === "string" && params.user_instruction.trim().length > 0;
@@ -35198,7 +35228,7 @@ function evaluateRespondPolicy(params) {
       return {
         allowed: false,
         error: "refused_destructive_button",
-        message: `Refused to click destructive button "${params.button}": buttons matching ${DESTRUCTIVE_BUTTON_PATTERN.toString()} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
+        message: `Refused to click destructive button "${params.button}": ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
       };
     }
   }
@@ -35338,25 +35368,41 @@ async function describeBlockingDialogs() {
     return [];
   }
 }
-function clickOf(b) {
+function clickOf(b, index2) {
   if (!b.box) return null;
-  return { action: "click", pressed: b.name, x: Math.round(b.box.x + b.box.w / 2), y: Math.round(b.box.y + b.box.h / 2) };
+  return { action: "click", pressed: b.name, index: index2, x: Math.round(b.box.x + b.box.w / 2), y: Math.round(b.box.y + b.box.h / 2) };
 }
 function decidePaintedKey(buttons, want) {
-  const wantL = psLabel(want);
-  const idx2 = buttons.findIndex((b) => psLabel(b.name) === wantL);
-  if (idx2 === -1) {
-    const names = buttons.map((b) => b.name);
+  const wantL = labelKey(want);
+  const names = buttons.map((b) => b.name);
+  const read3 = names.length > 0 ? names.map((n) => `"${n}"`).join(", ") : "none";
+  if (wantL === "") {
     return {
       action: "refuse",
       error: "button_not_answerable",
-      message: `"${want}" was NOT pressed: no button with that label was found on the dialog (read: ${names.length > 0 ? names.map((n) => `"${n}"`).join(", ") : "none"}). AE painted this dialog itself: ask the user to answer it.`
+      message: `"${want}" was NOT pressed: it has no letter or digit to compare with the labels read on the dialog (read: ${read3}). Name the button as ae_dialogs lists it, or ask the user to answer it.`
     };
   }
+  const hits = buttons.flatMap((b, i) => labelKey(b.name) === wantL ? [i] : []);
+  if (hits.length === 0) {
+    return {
+      action: "refuse",
+      error: "button_not_answerable",
+      message: `"${want}" was NOT pressed: no button with that label was found on the dialog (read: ${read3}). AE painted this dialog itself: ask the user to answer it.`
+    };
+  }
+  if (hits.length > 1) {
+    return {
+      action: "refuse",
+      error: "button_not_answerable",
+      message: `"${want}" was NOT pressed: ${hits.length} buttons on the dialog read the same (${hits.map((i) => `"${names[i]}"`).join(", ")}), so which one is meant is not certain. Ask the user to click it in After Effects.`
+    };
+  }
+  const idx2 = hits[0];
   const found = buttons[idx2];
   if (CANCEL_LIKE.test(wantL)) {
-    if (wantL !== "cancel" && buttons.some((b) => psLabel(b.name) === "cancel")) {
-      const click2 = clickOf(found);
+    if (wantL !== "cancel" && buttons.some((b) => labelKey(b.name) === "cancel")) {
+      const click2 = clickOf(found, idx2);
       if (click2) return click2;
       return {
         action: "refuse",
@@ -35364,12 +35410,12 @@ function decidePaintedKey(buttons, want) {
         message: `"${found.name}" was NOT pressed: this dialog also has a Cancel button, and the only key that can be sent for it (Escape) answers Cancel. Ask the user to click it.`
       };
     }
-    return { action: "escape", pressed: found.name };
+    return { action: "escape", pressed: found.name, index: idx2 };
   }
   let defaultIdx = buttons.findIndex((b) => b.default === true);
   if (defaultIdx === -1 && buttons.length === 1 && buttons[0].default === void 0) defaultIdx = 0;
-  if (defaultIdx === idx2 && OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name };
-  const click = clickOf(found);
+  if (defaultIdx === idx2 && OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name, index: idx2 };
+  const click = clickOf(found, idx2);
   if (click) return click;
   if (defaultIdx === idx2) {
     return {
@@ -35426,7 +35472,7 @@ async function respondToDialog(args) {
   }
   if (!(meta3?.painted || meta3?.shown?.painted)) {
     const buttonCount = meta3?.buttons ? meta3.buttons.split("|").length : 0;
-    if (buttonCount > 1 && OK_LIKE.test(psLabel(args.button)) && DESTRUCTIVE_BODY_PATTERN.test(meta3?.text ?? "") && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
+    if (buttonCount > 1 && OK_LIKE.test(labelKey(args.button)) && DESTRUCTIVE_BODY_PATTERN.test(meta3?.text ?? "") && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
       return {
         ok: false,
         error: "refused_destructive_dialog",
@@ -35463,7 +35509,7 @@ async function respondToDialog(args) {
             refuse2("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
           } else {
             shown = d;
-            const cancelOnly = psLabel(args.button) === "cancel";
+            const cancelOnly = labelKey(args.button) === "cancel";
             const sameText2 = textKey(d.text, cancelOnly) === textKey(seen.text, cancelOnly);
             if (d.title !== seen.title || !sameText2 || d.buttons.map((b) => b.name).join("|") !== seen.buttons || (d.default_button ?? null) !== seen.default_button || (d.window_rect ?? "") !== seen.rect) {
               refuse2("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
@@ -35486,7 +35532,20 @@ async function respondToDialog(args) {
                 refuse2("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
               } else if (decision.action === "click" && !d.window_rect) {
                 refuse2("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
-              } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(psLabel(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
+              } else if (
+                // The label as read, not only the name asked for: "Deete" asked matches a "De|ete" read as Delete.
+                [d.buttons[decision.index].name, d.buttons[decision.index].raw_name ?? ""].some(isDestructiveButton) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
+              ) {
+                refuse2(
+                  "refused_destructive_button",
+                  `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
+                );
+              } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
+                refuse2(
+                  "refused_unverified_button",
+                  `on a dialog AE painted itself only OK, Yes, Continue, Cancel, No and Close are clicked without the user. "${d.buttons[decision.index].name}" (another button, the same words in another language, or a label OCR may have misread) is clicked only with a user_instruction quoting the user's pick: ask the user which button (the screenshot shows the dialog), then answer with their words.`
+                );
+              } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(labelKey(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
                 refuse2(
                   "refused_destructive_dialog",
                   `the text of this dialog talks about replacing, overwriting, deleting, discarding or losing something, so OK on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
@@ -35555,7 +35614,7 @@ async function respondToDialog(args) {
   }
   return parsed;
 }
-var import_node_child_process2, fs16, path18, url2, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
+var import_node_child_process2, fs16, path18, url2, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DESTRUCTIVE_STEMS, DESTRUCTIVE_SKELETONS, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, KNOWN_ANSWER, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, DESTRUCTIVE_WORDS_SAID, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
 var init_dialogs = __esm({
   "src/tools/ext/dialogs.ts"() {
     "use strict";
@@ -35570,8 +35629,97 @@ var init_dialogs = __esm({
     init_dialog_geometry();
     init_win_exe();
     import_meta2 = {};
-    JAY_DIALOG_RULES = "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). (2) Answer ONLY dialogs that our own operation caused (caused_by_op is non-null), unless the user gave an explicit user_instruction. (3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
+    JAY_DIALOG_RULES = "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). (2) Answer ONLY dialogs that our own operation caused (caused_by_op is non-null), unless the user gave an explicit user_instruction. (3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert, in any of After Effects' languages) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
     DESTRUCTIVE_BUTTON_PATTERN = /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i;
+    DESTRUCTIVE_STEMS = [
+      "save",
+      "replace",
+      "delete",
+      "overwrite",
+      "discard",
+      "remove",
+      "revert",
+      "speicher",
+      "sichern",
+      "ersetz",
+      "losch",
+      "uberschreib",
+      "verwerf",
+      "entfern",
+      "zurucksetz",
+      "enregistr",
+      "remplac",
+      "supprim",
+      "ecras",
+      "retirer",
+      "retablir",
+      "guardar",
+      "reemplaz",
+      "sustituir",
+      "elimin",
+      "borrar",
+      "sobrescrib",
+      "descart",
+      "quitar",
+      "salva",
+      "sostitu",
+      "cancella",
+      "sovrascriv",
+      "scarta",
+      "rimuov",
+      "ripristin",
+      "substituir",
+      "excluir",
+      "apagar",
+      "sobrescrev",
+      "\u0441\u043E\u0445\u0440\u0430\u043D",
+      "\u0437\u0430\u043C\u0435\u043D",
+      "\u0443\u0434\u0430\u043B",
+      "\u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0438\u0441",
+      "\u0443\u0431\u0440\u0430\u0442\u044C",
+      "\u0432\u0435\u0440\u043D\u0443\u0442\u044C",
+      "\u0432\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432",
+      "\u4FDD\u5B58",
+      "\u7F6E\u304D\u63DB",
+      "\u7F6E\u63DB",
+      "\u524A\u9664",
+      "\u4E0A\u66F8",
+      "\u7834\u68C4",
+      "\u9664\u53BB",
+      "\u53D6\u308A\u9664",
+      "\u5143\u306B\u623B",
+      "\u5FA9\u5E30",
+      "\uC800\uC7A5",
+      "\uBC14\uAFB8",
+      "\uB300\uCCB4",
+      "\uAD50\uCCB4",
+      "\uC0AD\uC81C",
+      "\uB36E\uC5B4",
+      "\uBC84\uB9AC",
+      "\uD3D0\uAE30",
+      "\uC81C\uAC70",
+      "\uB418\uB3CC",
+      "\uBCF5\uADC0",
+      "\u5132\u5B58",
+      "\u66FF\u6362",
+      "\u66FF\u63DB",
+      "\u53D6\u4EE3",
+      "\u5220\u9664",
+      "\u522A\u9664",
+      "\u8986\u76D6",
+      "\u8986\u84CB",
+      "\u8986\u5BEB",
+      "\u653E\u5F03",
+      "\u653E\u68C4",
+      "\u4E22\u5F03",
+      "\u4E1F\u68C4",
+      "\u6368\u68C4",
+      "\u79FB\u9664",
+      "\u8FD8\u539F",
+      "\u9084\u539F",
+      "\u5FA9\u539F"
+    ];
+    DESTRUCTIVE_SKELETONS = DESTRUCTIVE_STEMS.map(skeleton);
     DIALOG_EXEC_TIMEOUT_MS = 15e3;
     MAX_DIALOG_TEXT_CHARS = 4e3;
     inFlightOps = [];
@@ -35579,8 +35727,10 @@ var init_dialogs = __esm({
     runtimeOverrides = {};
     CANCEL_LIKE = /^(cancel|no|close)$/;
     OK_LIKE = /^(ok|yes|continue)$/;
+    KNOWN_ANSWER = /^(ok|yes|continue|cancel|no|close)$/;
     DESTRUCTIVE_BODY_PATTERN = /\b(replac|overwrit|delet|discard|revert|remov|eras|lose\b|losing\b|lost\b)/i;
     MAX_PNG_BYTES = 4 * 1024 * 1024;
+    DESTRUCTIVE_WORDS_SAID = "Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove and Revert (in After Effects' other languages too, and as OCR misreads them)";
     WATCH_INTERVAL_MS = 1e3;
     MAC_WATCH_INTERVAL_MS = 4e3;
     WATCH_RESTART_MS = 5e3;
@@ -35601,17 +35751,17 @@ var init_dialogs = __esm({
         "Clear explanation of why this dialog is being answered and why this button was chosen."
       ),
       allow_destructive: external_exports.boolean().optional().describe(
-        "Must be true (along with user_instruction) to press destructive buttons matching /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i."
+        "Must be true (along with user_instruction) to press a destructive button: Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove or Revert, also in After Effects' other languages (Nicht speichern, Remplacer, \u4FDD\u5B58\u3057\u306A\u3044...) and as OCR misreads them (0verwrite)."
       ),
       user_instruction: external_exports.string().optional().describe(
-        "Verbatim quote of the user's explicit instruction authorizing answering an external dialog or pressing a destructive button."
+        "Verbatim quote of the user's explicit instruction authorizing answering an external dialog or pressing a destructive button. Also needed to click a button of an AE-painted dialog other than OK, Yes, Continue, Cancel, No or Close (quote the user's pick)."
       )
     });
     RESULT_TEXT_CHARS = 500;
     dialogsTools = [
       {
         name: "ae_dialogs",
-        description: 'READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE\'s blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: "ocr"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source "ring", "fill" or "only_button"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27\'s white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked). Look at the screenshot when in doubt. ' + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
+        description: `READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE's blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work, in any of After Effects' languages; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: "ocr"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source "ring", "fill" or "only_button"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27's white-on-blue OK is missed in the whole window. For those dialogs \`unattended\` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked); two buttons that read the same, or a label with no letter or digit, are never listed there. Look at the screenshot when in doubt. ` + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
         schema: AeDialogsSchema,
         handler: async (args) => {
           if (!dialogsSupported()) {
@@ -35628,7 +35778,7 @@ var init_dialogs = __esm({
       },
       {
         name: "ae_dialog_respond",
-        description: "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
+        description: "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. Such a click on a label other than OK/Yes/Continue/Cancel/No/Close (another button, the same words in another language, a label OCR may have misread) needs a user_instruction quoting the user's pick (refused_unverified_button); destructive buttons, also in After Effects' other languages and as OCR misreads them, need allow_destructive too (refused_destructive_button). The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read, or a name that matches no read label, several of them, or has no letter or digit: labels are compared in any script, case and punctuation aside), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " + JAY_DIALOG_RULES + " " + AGENT_SAFETY_GUIDANCE,
         schema: AeDialogRespondSchema,
         handler: async (args, ctx) => {
           const out = await respondToDialog(args);
@@ -35737,9 +35887,9 @@ async function aeStatusWithin(ctx, ms) {
     });
   }
   let timer;
-  const late = new Promise((resolve11) => {
+  const late = new Promise((resolve12) => {
     timer = setTimeout(
-      () => resolve11({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
+      () => resolve12({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
       ms
     );
   });
@@ -35749,8 +35899,8 @@ async function aeStatusWithin(ctx, ms) {
     if (answer.environmentPending) {
       const left = Math.max(0, ms - (Date.now() - startedAt));
       let envTimer;
-      const envLate = new Promise((resolve11) => {
-        envTimer = setTimeout(() => resolve11({ error: "did not answer" }), left);
+      const envLate = new Promise((resolve12) => {
+        envTimer = setTimeout(() => resolve12({ error: "did not answer" }), left);
       });
       try {
         answer.environment = await Promise.race([answer.environmentPending, envLate]);
@@ -40508,7 +40658,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
 --${boundary}--\r
 `, "utf8");
       if (signalLike?.aborted) throw new TranscribeError("upload_failed", "Cancelled before the upload started");
-      const { status, body } = await new Promise((resolve11, reject) => {
+      const { status, body } = await new Promise((resolve12, reject) => {
         let settled = false;
         const fail6 = (err) => {
           if (settled) return;
@@ -40534,7 +40684,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
             res.on("end", () => {
               if (settled) return;
               settled = true;
-              resolve11({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+              resolve12({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
             });
           }
         );
@@ -40595,8 +40745,8 @@ var init_transcribe = __esm({
       code;
       status;
     };
-    defaultExecFile = (file2, args) => new Promise((resolve11, reject) => {
-      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve11(String(stdout)));
+    defaultExecFile = (file2, args) => new Promise((resolve12, reject) => {
+      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve12(String(stdout)));
     });
     defaultReadFile = (p) => {
       try {
@@ -41082,7 +41232,7 @@ var init_audio = __esm({
     SILENCE_DB = -50;
     ONSET_FLOOR_DB = -60;
     YIELD_EVERY = 2048;
-    yieldToLoop = () => new Promise((resolve11) => setImmediate(resolve11));
+    yieldToLoop = () => new Promise((resolve12) => setImmediate(resolve12));
     MAX_LEVEL_POINTS = 500;
     toDb = (x) => Math.round(20 * Math.log10(Math.max(x, 1e-10)) * 10) / 10;
     round32 = (x) => Math.round(x * 1e3) / 1e3;
@@ -41442,7 +41592,7 @@ function writeUnique(wanted, data) {
   }
   throw new Error(`Every name from ${wanted} to " 999" is taken`);
 }
-async function footageShortcut(ctx, args, info, base, maxBytes) {
+async function footageShortcut(ctx, args, info, base, maxBytes, noProjectDir) {
   let s;
   try {
     s = (await ctx.bridge.callHost("captionsAudioSource", { comp_id: args.comp_id }, { label: "ae_transcribe (comp audio source)", mutates: false, toolName: "ae_transcribe" })).result;
@@ -41472,7 +41622,7 @@ async function footageShortcut(ctx, args, info, base, maxBytes) {
   try {
     defaultDir = args.out_path ? path24.dirname(args.out_path) : captionsFolderFor(info.project_path);
   } catch {
-    defaultDir = path24.dirname(file2);
+    defaultDir = noProjectDir;
   }
   return {
     reasons: [],
@@ -41615,7 +41765,7 @@ function createTranscribeTools(options = {}) {
           if (size > maxBytes) return fail("too_large", `${file2} is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(maxBytes / 1048576)} MB`);
           const folder = args.out_path ? void 0 : await projectFolderFor(ctx);
           const job2 = newJob(
-            { ...base, offset: 0, stem: fileStem(path24.basename(file2, path24.extname(file2))), defaultDir: folder ?? path24.dirname(file2), outPath: args.out_path, source: "file" },
+            { ...base, offset: 0, stem: fileStem(path24.basename(file2, path24.extname(file2))), defaultDir: folder ?? transcriptsDir(ctx), outPath: args.out_path, source: "file" },
             (j) => upload(j, file2, args)
           );
           return respond2(job2, wait);
@@ -41624,7 +41774,7 @@ function createTranscribeTools(options = {}) {
         if (!info.audio_layers.length) return fail("no_audio", `"${info.name}" has no layer with audio switched on.`);
         let skipped;
         if (args.footage_shortcut !== false) {
-          const shortcut = await footageShortcut(ctx, args, info, base, maxBytes);
+          const shortcut = await footageShortcut(ctx, args, info, base, maxBytes, transcriptsDir(ctx));
           if (shortcut.job) {
             const sj = shortcut.job;
             const j = newJob(sj.init, (jj) => upload(jj, sj.file, args));
@@ -41682,7 +41832,7 @@ function createTranscribeTools(options = {}) {
     }
   ];
 }
-var fs22, path24, MAX_RENDER_SECONDS, MAX_JOBS, AeTranscribeSchema, fail, transcribeTools;
+var fs22, path24, MAX_RENDER_SECONDS, MAX_JOBS, AeTranscribeSchema, fail, transcriptsDir, transcribeTools;
 var init_transcribe2 = __esm({
   "src/tools/ext/transcribe.ts"() {
     "use strict";
@@ -41709,7 +41859,9 @@ var init_transcribe2 = __esm({
       diarize: external_exports.boolean().optional().describe("Label who speaks. Default true."),
       num_speakers: external_exports.number().int().min(1).max(32).optional().describe("Number of speakers if known."),
       tag_audio_events: external_exports.boolean().optional().describe("Mark laughter, applause and similar as audio events. Default true."),
-      out_path: external_exports.string().min(1).optional().describe("Absolute .json path for the raw response. Default: the project's captions folder (Chroma/MCP/<project> captions), '<comp or file name>.elevenlabs.json'. An existing file is never overwritten: ' 2', ' 3' is added."),
+      out_path: external_exports.string().min(1).optional().describe(
+        "Absolute .json path for the raw response. Default: the project's captions folder (Chroma/MCP/<project> captions), '<comp or file name>.elevenlabs.json'; with no saved project, or when After Effects does not say which one is open, transcripts/ in the MCP's data folder (never beside the source file). An existing file is never overwritten: ' 2', ' 3' is added."
+      ),
       wait_s: external_exports.number().min(0).max(120).optional().describe("Seconds this call waits for the render and upload before returning the job_id. Default 20.")
     }).refine((v) => [v.comp_id, v.path, v.job_id].filter((x) => x !== void 0).length === 1, {
       message: "Give exactly one of comp_id, path or job_id."
@@ -41717,6 +41869,7 @@ var init_transcribe2 = __esm({
       message: "out_path must be an absolute path ending in .json."
     }).refine((v) => v.job_id === void 0 || v.output_module_template === void 0, { message: "output_module_template goes with comp_id." });
     fail = (error62, message, extra2 = {}) => ({ ok: false, error: error62, message, ...extra2 });
+    transcriptsDir = (ctx) => path24.join(dataDirOf(ctx), "transcripts");
     transcribeTools = createTranscribeTools();
   }
 });
@@ -46002,8 +46155,8 @@ var init_renderbatch = __esm({
     });
     clip2 = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
     errText = (e) => clip2(e instanceof Error ? e.message : String(e));
-    defaultRunFile = (file2, args) => new Promise((resolve11, reject) => {
-      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve11(String(stdout)));
+    defaultRunFile = (file2, args) => new Promise((resolve12, reject) => {
+      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve12(String(stdout)));
     });
     BatchStore = class {
       constructor(dir) {
@@ -46547,7 +46700,7 @@ function itemMismatches(where, echo, item, skipped) {
       m.push({ path: p, expected: "the output module in the read-back", actual: void 0, message: `Output module ${e.index} could not be read back` });
       continue;
     }
-    if (e.file !== void 0) ne(!!mod.file && pathKey(mod.file) === pathKey(e.file), `output_modules[${e.index}].file`, e.file, mod.file, "Output file differs");
+    if (e.file !== void 0) ne(!!mod.file && pathKey2(mod.file) === pathKey2(e.file), `output_modules[${e.index}].file`, e.file, mod.file, "Output file differs");
     if (e.post_render_action !== void 0) {
       ne(mod.post_render_action === e.post_render_action, `output_modules[${e.index}].post_render_action`, e.post_render_action, mod.post_render_action, "Post-render action differs");
     }
@@ -46603,7 +46756,7 @@ function copiesMismatches(kind, beforeRaw, afterRaw, entries2, compId) {
     if (it.status === "done") continue;
     for (const o of it.output_modules ?? []) {
       if (!o.file || /\[#+\]/.test(o.file)) continue;
-      const key = pathKey(o.file);
+      const key = pathKey2(o.file);
       const other = seen.get(key);
       const here = `item ${it.index} output ${o.index}`;
       if (other && (touched.has(it.index) || touched.has(other.index))) {
@@ -46659,7 +46812,7 @@ function removeMismatches(beforeRaw, afterRaw, written) {
   }
   return m;
 }
-var fs26, path27, queueOf, itemOf2, H264, SOCIAL_NOTE, SPEC_LIBRARY, SPEC_IDS, specById, NAME_TOKENS, isAbsolutePath, pathKey, toBool, numbersIn, toNum, TIME_TOL2, ItemIndexSchema, ItemCompSchema, SettingValueSchema, SettingsMapSchema, FileSchema, POST_ACTIONS, LOG_TYPES, PostActionSchema, TimeSpanSchema, ModuleBase, hasModuleChange, ModuleEditSchema, ModuleAddSchema, REMOVE_STATUSES, RemoveRowSchema, RemoveFilterSchema, AeRenderQueueInspectSchema, AeRenderQueueEditSchema, CopySchema, AeRenderQueueDuplicateSchema, AeDeliverySpecsSchema, AeApplySpecSchema, AeCheckDeliveryFileSchema, readCall2, asArray, afterCopiesRead, editHostArgs, rqeditTools;
+var fs26, path27, queueOf, itemOf2, H264, SOCIAL_NOTE, SPEC_LIBRARY, SPEC_IDS, specById, NAME_TOKENS, isAbsolutePath, pathKey2, toBool, numbersIn, toNum, TIME_TOL2, ItemIndexSchema, ItemCompSchema, SettingValueSchema, SettingsMapSchema, FileSchema, POST_ACTIONS, LOG_TYPES, PostActionSchema, TimeSpanSchema, ModuleBase, hasModuleChange, ModuleEditSchema, ModuleAddSchema, REMOVE_STATUSES, RemoveRowSchema, RemoveFilterSchema, AeRenderQueueInspectSchema, AeRenderQueueEditSchema, CopySchema, AeRenderQueueDuplicateSchema, AeDeliverySpecsSchema, AeApplySpecSchema, AeCheckDeliveryFileSchema, readCall2, asArray, afterCopiesRead, editHostArgs, rqeditTools;
 var init_rqedit = __esm({
   "src/tools/ext/rqedit.ts"() {
     "use strict";
@@ -46834,7 +46987,7 @@ var init_rqedit = __esm({
     specById = (id) => SPEC_LIBRARY.find((s) => s.id === id);
     NAME_TOKENS = ["compName", "spec", "width", "height", "date", "copy"];
     isAbsolutePath = (p) => /^([A-Za-z]:[\\/]|\/|\\\\)/.test(p);
-    pathKey = (p) => p.replace(/\\/g, "/").toLowerCase();
+    pathKey2 = (p) => p.replace(/\\/g, "/").toLowerCase();
     toBool = (v) => {
       if (typeof v === "boolean") return v;
       if (typeof v === "number") return v !== 0;
@@ -47476,7 +47629,7 @@ function planStart(queue2, overwrite, live2 = [], only) {
   let liveUnknown = null;
   for (const l of live2) {
     if (l.file === "") liveUnknown = l.owner;
-    else liveByKey.set(pathKey(l.file), l.owner);
+    else liveByKey.set(pathKey2(l.file), l.owner);
   }
   if (liveUnknown) {
     refusals.push({ code: "output_in_use", message: `${liveUnknown} is running, so its outputs are not known and could be the same files. Wait for it or cancel it. Nothing was started.` });
@@ -47496,7 +47649,7 @@ function planStart(queue2, overwrite, live2 = [], only) {
         refusals.push({ code: "no_output_file", item_index: it.index, message: `${where} has no output file. Give it one with ae_render_queue_edit (output_modules[].file).` });
         continue;
       }
-      const key = pathKey(m.file);
+      const key = pathKey2(m.file);
       const earlier = seen.get(key);
       if (earlier) {
         refusals.push({
@@ -47919,7 +48072,7 @@ function stillWaitingRestores(store, queue2) {
       const it = queue2.items.find((i) => i.index === h.index);
       if (!it || it.comp_id !== h.comp_id || it.status !== "unqueued") return false;
       const files = (it.output_modules ?? []).map((m) => typeof m.file === "string" ? m.file : "");
-      return files.length === h.files.length && files.every((f, k) => pathKey(f) === pathKey(h.files[k]));
+      return files.length === h.files.length && files.every((f, k) => pathKey2(f) === pathKey2(h.files[k]));
     }) : pr.left;
     if (waiting.length > 0) {
       out.push({ ...pr, left: waiting });
@@ -48501,8 +48654,8 @@ var init_rqrender = __esm({
       /** Outputs that running aerender jobs and batches are going to write. */
       liveOutputs: () => liveOutputsFrom(getDefaultAerenderRegistry()),
       /** One macrotask, so the tool's reply is sent before the render eval is. */
-      defer: () => new Promise((resolve11) => setTimeout(resolve11, 0)),
-      sleep: (ms) => new Promise((resolve11) => setTimeout(resolve11, ms)),
+      defer: () => new Promise((resolve12) => setTimeout(resolve12, 0)),
+      sleep: (ms) => new Promise((resolve12) => setTimeout(resolve12, ms)),
       now: () => Date.now(),
       /** Is Adobe Media Encoder installed? (folder "Adobe Media Encoder*" under Program Files\Adobe, or /Applications). */
       ameInstalled: () => ameInstalledOnDisk(),
@@ -48965,10 +49118,12 @@ function restoreFloatGrab(pngPath, bpc) {
     const d = png.data;
     const max = png.depth === 16 ? 65535 : 255;
     const top = Math.floor(max / FLOAT_GRAB_FACTOR);
-    for (let i = 0; i < d.length; i++) {
-      if ((i & 3) === 3) continue;
-      const v = d[i];
-      d[i] = v >= top ? max : Math.round(v * FLOAT_GRAB_FACTOR);
+    for (let i = 0; i + 3 < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      for (let c = i; c < i + 3; c++) {
+        const v = d[c];
+        d[c] = v >= top ? max : Math.round(v * FLOAT_GRAB_FACTOR);
+      }
     }
     const out = import_pngjs3.PNG.sync.write(png, { bitDepth: png.depth === 16 ? 16 : 8, inputHasAlpha: true, colorType: 6 });
     fs28.writeFileSync(pngPath, out);
@@ -48984,7 +49139,7 @@ var init_frame_depth = __esm({
     fs28 = __toESM(require("node:fs"), 1);
     import_pngjs3 = __toESM(require_png(), 1);
     FLOAT_GRAB_FACTOR = 10;
-    RANGE_RESTORED_NOTE = "32 bpc project: After Effects' saveFrameToPng writes each colour channel at a tenth of its value, so the frame was multiplied back by 10 (values above 1.0 clipped, as a 16 bpc render clips them).";
+    RANGE_RESTORED_NOTE = "32 bpc project: After Effects' saveFrameToPng writes each colour channel at a tenth of its value, so the frame was multiplied back by 10 (values above 1.0 clipped, as a 16 bpc render clips them; fully transparent pixels, which it writes at full value, are left as they are).";
   }
 });
 
@@ -51850,7 +52005,7 @@ var init_brief = __esm({
       }).optional().describe(
         "Read a client .ase palette through After Effects and offer its colours as #rrggbb for brand_colors. RGB and Gray are exact; CMYK and LAB are converted without colour profiles and flagged approximate. The file holds no colour names, so the colours are numbered in file order. Nothing is saved until confirm is true."
       ),
-      expect: external_exports.object({ project_path: external_exports.string().min(1) }).optional().describe("Required with `set` or `import_swatches.confirm`: the open project's path, so the brief lands next to the right .aep.")
+      expect: external_exports.object({ project_path: external_exports.string().min(1) }).optional().describe("Required with `set` or `import_swatches.confirm`: the open project's path, so the brief is saved for the right .aep.")
     }).refine((v) => !v.set && v.import_swatches?.confirm !== true || v.expect !== void 0, { message: "Saving a brief needs expect.project_path." });
     BRIEF_FIELDS = ["goal", "audience", "format", "feel", "references", "brand_colors", "fonts", "do_not_change", "motion"];
     BRIEF_QUESTIONS = {
@@ -51905,7 +52060,7 @@ var init_brief = __esm({
     briefTools = [
       {
         name: "ae_brief",
-        description: "Read or save the open project's brief: goal, audience, format, feel, references, brand colours and fonts, and what not to change. It lives next to the .aep as <name>.brief.json, so it travels with the project. Call it at the start of any creative job. The result lists `missing` fields with `questions`; ask the ones that matter for the task, choices through ae_ask_user (pass the question and options as given) and open questions in the chat, then save the answers with `set`. `motion` is the project's motion language as numbers: register (ui_micro, brand_film (default), energetic, handmade), signature_ease, durations_ms, stagger_ms, overshoot_max_pct, exit_ratio, platform safe zone, min_text_pct, reading time, dead_stretch_s, facts, banned and beats. The motion, timing and house-style checks read their thresholds from it; anything left out comes from the register's defaults (see `motion_resolved` in the result, where `from_brief` names what was set). Saving `motion` merges one level deep: `set: {motion: {platform: 'reels_9_16'}}` keeps the register, beats and the rest; each sub-field you give replaces that sub-field whole; an empty one (\"\", [], {}) clears it; `motion: {}` clears the whole spec. A bad value (unknown register, a beat that ends before it starts, hero_s outside its beat) is rejected and nothing is saved. `motion` is listed as missing only while none of it is set. Respect `do_not_change` in everything you do. Unsaved projects have no brief until they are saved. Never touches the AE project. `import_swatches` {path, confirm} reads a client .ase palette through After Effects and lists its colours as #rrggbb (RGB and Gray exact, CMYK and LAB approximate, no names, so they are numbered); show them to the user with ae_ask_user, then repeat with confirm true to merge them into brand_colors (existing colours are kept, 12 at most).",
+        description: `Read or save the open project's brief: goal, audience, format, feel, references, brand colours and fonts, and what not to change. It lives in the .aep's folder as ${mcpRelative()}/<name>.brief.json (brief_path in the result), so it travels with the project. Call it at the start of any creative job. The result lists \`missing\` fields with \`questions\`; ask the ones that matter for the task, choices through ae_ask_user (pass the question and options as given) and open questions in the chat, then save the answers with \`set\`. \`motion\` is the project's motion language as numbers: register (ui_micro, brand_film (default), energetic, handmade), signature_ease, durations_ms, stagger_ms, overshoot_max_pct, exit_ratio, platform safe zone, min_text_pct, reading time, dead_stretch_s, facts, banned and beats. The motion, timing and house-style checks read their thresholds from it; anything left out comes from the register's defaults (see \`motion_resolved\` in the result, where \`from_brief\` names what was set). Saving \`motion\` merges one level deep: \`set: {motion: {platform: 'reels_9_16'}}\` keeps the register, beats and the rest; each sub-field you give replaces that sub-field whole; an empty one ("", [], {}) clears it; \`motion: {}\` clears the whole spec. A bad value (unknown register, a beat that ends before it starts, hero_s outside its beat) is rejected and nothing is saved. \`motion\` is listed as missing only while none of it is set. Respect \`do_not_change\` in everything you do. Unsaved projects have no brief until they are saved. Never touches the AE project. \`import_swatches\` {path, confirm} reads a client .ase palette through After Effects and lists its colours as #rrggbb (RGB and Gray exact, CMYK and LAB approximate, no names, so they are numbered); show them to the user with ae_ask_user, then repeat with confirm true to merge them into brand_colors (existing colours are kept, 12 at most).`,
         schema: AeBriefSchema,
         handler: async (args, ctx) => {
           const projectPath = await openProjectPath(ctx);
@@ -55897,16 +56052,36 @@ function readServerMemory() {
   return {
     panel_rss_bytes: u.rss,
     panel_heap_used_bytes: u.heapUsed,
-    system_free_bytes: os4.freemem(),
-    system_total_bytes: os4.totalmem()
+    system_free_bytes: memoryDeps.freemem(),
+    system_total_bytes: memoryDeps.totalmem()
   };
+}
+function parseVmStat(text) {
+  const page = Number(/page size of (\d+) bytes/.exec(text)?.[1]);
+  if (!(page > 0)) return null;
+  let pages = 0;
+  for (const kind of ["free", "speculative", "inactive"]) {
+    const m = new RegExp(`^Pages ${kind}:\\s+(\\d+)\\.?\\s*$`, "m").exec(text);
+    if (!m) return null;
+    pages += Number(m[1]);
+  }
+  return pages * page;
+}
+async function readAvailableBytes() {
+  try {
+    if (memoryDeps.platform() !== "darwin") return memoryDeps.freemem();
+    const bytes = parseVmStat(await memoryDeps.vmStat());
+    return bytes !== null && bytes <= memoryDeps.totalmem() ? bytes : null;
+  } catch {
+    return null;
+  }
 }
 function preflightWarnings(input2) {
   const warnings = [];
   const minFree = input2.minFreeMb ?? DEFAULT_MIN_FREE_MB;
-  const freeMb = input2.freeBytes / MB;
-  if (freeMb < minFree) {
-    warnings.push(`The system has ${Math.round(freeMb)} MB of free RAM, below ${minFree} MB. Close other apps or purge before a heavy batch or render.`);
+  const availableMb = input2.availableBytes === null ? null : input2.availableBytes / MB;
+  if (availableMb !== null && availableMb < minFree) {
+    warnings.push(`The system has ${Math.round(availableMb)} MB of available RAM, below ${minFree} MB. Close other apps or purge before a heavy batch or render.`);
   }
   if (input2.warnAboveMb !== void 0) {
     if (input2.aeBytes === null) {
@@ -55918,6 +56093,7 @@ function preflightWarnings(input2) {
     }
   }
   const memoryProblems = warnings.length;
+  if (availableMb === null) warnings.push(`The system's available RAM could not be read, so it was not checked against ${minFree} MB.`);
   const r = input2.resources;
   let gpuBlocks = false;
   if (r) {
@@ -56077,7 +56253,7 @@ async function runPurge(args, ctx) {
     throw err;
   }
 }
-var os4, MB, readOf4, PURGE_TARGETS, PREF_FILES, PrefRequestSchema, AeMemoryStatusSchema, AeMemoryPurgeSchema, DEFAULT_MIN_FREE_MB, memoryTools;
+var os4, MB, readOf4, PURGE_TARGETS, PREF_FILES, PrefRequestSchema, AeMemoryStatusSchema, AeMemoryPurgeSchema, memoryDeps, DEFAULT_MIN_FREE_MB, memoryTools;
 var init_memory = __esm({
   "src/tools/ext/memory.ts"() {
     "use strict";
@@ -56116,7 +56292,7 @@ var init_memory = __esm({
         "Preference keys to read (app.preferences, read-only). AE documents no key names for Memory & Cache or the disk cache, so the caller names them; a key AE does not have comes back with exists: false."
       ),
       warn_above_mb: external_exports.number().positive().optional().describe("Pre-flight: warn when app.memoryInUse is above this many megabytes."),
-      min_free_mb: external_exports.number().min(0).max(1e6).optional().describe("Pre-flight: warn when the system's free RAM is below this many megabytes. Default 1024.")
+      min_free_mb: external_exports.number().min(0).max(1e6).optional().describe("Pre-flight: warn when the system's available RAM (what it can hand out now, its file cache included) is below this many megabytes. Default 1024.")
     });
     AeMemoryPurgeSchema = external_exports.object({
       target: external_exports.enum(PURGE_TARGETS).describe(
@@ -56131,11 +56307,17 @@ var init_memory = __esm({
     }).refine((v) => v.target !== "all" || v.confirm_disk_cache_wipe === true, {
       message: "Purging all caches needs confirm_disk_cache_wipe: true, after the user said yes (it also wipes the disk cache, and may clear the Edit > Undo history)."
     });
+    memoryDeps = {
+      platform: () => process.platform,
+      freemem: () => os4.freemem(),
+      totalmem: () => os4.totalmem(),
+      vmStat: () => execText("/usr/bin/vm_stat", [])
+    };
     DEFAULT_MIN_FREE_MB = 1024;
     memoryTools = [
       {
         name: "ae_memory_status",
-        description: "Memory report: After Effects' app.memoryInUse, the panel's Node memory (not AE's), the system's free and total RAM, which purge targets this AE supports, and any preference keys you name (Memory & Cache keys are undocumented; a missing key reads exists: false). Give warn_above_mb and/or min_free_mb for a pre-flight check before a heavy batch or render: `preflight.ready` is false with the reasons in `warnings`. With warn_above_mb or min_free_mb the pre-flight also reads GPU memory and the process list (Windows; macOS lists apps only): GPU memory nearly full (`ready` false from 93 %, unless After Effects itself holds it), or another app such as Cinema 4D or Blender running, adds a warning, and a GPU that could not be read is said so; tell the user. Read-only: changes nothing in AE. app.memoryInUse's relation to Task Manager is unmeasured, so treat it as a trend.",
+        description: "Memory report: After Effects' app.memoryInUse, the panel's Node memory (not AE's), the system's total RAM and the RAM it can hand out now (`system_available_bytes`, file cache included; on macOS from vm_stat), which purge targets this AE supports, and any preference keys you name (Memory & Cache keys are undocumented; a missing key reads exists: false). Give warn_above_mb and/or min_free_mb for a pre-flight check before a heavy batch or render: `preflight.ready` is false with the reasons in `warnings`. With warn_above_mb or min_free_mb the pre-flight also reads GPU memory and the process list (Windows; macOS lists apps only): GPU memory nearly full (`ready` false from 93 %, unless After Effects itself holds it), or another app such as Cinema 4D or Blender running, adds a warning, and a GPU that could not be read is said so; tell the user. Read-only: changes nothing in AE. app.memoryInUse's relation to Task Manager is unmeasured, so treat it as a trend.",
         schema: AeMemoryStatusSchema,
         handler: async (args, ctx) => {
           const res = await ctx.bridge.callHost("memoryRead", { prefs: args.prefs }, {
@@ -56144,13 +56326,13 @@ var init_memory = __esm({
             toolName: "ae_memory_status"
           });
           const ae = res.result;
-          const server = readServerMemory();
           const wantsPreflight = args.warn_above_mb !== void 0 || args.min_free_mb !== void 0;
-          const resources = wantsPreflight ? await readResources() : void 0;
+          const [available, resources] = await Promise.all([readAvailableBytes(), wantsPreflight ? readResources() : Promise.resolve(void 0)]);
+          const server = { ...readServerMemory(), system_available_bytes: available };
           const preflight = preflightWarnings({
             resources,
             aeBytes: ae?.memory_in_use_bytes ?? null,
-            freeBytes: server.system_free_bytes,
+            availableBytes: available,
             warnAboveMb: args.warn_above_mb,
             minFreeMb: args.min_free_mb
           });
@@ -56179,7 +56361,7 @@ function formatBytes(n) {
   }
   return `${u === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${units[u]}`;
 }
-function pathKey2(p, caseInsensitive = WIN_OR_MAC) {
+function pathKey3(p, caseInsensitive = WIN_OR_MAC) {
   const s = p.replace(/\\/g, "/");
   return caseInsensitive ? s.toLowerCase() : s;
 }
@@ -56261,8 +56443,8 @@ async function resolveSource(file2, sequence) {
 }
 function sourceKey(file2, sequence) {
   const f = sequence ? splitFrameName(path38.basename(file2)) : null;
-  if (!f) return pathKey2(file2);
-  return `${pathKey2(path38.dirname(file2))}/${pathKey2(f.prefix)}#${pathKey2(f.suffix)}`;
+  if (!f) return pathKey3(file2);
+  return `${pathKey3(path38.dirname(file2))}/${pathKey3(f.prefix)}#${pathKey3(f.suffix)}`;
 }
 function planCollect(entries2, resolved, opts = {}) {
   const refs = [];
@@ -56288,11 +56470,11 @@ function planCollect(entries2, resolved, opts = {}) {
   const takenFiles = /* @__PURE__ */ new Set();
   const unique = (taken, rel, split) => {
     let candidate = rel;
-    for (let n = 2; taken.has(pathKey2(candidate)); n++) {
+    for (let n = 2; taken.has(pathKey3(candidate)); n++) {
       const [stem2, ext2] = split(rel);
       candidate = `${stem2}_${n}${ext2}`;
     }
-    taken.add(pathKey2(candidate));
+    taken.add(pathKey3(candidate));
     return candidate;
   };
   const plan2 = { sources: [], files: [], bytes: 0, shared: [], problems: [], gaps: [], skipped_unused: skippedUnused, warnings: [] };
@@ -56716,16 +56898,16 @@ async function writeFileAtomic(p, text) {
 }
 function diffManifests(prev, files) {
   if (!prev) return null;
-  const before = new Map(prev.files.filter((f) => f.role !== "project").map((f) => [pathKey2(f.source), f.bytes]));
-  const now = new Map(files.map((f) => [pathKey2(f.source), f.bytes]));
+  const before = new Map(prev.files.filter((f) => f.role !== "project").map((f) => [pathKey3(f.source), f.bytes]));
+  const now = new Map(files.map((f) => [pathKey3(f.source), f.bytes]));
   const added = [];
   const changed = [];
   for (const f of files) {
-    const was = before.get(pathKey2(f.source));
+    const was = before.get(pathKey3(f.source));
     if (was === void 0) added.push(f.source);
     else if (was !== f.bytes) changed.push(f.source);
   }
-  const removed = prev.files.filter((f) => f.role !== "project" && !now.has(pathKey2(f.source))).map((f) => f.source);
+  const removed = prev.files.filter((f) => f.role !== "project" && !now.has(pathKey3(f.source))).map((f) => f.source);
   return { added: added.slice(0, MAX_LIST3), removed: removed.slice(0, MAX_LIST3), changed: changed.slice(0, MAX_LIST3) };
 }
 async function readAllFootage(ctx, toolName) {
@@ -56762,6 +56944,20 @@ async function resolveAll(entries2, opts) {
 }
 function destFolder(project2, dest) {
   return path38.resolve(dest ?? mcpSubfolder(project2, "collect"));
+}
+async function collectOf(dir, project2) {
+  const m = await readManifest2(dir);
+  return m && pathKey3(m.project.path) === pathKey3(project2) ? m : null;
+}
+async function olderCollect(project2) {
+  if (await collectOf(destFolder(project2), project2)) return null;
+  const dir = path38.resolve(legacySubfolder(project2, "collect"));
+  const manifest = await collectOf(dir, project2);
+  return manifest ? { dir, manifest } : null;
+}
+async function collectFolderToRead(project2, dest) {
+  if (dest !== void 0) return path38.resolve(dest);
+  return (await olderCollect(project2))?.dir ?? destFolder(project2);
 }
 function destProblem(dest) {
   if (dest !== void 0 && !path38.isAbsolute(dest)) return `dest must be an absolute path (got "${dest}"): a relative one would resolve against the panel's own working folder.`;
@@ -56822,7 +57018,7 @@ async function collectFilesBody(args, ctx, hold) {
   const tool = "ae_collect_files";
   ctx.quarantine.assertClear();
   const state = await read(ctx, "collectState", {}, tool);
-  if (args.expect && pathKey2(args.expect.project_path) !== pathKey2(state.project_path)) {
+  if (args.expect && pathKey3(args.expect.project_path) !== pathKey3(state.project_path)) {
     throw new BridgeError({
       kind: "guard",
       message: `Target guard refused: expected project_path "${args.expect.project_path}", but After Effects has "${state.project_path}" open. Stop and re-read state.`,
@@ -56838,19 +57034,19 @@ async function collectFilesBody(args, ctx, hold) {
   if (badDest) return bad2(badDest);
   const dest = destFolder(project2, args.dest);
   const aepDest = path38.join(dest, path38.basename(project2));
-  if (pathKey2(aepDest) === pathKey2(project2)) return bad2("dest is the project's own folder: the copy would overwrite the .aep. Pick another folder.");
+  if (pathKey3(aepDest) === pathKey3(project2)) return bad2("dest is the project's own folder: the copy would overwrite the .aep. Pick another folder.");
   const dry = args.dry_run !== false;
   const destInfo = await inspectDest(dest);
   let destIssue = null;
   if (destInfo.exists && !destInfo.isDir) destIssue = `dest is a file, not a folder: ${dest}`;
   else if (destInfo.exists && !destInfo.empty && !destInfo.manifest) {
     destIssue = `dest ${dest} is not empty and has no manifest.json from this tool, so it is not a previous collect. Pick a new or empty folder: nothing there is overwritten.`;
-  } else if (destInfo.manifest && pathKey2(destInfo.manifest.project.path) !== pathKey2(project2)) {
+  } else if (destInfo.manifest && pathKey3(destInfo.manifest.project.path) !== pathKey3(project2)) {
     destIssue = `dest ${dest} holds a collect of ${destInfo.manifest.project.path}, not of this project. Pick another folder.`;
   }
   if (destIssue && !dry) return bad2(destIssue);
   if (!dry) {
-    const lockKey = pathKey2(dest);
+    const lockKey = pathKey3(dest);
     if (collectLocks.has(lockKey)) {
       return { ok: false, error: "busy", status: "busy", message: `Another ae_collect_files call is still copying into ${dest}. Wait for it to finish, then call again with the same arguments.` };
     }
@@ -56878,9 +57074,16 @@ async function collectFilesBody(args, ctx, hold) {
   const plan2 = planCollect(foot.entries, resolved, args);
   const warnings = [];
   if (destIssue) warnings.push(destIssue);
+  if (args.dest === void 0) {
+    const older = await olderCollect(project2);
+    if (older) {
+      const state0 = `${older.manifest.complete ? "complete" : "incomplete"}${older.manifest.relinked ? ", relinked" : ""}`;
+      warnings.push(`An earlier version collected this project into ${older.dir} (${state0}). Without dest the collect goes to ${dest} and copies every file again; pass dest "${older.dir}" to continue or update that one instead.`);
+    }
+  }
   const longest = plan2.files.reduce((n, f) => Math.max(n, path38.join(dest, f.path).length), 0);
   if (process.platform === "win32" && longest > 240) warnings.push(`Some collected paths are ${longest} characters long; Windows may refuse paths past 259. Pick a shorter dest.`);
-  const sameFolder = plan2.files.filter((f) => pathKey2(path38.join(dest, f.path)) === pathKey2(f.source));
+  const sameFolder = plan2.files.filter((f) => pathKey3(path38.join(dest, f.path)) === pathKey3(f.source));
   if (sameFolder.length) warnings.push(`${sameFolder.length} file(s) already sit at their collected path: they are left alone.`);
   const projectBytes = fs39.statSync(project2).size;
   const summary3 = summarisePlan(plan2, foot.noFile, warnings);
@@ -56899,8 +57102,8 @@ async function collectFilesBody(args, ctx, hold) {
     };
   }
   const prev = args.restart ? null : destInfo.manifest;
-  const owned = new Set((destInfo.manifest?.files ?? []).filter((f) => f.sha1).map((f) => pathKey2(f.path)));
-  const keepAep = !!prev?.relinked && pathKey2(prev.project.path) === pathKey2(project2);
+  const owned = new Set((destInfo.manifest?.files ?? []).filter((f) => f.sha1).map((f) => pathKey3(f.path)));
+  const keepAep = !!prev?.relinked && pathKey3(prev.project.path) === pathKey3(project2);
   const t0 = Date.now();
   const deadline = t0 + (args.max_seconds ?? 50) * 1e3;
   await fs39.promises.mkdir(dest, { recursive: true });
@@ -56951,7 +57154,7 @@ async function collectFilesBody(args, ctx, hold) {
     }
     const target = path38.join(dest, ...f.path.split("/"));
     try {
-      if (pathKey2(target) === pathKey2(f.source)) {
+      if (pathKey3(target) === pathKey3(f.source)) {
         f.sha1 = await sha1File(f.source);
         continue;
       }
@@ -56962,7 +57165,7 @@ async function collectFilesBody(args, ctx, hold) {
         resumed++;
         continue;
       }
-      if (st && !owned.has(pathKey2(f.path))) {
+      if (st && !owned.has(pathKey3(f.path))) {
         errors.push({ path: f.path, message: "conflict: a different file is already there and no previous collect put it there. It was left alone; move it away and call again." });
         continue;
       }
@@ -57043,7 +57246,7 @@ async function zipStep(dest, manifest, deadline) {
   const zipPath = `${dest}.zip`;
   const stampPath = `${zipPath}.stamp`;
   const stamp3 = zipStamp(manifest);
-  const key = pathKey2(dest);
+  const key = pathKey3(dest);
   let job = zipJobs.get(key);
   if (job && job.stamp !== stamp3) {
     if (job.state === "running") {
@@ -57132,11 +57335,11 @@ async function statSequenceOutput(pattern) {
 }
 function diffReports(prev, cur) {
   if (!prev || !prev.generated) return null;
-  const pf = new Map((prev.footage ?? []).map((f) => [pathKey2(f.file), f.bytes]));
-  const cf = new Map(cur.footage.map((f) => [pathKey2(f.file), f.bytes]));
-  const added = cur.footage.filter((f) => !pf.has(pathKey2(f.file))).map((f) => f.file);
-  const removed = (prev.footage ?? []).filter((f) => !cf.has(pathKey2(f.file))).map((f) => f.file);
-  const changed = cur.footage.filter((f) => pf.has(pathKey2(f.file)) && pf.get(pathKey2(f.file)) !== f.bytes).map((f) => f.file);
+  const pf = new Map((prev.footage ?? []).map((f) => [pathKey3(f.file), f.bytes]));
+  const cf = new Map(cur.footage.map((f) => [pathKey3(f.file), f.bytes]));
+  const added = cur.footage.filter((f) => !pf.has(pathKey3(f.file))).map((f) => f.file);
+  const removed = (prev.footage ?? []).filter((f) => !cf.has(pathKey3(f.file))).map((f) => f.file);
+  const changed = cur.footage.filter((f) => pf.has(pathKey3(f.file)) && pf.get(pathKey3(f.file)) !== f.bytes).map((f) => f.file);
   const pc = new Set((prev.comps ?? []).map((c) => c.name));
   const cc = new Set(cur.comps.map((c) => c.name));
   return {
@@ -57225,15 +57428,22 @@ async function buildReport2(ctx, opts, toolName) {
   let checkpoints = { dir: "", count: 0, latest: [] };
   if (project2 !== "<unsaved>") {
     const dir = checkpointDirFor(project2);
-    const names = [];
+    const older = legacySubfolder(project2, "checkpoints");
+    const found = [];
     for (const d of readableSubfolders(project2, "checkpoints")) {
       try {
-        names.push(...(await fs39.promises.readdir(d)).filter((n) => n.toLowerCase().endsWith(".aep")));
+        for (const name of await fs39.promises.readdir(d)) if (name.toLowerCase().endsWith(".aep")) found.push({ dir: d, name });
       } catch {
       }
     }
-    names.sort();
-    checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
+    found.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const olderCount = found.filter((f) => f.dir === older).length;
+    checkpoints = {
+      dir,
+      count: found.length,
+      latest: found.slice(-5).reverse().map((f) => path38.join(f.dir, f.name)),
+      ...olderCount ? { older_dir: older, older_count: olderCount } : {}
+    };
   }
   const m = opts.manifest === void 0 ? await readManifest2(opts.dest) : opts.manifest;
   const report2 = {
@@ -57258,7 +57468,7 @@ async function buildReport2(ctx, opts, toolName) {
   };
   let prev = null;
   try {
-    prev = JSON.parse(await fs39.promises.readFile(path38.join(opts.dest, "collect-report.json"), "utf8"));
+    if (opts.baseline !== false) prev = JSON.parse(await fs39.promises.readFile(path38.join(opts.dest, "collect-report.json"), "utf8"));
   } catch {
     prev = null;
   }
@@ -57301,7 +57511,9 @@ function renderReportMarkdown(r) {
     L.push(`- ${o.comp ?? "?"} (${o.output_module ?? "?"}): ${o.file ?? "no file"} - ${verdict2}${o.bytes !== null ? `, ${formatBytes(o.bytes)}` : ""}${o.sha1 ? `, sha1 ${o.sha1}` : ""}${o.note ? ` (${o.note})` : ""}`);
   }
   L.push("", "## Checkpoints", "");
-  L.push(`${r.checkpoints.count} in \`${r.checkpoints.dir || "-"}\`${r.checkpoints.latest.length ? `; latest: ${r.checkpoints.latest.join(", ")}` : ""}`);
+  const cp = r.checkpoints;
+  const where = cp.older_count ? `${cp.count - cp.older_count} in \`${cp.dir}\`, ${cp.older_count} in \`${cp.older_dir}\` (from earlier versions)` : `${cp.count} in \`${cp.dir || "-"}\``;
+  L.push(`${where}${cp.latest.length ? `; latest: ${cp.latest.map((p) => `\`${p}\``).join(", ")}` : ""}`);
   if (r.changes_since_last_report) {
     const c = r.changes_since_last_report;
     L.push("", `## Changes since ${String(r.changes_since_last_report.since)}`, "");
@@ -57320,12 +57532,21 @@ async function reportHandler(args, ctx) {
   if (badDest) return bad2(badDest);
   const state = await read(ctx, "collectState", {}, tool);
   if (state.project_path === "<unsaved>" && !args.dest) return bad2("The project has never been saved: give dest.");
-  const dest = destFolder(state.project_path, args.dest);
-  const report2 = await buildReport2(ctx, { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1e3 }, tool);
+  const dest = await collectFolderToRead(state.project_path, args.dest);
+  const manifest = await readManifest2(dest);
+  const owner = manifest?.project.path;
+  const foreign = owner !== void 0 && pathKey3(owner) !== pathKey3(state.project_path);
+  const report2 = await buildReport2(
+    ctx,
+    { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1e3, manifest: foreign ? null : manifest, ...foreign ? { baseline: false } : {} },
+    tool
+  );
   const format = args.format ?? "markdown";
   let written = null;
   let writeError = null;
-  if (args.write !== false) {
+  if (args.write !== false && foreign) {
+    writeError = `${dest} holds a collect of ${owner}, not of this project, so the report was not written there (that collect's own report is kept). Give dest to write it somewhere else.`;
+  } else if (args.write !== false) {
     try {
       written = path38.join(dest, format === "json" ? "collect-report.json" : "collect-report.md");
       await writeFileAtomic(written, format === "json" ? JSON.stringify(report2, null, 2) : renderReportMarkdown(report2));
@@ -57363,8 +57584,8 @@ function expectedRelink(m) {
 }
 function pointsAt(actual, to, sequence) {
   if (!actual) return false;
-  const a = pathKey2(actual);
-  const t = pathKey2(to);
+  const a = pathKey3(actual);
+  const t = pathKey3(to);
   if (a === t) return true;
   return sequence && a.replace(/\/[^/]*$/, "") === t.replace(/\/[^/]*$/, "");
 }
@@ -57426,7 +57647,7 @@ function relinkMismatches(original, before, after, extra2) {
     m.push({ path: "relink.errors", expected: 0, actual: extra2.relink.errors_total, message: `${extra2.relink.errors_total} item(s) could not be relinked or trimmed in the copy (see relink.errors)` });
   }
   if (after) {
-    expectThat(m, pathKey2(after.project_path) === pathKey2(original), "project_path", original, after.project_path, "The original project is not the open one again");
+    expectThat(m, pathKey3(after.project_path) === pathKey3(original), "project_path", original, after.project_path, "The original project is not the open one again");
     expectThat(m, after.dirty === false, "dirty", false, after.dirty, "The reopened original has unsaved changes");
     if (before) expectThat(m, after.num_items === before.num_items, "num_items", before.num_items, after.num_items, "The reopened original has a different number of items");
   }
@@ -57439,11 +57660,11 @@ async function relinkHandler(args, ctx) {
   if (original === "<unsaved>") return bad2("The project has never been saved: there is nothing to collect or reopen.");
   const badDest = destProblem(args.dest);
   if (badDest) return bad2(badDest);
-  const dest = destFolder(original, args.dest);
+  const dest = await collectFolderToRead(original, args.dest);
   const manifest = await readManifest2(dest);
   if (!manifest) return bad2(`No manifest in ${dest}. Run ae_collect_files with dry_run false first.`);
-  if (!manifest.complete) return bad2("The collect is not complete. Call ae_collect_files again until it says complete.");
-  if (pathKey2(manifest.project.path) !== pathKey2(original)) return bad2(`The collect in ${dest} is of ${manifest.project.path}, not the open project.`);
+  if (!manifest.complete) return bad2(`The collect in ${dest} is not complete. Call ae_collect_files again with dest "${dest}" until it says complete.`);
+  if (pathKey3(manifest.project.path) !== pathKey3(original)) return bad2(`The collect in ${dest} is of ${manifest.project.path}, not the open project.`);
   const copyPath = path38.join(dest, manifest.project.name);
   if (!fs39.existsSync(copyPath)) return bad2(`The .aep copy is not at ${copyPath}.`);
   if (manifest.relinked) return bad2("The copy is already relinked. Run ae_collect_files with restart: true to copy the .aep again first.");
@@ -57491,7 +57712,7 @@ async function relinkHandler(args, ctx) {
         await host("collectSwitch", { to_path: copyPath, expect_open: [original], label: "Open the collected copy" }, true);
       } catch (err) {
         const st = await host("collectState", {}, false).then((r) => r.result).catch(() => null);
-        if (st && pathKey2(st.project_path) === pathKey2(original)) throw err;
+        if (st && pathKey3(st.project_path) === pathKey3(original)) throw err;
         phaseError = err instanceof Error ? err.message : String(err);
       } finally {
         markReopenedSafely2();
@@ -57529,7 +57750,7 @@ async function relinkHandler(args, ctx) {
         restoreError = err instanceof Error ? err.message : String(err);
         if (relinkOk) {
           const st = await host("collectState", {}, false, true).then((r) => r.result).catch(() => null);
-          if (st && pathKey2(st.project_path) === pathKey2(copyPath)) {
+          if (st && pathKey3(st.project_path) === pathKey3(copyPath)) {
             try {
               reopened = (await host(
                 "collectSwitch",
@@ -57588,7 +57809,7 @@ async function relinkHandler(args, ctx) {
         applied: true,
         copy_path: copyPath,
         copy_saved: copySaved,
-        original_reopened: !restoreError && !!afterRead.value && pathKey2(afterRead.value.project_path) === pathKey2(original),
+        original_reopened: !restoreError && !!afterRead.value && pathKey3(afterRead.value.project_path) === pathKey3(original),
         relinked: relink?.relinked ?? 0,
         proxies_relinked: relink?.proxies_relinked ?? 0,
         removed_unused: relink?.removed_unused ?? null,
@@ -57637,7 +57858,9 @@ var init_collect = __esm({
     MAX_GAP_RANGES = 20;
     MAX_TEXT2 = 2e4;
     WIN_OR_MAC = process.platform === "win32" || process.platform === "darwin";
-    DestSchema = external_exports.string().min(1).refine((p) => path38.isAbsolute(p), "dest must be an absolute path").optional().describe(`The collect folder (absolute). Default: ${mcpRelative("collect")} in the .aep's folder. The .aep copy, _Footage/, manifest.json and the report go in it.`);
+    DestSchema = external_exports.string().min(1).refine((p) => path38.isAbsolute(p), "dest must be an absolute path").optional().describe(
+      `The collect folder (absolute). Default: ${mcpRelative("collect")} in the .aep's folder; relink and report also find a collect an earlier version made in _collect beside the .aep while it is the project's only one. The .aep copy, _Footage/, manifest.json and the report go in it.`
+    );
     AeCollectFilesSchema = external_exports.object({
       dest: DestSchema,
       dry_run: external_exports.boolean().optional().describe("Default true: report total bytes, the files, duplicates and what can't be collected, and copy nothing. Pass false to copy."),
@@ -57750,8 +57973,8 @@ var init_collect = __esm({
     read = (ctx, fn, args, toolName) => ctx.bridge.callHost(fn, args, { label: `${toolName} (${fn})`, mutates: false, toolName }).then((r) => r.result);
     bad2 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", message, ...extra2 });
     OWN_REPORT_FILES = /* @__PURE__ */ new Set(["collect-report.md", "collect-report.json", "collect-report.md.tmp", "collect-report.json.tmp"]);
-    sleep = (ms) => new Promise((resolve11) => {
-      setTimeout(resolve11, ms);
+    sleep = (ms) => new Promise((resolve12) => {
+      setTimeout(resolve12, ms);
     });
     collectLocks = /* @__PURE__ */ new Set();
     zipJobs = /* @__PURE__ */ new Map();
@@ -57774,7 +57997,7 @@ var init_collect = __esm({
       },
       {
         name: "ae_collect_report",
-        description: "The version report, doubling as a delivery note: AE version and build, comps with their specs, footage with sizes and frame counts, fonts, effects, expression count, render-queue outputs (on disk, size, sha1, newer than the saved project), checkpoints, what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default. Read-only in AE.",
+        description: "The version report, doubling as a delivery note: AE version and build, comps with their specs, footage with sizes and frame counts, fonts, effects, expression count, render-queue outputs (on disk, size, sha1, newer than the saved project), checkpoints (each folder with its own count, the newest as full paths), what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default, never into a folder that holds another project's collect (write_error says so). Read-only in AE.",
         schema: AeCollectReportSchema,
         handler: (args, ctx) => reportHandler(args, ctx)
       }
@@ -58260,8 +58483,8 @@ function saveStore(projectPath, store) {
   }
 }
 function storeNotes(projectPath, saved) {
-  if (saved.error) return { state_file_error: saved.error, state_file_note: "The record could not be written next to the project; it is kept in this server's memory only." };
-  if (projectPath === "<unsaved>") return { state_file_note: "The project is unsaved, so the record is kept in this server's memory only; save the project to keep it beside the .aep." };
+  if (saved.error) return { state_file_error: saved.error, state_file_note: `The record could not be written to ${deliverPath(projectPath)}; it is kept in this server's memory only.` };
+  if (projectPath === "<unsaved>") return { state_file_note: `The project is unsaved, so the record is kept in this server's memory only; save the project to keep it in ${mcpRelative()}/ in the project's folder.` };
   return {};
 }
 function newRunId() {
@@ -59255,7 +59478,7 @@ var init_deliver = __esm({
     deliverTools = [
       {
         name: "ae_deliver_recipe",
-        description: "The delivery recipe for a client or channel: an ordered list of stages (preflight, house_style, save, render, verify, scrub, save, loudness, collect) kept in <project>.deliver.json next to the .aep. action 'list' / 'get' read it ('get' also says whether each stage's tool exists on this server), 'set' creates or changes one (comp_id, stages, checkpoint_mode, notes; a new recipe without stages gets the default nine), 'delete' removes one. The render stage needs its outputs in args (ae_render_batch: output_dir and specs; the run follows the batch to the end), the collect stage needs dest. Verify and scrub leave the project changed, so the default recipe saves again before loudness and collect, which refuse a changed project. Edit a recipe per client; a run in progress takes the edited definition of a stage when that stage is retried. Changes nothing in After Effects. " + AGENT_SAFETY_GUIDANCE,
+        description: `The delivery recipe for a client or channel: an ordered list of stages (preflight, house_style, save, render, verify, scrub, save, loudness, collect) kept in the .aep's folder as ${mcpRelative()}/<project>.deliver.json (state_file in the result). action 'list' / 'get' read it ('get' also says whether each stage's tool exists on this server), 'set' creates or changes one (comp_id, stages, checkpoint_mode, notes; a new recipe without stages gets the default nine), 'delete' removes one. The render stage needs its outputs in args (ae_render_batch: output_dir and specs; the run follows the batch to the end), the collect stage needs dest. Verify and scrub leave the project changed, so the default recipe saves again before loudness and collect, which refuse a changed project. Edit a recipe per client; a run in progress takes the edited definition of a stage when that stage is retried. Changes nothing in After Effects. ` + AGENT_SAFETY_GUIDANCE,
         schema: AeDeliverRecipeSchema,
         handler: deliverRecipe
       },
@@ -59267,7 +59490,7 @@ var init_deliver = __esm({
       },
       {
         name: "ae_deliver_status",
-        description: "Show a delivery run: the stage table (status, findings, per-file results), the files it produced, what to do next and a plain-text report to hand to the client. Default the latest run; list: true lists the runs. Reads the record next to the .aep; changes nothing in After Effects.",
+        description: `Show a delivery run: the stage table (status, findings, per-file results), the files it produced, what to do next and a plain-text report to hand to the client. Default the latest run; list: true lists the runs. Reads the project's record, ${mcpRelative()}/<project>.deliver.json in the .aep's folder (state_file in the result); changes nothing in After Effects.`,
         schema: AeDeliverStatusSchema,
         handler: deliverStatus
       }
@@ -60005,7 +60228,7 @@ var init_loudness = __esm({
     KAISER_BETA = 5.6;
     FULL_SCALE = 0.99996;
     YIELD_SAMPLES = 4e6;
-    yieldToLoop2 = () => new Promise((resolve11) => setImmediate(resolve11));
+    yieldToLoop2 = () => new Promise((resolve12) => setImmediate(resolve12));
     LUFS_OFFSET = -0.691;
     ABSOLUTE_GATE = -70;
     lufsOf = (power) => power > 0 ? LUFS_OFFSET + 10 * Math.log10(power) : -Infinity;
@@ -64621,15 +64844,20 @@ function relativeTo(track, refTime) {
     if (!inv || !fr.ok || !fr.H) return { ...fr, ok: false, H: null, note: fr.note ?? (inv ? void 0 : "the new reference frame has no solved H") };
     return { ...fr, H: mulH(fr.H, inv) };
   });
-  const refPoints = track.ref_points.map((p) => {
-    const q = ref3 && ref3.H ? applyH(ref3.H, p) : null;
-    return q ?? p;
-  });
-  return { ...track, ref_time: ref3 ? ref3.time : refTime, ref_points: refPoints, frames };
+  const move = (p) => (ref3 && ref3.H ? applyH(ref3.H, p) : null) ?? p;
+  const refPoints = track.ref_points.map(move);
+  const st = track.tracking;
+  const outline = st?.options?.outline_ref;
+  const tracking = st && {
+    ...st,
+    quad: Array.isArray(st.quad) ? st.quad.map(move) : st.quad,
+    options: Array.isArray(outline) ? { ...st.options, outline_ref: outline.map(move) } : st.options
+  };
+  return { ...track, ref_time: ref3 ? ref3.time : refTime, ref_points: refPoints, frames, ...tracking ? { tracking } : {} };
 }
-function smoothFrames(track, sigmaFrames) {
+function smoothFrames(track, sigmaFrames, opts = {}) {
   if (!(sigmaFrames > 0)) return track;
-  const corners = rectQuad(track.comp_size[0], track.comp_size[1]);
+  const corners = opts.corners ?? rectQuad(track.comp_size[0], track.comp_size[1]);
   const moved = track.frames.map((fr) => {
     if (!fr.ok || !fr.H) return null;
     const out = [];
@@ -64641,23 +64869,49 @@ function smoothFrames(track, sigmaFrames) {
     return out;
   });
   const radius = Math.ceil(sigmaFrames * 3);
-  const frames = track.frames.map((fr, i) => {
-    const mine = moved[i];
-    if (!mine) return fr;
-    const acc = corners.map(() => [0, 0]);
-    let wsum = 0;
+  const smoothed = moved.map((mine, i) => {
+    if (!mine) return null;
+    const sy = corners.map(() => [0, 0]);
+    const sdy = corners.map(() => [0, 0]);
+    let sw = 0;
+    let sd = 0;
+    let sdd = 0;
     for (let k = Math.max(0, i - radius); k <= Math.min(track.frames.length - 1, i + radius); k++) {
       const m = moved[k];
       if (!m) continue;
-      const w = Math.exp(-((k - i) * (k - i)) / (2 * sigmaFrames * sigmaFrames));
-      wsum += w;
-      for (let c = 0; c < 4; c++) {
-        acc[c][0] += m[c][0] * w;
-        acc[c][1] += m[c][1] * w;
+      const d = k - i;
+      const w = Math.exp(-(d * d) / (2 * sigmaFrames * sigmaFrames));
+      sw += w;
+      sd += w * d;
+      sdd += w * d * d;
+      for (let c = 0; c < corners.length; c++) {
+        sy[c][0] += w * m[c][0];
+        sy[c][1] += w * m[c][1];
+        sdy[c][0] += w * d * m[c][0];
+        sdy[c][1] += w * d * m[c][1];
       }
     }
-    const smooth = acc.map((p) => [p[0] / wsum, p[1] / wsum]);
-    const sol = solveModel(track.model, corners, smooth);
+    const den = sw * sdd - sd * sd;
+    const line = den > 1e-9 * sw * sw;
+    return sy.map((s, c) => line ? [(sdd * s[0] - sd * sdy[c][0]) / den, (sdd * s[1] - sd * sdy[c][1]) / den] : [s[0] / sw, s[1] / sw]);
+  });
+  if (opts.holdRef) {
+    const refFrame = frameAt(track, track.ref_time);
+    const r = refFrame ? track.frames.indexOf(refFrame) : -1;
+    const atRef = r >= 0 ? smoothed[r] : null;
+    if (atRef) {
+      const back = moved[r].map((p, c) => [p[0] - atRef[c][0], p[1] - atRef[c][1]]);
+      smoothed.forEach((s, i) => {
+        if (!s) return;
+        const g = Math.exp(-((i - r) * (i - r)) / (4 * sigmaFrames * sigmaFrames));
+        for (let c = 0; c < s.length; c++) s[c] = [s[c][0] + back[c][0] * g, s[c][1] + back[c][1] * g];
+      });
+    }
+  }
+  const frames = track.frames.map((fr, i) => {
+    const s = smoothed[i];
+    if (!s) return fr;
+    const sol = solveModel(track.model, corners, s);
     if (!sol) return fr;
     return { ...fr, H: sol.H };
   });
@@ -65003,7 +65257,8 @@ function robustPath(f, xs, ys, half, fromMedian, floorPx) {
   return { x: fx, y: fy, res };
 }
 function checkPaths(samples, opts = {}) {
-  const s = samples.filter((x) => x.points.length > 0 && x.points.every((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))).sort((a, b) => a.frame - b.frame);
+  const par = typeof opts.pixelAspect === "number" && opts.pixelAspect > 0 ? opts.pixelAspect : 1;
+  const s = samples.filter((x) => x.points.length > 0 && x.points.every((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))).map((x) => par === 1 ? x : { frame: x.frame, points: x.points.map((p) => [p[0] * par, p[1]]) }).sort((a, b) => a.frame - b.frame);
   if (s.length < 9) return null;
   const nPts = s[0].points.length;
   if (s.some((x) => x.points.length !== nPts)) return null;
@@ -66243,11 +66498,15 @@ var init_region_track = __esm({
       misses = 0;
       grid;
       pointSeed = 0;
-      restore(last, prev) {
+      /** How far off (image px) the surface's own points were on the last frame they judged, when that was over the limit. */
+      marksOffPx = null;
+      /** `marksOffPx`: the points were this far off (image px) on the last frame they judged, over the limit. */
+      restore(last, prev, marksOffPx = null) {
         this.Hprev = last.slice();
         this.Hprev2 = (prev ?? last).slice();
         this.prior = null;
         this.misses = 0;
+        this.marksOffPx = marksOffPx;
       }
       /**
        * `frame`: the image (or one per channel, as the aligner was made); `rgba`: the frame as rendered, for the
@@ -66329,6 +66588,22 @@ var init_region_track = __esm({
           const sp = this.surfacePoints;
           const skip = sp && matte ? (x, y) => underMatte(matte, x, y, sp.reach + this.matteMarginPx) : void 0;
           const pts = sp ? sp.check(Array.isArray(frame) ? frame[0] : frame, best.H, 1 + this.pointSeed++, skip) : null;
+          if (pts) this.marksOffPx = pts.px > this.pointLimitPx ? pts.px : null;
+          if (sp && !pts && this.marksOffPx !== null) {
+            return {
+              ok: false,
+              H: best.H,
+              ncc: best.ncc,
+              coverage: best.coverage,
+              expected_px: null,
+              cells: best.cells,
+              model: model2,
+              occluded,
+              misses: 0,
+              points: null,
+              note: `the region lined up, but the surface's own marks, ${Math.round(this.marksOffPx * 10) / 10} image px from where it put them on the last frame they were found, are not found on this one (fewer than 4 within their search): the track may be further off. Its frames are not ok until the marks are found where it puts them`
+            };
+          }
           if (pts && pts.px > this.pointLimitPx) {
             return {
               ok: false,
@@ -66345,7 +66620,7 @@ var init_region_track = __esm({
             };
           }
           return {
-            ...pts ? { points: pts } : {},
+            ...sp ? { points: pts } : {},
             ok: true,
             H: best.H,
             ncc: best.ncc,
@@ -67744,7 +68019,7 @@ var init_track = __esm({
       min_confidence: external_exports.number().min(0).max(1).optional().describe("Below this match score (0..1) the point counts as lost and tracking stops. Default 0.6."),
       normalize_light: external_exports.number().min(0).max(60).optional().describe("Local contrast normalisation before matching, radius in px at 1080 lines (see ae_track_multi): for a shadow, flicker or uneven light over the point. 8 is the measured setting; default 0, off."),
       fb_check_px: external_exports.number().min(0).max(20).default(2).describe(
-        "Forward-backward check (px at 1080 lines): every match is searched back in the frame before; when it lands further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost there. Default 2; 0 turns it off. fb_max_px reports the largest distance of the accepted frames."
+        "Forward-backward check (px at 1080 lines): every match is searched back in the frame before; when it lands further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost there. Default 2; 0 turns it off. fb_max_px reports the largest distance of the accepted frames in the same px at 1080 lines (the limit never goes under one pixel of the frame: under 540 lines it can be higher than asked, and fb_limit_px then says what was applied)."
       ),
       apply: external_exports.object({
         null_name: external_exports.string().min(1).max(200).describe("Name of the new null layer that gets the track as Position keys, one per frame."),
@@ -67815,7 +68090,7 @@ var init_track = __esm({
                   lostAt2 = {
                     time: times2[i],
                     frame: Math.round(times2[i] * fps),
-                    reason: fbFail ? `forward-backward: the match, searched back in the frame before, landed ${Math.round(tracker2.lastFb * 100) / 100} px from where the point was (a look-alike, at confidence ${Math.round(tracker2.lastScore * 100) / 100})` : `confidence ${Math.round(tracker2.lastScore * 100) / 100} under min_confidence`
+                    reason: fbFail ? `forward-backward: the match, searched back in the frame before, landed ${Math.round(tracker2.lastFb * 1080 / png.height * 100) / 100} px (at 1080 lines, as fb_check_px) from where the point was (a look-alike, at confidence ${Math.round(tracker2.lastScore * 100) / 100})` : `confidence ${Math.round(tracker2.lastScore * 100) / 100} under min_confidence`
                   };
                 } else {
                   points2.push({ time: times2[i], x: (s.x + 0.5) / scale, y: (s.y + 0.5) / scale, confidence: s.confidence, adapted: s.adapted, ...s.fb_px !== void 0 ? { fb: s.fb_px / scale } : {} });
@@ -67852,7 +68127,13 @@ var init_track = __esm({
             mean_confidence: conf.length ? r219(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
             min_confidence: conf.length ? r219(Math.min(...conf)) : null,
             adapted_frames: points.filter((p) => p.adapted).length,
-            ...fbAt1080 > 0 ? { fb_check_px: fbAt1080, fb_max_px: points.some((p) => p.fb !== void 0) ? r219(Math.max(...points.filter((p) => p.fb !== void 0).map((p) => p.fb))) : null } : {},
+            // In px at 1080 lines, the unit of fb_check_px (the distances are kept in comp px).
+            ...fbAt1080 > 0 ? (() => {
+              const per1080 = 1080 / Number(tracked.comp.height);
+              const fbs = points.filter((p) => p.fb !== void 0).map((p) => p.fb * per1080);
+              const applied = Math.max(1 / tracked.scale, fbAt1080 * Number(tracked.comp.height) / 1080) * per1080;
+              return { fb_check_px: fbAt1080, fb_max_px: fbs.length ? r219(Math.max(...fbs)) : null, ...applied > fbAt1080 + 1e-9 ? { fb_limit_px: r219(applied) } : {} };
+            })() : {},
             pattern_contrast: r219(tracked.contrast),
             pattern_size_used: tracked.pattern.size,
             ...tracked.pattern.isotropy !== null ? { pattern_isotropy: r219(tracked.pattern.isotropy) } : {},
@@ -68058,7 +68339,7 @@ var init_surface_points = __esm({
       }
       /**
        * How far the track `H` (reference image px -> frame image px) is off at the surface's points in `frame`.
-       * Null when fewer than MIN_SURFACE_POINTS were matched, or when 4 to 7 were and one match was weak.
+       * Null when fewer than MIN_SURFACE_POINTS were matched, or when 4 to 7 were and fewer than 4 of them strongly.
        */
       check(frame, H, seed = 1, skip) {
         if (this.points.length < MIN_SURFACE_POINTS) return null;
@@ -68087,8 +68368,9 @@ var init_surface_points = __esm({
             const inl = shifts.filter((_, i) => fit.inliers[i]);
             if (inl.length >= Math.max(MIN_SURFACE_POINTS, 0.5 * shifts.length)) use = inl;
           }
-        } else if (!shifts.every((s) => s.score >= FEW_MIN_SCORE)) {
-          return null;
+        } else {
+          use = shifts.filter((s) => s.score >= FEW_MIN_SCORE);
+          if (use.length < MIN_SURFACE_POINTS) return null;
         }
         const inFrame = use.map((s) => {
           const j = jacobianAt(H, this.points[s.k]);
@@ -68401,6 +68683,16 @@ function readInfo(got) {
     ...got.layer ? { layer: got.layer } : {}
   };
 }
+function marksOffAtEnd(track, dir, limitPx) {
+  const looked = track.frames.filter((f) => f.marks_px !== void 0 && (dir === "forward" ? f.time > track.ref_time : f.time < track.ref_time));
+  if (dir === "backward") looked.reverse();
+  for (let i = looked.length - 1; i >= 0; i--) {
+    const m = looked[i].marks_px;
+    if (typeof m === "number") return m > limitPx ? m : null;
+    if (looked[i].ok) return null;
+  }
+  return null;
+}
 function matteOf(png) {
   const n = png.width * png.height;
   let seeThrough = false;
@@ -68478,9 +68770,12 @@ function inRegion(r, x, y, grow2) {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [xi, yi] = pts[i];
     const [xj, yj] = pts[j];
-    if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    if (yi > y !== yj > y && x < crossingX(xi, yi, xj, yj, y)) inside = !inside;
   }
   if (inside || grow2 <= 0) return inside;
+  return nearPolygonEdge(pts, x, y, grow2);
+}
+function nearPolygonEdge(pts, x, y, grow2) {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [ax, ay] = pts[j];
     const [bx, by] = pts[i];
@@ -68492,6 +68787,28 @@ function inRegion(r, x, y, grow2) {
   }
   return false;
 }
+function rowCrossings(pts, y) {
+  const xs = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > y !== yj > y) {
+      const c = crossingX(xi, yi, xj, yj, y);
+      if (!Number.isNaN(c)) xs.push(c);
+    }
+  }
+  return xs.sort((a, b) => a - b);
+}
+function insideByCrossings(xs, x) {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (xs[mid] <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return (xs.length - lo) % 2 === 1;
+}
 function regionLongerSide(r) {
   if ("rect" in r) return Math.max(Math.abs(r.rect[2]), Math.abs(r.rect[3]));
   if ("ellipse" in r) return 2 * Math.max(Math.abs(r.ellipse[2]), Math.abs(r.ellipse[3]));
@@ -68501,13 +68818,35 @@ function regionLongerSide(r) {
 }
 function regionMask(width, height, scale, region, exclude, growPx) {
   const mask = new Float32Array(width * height);
+  const regionPoly = "polygon" in region ? region.polygon : null;
+  const ex = exclude.map((e) => {
+    if (!("polygon" in e)) return { e, poly: null, box: null };
+    const g = Math.max(0, growPx) + 1;
+    const xs = e.polygon.map((p) => p[0]);
+    const ys = e.polygon.map((p) => p[1]);
+    return { e, poly: e.polygon, box: [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g] };
+  });
   for (let y = 0; y < height; y++) {
     const cy = (y + 0.5) / scale;
+    const regionRow = regionPoly ? rowCrossings(regionPoly, cy) : null;
+    if (regionRow && regionRow.length === 0) continue;
+    const exRow = ex.map((x) => x.box && (cy < x.box[1] || cy > x.box[3]) ? null : x.poly ? rowCrossings(x.poly, cy) : void 0);
     for (let x = 0; x < width; x++) {
       const cx = (x + 0.5) / scale;
-      if (!inRegion(region, cx, cy, 0)) continue;
-      if (exclude.some((e) => inRegion(e, cx, cy, growPx))) continue;
-      mask[y * width + x] = 1;
+      if (regionRow ? !insideByCrossings(regionRow, cx) : !inRegion(region, cx, cy, 0)) continue;
+      let excluded = false;
+      for (let k = 0; k < ex.length && !excluded; k++) {
+        const row = exRow[k];
+        if (row === null) continue;
+        if (row === void 0) {
+          excluded = inRegion(ex[k].e, cx, cy, growPx);
+          continue;
+        }
+        const box = ex[k].box;
+        if (cx < box[0] || cx > box[2]) continue;
+        excluded = insideByCrossings(row, cx) || growPx > 0 && nearPolygonEdge(ex[k].poly, cx, cy, growPx);
+      }
+      if (!excluded) mask[y * width + x] = 1;
     }
   }
   return mask;
@@ -68640,7 +68979,7 @@ function flagUnreliableFrames(track) {
 function pathCheckOf(track) {
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   const samples = track.frames.filter((f) => f.ok && f.H).map((f) => ({ frame: Math.round(f.time * track.fps), points: quad.map((p) => applyH(f.H, p)) })).filter((x) => x.points.every((p) => p !== null));
-  return { res: checkPaths(samples, { compHeight: track.comp_size[1] }), quad };
+  return { res: checkPaths(samples, { compHeight: track.comp_size[1], pixelAspect: track.pixel_aspect }), quad };
 }
 function pathReport(res, nCorners, flagged, offKept = []) {
   const per = {};
@@ -68800,7 +69139,7 @@ function adjustTrack(track, opts) {
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   let t = track;
   if (refit) t = refitFrames(t, refit);
-  if (sigma) t = smoothFrames(t, sigma);
+  if (sigma) t = smoothFrames(t, sigma, { corners: quad, holdRef: true });
   const did = [refit ? `refit ${track.model} -> ${refit}` : "", sigma ? `smoothed over ${sigma} frame(s)` : ""].filter(Boolean).join(", ");
   const derived2 = { ...t, track_id: newTrackId(), source: `${track.source} (${did}, from ${track.track_id})`, created: (/* @__PURE__ */ new Date()).toISOString() };
   saveTrack(derived2);
@@ -68859,6 +69198,8 @@ function trackSummary(track, maxFrames = 500) {
       const notOk = track.frames.filter((f) => !f.ok);
       const checked = track.frames.filter((f) => typeof f.ncc === "number" && f.time !== track.ref_time);
       const okChecked = checked.filter((f) => f.ok);
+      const marked = checked.filter((f) => f.marks_px !== void 0);
+      const unjudged = marked.filter((f) => f.marks_px === null);
       return {
         ...notOk.length ? { frames_not_ok: { count: notOk.length, first: notOk.slice(0, 12).map((f) => ({ time: r42(f.time), note: f.note ?? null })) } } : {},
         ...checked.length ? {
@@ -68867,7 +69208,12 @@ function trackSummary(track, maxFrames = 500) {
             frames_failed: checked.length - okChecked.length,
             ncc_min_ok: okChecked.length ? r42(Math.min(...okChecked.map((f) => f.ncc))) : null,
             coverage_min_ok: okChecked.length ? r42(Math.min(...okChecked.map((f) => typeof f.coverage === "number" ? f.coverage : 1))) : null,
-            note: "Each frame was aligned to the reference frame's surface: ncc is the correlation over the pixels that line up, coverage the share of the visible surface that does (lower while something crosses in front). A frame that does not line up is not ok and is not written."
+            ...marked.length ? {
+              marks_checked: marked.length,
+              marks_unjudged: unjudged.length,
+              ...unjudged.length ? { marks_unjudged_ok: unjudged.filter((f) => f.ok).length, marks_unjudged_first: unjudged.slice(0, 12).map((f) => r42(f.time)) } : {}
+            } : {},
+            note: "Each frame was aligned to the reference frame's surface: ncc is the correlation over the pixels that line up, coverage the share of the visible surface that does (lower while something crosses in front). A frame that does not line up is not ok and is not written." + (marked.length ? " marks_checked: frames the surface's own marks were looked for on (each frame's marks_px: how far they sat from where the track puts them, comp px). marks_unjudged: frames where fewer than 4 of them were found within their search (about 40 px round where the track puts them; or hidden, under a holdout matte, out of the frame), so the marks could not judge them: those that are ok (marks_unjudged_ok) rest on the region's own checks alone; after a frame the marks put over the limit, such a frame is not ok." : "")
           }
         } : {}
       };
@@ -69361,6 +69707,10 @@ async function trackMulti(ctx, args) {
     if (!stored || !stored.tracking) throw new PlanarError("not_found", `No stored multi-point track "${args.continue_track_id}" to continue.`);
     if (stored.comp_id !== args.comp_id) throw new PlanarError("bad_args", `Track ${args.continue_track_id} was made in comp ${stored.comp_id}, not ${args.comp_id}.`);
   }
+  if (args.quad && !stored) {
+    const qc = quadCheck(args.quad);
+    if (!qc.ok) throw new PlanarError("bad_args", `quad's corners do not make a quad (${qc.reason}): give them as [UL, UR, LR, LL], not in a Corner Pin's order (UL, UR, LL, LR).`);
+  }
   const storedOpts = stored?.tracking?.options;
   const isolate = args.isolate_layers ?? storedOpts?.isolate_layers;
   if (isolate && !args.expect) throw new PlanarError("bad_args", "isolate_layers writes to the project (a temporary comp), so `expect` is required.");
@@ -69419,7 +69769,8 @@ async function trackMulti(ctx, args) {
       o.model = "perspective";
     }
     const maxMisses = maxMissesFor(fps);
-    const prep = (png) => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), (o.normalize_light ?? 0) * png.height / 1080);
+    const lightRadius = o.method === "outline" ? 0 : o.normalize_light ?? 0;
+    const prep = (png) => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), lightRadius * png.height / 1080);
     let note;
     let checkpoint = null;
     let sessionFields = {};
@@ -69552,6 +69903,11 @@ async function trackMulti(ctx, args) {
         };
       } else if (!stored) {
         o.area = verifyAreaFor({ quad: args.quad, autoRegion: args.auto_points?.region, points: refPoints, patternSize: o.pattern_size });
+        if (!o.area) {
+          notes2.push(
+            "Frames are not checked against the surface: 1-2 points, or points on one line, have no area to check them against. Give `quad` (the surface's corners at ref_time) to have every frame checked; without it, judge the track by the preview."
+          );
+        }
         const probe = new MultiTracker(refGray, refPoints, scale, { ...mkOpts(), model: "translate" }, quad);
         const aliveN = probe.alive;
         if (!args.model) o.model = aliveN <= 1 ? "translate" : "similarity";
@@ -69592,6 +69948,7 @@ async function trackMulti(ctx, args) {
       if ((!state.forward.done && !fwd || !state.backward.done && !bwd) && o.area && o.method !== "outline") {
         try {
           const mask = regionMask(refGray.width, refGray.height, scale, o.area, o.exclude ?? [], 0);
+          await yieldLoop();
           if (o.method === "screen") {
             const key = o.screen_key;
             aligner = new RegionAligner([refGray, keyStrength(refPng, key, [0, 0, refPng.width, refPng.height])], mask, { verdictChannels: [1] });
@@ -69642,8 +69999,9 @@ async function trackMulti(ctx, args) {
           return d;
         }
         if (o.method === "region") {
-          const d = new RegionDirection(aligner, quad, scale, maxMisses, (g) => g, null, surfacePoints, SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080));
-          if (stored) d.restore(ds.last_H, ds.prev_H ?? null);
+          const limit = SURFACE_POINT_LIMIT_PX * Math.max(1, compSize[1] / 1080);
+          const d = new RegionDirection(aligner, quad, scale, maxMisses, (g) => g, null, surfacePoints, limit);
+          if (stored) d.restore(ds.last_H, ds.prev_H ?? null, marksOffAtEnd(stored, dir, limit));
           return d;
         }
         if (o.method === "screen") {
@@ -69699,7 +70057,7 @@ async function trackMulti(ctx, args) {
           await yieldLoop();
           if (res.stop) {
             ds.done = true;
-            ds.stop = { time: times[i], reason: res.stop };
+            ds.stop = { time: times[i], reason: res.stop, ...res.why ? { why: res.why } : {} };
             ds.next_time = null;
             return;
           }
@@ -69721,11 +70079,14 @@ async function trackMulti(ctx, args) {
       };
       await run2("forward", fwd);
       await run2("backward", bwd);
-      const track2 = stored ? { ...stored, frames: mergeFrames(stored.frames, added, fps), tracking: state } : {
+      const par = Number(comp.pixel_aspect);
+      const parField = par > 0 && Math.abs(par - 1) > 1e-6 ? { pixel_aspect: par } : {};
+      const track2 = stored ? { ...stored, ...parField, frames: mergeFrames(stored.frames, added, fps), tracking: state } : {
         version: 1,
         track_id: newTrackId(),
         comp_id: args.comp_id,
         comp_size: compSize,
+        ...parField,
         fps,
         ref_time: refTime,
         model: o.model,
@@ -69895,7 +70256,10 @@ async function trackMulti(ctx, args) {
   else if (method === "region") notes.push("The area must be one flat surface: whatever in it is at another depth (a frame's edge standing out, a shelf) moves differently and is pushed out of the fit, but a large part of it off the plane pulls the solve.");
   else notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
   const lostDir = [st.forward, st.backward].find((d) => d.stop?.reason === "lost");
-  if (lostDir && lostDir.stop) notes.push(`A direction stopped at ${r26(lostDir.stop.time)} s: ${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame). Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  if (lostDir && lostDir.stop) {
+    const why = lostDir.stop.why ?? `${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame)`;
+    notes.push(`A direction stopped at ${r26(lostDir.stop.time)} s: ${why}. Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  }
   if (ran.temp) notes.push(ran.temp.copies && ran.temp.copies > 1 ? `The plate and the holdout mattes were rendered from ${ran.temp.copies} temporary copies of the comp, each removed again: two undo entries for each.` : "isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (ran.blocked) notes.push("AE stopped responding during a render (often a modal dialog); check ae_dialogs and continue the track.");
   const baseMismatches = [];
@@ -69949,7 +70313,7 @@ async function trackMulti(ctx, args) {
   }
   return result;
 }
-var crypto18, fs48, path46, PlanarError, fail2, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
+var crypto18, fs48, path46, PlanarError, fail2, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, crossingX, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
 var init_planar = __esm({
   "src/tools/ext/planar.ts"() {
     "use strict";
@@ -70040,7 +70404,7 @@ var init_planar = __esm({
       refit_model: ModelEnum.optional().describe(
         "Solve every frame again from the tracked points with this model before writing, without tracking again. A model with fewer parameters holds a surface the points cover only partly much more steadily (perspective on points in a thin band swings the corners by tens of px); the track summary's model_advice says when and which. The adjusted track is saved under a new track_id (track_adjusted)."
       ),
-      smooth_frames: external_exports.number().min(0).max(30).optional().describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the corner paths, then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more lags fast moves. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model.")
+      smooth_frames: external_exports.number().min(0).max(30).optional().describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the paths of the surface quad's corners, each fitted locally as a straight line (so a steady move is kept to the track's first and last frames and next to frames that are not ok), then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more rounds off quick changes of speed or direction. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model.")
     };
     ApplyTargetSchema = external_exports.object(ApplyFields).refine((v) => v.mode === "nulls" || v.layer !== void 0, { message: "Give `layer` for every mode but nulls." });
     AeTrackApplySchema = external_exports.object({
@@ -70068,7 +70432,7 @@ var init_planar = __esm({
         area: RegionSchema.describe("The flat surface to follow, in comp pixels at ref_time: all of it (a sign, a wall, a painting, a phone or laptop screen with its bezel), not a few spots on it. A polygon [UL, UR, LR, LL] is also the quad written by ae_track_apply."),
         exclude: external_exports.array(RegionSchema).max(8).optional().describe("Parts of the area that are not the surface at ref_time: a person or object standing in front of it then, a reflection, a hole, something attached that moves on its own. Whatever is inside the area at ref_time becomes part of what is followed: on a sparsely marked green wall, a person in front at ref_time out-textured the marks and the track followed the person. People who come in front later need no exclude.")
       }).optional().describe(
-        "Follow the surface by all of its textured pixels instead of a few points (the default choice for a textured planar surface): every frame is aligned to the reference frame's area (perspective, no drift); anything crossing in front is pushed out of the fit and remembered on the next frame. Every frame is checked against the surface and one that does not line up is reported, not keyed; and against the surface's own distinct points (its marks and corners, at least 4): a frame where most of them sit over 1.5 px from where the track puts them is not ok (the region is following something off the surface's plane: a second wall, the curve of a cyc, a stand in front). Refused on a flat area (a plain green screen): use points on its markers or corners."
+        "Follow the surface by all of its textured pixels instead of a few points (the default choice for a textured planar surface): every frame is aligned to the reference frame's area (perspective, no drift); anything crossing in front is pushed out of the fit and remembered on the next frame. Every frame is checked against the surface and one that does not line up is reported, not keyed; and against the surface's own distinct points (its marks and corners, at least 4): a frame where most of them sit over 1.5 px at 1080 lines (scaled with the comp's height: 3 px at 2160) from where the track puts them is not ok (the region is following something off the surface's plane: a second wall, the curve of a cyc, a stand in front). A frame where fewer than 4 of them are found within about 40 px is not judged by them (surface_check.marks_unjudged), and after a frame they put over the limit it is not ok either. Refused on a flat area (a plain green screen): use points on its markers or corners."
       ),
       screen: external_exports.object({
         corners: external_exports.array(Point).length(4).describe("The screen's corners [UL, UR, LR, LL] in comp pixels at ref_time, where the key colour ends. A few pixels off is fine: they are snapped to the key edge first (the snapped ones come back).")
@@ -70092,13 +70456,15 @@ var init_planar = __esm({
       warp_patterns: external_exports.boolean().optional().describe("Re-sample each pattern through the local affine of the motion so far, so rotation and zoom do not kill the match. Default on for similarity, affine and perspective."),
       pre_blur: external_exports.number().int().min(0).max(3).optional().describe("Box blur radius (px) on the gray frame, for grainy plates. Default 0."),
       normalize_light: external_exports.number().min(0).max(60).optional().describe(
-        "Local contrast normalisation before matching (every method), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
+        "Local contrast normalisation before matching (points, region and screen tracks; an outline track follows the key's colour and does not use it), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
       ),
       fb_check_px: external_exports.number().min(0).max(20).default(2).describe(
         "Points: forward-backward check (px at 1080 lines). Each point's match is searched back in the frame before; further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost for the frame (then re-acquired where the other points' motion puts it). Default 2; 0 turns it off."
       ),
       channel: external_exports.enum(["luma", "red", "green", "blue", "saturation"]).default("luma").describe("Which channel to track. Default luma."),
-      quad: external_exports.array(Point).length(4).optional().describe("The surface's corners [UL, UR, LR, LL] in comp pixels at ref_time, drawn in the preview as it moves. Default: the bounding box of the points."),
+      quad: external_exports.array(Point).length(4).optional().describe(
+        "The surface's corners [UL, UR, LR, LL] in comp pixels at ref_time (not a Corner Pin's UL, UR, LL, LR: a folded quad is refused), drawn in the preview as it moves; a frame where it folds is not ok. For points, also where every frame is checked against the surface (without it: the points' hull, which 1-2 points or points on one line do not have). Default: the bounding box of the points."
+      ),
       isolate_layers: external_exports.array(LayerSelectorSchema).min(1).max(100).optional().describe("Track only these layers (the plate): a temporary copy of the comp with every other layer off is rendered, so patches and overlays above the plate cannot corrupt the track. The copy is removed in the same call (two undo entries). Needs `expect`."),
       holdout_layers: external_exports.array(LayerSelectorSchema).min(1).max(20).optional().describe(
         "Region and screen tracks: layers that hold a matte of what passes in front of the surface (a solid with an animated mask drawn round a hand, a Roto Brush or key matte of a person). Their alpha (their brightness if they render opaque) is rendered every frame from a temporary copy of the comp showing only them, and the surface under it, with a few pixels round it, is left out of the fit. The plate is rendered without them (from isolate_layers, or every layer that is on but these). For what the automatic checks miss: something in front with the surface's own colours, or a corner whose sides are both hidden. Each frame is then two renders. Writes temporary comps: needs `expect`."
@@ -70218,7 +70584,10 @@ var init_planar = __esm({
         const freshLost = lost.filter((i) => this.prevFound[i]);
         if (wasFound.length >= 2 && freshLost.length >= Math.ceil(wasFound.length * 0.75)) return { frame: null, stop: "cut", lost, reacquired: [] };
         const survivors = alive.filter((i) => pos[i] !== null);
-        if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) return { frame: null, stop: "lost", lost, reacquired: [] };
+        if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) {
+          const why = `only ${survivors.length} of ${alive.length} point(s) were found on that frame and the ${this.opts.model} model needs ${MODEL_MIN_POINTS[this.opts.model]} (more points on the surface carry a direction past a frame where some are lost)`;
+          return { frame: null, stop: "lost", lost, reacquired: [], why };
+        }
         let sol = this.solve(survivors, pos);
         if (!sol) {
           return {
@@ -70311,8 +70680,9 @@ var init_planar = __esm({
       get prevH() {
         return imgToCompH(this.rt.Hprev2, this.scale);
       }
-      restore(last, prev) {
-        this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null);
+      /** `marksOffPx` (comp px): the surface's own marks were this far off on the last frame they judged, over the limit. */
+      restore(last, prev, marksOffPx = null) {
+        this.rt.restore(compToImgH(last, this.scale), prev ? compToImgH(prev, this.scale) : null, marksOffPx === null ? null : marksOffPx * this.scale);
       }
       step(gray, time3, rgba, matte) {
         const r = this.rt.step(this.channels(gray, rgba), rgba, matte);
@@ -70332,6 +70702,7 @@ var init_planar = __esm({
             inliers: r.ok ? this.quad.length : 0,
             ncc: r.ncc === null ? null : r42(r.ncc),
             coverage: r.coverage === null ? null : r42(r.coverage),
+            ...r.points !== void 0 ? { marks_px: r.points === null ? null : r42(r.points.px / this.scale) } : {},
             ...r.ok ? {} : { note: r.note ?? "the region could not be aligned" }
           },
           stop: null,
@@ -70391,6 +70762,7 @@ var init_planar = __esm({
         return res;
       }
     };
+    crossingX = (xi, yi, xj, yj, y) => (xj - xi) * (y - yi) / (yj - yi) + xi;
     CORNER_NAMES = ["UL", "UR", "LR", "LL"];
     cornerName = (k, n) => n === 4 ? CORNER_NAMES[k] : `point ${k + 1}`;
     PATH_CHECK_NOTE = "path_check: every corner's path was checked once the track was finished, whatever made it. A camera shake moves, turns and scales the whole surface at once; what it hardly changes from frame to frame is the surface's shape. So each corner's place in that shape is compared with a robust fit through the frames around it: a jump is a frame off the curve through its 2 neighbours each side (over jump_limit_px: a tick the eye sees; kept and listed in jumps_kept when AE's straight line between its neighbours would be further off), off its path is off the fit through 12 each side (over off_limit_px: an edge dragged away for several frames, such as by a hand's edge taken for the surface's). Taking the camera's move out takes part of a wrong move with it: one edge moving by d alone shows as about 0.4 d, so the px here run below how far the edge moved. Those frames are not ok and not written; AE interpolates across them. Where the surface itself turns fast (its shape moving over 2.5 px a frame, such as a board or phone turned edge-on in the hand: fast_turn_frames, fast_turn_ranges) a wrong stretch cannot be told from the turn, so off its path is not checked there (jumps still are): look at those frames. An outline track measures each frame's edge on its own: a frame flagged off its path only, whose outline sits on the key's edge as well as the track's typical frame (rms_px within 1.5 times the median), is kept and written (off_path_kept); so is a region track's frame that matches the surface as well as its typical frame (1 - ncc within 1.25 times the median, over 90% of its coverage): the surface itself moved so (a sign swinging on its chains). sharpest_move is the whole surface's sharpest move off its smooth path (a footstep's jolt, or a jump): reported only, a path alone cannot tell the two apart.";
@@ -70422,7 +70794,7 @@ var init_planar = __esm({
     planarTools = [
       {
         name: "ae_track_multi",
-        description: "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}; for a key-coloured surface of any other shape (a green cut-out, a round or rounded sign, a card: no corners to give), `outline` {area, exclude}: its traced outline is fitted to the key's edge every frame, half way between the surface's level and the background's, so light changing on it as it turns does not pull it (HCW's Green Cloud: every frame within 0.9 px of the edge (90%) where the region track refused 12 frames and sat 3-5 px off in the turn); a round shape cannot be placed by its edge alone and `expected_error_px` says so. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. Every frame is checked against the surface (the region, `quad`, the auto_points region or the points' hull): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. `isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. `preview_path` is a contact sheet of the first, reference and last frame of the call with the points (cyan, lost ones red) and the surface quad (green): look at it before trusting the track. Judge the track by `expected_error_px` (how far the surface is likely off, per frame), `corner_jitter_px`, `sliding_points` (points that do not move with the plane) and `lens` (a lens that bends lines, seen when the points reach out towards the frame's edges), not by `rms_px`, which only says how well the points agree. When the corners shake (corner_jitter_px 1 px or more), `model_advice` gives the same points solved with fewer parameters and the model to write with (ae_track_apply refit_model, no new tracking); points that cover only a thin band of the surface make a perspective fit swing its corners. `apply` writes the finished track like ae_track_apply. Every frame is a render. " + AGENT_SAFETY_GUIDANCE,
+        description: "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}; for a key-coloured surface of any other shape (a green cut-out, a round or rounded sign, a card: no corners to give), `outline` {area, exclude}: its traced outline is fitted to the key's edge every frame, half way between the surface's level and the background's, so light changing on it as it turns does not pull it (HCW's Green Cloud: every frame within 0.9 px of the edge (90%) where the region track refused 12 frames and sat 3-5 px off in the turn); a round shape cannot be placed by its edge alone and `expected_error_px` says so. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. Every frame is checked against the surface (the region, `quad`, the auto_points region or the hull of 3 or more points not on one line; 1-2 points, or points on one line, without `quad` are not checked, and a note says so): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. `isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. `preview_path` is a contact sheet of the first, reference and last frame of the call with the points (cyan, lost ones red) and the surface quad (green): look at it before trusting the track. Judge the track by `expected_error_px` (how far the surface is likely off, per frame), `corner_jitter_px`, `sliding_points` (points that do not move with the plane) and `lens` (a lens that bends lines, seen when the points reach out towards the frame's edges), not by `rms_px`, which only says how well the points agree. When the corners shake (corner_jitter_px 1 px or more), `model_advice` gives the same points solved with fewer parameters and the model to write with (ae_track_apply refit_model, no new tracking); points that cover only a thin band of the surface make a perspective fit swing its corners. `apply` writes the finished track like ae_track_apply. Every frame is a render. " + AGENT_SAFETY_GUIDANCE,
         schema: AeTrackMultiSchema,
         handler: async (args, ctx) => {
           try {
@@ -71368,7 +71740,10 @@ function offsetPolygon(poly, d) {
   }
   return out;
 }
-function edgeSpread(gray, mask) {
+function spreadReachPx(scale = 1) {
+  return Math.max(4, Math.round(SPREAD_REACH * (scale > 0 ? scale : 1)));
+}
+function edgeSpread(gray, mask, o = {}) {
   const { width: w, height: h, data } = gray;
   const gx = new Float32Array(w * h);
   const gy = new Float32Array(w * h);
@@ -71399,7 +71774,8 @@ function edgeSpread(gray, mask) {
     const k = y0 * w + x0;
     return (data[k] * (1 - fx) + data[k + 1] * fx) * (1 - fy) + (data[k + w] * (1 - fx) + data[k + w + 1] * fx) * fy;
   };
-  const R = SPREAD_REACH;
+  const R = spreadReachPx(o.scale);
+  const within3 = o.within;
   const cand = [];
   for (let y = R + 1; y < h - R - 1; y++) {
     for (let x = R + 1; x < w - R - 1; x++) {
@@ -71424,10 +71800,22 @@ function edgeSpread(gray, mask) {
     const y = (k - x) / w;
     const nx = gx[k] / mag[k];
     const ny = gy[k] / mag[k];
+    let leaves = false;
     for (let s = 0; s < steps; s++) {
       const t = (s - 2 * R) / 2;
-      prof[s] = sample(x + t * nx, y + t * ny);
+      const u = x + t * nx;
+      const v = y + t * ny;
+      if (within3) {
+        const ui = Math.round(u);
+        const vi = Math.round(v);
+        if (ui < 0 || vi < 0 || ui >= w || vi >= h || !(within3[vi * w + ui] >= 0.5)) {
+          leaves = true;
+          break;
+        }
+      }
+      prof[s] = sample(u, v);
     }
+    if (leaves) continue;
     const side2 = 4;
     let lo = 0;
     let hi = 0;
@@ -79437,9 +79825,10 @@ function insideKeyOf(ref3, set3) {
     }
     if (ex.length < 30) continue;
     ex.sort((a, b) => a - b);
-    const m = ex[ex.length >> 1];
-    const keyed = ex.filter((e) => e >= 0.5 * m).length / set3.idx.length;
-    if (m >= 25 && keyed >= 0.5 && (!best || m > best.excess)) best = { dom, excess: m };
+    const strong = ex.filter((e) => e >= 0.5 * ex[Math.floor(ex.length * 0.9)]);
+    const m = strong[strong.length >> 1];
+    const share = strong.length / set3.idx.length;
+    if (m >= 25 && share >= KEY_SHARE && (!best || m > best.excess)) best = { dom, excess: m, share };
   }
   if (best) return best;
   const lum2 = [];
@@ -79448,7 +79837,13 @@ function insideKeyOf(ref3, set3) {
   lum2.sort((p, q) => p - q);
   const level = lum2[Math.floor(lum2.length * (1 - FACE_SHARE))];
   if (level < 40) return null;
-  return { dom: 0, excess: 0, level };
+  return { dom: 0, excess: 0, level, share: FACE_SHARE };
+}
+function chromaShift(r0, g0, b0, r15, g1, b1) {
+  const s0 = r0 + g0 + b0;
+  const s1 = r15 + g1 + b1;
+  if (s0 <= 0 || s1 <= 0) return 1;
+  return Math.max(Math.abs(r15 / s1 - r0 / s0), Math.abs(g1 / s1 - g0 / s0), Math.abs(b1 / s1 - b0 / s0));
 }
 function fitInside(ref3, frame, set3, H, scale, key, o) {
   const bad4 = (reason, visible2 = 0) => ({ ok: false, reason, gain: [1, 1, 1], offset: [0, 0, 0], rms: 0, pixels: 0, visible: visible2 });
@@ -79459,27 +79854,38 @@ function fitInside(ref3, frame, set3, H, scale, key, o) {
   const visible = warped.validCount / set3.idx.length;
   if (visible < o.minVisible) return bad4(`only ${Math.round(visible * 100)}% of the region is in view`, visible);
   const face = key.dom === 0;
-  const isKey = (r, g2, b) => key.dom === 0 ? true : excessIn(r, g2, b, key.dom) >= 0.5 * key.excess;
+  const dom = key.dom === 2 ? 2 : 1;
   const ratios = [];
+  const clipped = [];
   const w = warped.img.data;
   for (const k of set3.idx) {
     if (!warped.valid[k]) continue;
     const r0 = ref3.data[k * 4];
     const g0 = ref3.data[k * 4 + 1];
     const b0 = ref3.data[k * 4 + 2];
-    if (!isKey(r0, g0, b0) || !isKey(w[k * 4], w[k * 4 + 1], w[k * 4 + 2])) continue;
+    if (!face && excessIn(r0, g0, b0, dom) < 0.5 * key.excess) continue;
     const l0 = lumaOf(r0, g0, b0);
     if (l0 < 8 || l0 > 250) continue;
     if (face && l0 < (key.level ?? 0)) continue;
-    const ratio = lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0;
-    if (face && (ratio < 0.4 || ratio > 2.5)) continue;
-    ratios.push(ratio);
+    const r15 = w[k * 4];
+    const g1 = w[k * 4 + 1];
+    const b1 = w[k * 4 + 2];
+    const l1 = lumaOf(r15, g1, b1);
+    if (!face) {
+      if (l1 < 4 || excessIn(r15, g1, b1, dom) * l0 < 0.5 * excessIn(r0, g0, b0, dom) * l1) continue;
+    }
+    const ratio = l1 / l0;
+    if (face && (ratio < 0.4 || ratio > 2.5 || chromaShift(r0, g0, b0, r15, g1, b1) > FACE_CHROMA)) continue;
+    if (Math.max(r15, g1, b1) >= CLIP_HI) clipped.push(ratio);
+    else ratios.push(ratio);
   }
-  if (ratios.length < 30) return bad4("too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
-  ratios.sort((a, b) => a - b);
-  const g = ratios[ratios.length >> 1];
-  const dev = ratios.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
-  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: ratios.length, visible };
+  const clippedOnly = ratios.length < 30;
+  const use = clippedOnly ? ratios.concat(clipped) : ratios;
+  if (use.length < 30) return bad4(face ? "too few pixels of the surface's face in both frames (covered, out of view, or another colour here)" : "too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
+  use.sort((a, b) => a - b);
+  const g = use[use.length >> 1];
+  const dev = use.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
+  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: use.length, visible, ...clippedOnly ? { clipped: true } : {} };
 }
 function makeInsideSet(width, height, polyPng, insetPx) {
   return makeRingSet(width, height, polyPng, -1e9, -Math.max(0, insetPx));
@@ -80209,6 +80615,7 @@ async function colorMatchHandler(args, ctx) {
         renderFailed,
         blockedNote,
         ringMeanRgb: ringStats.mean_rgb,
+        insideKey,
         scale,
         before,
         verifyTimes,
@@ -80266,16 +80673,23 @@ async function finishColor(ctx, args, run2, body, tail, o) {
   }
   const curves = body.curves;
   const unmeasured = st.times.map((t, i) => ({ t, f: st.fits[i] })).filter((x) => !x.f || !x.f.ok);
+  const inside = st.measure === "inside";
+  const ik = body.insideKey;
+  const insideKeyField = ik ? { inside_key: ik.dom === 0 ? { reading: "face", level: r212(ik.level ?? 0), share: ik.share ?? null } : { reading: "key", colour: ik.dom === 1 ? "green" : "blue", excess: r212(ik.excess), share: ik.share === void 0 ? null : r311(ik.share) } } : {};
   if (!curves) {
     return {
       ...header,
       complete: true,
       ok: false,
       error: "not_measurable",
-      message: "Fewer than two frames could be fitted (the ring was out of view, clipped or the track lost the plate). Widen ring_px, check the track and the region, or lower min_ring_visible.",
+      message: inside ? "Fewer than two frames could be measured (the region's key colour or face was covered or out of view, or the track lost the plate). Check the track, the region and ref_time." : "Fewer than two frames could be fitted (the ring was out of view, clipped or the track lost the plate). Widen ring_px, check the track and the region, or lower min_ring_visible.",
+      ...insideKeyField,
       unmeasured: evenly(unmeasured.map((x) => ({ time: r49(x.t), reason: x.f?.reason ?? "not measured" })), 50).items
     };
   }
+  if (ik && ik.dom === 0) notes.push(`measure 'inside': no green or blue key colour covers a fifth of the region at ref_time, so its brightest ${Math.round(FACE_SHARE * 100)}% (luma ${r212(ik.level ?? 0)} and up) was read as the surface's own face. If the region is a key screen's box, give its corners.`);
+  const clippedTimes = st.times.filter((_, i) => st.fits[i]?.ok && st.fits[i]?.clipped);
+  if (clippedTimes.length) notes.push(`The surface clips at ${clippedTimes.length} frame(s) (${evenly(clippedTimes.map(r49), 12).items.join(", ")} s): every pixel read there is at the top of the frame's range, so the gain there is the most the frame can show (a lower bound), and the insert may stay too dark.`);
   const mode = o.effectMode;
   const linearPath = mode === "exposure" && st.bypass_linear === false;
   const keys = buildKeys(st.times, curves, mode, { linear: linearPath });
@@ -80287,7 +80701,8 @@ async function finishColor(ctx, args, run2, body, tail, o) {
     time: r49(t),
     gain: [r49(curves.gain[0][i]), r49(curves.gain[1][i]), r49(curves.gain[2][i])],
     offset: [r49(curves.offset[0][i]), r49(curves.offset[1][i]), r49(curves.offset[2][i])],
-    measured: st.fits[i] !== null && st.fits[i].ok
+    measured: st.fits[i] !== null && st.fits[i].ok,
+    ...st.fits[i]?.ok && st.fits[i]?.clipped ? { clipped: true } : {}
   }));
   const shown = evenly(curveRows, OUT_CAP3);
   const graph = gainGraph(o.framesDir, args.comp_id, st.times, curves);
@@ -80300,7 +80715,8 @@ async function finishColor(ctx, args, run2, body, tail, o) {
       usable: curves.usable,
       unmeasured: evenly(unmeasured.map((x) => ({ time: r49(x.t), reason: x.f?.reason ?? "not measured" })), 50).items,
       unmeasured_count: unmeasured.length,
-      lost_track_frames: lostTrackFrames(st)
+      lost_track_frames: lostTrackFrames(st),
+      ...insideKeyField
     },
     drift: {
       max_gain_change: dev.map(r49),
@@ -80329,7 +80745,7 @@ async function finishColor(ctx, args, run2, body, tail, o) {
     return result;
   }
   if (keys.noDrift) {
-    notes.push("The ring does not drift (every frame is within 0.5/255 of the reference), so no effect was added.");
+    notes.push(inside ? "The light inside the region does not change (every frame is within 0.5/255 of the reference), so no effect was added." : "The ring does not drift (every frame is within 0.5/255 of the reference), so no effect was added.");
     return { ...result, applied: false };
   }
   const stateRead2 = () => ({
@@ -80367,7 +80783,6 @@ async function finishColor(ctx, args, run2, body, tail, o) {
   result.write = wrote;
   if (st.verify && body.verifyTimes.length) {
     try {
-      const inside = st.measure === "inside";
       const after = await compLease(ctx, o.toolName, `${o.label} verify`, args.comp_id, { maxRenders: 8, maxSeconds: 60 }, async (snap) => {
         const track = st.track_id ? loadTrack(st.track_id) : null;
         return inside ? insideRows(snap, body.verifyTimes, st.ref_time, regionPolygon2(st.region), track, { insetPx: Math.max(1, st.ring_gap_px), compWidth: info.comp.width, expected: expectedGain(st.times, curves) }) : verifyRows(snap, body.verifyTimes, regionPolygon2(st.region), track, { gapPx: st.ring_gap_px, ringPx: st.ring_px, compWidth: info.comp.width });
@@ -80894,7 +81309,7 @@ async function finishHandler(args, ctx) {
       const interior = ringMask(crop.img.width, crop.img.height, cropPoly, -1e5, -ERODE_PX * s);
       const patchGray = toGray(crop.img);
       const patchEnergy = laplacianEnergy(patchGray, interior);
-      const ps0 = edgeSpread(patchGray, interior);
+      const ps0 = edgeSpread(patchGray, interior, { scale: s, within: interior });
       const patchSpread = { sigma: ps0.sigma === null ? null : ps0.sigma / s, edges: ps0.edges };
       const ringSpread = [];
       let renderedSamples = 0;
@@ -80914,7 +81329,7 @@ async function finishHandler(args, ctx) {
           const plateGray = toGray(plate);
           const ps2 = plate.width / comp.width;
           ringEnergy.push({ time: sample.time, energy: laplacianEnergy(plateGray, ringSet.mask) });
-          const rs = edgeSpread(plateGray, ringSet.mask);
+          const rs = edgeSpread(plateGray, ringSet.mask, { scale: ps2 });
           const ringSigma = rs.sigma === null ? null : rs.sigma / ps2;
           ringSpread.push({ time: sample.time, sigma: ringSigma, edges: rs.edges });
           if (ringSigma !== null && patchSpread.sigma !== null) blurSigmaComp.push({ time: sample.time, sigma: Math.min(args.max_blur_sigma, Math.sqrt(Math.max(0, ringSigma ** 2 - patchSpread.sigma ** 2))) });
@@ -80924,7 +81339,7 @@ async function finishHandler(args, ctx) {
         await yieldLoop6();
       }
       if (renderedSamples === 0) throw new Error("no frame could be rendered within the budget");
-      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
+      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped, grabScale: s };
     }
   });
   if (run2.refused) return run2.refused;
@@ -80979,6 +81394,8 @@ async function finishHandler(args, ctx) {
       }
     } else if (body.patchSpread.sigma === null || !body.ringSpread.some((x) => x.sigma !== null)) {
       const why = body.patchSpread.sigma === null ? `the patch has no clean edge to read its blur from (${body.patchSpread.edges} found)` : "the plate round the patch has no clean edge to read its blur from (a smooth or glossy surface, or texture only)";
+      const reach = spreadReachPx(body.grabScale) / body.grabScale;
+      if (body.grabScale < 0.99 && reach > spreadReachPx(1) + 0.5) notes.push(`The comp renders at less than Full resolution (grabs at ${r212(body.grabScale)}x), so an edge needs about ${Math.round(reach)} comp px of surface each side to be read (${spreadReachPx(1)} at Full): at Full resolution more edges may be read.`);
       report2.sharpness = { ...report2.sharpness, result: `No blur: ${why}.` };
       notes.push(`No sharpness blur was added: ${why}; texture alone cannot tell blur from a smoother surface. Look at it, or give the blur by hand.`);
     } else {
@@ -81070,7 +81487,8 @@ async function finishHandler(args, ctx) {
     return { ...header, applied: false, notes };
   }
   if (empty) {
-    notes.push("Nothing needs changing: the patch already sits in the shot by these measures.");
+    const unread = args.sharpness && /^No blur:/.test(String(report2.sharpness?.result ?? ""));
+    notes.push(unread ? "Nothing else measured needs changing, but the sharpness could not be read (see above): look at the patch before calling it done." : "Nothing needs changing: the patch already sits in the shot by these measures.");
     return { ...header, applied: false, notes };
   }
   const times = plan2.blur?.times ?? [];
@@ -81109,7 +81527,7 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto20, fs56, path51, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto20, fs56, path51, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, KEY_SHARE, CLIP_HI, FACE_CHROMA, CHANNEL_KEYS, r4e, fail5, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
@@ -81168,6 +81586,9 @@ var init_patchfit = __esm({
     lumaOf = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
     excessIn = (r, g, b, dom) => dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
     FACE_SHARE = 0.4;
+    KEY_SHARE = 0.2;
+    CLIP_HI = 0.99 * 255;
+    FACE_CHROMA = 0.06;
     CHANNEL_KEYS = ["red", "green", "blue"];
     r4e = (v) => Math.round(v * 1e6) / 1e6;
     fail5 = (e) => ({ ok: false, error: e instanceof PlanarError ? e.code : "failed", message: errMessage11(e) });
@@ -81196,7 +81617,7 @@ var init_patchfit = __esm({
       ring_px: external_exports.number().min(3).max(200).default(12).describe("Width in comp pixels of the ring around the patch that is fitted. Default 12."),
       ring_gap_px: external_exports.number().min(0).max(50).default(2).describe("Gap in comp pixels between the patch edge and the ring (with measure 'inside': how far inside the region's edge the measure starts). Default 2."),
       measure: external_exports.enum(["ring", "inside"]).default("ring").describe(
-        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections; one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
+        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out; in shade a board keeps its colour); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections, and there anything over more than half of that face in the face's own colour (a white shirt over a white sign) is read as light; pixels clipped in a frame are left out, and a frame where all of them clip is reported (its gain is a lower bound); one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box when the key colour covers a fifth of it or more: what is not the key colour inside it is left out; measured.inside_key says what was read), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
       ),
       smooth_frames: external_exports.number().min(0).max(60).default(3).describe("Gaussian smoothing of the curves, in frames. Default 3; 0 keeps every wobble."),
       min_ring_visible: external_exports.number().min(0.1).max(1).default(0.4).describe("A frame where less of the ring than this is in view gets no key (interpolated) and is listed. Default 0.4."),
@@ -81303,7 +81724,7 @@ var init_patchfit = __esm({
       },
       {
         name: "ae_patch_finish",
-        description: "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " + AGENT_SAFETY_GUIDANCE,
+        description: "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, read 7 comp px either side (4 render px at least, when the comp renders below Full) and, in the patch, only where that stays inside it, not over the seam; the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " + AGENT_SAFETY_GUIDANCE,
         schema: AePatchFinishSchema,
         handler: async (args, ctx) => {
           try {
@@ -83366,8 +83787,8 @@ async function screenReplace(ctx, args) {
     const qc = quadCheck(corners);
     if (!qc.ok) throw new PlanarError("bad_args", `The corners do not make a quad at ${r213(refTime2)} s: ${qc.reason}. Give them in the order UL, UR, LR, LL (ae_screen_corners returns them so).`);
     const half = 0.5 / (based2.fps || 25);
-    const inRange = based2.frames.filter((f) => !args.range || f.time >= args.range.start - half && f.time <= args.range.end + half);
-    const okFrames2 = inRange.filter((f) => f.ok && f.H !== null);
+    const inRange2 = based2.frames.filter((f) => !args.range || f.time >= args.range.start - half && f.time <= args.range.end + half);
+    const okFrames2 = inRange2.filter((f) => f.ok && f.H !== null);
     if (okFrames2.length === 0) throw new PlanarError("bad_args", "No frame of the track is ok inside that range, so there is nothing to write.");
     if (okFrames2.length > MAX_KEYS3) {
       throw new PlanarError("bad_args", `The track has ${okFrames2.length} frames to write, over the ${MAX_KEYS3} keys per property one call writes. Write it in ranges (range: {start, end}).`);
@@ -83491,9 +83912,21 @@ async function screenReplace(ctx, args) {
   const { info, item, track: basedTrack, refTime, insertSize, measure: measure2, sheet, shapePoly } = prep;
   const exits = extrapolateExits(basedTrack.frames, corners, [info.comp.width, info.comp.height], info.comp.fps > 0 ? info.comp.fps : 25, args.exit_frames);
   const based = exits.lead || exits.trail ? { ...basedTrack, frames: exits.frames } : basedTrack;
-  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H) : prep.okFrames;
-  if (exits.trail) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${exits.trail} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
-  if (exits.lead) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${exits.lead} frame(s) before it.`);
+  const halfFrame = 0.5 / (basedTrack.fps || 25);
+  const inRange = (f) => !args.range || f.time >= args.range.start - halfFrame && f.time <= args.range.end + halfFrame;
+  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H && inRange(f)) : prep.okFrames;
+  if (okFrames.length > MAX_KEYS3) {
+    throw new PlanarError("bad_args", `The track has ${okFrames.length} frames to write, over the ${MAX_KEYS3} keys per property one call writes. Write it in ranges (range: {start, end}).`);
+  }
+  const followed = (dir) => {
+    const solved = basedTrack.frames.filter((f) => f.ok && f.H);
+    const edge = solved.length ? dir === 1 ? solved[solved.length - 1].time : solved[0].time : 0;
+    return exits.frames.filter((f, i) => f.ok && f.H && !(basedTrack.frames[i].ok && basedTrack.frames[i].H) && (dir === 1 ? f.time > edge : f.time < edge) && inRange(f)).length;
+  };
+  const followedOut = exits.trail ? followed(1) : 0;
+  const followedIn = exits.lead ? followed(-1) : 0;
+  if (followedOut) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${followedOut} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
+  if (followedIn) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${followedIn} frame(s) before it.`);
   const comp = info.comp;
   const name = args.name ?? item.name;
   const linear = info.linear_blending === true && info.linearize_working_space === true;
@@ -83964,7 +84397,7 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 2%) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           try {
@@ -83976,6 +84409,127 @@ var init_screenrep = __esm({
         }
       }
     ];
+  }
+});
+
+// src/tools/ext/import-lut.ts
+function rampPng() {
+  const png = new import_pngjs6.PNG({ width: 256, height: ROWS });
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < 256; x++) {
+      const o = (y * 256 + x) * 4;
+      png.data[o] = y === 0 || y === 1 ? x : 0;
+      png.data[o + 1] = y === 0 || y === 2 ? x : 0;
+      png.data[o + 2] = y === 0 || y === 3 ? x : 0;
+      png.data[o + 3] = 255;
+    }
+  }
+  return png;
+}
+function invertCurve(f) {
+  const inv = new Uint8Array(256);
+  for (let t = 0; t < 256; t++) {
+    let best = t;
+    let bestD = Infinity;
+    for (let v = 0; v < 256; v++) {
+      const d = Math.abs(f[v] - t);
+      if (d < bestD || d === bestD && Math.abs(v - t) < Math.abs(best - t)) {
+        bestD = d;
+        best = v;
+      }
+    }
+    inv[t] = best;
+  }
+  return inv;
+}
+function lutFromRender(img) {
+  if (img.width < 256 || img.height < ROWS) throw new Error(`the probe rendered at ${img.width} x ${img.height}, not 256 x ${ROWS}`);
+  const at = (x, y, c) => img.data[(y * img.width + x) * 4 + c];
+  const forward = [0, 1, 2].map((c) => {
+    const f = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) f[v] = at(v, c + 1, c);
+    return f;
+  });
+  let mixing = 0;
+  for (let c = 0; c < 3; c++) {
+    for (let v = 0; v < 256; v++) {
+      for (let o = 0; o < 3; o++) if (o !== c) mixing = Math.max(mixing, at(v, c + 1, o));
+    }
+  }
+  const inverse = forward.map((f) => invertCurve(f));
+  let identity = true;
+  let maxError = 0;
+  for (let c = 0; c < 3; c++) {
+    for (let v = 0; v < 256; v++) {
+      if (Math.abs(forward[c][v] - v) > 1) identity = false;
+      maxError = Math.max(maxError, Math.abs(forward[c][inverse[c][v]] - v));
+    }
+  }
+  return { forward, inverse, identity, mixing, maxError };
+}
+function identityLut() {
+  const id = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) id[v] = v;
+  return { forward: [id, id, id], inverse: [id, id, id], identity: true, mixing: 0, maxError: 0 };
+}
+async function mutate(env, tag, host, args) {
+  const id = `${env.opId}_${tag}`;
+  beginInflight({ ...env.note, opId: id });
+  try {
+    const res = await env.ctx.bridge.evalRaw({ id, script: buildJsxCall(host, args), label: `${env.toolName} ${tag}`, mutates: true, toolName: env.toolName });
+    return res.result;
+  } finally {
+    endInflight(id);
+  }
+}
+async function measureImportLut(env) {
+  const known = cache.get(env.key);
+  if (known) return { lut: known, measured: true };
+  const file2 = path53.join(env.framesDir, `import_probe_${Date.now().toString(36)}.png`);
+  let made = null;
+  let leftover;
+  let out = { lut: identityLut(), measured: false };
+  try {
+    fs58.mkdirSync(env.framesDir, { recursive: true });
+    fs58.writeFileSync(file2, import_pngjs6.PNG.sync.write(rampPng()));
+    made = await mutate(env, "probe", "occluderProbeBegin", { file: file2, expect: env.expect });
+    if (!made || typeof made.comp_id !== "number") throw new Error("AE returned no probe comp");
+    const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: made.comp_id, time: 0, frameIndex: 900001, framesDir: env.framesDir, toolName: env.toolName });
+    let img;
+    try {
+      img = decodePngFile(shot.path);
+    } finally {
+      fs58.rmSync(shot.path, { force: true });
+    }
+    const lut = lutFromRender(img);
+    cache.set(env.key, lut);
+    out = { lut, measured: true };
+  } catch (err) {
+    out = { lut: identityLut(), measured: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (made && typeof made.comp_id === "number") {
+      try {
+        await mutate(env, "probe_end", "occluderProbeEnd", { comp_id: made.comp_id, item_id: made.item_id, expect: env.expect });
+      } catch (err) {
+        leftover = `The probe comp "_chroma_import_probe_comp" (id ${made.comp_id}) and its image were not removed: ${err instanceof Error ? err.message : String(err)}. Delete them in the Project panel.`;
+      }
+    }
+    fs58.rmSync(file2, { force: true });
+  }
+  return leftover ? { ...out, leftover } : out;
+}
+var fs58, path53, import_pngjs6, ROWS, cache;
+var init_import_lut = __esm({
+  "src/tools/ext/import-lut.ts"() {
+    "use strict";
+    fs58 = __toESM(require("node:fs"), 1);
+    path53 = __toESM(require("node:path"), 1);
+    import_pngjs6 = __toESM(require_png(), 1);
+    init_jsx();
+    init_frames();
+    init_session();
+    ROWS = 4;
+    cache = /* @__PURE__ */ new Map();
   }
 });
 
@@ -84404,7 +84958,23 @@ function findPlainMarkers(frames, key, given) {
   };
   const swollen = (m) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
   for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const out = given?.length ? found.map((m) => ({ ...lookOf(m, PLAIN_GIVEN_ALIGN_PX), reach: PLAIN_GIVEN_ALIGN_PX })) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  const givenLook = (m) => {
+    const r0 = m.r;
+    const first = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    let look = first;
+    for (let k = 0; k < 3; k++) {
+      const far = printReach(look, key);
+      if (far <= 1 || m.r * far > PLAIN_GIVEN_GROW * r0) break;
+      m.r *= far;
+      look = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    }
+    if (look !== first && !printOf(look, key).clear) {
+      m.r = r0;
+      look = first;
+    }
+    return { ...look, reach: PLAIN_GIVEN_ALIGN_PX };
+  };
+  const out = given?.length ? found.map(givenLook) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
   if (!given?.length) {
     for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
   }
@@ -84600,6 +85170,12 @@ function printOf(m, key) {
     if (dist2.some((d) => d > PLAIN_PRINT_OUT)) clear = false;
   }
   return { mask, clear };
+}
+function printReach(m, key) {
+  const { mask } = printOf(m, key);
+  let far = 0;
+  for (let k = 0; k < PLAIN_PATCH * PLAIN_PATCH; k++) if (mask[k]) far = Math.max(far, discDist(m, patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH))) / m.r);
+  return far;
 }
 function holdOf(m, print, rimPx) {
   const n = PLAIN_PATCH;
@@ -85409,7 +85985,7 @@ function round27(v) {
 function round42(v) {
   return Math.round(v * 1e4) / 1e4;
 }
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_GIVEN_GROW, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
 var init_screenfg_math = __esm({
   "src/tools/ext/screenfg-math.ts"() {
     "use strict";
@@ -85447,6 +86023,7 @@ var init_screenfg_math = __esm({
     PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
     PLAIN_ALIGN_PX = 6;
     PLAIN_GIVEN_ALIGN_PX = 16;
+    PLAIN_GIVEN_GROW = 2.5;
     PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
     PLAIN_ALIGN_GAIN = 0.05;
     PLAIN_ALIGN_DISK = 1.15;
@@ -85471,6 +86048,18 @@ var init_screenfg_math = __esm({
 });
 
 // src/tools/ext/screenfg.ts
+function pinQuad(fr, still, srcPar, par) {
+  const a = fr.a ?? still.anchor ?? [0, 0];
+  const sc = fr.s ?? still.scale ?? [100, 100];
+  const th = (fr.r ?? still.rotation ?? 0) * Math.PI / 180;
+  const cos = Math.cos(th);
+  const sin = Math.sin(th);
+  return fr.c.map((c) => {
+    const x = (c[0] - a[0]) * (sc[0] / 100) * srcPar;
+    const y = (c[1] - a[1]) * (sc[1] / 100);
+    return [fr.p[0] + (cos * x - sin * y) / par, fr.p[1] + sin * x + cos * y];
+  });
+}
 async function queued9(ctx, label2, opId, fn) {
   try {
     return await ctx.queue.run(label2, fn);
@@ -85488,8 +86077,21 @@ async function renderImage(ctx, opId, compId, time3, index2, framesDir) {
   try {
     return decodePngFile(s.path);
   } finally {
-    fs58.rmSync(s.path, { force: true });
+    fs59.rmSync(s.path, { force: true });
   }
+}
+function newFolder(parent, name) {
+  fs59.mkdirSync(parent, { recursive: true });
+  for (let n = 1; n <= 1e4; n++) {
+    const d = path54.join(parent, n === 1 ? name : `${name} ${n}`);
+    try {
+      fs59.mkdirSync(d);
+      return d;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+  }
+  throw new Error(`No free folder name for "${name}" in ${parent}.`);
 }
 function isAeBlocked5(err) {
   return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
@@ -85499,13 +86101,12 @@ function errMessage13(err) {
 }
 function planTimes(given, span, fps, n) {
   const f = fps > 0 ? fps : 25;
-  const lo = Math.max(0, span.start);
-  const hi = Math.max(lo, span.end - 1 / f);
-  const snap = (t) => Math.round(t * f) / f;
-  let out;
-  if (given && given.length) out = given.map(snap).filter((t) => t >= lo - 1e-6 && t <= hi + 1e-6);
-  else out = Array.from({ length: n }, (_, k) => snap(lo + (hi - lo) * (k + 0.5) / n));
-  return [...new Set(out.map(r411))].sort((a, b) => a - b);
+  const k0 = Math.ceil(Math.max(0, span.start) * f - 1e-6);
+  const k1 = Math.max(k0, Math.ceil(span.end * f - 1e-6) - 1);
+  let ks;
+  if (given && given.length) ks = given.map((t) => Math.round(t * f)).filter((k) => k >= k0 && k <= k1);
+  else ks = Array.from({ length: n }, (_, j) => Math.round(k0 + (k1 - k0) * (j + 0.5) / n));
+  return [...new Set(ks)].sort((a, b) => a - b).map((k) => k / f);
 }
 function planInsertMb(mode, info, speed) {
   if (mode === "keep") return { set: null, note: null };
@@ -85624,7 +86225,7 @@ function plainMarkerMismatches(read3, frames, start, mode = "cut") {
 }
 async function plainMarkerPass(p) {
   const notes = [];
-  const base = p.name.replace(/[\/:*?"<>|]/g, "_");
+  const base = sanitizeCompName(p.name);
   const markersOut0 = p.plain.map((mk) => ({ u: r411(mk.u), v: r411(mk.v), r: r411(mk.r), seen: mk.seen }));
   let plates;
   try {
@@ -85633,60 +86234,91 @@ async function plainMarkerPass(p) {
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but the project is not saved, so their hold-out has no folder to go in: they stay in the key. Save the project and call again.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut0, frames: 0 }, notes };
   }
-  const dir = path53.join(plates, `${base} markers`);
-  fs58.mkdirSync(dir, { recursive: true });
-  for (const f of fs58.readdirSync(dir)) if (/.png$/i.test(f)) fs58.rmSync(path53.join(dir, f), { force: true });
-  const budget = createRenderBudget({ maxRenders: 3e3, maxSeconds: p.args.markers_max_seconds });
+  const dir = newFolder(plates, `${base} markers`);
   const files = [];
+  const dropOwn = () => {
+    for (const f of files) fs59.rmSync(f, { force: true });
+    try {
+      fs59.rmdirSync(dir);
+    } catch {
+    }
+  };
+  const budget = createRenderBudget({ maxRenders: 3e3, maxSeconds: p.args.markers_max_seconds });
   let px = 0;
   let kept = 0;
   let sizeOff = null;
-  await queued9(p.ctx, `${p.label} markers`, p.opId, async () => {
-    for (let i = 0; i < p.span.length; i++) {
-      if (budget.exhausted()) break;
-      const t = p.span[i].t;
-      const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2e3 + i, p.framesDir);
-      budget.spend();
-      if (img.width !== p.comp.width || img.height !== p.comp.height) {
-        sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
-        break;
+  let lr = null;
+  try {
+    await queued9(p.ctx, `${p.label} markers`, p.opId, async () => {
+      lr = await measureImportLut({ ctx: p.ctx, opId: p.opId, toolName: TOOL3, framesDir: p.framesDir, expect: p.expect, note: { opId: p.opId, toolName: TOOL3, label: `${p.label} markers`, expect: p.expect }, key: [p.args.expect.project_path, p.comp.working_space, p.comp.bits_per_channel, p.comp.linearize_working_space, p.comp.linear_blending].join("|") });
+      const inv = lr.lut.identity ? null : lr.lut.inverse;
+      for (let i = 0; i < p.span.length; i++) {
+        if (budget.exhausted()) break;
+        const t = p.span[i].t;
+        const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2e3 + i, p.framesDir);
+        budget.spend();
+        if (img.width !== p.comp.width || img.height !== p.comp.height) {
+          sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
+          break;
+        }
+        const H = p.toFrameAt(t, img);
+        const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
+        const png = new import_pngjs7.PNG({ width: img.width, height: img.height });
+        if (ho) {
+          const paint = plainMarkerPaint(img, ho.alpha, p.key);
+          if (inv) {
+            for (let o = 0; o < paint.length; o += 4) if (paint[o + 3]) for (let c = 0; c < 3; c++) paint[o + c] = inv[c][paint[o + c]];
+          }
+          png.data.set(paint);
+        }
+        const file2 = path54.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+        files.push(file2);
+        fs59.writeFileSync(file2, encodePng(png));
+        if (ho) {
+          px += ho.px;
+          kept += ho.kept;
+        }
       }
-      const H = p.toFrameAt(t, img);
-      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
-      const png = new import_pngjs6.PNG({ width: img.width, height: img.height });
-      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
-      const file2 = path53.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
-      fs58.writeFileSync(file2, encodePng(png));
-      files.push(file2);
-      if (ho) {
-        px += ho.px;
-        kept += ho.kept;
-      }
-    }
-  });
+    });
+  } catch (err) {
+    dropOwn();
+    throw err;
+  }
   const markersOut = markersOut0;
   if (sizeOff || files.length === 0) {
+    dropOwn();
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but their hold-out was not made: ${sizeOff ?? "no frame could be rendered within markers_max_seconds"}. They stay in the key.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
   }
   const start = p.span[0].t;
-  const res = await runGuardedWrite(p.ctx, {
-    toolName: TOOL3,
-    label: `${p.label} markers`,
-    expect: p.expect,
-    compId: p.args.comp_id,
-    read: (phase) => phase === "before" ? null : p.readFor(),
-    write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
-    check: (_b, after, written) => plainMarkerMismatches(after, files.length, start, written?.mode === "paint" ? "paint" : "cut")
-  });
+  const lut = lr;
+  const cutWhy = !lut || !lut.measured ? `what AE does to an imported PNG on this project could not be measured (${lut?.error ?? "no probe"}), so a painted colour might come back changed` : lut.lut.mixing > 3 ? `AE's colour management on this project (working space ${p.comp.working_space ?? "?"}) mixes the channels of an imported PNG (up to ${lut.lut.mixing} levels), which a curve per channel cannot undo` : null;
+  let res;
+  try {
+    res = await runGuardedWrite(p.ctx, {
+      toolName: TOOL3,
+      label: `${p.label} markers`,
+      expect: p.expect,
+      compId: p.args.comp_id,
+      read: (phase) => phase === "before" ? null : p.readFor(),
+      write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect, cut: cutWhy !== null } }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after, written) => plainMarkerMismatches(after, files.length, start, written?.mode === "paint" ? "paint" : "cut")
+    });
+  } catch (err) {
+    if (err.outcome === "not_applied") dropOwn();
+    throw err;
+  }
   const mode = (res.result?.mode ?? res.mode) === "paint" ? "paint" : "cut";
   notes.push(
-    mode === "paint" ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).` : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
+    mode === "paint" ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).` : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: ${cutWhy ?? "the plate is not laid 1:1 in it, so it cannot be painted"}); where something stands in front of one, it stays (${kept} px over the shot).`
   );
-  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  if (lut?.measured && !lut.lut.identity && !cutWhy) notes.push(`AE converts imported PNGs on this project (working space ${p.comp.working_space ?? "?"}): the markers' paint was written through the measured inverse (largest miss ${lut.lut.maxError} level(s)), so it comes back as the screen's colour.`);
+  if (lut?.leftover) notes.push(lut.leftover);
+  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.total} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  else if (files.length < p.total) notes.push(`The markers' hold-out covers the first ${files.length} of the insert's ${p.total} frames, all its pins were read on: after that the markers stay in the key. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
   return {
     receipt: res.receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.total, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir, import_colour: lut ? { measured: lut.measured, round_trip_unchanged: lut.lut.identity, largest_miss_levels: lut.lut.maxError, channel_mixing_levels: lut.lut.mixing, ...lut.error ? { error: lut.error } : {} } : null },
     notes
   };
 }
@@ -85721,10 +86353,10 @@ function setMismatches(read3, plan2) {
     expectThat2(m, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read3.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
   }
   if (plan2.markers) {
-    const fx = key?.effects ?? [];
-    const iC = fx.findIndex((e) => e.match === "ADBE Change To Color");
-    const iK = fx.findIndex((e) => e.match === "Keylight 906");
-    expectThat2(m, iC >= 0 && iK >= 0 && iC < iK, "markers.order", "Change To Color before Keylight", fx.map((e) => e.match), "Change To Color is missing, or not before Keylight, in the KEY comp");
+    const fx = (key?.effects ?? []).map((e) => e.match);
+    const iC = fx.lastIndexOf("ADBE Change To Color");
+    const iK = fx.lastIndexOf("Keylight 906");
+    expectThat2(m, iC >= 0 && iK >= 0 && iC === iK - 1, "markers.order", "Change To Color just before Keylight", fx, "Change To Color is missing, or not just before Keylight, in the KEY comp");
     expectThat2(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), plan2.markers.from), "markers.from", plan2.markers.from, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), "Change To Color's From did not stick");
     expectThat2(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), plan2.markers.to), "markers.to", plan2.markers.to, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), "Change To Color's To did not stick");
   } else if (plan2.markers === null) {
@@ -85736,6 +86368,18 @@ function setMismatches(read3, plan2) {
     expectThat2(m, near8(paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0003"), plan2.insert_mb.angle, 0.01), "insert.force_mb.angle", plan2.insert_mb.angle, paramOf(ins, "CC Force Motion Blur", "CC Force Motion Blur-0003"), "The insert's CC Force Motion Blur angle did not stick");
   }
   return m;
+}
+function partsDrift(info) {
+  const copies = info.existing.copies ?? [];
+  const stale = [];
+  const src = info.insert.source_id;
+  if (src !== void 0 && src !== null && copies.some((c) => c.source_id !== null && c.source_id !== src)) stale.push("they were copied from another source than it shows now");
+  const tol = 0.5 / (info.comp.fps > 0 ? info.comp.fps : 25);
+  const off = copies.find((c) => Math.abs(c.in_point - info.insert.in_point) > tol || Math.abs(c.out_point - info.insert.out_point) > tol);
+  if (off) stale.push(`it runs ${r214(info.insert.in_point)}-${r214(info.insert.out_point)} s, its copies ${r214(off.in_point)}-${r214(off.out_point)} s`);
+  const moved = Math.max(0, ...copies.map((c) => c.pin_px ?? 0));
+  if (moved > 0.5) stale.push(`its pin corners or Position moved by up to ${r214(moved)} px`);
+  return { owner: info.existing.owner ?? null, stale };
 }
 function partsFromExisting(ex, insert) {
   const l = ex.layers;
@@ -85783,6 +86427,13 @@ async function screenForeground(ctx, args) {
   const insertRef = { index: info.insert.index, id: info.insert.id };
   const existing = partsFromExisting(ex, insertRef);
   const anyExisting = Object.values(ex.layers).some(Boolean) || Object.values(ex.comps).some(Boolean);
+  const drift = partsDrift(info);
+  if (drift.owner && (args.remove || existing)) {
+    throw new PlanarError("refused", `The parts named "${name}" were built for another insert layer here ("${drift.owner.name}", layer ${drift.owner.index}, id ${drift.owner.id}): ${args.remove ? "removed" : "re-tuned"} from this one they would take that insert's foreground. Pass that layer as \`insert\` to re-tune or remove them, or another \`name\` ("${name} 2") to build this insert's own.`);
+  }
+  if (existing && !args.remove && drift.stale.length) {
+    throw new PlanarError("refused", `The AREA and the wrap layers of "${name}" are copies of the insert as it was when they were built, and it has changed since (${drift.stale.join("; ")}): re-tuned, they would key and wrap the old quad. Call with remove: true, then again, to build them on the insert as it is now.`);
+  }
   if (args.remove) {
     if (!anyExisting) return { ok: true, applied: false, no_op: true, name, message: `No parts of ae_screen_foreground named "${name}" are in the project.` };
     const removeParts = {
@@ -85791,21 +86442,35 @@ async function screenForeground(ctx, args) {
     };
     const res = await runGuardedWrite(ctx, { toolName: TOOL3, label: `${label2} remove`, expect, compId: args.comp_id, write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "remove", name, parts: removeParts } } });
     const w = res;
-    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, notes: ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."], checkpoint: w.checkpoint, receipt: w.receipt };
+    const kept = w.kept ?? [];
+    const left = w.left ?? [];
+    const removeNotes = ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."];
+    if (kept.length) removeNotes.push(`${kept.map((k) => `'${k.name}'`).join(", ")} stayed in the project: other comps still use ${kept.length > 1 ? "them" : "it"} (${[...new Set(kept.flatMap((k) => k.used_in))].join(", ")}), and removing a comp takes their layers with it. A new build here needs another \`name\`.`);
+    if (left.length) removeNotes.push(`${left.map((n) => `'${n}'`).join(", ")} carr${left.length > 1 ? "y" : "ies"} a part's name but not this tool's mark, so ${left.length > 1 ? "they were" : "it was"} left alone (the user's own, or made before parts were marked: delete by hand if it is the latter). A new build here needs another \`name\`.`);
+    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, kept_comps: kept, ...left.length ? { left_alone: left } : {}, notes: removeNotes, checkpoint: w.checkpoint, receipt: w.receipt };
   }
   if (!info.plate) throw new PlanarError("bad_args", "No plate layer was found below the insert (an enabled footage or comp layer): name it as `plate`.");
   if (info.plate.id === info.insert.id) throw new PlanarError("bad_args", "The insert and the plate are the same layer.");
   if (info.insert.locked) throw new PlanarError("refused", `The insert layer "${info.insert.name}" is locked; unlock it first.`);
   if (info.plate.locked) throw new PlanarError("refused", `The plate layer "${info.plate.name}" is locked; unlock it first.`);
+  for (const [what, l, part2] of [["plate", info.plate, "KEY"], ["insert", info.insert, "AREA"]]) {
+    if (l.parent) throw new PlanarError("refused", `The ${what} "${l.name}" has a parent ("${l.parent}"): its copy in the ${part2} comp would lose it and sit off the ${what}. Unparent it first, or precompose it with its parent.`);
+    if (l.three_d) throw new PlanarError("refused", `The ${what} "${l.name}" is a 3D layer: its copy in the ${part2} comp would be seen through that comp's camera, not this comp's. Make it 2D, or precompose it, first.`);
+  }
   if (!info.can_set_track_matte) throw new PlanarError("refused", `The key and the wrap need layer-based track mattes (After Effects 23 or later); this is AE ${info.ae_version}.`);
   if (!info.has_subtract) throw new PlanarError("refused", "This AE has no Subtract blending mode, which the wrap needs.");
   if (info.plate_has_keylight) throw new PlanarError("refused", `The plate "${info.plate.name}" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off, or name the unkeyed plate.`);
   if (!existing && anyExisting) {
-    const have = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v).map(([k]) => k);
-    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${have.join(", ")}) and some are missing: call it with remove: true, then again.`);
+    const found = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v);
+    const ours = found.filter(([, v]) => v.marked).map(([k]) => k);
+    const others = found.filter(([, v]) => !v.marked).map(([k]) => k);
+    if (!ours.length) throw new PlanarError("refused", `A layer or comp here has the name of a part of "${name}" (${others.join(", ")}) but not this tool's mark: someone's own, or made before parts were marked. Pass another \`name\`; remove: true leaves it alone.`);
+    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${ours.join(", ")}) and some are missing: call it with remove: true, then again.${others.length ? ` (${others.join(", ")}: the name but not this tool's mark, which remove: true leaves alone; pass another \`name\` if it is in the way.)` : ""}`);
   }
   if (!existing && info.insert.opacity_keyed) throw new PlanarError("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
   if (!info.insert.pin) notes.push("The insert has no CC Power Pin or Corner Pin: its alpha is used as the area as it is, and its speed could not be read.");
+  const spanFrames = info.insert.frames_truncated ? Math.max(info.insert.frames.length, info.insert.span_frames ?? Math.ceil(Math.min(info.comp.duration, info.insert.out_point) * info.comp.fps - 1e-6) - Math.ceil(Math.max(0, info.insert.in_point) * info.comp.fps - 1e-6)) : info.insert.frames.length;
+  if (info.insert.frames_truncated) notes.push(`The insert runs ${spanFrames} frames; its pins are read on the first ${info.insert.frames.length} only, so its speed, and any plain markers' hold-out, cover those. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
   const comp = info.comp;
   const par = parOf(comp.pixel_aspect);
   const scale = comp.height / 1080;
@@ -85814,8 +86479,9 @@ async function screenForeground(ctx, args) {
   const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
   if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r214(info.insert.in_point)}-${r214(info.insert.out_point)} s).`);
   const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
+  const quadAt = (fr) => pinQuad(fr, info.insert, srcPar, par);
   const speed = cornerSpeed(
-    info.insert.frames.map((f) => ({ time: f.t, corners: f.c.map((c) => [c[0] * srcPar / par + f.p[0], c[1] + f.p[1]]) })),
+    info.insert.frames.map((f) => ({ time: f.t, corners: quadAt(f) })),
     par
   );
   const mb2 = planInsertMb(args.insert_motion_blur, info, speed);
@@ -85824,7 +86490,7 @@ async function screenForeground(ctx, args) {
   const grow2 = args.grow_px ?? Math.max(2, Math.round(6 * scale), Math.ceil(blurHalf + 2 * scale));
   if (mb2.note) notes.push(mb2.note);
   const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
-  fs58.mkdirSync(framesDir, { recursive: true });
+  fs59.mkdirSync(framesDir, { recursive: true });
   const receipts = [];
   let checkpoint = null;
   let parts;
@@ -85884,6 +86550,8 @@ async function screenForeground(ctx, args) {
     checkpoint = w.checkpoint ?? null;
   }
   const partsOut = { comps: parts.comps, layers: parts.layers };
+  const plateOut = mode === "built" ? { index: info.plate.index, id: info.plate.id, name: info.plate.name } : void 0;
+  const plateSaid = plateOut ? `the plate ("${plateOut.name}", layer ${plateOut.index})` : "the KEY comp's plate";
   const stopped = (error62, message, extra2 = {}) => ({
     ok: false,
     applied: true,
@@ -85891,6 +86559,7 @@ async function screenForeground(ctx, args) {
     message,
     name,
     mode,
+    ...plateOut ? { plate: plateOut } : {},
     parts: partsOut,
     ...extra2,
     notes,
@@ -85899,17 +86568,37 @@ async function screenForeground(ctx, args) {
     how_to_remove: `Call ${TOOL3} with remove: true (same insert), or undo.`
   });
   try {
+    const budgetSaid = `max_renders ${args.max_renders}, max_seconds ${args.max_seconds}`;
+    const laterRenders = (m) => m + 2 * Math.min(4, m);
+    let fit = 1;
+    while (fit < times.length && 2 * (fit + 1) + laterRenders(fit + 1) <= args.max_renders) fit++;
+    const measureTimes = fit >= times.length ? times : Array.from({ length: fit }, (_, k) => times[Math.floor((k + 0.5) * times.length / fit)]);
+    if (measureTimes.length < times.length) {
+      notes.push(`Measured on ${measureTimes.length} of the ${times.length} frames, spread over them: max_renders ${args.max_renders} leaves room for Keylight's matte and the check on no more (a measured frame takes 3 renders, each of up to 4 checked frames 2 more). Raise max_renders to measure on all.`);
+    }
     const frames = [];
     const skipped = [];
     await queued9(ctx, `${label2} measure`, opId, async () => {
       let idx2 = 0;
-      for (const t of times) {
+      const loopStart = Date.now();
+      let loopRenders = 0;
+      for (const t of measureTimes) {
         if (budget.exhausted()) break;
+        if (frames.length > 0) {
+          const need = 2 + laterRenders(frames.length + 1);
+          const pace = loopRenders ? (Date.now() - loopStart) / 1e3 / loopRenders : 0;
+          if (budget.used.renders + need > args.max_renders || budget.used.seconds + pace * need > args.max_seconds) {
+            notes.push(`Measuring stopped after ${frames.length} frame(s) so that Keylight's matte and the check still fit in the render budget (${budgetSaid}; ${budget.used.renders} renders in ${budget.used.seconds} s so far).`);
+            break;
+          }
+        }
         try {
           const plate = await renderImage(ctx, `${opId}_plate`, parts.comps.key, t, idx2++, framesDir);
           budget.spend();
+          loopRenders++;
           const area = await renderImage(ctx, `${opId}_area`, parts.comps.area, t, idx2++, framesDir);
           budget.spend();
+          loopRenders++;
           let mask = maskFromAlpha(area, 128);
           if (area.width !== plate.width || area.height !== plate.height) mask = resizeMask(mask, area.width, area.height, plate.width, plate.height);
           const box = maskBox(mask, plate.width, plate.height, 0);
@@ -85938,7 +86627,7 @@ async function screenForeground(ctx, args) {
       if (!key) {
         return stopped(
           "not_a_key_screen",
-          "Inside the insert's area the plate is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. A screen showing a picture needs a roto or a difference matte of what crosses it instead. Remove these parts with remove: true."
+          `Inside the insert's area ${plateSaid} is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. Remove these parts with remove: true. If that layer is not the plate, call again with \`plate\`; a screen showing a picture needs a roto or a difference matte of what crosses it instead.`
         );
       }
     }
@@ -85955,10 +86644,8 @@ async function screenForeground(ctx, args) {
         `Tracking markers on the screen${markers.blobs ? ` (${markers.blobs} blob(s) over the measured frames)` : ""}: their colour (hue ${r214(markers.hue)} degrees, within ${r214(markers.spread_deg)}) is changed to the key colour before Keylight, so they key out with the screen. Anything in front of the screen in that colour keys out too: pass markers "off", or their colour with a narrower hue_tolerance_deg.`
       );
     }
-    const anchor2 = info.insert.anchor ?? [0, 0];
-    const lscale = info.insert.scale ?? [100, 100];
     const pinFrames = info.insert.frames;
-    const quadOf = (fr, s2) => fr.c.map((c) => [(fr.p[0] + (c[0] - anchor2[0]) * (lscale[0] / 100) * srcPar / par) * s2, (fr.p[1] + (c[1] - anchor2[1]) * (lscale[1] / 100)) * s2]);
+    const quadOf = (fr, s2) => quadAt(fr).map((q) => [q[0] * s2, q[1] * s2]);
     const nearestPin = (t) => {
       let bi = 0;
       for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;
@@ -86007,11 +86694,14 @@ async function screenForeground(ctx, args) {
           return q && e ? [{ u: q[0], v: q[1], r: Math.max(5e-3, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
         });
         plain2 = findPlainMarkers(sampled, key, places);
+        if (plain2.length < given.at.length) {
+          notes.push(`${given.at.length - plain2.length} of the ${given.at.length} marker(s) given by place were left out: each one's print runs on past where a marker reaches, even followed out to ${PLAIN_GIVEN_GROW} times radius_px (${given.radius_px} px), so it was taken for something joined to it (the bezel, a glare), or the place is off the screen. They stay in the key: give radius_px as how far each reaches from its centre (a cross's arm tip, a square checker's corner), a little over.`);
+        }
       } else notes.push(`The insert has no pins at ${r214(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain2.length) {
       const plainStarted = Date.now();
-      const run2 = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      const run2 = await plainMarkerPass({ ctx, opId, label: label2, args, comp, name, parts, key, plain: plain2, span: pinFrames, total: spanFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
       budget.exclude(Date.now() - plainStarted);
       receipts.push(run2.receipt);
       plainOut = run2.out;
@@ -86050,8 +86740,9 @@ async function screenForeground(ctx, args) {
       }
     });
     if (raws.length === 0) {
-      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+      return stopped("no_frames", `The render budget (${budgetSaid}) ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_renders or max_seconds, or fewer times (max_samples).`, { budget: budget.used });
     }
+    if (raws.length < frames.length) notes.push(`Keylight's matte was rendered on ${raws.length} of the ${frames.length} measured frames (the render budget: ${budgetSaid}): the clips and the wrap were fitted on those.`);
     const used = frames.slice(0, raws.length);
     const classes = used.map((f) => {
       const c = classify(f.plate, f.inside, key, 3, markers);
@@ -86107,6 +86798,9 @@ async function screenForeground(ctx, args) {
         if (wrapFit.unclamped > 1.1) notes.push(`The edge holds more of the old screen than one wrap layer at 100% takes out (fitted ${wrapFit.unclamped} at the widest radius): some green may stay in the edge. Lower clip_white a little, or raise wrap_radius_px.`);
       }
     }
+    if (comp.linear_blending === true && strength > 0) {
+      notes.push(`The project blends colours at 1.0 gamma: the wrap's strength (${r214(strength)}) was fitted on the plate's display values, but AE subtracts the old screen and adds the new one in linear light, so the edge is not swapped as measured (old screen left on a light edge, too much taken from a dark one), and check.edge.swapped_pct does not show it reliably. Look at the sheet, and set \`wrap\` by hand if the edge is off.`);
+    }
     const plan3 = {
       keylight: clipsGiven ? void 0 : { clip_black: clipBlack, clip_white: clipWhite },
       wrap: { opacity: r214(strength * 100), colour: key.rgb, map_radius: mapRadius, light_radius: lightRadius }
@@ -86140,6 +86834,11 @@ async function screenForeground(ctx, args) {
         }
       }
     });
+    if (finals.length < pick6.length && budget.exhausted()) {
+      notes.push(
+        finals.length ? `The render budget (${budgetSaid}) ran out during the check: ${finals.length} of ${pick6.length} frames were checked.` : `The render budget (${budgetSaid}) ran out before the check: the key and the wrap are written, but no frame was rendered to check them${args.contact_sheet ? " and no sheet was made" : ""}. Call again with a larger max_renders or max_seconds, or fewer times.`
+      );
+    }
     const same = (a, b) => a.width === b.width && a.height === b.height;
     const qFrames = finals.filter((f) => same(f.keyed, used[f.i].plate));
     const quality = qFrames.length ? keyQuality(qFrames.map((f) => ({ plate: used[f.i].plate, keyed: f.keyed, screen: classes[f.i].screen, fg: classes[f.i].fg }))) : null;
@@ -86182,8 +86881,8 @@ async function screenForeground(ctx, args) {
       }
       const png = drawBeforeAfterSheet(before, after, args.max_size);
       if (png) {
-        sheetPath = path53.join(framesDir, `screenforeground_${opId}.png`);
-        fs58.writeFileSync(sheetPath, encodePng(png));
+        sheetPath = path54.join(framesDir, `screenforeground_${opId}.png`);
+        fs59.writeFileSync(sheetPath, encodePng(png));
       } else notes.push("No frame showed a subject's edge inside the screen, so no sheet was made.");
     }
     if (skipped.length) notes.push(`Not measured: ${skipped.slice(0, 5).join("; ")}${skipped.length > 5 ? ` (+${skipped.length - 5})` : ""}.`);
@@ -86193,6 +86892,7 @@ async function screenForeground(ctx, args) {
       comp_id: args.comp_id,
       name,
       mode,
+      ...plateOut ? { plate: plateOut } : {},
       parts: partsOut,
       key: {
         screen_colour: key.rgb.map(r411),
@@ -86220,13 +86920,13 @@ async function screenForeground(ctx, args) {
     return stopped(err instanceof PlanarError ? err.code : "failed", `Stopped after the parts were made: ${errMessage13(err)}`);
   }
 }
-var fs58, path53, import_pngjs6, TOOL3, r214, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
+var fs59, path54, import_pngjs7, TOOL3, r214, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
 var init_screenfg = __esm({
   "src/tools/ext/screenfg.ts"() {
     "use strict";
-    fs58 = __toESM(require("node:fs"), 1);
-    path53 = __toESM(require("node:path"), 1);
-    import_pngjs6 = __toESM(require_png(), 1);
+    fs59 = __toESM(require("node:fs"), 1);
+    path54 = __toESM(require("node:path"), 1);
+    import_pngjs7 = __toESM(require_png(), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -86234,9 +86934,11 @@ var init_screenfg = __esm({
     init_common();
     init_mutate();
     init_render();
+    init_frame_save();
     init_frames();
     init_planar_math();
     init_planar();
+    init_import_lut();
     init_png_utils();
     init_screenfg_math();
     init_screenrep();
@@ -86253,7 +86955,7 @@ var init_screenfg = __esm({
     AeScreenForegroundSchema = external_exports.object({
       comp_id: external_exports.number().int(),
       insert: LayerSelectorSchema.describe("The insert layer ae_screen_replace made ('<name> INSERT'): the key acts only inside its alpha (grown by grow_px), and the wrap layers are copies of it."),
-      plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert."),
+      plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert that no screen replacement made (not another screen's ' INSERT', a copy of one, its reflections or its parts); the result names it as `plate`."),
       remove: external_exports.boolean().default(false).describe("true: take the parts of an earlier call out again (the insert is left as it is). Default false: build the parts, or re-tune them when an earlier call made them."),
       name: external_exports.string().min(1).max(150).optional().describe("Base name of the parts ('<name> KEY', '<name> AREA', '<name> WRAP', '<name> wrap IN (new screen)', '<name> wrap OUT (old screen)'). Default: the insert layer's name without ' INSERT'."),
       screen_colour: external_exports.array(external_exports.number().min(0).max(1)).length(3).optional().describe("The screen's key colour [r, g, b], 0..1 display values. Default: measured inside the insert's area on the plate."),
@@ -86269,10 +86971,10 @@ var init_screenfg = __esm({
         external_exports.object({
           at: external_exports.array(external_exports.array(external_exports.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
           time: external_exports.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
-          radius_px: external_exports.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20.")
+          radius_px: external_exports.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (a cross's arm tip; a square checker's corner, 1.41 times its half width; a little over). A print reaching further is followed out to 2.5 times this. Default 20.")
         })
       ]).default("auto").describe(
-        "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
+        "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; written through what AE's colour management does to an imported PNG, measured once per project; a plate not laid 1:1 in the KEY comp, or a working space whose import a curve per channel cannot undo, gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
       ),
       markers_max_seconds: external_exports.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
       wrap_radius_px: external_exports.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
@@ -86281,8 +86983,8 @@ var init_screenfg = __esm({
       insert_motion_blur: external_exports.enum(["auto", "keep"]).default("auto").describe("auto (default): CC Force Motion Blur on the insert, centred on the frame (phase -angle / 2, the comp's angle), when the screen moves over 1.5 px a frame and the insert has none, or when its CC Force Motion Blur is not centred; keep: leave the insert alone."),
       times: external_exports.array(external_exports.number().min(0)).min(1).max(24).optional().describe("Seconds to measure on: frames where something crosses the screen. Default: max_samples frames spread over the insert's span."),
       max_samples: external_exports.number().int().min(2).max(24).default(8).describe("Frames to measure on when `times` is not given. Default 8."),
-      max_renders: external_exports.number().int().min(6).max(150).default(60).describe("Most renders in the call. Default 60."),
-      max_seconds: external_exports.number().min(10).max(900).default(300).describe("Most seconds spent rendering. Default 300."),
+      max_renders: external_exports.number().int().min(6).max(150).default(60).describe("Most renders in the call (the plain markers' hold-out has its own limit). A measured frame takes 3, the check 2 on each of up to 4 frames: when the times do not all fit, fewer are measured, spread over them, and the result says so. Default 60."),
+      max_seconds: external_exports.number().min(10).max(900).default(300).describe("Most seconds spent rendering; measuring stops in time for Keylight's matte and the check at the pace of its renders. Default 300."),
       contact_sheet: external_exports.boolean().default(true).describe("Write a before / after sheet of crops round the subject's edge (`sheet_path`). Default true."),
       max_size: external_exports.number().int().min(160).max(1200).default(480).describe("Long edge of one sheet tile in pixels. Default 480."),
       expect: ExpectSchema
@@ -86291,7 +86993,7 @@ var init_screenfg = __esm({
     screenfgTools = [
       {
         name: TOOL3,
-        description: "Keep what passes in front of a replaced green or blue screen (a hand, a finger, a pen) over the insert, after ae_screen_replace: the key, its edges, the screen's light on the subject and the insert's motion blur, measured on renders. It builds, above the insert: '<name> KEY' (a precomp of a copy of the plate with Keylight, Replace Method Source so the subject keeps the plate's colour; no Key Cleaner or Advanced Spill Suppressor), matted by '<name> AREA' (the insert's alpha grown by grow_px, so the key acts only on the screen); '<name> WRAP' (blur(1 - alpha) x alpha, the band just inside the subject's edge) as the luma matte of '<name> wrap OUT (old screen)' (the insert filled with the old screen colour, blurred, Subtract) and '<name> wrap IN (new screen)' (the insert blurred, Add). Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. Refuses before writing on a locked insert or plate, a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " + AGENT_SAFETY_GUIDANCE,
+        description: "Keep what passes in front of a replaced green or blue screen (a hand, a finger, a pen) over the insert, after ae_screen_replace: the key, its edges, the screen's light on the subject and the insert's motion blur, measured on renders. It builds, above the insert (above the reflections layer ae_screen_replace put on it, when it has one, so the glass's glare stays under the hand): '<name> KEY' (a precomp of a copy of the plate with Keylight, Replace Method Source so the subject keeps the plate's colour; no Key Cleaner or Advanced Spill Suppressor), matted by '<name> AREA' (the insert's alpha grown by grow_px, so the key acts only on the screen); '<name> WRAP' (blur(1 - alpha) x alpha, the band just inside the subject's edge) as the luma matte of '<name> wrap OUT (old screen)' (the insert filled with the old screen colour, blurred, Subtract) and '<name> wrap IN (new screen)' (the insert blurred, Add). Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. The AREA and the wrap layers are copies of the insert as it is at the build: a re-tune after its track, span or source changed (a track fixed and applied again) is refused (remove: true, then again), and parts built for another insert layer of the same name (each ae_screen_replace `range` makes one) are neither re-tuned nor removed from this one (pass another `name`). Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. Refuses before writing on a locked insert or plate, a parented or 3D insert or plate (their copies in the KEY and AREA precomps would sit elsewhere), a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenForegroundSchema,
         handler: async (args, ctx) => {
           try {
@@ -86429,7 +87131,8 @@ function joinTracks(base, add, opts) {
     }
     if (src === "add") {
       const fa = aAt.get(k);
-      out.push({ ...fa, time: time3, ok: true, H: mulH(fa.H, G), points: [], confidence: [], note: void 0 });
+      const H = mulH(fa.H, G);
+      out.push({ ...fa, time: time3, ok: true, H, points: base.ref_points.map((p) => applyH(H, p)), confidence: base.ref_points.map(() => null), note: void 0 });
       continue;
     }
     const fb = bAt.get(k);
@@ -86450,7 +87153,7 @@ function joinTracks(base, add, opts) {
     }
     const s = from.length === 4 ? solveModel("perspective", from, to) : null;
     if (s) blended++;
-    out.push({ ...fb, time: time3, H: s ? s.H : fb.H });
+    out.push(s ? { ...fb, time: time3, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time: time3 });
   }
   const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r412(d.k / fps), px: r215(d.px) }));
   const sharedSize = median11(shared.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
@@ -86491,6 +87194,7 @@ async function trackJoin(ctx, args) {
     track_id: newTrackId(),
     comp_id: base.comp_id,
     comp_size: base.comp_size,
+    ...base.pixel_aspect ? { pixel_aspect: base.pixel_aspect } : {},
     fps: base.fps,
     ref_time: base.ref_time,
     model: "perspective",
@@ -86506,7 +87210,7 @@ async function trackJoin(ctx, args) {
   saveTrack(joined);
   const quad = joinQuad(base);
   const samples = joined.frames.filter((f) => f.ok && f.H).map((f) => ({ frame: Math.round(f.time * fps), points: quad.map((c2) => applyH(f.H, c2)) })).filter((s) => s.points.every((p) => p !== null));
-  const pc = checkPaths(samples, {});
+  const pc = checkPaths(samples, { compHeight: base.comp_size[1], pixelAspect: base.pixel_aspect });
   const seamFrames = new Set(report2.seams.map((t) => Math.round(t * fps)));
   const nearSeam = pc ? pc.flags.filter((f) => [...seamFrames].some((s) => Math.abs(f.frame - s) <= 2)) : [];
   const notes = [];
@@ -86531,7 +87235,7 @@ async function trackJoin(ctx, args) {
     join: report2,
     ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r412(f.frame / fps), kind: f.kind, px: r215(f.px), limit_px: r215(f.limit_px) })) } } : {},
     notes,
-    next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time."
+    next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time. Foreground parts already built on the insert are copies of it as it was: remove them (ae_screen_foreground remove: true) and build them again; an ae_occluder_matte made with the old track is made again (replace_existing)."
   };
 }
 var r215, r412, failure4, AeTrackJoinSchema, trackJoinTools;
@@ -86600,7 +87304,7 @@ function keyLevel(img, strength, q) {
   lumas.sort((a, b) => a - b);
   return { level, luma: lumas[lumas.length >> 1] };
 }
-function weights(img, key, q) {
+function weights(img, key, q, ink) {
   const xs = q.map((p) => p[0]);
   const ys = q.map((p) => p[1]);
   const pad2 = 0.3 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
@@ -86610,17 +87314,29 @@ function weights(img, key, q) {
   const level = kl.level;
   const lumaMax = MARKER_LUMA_SHARE * kl.luma;
   const luma2 = (i) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2];
+  const ux = ink ? ink[0] - key.chroma[0] : 0;
+  const uy = ink ? ink[1] - key.chroma[1] : 0;
+  const ul = Math.hypot(ux, uy);
+  const offInk = (i) => {
+    if (!(ul > 0.02)) return false;
+    const r = img.data[i * 4];
+    const g = img.data[i * 4 + 1];
+    const sum = r + g + img.data[i * 4 + 2];
+    if (sum < INK_CHROMA_MIN_SUM) return false;
+    const vx = r / sum - key.chroma[0];
+    const vy = g / sum - key.chroma[1];
+    if (vx * ux + vy * uy < 0) return false;
+    return Math.abs(vx * uy - vy * ux) / ul > INK_OFF_LINE;
+  };
+  const notInk = (i) => s.data[i] / level < 0.5 && (luma2(i) > lumaMax || offInk(i));
   return {
     wt: (x, y) => {
       const i = y * img.width + x;
-      if (luma2(i) > lumaMax) return 0;
+      if (luma2(i) > lumaMax || notInk(i)) return 0;
       const v = 1 - s.data[i] / level;
       return v <= 0 ? 0 : v >= 1 ? 1 : v;
     },
-    skin: (x, y) => {
-      const i = y * img.width + x;
-      return luma2(i) > lumaMax && s.data[i] / level < 0.5;
-    },
+    skin: (x, y) => notInk(y * img.width + x),
     key: (x, y) => s.data[y * img.width + x] >= 0.5 * level
   };
 }
@@ -86749,6 +87465,7 @@ function findKeyMarkers(img, key, quadComp, scale) {
       let n = 0;
       let sx = 0;
       let sy = 0;
+      const rgb = [0, 0, 0];
       let bx0 = x;
       let bx1 = x;
       let by0 = y;
@@ -86758,6 +87475,7 @@ function findKeyMarkers(img, key, quadComp, scale) {
         n++;
         sx += a;
         sy += b;
+        for (let c2 = 0; c2 < 3; c2++) rgb[c2] += img.data[(b * img.width + a) * 4 + c2];
         bx0 = Math.min(bx0, a);
         bx1 = Math.max(bx1, a);
         by0 = Math.min(by0, b);
@@ -86785,7 +87503,13 @@ function findKeyMarkers(img, key, quadComp, scale) {
       const radius = Math.hypot(bx1 - bx0, by1 - by0) / 2 + 6;
       const m = discCentroid(img, ws, c, radius);
       if (m.cut || m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * radius) continue;
-      out.push({ at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale], mass: m.mass / (scale * scale), radius: radius / scale });
+      const sum = rgb[0] + rgb[1] + rgb[2];
+      out.push({
+        at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale],
+        mass: m.mass / (scale * scale),
+        radius: radius / scale,
+        ...sum > 0 ? { ink: [rgb[0] / sum, rgb[1] / sum] } : {}
+      });
     }
   }
   return out;
@@ -86793,7 +87517,9 @@ function findKeyMarkers(img, key, quadComp, scale) {
 function measureKeyMarkers(img, key, scale, markers, refQuad, est, smearPx, slackPx, reasons) {
   const toImg = (p) => [p[0] * scale - 0.5, p[1] * scale - 0.5];
   const q = est.map(toImg);
-  const ws = weights(img, key, q);
+  const inks = markers.filter((m) => m.ink).map((m) => m.ink);
+  const ink = inks.length ? [inks.reduce((a, c) => a + c[0], 0) / inks.length, inks.reduce((a, c) => a + c[1], 0) / inks.length] : void 0;
+  const ws = weights(img, key, q, ink);
   const sol = solveModel("perspective", refQuad, est);
   if (!ws || !sol) return markers.map(() => null);
   return markers.map((mk, i) => {
@@ -86963,7 +87689,7 @@ function coverKey(img, key, quadComp, scale) {
   if (best.out > 2 / 3 * base.out || best.dx === 0 && best.dy === 0) return null;
   return { quad: quadComp.map((p) => [p[0] + best.dx / scale, p[1] + best.dy / scale]), uncovered: best.out * COVER_STEP * COVER_STEP / (scale * scale) };
 }
-var MARKER_LUMA_SHARE, MARKER_MIN_AREA, MARKER_MAX_AREA, MARKER_INSET_PX, MARKER_MAX_SPAN, MARKER_MAX_SKIN, MARKER_MAX_TOUCH, MARKER_MASS_MIN, MARKER_MASS_MAX, MARKER_COMPACT, centroidOf, inset, quadArea, POINT_WEIGHT, PRIOR_WEIGHT, lineDist, COVER_SPILL_WEIGHT, COVER_STEP;
+var MARKER_LUMA_SHARE, INK_OFF_LINE, INK_CHROMA_MIN_SUM, MARKER_MIN_AREA, MARKER_MAX_AREA, MARKER_INSET_PX, MARKER_MAX_SPAN, MARKER_MAX_SKIN, MARKER_MAX_TOUCH, MARKER_MASS_MIN, MARKER_MASS_MAX, MARKER_COMPACT, centroidOf, inset, quadArea, POINT_WEIGHT, PRIOR_WEIGHT, lineDist, COVER_SPILL_WEIGHT, COVER_STEP;
 var init_key_markers = __esm({
   "src/tools/ext/key-markers.ts"() {
     "use strict";
@@ -86971,6 +87697,8 @@ var init_key_markers = __esm({
     init_screenrep();
     init_screen_track();
     MARKER_LUMA_SHARE = 0.85;
+    INK_OFF_LINE = 0.05;
+    INK_CHROMA_MIN_SUM = 120;
     MARKER_MIN_AREA = 2e-4;
     MARKER_MAX_AREA = 0.02;
     MARKER_INSET_PX = 3;
@@ -87132,7 +87860,7 @@ async function trackEdges(ctx, args) {
   const toolName = "ae_track_edges";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs59.mkdirSync(framesDir, { recursive: true });
+  fs60.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_track_edges(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -87194,6 +87922,7 @@ async function trackEdges(ctx, args) {
     const skipped = [];
     const stops = [];
     let blocked = false;
+    let budgetHit = false;
     let markersFound = 0;
     const measure2 = async (renderId) => {
       const rows2 = [];
@@ -87204,6 +87933,7 @@ async function trackEdges(ctx, args) {
       let index2 = 0;
       const one = async (t, pred, gate, followed) => {
         if (budget.exhausted()) {
+          budgetHit = true;
           skipped.push(`${r216(t)} s: render budget reached`);
           return null;
         }
@@ -87284,7 +88014,12 @@ async function trackEdges(ctx, args) {
         let b = { t: onTrack2[ib].time, q: sm[ib] };
         let blind = 0;
         for (const t of list3) {
-          if (blocked || budget.exhausted()) break;
+          if (blocked) break;
+          if (budget.exhausted()) {
+            budgetHit = true;
+            stops.push(`${r216(t)} s: render budget reached`);
+            break;
+          }
           const k = (t - b.t) / (b.t - a.t);
           const pred = b.q.map((p, i) => [p[0] + (p[0] - a.q[i][0]) * k, p[1] + (p[1] - a.q[i][1]) * k]);
           if (shownShare(pred, comp.width, comp.height) < FOLLOW_MIN_SHOWN) {
@@ -87354,6 +88089,20 @@ async function trackEdges(ctx, args) {
     } else {
       rows = await measure2(args.comp_id);
     }
+    const measuredAt = new Set(rows.map((r) => r.time));
+    const missed = tracked.filter((t) => !measuredAt.has(r413(t)));
+    const why = blocked ? "After Effects stopped responding during a render (often a modal dialog): check ae_dialogs" : budgetHit ? `the render budget ran out (max_renders ${args.max_renders}, max_seconds ${args.max_seconds})` : "their renders failed (see skipped)";
+    if (!rows.length) {
+      return {
+        ok: false,
+        error: "not_measured",
+        message: `No frame was measured: ${why}. No track was saved.`,
+        skipped: skipped.slice(0, 20),
+        budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
+        ...temp ? { isolate: temp } : {},
+        ...checkpoint ? { checkpoint } : {}
+      };
+    }
     const onTrack = rows.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
     const smoothed = holdToMeasured(smoothCorrections(onTrack, args.smooth_frames), onTrack);
     const final = /* @__PURE__ */ new Map();
@@ -87417,8 +88166,18 @@ async function trackEdges(ctx, args) {
     if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
     const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
     if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
+    const resume = missed.length ? r216(missed[0]) : null;
+    if (missed.length) {
+      notes.unshift(
+        `${missed.length} of ${tracked.length} tracked frames were not measured (${r216(missed[0])}-${r216(missed[missed.length - 1])} s): ${why}. There the saved track is the source's, uncorrected, and the corners jump where the corrections stop. Before ae_screen_replace, call ae_track_edges again on this track_id with the returned corners and ref_time and start ${resume} (or raise max_renders / max_seconds).`
+      );
+    } else if (blocked) {
+      notes.unshift(`${why}; the surface was not followed past that frame.`);
+    }
+    const complete = missed.length === 0 && !blocked;
     return {
       ok: true,
+      complete,
       track_id: out.track_id,
       source_track: src.track_id,
       ref_time: r413(refTime),
@@ -87439,15 +88198,15 @@ async function trackEdges(ctx, args) {
       ...temp ? { isolate: temp } : {},
       ...checkpoint ? { checkpoint } : {},
       notes,
-      next: "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame."
+      next: missed.length ? `Not finished: call ae_track_edges again with track {track_id: "${out.track_id}"}, the returned corners and ref_time, and start ${resume}; then ae_screen_replace.` : "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame. Foreground parts already built on an insert written with the old track are copies of it: remove them (ae_screen_foreground remove: true) and build them again on the new insert; an ae_occluder_matte made with the old track is made again (replace_existing)."
     };
   });
 }
-var fs59, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
+var fs60, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
 var init_track_edges = __esm({
   "src/tools/ext/track-edges.ts"() {
     "use strict";
-    fs59 = __toESM(require("node:fs"), 1);
+    fs60 = __toESM(require("node:fs"), 1);
     init_zod();
     init_common();
     init_mutate();
@@ -87495,7 +88254,7 @@ var init_track_edges = __esm({
     trackEdgesTools = [
       {
         name: "ae_track_edges",
-        description: "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
+        description: "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers; within max_renders and max_seconds: frames left unmeasured, by the budget or by AE not answering, make `complete` false and a note says which, with where to start again) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
         schema: AeTrackEdgesSchema,
         handler: async (args, ctx) => {
           try {
@@ -87553,52 +88312,77 @@ function fillMask(img, a) {
   return { mask, px };
 }
 function fillScript(job) {
-  const q = (s) => JSON.stringify(s.split(path54.sep).join("/"));
+  const q = (s) => JSON.stringify(s.split(path55.sep).join("/")).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return `#target photoshop
 (function () {
-  function str(s) { return '"' + String(s).split("\\\\").join("\\\\\\\\").split('"').join('\\\\"').split("\\n").join(" ") + '"'; }
-  var res = { ok: false, error: "" };
+  // A JSON string. A control character (a CR or a TAB in an error text) becomes a space: raw, it breaks the JSON.
+  function str(s) {
+    s = String(s);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === "\\\\" || c === '"') out += "\\\\" + c;
+      else if (s.charCodeAt(i) < 32) out += " ";
+      else out += c;
+    }
+    return '"' + out + '"';
+  }
+  var res = { ok: false, error: "", open: false };
   var prev = app.displayDialogs;
   app.displayDialogs = DialogModes.NO;
   var doc = null, mdoc = null;
+  // The user's own still open in Photoshop (maybe with unsaved work) is left as it is: the fill reaches only the file.
   try {
-    mdoc = app.open(new File(${q(job.mask)}));
-    if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
-    doc = app.open(new File(${q(job.input)}));
-    if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
-    app.activeDocument = doc;
-    doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
-    var d = new ActionDescriptor();
-    d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
-    d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
-    d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
-    d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
-    executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
-    doc.selection.deselect();
-    // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
-    try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
-    var opts = new PNGSaveOptions();
-    opts.compression = 1;
-    doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
-    res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
-  } catch (e) {
-    res = { ok: false, error: String(e) + " (line " + e.line + ")" };
+    var still = new File(${q(job.still)}).fsName.toLowerCase();
+    for (var k = 0; k < app.documents.length; k++) {
+      var p = "";
+      try { p = app.documents[k].fullName.fsName.toLowerCase(); } catch (e1) { p = ""; }
+      if (p === still) res.open = true;
+    }
+  } catch (e4) {}
+  if (res.open) {
+    res.error = "the still is open in Photoshop";
+  } else {
+    try {
+      mdoc = app.open(new File(${q(job.mask)}));
+      if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
+      doc = app.open(new File(${q(job.input)}));
+      if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
+      app.activeDocument = doc;
+      doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
+      var d = new ActionDescriptor();
+      d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
+      d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
+      d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
+      d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
+      executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
+      doc.selection.deselect();
+      // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
+      try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
+      var opts = new PNGSaveOptions();
+      opts.compression = 1;
+      doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
+      res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
+    } catch (e) {
+      res = { ok: false, error: String(e) + " (line " + e.line + ")", open: false };
+    }
   }
+  // Only the copy and the mask, both opened above from the work folder.
   try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
   try { if (mdoc) mdoc.close(SaveOptions.DONOTSAVECHANGES); } catch (e3) {}
   app.displayDialogs = prev;
   var f = new File(${q(job.done)});
   f.encoding = "UTF-8";
   f.open("w");
-  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"error":' + str(res.error) + "}");
+  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"open_in_photoshop":' + String(res.open === true) + ',"error":' + str(res.error) + "}");
   f.close();
 })();
 `;
 }
 function run(cmd, args, timeoutMs) {
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error62, stdout, stderr) => {
-      resolve11({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
+      resolve12({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
     });
   });
 }
@@ -87614,65 +88398,92 @@ async function photoshopThere() {
   return false;
 }
 async function photoshopFill(_ctx, args) {
-  const file2 = path54.resolve(args.file);
-  if (!fs60.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
-  if (path54.extname(file2).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
+  const file2 = path55.resolve(args.file);
+  if (!fs61.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
+  if (path55.extname(file2).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
   if (!await photoshopThere()) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
-  const png = import_pngjs7.PNG.sync.read(fs60.readFileSync(file2));
+  const png = import_pngjs8.PNG.sync.read(fs61.readFileSync(file2));
   const { mask, px } = fillMask(png, args);
   if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
-  const work = fs60.mkdtempSync(path54.join(os5.tmpdir(), "chroma-psfill-"));
-  const maskPath = path54.join(work, "mask.png");
-  const mpng = new import_pngjs7.PNG({ width: png.width, height: png.height });
-  for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
-  fs60.writeFileSync(maskPath, import_pngjs7.PNG.sync.write(mpng));
-  const outPath = path54.join(work, "filled.png");
-  const donePath = path54.join(work, "done.json");
-  const jsxPath = path54.join(work, "fill.jsx");
-  fs60.writeFileSync(jsxPath, fillScript({ input: file2, mask: maskPath, output: outPath, done: donePath }), "utf8");
-  const t0 = Date.now();
-  const timeoutMs = args.timeout_seconds * 1e3;
-  let ran;
-  if (process.platform === "win32") {
-    const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
-    ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
-  } else {
-    ran = await run("osascript", ["-e", `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`], timeoutMs);
-  }
-  const seconds = r217((Date.now() - t0) / 1e3);
-  let done = null;
+  const work = fs61.mkdtempSync(path55.join(os5.tmpdir(), "chroma-psfill-"));
   try {
-    done = JSON.parse(fs60.readFileSync(donePath, "utf8"));
-  } catch {
-    done = null;
+    const maskPath = path55.join(work, "mask.png");
+    const mpng = new import_pngjs8.PNG({ width: png.width, height: png.height });
+    for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
+    fs61.writeFileSync(maskPath, import_pngjs8.PNG.sync.write(mpng));
+    const inputPath = path55.join(work, "still.png");
+    fs61.copyFileSync(file2, inputPath);
+    const outPath = path55.join(work, "filled.png");
+    const donePath = path55.join(work, "done.json");
+    const jsxPath = path55.join(work, "fill.jsx");
+    fs61.writeFileSync(jsxPath, fillScript({ still: file2, input: inputPath, mask: maskPath, output: outPath, done: donePath }), "utf8");
+    const t0 = Date.now();
+    const timeoutMs = args.timeout_seconds * 1e3;
+    let ran;
+    if (process.platform === "win32") {
+      const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
+      ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
+    } else {
+      ran = await run(
+        "osascript",
+        [
+          "-e",
+          `with timeout of ${Math.ceil(args.timeout_seconds)} seconds`,
+          "-e",
+          `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`,
+          "-e",
+          "end timeout"
+        ],
+        timeoutMs
+      );
+    }
+    const seconds = r217((Date.now() - t0) / 1e3);
+    let done = null;
+    try {
+      done = JSON.parse(fs61.readFileSync(donePath, "utf8"));
+    } catch {
+      done = null;
+    }
+    if (done?.open_in_photoshop === true) {
+      return {
+        ok: false,
+        error: "still_open_in_photoshop",
+        message: `The still is open in Photoshop (${path55.basename(file2)}), maybe with unsaved work, so it was left alone: ask the user to save it there if it has changes the fill should keep, close it, then call again. Nothing was changed.`,
+        seconds
+      };
+    }
+    if (!done || !done.ok || !fs61.existsSync(outPath)) {
+      return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
+    }
+    const backup = file2.replace(/\.png$/i, ".before_fill.png");
+    if (!fs61.existsSync(backup)) fs61.copyFileSync(file2, backup);
+    fs61.copyFileSync(outPath, file2);
+    return {
+      ok: true,
+      file: file2,
+      backup,
+      filled_px: px,
+      selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
+      photoshop: done.version ?? null,
+      seconds,
+      next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
+    };
+  } finally {
+    try {
+      fs61.rmSync(work, { recursive: true, force: true });
+    } catch {
+    }
   }
-  if (!done || !done.ok || !fs60.existsSync(outPath)) {
-    return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
-  }
-  const backup = file2.replace(/\.png$/i, ".before_fill.png");
-  if (!fs60.existsSync(backup)) fs60.copyFileSync(file2, backup);
-  fs60.copyFileSync(outPath, file2);
-  fs60.rmSync(work, { recursive: true, force: true });
-  return {
-    ok: true,
-    file: file2,
-    backup,
-    filled_px: px,
-    selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
-    photoshop: done.version ?? null,
-    seconds,
-    next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
-  };
 }
-var import_node_child_process3, fs60, os5, path54, import_pngjs7, r217, Point4, AePhotoshopFillSchema, photoshopTools;
+var import_node_child_process3, fs61, os5, path55, import_pngjs8, r217, Point4, AePhotoshopFillSchema, photoshopTools;
 var init_photoshop = __esm({
   "src/tools/ext/photoshop.ts"() {
     "use strict";
     import_node_child_process3 = require("node:child_process");
-    fs60 = __toESM(require("node:fs"), 1);
+    fs61 = __toESM(require("node:fs"), 1);
     os5 = __toESM(require("node:os"), 1);
-    path54 = __toESM(require("node:path"), 1);
-    import_pngjs7 = __toESM(require_png(), 1);
+    path55 = __toESM(require("node:path"), 1);
+    import_pngjs8 = __toESM(require_png(), 1);
     init_zod();
     init_win_exe();
     init_region_math();
@@ -87694,7 +88505,7 @@ var init_photoshop = __esm({
     photoshopTools = [
       {
         name: "ae_photoshop_fill",
-        description: "Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png'; then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+        description: "Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png'; then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
         schema: AePhotoshopFillSchema,
         handler: async (args, ctx) => photoshopFill(ctx, args)
       }
@@ -88138,6 +88949,8 @@ function occluderMatte(score, w, h, region, edge, border, o = {}) {
   const low = o.low ?? 0.7;
   const minArea = o.minArea ?? 150;
   const neck = o.neckPx ?? 4;
+  const cutEdge = o.cut?.edge ?? null;
+  const cutBorder = o.cut?.border ?? null;
   const n = w * h;
   const lo = new Uint8Array(n);
   for (let i = 0; i < n; i++) lo[i] = score[i] > low ? 1 : 0;
@@ -88152,7 +88965,7 @@ function occluderMatte(score, w, h, region, edge, border, o = {}) {
   const opened = dilateMask(erodeMask2(full, w, h, neck), w, h, neck);
   const oc = labelComponents(opened, w, h);
   const reach = new Uint8Array(oc.areas.length);
-  for (let i = 0; i < n; i++) if (edge[i] && oc.labels[i]) reach[oc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) if ((edge[i] || cutEdge !== null && cutEdge[i]) && oc.labels[i]) reach[oc.labels[i]] = 1;
   let dropped = 0;
   for (let l = 1; l < oc.areas.length; l++) if (!reach[l]) dropped++;
   const kept = new Uint8Array(n);
@@ -88164,7 +88977,7 @@ function occluderMatte(score, w, h, region, edge, border, o = {}) {
   for (let i = 0; i < n; i++) bg[i] = region[i] && !fg[i] ? 1 : 0;
   const bc = labelComponents(bg, w, h);
   const open2 = new Uint8Array(bc.areas.length);
-  for (let i = 0; i < n; i++) if (border[i] && bc.labels[i]) open2[bc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) if ((border[i] || cutBorder !== null && cutBorder[i]) && bc.labels[i]) open2[bc.labels[i]] = 1;
   let filledPx = 0;
   for (let i = 0; i < n; i++) {
     const l = bc.labels[i];
@@ -88996,127 +89809,6 @@ var init_occluder_math = __esm({
   }
 });
 
-// src/tools/ext/import-lut.ts
-function rampPng() {
-  const png = new import_pngjs8.PNG({ width: 256, height: ROWS });
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < 256; x++) {
-      const o = (y * 256 + x) * 4;
-      png.data[o] = y === 0 || y === 1 ? x : 0;
-      png.data[o + 1] = y === 0 || y === 2 ? x : 0;
-      png.data[o + 2] = y === 0 || y === 3 ? x : 0;
-      png.data[o + 3] = 255;
-    }
-  }
-  return png;
-}
-function invertCurve(f) {
-  const inv = new Uint8Array(256);
-  for (let t = 0; t < 256; t++) {
-    let best = t;
-    let bestD = Infinity;
-    for (let v = 0; v < 256; v++) {
-      const d = Math.abs(f[v] - t);
-      if (d < bestD || d === bestD && Math.abs(v - t) < Math.abs(best - t)) {
-        bestD = d;
-        best = v;
-      }
-    }
-    inv[t] = best;
-  }
-  return inv;
-}
-function lutFromRender(img) {
-  if (img.width < 256 || img.height < ROWS) throw new Error(`the probe rendered at ${img.width} x ${img.height}, not 256 x ${ROWS}`);
-  const at = (x, y, c) => img.data[(y * img.width + x) * 4 + c];
-  const forward = [0, 1, 2].map((c) => {
-    const f = new Uint8Array(256);
-    for (let v = 0; v < 256; v++) f[v] = at(v, c + 1, c);
-    return f;
-  });
-  let mixing = 0;
-  for (let c = 0; c < 3; c++) {
-    for (let v = 0; v < 256; v++) {
-      for (let o = 0; o < 3; o++) if (o !== c) mixing = Math.max(mixing, at(v, c + 1, o));
-    }
-  }
-  const inverse = forward.map((f) => invertCurve(f));
-  let identity = true;
-  let maxError = 0;
-  for (let c = 0; c < 3; c++) {
-    for (let v = 0; v < 256; v++) {
-      if (Math.abs(forward[c][v] - v) > 1) identity = false;
-      maxError = Math.max(maxError, Math.abs(forward[c][inverse[c][v]] - v));
-    }
-  }
-  return { forward, inverse, identity, mixing, maxError };
-}
-function identityLut() {
-  const id = new Uint8Array(256);
-  for (let v = 0; v < 256; v++) id[v] = v;
-  return { forward: [id, id, id], inverse: [id, id, id], identity: true, mixing: 0, maxError: 0 };
-}
-async function mutate(env, tag, host, args) {
-  const id = `${env.opId}_${tag}`;
-  beginInflight({ ...env.note, opId: id });
-  try {
-    const res = await env.ctx.bridge.evalRaw({ id, script: buildJsxCall(host, args), label: `${env.toolName} ${tag}`, mutates: true, toolName: env.toolName });
-    return res.result;
-  } finally {
-    endInflight(id);
-  }
-}
-async function measureImportLut(env) {
-  const known = cache.get(env.key);
-  if (known) return { lut: known, measured: true };
-  const file2 = path55.join(env.framesDir, `import_probe_${Date.now().toString(36)}.png`);
-  let made = null;
-  let leftover;
-  let out = { lut: identityLut(), measured: false };
-  try {
-    fs61.mkdirSync(env.framesDir, { recursive: true });
-    fs61.writeFileSync(file2, import_pngjs8.PNG.sync.write(rampPng()));
-    made = await mutate(env, "probe", "occluderProbeBegin", { file: file2, expect: env.expect });
-    if (!made || typeof made.comp_id !== "number") throw new Error("AE returned no probe comp");
-    const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: made.comp_id, time: 0, frameIndex: 900001, framesDir: env.framesDir, toolName: env.toolName });
-    let img;
-    try {
-      img = decodePngFile(shot.path);
-    } finally {
-      fs61.rmSync(shot.path, { force: true });
-    }
-    const lut = lutFromRender(img);
-    cache.set(env.key, lut);
-    out = { lut, measured: true };
-  } catch (err) {
-    out = { lut: identityLut(), measured: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    if (made && typeof made.comp_id === "number") {
-      try {
-        await mutate(env, "probe_end", "occluderProbeEnd", { comp_id: made.comp_id, item_id: made.item_id, expect: env.expect });
-      } catch (err) {
-        leftover = `The probe comp "_chroma_import_probe_comp" (id ${made.comp_id}) and its image were not removed: ${err instanceof Error ? err.message : String(err)}. Delete them in the Project panel.`;
-      }
-    }
-    fs61.rmSync(file2, { force: true });
-  }
-  return leftover ? { ...out, leftover } : out;
-}
-var fs61, path55, import_pngjs8, ROWS, cache;
-var init_import_lut = __esm({
-  "src/tools/ext/import-lut.ts"() {
-    "use strict";
-    fs61 = __toESM(require("node:fs"), 1);
-    path55 = __toESM(require("node:path"), 1);
-    import_pngjs8 = __toESM(require_png(), 1);
-    init_jsx();
-    init_frames();
-    init_session();
-    ROWS = 4;
-    cache = /* @__PURE__ */ new Map();
-  }
-});
-
 // src/tools/ext/occluder-seg.ts
 function sequenceFiles(first, list3 = (d) => fs62.readdirSync(d)) {
   const dir = path56.dirname(first);
@@ -89292,11 +89984,13 @@ function boxOf(poly, m, cw, ch) {
   return { x0, y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 }
 function sampleRgb2(img, u, v, out, o) {
-  if (!(u >= 0 && v >= 0 && u <= img.width - 1 && v <= img.height - 1)) return false;
-  const x0 = Math.min(img.width - 2, Math.floor(u));
-  const y0 = Math.min(img.height - 2, Math.floor(v));
-  const fx = u - x0;
-  const fy = v - y0;
+  if (!(u >= -0.5 && v >= -0.5 && u <= img.width - 0.5 && v <= img.height - 0.5)) return false;
+  const uc = Math.min(Math.max(u, 0), img.width - 1);
+  const vc = Math.min(Math.max(v, 0), img.height - 1);
+  const x0 = Math.min(img.width - 2, Math.floor(uc));
+  const y0 = Math.min(img.height - 2, Math.floor(vc));
+  const fx = uc - x0;
+  const fy = vc - y0;
   const d = img.data;
   const i = (y0 * img.width + x0) * 4;
   const j = i + img.width * 4;
@@ -89345,9 +90039,50 @@ function warpRefToFrame(planes, refBox, Hinv, frameBox) {
   }
   return out;
 }
-function surfaceMasks(poly, box) {
-  const m = polygonMasks(poly, box.x0, box.y0, box.w, box.h, [7, 4]);
-  return { region: m.inside, inner: erodeMask2(m.inside, box.w, box.h, 3), edge: m.bands[0], border: m.bands[1] };
+function surfaceMasks(poly, box, known = null) {
+  const { w, h } = box;
+  const n = w * h;
+  const m = polygonMasks(poly, box.x0, box.y0, w, h, BAND_PX);
+  const region = m.inside;
+  let hidden = null;
+  let hiddenPx = 0;
+  if (known) {
+    for (let i = 0; i < n; i++) {
+      if (region[i] && !known[i]) {
+        if (!hidden) hidden = new Uint8Array(n);
+        hidden[i] = 1;
+        region[i] = 0;
+        hiddenPx++;
+      }
+    }
+  }
+  const [cutEdge, cutBorder] = BAND_PX.map((r) => {
+    const near11 = hidden ? dilateMask(hidden, w, h, r) : null;
+    const c = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (region[i] && (x < r || y < r || x >= w - r || y >= h - r || near11 !== null && near11[i] === 1)) c[i] = 1;
+      }
+    }
+    return c;
+  });
+  return { region, inner: erodeMask2(region, w, h, 3), edge: m.bands[0], border: m.bands[1], cut: { edge: cutEdge, border: cutBorder }, hiddenPx };
+}
+function lookCoverage(rb, seen, Hinv, fb) {
+  const out = new Uint8Array(fb.w * fb.h);
+  for (let y = 0; y < fb.h; y++) {
+    for (let x = 0; x < fb.w; x++) {
+      const p = applyH(Hinv, [fb.x0 + x + 0.5, fb.y0 + y + 0.5]);
+      if (!p) continue;
+      const u = p[0] - rb.x0 - 0.5;
+      const v = p[1] - rb.y0 - 0.5;
+      if (!(u >= -0.5 && v >= -0.5 && u <= rb.w - 0.5 && v <= rb.h - 0.5)) continue;
+      if (seen && !seen[Math.max(0, Math.min(rb.h - 1, Math.round(v))) * rb.w + Math.max(0, Math.min(rb.w - 1, Math.round(u)))]) continue;
+      out[y * fb.w + x] = 1;
+    }
+  }
+  return out;
 }
 function cropFrame2(img, H, polyRef, cw, ch) {
   const Hinv = invertH(H);
@@ -89359,10 +90094,10 @@ function cropFrame2(img, H, polyRef, cw, ch) {
   for (let y = 0; y < fb.h; y++) for (let x = 0; x < fb.w; x++) sampleRgb2(img, (fb.x0 + x + 0.5) * s - 0.5, (fb.y0 + y + 0.5) * s - 0.5, rgb, (y * fb.w + x) * 3);
   return { fb, rgb, H, Hinv, polyT };
 }
-function scoreFrame(fc, clean, persist2, rb) {
+function scoreFrame(fc, clean, persist2, rb, seen = null) {
   let warped = warpRefToFrame(persist2 ? [...clean, persist2] : clean, rb, fc.Hinv, fc.fb);
   const fn = fc.fb.w * fc.fb.h;
-  const m = surfaceMasks(fc.polyT, fc.fb);
+  const m = surfaceMasks(fc.polyT, fc.fb, lookCoverage(rb, seen, fc.Hinv, fc.fb));
   const { w, h } = fc.fb;
   let A = labOf(fc.rgb, w, h);
   let B = labOf(interleave(warped.slice(0, 3), fn), w, h);
@@ -89431,7 +90166,7 @@ async function cleanLook(samples, polyRef, rb, tick = async () => {
   const covers = [];
   for (let k = 0; k < samples.length; k++) {
     const sc = occluderScore(labOf(interleave(samples[k].planes, n), rb.w, rb.h), lab1, ref3.inner, null);
-    const fg = occluderMatte(sc, rb.w, rb.h, ref3.region, ref3.edge, ref3.border).fg;
+    const fg = occluderMatte(sc, rb.w, rb.h, ref3.region, ref3.edge, ref3.border, { cut: ref3.cut }).fg;
     const cov = dilateMask(fg, rb.w, rb.h, COVER_GROW_PX);
     for (let i = 0; i < n; i++) if (invalid[k][i] || segOut && segOut[k][i]) cov[i] = 1;
     covers.push(cov);
@@ -89476,6 +90211,48 @@ function cleanLookSamples(times, track, every, cleanFrames, max) {
   if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
   return { samples, at, cleanSet };
 }
+function occluderFolderName(name) {
+  const s = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
+  return /^[. ]*$/.test(s) ? null : s;
+}
+function freshFolder(parent, base) {
+  fs63.mkdirSync(parent, { recursive: true });
+  const home = path57.resolve(parent);
+  for (let k = 1; k <= 9999; k++) {
+    const dir = path57.join(home, k === 1 ? base : `${base} ${k}`);
+    if (path57.dirname(dir) !== home) throw new PlanarError("bad_args", `"${base}" does not name a folder inside ${home}.`);
+    try {
+      fs63.mkdirSync(dir);
+      return dir;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+  }
+  throw new PlanarError("refused", `'${base}' to '${base} 9999' are all taken in ${home}: pass another name.`);
+}
+function removeOwnRun(dir, files) {
+  for (const f of files) {
+    try {
+      fs63.rmSync(f, { force: true });
+    } catch {
+    }
+  }
+  for (const d of [path57.join(dir, EDGE_FOLDER), path57.join(dir, REFLECTION_FOLDER), dir]) {
+    try {
+      fs63.rmdirSync(d);
+    } catch {
+    }
+  }
+  return !fs63.existsSync(dir);
+}
+function outOfTime(o) {
+  const done = Math.max(1, o.samplesDone + o.framesDone);
+  const need = Math.ceil(o.seconds * (o.samples + o.frames) / done);
+  const fit = Math.max(1, Math.floor(o.frames * o.maxSeconds / Math.max(1, need)));
+  const where = o.framesDone > 0 ? `the ${o.samples} sampled frames and ${o.framesDone} of the ${o.frames} frames of the range` : `${o.samplesDone} of the ${o.samples} sampled frames`;
+  const raise = o.maxSeconds < MAX_SECONDS_CAP ? `Raise max_seconds (at most ${MAX_SECONDS_CAP}), or narrow` : "Narrow";
+  return `max_seconds (${o.maxSeconds} s) ran out after ${where} (${o.renders} renders, ${o.seconds} s): nothing was written. At this pace the range needs about ${need} s; about ${fit} of its ${o.frames} frames fit in one call. ${raise} start / end and do the range in parts, each with its own name (its own FG, MATTE and EDGE), or raise sample_every.`;
+}
 function movingMatte(fs82, Cl, o, seg = null) {
   const { m, A, B, clean: cl, score: sc } = fs82;
   const { w, h } = A;
@@ -89501,7 +90278,7 @@ function movingMatte(fs82, Cl, o, seg = null) {
     const em2 = edgeMatte(Cl, Bl, fg, soft, { inPx: o.inPx, outPx: o.outPx, sampleFrom, strong, featherWeak: o.featherWeak ?? false, clearUnexplained: o.clearUnexplained ?? true });
     return { res: { fg, dropped: 0, filledPx: 0 }, em: em2, peeledPx: 0 };
   }
-  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border);
+  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border, { cut: m.cut });
   if (o.closePx > 0) {
     const closed = erodeMask2(dilateMask(res.fg, w, h, o.closePx), w, h, o.closePx);
     for (let i = 0; i < n; i++) if (closed[i] && m.region[i]) res.fg[i] = 1;
@@ -89552,6 +90329,16 @@ async function readHost7(ctx, opId, tag, host, args) {
 async function occluder(ctx, args) {
   const label2 = `${TOOL4}(${args.comp_id})`;
   const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const own2 = { dir: null, files: [] };
+  const writeOwn = (file2, data) => {
+    try {
+      fs63.writeFileSync(file2, data, { flag: "wx" });
+    } catch (err) {
+      if (err.code !== "EEXIST" && fs63.existsSync(file2)) own2.files.push(file2);
+      throw err;
+    }
+    own2.files.push(file2);
+  };
   const run2 = await plateRun(ctx, {
     toolName: TOOL4,
     label: label2,
@@ -89566,6 +90353,10 @@ async function occluder(ctx, args) {
       const comp = { id: info2.comp.id, name: info2.comp.name, width: info2.comp.width, height: info2.comp.height };
       try {
         if (!args.moving && !args.fixed && !args.reflections) throw new PlanarError("bad_args", "Nothing to look for: moving, fixed and reflections are all off.");
+        const name = args.name ?? `${info2.layer.name.replace(/ INSERT$/, "")} occluder`;
+        const folder = occluderFolderName(name);
+        if (!folder) throw new PlanarError("bad_args", `The name "${name}" leaves no folder name ('.' is the plates folder itself, '..' the one above it): pass another name.`);
+        const plates = platesFolderFor(args.expect.project_path);
         const plan2 = planFrameTimes({
           fps: info2.comp.fps,
           duration: info2.comp.duration,
@@ -89577,13 +90368,18 @@ async function occluder(ctx, args) {
           refTime: refTimeFor(args.track, args.ref_time),
           maxFrames: 3e3
         });
+        const fps = info2.comp.fps > 0 ? info2.comp.fps : 24;
+        const times = [];
+        for (let f = Math.round(plan2.range[0] * fps); f <= Math.round(plan2.range[1] * fps); f++) times.push(f / fps);
         const track = await resolveTrack(ctx, opId, info2, args.track, plan2.ref_time);
         if (!track) throw new PlanarError("bad_args", "A track is needed: the surface's look is carried by it.");
         const polyRef = regionPolygon2(args.region);
         const refBox = boxOf(polyRef, 24, info2.comp.width, info2.comp.height);
         const { samples, cleanSet } = cleanLookSamples(plan2.times, track, args.sample_every, args.clean_frames);
-        const name = args.name ?? `${info2.layer.name.replace(/ INSERT$/, "")} occluder`;
-        const dir = path57.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
+        const renders = samples.length + times.length;
+        if (renders > args.max_renders) {
+          throw new PlanarError("bad_args", `The range needs ${renders} renders (${samples.length} sampled frames, then its ${times.length} frames); max_renders is ${args.max_renders}. Raise max_renders (at most 3000) or sample_every, or narrow start / end.`);
+        }
         let seg = null;
         const segSel = args.seg_layer === void 0 ? [] : Array.isArray(args.seg_layer) ? args.seg_layer : [args.seg_layer];
         if (segSel.length) {
@@ -89593,9 +90389,22 @@ async function occluder(ctx, args) {
           for (const s of resolveSeg(read3, { width: info2.comp.width, height: info2.comp.height, fps: info2.comp.fps })) byId3.set(s.id, s);
           seg = [...byId3.values()];
         }
-        const earlier = await readHost7(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info2.layer.id });
-        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, ...(seg ?? []).map((s) => s.id)].filter((v) => typeof v === "number");
-        return { prep: { track, times: plan2.times, samples, cleanSet, polyRef, refBox, refTime: plan2.ref_time, dir, name, seg }, hideIds };
+        const earlier = await readHost7(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info2.layer.id, plate: args.plate });
+        if (earlier.plate === null) throw new PlanarError("not_found", `The plate: ${earlier.plate_error ?? "no such layer"}.`);
+        if (earlier.plate?.locked) throw new PlanarError("refused", `The plate layer "${earlier.plate.name}" is locked: unlock it first.`);
+        if (earlier.foreign?.length) {
+          throw new PlanarError("refused", `'${earlier.foreign[0]}' is in the way: it has the name of a layer of this set but was not made by ae_occluder_matte for this insert (${earlier.foreign.join(", ")}): another tool's or the user's layer, a set made for another insert, or one made before sets were marked (delete that by hand). Pass another name.`);
+        }
+        const old = [earlier.fg, earlier.matte, earlier.edge, earlier.reflections].filter((l) => !!l);
+        if (old.length && !args.replace_existing) {
+          throw new PlanarError("bad_args", `A '${name} FG', '${name} MATTE', '${name} EDGE' or '${name} REFLECTIONS' layer is already in the comp: pass replace_existing, or another name.`);
+        }
+        const lockedOld = old.find((l) => l.locked === true);
+        if (lockedOld) throw new PlanarError("refused", `'${lockedOld.name}' is locked: unlock it to replace it.`);
+        const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id, earlier.screen_reflections?.id, ...(seg ?? []).map((s) => s.id)].filter((v) => typeof v === "number");
+        const earlierFile = earlier.sequence?.file;
+        const earlierFolder = typeof earlierFile === "string" && earlierFile ? path57.dirname(earlierFile) : null;
+        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan2.ref_time, plates, folder, name, earlierFolder, seg }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;
@@ -89606,6 +90415,10 @@ async function occluder(ctx, args) {
       const rb = prep2.refBox;
       const n = rb.w * rb.h;
       const segReader = prep2.seg ? new SegReader(prep2.seg, comp.width, comp.height) : null;
+      const stop = (samplesDone, framesDone) => {
+        const u = env.budget.used;
+        return { stopped: outOfTime({ maxSeconds: args.max_seconds, seconds: u.seconds, renders: u.renders, samples: prep2.samples.length, samplesDone, frames: prep2.times.length, framesDone }) };
+      };
       const sampled = [];
       const sampledClean = [];
       const sampledTimes = [];
@@ -89614,6 +90427,7 @@ async function occluder(ctx, args) {
         const t = prep2.samples[si];
         const H = hAt(prep2.track, t);
         if (!H) continue;
+        if (env.budget.exhausted()) return stop(si, 0);
         const smp = sampleOf(await env.snap("plate", t), H, rb, prep2.polyRef, comp.width, comp.height);
         if (smp) {
           sampled.push(smp);
@@ -89624,6 +90438,8 @@ async function occluder(ctx, args) {
         await yieldLoop9();
       }
       const invalid = sampled.map((s) => s.valid.map((v) => v ? 0 : 1));
+      const seen = new Uint8Array(n);
+      for (const inv2 of invalid) for (let i = 0; i < n; i++) if (!inv2[i]) seen[i] = 1;
       let clean2;
       let look = null;
       if (args.moving) {
@@ -89654,12 +90470,12 @@ async function occluder(ctx, args) {
       const ci = env.info.comp;
       const lutRun = await measureImportLut({ ctx: env.ctx, opId: env.opId, toolName: TOOL4, framesDir: env.framesDir, expect: env.expect, note: env.note, key: [args.expect.project_path, ci.working_space, ci.bits_per_channel, ci.linearize_working_space, ci.linear_blending].join("|") });
       const inv = lutRun.lut.inverse;
-      const edgeDir = path57.join(prep2.dir, EDGE_FOLDER);
-      const reflDir = path57.join(prep2.dir, REFLECTION_FOLDER);
-      for (const d of [prep2.dir, edgeDir, reflDir]) {
-        fs63.mkdirSync(d, { recursive: true });
-        for (const f of fs63.readdirSync(d)) if (/\.png$/i.test(f)) fs63.rmSync(path57.join(d, f), { force: true });
-      }
+      const dir = freshFolder(prep2.plates, prep2.folder);
+      own2.dir = dir;
+      const edgeDir = path57.join(dir, EDGE_FOLDER);
+      const reflDir = path57.join(dir, REFLECTION_FOLDER);
+      fs63.mkdirSync(edgeDir);
+      if (envelope2) fs63.mkdirSync(reflDir);
       const files = [];
       const edgeFiles = [];
       const reflFiles = [];
@@ -89671,10 +90487,11 @@ async function occluder(ctx, args) {
       const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(edgeOut2 * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)), strongPx: Math.max(1, Math.round(EDGE_IN_PX * k)) };
       const linearBlend = ci.linear_blending === true;
       const rigidF = rigid ? Float32Array.from(rigid) : null;
-      const base = prep2.name.replace(/[\\/:*?"<>|]/g, "_");
+      const base = prep2.folder;
       let best = null;
       for (let fi = 0; fi < prep2.times.length; fi++) {
         const t = prep2.times[fi];
+        if (hAt(prep2.track, t) && env.budget.exhausted()) return stop(prep2.samples.length, fi);
         const png = new import_pngjs10.PNG({ width: cw, height: ch });
         const out = png.data;
         out.fill(0);
@@ -89692,7 +90509,7 @@ async function occluder(ctx, args) {
         } else {
           const { fb, rgb: crop } = fc;
           const fn = fb.w * fb.h;
-          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb);
+          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb, seen);
           let peeled = 0;
           const Cl = linOf(crop, fb.w, fb.h);
           let res = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
@@ -89702,7 +90519,7 @@ async function occluder(ctx, args) {
           if (segReader) {
             const s = segReader.alphaAt(t);
             segFb = segInBox(s.alpha, cw, fb);
-            const det = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border).fg;
+            const det = occluderMatte(sc, fb.w, fb.h, m.region, m.edge, m.border, { cut: m.cut }).fg;
             const chk = segCheck(segFb, det, sc, m.inner, fb.w, fb.h, k, m.edge);
             segStat = { seg_file: s.found, leak_px: chk.leakPx, missed_px: chk.missedPx };
           }
@@ -89759,7 +90576,7 @@ async function occluder(ctx, args) {
               }
             }
           }
-          stats.push({ time: r414(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r218(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...reflPng ? { refl_mean: r218(reflMean), refl_peak: Math.round(reflPeak) } : {}, ...segStat });
+          stats.push({ time: r414(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r218(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...m.hiddenPx ? { unseen_px: m.hiddenPx } : {}, ...reflPng ? { refl_mean: r218(reflMean), refl_peak: Math.round(reflPeak) } : {}, ...segStat });
           if (!best || px > best.px) {
             const prevPng = new import_pngjs10.PNG({ width: fb.w, height: fb.h });
             const prev = prevPng.data;
@@ -89778,15 +90595,15 @@ async function occluder(ctx, args) {
           }
         }
         const stem2 = `${String(fi).padStart(5, "0")}.png`;
-        const file2 = path57.join(prep2.dir, `${base}_${stem2}`);
-        fs63.writeFileSync(file2, encodePng(png));
+        const file2 = path57.join(dir, `${base}_${stem2}`);
+        writeOwn(file2, encodePng(png));
         files.push(file2);
         const edgeFile = path57.join(edgeDir, `${base}_edge_${stem2}`);
-        fs63.writeFileSync(edgeFile, encodePng(edgePng));
+        writeOwn(edgeFile, encodePng(edgePng));
         edgeFiles.push(edgeFile);
         if (reflPng) {
           const reflFile = path57.join(reflDir, `${base}_refl_${stem2}`);
-          fs63.writeFileSync(reflFile, encodePng(reflPng));
+          writeOwn(reflFile, encodePng(reflPng));
           reflFiles.push(reflFile);
         }
         await yieldLoop9();
@@ -89796,13 +90613,19 @@ async function occluder(ctx, args) {
         preview = path57.join(env.framesDir, `occluder_c${comp.id}_${Date.now().toString(36)}.png`);
         fs63.writeFileSync(preview, encodePng(best.img));
       }
-      return { files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
+      return { dir, files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
     }
   });
   if (run2.refused) return run2.refused;
   const tail = plateTail(run2);
-  const body = run2.value;
-  if (!body) return { ok: false, error: "measure_failed", message: run2.bodyError ?? "the matte was not made", ...tail };
+  const value = run2.value;
+  if (!value || "stopped" in value) {
+    const cleared = own2.dir ? removeOwnRun(own2.dir, own2.files) : true;
+    const message = value ? value.stopped : run2.bodyError ?? "the matte was not made";
+    const left = own2.dir && !cleared ? ` Some of the frames it wrote could not be removed (held open): '${own2.dir}' can be deleted.` : "";
+    return { ok: false, error: value ? "budget_exhausted" : "measure_failed", message: message + left, ...own2.dir && !cleared ? { partial_folder: own2.dir } : {}, ...tail };
+  }
+  const body = value;
   const prep = run2.prep;
   const info = run2.info;
   const nFrames = body.files.length;
@@ -89837,13 +90660,26 @@ async function occluder(ctx, args) {
       present: (_b, _a3, w) => prep.seg ? { ...w, matte_from: { seg_layers: prep.seg.map((s) => ({ id: s.id, name: s.name })) } } : w
     });
   } catch (err) {
-    return { ok: false, error: err instanceof PlanarError ? err.code : "write_failed", message: err instanceof Error ? err.message : String(err), sequence_folder: prep.dir, ...tail };
+    const outcome = err.outcome;
+    const steps = err.next_steps;
+    const cleared = outcome === "not_applied" && removeOwnRun(body.dir, own2.files);
+    return {
+      ok: false,
+      error: err instanceof PlanarError ? err.code : "write_failed",
+      message: err instanceof Error ? err.message : String(err),
+      ...typeof outcome === "string" ? { outcome } : {},
+      ...Array.isArray(steps) ? { next_steps: steps } : {},
+      ...cleared ? { sequences_removed: true } : { sequence_folder: body.dir },
+      ...tail
+    };
   }
   const covered = body.stats.filter((s) => s.px > 0);
   const reflStats = body.stats.filter((s) => s.refl_mean !== void 0);
   const notes = [];
   const skipped = body.stats.filter((s) => s.skipped).length;
   if (skipped) notes.push(`${skipped} frame(s) have no track: their matte is empty (nothing in front there).`);
+  const unseen = body.stats.filter((s) => s.unseen_px);
+  if (unseen.length) notes.push(`${unseen.length} frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later; up to ${Math.max(...unseen.map((s) => s.unseen_px ?? 0))} px): nothing is looked for there${prep.seg ? " (seg_layer included)" : ""}, so whatever passes in front of it goes behind the new picture. A ref_time where all of the surface is in view covers it.`);
   const edgeOut = args.edge_out_px ?? (prep.seg ? SEG_EDGE_OUT_PX : EDGE_OUT_PX);
   const segBlock = prep.seg ? segSummary(prep.seg, body.stats) : null;
   if (prep.seg && segBlock) {
@@ -89857,6 +90693,9 @@ async function occluder(ctx, args) {
   if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
   else if (!lr.lut.identity) notes.push(`AE converts imported PNGs on this project (working space ${info.comp.working_space ?? "?"}): the sequences were written through the measured inverse (largest miss ${lr.lut.maxError} level(s))${lr.lut.mixing > 3 ? `; the working space also mixes the channels (up to ${lr.lut.mixing} levels), which a curve per channel cannot undo` : ""}.`);
   if (lr.leftover) notes.push(lr.leftover);
+  if (written.replaced === true && prep.earlierFolder && path57.resolve(prep.earlierFolder) !== path57.resolve(body.dir)) {
+    notes.push(`The earlier set's sequences stay in '${prep.earlierFolder}': Undo and the checkpoint taken before this call bring its layers back, and they read those frames. Delete that folder when they are no longer wanted.`);
+  }
   notes.push(`'${prep.name} EDGE' is the soft edge (fine hair, motion blur): an alpha from the clean look, the colour with the old surface taken out, so print behind a veil of hair does not ride along. '${prep.name} FG' is the plate itself inside it.`);
   if (body.fixedPx !== null) notes.push(body.fixedPx ? `Fixed parts: ${body.fixedPx} px of the surface's ${body.surfacePx} at ref_time (${Math.round(100 * body.fixedPx / Math.max(1, body.surfacePx))}%), the spots rigid with the track in every sampled frame. Print on a plain surface counts too: look at the preview.` : "No fixed parts were found: nothing in the region moves exactly with the track while the surface does not.");
   if (args.reflections) {
@@ -89889,13 +90728,13 @@ async function occluder(ctx, args) {
     ...body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r414(body.fixedPx / Math.max(1, body.surfacePx)) } } : {},
     ...body.reflFiles.length ? {
       reflections: {
-        folder: path57.join(prep.dir, REFLECTION_FOLDER),
+        folder: path57.join(body.dir, REFLECTION_FOLDER),
         mean_level: r218(reflStats.reduce((t, s) => t + (s.refl_mean ?? 0), 0) / Math.max(1, reflStats.length)),
         peak_level: Math.max(0, ...reflStats.map((s) => s.refl_peak ?? 0))
       }
     } : {},
-    sequence_folder: prep.dir,
-    edge_folder: path57.join(prep.dir, EDGE_FOLDER),
+    sequence_folder: body.dir,
+    edge_folder: path57.join(body.dir, EDGE_FOLDER),
     import_colour: { measured: body.lut.measured, round_trip_unchanged: body.lut.lut.identity, largest_miss_levels: body.lut.lut.maxError, channel_mixing_levels: body.lut.lut.mixing, ...body.lut.error ? { error: body.lut.error } : {} },
     ...body.preview ? { preview_path: body.preview } : {},
     write: written,
@@ -89906,6 +90745,8 @@ async function occluder(ctx, args) {
 function occluderMismatches(after, w, frames) {
   const m = [];
   if (!after) return m;
+  const base = after.base_index ?? after.insert_index;
+  const onWhat = after.base_index !== void 0 && after.base_index !== null && after.base_index !== after.insert_index ? "the insert's reflections layer" : "the insert";
   if (!after.fg) m.push({ path: "fg", expected: w.fg?.name, actual: void 0, message: "The FG layer is not in the comp" });
   if (!after.matte) m.push({ path: "matte", expected: w.matte?.name, actual: void 0, message: "The MATTE layer is not in the comp" });
   if (after.fg && after.matte) {
@@ -89913,15 +90754,15 @@ function occluderMismatches(after, w, frames) {
     if (w.luma_type !== void 0) expectThat(m, after.fg.track_matte_type === w.luma_type, "fg.track_matte_type", w.luma_type, after.fg.track_matte_type, "The FG layer's track matte is not luma");
     expectThat(m, after.fg.enabled, "fg.enabled", true, after.fg.enabled, "The FG layer is switched off");
     expectThat(m, after.matte.index === after.fg.index - 1, "matte.index", after.fg.index - 1, after.matte.index, "The MATTE layer is not directly above the FG layer");
-    const under = w.reflections ? after.reflections ? after.reflections.index : null : after.insert_index;
-    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : "The FG layer is not directly above the insert");
+    const under = w.reflections ? after.reflections ? after.reflections.index : null : base;
+    if (typeof under === "number") expectThat(m, after.fg.index === under - 1, "fg.index", under - 1, after.fg.index, w.reflections ? "The FG layer is not directly above the REFLECTIONS layer" : `The FG layer is not directly above ${onWhat}`);
   }
   if (w.reflections) {
     if (!after.reflections) m.push({ path: "reflections", expected: w.reflections.name, actual: void 0, message: "The REFLECTIONS layer is not in the comp" });
     else {
       expectThat(m, after.reflections.enabled, "reflections.enabled", true, after.reflections.enabled, "The REFLECTIONS layer is switched off");
       if (typeof w.reflections.blending === "number") expectThat(m, after.reflections.blending === w.reflections.blending, "reflections.blending", w.reflections.blending, after.reflections.blending, "The REFLECTIONS layer is not in Add mode");
-      if (typeof after.insert_index === "number") expectThat(m, after.reflections.index === after.insert_index - 1, "reflections.index", after.insert_index - 1, after.reflections.index, "The REFLECTIONS layer is not directly above the insert");
+      if (typeof base === "number") expectThat(m, after.reflections.index === base - 1, "reflections.index", base - 1, after.reflections.index, `The REFLECTIONS layer is not directly above ${onWhat}`);
       if (typeof after.reflections.frames === "number") expectThat(m, after.reflections.frames === frames, "reflections.frames", frames, after.reflections.frames, "The reflections sequence has another number of frames");
     }
   }
@@ -89936,7 +90777,7 @@ function occluderMismatches(after, w, frames) {
   }
   return m;
 }
-var fs63, path57, import_pngjs10, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r218, r414, yieldLoop9, AeOccluderMatteSchema, interleave, planesOf, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
+var fs63, path57, import_pngjs10, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r218, r414, yieldLoop9, MAX_SECONDS_CAP, AeOccluderMatteSchema, interleave, planesOf, BAND_PX, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
 var init_occluder = __esm({
   "src/tools/ext/occluder.ts"() {
     "use strict";
@@ -89970,9 +90811,10 @@ var init_occluder = __esm({
     r218 = (v) => Math.round(v * 100) / 100;
     r414 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop9 = () => new Promise((r) => setImmediate(r));
+    MAX_SECONDS_CAP = 3600;
     AeOccluderMatteSchema = external_exports.object({
       comp_id: external_exports.number().int(),
-      insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it."),
+      insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it (above the reflections layer ae_screen_replace put on it, when it has one, so the glass's glare stays under the person)."),
       plate: LayerSelectorSchema.describe("The plate layer: copied as '<name> FG', matted by the occluder."),
       hide_layers: external_exports.array(LayerSelectorSchema).max(50).optional().describe("More layers to switch off in the plate copy: an earlier matte, other overlays above the plate."),
       track: TrackSourceSchema.describe("The surface's planar track (ae_track_multi): it carries the surface's clean look into every frame."),
@@ -89989,10 +90831,10 @@ var init_occluder = __esm({
       edge_out_px: external_exports.number().int().min(1).max(16).optional().describe(`How far outside the occluder its soft edge is read, px at 1080 lines (motion blur, flyaway hair). Default ${EDGE_OUT_PX}, ${SEG_EDGE_OUT_PX} with seg_layer too (measured on HCW plates: wider added a faint halo round a hand and took in little more of its blur). Raise it for a strongly motion-blurred occluder; look at the EDGE layer for a halo.`),
       fixed: external_exports.boolean().default(false).describe("Also keep in front what is fixed to the surface and stands before it all shot: a picture frame's letters or ornaments over its opening, the rim round it, a sticker on a screen's glass. Those are the spots whose fine structure moves exactly with the track in every sampled frame; the surface behind a glass does not (its reflections slide over it), and a plain surface has no structure. So the surface must be plain or behind glass: print on it is fixed too. A fixed part's outline is where the track carries it (anti-aliased, the plate's own colour): its colour is not unmixed, since a rigid part may have the surface's colour. Default false."),
       reflections: external_exports.boolean().default(false).describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
-      name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
-      replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
-      max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
-      max_seconds: external_exports.number().min(10).max(540).default(540).describe("The most seconds of rendering. Default 540."),
+      name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
+      replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp that this tool made for this insert (its layers' comment says so). Without it, a comp that has one is refused before anything is rendered; a layer that only has one of those names (another tool's, the user's, a set made for another insert of the same name) is refused either way: pass another name. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
+      max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders: each sampled frame once, then every frame of the range once. A range that needs more is refused before anything is rendered. Default 800."),
+      max_seconds: external_exports.number().min(10).max(MAX_SECONDS_CAP).default(1800).describe(`The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time: tell the user After Effects is busy for a long range). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 1800 (a 1080-line shot of about 200 frames takes 10-30 min), at most ${MAX_SECONDS_CAP}.`),
       expect: ExpectSchema
     });
     interleave = (planes, n) => {
@@ -90005,13 +90847,14 @@ var init_occluder = __esm({
       for (let i = 0; i < n; i++) p[i] = rgb[i * 3 + c];
       return p;
     });
+    BAND_PX = [7, 4];
     PERSIST_QUANTILE = 0.8;
     PERSIST_WINDOW_S = 1.5;
     COVER_GROW_PX = 7;
     occluderTools = [
       {
         name: TOOL4,
-        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (switched to only the plate in a temporary comp copy, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not), thin necks cut, holes inside the silhouette filled. The edge (3 px in and `edge_out_px` out, 4 by default, at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Writes PNG sequences in 'Chroma/MCP/<project> plates/<name>/' (the solid inside, the edge in 'edge/', the reflections in 'reflections/') and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers are left out of the plate it measures. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " + AGENT_SAFETY_GUIDANCE,
+        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (a temporary comp copy with the insert switched off, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not; where the frame cuts the surface off, the frame's edge is its edge), thin necks cut, holes inside the silhouette filled. Surface that was out of frame at ref_time and comes into view later has no clean look: nothing is looked for there (the result counts it per frame; a ref_time with all of the surface in view avoids it). The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and `edge_out_px` out (4 by default) at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS), ae_screen_replace's reflections layer on the insert and seg_layer's layers are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " + AGENT_SAFETY_GUIDANCE,
         schema: AeOccluderMatteSchema,
         handler: async (args, ctx) => {
           try {
@@ -90421,9 +91264,9 @@ var init_worker = __esm({
       async request(cmd, payload = {}, onEvent, onSent) {
         await this.start();
         const id = `w${++this.seq}`;
-        return new Promise((resolve11, reject) => {
+        return new Promise((resolve12, reject) => {
           const line = JSON.stringify({ ...payload, id, cmd });
-          const p = { id, line, onEvent, resolve: resolve11, reject, retried: false, cancelled: false };
+          const p = { id, line, onEvent, resolve: resolve12, reject, retried: false, cancelled: false };
           if (typeof payload.frames_dir === "string") p.framesDir = payload.frames_dir;
           this.pending.set(id, p);
           this.send(line);
@@ -90533,8 +91376,8 @@ var init_worker = __esm({
         child.once("exit", (code, signal) => this.onExit(child, code, signal));
         this.o.log?.("info", `segment helper started (pid ${child.pid ?? "?"}, ${this.python})`);
         const id = `w${++this.seq}`;
-        const ping = new Promise((resolve11, reject) => {
-          const p = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve: resolve11, reject, retried: true, cancelled: false, ping: true };
+        const ping = new Promise((resolve12, reject) => {
+          const p = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve: resolve12, reject, retried: true, cancelled: false, ping: true };
           p.timer = setTimeout(() => {
             this.pending.delete(id);
             reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round((this.o.startTimeoutMs ?? 12e4) / 1e3)} s.${this.tailNote()}`));
@@ -91404,14 +92247,20 @@ async function detectOccluders(o) {
   const geom = { width: W, height: Hc, region: prep.polyRef };
   if (sampled.length < 3) return { samples: [], plan: { ...buildPrompts([], geom), notes: [`Only ${sampled.length} sampled frame(s) could be placed by the track: nothing was looked for.`] }, untracked, parts: 0 };
   const look = await cleanLook(sampled, prep.polyRef, rb, tick, prep.cleanSet && clean.some(Boolean) ? clean : null, null);
+  const seen = new Uint8Array(rb.w * rb.h);
+  for (const s of sampled) if (s) {
+    for (let i = 0; i < seen.length; i++) if (s.valid[i]) seen[i] = 1;
+  }
+  let unseen = 0;
   for (const s of sampled) if (s) s.planes = [];
   const out = [];
   let parts = 0;
   for (let k = 0; k < sampled.length; k++) {
     const s = sampled[k];
-    const fsc = scoreFrame(s.fc, look.clean, persistNear(look, times, times[k]), rb);
+    const fsc = scoreFrame(s.fc, look.clean, persistNear(look, times, times[k]), rb, seen);
     const fb = s.fc.fb;
-    const fg = occluderMatte(fsc.score, fb.w, fb.h, fsc.m.region, fsc.m.edge, fsc.m.border).fg;
+    const fg = occluderMatte(fsc.score, fb.w, fb.h, fsc.m.region, fsc.m.edge, fsc.m.border, { cut: fsc.m.cut }).fg;
+    if (fsc.m.hiddenPx) unseen++;
     sampled[k] = null;
     const sp = partsOfSample({ frame: frames[k], H: s.fc.H, matte: fg, score: fsc.score, box: fb }, geom, { maxObjects: prep.maxObjects });
     if (!sp) untracked++;
@@ -91424,6 +92273,7 @@ async function detectOccluders(o) {
   }
   const plan2 = buildPrompts(out, geom, { maxObjects: prep.maxObjects });
   if (untracked) plan2.notes.push(`${untracked} sampled frame(s) have no track: nothing was looked for there.`);
+  if (unseen) plan2.notes.push(`${unseen} sampled frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later): nothing was looked for there. A ref_time with all of the surface in view covers it.`);
   return { samples: out, plan: plan2, untracked, parts };
 }
 function matteSources(result, objects, segDir, fileBase) {
@@ -92683,12 +93533,12 @@ async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   if (deps.platform === "win32") {
     const taskkill = systemTool(deps, "taskkill");
     if (taskkill) {
-      await new Promise((resolve11) => {
+      await new Promise((resolve12) => {
         let done = false;
         const finish2 = () => {
           if (!done) {
             done = true;
-            resolve11();
+            resolve12();
           }
         };
         try {
@@ -92713,18 +93563,18 @@ async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   } catch {
     return;
   }
-  await new Promise((resolve11) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve11();
+  await new Promise((resolve12) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve12();
     const t = setTimeout(() => {
       try {
         deps.kill(-pid, "SIGKILL");
       } catch {
       }
-      resolve11();
+      resolve12();
     }, graceMs);
     child.once("exit", () => {
       clearTimeout(t);
-      resolve11();
+      resolve12();
     });
   });
 }
@@ -92745,9 +93595,9 @@ function killTreeSync(pid, deps) {
 }
 function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   const keep = opts.keepLines ?? 200;
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     if (opts.cancel?.cancelled) {
-      resolve11({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
+      resolve12({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
       return;
     }
     let child;
@@ -92800,7 +93650,7 @@ function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGrac
         if (partial2[s].length > 0) pushLine(s, partial2[s]);
         partial2[s] = "";
       }
-      resolve11({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
+      resolve12({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
     };
     const killAndSettle = () => {
       void killTree(child, deps, graceMs);
@@ -92843,7 +93693,7 @@ function httpsDownload(req, deps = {}) {
   };
   const part2 = `${req.dest}.part`;
   const expected = req.sha256.toLowerCase();
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     let settled = false;
     let current = null;
     let sink = null;
@@ -92958,7 +93808,7 @@ function httpsDownload(req, deps = {}) {
                 clearTimeout(totalTimer);
                 unCancel();
                 req.onProgress?.(done, done);
-                resolve11({ bytes: done, sha256: got, url: url3 });
+                resolve12({ bytes: done, sha256: got, url: url3 });
               },
               (e) => fail6(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
             );
@@ -93186,11 +94036,11 @@ function snapshotDir(hfHome, spec, platform) {
 async function hashFile(file2, fsx, kind, size) {
   const h = crypto22.createHash(kind === "sha256" ? "sha256" : "sha1");
   if (kind === "git") h.update(`blob ${size}\0`);
-  await new Promise((resolve11, reject) => {
+  await new Promise((resolve12, reject) => {
     const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
     s.on("data", (c) => h.update(c));
     s.on("error", reject);
-    s.on("end", () => resolve11());
+    s.on("end", () => resolve12());
   });
   return h.digest("hex");
 }
@@ -95535,13 +96385,13 @@ function viewMismatches(eff, afterRaw, w) {
   }
   if (w.properties && !after.selected_properties_truncated) {
     for (const want of w.properties) {
-      const found = after.selected_properties.find((e) => e.layer_id === want.layer_id && pathKey3(e.path) === pathKey3(want.path));
+      const found = after.selected_properties.find((e) => e.layer_id === want.layer_id && pathKey4(e.path) === pathKey4(want.path));
       expectThat(m, found !== void 0, "selected_properties", want, void 0, "A property is not selected");
     }
   }
   if (w.keys && !after.selected_properties_truncated && !after.selected_keys_truncated) {
     for (const want of w.keys) {
-      const found = after.selected_properties.find((e) => e.layer_id === want.layer_id && pathKey3(e.path) === pathKey3(want.path));
+      const found = after.selected_properties.find((e) => e.layer_id === want.layer_id && pathKey4(e.path) === pathKey4(want.path));
       const have = found?.selected_keys ?? [];
       const ok = w.deselect_others === false ? hasAll(have, want.indexes) : sameSet(have, want.indexes);
       expectThat(m, ok, "selected_keys", want, have, "The selected keyframes differ");
@@ -95641,7 +96491,7 @@ async function runUiWrite(ctx, spec) {
     throw err;
   }
 }
-var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey3, labelOf, viewTools;
+var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey4, labelOf, viewTools;
 var init_view = __esm({
   "src/tools/ext/view.ts"() {
     "use strict";
@@ -95775,7 +96625,7 @@ var init_view = __esm({
     asState = (v) => v && typeof v === "object" ? v : null;
     sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
     hasAll = (have, want) => want.every((x) => have.includes(x));
-    pathKey3 = (p) => JSON.stringify(p);
+    pathKey4 = (p) => JSON.stringify(p);
     labelOf = (a) => {
       if (a.restore) return "ae_view(restore)";
       const parts = [];
@@ -98827,6 +99677,12 @@ function murmur3_32(data, seed = 0) {
   h ^= h >>> 16;
   return h >>> 0;
 }
+function cryptoNameHash(name) {
+  let h = murmur3_32(Buffer.from(name, "utf8"));
+  const exponent = h >>> 23 & 255;
+  if (exponent === 0 || exponent === 255) h = (h ^ 1 << 23) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
 function cString(buf, at) {
   const end = buf.indexOf(0, at);
   if (end < 0) throw new ExrHeaderTruncated("header runs past the bytes read");
@@ -99010,7 +99866,7 @@ function resolveNames(all, select2, exclude = [], mode = "auto") {
   };
 }
 function selectionText(names) {
-  return names.map((n) => `"${n.replace(/"/g, '\\"')}"`).join(", ");
+  return names.map((n) => n.endsWith("\\") ? `<${cryptoNameHash(n)}>` : `"${n.replace(/"/g, '\\"')}"`).join(", ");
 }
 function cryptomatteArb(layer, selection2, manifest) {
   const lay = Buffer.from(layer, "utf8");
@@ -99164,8 +100020,13 @@ function readCryptoLayers(src, read3 = (f) => cryptomatteLayers(readExrHeader(f)
       files_read: files
     };
   }
-  if (samples.length > 1) notes.push(`Names come from ${files.length} frames of the sequence (first, middle, last): objects that appear only elsewhere are not listed, but can still be selected by their exact name.`);
-  return { layers: [...merged.values()], files, notes };
+  const sampled = samples.length > 1;
+  if (sampled) {
+    notes.push(
+      `Names come from ${files.length} frames of the sequence (first, middle, last): objects that appear only in other frames are not listed. Select one of those by its whole name with match: 'exact': it goes to the effect as given, which finds it by the name's hash in any frame.`
+    );
+  }
+  return { layers: [...merged.values()], files, notes, sampled };
 }
 async function readSource(ctx, args, toolName) {
   const res = await ctx.bridge.evalRaw({
@@ -99235,7 +100096,7 @@ var init_cryptomatte = __esm({
         `What to select. Each entry is a whole object name from ae_cryptomatte_list, a pattern with * and ? ("*Outer Shell.*"), or a word: a part of the name between dots, slashes or colons ("Screen" picks "SCENE.DEVICE.Screen"), else any piece of it. Case aside, except with match 'exact'.`
       ),
       exclude: external_exports.array(external_exports.string().min(1).max(500)).max(200).optional().describe("Names, patterns or words to leave out of what `select` picks."),
-      match: external_exports.enum(["auto", "exact"]).optional().describe("'auto' (default): names, patterns and words as above. 'exact': whole names only."),
+      match: external_exports.enum(["auto", "exact"]).optional().describe("'auto' (default): names, patterns and words as above. 'exact': whole names only; on a sequence, a whole name the frames read do not list goes to the effect as given (an object that appears only in other frames)."),
       cryptomatte_layer: external_exports.string().min(1).max(MAX_CRYPTO_LAYER_NAME).optional().describe("Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one."),
       output: external_exports.enum(["matte_only", "matted_rgba", "matted_colors", "colors"]).optional().describe("The effect's Output: 'matte_only' (default: white where selected), 'matted_rgba' (the layer's picture cut out by the selection), 'matted_colors', 'colors' (the ID colours, to check)."),
       replace: EffectSelectorSchema.optional().describe("A Cryptomatte effect already on the layer to put this one in place of (same place in the stack). Default: add a new effect at the end."),
@@ -99244,7 +100105,7 @@ var init_cryptomatte = __esm({
     cryptomatteTools = [
       {
         name: "ae_cryptomatte_list",
-        description: `List what can be selected with Cryptomatte on an EXR footage layer: its Cryptomatte layers (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...) with the object names in their manifests, read from the file's header (for a sequence, its first, middle and last frame), and the Cryptomatte effects already on the layer with their Output. Use the names to pick what the user means ("the phone's screen"), then ae_cryptomatte_select. A file without a manifest lists no names; exact names still work. Read-only.`,
+        description: `List what can be selected with Cryptomatte on an EXR footage layer: its Cryptomatte layers (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...) with the object names in their manifests, read from the file's header (for a sequence, its first, middle and last frame), and the Cryptomatte effects already on the layer with their Output. Use the names to pick what the user means ("the phone's screen"), then ae_cryptomatte_select. A file without a manifest lists no names; exact names still work. An object that appears only in a sequence's other frames is not listed; select it by its whole name with match 'exact'. Read-only.`,
         schema: AeCryptomatteListSchema,
         handler: async (args, ctx) => {
           const src = await readSource(ctx, args, "ae_cryptomatte_list");
@@ -99280,7 +100141,7 @@ var init_cryptomatte = __esm({
       },
       {
         name: "ae_cryptomatte_select",
-        description: "Select objects on an EXR footage layer with After Effects' own Cryptomatte effect, by name, pattern or a word of their name, in one undo group guarded by `expect`. Puts a Cryptomatte effect on the layer with that selection, its Cryptomatte layer and its manifest, and the Output asked for (default Matte Only: white where the objects are, for a track matte or a holdout; matted_rgba cuts the picture out), or puts it in place of a Cryptomatte effect already there (`replace`). The effect's selection is a parameter scripts cannot set, so it goes in through a one-effect preset made for the call (the layer is selected alone for it and the user's selection is restored); the user can still change it with the effect's own picker afterwards. Names come from the file's manifest (ae_cryptomatte_list); a term that matches nothing is refused with the closest names, and nothing changes. The effect reads the channels of its own layer's source: it must go on the EXR footage layer itself, not a precomp of it. " + AGENT_SAFETY_GUIDANCE,
+        description: "Select objects on an EXR footage layer with After Effects' own Cryptomatte effect, by name, pattern or a word of their name, in one undo group guarded by `expect`. Puts a Cryptomatte effect on the layer with that selection, its Cryptomatte layer and its manifest, and the Output asked for (default Matte Only: white where the objects are, for a track matte or a holdout; matted_rgba cuts the picture out), or puts it in place of a Cryptomatte effect already there (`replace`). The effect's selection is a parameter scripts cannot set, so it goes in through a one-effect preset made for the call (the layer is selected alone for it and the user's selection is restored); the user can still change it with the effect's own picker afterwards. Names come from the file's manifest (ae_cryptomatte_list); a term that matches nothing is refused with the closest names, and nothing changes, except a whole name with match 'exact' on a sequence, which goes to the effect as given (its names come from three frames). The effect reads the channels of its own layer's source: it must go on the EXR footage layer itself, not a precomp of it. " + AGENT_SAFETY_GUIDANCE,
         schema: AeCryptomatteSelectSchema,
         handler: async (args, ctx) => {
           const src = await readSource(ctx, args, "ae_cryptomatte_select");
@@ -99302,19 +100163,30 @@ var init_cryptomatte = __esm({
             notes.push(`The ${layer.name} layer has no manifest${layer.manifest_error ? ` (${layer.manifest_error})` : ""}: the names are used as given and the effect hashes them, so they must be whole names as the renderer wrote them.`);
           } else {
             const r = resolveNames(all, args.select, args.exclude ?? [], mode);
-            if (r.unmatched.length > 0) {
+            const passThrough = read3.sampled && mode === "exact";
+            const asGiven = passThrough ? [...new Set(r.unmatched)].filter((t) => !(args.exclude ?? []).includes(t)) : [];
+            const unmatched = passThrough ? [] : r.unmatched;
+            if (unmatched.length > 0) {
+              const elsewhere = read3.sampled ? " The names come from the sequence's first, middle and last frames only: for an object that appears only in other frames, give its whole name with match: 'exact'." : "";
               return {
                 ok: false,
                 error: "names_not_found",
                 applied: false,
-                message: `Nothing in ${layer.name} matches ${r.unmatched.map((t) => `"${t}"`).join(", ")}. Nothing was changed.`,
-                unmatched: r.unmatched.map((t) => ({ term: t, close: closeNames(all, t) })),
+                message: `Nothing in ${layer.name} matches ${unmatched.map((t) => `"${t}"`).join(", ")}. Nothing was changed.${elsewhere}`,
+                unmatched: unmatched.map((t) => ({ term: t, close: closeNames(all, t) })),
                 names_count: all.length
               };
             }
-            names = r.names;
-            terms = r.terms.map((t) => ({ term: t.term, how: t.how, matched: t.matched.length }));
+            names = [...r.names, ...asGiven];
+            terms = r.terms.map((t) => asGiven.includes(t.term) ? { term: t.term, how: "as_given", matched: 1 } : { term: t.term, how: t.how, matched: t.matched.length });
             excluded = r.excluded;
+            if (asGiven.length > 0) {
+              notes.push(`${asGiven.map((t) => `"${t}"`).join(", ")} ${asGiven.length === 1 ? "is" : "are"} not in the manifests of the frames read: passed to the effect as given, which selects what has that name in any frame (nothing, if it is not the whole name the renderer wrote).`);
+            }
+            const loose = read3.sampled ? r.terms.filter((t) => t.how === "part" || t.how === "contains") : [];
+            if (loose.length > 0) {
+              notes.push(`${loose.map((t) => `"${t.term}"`).join(", ")} matched by a word or a piece of the names in the frames read; for the whole name of an object that appears only in other frames, use match: 'exact'.`);
+            }
           }
           if (names.length === 0) return { ok: false, error: "nothing_selected", applied: false, message: "The exclusions leave nothing selected. Nothing was changed.", excluded };
           const output2 = args.output ?? "matte_only";
@@ -103082,10 +103954,10 @@ async function multiCompApply(args, ctx) {
 }
 function jobFileNotes(job, store) {
   if (store.error) {
-    return { job_file_error: store.error, job_file_note: "The job could not be written next to the project; it is kept in this server's memory only." };
+    return { job_file_error: store.error, job_file_note: `The job could not be written to ${jobsPath(job.project_path)}; it is kept in this server's memory only.` };
   }
   if (job.project_path === "<unsaved>") {
-    return { job_file_note: "The project is unsaved, so the job is kept in this server's memory only; save the project to keep it beside the .aep." };
+    return { job_file_note: `The project is unsaved, so the job is kept in this server's memory only; save the project to keep it in ${mcpRelative()}/ in the project's folder.` };
   }
   return {};
 }
@@ -103193,7 +104065,7 @@ var init_multicomp = __esm({
       return ALL_TOOLS2.find((t) => t.name === name);
     };
     lookupTool2 = registryLookup2;
-    sleep2 = (ms) => new Promise((resolve11) => setTimeout(resolve11, ms));
+    sleep2 = (ms) => new Promise((resolve12) => setTimeout(resolve12, ms));
     PROBE_NAME_LIMIT = 50;
     call = (ctx, fn, args, label2) => ctx.bridge.callHost(fn, args, { label: label2, mutates: false, toolName: "ae_multi_comp_apply" }).then((r) => r.result);
     bad3 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", applied: false, message, ...extra2 });
@@ -103219,11 +104091,11 @@ function defaultUiDir() {
   return path72.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     (0, import_node_child_process4.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = typeof stdout === "string" ? stdout.trim() : "";
-      if (err && !out) resolve11({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
-      else resolve11({ ok: true, stdout: out });
+      if (err && !out) resolve12({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
+      else resolve12({ ok: true, stdout: out });
     });
   });
 }
@@ -103286,7 +104158,7 @@ function runPowerShellScript2(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve11) => {
+  return new Promise((resolve12) => {
     (0, import_node_child_process4.execFile)(
       powershellExe(),
       fullArgs,
@@ -103298,11 +104170,11 @@ function runPowerShellScript2(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve11(outStr);
+          resolve12(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve11(
+        resolve12(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -104459,6 +105331,7 @@ var init_production = __esm({
     init_quarantine();
     init_call_context();
     init_receipts();
+    init_project_files();
     init_versions2();
     init_common();
     init_mutate();
@@ -104644,7 +105517,7 @@ var init_production = __esm({
       },
       {
         name: "ae_version_footage",
-        description: "Shot versioning. Reports which footage items have a newer version on disk (the last v<number> in the file name, or in the folder name for sequences in versioned folders), and with update swaps them to the latest (or a given version) in one undo group guarded by `expect`, keeping the item, so every comp using it follows. Image sequences are swapped as sequences. Each swap is logged in <project>.versions.json next to the .aep. dry_run shows the plan without touching AE. The read-back (a separate evalScript) checks each item now points at the new file. " + AGENT_SAFETY_GUIDANCE,
+        description: `Shot versioning. Reports which footage items have a newer version on disk (the last v<number> in the file name, or in the folder name for sequences in versioned folders), and with update swaps them to the latest (or a given version) in one undo group guarded by \`expect\`, keeping the item, so every comp using it follows. Image sequences are swapped as sequences. Each swap is logged in the .aep's folder in ${mcpRelative()}/<project>.versions.json (log_path in the result). dry_run shows the plan without touching AE. The read-back (a separate evalScript) checks each item now points at the new file. ` + AGENT_SAFETY_GUIDANCE,
         schema: AeVersionFootageSchema,
         handler: async (args, ctx) => {
           const files = (await ctx.bridge.callHost("footageFiles", { item_ids: args.item_ids }, { label: "ae_version_footage (files)", mutates: false, toolName: "ae_version_footage" })).result;
@@ -104938,8 +105811,8 @@ async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BU
   try {
     return await Promise.race([
       pending,
-      new Promise((resolve11) => {
-        budget = setTimeout(() => resolve11([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
+      new Promise((resolve12) => {
+        budget = setTimeout(() => resolve12([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
         budget.unref?.();
       })
     ]);
@@ -106286,6 +107159,9 @@ var init_receipts2 = __esm({
       "ae_screen_replace",
       "ae_screen_foreground",
       "ae_segment",
+      "ae_occluder_matte",
+      // With isolate_layers (the temporary comp); without it the tool reads only.
+      "ae_track_edges",
       "ae_cryptomatte_select",
       "ae_create_comp",
       "ae_project_items",
@@ -107461,8 +108337,8 @@ async function within2(ms, p) {
   try {
     return await Promise.race([
       p,
-      new Promise((resolve11) => {
-        timer = setTimeout(() => resolve11("late"), ms);
+      new Promise((resolve12) => {
+        timer = setTimeout(() => resolve12("late"), ms);
       })
     ]);
   } finally {
@@ -107812,15 +108688,15 @@ var AskStore = class {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve(null);
     if (e.answer) return Promise.resolve(e.answer);
-    return new Promise((resolve11) => {
+    return new Promise((resolve12) => {
       const waiter = (a) => {
         clearTimeout(timer);
-        resolve11(a);
+        resolve12(a);
       };
       const timer = setTimeout(() => {
         const i = e.waiters.indexOf(waiter);
         if (i >= 0) e.waiters.splice(i, 1);
-        resolve11(null);
+        resolve12(null);
       }, ms);
       e.waiters.push(waiter);
     });
@@ -108017,7 +108893,7 @@ function label(name) {
   return normalizeOcrLabel(name ?? "").trim();
 }
 function plain(name) {
-  return label(name).toLowerCase().replace(/[^a-z ]/g, "").trim();
+  return labelKey(label(name));
 }
 function letters(text) {
   return (text ?? "").toLowerCase().replace(/[^\p{L}]/gu, "");
@@ -108083,8 +108959,8 @@ var PopupCenter = class {
     let timer;
     await Promise.race([
       Promise.all([...this.pending]).then(() => void 0),
-      new Promise((resolve11) => {
-        timer = setTimeout(resolve11, maxMs);
+      new Promise((resolve12) => {
+        timer = setTimeout(resolve12, maxMs);
       })
     ]);
     if (timer) clearTimeout(timer);
@@ -108341,6 +109217,7 @@ var path76 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
+init_arg_issues();
 init_schema();
 init_common();
 init_registry();
@@ -108433,7 +109310,7 @@ ${AGENT_SAFETY_GUIDANCE}` : "");
       const parsed = member.tool.schema.safeParse(rest);
       if (!parsed.success) {
         throw new Error(
-          `Invalid arguments for ${spec.name} (action ${action}, as ${member.tool.name}): ${parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ")}`
+          `Invalid arguments for ${spec.name} (action ${action}, as ${member.tool.name}): ${formatArgIssues(parsed.error.issues)}`
         );
       }
       return member.tool.handler(parsed.data, ctx);
@@ -108483,6 +109360,7 @@ function listedTools() {
 
 // src/meta-tools.ts
 init_zod();
+init_arg_issues();
 
 // src/write-tools.ts
 init_schema();
@@ -108547,7 +109425,9 @@ var SIDE_EFFECTS = /* @__PURE__ */ new Set([
   // downloads and installs, or deletes, the segmentation runtime (never After Effects)
   "ae_captions_export",
   // writes (and may overwrite) a sidecar file
-  "ae_collect_report"
+  "ae_collect_report",
+  "ae_photoshop_fill"
+  // opens Photoshop on the user's screen and writes the filled still over the file
 ]);
 var READS_WITH_GUARD = /* @__PURE__ */ new Set(["ae_checkpoint_list", "ae_deliver_status"]);
 var ADDITIVE = /* @__PURE__ */ new Set([
@@ -108659,6 +109539,7 @@ function memberAnnotations(name) {
 }
 
 // src/tool-call.ts
+init_arg_issues();
 init_common();
 init_idempotency();
 init_registry();
@@ -109008,7 +109889,7 @@ async function callToolOnce(toolName, rawArgs, ctx, opts = {}) {
   const parsed = tool.schema.safeParse(rawArgs ?? {});
   const extra2 = toolName === "ae_run_jsx" ? runJsxFields(parsed.success ? parsed.data : rawArgs) : void 0;
   if (!parsed.success) {
-    const why = `Invalid arguments for ${toolName}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ")}`;
+    const why = `Invalid arguments for ${toolName}: ${formatArgIssues(parsed.error.issues)}`;
     const response = envelope(formatToolError(new Error(why)), toolName);
     usage({ ms: 0, ok: false, errorKind: "invalid_args", error: why }, extra2, response);
     return response;
@@ -110054,7 +110935,7 @@ async function callMetaTool(name, rawArgs, ctx, opts = {}) {
   const parsed = meta3.schema.safeParse(rawArgs ?? {});
   if (!parsed.success) {
     const unknown2 = parsed.error.issues.some((i) => i.code === "unrecognized_keys");
-    const why = (`Invalid arguments for ${meta3.name}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ")}` + (unknown2 ? ` ${meta3.unknownFieldHint}` : "")).slice(0, 600);
+    const why = (`Invalid arguments for ${meta3.name}: ${formatArgIssues(parsed.error.issues)}` + (unknown2 ? ` ${meta3.unknownFieldHint}` : "")).slice(0, 600);
     ctx.log?.("err", `tool ${meta3.name} failed (${Date.now() - started}ms): ${oneLine4(why, 200)}`);
     const response = formatToolError(new Error(why));
     recordUsage(ctx, { tool: meta3.name, ms: 0, ok: false, errorKind: "invalid_args", error: why, resultChars: resultCharsOf(response), toolset: opts.toolset, client: opts.client, via: meta3.name === "ae_invoke_tool" ? "ae_invoke_tool" : "direct" });
@@ -110837,8 +111718,8 @@ var PanelHost = class {
           try {
             blocking = await Promise.race([
               this.describeDialogs(),
-              new Promise((resolve11) => {
-                budget = setTimeout(() => resolve11([]), DESCRIBE_DIALOGS_BUDGET_MS);
+              new Promise((resolve12) => {
+                budget = setTimeout(() => resolve12([]), DESCRIBE_DIALOGS_BUDGET_MS);
               })
             ]);
           } catch {
@@ -110956,9 +111837,9 @@ function sendResponse(res, statusCode, headers, body) {
   res.end(body);
 }
 function readRequestBody(req) {
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     if (typeof req.on !== "function") {
-      resolve11("");
+      resolve12("");
       return;
     }
     const chunks = [];
@@ -110968,7 +111849,7 @@ function readRequestBody(req) {
       );
     });
     req.on("end", () => {
-      resolve11(Buffer.concat(chunks).toString("utf8"));
+      resolve12(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", (err) => {
       reject(err instanceof Error ? err : new Error(String(err)));
