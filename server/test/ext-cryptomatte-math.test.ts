@@ -89,8 +89,48 @@ describe("murmur3_32", () => {
     expect(murmur3_32(Buffer.alloc(1))).toBe(0x514e28b7);
     // A Redshift manifest's id for this name.
     expect(cryptoNameHash("SCENE_06.SCENE.DEVICE.Outer Shell.Screen")).toBe("4d6c3525");
+    // An id whose exponent bits are all 1 (murmur 7fc74713, a NaN) or all 0 (8071e77c, a denormal) has the lowest
+    // exponent bit flipped, as the Cryptomatte spec and the plug-in's HashName do.
+    expect(murmur3_32(Buffer.from("obj_213"))).toBe(0x7fc74713);
+    expect(cryptoNameHash("obj_213")).toBe("7f474713");
+    expect(murmur3_32(Buffer.from("obj_456"))).toBe(0x8071e77c);
+    expect(cryptoNameHash("obj_456")).toBe("80f1e77c");
   });
 });
+
+/**
+ * The ids the Cryptomatte plug-in selects for a selection text: a port of its quotedTokenize, deQuote,
+ * GetHashIfLiteral and HashName (fnord's ProEXR, src/aftereffects/Cryptomatte_AE.cpp). Its Update() swallows the
+ * tokenizer's throw with the selection already cleared, so a throw here is an empty selection in After Effects.
+ */
+function pluginSelects(selection: string): string[] {
+  const delims = ", ";
+  const tokens: string[] = [];
+  let i = 0;
+  let inQuotes = false;
+  while (i < selection.length && selection[i] !== '"' && delims.includes(selection[i])) i++;
+  let last = i;
+  while (i < selection.length) {
+    if (selection[i] === '"' && (i === 0 || selection[i - 1] !== "\\")) inQuotes = !inQuotes;
+    else if (!inQuotes && delims.includes(selection[i])) {
+      tokens.push(selection.slice(last, i));
+      last = i + 1;
+      while (last < selection.length && (selection[last] !== '"' || selection[last - 1] !== "\\") && delims.includes(selection[last])) last++;
+      i = last;
+      continue;
+    }
+    i++;
+  }
+  if (inQuotes) throw new Error("Quoted tokenize error.");
+  if (selection.length - last > 0) tokens.push(selection.slice(last));
+  return tokens.map((t) => {
+    const start = t[0] === '"' ? 1 : 0;
+    const end = t.length >= 2 && t[t.length - 1] === '"' && t[t.length - 2] !== "\\" ? t.length - 2 : t.length - 1;
+    const name = t.slice(start, end + 1).split('\\"').join('"');
+    const literal = name.length === 10 ? /^<([0-9a-fA-F]+)/.exec(name) : null;
+    return literal ? parseInt(literal[1], 16).toString(16).padStart(8, "0") : cryptoNameHash(name);
+  });
+}
 
 describe("EXR header", () => {
   it("reads the Cryptomatte layers, their manifests and rank channels", () => {
@@ -184,6 +224,17 @@ describe("picking names", () => {
 
   it("writes the plug-in's selection text: every name quoted, a quote in a name escaped", () => {
     expect(selectionText(["a b", 'say "hi"'])).toBe('"a b", "say \\"hi\\""');
+  });
+
+  it("writes a name ending in a backslash as the plug-in's id literal, so the plug-in keeps the whole selection (cryptomatte-1)", () => {
+    const names = ["Screen", "C:\\scenes\\prop\\", "a b, c", 'say "hi"', "back\\slash\\inside", 'q\\"', "x\\\\", "  padded  "];
+    const sel = selectionText(names);
+    expect(sel).toContain(`"Screen", <${cryptoNameHash("C:\\scenes\\prop\\")}>, "a b, c"`);
+    expect(sel.endsWith(`<${cryptoNameHash("x\\\\")}>, "  padded  "`)).toBe(true);
+    // The plug-in parses it without throwing and selects every object meant, each by its name's id.
+    expect(pluginSelects(sel)).toEqual(names.map(cryptoNameHash));
+    // The name quoted escapes its own closing quote: the plug-in's tokenizer throws, and nothing is selected.
+    expect(() => pluginSelects('"Screen", "C:\\scenes\\prop\\"')).toThrow("Quoted tokenize error.");
   });
 });
 
