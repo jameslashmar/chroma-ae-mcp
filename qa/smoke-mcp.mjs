@@ -2475,6 +2475,22 @@ async function main() {
   check("ae_comp_diff", (r.changed ?? []).length >= 1, `${(r.changed ?? []).length} changed`);
   r = await call("ae_snapshot_frame", { comp_id: COMP, time: 1, max_size: 320 });
   check("ae_snapshot_frame", r.ok && r.width === 320 && fs.existsSync(String(r.full_path)), `${r.width}x${r.height}`);
+
+  // The same frame in a 32 bpc project: AE's saveFrameToPng writes a tenth of each colour channel there (issue #25);
+  // the server multiplies it back, so the two grabs match. The project's depth is put back after.
+  {
+    const base = r.full_path;
+    const was = await call("ae_run_jsx", { label: "smoke: project to 32 bpc", mutates: true, expect, code: "var b = app.project.bitsPerChannel; app.project.bitsPerChannel = 32; return b;" });
+    const at32 = await call("ae_snapshot_frame", { comp_id: COMP, time: 1, max_size: 320 });
+    const cmp = at32.ok ? await call("ae_compare_frames", { a_path: String(base), b_path: String(at32.full_path) }) : null;
+    const diff = cmp?.pairs?.[0]?.mean_abs_diff;
+    check(
+      "ae_snapshot_frame (32 bpc: the frame keeps its brightness)",
+      at32.ok === true && typeof at32.range_restored === "string" && typeof diff === "number" && diff < 0.03,
+      `mean_abs_diff ${diff}, restored ${typeof at32.range_restored === "string"}, project was ${was.result} bpc`
+    );
+    await call("ae_run_jsx", { label: "smoke: project depth back", mutates: true, expect, code: `app.project.bitsPerChannel = ${typeof was.result === "number" ? was.result : 8}; return app.project.bitsPerChannel;` });
+  }
   r = await call("ae_compare_frames", { comp_id: COMP, times: [0, 1.5] });
   check("ae_compare_frames", !r.__isError && !r.__error, "two frames compared");
   r = await call("ae_contact_sheet", { comp_id: COMP, count: 6 });
