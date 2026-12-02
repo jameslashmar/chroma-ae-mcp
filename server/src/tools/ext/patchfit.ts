@@ -874,7 +874,8 @@ export interface HostInfo {
      */
     comp_scale?: { x: number; y: number; keyed: boolean; pinned: boolean; pin_scale?: number; pin_keyed?: boolean };
   };
-  hidden: Array<{ index: number; id: number; name: string }>;
+  /** hide_layers as found; enabled and has_video say whether the render switches it off. */
+  hidden: Array<{ index: number; id: number; name: string; enabled?: boolean; has_video?: boolean }>;
   show: Array<{ index: number; id: number }>;
   show_truncated?: boolean;
   total_layers: number;

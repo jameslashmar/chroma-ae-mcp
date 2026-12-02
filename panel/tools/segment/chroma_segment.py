@@ -5,7 +5,7 @@ there is one). The MCP server (server/src/segment/worker.ts) starts it as a resi
 
     python -I chroma_segment.py probe                               one JSON line: python, torch, device, GPU, models
     python -I chroma_segment.py fetch --model large [--revision SHA]    a model's weights into HF_HOME (JSON lines)
-    python -I chroma_segment.py selftest [--model NAME]              a synthetic clip: {"ok", "iou"}; ok needs iou >= 0.9
+    python -I chroma_segment.py selftest [--model NAME]              a synthetic clip: {"ok", "iou", ...} (see cmd_selftest)
     python -I chroma_segment.py serve [--idle 600]                   the resident worker (JSON lines on stdin and stdout)
     python -I chroma_segment.py run --job JOB.json [--frames DIR]    one job, for debugging (the serve job format)
 
@@ -67,11 +67,15 @@ MODEL_IDS = {
     "base-plus": "facebook/sam2.1-hiera-base-plus",
     "large": "facebook/sam2.1-hiera-large",
 }
-DEFAULT_MODEL = {"cuda": "large", "mps": "base-plus", "cpu": "tiny"}
+# The model a job uses when it names none: large on every device. A smaller one (faster, rougher edges) only when
+# the job asks for it; on a CPU large takes about 8.9 s a frame, tiny 3.4 s.
+DEFAULT_MODEL = "large"
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$")
 FRAME_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 # A name or id goes into file and folder names: nothing a path or Windows would read as special.
 SAFE_NAME = re.compile(r'^[^\\/:*?"<>|\x00-\x1f]{1,80}$')
+# Names Windows refuses for a file or folder whatever the extension: its devices.
+WINDOWS_DEVICE = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$", re.I)
 
 MAX_OBJECTS = 16
 MAX_PROMPTS_PER_OBJECT = 64
@@ -98,9 +102,19 @@ POP_FLOOR = 1.0
 # Flagged frames this close together are one stretch: one review tile, one line in the result.
 STRETCH_GAP = 5
 FAINT_LOGIT = 2.0
-FLAG_ORDER = ("gap", "jump", "pop_spike", "faint", "edge_of_frame")
+FLAG_ORDER = ("gap", "jump", "pop_spike", "faint", "islands", "edge_of_frame")
 # edge_of_frame only says where the object is; it is not a fault, so it never picks a review tile.
-FAULT_FLAGS = ("gap", "jump", "pop_spike", "faint")
+FAULT_FLAGS = ("gap", "jump", "pop_spike", "faint", "islands")
+
+# Cleaning (the job's "clean", on by default): a part of the matte (an 8-connected region of p >= CUT, with the
+# faint pixels nearest to it) is kept only when SAM is sure of some of it, its peak p >= CLEAN_PEAK; the object's
+# largest part always stays on a frame where it is present. Measured on the HCW tuning plates: the background SAM
+# is unsure of (cars and window frames beside the object) peaks at 0.23-0.64; real parts at 0.97-1.0, two small
+# slivers seen between fingers at 0.71 and 0.72.
+CLEAN_PEAK = 0.8
+# "islands" flags a frame whose dropped area (p >= CUT) is worth a person's look: as large as a jump has to be.
+ISLANDS_MIN_SHARE = JUMP_MIN_AREA_SHARE
+ISLANDS_MIN_PX = 64
 
 PNG_LEVEL = 3
 PROGRESS_EVERY_S = 0.25
@@ -217,20 +231,51 @@ def resolve_repo(model):
     raise JobError("bad_request", "model must be one of %s or a Hugging Face repo id, not %r" % (", ".join(MODEL_IDS), name))
 
 
+MODEL_FILES = ("config.json", "model.safetensors", "processor_config.json")
+
+
 def model_cached(repo, revision=None):
-    """True when the weights and configs are in the local cache (no network)."""
+    """True when the weights and configs are in the local cache (no network): at that revision, or with none at main
+    or else any complete snapshot (weights fetched at a pinned revision leave no refs/main)."""
     try:
         from huggingface_hub import try_to_load_from_cache
     except Exception:
         return False
-    for f in ("config.json", "model.safetensors", "processor_config.json"):
+    for f in MODEL_FILES:
         try:
             r = try_to_load_from_cache(repo, f, revision=revision)
         except Exception:
-            return False
+            r = None
         if not isinstance(r, str) or not os.path.isfile(r):
-            return False
+            return revision is None and cached_snapshot(repo) is not None
     return True
+
+
+def cached_snapshot(repo):
+    """The commit of a complete snapshot of repo in the local cache, or None; the newest when there are several."""
+    try:
+        from huggingface_hub import constants
+
+        root = os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"), "snapshots")
+        found = [(os.path.getmtime(os.path.join(root, d)), d) for d in os.listdir(root) if all(os.path.isfile(os.path.join(root, d, f)) for f in MODEL_FILES)]
+    except Exception:
+        return None
+    return max(found)[1] if found else None
+
+
+def load_revision(repo, revision):
+    """The revision to load offline: the one asked for; else main when the cache has it, else a cached snapshot."""
+    if revision:
+        return revision
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        r = try_to_load_from_cache(repo, "config.json")
+        if isinstance(r, str) and os.path.isfile(r):
+            return None
+    except Exception:
+        pass
+    return cached_snapshot(repo)
 
 
 def pick_device(torch):
@@ -327,7 +372,7 @@ def probe_info():
         except Exception as e:
             info["gpu_error"] = str(e)
     info["bf16"] = bf16_ok(torch) if cuda else False
-    info["default_model"] = DEFAULT_MODEL[device]
+    info["default_model"] = DEFAULT_MODEL
     info["models"] = {name: model_cached(repo) for name, repo in MODEL_IDS.items()}
     return info
 
@@ -499,8 +544,12 @@ def _int(v, what):
 
 
 def validate_job(job, n_frames):
-    """The segment request, checked and normalised. Prompts on one object's same frame are merged (a frame's inputs
-    replace each other: the first box stays, the points add up)."""
+    """The segment request, checked and normalised.
+
+    An object's first prompt starts its track (a box or an object point). Every later one is a correction on another
+    frame: it refines the mask the track has there, so a background click alone is enough to cut a leak off. Prompts
+    on one object's same frame are merged (a frame's inputs replace each other: the first box stays, the points add
+    up); the result's prompts are the first one, then the corrections in frame order."""
     if not isinstance(job, dict):
         raise JobError("bad_request", "the job is not an object")
     objs = job.get("objects")
@@ -520,7 +569,7 @@ def validate_job(job, n_frames):
             raise JobError("bad_request", "object id %d is given twice" % oid)
         seen_ids.add(oid)
         name = str(o.get("name") or "obj%d" % oid)
-        if not SAFE_NAME.match(name) or name.strip() in (".", "..") or name != name.strip():
+        if not SAFE_NAME.match(name) or name != name.strip() or name.endswith(".") or WINDOWS_DEVICE.match(name):
             raise JobError("bad_request", "object name %r cannot be a file name" % name)
         if name.lower() in seen_names:
             raise JobError("bad_request", "object name %r is given twice" % name)
@@ -564,8 +613,10 @@ def validate_job(job, n_frames):
                 if v not in (0, 1):
                     raise JobError("bad_request", "%s.labels must be 0 (background) or 1 (object)" % where)
                 labs.append(v)
-            if box is None and 1 not in labs:
-                raise JobError("bad_request", "%s needs a box or at least one object point" % where)
+            if j == 0 and box is None and 1 not in labs:
+                raise JobError("bad_request", "%s needs a box or at least one object point (the first prompt starts the track)" % where)
+            if box is None and not points:
+                raise JobError("bad_request", "%s needs a box or a point" % where)
             if f in by_frame:
                 q = by_frame[f]
                 if q["box"] is None:
@@ -574,7 +625,8 @@ def validate_job(job, n_frames):
                 q["labels"].extend(labs)
             else:
                 by_frame[f] = {"frame": f, "box": box, "points": points, "labels": labs}
-        out_objs.append({"id": oid, "name": name, "prompts": sorted(by_frame.values(), key=lambda q: q["frame"])})
+        entries = list(by_frame.values())
+        out_objs.append({"id": oid, "name": name, "prompts": entries[:1] + sorted(entries[1:], key=lambda q: q["frame"])})
     outputs = job.get("outputs") or []
     if not isinstance(outputs, list):
         raise JobError("bad_request", "outputs must be a list")
@@ -613,6 +665,27 @@ def validate_job(job, n_frames):
     device = job.get("device")
     if device is not None and device not in ("cuda", "mps", "cpu"):
         raise JobError("bad_request", "device must be cuda, mps or cpu")
+    # clean: true or absent (the default), false, or {"peak": p, "lo": l}. A part is a region of p > lo, the matte's
+    # own lo unless given (the lowest of the matte outputs').
+    clean = job.get("clean", True)
+    if clean is True or clean is None:
+        clean = {}
+    if clean is False:
+        clean_spec = None
+    elif isinstance(clean, dict):
+        peak = _num(clean.get("peak", CLEAN_PEAK), "clean.peak")
+        if not (0.0 < peak <= 1.0):
+            raise JobError("bad_request", "clean.peak must be above 0 and at most 1")
+        if clean.get("lo") is not None:
+            lo = _num(clean["lo"], "clean.lo")
+            if not (0.0 <= lo < peak):
+                raise JobError("bad_request", "clean.lo must be at least 0 and below clean.peak")
+        else:
+            los = [o["lo"] for o in out_specs if o["kind"] == "matte_rgba"]
+            lo = min(los) if los else MATTE_LO
+        clean_spec = {"peak": peak, "lo": lo}
+    else:
+        raise JobError("bad_request", 'clean must be true, false or {"peak": p}')
     return {
         "objects": out_objs,
         "outputs": out_specs,
@@ -622,6 +695,7 @@ def validate_job(job, n_frames):
         "model": job.get("model"),
         "revision": job.get("revision"),
         "device": device,
+        "clean": clean_spec,
     }
 
 
@@ -693,6 +767,437 @@ def _bbox_of(rows, cols):
     return torch.stack([x0, y0, x1, y1], 1)
 
 
+# ---------- parts of a matte ----------
+
+
+def _max3x3(a):
+    """The largest value in each pixel's 3x3 neighbourhood of an int64 H x W tensor of values below 2**24: one
+    max-pool in float32 (exact there), else four maxima of shifted views."""
+    import torch
+    import torch.nn.functional as F
+
+    if a.numel() < (1 << 24):
+        return F.max_pool2d(a.to(torch.float32)[None, None], 3, 1, 1)[0, 0].to(torch.int64)
+
+    r = a.clone()
+    r[:, 1:] = torch.maximum(r[:, 1:], a[:, :-1])
+    r[:, :-1] = torch.maximum(r[:, :-1], a[:, 1:])
+    c = r.clone()
+    c[1:, :] = torch.maximum(c[1:, :], r[:-1, :])
+    c[:-1, :] = torch.maximum(c[:-1, :], r[1:, :])
+    return c
+
+
+def label_parts(on):
+    """The 8-connected parts of a bool H x W tensor, on its own device: (labels, rounds). labels is int64 H x W, the
+    same value on every pixel of a part (the flat index of its last pixel in row order) and -1 off the mask.
+
+    Hooking and pointer jumping over whole-image tensor operations (Shiloach-Vishkin style): a pixel hooks the label
+    it points at to the largest label next to it, then every pixel points at what its label points at. Labels only
+    grow and always name a pixel of the same part, so the loop ends with one label a part; it takes a few rounds per
+    doubling of a part's length, not one round per pixel of it, and needs no cv2 or scipy."""
+    import torch
+
+    h, w = on.shape
+    n = h * w
+    flat = on.reshape(-1)
+    off = torch.full((n,), -1, dtype=torch.int64, device=on.device)
+    lab = torch.where(flat, torch.arange(n, dtype=torch.int64, device=on.device), off)
+    sink = torch.full((1,), -1, dtype=torch.int64, device=on.device)
+    rounds = 0
+    while True:
+        nb = torch.where(flat, _max3x3(lab.view(h, w)).reshape(-1), off)
+        up = nb > lab
+        if not bool(up.any()):
+            return lab.view(h, w), rounds
+        rounds += 1
+        # hook: what a pixel's label points at takes the largest label next to the pixel (n: a slot nobody reads)
+        ext = torch.cat([lab, sink])
+        ext.scatter_reduce_(0, torch.where(up, lab, n), torch.where(up, nb, -1), reduce="amax", include_self=True)
+        lab = torch.maximum(ext[:n], nb)
+        for _ in range(2):
+            lab = torch.where(flat, lab.gather(0, lab.clamp(min=0)), off)
+
+
+class _TorchParts(object):
+    """The steps of clean_parts on a GPU (CUDA, MPS): whole-image tensor operations."""
+
+    def bbox(self, m):
+        ys = m.any(1).nonzero()
+        if ys.numel() == 0:
+            return None
+        xs = m.any(0).nonzero()
+        return int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
+
+    def dilate(self, a):
+        import torch.nn.functional as F
+
+        return F.max_pool2d(a[None, None].to(self.half(a)), 3, 1, 1)[0, 0] > 0
+
+    def half(self, a):
+        import torch
+
+        return torch.float16 if a.device.type in ("cuda", "mps") else torch.float32
+
+    def same(self, a, b):
+        return bool(a.eq(b).all())
+
+    # Reconstruction in half floats: a step is a max-pool and a product, two kernels (as bools it took four).
+    def reconstruct(self, seed, mask, chunk):
+        import torch.nn.functional as F
+
+        h, w = mask.shape
+        m = mask.to(self.half(mask)).view(1, 1, h, w)
+        k = (seed & mask).to(m.dtype).view(1, 1, h, w)
+        while True:
+            before = k
+            for _ in range(chunk):
+                k = F.max_pool2d(k, 3, 1, 1).mul_(m)
+            if bool(k.eq(before).all()):
+                return k[0, 0] > 0
+
+    def grow_apart(self, keep, drop, mask, chunk):
+        import torch.nn.functional as F
+
+        h, w = mask.shape
+        m = mask.to(self.half(mask)).view(1, 1, h, w)
+        kf = keep.to(m.dtype).view(1, 1, h, w)
+        df = drop.to(m.dtype).view(1, 1, h, w)
+        while True:
+            k0, d0 = kf, df
+            for _ in range(chunk):
+                kf = F.max_pool2d(kf, 3, 1, 1).mul_(m).mul_(1 - df)
+                df = F.max_pool2d(df, 3, 1, 1).mul_(m).mul_(1 - kf)
+            if bool(kf.eq(k0).all()) and bool(df.eq(d0).all()):
+                return kf[0, 0] > 0
+
+    def count(self, m):
+        return int(m.sum())
+
+    def label(self, on):
+        return label_parts(on)
+
+    def stats(self, lab, pv, n):
+        import torch
+
+        key = torch.where(lab >= 0, lab, n).reshape(-1)
+        area = torch.zeros(n + 1, dtype=torch.int64, device=pv.device).scatter_add_(0, key, torch.ones_like(key))
+        cut = torch.zeros(n + 1, dtype=torch.int64, device=pv.device).scatter_add_(0, key, (pv >= CUT).to(torch.int64))
+        top = torch.zeros(n + 1, dtype=pv.dtype, device=pv.device).scatter_reduce_(0, key, pv, reduce="amax", include_self=True)
+        area[n] = 0
+        return key, area, cut, top
+
+    def flat(self, a):
+        return a.reshape(-1)
+
+    def where0(self, m, v):
+        import torch
+
+        return torch.where(m, v, torch.zeros_like(v))
+
+    def argmax(self, v):
+        return int(v.argmax())
+
+    def vmax(self, v):
+        return float(v.max())
+
+
+class _NumpyParts(_TorchParts):
+    """The same steps on the CPU, in numpy: torch's CPU kernels for these took 100 times longer here."""
+
+    def bbox(self, m):
+        ys = m.any(1).nonzero()[0]
+        if ys.size == 0:
+            return None
+        xs = m.any(0).nonzero()[0]
+        return int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
+
+    def dilate(self, a):
+        r = a.copy()
+        r[:, 1:] |= a[:, :-1]
+        r[:, :-1] |= a[:, 1:]
+        c = r.copy()
+        c[1:, :] |= r[:-1, :]
+        c[:-1, :] |= r[1:, :]
+        return c
+
+    def same(self, a, b):
+        import numpy as np
+
+        return bool(np.array_equal(a, b))
+
+    def reconstruct(self, seed, mask, chunk):
+        return _reconstruct_bool(self, seed, mask, chunk)
+
+    def grow_apart(self, keep, drop, mask, chunk):
+        return _grow_apart_bool(self, keep, drop, mask, chunk)
+
+    def count(self, m):
+        import numpy as np
+
+        return int(np.count_nonzero(m))
+
+    def label(self, on):
+        return label_parts_np(on)
+
+    def stats(self, lab, pv, n):
+        import numpy as np
+
+        key = np.where(lab >= 0, lab, n).reshape(-1)
+        area = np.bincount(key, minlength=n + 1).astype(np.int64)
+        cut = np.bincount(key, weights=(pv >= CUT), minlength=n + 1).astype(np.int64)
+        top = np.zeros(n + 1, pv.dtype)
+        np.maximum.at(top, key, pv)
+        area[n] = 0
+        return key, area, cut, top
+
+    def where0(self, m, v):
+        import numpy as np
+
+        return np.where(m, v, 0)
+
+
+def reconstruct(ops, seed, mask, chunk=4):
+    """The pixels of `mask` 8-connected to `seed` within it (geodesic reconstruction): grow by a pixel, keep inside
+    the mask, until nothing changes (checked every `chunk` steps)."""
+    return ops.reconstruct(seed, mask, chunk)
+
+
+def _reconstruct_bool(ops, seed, mask, chunk):
+    k = seed & mask
+    while True:
+        before = k
+        for _ in range(chunk):
+            k = ops.dilate(k) & mask
+        if ops.same(k, before):
+            return k
+
+
+def label_parts_np(on):
+    """label_parts in numpy, for the CPU."""
+    import numpy as np
+
+    h, w = on.shape
+    n = h * w
+    flat = on.reshape(-1)
+    lab = np.where(flat, np.arange(n, dtype=np.int64), -1)
+    rounds = 0
+    while True:
+        g = lab.reshape(h, w)
+        r = g.copy()
+        np.maximum(r[:, 1:], g[:, :-1], out=r[:, 1:])
+        np.maximum(r[:, :-1], g[:, 1:], out=r[:, :-1])
+        c = r.copy()
+        np.maximum(c[1:], r[:-1], out=c[1:])
+        np.maximum(c[:-1], r[1:], out=c[:-1])
+        nb = np.where(flat, c.reshape(-1), -1)
+        up = nb > lab
+        if not up.any():
+            return lab.reshape(h, w), rounds
+        rounds += 1
+        ext = np.append(lab, -1)
+        np.maximum.at(ext, np.where(up, lab, n), np.where(up, nb, -1))
+        lab = np.maximum(ext[:n], nb)
+        for _ in range(2):
+            lab = np.where(flat, lab[np.maximum(lab, 0)], -1)
+
+
+def grow_apart(keep, drop, mask, ops, chunk=4):
+    """Splits `mask` between two seeds by geodesic distance: both grow a pixel at a time inside the mask, `keep` first
+    (it wins a tie). Returns keep's share; what neither reaches is in neither."""
+    return ops.grow_apart(keep, drop, mask, chunk)
+
+
+def _grow_apart_bool(ops, keep, drop, mask, chunk):
+    while True:
+        k0, d0 = keep, drop
+        for _ in range(chunk):
+            keep = ops.dilate(keep) & mask & ~drop
+            drop = ops.dilate(drop) & mask & ~keep
+        if ops.same(keep, k0) and ops.same(drop, d0):
+            return keep
+
+
+def clean_parts(prob, present, lo, peak, cut=CUT):
+    """Removes, in place, what SAM is unsure of from each object's probability (prob: k x H x W, on its device).
+
+    A part is an 8-connected region of p >= cut (the matte's 50% point: what is seen of it); one whose highest p is
+    below `peak` is removed, except the object's largest part on a frame where it is present (present: k bools). The
+    faint pixels around (lo < p < cut) go with the part they are nearest to inside p > lo, and those near no part go.
+    Parts are not cut at lo: measured on the HCW U-Haul plate, the unsure islands beside the woman's head touch her
+    through faint pixels (p 0.05-0.2), so at lo almost nothing came apart.
+
+    The sure parts are found by reconstruction from the pixels of p >= peak within p >= cut: a few whole-image steps.
+    Only what that leaves is labelled into parts. The largest part: an unsure one stays when it is larger than every
+    part kept; the kept parts are labelled for that only when it is above a 64th of all that is kept (below, 64 kept
+    parts could not all be smaller).
+
+    Returns (per object None or {"parts" (removed parts of p >= cut), "px" (pixels of p > lo removed), "area" (pixels
+    of p >= cut removed), "peak" (the highest p removed), "box" (the largest removed part's [x0, y0, x1, y1] in frame
+    pixels)}, the most label rounds)."""
+    on_cpu = prob.device.type == "cpu"
+    ops = _NumpyParts() if on_cpu else _TorchParts()
+    cut = max(cut, lo)
+    out = []
+    rounds = 0
+    for j in range(prob.shape[0]):
+        p = prob[j].numpy() if on_cpu else prob[j]  # numpy shares the tensor's memory: the fill below is in place
+        sup = p > lo
+        box = ops.bbox(sup)
+        if box is None:
+            out.append(None)
+            continue
+        y0, y1, x0, x1 = box
+        pc = p[y0:y1, x0:x1]
+        sc = sup[y0:y1, x0:x1]
+        core = pc >= cut
+        sure = reconstruct(ops, pc >= peak, core)
+        rest = core & ~sure
+        parts = 0
+        gone_core = None
+        wbox = None
+        rb = ops.bbox(rest)
+        if rb is not None:
+            # the unsure parts, labelled in the box of what is left
+            ry0, ry1, rx0, rx1 = rb
+            sub = rest[ry0:ry1, rx0:rx1]
+            lab, r1 = ops.label(sub)
+            rounds = max(rounds, r1)
+            n = (ry1 - ry0) * (rx1 - rx0)
+            key, area, cutn, top = ops.stats(lab, ops.flat(pc[ry0:ry1, rx0:rx1]), n)
+            big = ops.argmax(area)
+            a_big = int(area[big])
+            kept_px = ops.count(sure)
+            keep_big = False
+            if present[j]:
+                if kept_px == 0 or a_big > kept_px:
+                    keep_big = True
+                elif a_big * 64 > kept_px:
+                    klab, r2 = ops.label(sure)
+                    rounds = max(rounds, r2)
+                    _, karea, _, _ = ops.stats(klab, ops.flat(pc), sure.shape[0] * sure.shape[1])
+                    keep_big = a_big > int(karea.max())
+            gone = area > 0
+            if keep_big:
+                gone[big] = False
+            parts = ops.count(gone)
+            if parts:
+                gsub = gone[key].reshape(sub.shape)
+                gone_core = core & False
+                gone_core[ry0:ry1, rx0:rx1] = gsub
+                sure = core & ~gone_core
+                worst = ops.argmax(ops.where0(gone, area))
+                wy0, wy1, wx0, wx1 = ops.bbox((key == worst).reshape(sub.shape))
+                wbox = [x0 + rx0 + wx0, y0 + ry0 + wy0, x0 + rx0 + wx1, y0 + ry0 + wy1]
+            else:
+                sure = core
+        if gone_core is None:
+            keep = reconstruct(ops, sure, sc)
+        else:
+            keep = grow_apart(sure, gone_core, sc, ops)
+        drop = sc & ~keep
+        if not ops.count(drop):
+            out.append(None)
+            continue
+        px = ops.count(drop)
+        area_cut = ops.count(drop & core)
+        top_p = ops.vmax(ops.where0(drop, pc))
+        pc[drop] = 0.0
+        if wbox is None:
+            dy0, dy1, dx0, dx1 = ops.bbox(drop)
+            wbox = [x0 + dx0, y0 + dy0, x0 + dx1, y0 + dy1]
+        out.append({"parts": parts, "px": px, "area": area_cut, "peak": round(top_p, 3), "box": wbox})
+    return out, rounds
+
+
+# ---------- prompts and corrections ----------
+
+
+def prompt_kwargs(p, sx, sy):
+    """A prompt as add_inputs_to_inference_session takes it, scaled from the prompts' pixels to the frames'."""
+    kw = {}
+    if p["points"]:
+        kw["input_points"] = [[[[x * sx, y * sy] for x, y in p["points"]]]]
+        kw["input_labels"] = [[list(p["labels"])]]
+    if p["box"] is not None:
+        x0, y0, x1, y1 = p["box"]
+        kw["input_boxes"] = [[[x0 * sx, y0 * sy, x1 * sx, y1 * sy]]]
+    return kw
+
+
+def _refine_api(model):
+    """True when this transformers lets a click refine a tracked frame's mask the way SAM 2's own predictor does
+    (add_new_points_or_box on a tracked frame): _run_single_frame_inference takes prev_sam_mask_logits, and
+    _batch_encode_memories exists. Its public forward on such a frame uses the memory but drops the frame's mask."""
+    import inspect
+
+    try:
+        params = inspect.signature(model._run_single_frame_inference).parameters
+        return callable(getattr(model, "_batch_encode_memories", None)) and "prev_sam_mask_logits" in params and "point_inputs" in params
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def correct_on_track(model, proc, session, obj_id, p, kw, private):
+    """A correction on a frame the first pass has tracked: the clicks (and box) refine the mask the track has there.
+
+    "refined": as SAM 2's predictor does with a click on a tracked frame, the frame runs with its memory (the
+    conditioning frames and the frames before it in its tracked direction) and its current mask logits as the mask
+    prompt next to the clicks; the output becomes a conditioning frame, its memory encoded as a clicked frame's.
+    transformers' forward does not pass the mask (prev_sam_mask_logits), so this calls the model's own step.
+    "memory": the fallback through the public forward when that step is not there: the clicks with the memory but
+    without the frame's mask; the output is then made a conditioning frame."""
+    idx = session.obj_id_to_idx(obj_id)
+    f = p["frame"]
+    proc.add_inputs_to_inference_session(inference_session=session, frame_idx=f, obj_ids=obj_id, **kw)
+    tracked = session.frames_tracked_per_obj[idx].get(f)
+    reverse = bool(tracked.get("reverse")) if tracked else False
+    od = session.output_dict_per_obj[idx]
+    prev = od["non_cond_frame_outputs"].get(f)
+    if prev is None:
+        prev = od["cond_frame_outputs"].get(f)
+    how = None
+    if private and tracked is not None and prev is not None and prev.get("pred_masks") is not None:
+        try:
+            logits = prev["pred_masks"].to(session.inference_device).clamp(-32.0, 32.0)
+            out = model._run_single_frame_inference(
+                inference_session=session,
+                frame_idx=f,
+                obj_idx=idx,
+                batch_size=1,
+                is_init_cond_frame=False,
+                point_inputs=session.point_inputs_per_obj[idx][f],
+                mask_inputs=None,
+                reverse=reverse,
+                prev_sam_mask_logits=logits,
+            )
+            session.obj_with_new_inputs = [i for i in session.obj_with_new_inputs if i != obj_id]
+            od["non_cond_frame_outputs"].pop(f, None)
+            session.store_output(idx, f, output_value=out, is_conditioning_frame=True)
+            model._batch_encode_memories(
+                inference_session=session,
+                frame_idx=f,
+                objects_needing_memory_encoding=[idx],
+                high_res_masks_for_memory=[out["high_res_masks"]],
+                object_score_logits_for_memory=[out["object_score_logits"]],
+                is_mask_from_pts_per_obj=[True],
+            )
+            how = "refined"
+        except (TypeError, KeyError, AttributeError) as e:
+            log("correction at frame %d: the refining step failed (%s); the public path instead" % (f, e))
+            session.obj_with_new_inputs = [obj_id]
+    if how is None:
+        model(inference_session=session, frame_idx=f, reverse=reverse)
+        out = od["non_cond_frame_outputs"].pop(f, None)
+        if out is not None:
+            od["cond_frame_outputs"][f] = out
+        how = "memory" if tracked is not None else "new"
+    o = od["cond_frame_outputs"].get(f)
+    if o is not None:
+        o.pop("high_res_masks", None)
+    return how
+
+
 def run_job(engine, job, emit, cancel):
     """Runs one segment job. emit(event dict) reports progress; cancel is a threading.Event checked at every frame.
     Returns the final result's fields; raises JobError (Cancelled included)."""
@@ -710,12 +1215,12 @@ def run_job(engine, job, emit, cancel):
         raise JobError("import_failed", "torch could not be imported: %s" % e)
     progress = Progress(emit)
     device = spec["device"] or pick_device(torch)
-    model_name = spec["model"] or DEFAULT_MODEL[device]
+    model_name = spec["model"] or DEFAULT_MODEL
     repo = resolve_repo(model_name)
     dtype = pick_dtype(torch, device)
     objects = spec["objects"]
     progress("load", 0, 1, force=True)
-    load_s, reused = engine.ensure(torch, repo, spec["revision"], device, dtype)
+    load_s, reused = engine.ensure(torch, repo, load_revision(repo, spec["revision"]), device, dtype)
     progress("load", 1, 1, force=True)
     model, proc = engine.model, engine.proc
     W, H = frame_size(paths[0])
@@ -743,35 +1248,79 @@ def run_job(engine, job, emit, cancel):
     writer = ThreadPoolExecutor(max_workers=4, thread_name_prefix="write")
     pending = []
     rows = {o["id"]: {} for o in objects}
-    t_prompt = t_prop = t_write = t_model = t_post = 0.0
+    t_prompt = t_refine = t_prop = t_write = t_model = t_post = t_clean = 0.0
+    clean_spec = spec["clean"]
+    fixes = [(obj, p) for obj in objects for p in obj["prompts"][1:]]
+    corrections = []
+    pass1_frames = 0
+    label_rounds = 0
+
+    def drop_highres(f):
+        for od in session.output_dict_per_obj.values():
+            for key in ("cond_frame_outputs", "non_cond_frame_outputs"):
+                o = od[key].get(f)
+                if o is not None:
+                    o.pop("high_res_masks", None)
+
     try:
         with torch.inference_mode():
-            # ---- prompts: each object's inputs on its frame, and that frame run at once (obj_with_new_inputs is
-            # overwritten by every add_inputs call, so add -> run, one object and frame at a time)
+            # ---- prompts: each object's first prompt on its frame, and that frame run at once (obj_with_new_inputs
+            # is overwritten by every add_inputs call, so add -> run, one object at a time)
             t0 = time.perf_counter()
-            total_p = sum(len(o["prompts"]) for o in objects)
-            k = 0
+            progress("prompt", 0, len(objects), force=True)
             prompt_frames = []
-            progress("prompt", 0, total_p, force=True)
-            for obj in objects:
-                for p in obj["prompts"]:
-                    if cancel.is_set():
-                        raise Cancelled()
-                    kw = {}
-                    if p["points"]:
-                        kw["input_points"] = [[[[x * sx, y * sy] for x, y in p["points"]]]]
-                        kw["input_labels"] = [[list(p["labels"])]]
-                    if p["box"] is not None:
-                        x0, y0, x1, y1 = p["box"]
-                        kw["input_boxes"] = [[[x0 * sx, y0 * sy, x1 * sx, y1 * sy]]]
-                    proc.add_inputs_to_inference_session(inference_session=session, frame_idx=p["frame"], obj_ids=obj["id"], **kw)
-                    model(inference_session=session, frame_idx=p["frame"])
-                    prompt_frames.append(p["frame"])
-                    k += 1
-                    progress("prompt", k, total_p)
+            for k, obj in enumerate(objects):
+                if cancel.is_set():
+                    raise Cancelled()
+                p = obj["prompts"][0]
+                proc.add_inputs_to_inference_session(inference_session=session, frame_idx=p["frame"], obj_ids=obj["id"], **prompt_kwargs(p, sx, sy))
+                model(inference_session=session, frame_idx=p["frame"])
+                prompt_frames.append(p["frame"])
+                progress("prompt", k + 1, len(objects))
             if cuda:
                 torch.cuda.synchronize()
             t_prompt = time.perf_counter() - t0
+
+            # ---- corrections: each refines the mask the track already has on its frame. A first pass tracks from
+            # the first prompts to the farthest correction (no output), each correction is then added to its frame
+            # with that frame's mask, its memory and its tracked direction, as SAM 2's own predictor does with a
+            # click on a tracked frame, and becomes a conditioning frame; the propagation below starts afresh.
+            if fixes:
+                t0 = time.perf_counter()
+                first = min(prompt_frames)
+                after = [p["frame"] for _, p in fixes if p["frame"] >= first]
+                before = [p["frame"] for _, p in fixes if p["frame"] < first]
+                legs = []
+                if after:
+                    legs.append((False, max(after) - first))
+                if before:
+                    legs.append((True, first - min(before)))
+                total_r = sum(k + 1 for _, k in legs) + len(fixes)
+                done_r = 0
+                progress("refine", 0, total_r, force=True)
+                for reverse, k in legs:
+                    for out in model.propagate_in_video_iterator(session, start_frame_idx=first, max_frame_num_to_track=k, reverse=reverse):
+                        drop_highres(out.frame_idx)
+                        if cancel.is_set():
+                            raise Cancelled()
+                        done_r += 1
+                        pass1_frames += 1
+                        progress("refine", done_r, total_r)
+                private = _refine_api(model)
+                for obj, p in sorted(fixes, key=lambda t: t[1]["frame"]):
+                    how = correct_on_track(model, proc, session, obj["id"], p, prompt_kwargs(p, sx, sy), private)
+                    corrections.append({"object": obj["id"], "frame": p["frame"], "how": how})
+                    prompt_frames.append(p["frame"])
+                    done_r += 1
+                    progress("refine", done_r, total_r)
+                # the second pass starts from the conditioning frames alone
+                for idx in list(session.output_dict_per_obj):
+                    session.output_dict_per_obj[idx]["non_cond_frame_outputs"].clear()
+                    session.frames_tracked_per_obj[idx].clear()
+                session.obj_with_new_inputs = []
+                if cuda:
+                    torch.cuda.synchronize()
+                t_refine = time.perf_counter() - t0
 
             # ---- propagation, forward from the earliest prompted frame, then backward from it
             start = min(prompt_frames)
@@ -783,14 +1332,8 @@ def run_job(engine, job, emit, cancel):
             junction = []
             outputs = spec["outputs"]
 
-            def drop_highres(f):
-                for od in session.output_dict_per_obj.values():
-                    for key in ("cond_frame_outputs", "non_cond_frame_outputs"):
-                        o = od[key].get(f)
-                        if o is not None:
-                            o.pop("high_res_masks", None)
-
             def handle(out, step):
+                nonlocal t_clean, label_rounds
                 f = out.frame_idx
                 drop_highres(f)
                 if f in seen:
@@ -800,6 +1343,13 @@ def run_job(engine, job, emit, cancel):
                 prob = torch.sigmoid(logits[:, 0])  # k x H x W
                 ids = [int(i) for i in out.object_ids]
                 scores = out.object_score_logits.float().reshape(-1)
+                # before anything is written or measured: the parts SAM is unsure of go
+                dropped = [None] * len(ids)
+                if clean_spec is not None:
+                    tc = time.perf_counter()
+                    dropped, rr = clean_parts(prob, (scores >= 0).tolist(), clean_spec["lo"], clean_spec["peak"])
+                    t_clean += time.perf_counter() - tc
+                    label_rounds = max(label_rounds, rr)
                 m = prob >= CUT
                 mf = m.float()[:, None]
                 edge = (mf + F.max_pool2d(-mf, 3, 1, 1))[:, 0]  # mask minus its 3x3 erosion
@@ -817,8 +1367,10 @@ def run_job(engine, job, emit, cancel):
                     cols.append((m | prev[1]).sum((1, 2)))
                 if has_mid:
                     cols.append(((prev2[1] == m) & (prev[1] != m)).sum((1, 2)))
-                # One transfer per frame: counts (exact in float64), the box, the presence logit.
-                small = torch.cat([torch.stack([c.to(torch.float64) for c in cols], 1), bb.to(torch.float64), scores.to(torch.float64)[:, None]], 1).cpu().tolist()
+                # One transfer per frame: counts and the box as int64, the presence logit; widened to float64 on the
+                # CPU (MPS has no float64)
+                ints = torch.cat([torch.stack(cols, 1).to(torch.int64), bb.to(torch.int64)], 1)
+                small = torch.cat([ints.cpu().double(), scores.cpu().double()[:, None]], 1).tolist()
                 window.append((f, m))
                 if len(window) > 2:
                     window.pop(0)
@@ -858,6 +1410,13 @@ def run_job(engine, job, emit, cancel):
                         c += 1
                     bx = s[c : c + 4]
                     r["bbox"] = [int(bx[0]), int(bx[1]), int(bx[2]), int(bx[3])] if area > 0 else None
+                    dr = dropped[j]
+                    if dr:
+                        r["dropped_parts"] = dr["parts"]
+                        r["dropped_area"] = dr["area"]
+                        r["dropped_px"] = dr["px"]
+                        r["dropped_peak"] = dr["peak"]
+                        r["dropped_box"] = dr["box"]
                     for oi, o in enumerate(outputs):
                         d, base = out_dirs[oi][oid]
                         path = os.path.join(d, "%s_%05d.png" % (base, f))
@@ -936,13 +1495,15 @@ def run_job(engine, job, emit, cancel):
     timing = {
         "load_s": round(load_s, 2),
         "prompt_s": round(t_prompt, 2),
+        "refine_s": round(t_refine, 2),
         "propagate_s": round(t_prop, 2),
         "write_s": round(t_write, 2),
         "model_s": round(t_model, 2),
         "post_s": round(t_post, 2),
+        "clean_s": round(t_clean, 2),
         "decode_wait_s": round(lazy.load_s, 2),
         "preprocess_s": round(lazy.prep_s, 2),
-        "s_per_frame": round((t_prompt + t_prop + t_write) / n, 4),
+        "s_per_frame": round((t_prompt + t_refine + t_prop + t_write) / n, 4),
         "model_reused": reused,
     }
     run = {
@@ -959,6 +1520,11 @@ def run_job(engine, job, emit, cancel):
         "n_frames": n,
         "size": [W, H],
         "prompt_frames": sorted(set(prompt_frames)),
+        "passes": 2 if fixes else 1,
+        "pass1_frames": pass1_frames,
+        "corrections": corrections,
+        "clean": clean_spec if clean_spec is not None else False,
+        "label_rounds_max": label_rounds,
         "state_device": state_dev,
         "cut": CUT,
         "band": [BAND_LO, BAND_HI],
@@ -995,6 +1561,9 @@ def run_job(engine, job, emit, cancel):
         "review_path": review_path,
         "timing": timing,
         "vram_peak_gb": vram_peak,
+        "passes": run["passes"],
+        "corrections": corrections,
+        "clean": run["clean"],
     }
     if review_note:
         result["review_note"] = review_note
@@ -1067,6 +1636,7 @@ def summarize(frs, W, H):
     bands = [r["band_px"] for r in frs if r.get("present") and r.get("band_px") is not None]
     move_px = max(3.0, JUMP_MOVE_PX_1080 * H / 1080.0)
     min_area = max(64.0, JUMP_MIN_AREA_SHARE * W * H)
+    islands_min = max(float(ISLANDS_MIN_PX), ISLANDS_MIN_SHARE * W * H)
     flags = {k: [] for k in FLAG_ORDER}
     for i, r in enumerate(frs):
         f = r["f"]
@@ -1086,6 +1656,8 @@ def summarize(frs, W, H):
                 fl.append(("pop_spike", 3.0 + min(0.99, r["pop"] / 10.0)))
         if r.get("present") and r.get("logit") is not None and r["logit"] < FAINT_LOGIT:
             fl.append(("faint", 2.0 + (FAINT_LOGIT - r["logit"]) / FAINT_LOGIT))
+        if r.get("dropped_area", 0) >= islands_min:
+            fl.append(("islands", 1.0 + min(0.99, r["dropped_area"] / (20.0 * islands_min))))
         bb = r.get("bbox")
         if r.get("present") and bb and (bb[0] <= 0 or bb[1] <= 0 or bb[2] >= W or bb[3] >= H):
             fl.append(("edge_of_frame", 0.0))
@@ -1117,6 +1689,12 @@ def summarize(frs, W, H):
         "band_px_median": _median(bands),
         "flag_counts": {k: len(v) for k, v in flags.items()},
         "flags": flags,
+        "dropped": {
+            "frames": sum(1 for r in frs if r.get("dropped_parts")),
+            "parts": sum(r.get("dropped_parts", 0) for r in frs),
+            "area": sum(r.get("dropped_area", 0) for r in frs),
+            "px": sum(r.get("dropped_px", 0) for r in frs),
+        },
         "flagged": flagged,
         "stretches": stretches,
     }
@@ -1133,6 +1711,7 @@ def compact_summary(s):
         "frames": s["frames"],
         "area_max": s["area_max"],
         "flag_counts": s["flag_counts"],
+        "dropped": s["dropped"],
         "flagged": flagged[:200],
         "flagged_truncated": len(flagged) > 200,
         "stretches": s["stretches"][:50],
@@ -1213,7 +1792,8 @@ def _pick_tiles(summaries, per_frame, n_tiles):
 
 def make_review(path, n_tiles, paths, summaries, per_frame, outputs, out_dirs, objects, W, H):
     """Up to n_tiles crops round the object (+25%), worst flagged frames first, then frames spread over its time on
-    screen: the written matte's 50% edge in magenta, its soft band (0 < alpha < 1) in cyan, labelled f<i> <obj> <flags>."""
+    screen: the written matte's 50% edge in magenta, its soft band (0 < alpha < 1) in cyan, the largest part cleaning
+    removed boxed in yellow, labelled f<i> <obj> <flags>."""
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
 
@@ -1245,6 +1825,10 @@ def make_review(path, n_tiles, paths, summaries, per_frame, outputs, out_dirs, o
                 continue
             bb = frs[near[0][1]]["bbox"]
         x0, y0, x1, y1 = bb
+        gone = frs[f].get("dropped_box") if frs[f].get("dropped_area") else None
+        if gone:
+            # the largest part cleaning removed: in the crop, boxed in yellow
+            x0, y0, x1, y1 = min(x0, gone[0]), min(y0, gone[1]), max(x1, gone[2]), max(y1, gone[3])
         pw, ph = (x1 - x0) * 0.25, (y1 - y0) * 0.25
         cx0, cy0 = max(0, int(x0 - pw)), max(0, int(y0 - ph))
         cx1, cy1 = min(W, int(math.ceil(x1 + pw))), min(H, int(math.ceil(y1 + ph)))
@@ -1272,6 +1856,14 @@ def make_review(path, n_tiles, paths, summaries, per_frame, outputs, out_dirs, o
                 er &= pad[dy : dy + th, dx : dx + tw]
         outline = inside & ~er
         rgb[outline] = np.array([255, 0, 255], np.float32)
+        if gone:
+            gx0, gy0 = int((gone[0] - cx0) * scale), int((gone[1] - cy0) * scale)
+            gx1, gy1 = min(tw - 1, int(math.ceil((gone[2] - cx0) * scale))), min(th - 1, int(math.ceil((gone[3] - cy0) * scale)))
+            yellow = np.array([255, 220, 0], np.float32)
+            rgb[max(0, gy0), max(0, gx0) : gx1 + 1] = yellow
+            rgb[gy1, max(0, gx0) : gx1 + 1] = yellow
+            rgb[max(0, gy0) : gy1 + 1, max(0, gx0)] = yellow
+            rgb[max(0, gy0) : gy1 + 1, gx1] = yellow
         label = "f%d %s%s" % (f, names.get(oid, oid), (" " + why) if why else "")
         tiles.append((Image.fromarray(rgb.clip(0, 255).astype(np.uint8)), label))
     if not tiles:
@@ -1308,60 +1900,51 @@ def cmd_probe(args, out):
     return 0
 
 
-class _FetchProgress(object):
-    """A tqdm stand-in for snapshot_download: JSON progress lines, at most a few a second."""
+class _Sink(object):
+    """A stream that keeps nothing: where the progress classes draw their bars."""
 
-    out = None
+    def write(self, s):
+        return len(s)
 
-    def __init__(self, *a, **kw):
-        self.total = kw.get("total") or 0
-        self.n = kw.get("initial") or 0
-        self.desc = kw.get("desc") or ""
-        self.unit = kw.get("unit") or "it"
-        self.last = 0.0
-        self.disable = False
-
-    def update(self, k=1):
-        self.n += k or 0
-        now = time.perf_counter()
-        if now - self.last >= 0.5 or (self.total and self.n >= self.total):
-            self.last = now
-            if self.out is not None:
-                self.out.send({"event": "progress", "phase": "download", "done": self.n, "total": self.total, "unit": self.unit, "what": str(self.desc)[:80]})
-
-    def refresh(self, *a, **kw):
+    def flush(self):
         pass
 
-    def set_description(self, desc=None, refresh=True):
-        self.desc = desc or ""
 
-    def set_postfix(self, *a, **kw):
-        pass
+def fetch_progress_class(out, every_s=0.5):
+    """A real tqdm subclass for snapshot_download's tqdm_class, drawn nowhere: what it counts goes out as JSON
+    progress lines, at most one per bar every every_s seconds and one when a bar closes. huggingface_hub drives its
+    bars with the whole tqdm interface (thread_map takes its lock, the byte bars get set_description_str,
+    set_postfix_str, format_dict and a total that grows), which a stand-in misses."""
+    from tqdm import tqdm as base
 
-    def close(self):
-        pass
+    class FetchProgress(base):
+        def __init__(self, *a, **kw):
+            kw.pop("name", None)  # huggingface_hub's own bars take a name; tqdm does not
+            kw["file"] = _Sink()
+            kw["disable"] = False
+            kw.setdefault("mininterval", every_s)
+            self._sent = 0.0
+            super(FetchProgress, self).__init__(*a, **kw)
 
-    def reset(self, total=None):
-        self.n = 0
-        if total is not None:
-            self.total = total
+        def _send(self, force=False):
+            now = time.perf_counter()
+            if not force and now - self._sent < every_s:
+                return
+            self._sent = now
+            out.send({"event": "progress", "phase": "download", "done": int(self.n or 0), "total": int(self.total or 0), "unit": str(self.unit or "it"), "what": str(self.desc or "")[:80]})
 
-    def __enter__(self):
-        return self
+        def update(self, n=1):
+            r = super(FetchProgress, self).update(n)
+            self._send()
+            return r
 
-    def __exit__(self, *exc):
-        return False
+        def close(self):
+            if not getattr(self, "_closed_sent", False) and getattr(self, "n", None) is not None:
+                self._closed_sent = True
+                self._send(force=True)
+            super(FetchProgress, self).close()
 
-    def __iter__(self):
-        return iter([])
-
-    @classmethod
-    def get_lock(cls):
-        return threading.RLock()
-
-    @classmethod
-    def set_lock(cls, lock):
-        pass
+    return FetchProgress
 
 
 def cmd_fetch(args, out):
@@ -1375,13 +1958,15 @@ def cmd_fetch(args, out):
         out.send({"ok": False, "error": "import_failed", "message": "huggingface_hub could not be imported: %s" % e})
         return 1
     out.send({"event": "start", "model": args.model, "repo": repo, "revision": args.revision, "hf_home": hf_home()})
-    _FetchProgress.out = out
     t0 = time.perf_counter()
     try:
         try:
-            path = snapshot_download(repo, revision=args.revision, allow_patterns=["*.json", "*.safetensors"], tqdm_class=_FetchProgress)
-        except TypeError:
-            path = snapshot_download(repo, revision=args.revision, allow_patterns=["*.json", "*.safetensors"])
+            progress_cls = fetch_progress_class(out)
+        except Exception as e:  # no tqdm: the download goes on without progress lines
+            log("no progress lines: %s" % e)
+            progress_cls = None
+        kw = {"tqdm_class": progress_cls} if progress_cls is not None else {}
+        path = snapshot_download(repo, revision=args.revision, allow_patterns=["*.json", "*.safetensors"], **kw)
     except Exception as e:
         out.send({"ok": False, "error": "fetch_failed", "message": "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:400] if str(e) else "")})
         return 1
@@ -1396,27 +1981,101 @@ def cmd_fetch(args, out):
     return 0
 
 
-def synthetic_clip(d, n=8, size=256, radius=36):
-    """n frames of a flat disc moving left to right over fixed noise; returns the true masks."""
+def synthetic_clip(d, n=8, size=320, radius=36):
+    """n frames over fixed noise: a flat red disc moving left to right in the top half, and a pair of overlapping
+    discs, blue over green, moving right to left in the bottom half (boxed as one object, the green one is the leak).
+    Returns per frame {"disc", "top", "bottom"}: true masks, and "centres": the disc's, the pair's top and bottom
+    discs'."""
     import numpy as np
     from PIL import Image
 
     rng = np.random.default_rng(7)
     bg = rng.integers(0, 256, (size, size, 3), dtype=np.uint8)
     yy, xx = np.mgrid[0:size, 0:size]
-    masks = []
+    frames = []
     for i in range(n):
-        cx = 60 + (size - 120) * i / float(max(1, n - 1))
-        cy = size / 2.0 + 20 * math.sin(i / 2.0)
-        m = (xx - cx) ** 2 + (yy - cy) ** 2 <= radius**2
+        t = i / float(max(1, n - 1))
+        cx = 60 + (size - 120) * t
+        cy = 90 + 16 * math.sin(i / 2.0)
+        disc = (xx - cx) ** 2 + (yy - cy) ** 2 <= radius**2
+        px = size - 60 - (size - 120) * t
+        top_c, bottom_c = (px, 205.0), (px, 250.0)
+        top = (xx - top_c[0]) ** 2 + (yy - top_c[1]) ** 2 <= 26**2
+        bottom = ((xx - bottom_c[0]) ** 2 + (yy - bottom_c[1]) ** 2 <= 26**2) & ~top
         img = bg.copy()
-        img[m] = (230, 70, 40)
+        img[disc] = (230, 70, 40)
+        img[top] = (40, 90, 230)
+        img[bottom] = (60, 200, 90)
         Image.fromarray(img).save(os.path.join(d, "f_%05d.png" % i))
-        masks.append((m, (cx, cy)))
-    return masks
+        frames.append({"disc": disc, "top": top, "bottom": bottom, "centres": ((cx, cy), top_c, bottom_c)})
+    return frames
+
+
+def clean_selfcheck(device):
+    """clean_parts on this device against a made-up probability: a faint far blob goes, a second strong blob and the
+    object stay, and an object SAM is unsure of all over keeps its largest part. Returns None or what failed."""
+    import numpy as np
+    import torch
+
+    h, w = 120, 160
+    yy, xx = np.mgrid[0:h, 0:w]
+
+    def blob(x, y, r, peak):
+        return peak * np.clip(1.2 - np.hypot(xx - x, yy - y) / float(r), 0, 1).clip(0, 1)
+
+    p = np.zeros((2, h, w), np.float32)
+    p[0] = np.maximum.reduce([blob(50, 60, 25, 1.0), blob(140, 20, 8, 0.5), blob(140, 100, 8, 0.95)])
+    p[1] = np.maximum(blob(50, 60, 30, 0.6), blob(140, 60, 6, 0.4))
+    t = torch.tensor(p, device=device)
+    clean_parts(t, [True, True], MATTE_LO, CLEAN_PEAK)
+    a = t.cpu().numpy()
+    problems = []
+    if a[0, 20, 140] != 0:
+        problems.append("a faint far blob stayed")
+    if a[0, 100, 140] != p[0, 100, 140] or not np.array_equal(a[0, :, :100], p[0, :, :100]):
+        problems.append("a sure part changed")
+    if a[1, 60, 50] != p[1, 60, 50] or a[1, 60, 140] != 0:
+        problems.append("an unsure object lost its largest part, or kept a smaller one")
+    return "; ".join(problems) or None
+
+
+def progress_selfcheck():
+    """The fetch progress class driven the way huggingface_hub drives it (its byte bars and its thread map). Returns
+    None, what failed, or "skipped" without huggingface_hub's helpers."""
+    import logging
+
+    sent = []
+
+    class Out(object):
+        def send(self, o):
+            sent.append(o)
+
+    try:
+        from huggingface_hub.utils.tqdm import _create_progress_bar, hf_thread_map
+    except Exception:
+        return "skipped"
+    try:
+        cls = fetch_progress_class(Out(), every_s=0.0)
+        bar = _create_progress_bar(cls=cls, log_level=logging.WARNING, name="huggingface_hub.snapshot_download", desc="Downloading", total=0, initial=0, unit="B", unit_scale=True)
+        bar.total = 100
+        bar.update(40)
+        bar.set_description_str("x")
+        bar.set_postfix_str("1 MB/s", refresh=False)
+        bar.format_dict.get("rate")
+        bar.update(60)
+        bar.close()
+        done = list(hf_thread_map(lambda v: v, [1, 2, 3], desc="Fetching 3 files", max_workers=2, tqdm_class=cls))
+    except Exception as e:
+        return "%s: %s" % (type(e).__name__, e)
+    if done != [1, 2, 3] or not sent or sent[-1].get("done") != 3:
+        return "no progress lines"
+    return None
 
 
 def cmd_selftest(args, out):
+    """A synthetic clip through the whole helper: a disc followed from a box (iou >= 0.9 on every frame), a pair of
+    discs boxed as one and then a background click alone on its bottom disc four frames on (that frame keeps the top
+    disc and loses the bottom one, which it keeps without the click: 99% measured), the cleaning, and the fetch progress class."""
     import numpy as np
 
     info = probe_info()
@@ -1429,14 +2088,19 @@ def cmd_selftest(args, out):
         frames = os.path.join(root, "frames")
         os.makedirs(frames)
         n = 8
-        masks = synthetic_clip(frames, n=n)
-        cx, cy = masks[3][1]
+        truth = synthetic_clip(frames, n=n)
+        (cx, cy), _, _ = truth[3]["centres"]
         r = 36
+        (_, (tx, ty), (bx, by)) = truth[1]["centres"]
+        (_, _, (fx, fy)) = truth[5]["centres"]
         job = {
             "frames_dir": frames,
             "model": model,
-            "objects": [{"id": 1, "name": "disc", "prompts": [{"frame": 3, "box": [cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4]}]}],
-            "outputs": [{"kind": "soft16", "dir": os.path.join(root, "out"), "base": "disc"}],
+            "objects": [
+                {"id": 1, "name": "disc", "prompts": [{"frame": 3, "box": [cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4]}]},
+                {"id": 2, "name": "pair", "prompts": [{"frame": 1, "box": [tx - 30, ty - 30, bx + 30, by + 30]}, {"frame": 5, "points": [[fx, fy + 6]], "labels": [0]}]},
+            ],
+            "outputs": [{"kind": "soft16", "dir": os.path.join(root, "out"), "base": "{obj}"}],
         }
         if args.device:
             job["device"] = args.device
@@ -1444,17 +2108,40 @@ def cmd_selftest(args, out):
         res = run_job(Engine(), job, lambda ev: None, threading.Event())
         from PIL import Image
 
-        ious = []
-        for i in range(n):
-            with Image.open(os.path.join(root, "out", "disc_%05d.png" % i)) as im:
-                p = np.asarray(im).astype(np.float32) / 65535.0
-            pred = p >= 0.5
-            gt = masks[i][0]
-            u = np.count_nonzero(pred | gt)
-            ious.append(np.count_nonzero(pred & gt) / float(u) if u else 1.0)
-        iou = min(ious)
-        out.send({"ok": iou >= 0.9, "iou": round(iou, 4), "iou_mean": round(sum(ious) / len(ious), 4), "model": model, "device": res["device"], "dtype": res["dtype"], "seconds": round(time.perf_counter() - t0, 1), "load_s": res["timing"]["load_s"]})
-        return 0 if iou >= 0.9 else 1
+        def mask(name, i):
+            with Image.open(os.path.join(root, "out", "%s_%05d.png" % (name, i))) as im:
+                return np.asarray(im).astype(np.float32) / 65535.0 >= 0.5
+
+        def iou(a, b):
+            u = np.count_nonzero(a | b)
+            return np.count_nonzero(a & b) / float(u) if u else 1.0
+
+        ious = [iou(mask("disc", i), truth[i]["disc"]) for i in range(n)]
+        pair = mask("pair", 5)
+        bottom_left = np.count_nonzero(pair & truth[5]["bottom"]) / float(np.count_nonzero(truth[5]["bottom"]))
+        top_iou = iou(pair & ~truth[5]["bottom"], truth[5]["top"])
+        corrected = bottom_left <= 0.25 and top_iou >= 0.75
+        how = [c["how"] for c in res.get("corrections", [])]
+        device = res["device"]
+        cleaned = clean_selfcheck(device)
+        progress = progress_selfcheck()
+        ok = min(ious) >= 0.9 and corrected and cleaned is None and progress in (None, "skipped")
+        out.send(
+            {
+                "ok": ok,
+                "iou": round(min(ious), 4),
+                "iou_mean": round(sum(ious) / len(ious), 4),
+                "correction": {"bottom_left": round(bottom_left, 3), "top_iou": round(top_iou, 3), "how": how, "ok": corrected},
+                "clean": cleaned or "ok",
+                "fetch_progress": progress or "ok",
+                "model": model,
+                "device": device,
+                "dtype": res["dtype"],
+                "seconds": round(time.perf_counter() - t0, 1),
+                "load_s": res["timing"]["load_s"],
+            }
+        )
+        return 0 if ok else 1
     except JobError as e:
         out.send({"ok": False, "error": e.code, "message": str(e)})
         return 1
@@ -1565,21 +2252,30 @@ def cmd_serve(args, out):
                 if not isinstance(e, JobError):
                     log(traceback.format_exc())
                 code, msg = _error_of(e)
-                if code == "out_of_memory":
-                    # free everything: the next job starts from a clean GPU
-                    try:
-                        import torch
-
-                        engine.release(torch)
-                    except Exception:
-                        engine.release()
                 out.send({"id": rid, "ok": False, "error": code, "message": msg})
                 log("job %s ended: %s" % (rid, code))
+                failed = code
+            else:
+                failed = None
             finally:
                 with cond:
                     state["running"] = None
                     state["last"] = time.monotonic()
                     cond.notify_all()
+            if failed:
+                # Out of the except clause the exception and its frames (the job's tensors) are gone: give their
+                # memory back to the GPU now, not when the next job comes (an idle worker held it for minutes). Out of
+                # memory also unloads the model, so the next job starts from a clean GPU.
+                try:
+                    import torch
+
+                    if failed == "out_of_memory":
+                        engine.release(torch)
+                    gc.collect()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:
+                    pass
 
     threading.Thread(target=reader, name="stdin", daemon=True).start()
     wt = threading.Thread(target=worker, name="worker", daemon=True)
@@ -1618,6 +2314,9 @@ def cmd_serve(args, out):
         if cmd == "ping":
             if not probe:
                 probe.update(probe_info())
+            elif probe.get("ok"):
+                # weights fetched since the last ping count at once
+                probe["models"] = {name: model_cached(repo) for name, repo in MODEL_IDS.items()}
             with cond:
                 running = state["running"]["id"] if state["running"] else None
                 waiting = len(jobs)

@@ -6,12 +6,13 @@
 // - segmentRead (read): the '<name> SEG <obj>' layers of a run and their sequences; every layer that looks like an
 //   ae_segment layer (any name), and the occluder's own layers ('<x> FG' matted by '<x> MATTE', '<x> EDGE',
 //   '<x> REFLECTIONS'), which the render leaves out of the shot it segments
-// - segmentApply (guarded write): imports one matte sequence per object (numbered order, the comp's frame rate and
-//   pixel shape, straight alpha) into the project folder 'Chroma MCP', and adds '<name> SEG <obj>' layers at the top
-//   of the comp, switched off, starting at the run's first frame; with replace_existing the run's earlier SEG
-//   layers (and their sequences when nothing else uses them) go first
-// - segmentFootageIn (read): how many footage items still read files inside each folder (an old run's folder is
-//   deleted from disk only when none do)
+// - segmentApply (guarded write, all or nothing): imports one matte sequence per object (numbered order, the comp's
+//   frame rate and pixel shape, straight alpha) into the project folder 'Chroma MCP', and adds '<name> SEG <obj>'
+//   layers at the top of the comp, switched off, starting exactly on the run's first frame. With replace_existing an
+//   earlier layer of the same object gets the new sequence in place (it keeps its effects and track-matte users);
+//   the run's other earlier layers, and sequences nothing reads any more, go. Only layers showing a sequence of ours
+//   (its run folder has the tool's marker) count as the run's: a user's layer that shares the name is never touched.
+// - segmentFootageIn (read): how many footage items read files inside each folder
 //
 // Rules:
 // - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
@@ -99,13 +100,37 @@
     return { index: l.index, id: l.id, name: l.name, enabled: l.enabled === true };
   }
 
-  // The layers of one run: '<name> SEG <obj>'.
+  var MARKER = ".chroma-segment.json";
+
+  // True when a layer shows a sequence this tool wrote: its file sits in <run folder>/<obj>/ and the run folder has
+  // the tool's marker. A layer of the user's that only shares the name is not ours.
+  function isOurs(l) {
+    var src = null;
+    try {
+      src = l.source;
+    } catch (e) {
+      src = null;
+    }
+    if (!src || !(src instanceof FootageItem)) return false;
+    var path = fileOf(src);
+    if (!path) return false;
+    var parts = String(path).replace(/\\/g, "/").split("/");
+    if (parts.length < 3) return false;
+    parts.length = parts.length - 2;
+    try {
+      return new File(parts.join("/") + "/" + MARKER).exists === true;
+    } catch (e2) {
+      return false;
+    }
+  }
+
+  // The layers of one run: '<name> SEG <obj>' showing a sequence of ours.
   function runLayers(comp, name) {
     var out = [];
     var prefix = name + SEG;
     for (var i = 1; i <= comp.numLayers; i++) {
       var l = comp.layer(i);
-      if (startsWith(l.name, prefix) && String(l.name).length > prefix.length) out.push(l);
+      if (startsWith(l.name, prefix) && String(l.name).length > prefix.length && isOurs(l)) out.push(l);
     }
     return out;
   }
@@ -203,8 +228,22 @@
     return seq;
   }
 
-  // args: { comp_id, name, objects: [{ obj, first_file, frames }], fps, start_time, pixel_aspect, replace_existing,
-  // folder_name, expect }
+  // A time on the comp's frame grid when it is within a hundredth of a frame of it. A layer that starts even a hair
+  // after a frame is off on that frame: 0.2917 s for frame 7 at 24 fps (7/24 rounded) showed every matte a frame late.
+  function onFrameGrid(comp, t) {
+    var fr = comp.frameRate;
+    if (!isNum(fr) || fr <= 0) return t;
+    var k = Math.round(t * fr);
+    if (Math.abs(t * fr - k) < 0.01) return k / fr;
+    return t;
+  }
+
+  // args: { comp_id, name, objects: [{ obj, first_file, frames }], fps, start_time (exact: first frame / fps),
+  // pixel_aspect, replace_existing, folder_name, expect }
+  //
+  // All or nothing: a throw half way takes out what this write added and gives the layers it changed their sequence
+  // back, so the run can be written again. With replace_existing an earlier layer of the same object keeps its place,
+  // its effects and the layers that use it as a track matte: only its sequence is swapped for the new one.
   A.segmentApply = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
@@ -223,6 +262,8 @@
       var f = new File(String(o.first_file || ""));
       if (!f.exists) fail("not_found", "The first matte frame of '" + o.obj + "' is not on disk: " + o.first_file);
       files.push(f);
+      var clash = layerNamed(comp, name + SEG + o.obj);
+      if (clash && !isOurs(clash)) fail("bad_args", "'" + clash.name + "' is in the comp but ae_segment did not make it: rename it, or give the run another name.");
     }
     var old = runLayers(comp, name);
     if (old.length && args.replace_existing !== true) {
@@ -234,62 +275,118 @@
       if (old[i].locked) fail("bad_args", "'" + old[i].name + "' is locked.");
     }
     var folderName = String(args.folder_name || "Chroma MCP");
+    var startTime = onFrameGrid(comp, args.start_time);
     var result = null;
     A.withUndo("Chroma AE MCP: segment", function () {
-      var removedLayers = [];
-      var removedItems = [];
+      var imported = [];
+      var added = [];
+      var swapped = [];
+      var madeFolder = null;
       var k;
-      for (k = 0; k < old.length; k++) {
-        var src = null;
-        try {
-          src = old[k].source;
-        } catch (eS) {
-          src = null;
+      try {
+        var folder = rootFolderNamed(folderName);
+        if (!folder) {
+          folder = app.project.items.addFolder(folderName);
+          madeFolder = folder;
         }
-        removedLayers.push(old[k].name);
-        old[k].remove();
-        // Its sequence too, when nothing else uses it.
-        if (src && src instanceof FootageItem && src.usedIn && src.usedIn.length === 0) {
-          removedItems.push({ name: src.name, file: fileOf(src) });
-          src.remove();
+        var seqs = [];
+        for (k = 0; k < objs.length; k++) {
+          var seq = importSequence(files[k], args.fps, args.pixel_aspect);
+          imported.push(seq);
+          seq.name = name + SEG + objs[k].obj;
+          try {
+            seq.parentFolder = folder;
+          } catch (eF) {}
+          seqs.push(seq);
         }
-      }
-      var folder = rootFolderNamed(folderName);
-      var created = false;
-      if (!folder) {
-        folder = app.project.items.addFolder(folderName);
-        created = true;
-      }
-      var layers = [];
-      var sequences = [];
-      // The first object ends up on top.
-      for (k = objs.length - 1; k >= 0; k--) {
-        var label = name + SEG + objs[k].obj;
-        var seq = importSequence(files[k], args.fps, args.pixel_aspect);
-        seq.name = label;
-        try {
-          seq.parentFolder = folder;
-        } catch (eF) {}
-        var l = comp.layers.add(seq);
-        l.name = label;
-        l.startTime = args.start_time;
-        l.enabled = false;
-        sequences.unshift({ obj: objs[k].obj, id: seq.id, name: seq.name, file: fileOf(seq), frames: Math.round(seq.duration * args.fps) });
-        layers.unshift({ obj: objs[k].obj, id: l.id, name: l.name });
-      }
-      for (k = 0; k < layers.length; k++) {
-        for (var j = 1; j <= comp.numLayers; j++) {
-          if (comp.layer(j).id === layers[k].id) layers[k].index = j;
+        var layers = [];
+        var sequences = [];
+        var reused = {};
+        // The first object ends up on top among the new layers; an earlier layer of an object stays where it is.
+        for (k = objs.length - 1; k >= 0; k--) {
+          var label = name + SEG + objs[k].obj;
+          var l = null;
+          for (i = 0; i < old.length; i++) {
+            if (old[i].name === label && reused[old[i].id] !== true) {
+              l = old[i];
+              break;
+            }
+          }
+          if (l) {
+            swapped.push({ layer: l, source: l.source, start: l.startTime });
+            reused[l.id] = true;
+            l.replaceSource(seqs[k], false);
+          } else {
+            l = comp.layers.add(seqs[k]);
+            added.push(l);
+            l.name = label;
+          }
+          l.startTime = startTime;
+          l.enabled = false;
+          sequences.unshift({ obj: objs[k].obj, id: seqs[k].id, name: seqs[k].name, file: fileOf(seqs[k]), frames: Math.round(seqs[k].duration * args.fps) });
+          layers.unshift({ obj: objs[k].obj, id: l.id, name: l.name, reused: reused[l.id] === true });
         }
+        // Earlier layers of the run whose object is not in it any more go; then the sequences nothing reads now.
+        var removedLayers = [];
+        var removedItems = [];
+        var oldSources = [];
+        for (k = 0; k < swapped.length; k++) oldSources.push(swapped[k].source);
+        for (k = 0; k < old.length; k++) {
+          if (reused[old[k].id] === true) continue;
+          var src = null;
+          try {
+            src = old[k].source;
+          } catch (eS) {
+            src = null;
+          }
+          removedLayers.push(old[k].name);
+          old[k].remove();
+          oldSources.push(src);
+        }
+        for (k = 0; k < oldSources.length; k++) {
+          var s = oldSources[k];
+          if (s && s instanceof FootageItem && s.usedIn && s.usedIn.length === 0) {
+            removedItems.push({ name: s.name, file: fileOf(s) });
+            s.remove();
+          }
+        }
+        for (k = 0; k < layers.length; k++) {
+          for (var j = 1; j <= comp.numLayers; j++) {
+            if (comp.layer(j).id === layers[k].id) layers[k].index = j;
+          }
+        }
+        result = {
+          layers: layers,
+          sequences: sequences,
+          removed_layers: removedLayers,
+          removed_items: removedItems,
+          replaced: old.length > 0,
+          folder: { id: folder.id, name: folder.name, created: madeFolder !== null }
+        };
+      } catch (e) {
+        for (k = 0; k < added.length; k++) {
+          try {
+            added[k].remove();
+          } catch (e1) {}
+        }
+        for (k = 0; k < swapped.length; k++) {
+          try {
+            swapped[k].layer.replaceSource(swapped[k].source, false);
+            swapped[k].layer.startTime = swapped[k].start;
+          } catch (e2) {}
+        }
+        for (k = 0; k < imported.length; k++) {
+          try {
+            imported[k].remove();
+          } catch (e3) {}
+        }
+        if (madeFolder) {
+          try {
+            if (madeFolder.numItems === 0) madeFolder.remove();
+          } catch (e4) {}
+        }
+        throw e;
       }
-      result = {
-        layers: layers,
-        sequences: sequences,
-        removed_layers: removedLayers,
-        removed_items: removedItems,
-        replaced: old.length > 0,
-        folder: { id: folder.id, name: folder.name, created: created }
-      };
     });
     return result;
   };

@@ -1448,6 +1448,10 @@ describe("patchfit.jsx: patchfitInfo", () => {
     const out = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id }, hide_layers: [{ id: s.plate.id }] });
     expect(out.show).toEqual([]);
     expect(out.hidden.map((l: any) => l.name)).toEqual(["Plate"]);
+    // whether the render switches it off: it is on and has video
+    expect(out.hidden[0]).toMatchObject({ enabled: true, has_video: true });
+    s.plate.enabled = false;
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id }, hide_layers: [{ id: s.plate.id }] }).hidden[0].enabled).toBe(false);
   });
 
   it("without a layer (a run over the comp itself): every layer that is on makes the plate, less hide_layers", () => {
