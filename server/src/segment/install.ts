@@ -1409,7 +1409,9 @@ export async function planInstall(root: string, helperScript: string | null, opt
   if (bad.length) return refuse(plan, "bad_request", `Unknown model(s) ${bad.join(", ")}: one of ${MODEL_NAMES.join(", ")}.`);
   plan.models = models;
   const lockDir = lockDirOf(helperScript, opts, deps.platform);
-  const lockPath = lockDir ? p.join(lockDir, choice.lock.file) : null;
+  // A lock folder given as an option is a folder on the machine that runs this, so join it with this machine's own
+  // path rules: the target platform's (p) turned a POSIX folder into backslashes and lost the lock on macOS.
+  const lockPath = lockDir ? (opts.lockDir ? path.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file)) : null;
   plan.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
   plan.sizes = estimateSizes(choice.lock, models);
   plan.required_free_bytes = requiredFreeBytes(plan.sizes);
