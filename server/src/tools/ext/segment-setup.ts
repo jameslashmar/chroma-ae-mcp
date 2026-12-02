@@ -201,11 +201,15 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
   function track(job: InstallJob, root: string, python: string | null): JobRecord {
     const rec: JobRecord = { job, root, outcome: null, python };
     records.set(job.id, rec);
-    void job.promise.then((outcome) => {
-      rec.outcome = outcome;
-      // A running helper took its probe (the models present) when it started: the next run starts it again.
-      if (outcome.ok) for (const w of workersFor(root)) w.invalidate();
-    });
+    job.promise.then(
+      (outcome) => {
+        rec.outcome = outcome;
+        // A running helper took its probe (the models present) when it started: the next run starts it again.
+        if (outcome.ok) for (const w of workersFor(root)) w.invalidate();
+      },
+      // startInstall turns every error into an outcome; a rejection would still reach the caller through report().
+      () => undefined
+    );
     return rec;
   }
 

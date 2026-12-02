@@ -39,6 +39,7 @@ import {
   removeTree,
   rootLayout,
   rootProblem,
+  runningInstall,
   runProgram,
   startInstall,
   uvEnv,
@@ -613,6 +614,26 @@ describe("install (fake programs, real folders)", () => {
     const out = await install(root, helper, { deps: m.deps, lockDir, timeouts: fastTimeouts });
     expect(out.error?.code).toBe("lock_mismatch");
     expect(fs.existsSync(root)).toBe(false);
+  });
+
+  it("an error outside the steps (the folder cannot be made) ends the job as failed, never left running", async () => {
+    const m = fakeMachine(home);
+    const fsx: FsOps = {
+      ...(m.deps.fs as FsOps),
+      mkdir: async (p: string) => {
+        if (p === root) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${root}'`), { code: "EACCES" });
+        return nodeFs.mkdir(p);
+      },
+    };
+    const job = startInstall(root, helper, { deps: { ...m.deps, fs: fsx }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    const out = await job.promise;
+    expect(out).toMatchObject({ ok: false, status: "partial", error: { code: "internal" } });
+    expect(out.error?.message).toMatch(/EACCES/);
+    expect(job.progress().state).toBe("failed");
+    expect(runningInstall(root)?.state).toBe("failed");
+    // The next install is not blocked by it.
+    const again = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(again.ok).toBe(true);
   });
 });
 

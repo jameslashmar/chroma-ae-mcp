@@ -1568,7 +1568,18 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     },
   };
   jobs.set(key, job);
-  job.promise = runInstall(root, helperScript, opts, deps, cancel, report, startedMs).then((outcome) => {
+  // runInstall reports a step's failure as an outcome; anything thrown outside its steps (the root cannot be made, the
+  // lock file cannot be read) ends the job the same way, so it never stays "running" and the promise never rejects.
+  const failed = (e: unknown): InstallOutcome => ({
+    ok: false,
+    root,
+    status: "partial",
+    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
+    notes: [],
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log,
+  });
+  job.promise = runInstall(root, helperScript, opts, deps, cancel, report, startedMs).catch(failed).then((outcome) => {
     report({
       state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
       percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
