@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -288,5 +289,36 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
     expect(res.message).toMatch(/Nothing was changed/);
     expect(firstByte(file)).toBe(60);
     expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it("paths outside ASCII (the still's folder, the temp folder) reach Photoshop intact, whatever code page it reads the script in", async () => {
+    const tmp = tempDir("chroma-ps-\u0130\u015fler K\u0131\u015f-");
+    const dir = tempDir("chroma-ps-\u00c7a\u011fr\u0131-");
+    const file = still(dir, "Kampanyas\u0131 still.png");
+    tmpdirAt(tmp);
+    drive(fakePhotoshop());
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: true, file });
+    expect(firstByte(file)).toBe(222);
+    // The same still open in Photoshop is found by its path, letters outside ASCII and all.
+    const again = still(dir, "\u00d6n plan.png");
+    const ps = fakePhotoshop({ open: [again] });
+    drive(ps);
+    expect(await fill(again)).toMatchObject({ ok: false, error: "still_open_in_photoshop" });
+    expect(ps.closed).toEqual([]);
+  });
+
+  it("the script is plain ASCII and passes the ExtendScript lint, and its strings are the paths given", () => {
+    const paths = { still: "D:\\\u0130\u015fler\\K\u0131\u015f Kampanyas\u0131\\still.png", input: "C:\\Users\\\u00c7a\u011fr\u0131\\AppData\\Local\\Temp\\w\\still.png", mask: "C:\\t\\m\u00e4sk.png", output: "C:\\t\\filled.png", done: "C:\\t\\done\u2028.json" };
+    const s = fillScript(paths);
+    expect(/^[\t\n\r\x20-\x7e]*$/.test(s)).toBe(true);
+    const lit = /new File\(("(?:[^"\\]|\\.)*")\)/.exec(s.slice(s.indexOf("app.open")));
+    expect(lit).not.toBeNull();
+    expect(JSON.parse((lit as RegExpExecArray)[1])).toBe(paths.mask.split(path.sep).join("/"));
+    const dir = tempDir("chroma-ps-lint-");
+    const jsx = path.join(dir, "fill.jsx");
+    fs.writeFileSync(jsx, s, "utf8");
+    // Throws (exit 1) on non-ASCII, ES5+ syntax, chained ternaries or reserved words.
+    execFileSync(process.execPath, [path.resolve(__dirname, "../../scripts/lint-jsx.mjs"), jsx], { encoding: "utf8" });
   });
 });

@@ -104,7 +104,11 @@ export function fillMask(img: { width: number; height: number; data: Uint8Array 
  * user's own file is never opened here.
  */
 export function fillScript(job: { still: string; input: string; mask: string; output: string; done: string }): string {
-  const q = (s: string) => JSON.stringify(s.split(path.sep).join("/"));
+  // A path as an ExtendScript string: forward slashes, and nothing past ASCII (\uXXXX instead). The script is a file
+  // without a BOM, which ExtendScript reads in the system code page (cp1252, MacRoman...), so "İşler" written as
+  // UTF-8 would reach Photoshop as "Ä°ÅŸler"; U+2028 would even end the string in ES3.
+  const q = (s: string) =>
+    JSON.stringify(s.split(path.sep).join("/")).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return `#target photoshop
 (function () {
   function str(s) { return '"' + String(s).split("\\\\").join("\\\\\\\\").split('"').join('\\\\"').split("\\n").join(" ") + '"'; }
