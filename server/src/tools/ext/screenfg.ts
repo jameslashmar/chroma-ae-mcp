@@ -587,10 +587,11 @@ export function setMismatches(read: FgRead, plan: SetPlan): ReceiptMismatch[] {
     expectThat(m, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
   }
   if (plan.markers) {
-    const fx = key?.effects ?? [];
-    const iC = fx.findIndex((e) => e.match === "ADBE Change To Color");
-    const iK = fx.findIndex((e) => e.match === "Keylight 906");
-    expectThat(m, iC >= 0 && iK >= 0 && iC < iK, "markers.order", "Change To Color before Keylight", fx.map((e) => e.match), "Change To Color is missing, or not before Keylight, in the KEY comp");
+    // Just before Keylight, after the plate's own effects: its colours were measured on the plate as rendered with them.
+    const fx = (key?.effects ?? []).map((e) => e.match);
+    const iC = fx.lastIndexOf("ADBE Change To Color");
+    const iK = fx.lastIndexOf("Keylight 906");
+    expectThat(m, iC >= 0 && iK >= 0 && iC === iK - 1, "markers.order", "Change To Color just before Keylight", fx, "Change To Color is missing, or not just before Keylight, in the KEY comp");
     expectThat(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), plan.markers.from), "markers.from", plan.markers.from, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), "Change To Color's From did not stick");
     expectThat(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), plan.markers.to), "markers.to", plan.markers.to, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), "Change To Color's To did not stick");
   } else if (plan.markers === null) {

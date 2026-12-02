@@ -1090,6 +1090,25 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(1);
   });
 
+  it("puts Change To Color just before Keylight, after the plate's own effects its colours were measured with", () => {
+    const s = fgScene();
+    // The plate carries a grade: the KEY comp's copy keeps it, and the colours are measured on renders with it.
+    (s.plate.property("ADBE Effect Parade") as any).addProperty("ADBE Pro Levels2");
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyInner = (s.project.itemByID(r.comps.key.id) as FakeComp).layer(1)!;
+    expect(fxList(keyInner)).toEqual(["ADBE Pro Levels2", "Keylight 906"]);
+    const mk = { from: [0.2, 0.33, 0.9], to: [0.38, 0.71, 0.22], hue_tolerance: 0.1, softness: 0.3 };
+    A.screenfgApply({ comp_id: s.comp.id, mode: "set", parts, markers: mk, expect: GUARD });
+    expect(fxList(keyInner)).toEqual(["ADBE Pro Levels2", "ADBE Change To Color", "Keylight 906"]);
+    const read = A.screenfgRead({ comp_id: s.comp.id, layer_ids: Object.fromEntries(Object.entries(r.layers).map(([k, v]: any) => [k, v.id])), comps: parts.comps });
+    expect(setMismatches(read, { markers: mk })).toEqual([]);
+    // The receipt catches one at the top of the stack.
+    const top = { ...read, inner: { ...read.inner, key: { ...read.inner.key, effects: [read.inner.key.effects[1], read.inner.key.effects[0], read.inner.key.effects[2]] } } };
+    expect(setMismatches(top, { markers: mk }).map((x) => x.path)).toContain("markers.order");
+  });
+
   it("refuses a set that would write a locked part before writing anything: Keylight stays as it was", () => {
     const s = fgScene();
     const { A, undo } = s.hostLoad();

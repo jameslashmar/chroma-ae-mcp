@@ -988,8 +988,10 @@
         var ki = parts.key_inner;
         if (!lastEffect(ki, CTC)) {
           addEffect(ki, CTC);
-          // Before Keylight: the markers must be the key colour when Keylight sees them.
-          lastEffect(ki, CTC).moveTo(1);
+          // Just before Keylight, after the plate's own effects (a grade, a LUT): its From and To were measured on the
+          // plate as rendered with them, and the markers must be the key colour when Keylight sees them. At the top of
+          // the stack it compared the ungraded plate with a graded colour, and the grade then moved its To colour.
+          lastEffect(ki, CTC).moveTo(lastEffect(ki, KEYLIGHT).propertyIndex);
         }
         setParam(ki, CTC, "ADBE Change To Color-0001", [mk.from[0], mk.from[1], mk.from[2]]);
         setParam(ki, CTC, "ADBE Change To Color-0002", [mk.to[0], mk.to[1], mk.to[2]]);
