@@ -443,17 +443,19 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
 
   it("with checker markers, keeps renders for Keylight's matte and the check whatever max_renders is: never stops after Keylight is on", async () => {
     const proj = path.join(dataDir, "proj.aep");
-    for (const n of [6, 7, 8, 9, 10, 11, 12, 14, 16, 20]) {
+    // The least allowed (one measured frame), the budgets where a second and a third frame first fit (10, 15), and all four
+    // (20). No timeout of its own: the suite's 120 s (vitest.config.ts) is what image tests get on CI's Windows runners.
+    for (const n of [6, 10, 15, 20]) {
       const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
       const { out } = await run({ expect: { project_path: proj }, max_renders: n }, ae);
       expect(out.ok).toBe(true);
       expect(out.check.frames.length).toBeGreaterThan(0);
       expect(out.budget.renders).toBeLessThanOrEqual(n);
       expect(fs.existsSync(out.sheet_path)).toBe(true);
+      expect(out.measured_on).toHaveLength({ 6: 1, 10: 2, 15: 3, 20: 4 }[n]!);
       if (n < 20) expect(out.notes.join(" ")).toMatch(new RegExp(`Measured on \\d of the 4 frames, spread over them: max_renders ${n} leaves room`));
     }
-    // Ten runs of the tool: about 9 s alone, more on a busy machine.
-  }, 90_000);
+  });
 
   it("measures on as many of 20 given times as leave renders for the matte and the check, and says so", async () => {
     const comp = { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 30, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90 };
