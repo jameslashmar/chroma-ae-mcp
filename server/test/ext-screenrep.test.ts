@@ -1638,6 +1638,8 @@ interface AeOpts {
   picture?: (time: number) => PNG;
   failRenders?: boolean;
   failRenderOn?: (n: number) => boolean;
+  /** The failed render's message (default "render failed"). */
+  failMessage?: string;
   info?: Record<string, unknown>;
   noAfter?: boolean;
   breakAfter?: (after: any) => void;
@@ -1681,7 +1683,7 @@ function fakeAe(opts: AeOpts = {}) {
       }
       if (fn === "snapshotFrame") {
         renders++;
-        if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error("render failed");
+        if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error(opts.failMessage ?? "render failed");
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
         fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture(Number(args.time))));
         return ok({ path: args.output_path, time: args.time });
@@ -2477,6 +2479,25 @@ describe("ae_track_edges", () => {
       // The source track is left as it was.
       expect(loadTrack("trk_te_1")!.frames).toHaveLength(6);
     }
+  });
+
+  it("says which frames it did not measure when the budget runs out or AE stops answering, and saves nothing when none was", async () => {
+    // The track drifts off a still screen (1.2 px right a frame): measured frames come back on the screen, the rest not.
+    saveTrack(trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 1.2, 0) })), { track_id: "trk_te_budget" }));
+    const picture = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    const args = { comp_id: 1, track: { track_id: "trk_te_budget" }, corners: SCREEN, ref_time: 0, start: 0, end: 0.5, follow: false };
+    const full = await run(args, fakeAe({ picture }));
+    expect(full.out).toMatchObject({ ok: true, complete: true, frames_measured: 6 });
+    // Three renders: 0-0.2 s corrected, 0.3-0.5 s kept as the source had them. It said ok and nothing else before.
+    const cut = await run({ ...args, max_renders: 3 }, fakeAe({ picture }));
+    expect(cut.out).toMatchObject({ ok: true, complete: false, frames_measured: 3 });
+    expect(cut.out.notes[0]).toMatch(/^3 of 6 tracked frames were not measured \(0\.3-0\.5 s\): the render budget ran out .* start 0\.3/);
+    expect(cut.out.next).toMatch(new RegExp(`track \\{track_id: "${cut.out.track_id}"\\}.*start 0\\.3`));
+    // AE stops answering on the first render: refused, no track saved (it returned ok with a copy of the source before).
+    const stuck = await run(args, fakeAe({ picture, failRenders: true, failMessage: "After Effects timed out after 600s" }));
+    expect(stuck.out).toMatchObject({ ok: false, error: "not_measured" });
+    expect(stuck.out.message).toMatch(/stopped responding .* ae_dialogs\. No track was saved/);
+    expect(stuck.out.track_id).toBeUndefined();
   });
 
   it("keeps a smoothed corner within 2 px of where its two measured sides meet", () => {
