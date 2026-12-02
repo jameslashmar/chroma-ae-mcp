@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatArgIssues } from "./arg-issues.js";
 import { withIdempotencyKey } from "./write-tools.js";
 import { zodToJsonSchema } from "./schema.js";
 import {
@@ -414,9 +415,7 @@ export async function callMetaTool(
   if (!parsed.success) {
     const unknown = parsed.error.issues.some((i: z.ZodIssue) => i.code === "unrecognized_keys");
     const why = (
-      `Invalid arguments for ${meta.name}: ${parsed.error.issues
-        .map((i: z.ZodIssue) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-        .join("; ")}` + (unknown ? ` ${meta.unknownFieldHint}` : "")
+      `Invalid arguments for ${meta.name}: ${formatArgIssues(parsed.error.issues)}` + (unknown ? ` ${meta.unknownFieldHint}` : "")
     ).slice(0, 600);
     ctx.log?.("err", `tool ${meta.name} failed (${Date.now() - started}ms): ${oneLine(why, 200)}`);
     const response = formatToolError(new Error(why));

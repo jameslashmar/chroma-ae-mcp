@@ -466,6 +466,9 @@ describe("ae_multi_comp_apply flow", () => {
     const first = await run(base("<unsaved>", { name_pattern: "^Promo (16x9|9x16)" }), ctx);
     expect(first.job_file).toBeNull();
     expect(first.job_file_note).toContain("memory");
+    // Saving the project keeps the job in Chroma/MCP, not beside the .aep.
+    expect(first.job_file_note).toContain("Chroma/MCP/");
+    expect(first.job_file_note).not.toMatch(/beside the \.aep/);
     fakeWriteTool({}, seen);
     const second = await run(AeMultiCompApplySchema.parse({ resume_job_id: first.job_id, pause_ms: 0, expect: { project_path: "<unsaved>" } }), ctx);
     expect(second.summary).toMatchObject({ ok: 1, failed: 1 });

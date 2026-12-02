@@ -2838,9 +2838,23 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   // A screen leaving the frame at an end of the track: followed out instead of cut (exit_frames).
   const exits = extrapolateExits(basedTrack.frames, corners, [info.comp.width, info.comp.height], info.comp.fps > 0 ? info.comp.fps : 25, args.exit_frames);
   const based = exits.lead || exits.trail ? { ...basedTrack, frames: exits.frames } : basedTrack;
-  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H) : prep.okFrames;
-  if (exits.trail) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${exits.trail} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
-  if (exits.lead) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${exits.lead} frame(s) before it.`);
+  // The frames followed in or out are frames of the whole track: `range` still holds (it held for prep's frames), and
+  // so does the key limit, or every range of a long track would write the whole of it.
+  const halfFrame = 0.5 / (basedTrack.fps || 25);
+  const inRange = (f: PlanarFrame) => !args.range || (f.time >= args.range.start - halfFrame && f.time <= args.range.end + halfFrame);
+  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H && inRange(f)) : prep.okFrames;
+  if (okFrames.length > MAX_KEYS) {
+    throw new PlanarError("bad_args", `The track has ${okFrames.length} frames to write, over the ${MAX_KEYS} keys per property one call writes. Write it in ranges (range: {start, end}).`);
+  }
+  const followed = (dir: 1 | -1) => {
+    const solved = basedTrack.frames.filter((f) => f.ok && f.H);
+    const edge = solved.length ? (dir === 1 ? solved[solved.length - 1].time : solved[0].time) : 0;
+    return exits.frames.filter((f, i) => f.ok && f.H && !(basedTrack.frames[i].ok && basedTrack.frames[i].H) && (dir === 1 ? f.time > edge : f.time < edge) && inRange(f)).length;
+  };
+  const followedOut = exits.trail ? followed(1) : 0;
+  const followedIn = exits.lead ? followed(-1) : 0;
+  if (followedOut) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${followedOut} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
+  if (followedIn) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${followedIn} frame(s) before it.`);
   const comp = info.comp;
   const name = args.name ?? item.name;
   // Blend Colors Using 1.0 Gamma only makes the blending linear; Levels sees linear values only when the working space is linearized.
@@ -3181,7 +3195,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
     name: "ae_screen_replace",
     description:
       "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). " +
-      "It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 2%) of overscan under the bezel; " +
+      "It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; " +
       "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
       "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). " +

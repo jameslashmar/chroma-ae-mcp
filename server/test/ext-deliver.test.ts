@@ -951,6 +951,9 @@ describe("ae_deliver_step: a full delivery", () => {
     expect(run.stages[0].checkpoint.status).toBe("skipped");
     expect(run.state_file).toBeNull();
     expect(run.state_file_note).toContain("memory");
+    // Saving the project keeps the record in Chroma/MCP, not beside the .aep.
+    expect(run.state_file_note).toContain("Chroma/MCP/");
+    expect(run.state_file_note).not.toMatch(/beside the \.aep/);
   });
 
   it("ends a save of an unsaved project as a guard error, as the real ae_save does, with its checkpoint skipped", async () => {
@@ -1741,6 +1744,8 @@ describe("ae_deliver_step: a full delivery", () => {
     fs.mkdirSync(deliverPath(projectPath), { recursive: true });
     const saved = saveStore(projectPath, { version: 1, recipes: [], runs: [] });
     expect(saved.error).toBeDefined();
+    // The temporary file is written beside the record (Chroma/MCP), so that is the folder to look in; nothing lands beside the .aep either.
+    expect(fs.readdirSync(path.dirname(deliverPath(projectPath))).filter((n) => n.endsWith(".tmp"))).toEqual([]);
     expect(fs.readdirSync(path.dirname(projectPath)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 

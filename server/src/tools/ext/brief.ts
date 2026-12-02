@@ -3,9 +3,9 @@
  *
  * Context that makes results land the first time:
  * - ae_brief: the project's brief (goal, audience, format, feel, references,
- *   brand, what not to touch), kept next to the .aep as <name>.brief.json so
- *   it travels with the project. Missing fields come back with questions to
- *   ask, ready for ae_ask_user.
+ *   brand, what not to touch), kept as Chroma/MCP/<name>.brief.json in the
+ *   .aep's folder so it travels with the project. Missing fields come back
+ *   with questions to ask, ready for ae_ask_user.
  *   import_swatches reads a client .ase palette through After Effects
  *   (app.parseSwatchFile) and offers it as brand colours.
  * - ae_taste: the user's own motion taste, kept across projects in
@@ -14,7 +14,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { projectStateFile } from "../../project-files.js";
+import { mcpRelative, projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { buildJsxCall, normalizeGuardPath } from "../../jsx.js";
 import type { ToolContext, ToolDefinition } from "../common.js";
@@ -226,7 +226,7 @@ export const AeBriefSchema = z
     expect: z
       .object({ project_path: z.string().min(1) })
       .optional()
-      .describe("Required with `set` or `import_swatches.confirm`: the open project's path, so the brief lands next to the right .aep."),
+      .describe("Required with `set` or `import_swatches.confirm`: the open project's path, so the brief is saved for the right .aep."),
   })
   .refine((v) => (!v.set && v.import_swatches?.confirm !== true) || v.expect !== undefined, { message: "Saving a brief needs expect.project_path." });
 
@@ -456,7 +456,7 @@ export const briefTools: ToolDefinition<any>[] = [
   {
     name: "ae_brief",
     description:
-      "Read or save the open project's brief: goal, audience, format, feel, references, brand colours and fonts, and what not to change. It lives next to the .aep as <name>.brief.json, so it travels with the project. " +
+      `Read or save the open project's brief: goal, audience, format, feel, references, brand colours and fonts, and what not to change. It lives in the .aep's folder as ${mcpRelative()}/<name>.brief.json (brief_path in the result), so it travels with the project. ` +
       "Call it at the start of any creative job. The result lists `missing` fields with `questions`; ask the ones that matter for the task, choices through ae_ask_user (pass the question and options as given) and open questions in the chat, then save the answers with `set`. " +
       "`motion` is the project's motion language as numbers: register (ui_micro, brand_film (default), energetic, handmade), signature_ease, durations_ms, stagger_ms, overshoot_max_pct, exit_ratio, platform safe zone, min_text_pct, reading time, dead_stretch_s, facts, banned and beats. The motion, timing and house-style checks read their thresholds from it; anything left out comes from the register's defaults (see `motion_resolved` in the result, where `from_brief` names what was set). " +
       "Saving `motion` merges one level deep: `set: {motion: {platform: 'reels_9_16'}}` keeps the register, beats and the rest; each sub-field you give replaces that sub-field whole; an empty one (\"\", [], {}) clears it; `motion: {}` clears the whole spec. A bad value (unknown register, a beat that ends before it starts, hero_s outside its beat) is rejected and nothing is saved. `motion` is listed as missing only while none of it is set. " +

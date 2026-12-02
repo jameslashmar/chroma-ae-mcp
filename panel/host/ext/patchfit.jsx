@@ -1041,7 +1041,9 @@
         var dur = patch.outPoint - patch.inPoint;
         if (!(dur > 0)) dur = comp.duration;
         var adjName = patch.name + GRAIN_SUFFIX;
-        solid = comp.layers.addSolid([0, 0, 0], adjName, comp.width, comp.height, 1, dur);
+        // The comp's pixel shape: a square-pixel solid in a comp of wider pixels is drawn narrower than the comp, and
+        // a patch outside that middle band got no grain.
+        solid = comp.layers.addSolid([0, 0, 0], adjName, comp.width, comp.height, comp.pixelAspect, dur);
         solidId = solid.id;
         solid.adjustmentLayer = true;
         patch = findLayer(comp, { id: patchId });

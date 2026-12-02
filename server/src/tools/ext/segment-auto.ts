@@ -10,7 +10,8 @@
  * The run, in the background after the lease (After Effects is free; each sampled frame costs seconds of CPU):
  * 1. Detection on the frames the render already wrote for SAM (decoded from their PNGs, never rendered again): the
  *    clean look from the sampled frames (occluder.ts cleanLook, clean_frames first), then on the same frames the
- *    score and the matte (scoreFrame + occluderMatte), as ae_occluder_matte detects without seg_layer.
+ *    score and the matte (scoreFrame + occluderMatte), as ae_occluder_matte detects without seg_layer (only the
+ *    surface the clean look covers, the frame's edge as outline where it cuts the surface off).
  * 2. Prompts from those detections (occluder-prompts.ts: partsOfSample on each frame as it is scored, then
  *    buildPrompts; what autoPrompts does, without holding every frame's matte and score at once). Their frames are
  *    the helper's frame indices already (sample i is the run's frame i).
@@ -207,15 +208,20 @@ export async function detectOccluders(o: {
   const geom: PromptGeometry = { width: W, height: Hc, region: prep.polyRef };
   if (sampled.length < 3) return { samples: [], plan: { ...buildPrompts([], geom), notes: [`Only ${sampled.length} sampled frame(s) could be placed by the track: nothing was looked for.`] }, untracked, parts: 0 };
   const look = await cleanLook(sampled as Sample[], prep.polyRef, rb, tick, prep.cleanSet && clean.some(Boolean) ? clean : null, null);
+  // The reference-box px some sampled frame showed, as ae_occluder_matte scores: elsewhere the look is a fill.
+  const seen = new Uint8Array(rb.w * rb.h);
+  for (const s of sampled) if (s) for (let i = 0; i < seen.length; i++) if (s.valid[i]) seen[i] = 1;
+  let unseen = 0;
   // The look is made: the samples' reference-box pixels go, their frame crops stay for the score.
   for (const s of sampled) if (s) s.planes = [];
   const out: SampleParts[] = [];
   let parts = 0;
   for (let k = 0; k < sampled.length; k++) {
     const s = sampled[k] as Sample;
-    const fsc = scoreFrame(s.fc, look.clean, persistNear(look, times, times[k]), rb);
+    const fsc = scoreFrame(s.fc, look.clean, persistNear(look, times, times[k]), rb, seen);
     const fb = s.fc.fb;
-    const fg = occluderMatte(fsc.score, fb.w, fb.h, fsc.m.region, fsc.m.edge, fsc.m.border).fg;
+    const fg = occluderMatte(fsc.score, fb.w, fb.h, fsc.m.region, fsc.m.edge, fsc.m.border, { cut: fsc.m.cut }).fg;
+    if (fsc.m.hiddenPx) unseen++;
     sampled[k] = null;
     const sp = partsOfSample({ frame: frames[k], H: s.fc.H, matte: fg, score: fsc.score, box: fb }, geom, { maxObjects: prep.maxObjects });
     if (!sp) untracked++;
@@ -228,6 +234,7 @@ export async function detectOccluders(o: {
   }
   const plan = buildPrompts(out, geom, { maxObjects: prep.maxObjects });
   if (untracked) plan.notes.push(`${untracked} sampled frame(s) have no track: nothing was looked for there.`);
+  if (unseen) plan.notes.push(`${unseen} sampled frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later): nothing was looked for there. A ref_time with all of the surface in view covers it.`);
   return { samples: out, plan, untracked, parts };
 }
 

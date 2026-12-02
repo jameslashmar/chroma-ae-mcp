@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   AeScreenForegroundSchema,
   maskBox,
+  pinQuad,
   planInsertMb,
   planTimes,
   setMismatches,
@@ -41,7 +42,7 @@ import {
   wrapMapOf,
   type KeyColour,
 } from "../src/tools/ext/screenfg-math.js";
-import { invertH } from "../src/tools/ext/planar-math.js";
+import { applyH, invertH, layerMatrix } from "../src/tools/ext/planar-math.js";
 import type { RgbaImage } from "../src/tools/ext/png-utils.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
@@ -526,6 +527,20 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
     expect(ho.alpha[px(0.7, 0.7, -0.1, 0.5)]).toBe(0);
   });
 
+  it("follows a marker given by place out to its own print when its radius is given too small", () => {
+    const frames3 = [scene(marks), scene(marks), scene(marks)].map((img) => ({ img, inside, toFrame }));
+    // Given at 0.6 of its reach: its print ran past 1.3 radii, was taken for something joined to it, and dropped.
+    const given = findPlainMarkers(frames3, k, [{ u: 0.3, v: 0.3, r: 0.6 * R }]);
+    expect(given).toHaveLength(1);
+    expect(given[0].r).toBeGreaterThan(0.95 * R);
+    expect(given[0].r).toBeLessThan(1.1 * R);
+    const ho = plainMarkerHoldout(scene(marks), toFrame, given, k);
+    // The whole print held out, not only its middle; the other marker, not given, left alone.
+    expect(ho.alpha[px(0.3, 0.3, -0.1, 0.5)]).toBe(255);
+    expect(ho.alpha[px(0.3, 0.3, 0.6, -0.6)]).toBe(255);
+    expect(ho.alpha[px(0.7, 0.7, -0.1, 0.5)]).toBe(0);
+  });
+
   it("holds a marker out where it is on a frame whose pins are a few px off", () => {
     const found = find([scene(marks), scene(marks), scene(marks)]);
     expect(found).toHaveLength(2);
@@ -708,10 +723,31 @@ describe("plain markers' hold-out on real footage: pins off, a lens's fringe, ha
 
 describe("ae_screen_foreground planning", () => {
   it("plans frames inside the insert's span, snapped", () => {
-    // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s.
-    expect(planTimes(undefined, { start: 0, end: 2 }, 24, 4)).toEqual([0.25, 0.75, 1.2083, 1.7083]);
+    // Spread over the span less its last frame (1.9583 s), snapped to 1/24 s: the frame times themselves, not rounded
+    // (1.2083 s is 33 µs before frame 29 starts, where footage shows frame 28).
+    expect(planTimes(undefined, { start: 0, end: 2 }, 24, 4)).toEqual([6, 18, 29, 41].map((k) => k / 24));
     expect(planTimes([0.51, 3, 0.51], { start: 0, end: 2 }, 24, 4)).toEqual([0.5]);
     expect(planTimes([5], { start: 0, end: 2 }, 24, 4)).toEqual([]);
+    // An insert cut half a frame before its first key (frame 10 at 10 fps) and after its last (frame 20), as
+    // ae_screen_replace cuts one under motion blur: it shows frames 10 to 20, the last one included.
+    expect(planTimes([2], { start: 0.95, end: 2.05 }, 10, 4)).toEqual([2]);
+    expect(planTimes(undefined, { start: 0.95, end: 2.05 }, 10, 2)).toEqual([1.3, 1.8]);
+  });
+
+  it("carries the pin's corners into the comp with the layer's Position, Anchor Point, Scale and Rotation", () => {
+    const c = [[20, 15], [140, 15], [20, 105], [140, 105]];
+    // A transform_pin insert: the pin as it is, the layer turned 12 degrees and grown 6% about its anchor.
+    const q = pinQuad({ t: 0, c, p: [500, 300], a: [80, 60], s: [106, 106], r: 12 }, {}, 1, 1);
+    const M = layerMatrix({ anchor: [80, 60], position: [500, 300], scale_pct: [106, 106], rotation_deg: 12 });
+    c.forEach((p, i) => {
+      const e = applyH(M, p as [number, number])!;
+      expect(q[i][0]).toBeCloseTo(e[0], 6);
+      expect(q[i][1]).toBeCloseTo(e[1], 6);
+    });
+    // A frame without its own values takes the layer's; unturned, a non-square source in a non-square comp as before.
+    const still = pinQuad({ t: 0, c, p: [80, 60] }, { anchor: [80, 60], scale: [50, 100], rotation: 0 }, 2, 1.5);
+    expect(still[0][0]).toBeCloseTo(80 + ((20 - 80) * 0.5 * 2) / 1.5, 9);
+    expect(still[0][1]).toBeCloseTo(60 + (15 - 60), 9);
   });
 
   const comp = { id: 1, name: "c", width: 100, height: 100, pixel_aspect: 1, fps: 24, duration: 4, motion_blur: false, shutter_angle: 180, shutter_phase: 0 };
@@ -817,6 +853,7 @@ function makeEffect(matchName: string, fail: Set<string>): FakeGroup {
     "ADBE Change To Color": [PC("From", "ADBE Change To Color-0001", [1, 0, 0, 1]), PC("To", "ADBE Change To Color-0002", [0, 0, 1, 1]), P1("Change", "ADBE Change To Color-0003", 1), P1("Change By", "ADBE Change To Color-0004", 1), P1("Hue", "ADBE Change To Color-0005", 0.1), P1("Softness", "ADBE Change To Color-0008", 0.5)],
     "CC Power Pin": [P2("Top Left", "CC Power Pin-0002", [0, 0]), P2("Top Right", "CC Power Pin-0003", [100, 0]), P2("Bottom Left", "CC Power Pin-0004", [0, 100]), P2("Bottom Right", "CC Power Pin-0005", [100, 100])],
     "ADBE Pro Levels2": [P1("Input Black", "l1", 0)],
+    "ADBE Calculations": [P1("Second Layer", "ADBE Calculations-0006", 0), P1("Second Layer Opacity", "ADBE Calculations-0008", 1)],
   };
   const g = new FakeGroup(matchName, matchName, params[matchName] ?? []);
   (g as any).enabled = true;
@@ -851,14 +888,25 @@ function fgScene(opts: { fail?: string[] } = {}) {
       const d = new FakeLayer(l.comp, l.name);
       d.source = l.source;
       d.rect = { ...l.rect };
+      // Its span and its transform (keys too), as AE's duplicate does.
+      Object.assign(d, { startTime: l.startTime, inPoint: l.inPoint, outPoint: l.outPoint });
+      for (const n of ["ADBE Anchor Point", "ADBE Position", "ADBE Scale", "ADBE Rotate Z", "ADBE Opacity"]) {
+        const from = l.transform(n);
+        const to = d.transform(n);
+        if (!from || !to) continue;
+        to.staticValue = from.staticValue;
+        to.keys = from.keys.map((k: any) => ({ ...k }));
+      }
       l.comp.stack.splice(l.comp.stack.indexOf(l), 0, d);
       wrap(d);
-      // Effects and their values are copied, as AE's duplicate does.
+      // Effects and their values (keys too) are copied, as AE's duplicate does.
       for (const e of (l.property("ADBE Effect Parade") as any).props) {
         const c = (d.property("ADBE Effect Parade") as any).addProperty(e.matchName);
         for (const p of e.props) {
           const q = c.props.find((x: any) => x.matchName === p.matchName);
-          if (q) q.setValue(p.value);
+          if (!q) continue;
+          if (p.keys?.length) q.keys = p.keys.map((k: any) => ({ ...k }));
+          else q.setValue(p.value);
         }
       }
       return d;
@@ -925,6 +973,70 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(0);
   });
 
+  it("samples the pins on the comp's frames when the insert starts half a frame early (cut to its keys under motion blur)", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    // ae_screen_replace cuts an insert under motion blur from half a frame before its first key (frame 10 at 10 fps) to
+    // half a frame after its last (frame 20).
+    s.ins.inPoint = 0.95;
+    s.ins.outPoint = 2.05;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    const ts = info.insert.frames.map((f: any) => f.t * 10);
+    expect(ts).toHaveLength(11);
+    for (const k of ts) expect(Math.abs(k - Math.round(k))).toBeLessThan(1e-9);
+    expect([ts[0], ts[10]].map(Math.round)).toEqual([10, 20]);
+    // The pin as it is on frame 10 (its key at 1 s), not half way to the frame before.
+    expect(info.insert.frames[0].c[0]).toEqual([16, 18]);
+  });
+
+  it("reads the project's colour settings: how the wrap blends, and what AE does to an imported PNG", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    Object.assign(s.project, { bitsPerChannel: 16, linearBlending: true, workingSpace: "Rec.709 Gamma 2.4", linearizeWorkingSpace: false });
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.comp).toMatchObject({ bits_per_channel: 16, linear_blending: true, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false });
+  });
+
+  it("reads the pins on the first 3000 frames of a longer insert, and says how long it runs", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    s.comp.duration = 400;
+    s.ins.outPoint = 400;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert.frames).toHaveLength(3000);
+    expect(info.insert.frames_truncated).toBe(true);
+    expect(info.insert.span_frames).toBe(4000);
+  });
+
+  it("reads the insert's Rotation, Scale and Anchor Point on every frame they change on (transform_pin keys them)", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const rot = s.ins.transform("ADBE Rotate Z");
+    rot.setValueAtTime(0, 0);
+    rot.setValueAtTime(1, 10);
+    s.ins.transform("ADBE Scale").setValue([90, 90, 100]);
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert.frames[5].r).toBeCloseTo(5, 9);
+    expect(info.insert.frames[10].r).toBe(10);
+    // A Scale that stays is read once, for every frame.
+    expect(info.insert.frames[5].s).toBeUndefined();
+    expect(info.insert.scale).toEqual([90, 90]);
+    expect(info.insert.rotation).toBe(0);
+  });
+
+  it("guesses the plate past another screen's insert and its parts (two screens replaced on one plate)", () => {
+    const s = fgScene();
+    // ae_screen_replace puts each insert just above the plate: the tablet's, replaced second, sits over the phone's.
+    const tablet = s.comp.layers.add(s.project.addComp("Tablet INSERT", 160, 90, 4)) as FakeLayer;
+    tablet.name = "Tablet INSERT";
+    const { A } = s.hostLoad();
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Tablet INSERT" } }).plate).toMatchObject({ name: "Plate", id: s.plate.id });
+    // The phone keyed first: its wrap layers (copies of its insert), WRAP, KEY and AREA now sit between them.
+    A.screenfgApply(buildArgs(s));
+    expect(names(s.comp)).toEqual(["Tablet INSERT", "Phone wrap IN (new screen)", "Phone wrap OUT (old screen)", "Phone WRAP", "Phone KEY", "Phone AREA", "Phone INSERT", "Plate"]);
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Tablet INSERT" } }).plate).toMatchObject({ name: "Plate", id: s.plate.id });
+  });
+
   it("takes as its own parts only another screen's comps that no comp uses, never a second screen's of the same name", () => {
     const s = fgScene();
     const { A } = s.hostLoad();
@@ -940,6 +1052,43 @@ describe("screenfg.jsx", () => {
     // In the first comp they are its own.
     const info1 = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
     expect(info1.existing.comps.key).not.toBeNull();
+  });
+
+  it("reads what the parts copied from their insert: its source, span and pin, against the insert now, and whose they are", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { id: s.ins.id } });
+    expect(info.insert.source_id).toBe(s.ins.source!.id);
+    expect(info.existing.copies.map((c: any) => c.part)).toEqual(["wrap_in", "wrap_out", "area"]);
+    for (const c of info.existing.copies) expect(c).toMatchObject({ source_id: s.ins.source!.id, in_point: s.ins.inPoint, out_point: s.ins.outPoint });
+    expect(info.existing.copies[0].pin_px).toBe(0);
+    expect(info.existing.owner).toBeNull();
+    // The track fixed and applied again: the insert's pin re-keyed, the copies left on the old quad.
+    const tl = (s.ins.property("ADBE Effect Parade") as any).props.find((g: any) => g.matchName === "CC Power Pin").props[0] as FakeProperty;
+    tl.setValueAtTime(1, [36, 18]);
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { id: s.ins.id } }).existing.copies[0].pin_px).toBeCloseTo(20, 6);
+    // A second insert of the same name (an ae_screen_replace `range` write: its own comp, its own span): the parts
+    // are the first one's.
+    const ins2 = s.comp.layers.add(s.project.addComp("Phone INSERT", 160, 90, 4)) as FakeLayer;
+    ins2.name = "Phone INSERT";
+    ins2.inPoint = 2;
+    ins2.outPoint = 3.9;
+    const info2 = A.screenfgInfo({ comp_id: s.comp.id, insert: { id: ins2.id }, plate: { id: s.plate.id } });
+    expect(info2.existing.owner).toMatchObject({ id: s.ins.id, name: "Phone INSERT" });
+  });
+
+  it("builds the parts above ae_screen_replace's reflections layer, which stays on the insert", () => {
+    // ae_screen_replace reflections: a plate copy in Screen mode, matted by the insert, directly above it. Under it the
+    // hand got the glass's glare screened over it a second time.
+    const s = fgScene();
+    const refl = s.comp.layers.add(s.clip) as FakeLayer;
+    refl.name = "Phone reflections";
+    refl.setTrackMatte(s.ins, 5013);
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    expect(names(s.comp)).toEqual(["Phone wrap IN (new screen)", "Phone wrap OUT (old screen)", "Phone WRAP", "Phone KEY", "Phone AREA", "Phone reflections", "Phone INSERT", "Plate"]);
+    expect(refl.trackMatteLayer).toBe(s.ins);
   });
 
   it("builds KEY, AREA, WRAP and the two wrap layers above the insert in one undo group", () => {
@@ -1036,6 +1185,83 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(1);
   });
 
+  it("puts Change To Color just before Keylight, after the plate's own effects its colours were measured with", () => {
+    const s = fgScene();
+    // The plate carries a grade: the KEY comp's copy keeps it, and the colours are measured on renders with it.
+    (s.plate.property("ADBE Effect Parade") as any).addProperty("ADBE Pro Levels2");
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyInner = (s.project.itemByID(r.comps.key.id) as FakeComp).layer(1)!;
+    expect(fxList(keyInner)).toEqual(["ADBE Pro Levels2", "Keylight 906"]);
+    const mk = { from: [0.2, 0.33, 0.9], to: [0.38, 0.71, 0.22], hue_tolerance: 0.1, softness: 0.3 };
+    A.screenfgApply({ comp_id: s.comp.id, mode: "set", parts, markers: mk, expect: GUARD });
+    expect(fxList(keyInner)).toEqual(["ADBE Pro Levels2", "ADBE Change To Color", "Keylight 906"]);
+    const read = A.screenfgRead({ comp_id: s.comp.id, layer_ids: Object.fromEntries(Object.entries(r.layers).map(([k, v]: any) => [k, v.id])), comps: parts.comps });
+    expect(setMismatches(read, { markers: mk })).toEqual([]);
+    // The receipt catches one at the top of the stack.
+    const top = { ...read, inner: { ...read.inner, key: { ...read.inner.key, effects: [read.inner.key.effects[1], read.inner.key.effects[0], read.inner.key.effects[2]] } } };
+    expect(setMismatches(top, { markers: mk }).map((x) => x.path)).toContain("markers.order");
+  });
+
+  it("refuses a set that would write a locked part before writing anything: Keylight stays as it was", () => {
+    const s = fgScene();
+    const { A, undo } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    A.screenfgApply({ comp_id: s.comp.id, mode: "set", parts, keylight: { enabled: true, clip_black: 24, clip_white: 83.5 }, expect: GUARD });
+    s.comp.layer("Phone wrap IN (new screen)")!.locked = true;
+    const begun = undo.begun;
+    // A re-tune's reset, as the server sends it.
+    const reset = { comp_id: s.comp.id, mode: "set", name: "Phone", parts, keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: 3, light_radius: 8 }, grow_px: 6, markers: null, plain_markers: null, expect: GUARD };
+    expect(() => A.screenfgApply(reset)).toThrow(/"Phone wrap IN \(new screen\)" is locked/);
+    expect(undo.begun).toBe(begun);
+    const keyInner = (s.project.itemByID(r.comps.key.id) as FakeComp).layer(1)!;
+    expect(fxOf(keyInner, "Keylight 906").enabled).toBe(true);
+    expect(pv(keyInner, "Keylight 906", "Keylight 906-0012")).toBe(24);
+    // A part inside a precomp is named with it.
+    s.comp.layer("Phone wrap IN (new screen)")!.locked = false;
+    keyInner.locked = true;
+    expect(() => A.screenfgApply(reset)).toThrow(/"Plate" in "Phone KEY" is locked/);
+    expect(undo.begun).toBe(begun);
+  });
+
+  it("puts the WRAP layer on the comp's own time when layers are made at the current time (the preference off)", () => {
+    const s = fgScene();
+    const orig = s.comp.layers.add;
+    // "Create Layers at Composition Start Time" off, the CTI at 3 s: layers.add starts the layer there.
+    s.comp.layers.add = (...a: any[]) => {
+      const l = orig(...a);
+      l.startTime = 3;
+      l.inPoint = 3;
+      return l;
+    };
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    const wrap = s.comp.layer("Phone WRAP")!;
+    expect([wrap.startTime, wrap.inPoint, wrap.outPoint]).toEqual([0, 0, s.comp.duration]);
+  });
+
+  it("refuses a parented or 3D plate or insert before writing: its copy in the KEY or AREA precomp would sit off it", () => {
+    const s = fgScene();
+    const { A, undo } = s.hostLoad();
+    const nul = s.comp.layers.addNull() as FakeLayer;
+    nul.name = "Reframe null";
+    s.plate.parent = nul;
+    const before = names(s.comp);
+    expect(() => A.screenfgApply(buildArgs(s, { insert: { index: s.ins.index, id: s.ins.id }, plate: { index: s.plate.index, id: s.plate.id } }))).toThrow(/plate "Plate" has a parent \("Reframe null"\)/);
+    s.plate.parent = null;
+    s.ins.threeDLayer = true;
+    expect(() => A.screenfgApply(buildArgs(s, { insert: { index: s.ins.index, id: s.ins.id }, plate: { index: s.plate.index, id: s.plate.id } }))).toThrow(/insert "Phone INSERT" is a 3D layer/);
+    expect(undo.begun).toBe(0);
+    expect(names(s.comp)).toEqual(before);
+    // The info read says so, for the server to refuse before any write.
+    s.ins.parent = nul;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert).toMatchObject({ parent: "Reframe null", three_d: true });
+    expect(info.plate).toMatchObject({ parent: null, three_d: false });
+  });
+
   it("removes what it made when a step fails half way, in the same call", () => {
     const s = fgScene({ fail: ["ADBE Minimax"] });
     const { A } = s.hostLoad();
@@ -1080,6 +1306,82 @@ describe("screenfg.jsx", () => {
     expect(names(keyComp)).not.toContain("Phone MARKERS");
     const readOff = A.screenfgRead({ comp_id: s.comp.id, name: "Phone", layer_ids: {}, comps: parts.comps });
     expect(setMismatches(readOff, { plain_markers: null })).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("takes no comp of the user's with a part's name for a part, and remove leaves it", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    // The user's own hand key, not used anywhere: named as this screen's KEY part would be.
+    const mine = s.project.addComp("Phone KEY", 320, 200, 4);
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.existing.comps.key).toBeNull();
+    // Even sent by id, remove leaves it and says so.
+    const r = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts: { layers: {}, comps: { key: mine.id } }, expect: GUARD });
+    expect(r).toMatchObject({ no_op: true, left: ["Phone KEY"] });
+    expect(s.project.itemByID(mine.id)).toBe(mine);
+  });
+
+  it("marks what it builds, and removes the marked parts of a set that is no longer whole", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.existing.layers.key.marked).toBe(true);
+    expect(info.existing.comps.wrap.marked).toBe(true);
+    // The WRAP layer deleted by hand: its comp is left unused, and still found as this tool's by its mark.
+    s.comp.layer("Phone WRAP")!.remove();
+    const half = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(half.existing.layers.wrap).toBeNull();
+    expect(half.existing.comps.wrap).toMatchObject({ id: r.comps.wrap.id, marked: true });
+    const layers = Object.fromEntries(Object.entries(half.existing.layers).filter(([, v]) => v));
+    const gone = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts: { layers, comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id } }, expect: GUARD });
+    expect(gone.removed.layers).toHaveLength(4);
+    expect(gone.removed.comps).toHaveLength(3);
+    expect(gone.left).toEqual([]);
+    expect(names(s.comp)).toEqual(["Phone INSERT", "Plate"]);
+  });
+
+  it("keeps a part comp another comp still uses (a copy of this one) and removes only this comp's parts", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    // Ctrl+D or ae_variants: a copy of the comp whose layers use the same KEY, AREA and WRAP comps.
+    const copy = s.project.addComp("Main 2", 320, 200, 4);
+    for (const l of [...s.comp.stack].reverse()) (copy.layers.add(l.source) as FakeLayer).name = l.name;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    const parts = { layers: info.existing.layers, comps: { key: info.existing.comps.key.id, area: info.existing.comps.area.id, wrap: info.existing.comps.wrap.id } };
+    const gone = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts, expect: GUARD });
+    expect(gone.removed.layers).toHaveLength(5);
+    expect(gone.removed.comps).toEqual([]);
+    expect(gone.kept.map((k: any) => k.name).sort()).toEqual(["Phone AREA", "Phone KEY", "Phone WRAP"]);
+    for (const k of gone.kept) expect(k.used_in).toContain("Main 2");
+    expect(names(s.comp)).toEqual(["Phone INSERT", "Plate"]);
+    // The copy keeps its KEY, AREA and WRAP layers, and the comps they show.
+    for (const id of [r.comps.key.id, r.comps.area.id, r.comps.wrap.id]) expect(s.project.itemByID(id)).not.toBeNull();
+    expect(names(copy)).toContain("Phone KEY");
+  });
+
+  it("paints the plain markers over a plate laid 1:1, and cuts them out of the key instead when the server asks", () => {
+    const s = fgScene();
+    const { A, G } = s.hostLoad() as any;
+    G.BlendingMode.SILHOUETE_ALPHA = 5226;
+    G.AlphaMode = { STRAIGHT: 1 };
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyComp = s.project.itemByID(r.comps.key.id) as FakeComp;
+    // The plate laid 1:1 in the KEY comp (its anchor at its centre, as a plate's is).
+    keyComp.layer(1)!.transform("ADBE Anchor Point").setValue([160, 100, 0]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fg-cut-"));
+    const first = path.join(dir, "Phone_markers_00000.png");
+    fs.writeFileSync(first, "x");
+    const pm = { first_file: first, fps: 10, start: 0, pixel_aspect: 1 };
+    expect(A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD }).mode).toBe("paint");
+    // The paint's colour would not come back as written (AE's colour management on import): cut, by its alpha only.
+    const cut = A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: { ...pm, cut: true }, expect: GUARD });
+    expect(cut.mode).toBe("cut");
+    expect((keyComp.layer(1) as any).blendingMode).toBe(5226);
+    expect(fxList(keyComp.layer(2)!)).toEqual(["Keylight 906"]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

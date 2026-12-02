@@ -144,7 +144,10 @@ describe("dispatch", () => {
     FAMILIES.push({ name: "ae_zz_fam", title: "A test family.", actions: [["one", "ae_zz_fam"], ["two", "ae_zz_fam_two"]], default: "one" });
     tools = [
       tool("ae_zz_fam", z.object({ size: z.number().optional(), mode: z.enum(["a", "b"]).optional() })),
-      tool("ae_zz_fam_two", z.object({ comp_id: z.number().int(), mode: z.number().optional(), action: z.enum(["build", "remove"]).optional(), expect: z.object({ project_path: z.string() }) })),
+      tool(
+        "ae_zz_fam_two",
+        z.object({ comp_id: z.number().int(), mode: z.number().optional(), action: z.enum(["build", "remove"]).optional(), corners: z.array(z.number()).length(4).optional(), expect: z.object({ project_path: z.string() }) })
+      ),
     ];
     ALL_TOOLS.push(...tools);
   });
@@ -184,6 +187,13 @@ describe("dispatch", () => {
     expect(body(r).message ?? r.content[0].text).toMatch(/action two, as ae_zz_fam_two/);
     const bad = await callTool("ae_zz_fam", { action: "three" }, ctx);
     expect(bad.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a bounded array given a string is a type error only, not also a string length one (deps-zod4-0)", async () => {
+    const r = await callTool("ae_zz_fam", { action: "two", comp_id: 3, corners: "abc", expect: { project_path: "<unsaved>" } }, ctx);
+    expect(r.isError).toBe(true);
+    expect(body(r).message).toBe("Invalid arguments for ae_zz_fam (action two, as ae_zz_fam_two): corners: Invalid input: expected array, received string");
     expect(calls).toHaveLength(0);
   });
 

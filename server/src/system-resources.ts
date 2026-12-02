@@ -241,6 +241,8 @@ export interface ResourceDeps {
   run: (platform: NodeJS.Platform) => Promise<RawProbe | null>;
   now: () => number;
   platform: () => NodeJS.Platform;
+  /** Runs one program for defaultRun (execText): what it printed, "" when it failed or was killed at `timeoutMs`. */
+  exec: (file: string, args: string[], timeoutMs: number) => Promise<string>;
 }
 
 export function locateProbe(): string | null {
@@ -273,9 +275,10 @@ export function locateProbe(): string | null {
   return null;
 }
 
-export function execText(file: string, args: string[]): Promise<string> {
+/** What a program prints; "" when it fails or is killed at `timeoutMs`. Never rejects. */
+export function execText(file: string, args: string[], timeoutMs: number = PROBE_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve) => {
-    execFile(file, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve(typeof stdout === "string" ? stdout : ""));
+    execFile(file, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve(typeof stdout === "string" ? stdout : ""));
   });
 }
 
@@ -315,17 +318,20 @@ export function parsePsOutput(text: string, pattern: RegExp): RawProbe["processe
   return processes;
 }
 
-/** The probe of each platform. Tests replace `resourceDeps.run` (test/setup-resources.ts does it for every test file). */
-export async function defaultRun(platform: NodeJS.Platform): Promise<RawProbe | null> {
+/**
+ * The probe of each platform. Tests replace `resourceDeps.run` (test/setup-resources.ts does it for every test file).
+ * readResources passes the platform only, so a probe is killed at PROBE_TIMEOUT_MS; the live test gives a cold PowerShell longer.
+ */
+export async function defaultRun(platform: NodeJS.Platform, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<RawProbe | null> {
   const pattern = [...GPU_HEAVY_APPS.map((a) => a.match.source), AE_PROCESSES.source].join("|");
   if (platform === "win32") {
     const script = locateProbe();
     if (!script) return null;
-    return parseProbeOutput(await execText(powershellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Pattern", pattern]));
+    return parseProbeOutput(await resourceDeps.exec(powershellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Pattern", pattern], timeoutMs));
   }
   if (platform === "darwin") {
     // No GPU figure on macOS: ok, with no adapters.
-    return { ok: true, counters: false, adapters: [], totals: [], processes: parsePsOutput(await execText("ps", ["-axo", "pid=,comm="]), new RegExp(pattern, "i")) };
+    return { ok: true, counters: false, adapters: [], totals: [], processes: parsePsOutput(await resourceDeps.exec("ps", ["-axo", "pid=,comm="], timeoutMs), new RegExp(pattern, "i")) };
   }
   return null;
 }
@@ -334,6 +340,7 @@ export const resourceDeps: ResourceDeps = {
   run: defaultRun,
   now: () => Date.now(),
   platform: () => process.platform,
+  exec: execText,
 };
 
 let cached: { at: number; report: ResourceReport } | null = null;

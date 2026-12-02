@@ -84,6 +84,7 @@ import {
   cropToBounds,
   fitGainOffset,
   edgeSpread,
+  spreadReachPx,
   gaussianBlurGray,
   laplacianEnergy,
   maskedStats,
@@ -458,6 +459,8 @@ export interface FrameFit {
   pixels: number;
   /** Share of the ring that lies inside the frame at this time. */
   visible: number;
+  /** measure "inside": every pixel read clips in this frame, so the gain is the most the frame can show (a lower bound). */
+  clipped?: boolean;
 }
 
 /**
@@ -489,17 +492,26 @@ export interface InsideKey {
   dom: 0 | 1 | 2;
   excess: number;
   level?: number;
+  /** The share of the region read: its strongly keyed pixels (dom 1, 2), or its brightest FACE_SHARE (dom 0). */
+  share?: number;
 }
 
 const lumaOf = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const excessIn = (r: number, g: number, b: number, dom: 1 | 2) => (dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g));
 /** The share of the region, brightest first, that counts as a surface's own face when it has no key colour. */
 const FACE_SHARE = 0.4;
+/** The least share of the region a key colour must cover: a tilted or thin screen fills well under half of its box. */
+const KEY_SHARE = 0.2;
+/** A channel at or above this (of 255) is clipped: its pixel's ratio says only how much the frame could show. */
+const CLIP_HI = 0.99 * 255;
+/** On a face with no key colour, the most a pixel's chromaticity may move from the reference's: skin over a white sign moves about 0.09. */
+const FACE_CHROMA = 0.06;
 
 /**
- * The key colour inside the region at the reference frame: the dominant channel and the median excess of the
- * pixels where it dominates. Null when under half of the region is that key colour (at half its excess or
- * more) or the excess is under 25 levels: the region is not a key screen.
+ * The key colour inside the region at the reference frame: the dominant channel and the median excess of its
+ * strongly keyed pixels (half its 90th percentile or more). A key needs an excess of 25 levels or more over a fifth
+ * of the region or more (a tilted board fills under half of its box); of green and blue the stronger is taken.
+ * Without one, the surface's own bright face (dom 0); null when that is darker than luma 40.
  */
 export function insideKeyOf(ref: RgbaImage, set: RingSet): InsideKey | null {
   let best: InsideKey | null = null;
@@ -511,9 +523,13 @@ export function insideKeyOf(ref: RgbaImage, set: RingSet): InsideKey | null {
     }
     if (ex.length < 30) continue;
     ex.sort((a, b) => a - b);
-    const m = ex[ex.length >> 1];
-    const keyed = ex.filter((e) => e >= 0.5 * m).length / set.idx.length;
-    if (m >= 25 && keyed >= 0.5 && (!best || m > best.excess)) best = { dom, excess: m };
+    // The screen's own excess, from its strongly keyed pixels: over every positive one, key-ish surroundings in a
+    // box (foliage, sky) set the key and were counted with the screen, and a screen under half of its box was not
+    // taken for a key at all (the face reading then read the wall round it).
+    const strong = ex.filter((e) => e >= 0.5 * ex[Math.floor(ex.length * 0.9)]);
+    const m = strong[strong.length >> 1];
+    const share = strong.length / set.idx.length;
+    if (m >= 25 && share >= KEY_SHARE && (!best || m > best.excess)) best = { dom, excess: m, share };
   }
   if (best) return best;
   // No key colour: a surface's own face (a white licence plate, a sign) is its brightest part. Its light is what an
@@ -525,7 +541,15 @@ export function insideKeyOf(ref: RgbaImage, set: RingSet): InsideKey | null {
   lum.sort((p, q) => p - q);
   const level = lum[Math.floor(lum.length * (1 - FACE_SHARE))];
   if (level < 40) return null;
-  return { dom: 0, excess: 0, level };
+  return { dom: 0, excess: 0, level, share: FACE_SHARE };
+}
+
+/** The largest change of a pixel's chromaticity (each channel's share of r + g + b) from a to b. */
+function chromaShift(r0: number, g0: number, b0: number, r1: number, g1: number, b1: number): number {
+  const s0 = r0 + g0 + b0;
+  const s1 = r1 + g1 + b1;
+  if (s0 <= 0 || s1 <= 0) return 1;
+  return Math.max(Math.abs(r1 / s1 - r0 / s0), Math.abs(g1 / s1 - g0 / s0), Math.abs(b1 / s1 - b0 / s0));
 }
 
 /**
@@ -544,28 +568,46 @@ export function fitInside(ref: RgbaImage, frame: RgbaImage, set: RingSet, H: Mat
   const visible = warped.validCount / set.idx.length;
   if (visible < o.minVisible) return bad(`only ${Math.round(visible * 100)}% of the region is in view`, visible);
   const face = key.dom === 0;
-  const isKey = (r: number, g: number, b: number) => (key.dom === 0 ? true : excessIn(r, g, b, key.dom) >= 0.5 * key.excess);
+  const dom: 1 | 2 = key.dom === 2 ? 2 : 1;
   const ratios: number[] = [];
+  // Pixels clipped in frame t: their ratio is capped at what the frame can show (a white plate facing the sun read
+  // 1.13 for 1.2, 1.37 and 1.6). Used only when nothing else is left, and the frame is then marked clipped.
+  const clipped: number[] = [];
   const w = warped.img.data;
   for (const k of set.idx) {
     if (!warped.valid[k]) continue;
     const r0 = ref.data[k * 4];
     const g0 = ref.data[k * 4 + 1];
     const b0 = ref.data[k * 4 + 2];
-    if (!isKey(r0, g0, b0) || !isKey(w[k * 4], w[k * 4 + 1], w[k * 4 + 2])) continue;
+    if (!face && excessIn(r0, g0, b0, dom) < 0.5 * key.excess) continue;
     const l0 = lumaOf(r0, g0, b0);
     if (l0 < 8 || l0 > 250) continue;
     if (face && l0 < (key.level ?? 0)) continue;
-    const ratio = lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0;
-    // On a face with no key colour what crosses it is told only by a light change no light makes.
-    if (face && (ratio < 0.4 || ratio > 2.5)) continue;
-    ratios.push(ratio);
+    const r1 = w[k * 4];
+    const g1 = w[k * 4 + 1];
+    const b1 = w[k * 4 + 2];
+    const l1 = lumaOf(r1, g1, b1);
+    if (!face) {
+      // In frame t the key colour is told by its share of the pixel's light, at least half the reference pixel's: a
+      // board in shade keeps its colour while its excess falls with its light (tested against the reference's excess,
+      // a board under about half its reference light was dropped and its frames interpolated), and a hand or a grey
+      // card in front has none.
+      if (l1 < 4 || excessIn(r1, g1, b1, dom) * l0 < 0.5 * excessIn(r0, g0, b0, dom) * l1) continue;
+    }
+    const ratio = l1 / l0;
+    // On a face with no key colour what crosses it is told by a light change no light makes, or by a colour the face
+    // does not have (a person over more than half of a white sign was read as the light dimming).
+    if (face && (ratio < 0.4 || ratio > 2.5 || chromaShift(r0, g0, b0, r1, g1, b1) > FACE_CHROMA)) continue;
+    if (Math.max(r1, g1, b1) >= CLIP_HI) clipped.push(ratio);
+    else ratios.push(ratio);
   }
-  if (ratios.length < 30) return bad("too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
-  ratios.sort((a, b) => a - b);
-  const g = ratios[ratios.length >> 1];
-  const dev = ratios.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
-  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: ratios.length, visible };
+  const clippedOnly = ratios.length < 30;
+  const use = clippedOnly ? ratios.concat(clipped) : ratios;
+  if (use.length < 30) return bad(face ? "too few pixels of the surface's face in both frames (covered, out of view, or another colour here)" : "too few pixels have the key colour in both frames (covered, out of view, or not the key here)", visible);
+  use.sort((a, b) => a - b);
+  const g = use[use.length >> 1];
+  const dev = use.map((r) => Math.abs(r - g)).sort((a, b) => a - b);
+  return { ok: true, gain: [g, g, g], offset: [0, 0, 0], rms: 1.4826 * dev[dev.length >> 1], pixels: use.length, visible, ...(clippedOnly ? { clipped: true } : {}) };
 }
 
 /** The region's inside for measure "inside": the polygon, less `insetPx` from its edge. */
@@ -1302,7 +1344,7 @@ export const AePatchColorMatchSchema = z
       .enum(["ring", "inside"])
       .default("ring")
       .describe(
-        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections; one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box: what is not the key colour inside it is left out), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
+        "ring (default): the light round the patch, for a frozen or cloned patch and an element that should follow the scene's light. inside: the light on the region itself, for an insert on a key-coloured screen or board whose own light changes (a board turned to and from the sun, a phone tilted under a lamp) while what is round it does not: only the region's pixels with the key colour in both frames count (a hand in front is left out; in shade a board keeps its colour); on a surface with no key colour (a white licence plate, a sign) its own brightest 40% count instead, where a ring would read a glossy car's reflections, and there anything over more than half of that face in the face's own colour (a white shirt over a white sign) is read as light; pixels clipped in a frame are left out, and a frame where all of them clip is reported (its gain is a lower bound); one gain serves the three channels (a green board's red and blue say little about the light), offset 0. Give the insert as layer and the screen at ref_time as region (its corners, or its box when the key colour covers a fifth of it or more: what is not the key colour inside it is left out; measured.inside_key says what was read), with the screen's track; hide the screen's foreground layers (hide_layers) when they are already built, or match the light before building them so their copies of the insert carry it."
       ),
     smooth_frames: z.number().min(0).max(60).default(3).describe("Gaussian smoothing of the curves, in frames. Default 3; 0 keeps every wobble."),
     min_ring_visible: z.number().min(0.1).max(1).default(0.4).describe("A frame where less of the ring than this is in view gets no key (interpolated) and is listed. Default 0.4."),
@@ -1433,6 +1475,8 @@ interface ColorBody {
   before: VerifyRow[];
   verifyTimes: number[];
   curves: CurveSet | null;
+  /** measure "inside": what was read at the reference frame (a key colour, or the surface's bright face). */
+  insideKey: InsideKey | null;
 }
 
 interface VerifyRow {
@@ -1814,6 +1858,7 @@ async function colorMatchHandler(args: AePatchColorMatchArgs, ctx: ToolContext):
         renderFailed,
         blockedNote,
         ringMeanRgb: ringStats.mean_rgb,
+        insideKey,
         scale,
         before,
         verifyTimes,
@@ -1884,16 +1929,28 @@ async function finishColor(
   }
   const curves = body.curves;
   const unmeasured = st.times.map((t, i) => ({ t, f: st.fits[i] })).filter((x) => !x.f || !x.f.ok);
+  const inside = st.measure === "inside";
+  // What the inside measure read: the key colour (and how much of the region it covers), or the surface's bright face.
+  const ik = body.insideKey;
+  const insideKeyField = ik
+    ? { inside_key: ik.dom === 0 ? { reading: "face", level: r2(ik.level ?? 0), share: ik.share ?? null } : { reading: "key", colour: ik.dom === 1 ? "green" : "blue", excess: r2(ik.excess), share: ik.share === undefined ? null : r3(ik.share) } }
+    : {};
   if (!curves) {
     return {
       ...header,
       complete: true,
       ok: false,
       error: "not_measurable",
-      message: "Fewer than two frames could be fitted (the ring was out of view, clipped or the track lost the plate). Widen ring_px, check the track and the region, or lower min_ring_visible.",
+      message: inside
+        ? "Fewer than two frames could be measured (the region's key colour or face was covered or out of view, or the track lost the plate). Check the track, the region and ref_time."
+        : "Fewer than two frames could be fitted (the ring was out of view, clipped or the track lost the plate). Widen ring_px, check the track and the region, or lower min_ring_visible.",
+      ...insideKeyField,
       unmeasured: evenly(unmeasured.map((x) => ({ time: r4(x.t), reason: x.f?.reason ?? "not measured" })), 50).items,
     };
   }
+  if (ik && ik.dom === 0) notes.push(`measure 'inside': no green or blue key colour covers a fifth of the region at ref_time, so its brightest ${Math.round(FACE_SHARE * 100)}% (luma ${r2(ik.level ?? 0)} and up) was read as the surface's own face. If the region is a key screen's box, give its corners.`);
+  const clippedTimes = st.times.filter((_, i) => st.fits[i]?.ok && st.fits[i]?.clipped);
+  if (clippedTimes.length) notes.push(`The surface clips at ${clippedTimes.length} frame(s) (${evenly(clippedTimes.map(r4), 12).items.join(", ")} s): every pixel read there is at the top of the frame's range, so the gain there is the most the frame can show (a lower bound), and the insert may stay too dark.`);
   const mode = o.effectMode;
   const linearPath = mode === "exposure" && st.bypass_linear === false;
   const keys = buildKeys(st.times, curves, mode, { linear: linearPath });
@@ -1906,6 +1963,7 @@ async function finishColor(
     gain: [r4(curves.gain[0][i]), r4(curves.gain[1][i]), r4(curves.gain[2][i])],
     offset: [r4(curves.offset[0][i]), r4(curves.offset[1][i]), r4(curves.offset[2][i])],
     measured: st.fits[i] !== null && (st.fits[i] as FrameFit).ok,
+    ...(st.fits[i]?.ok && st.fits[i]?.clipped ? { clipped: true } : {}),
   }));
   const shown = evenly(curveRows, OUT_CAP);
   const graph = gainGraph(o.framesDir, args.comp_id, st.times, curves);
@@ -1919,6 +1977,7 @@ async function finishColor(
       unmeasured: evenly(unmeasured.map((x) => ({ time: r4(x.t), reason: x.f?.reason ?? "not measured" })), 50).items,
       unmeasured_count: unmeasured.length,
       lost_track_frames: lostTrackFrames(st),
+      ...insideKeyField,
     },
     drift: {
       max_gain_change: dev.map(r4),
@@ -1948,7 +2007,7 @@ async function finishColor(
     return result;
   }
   if (keys.noDrift) {
-    notes.push("The ring does not drift (every frame is within 0.5/255 of the reference), so no effect was added.");
+    notes.push(inside ? "The light inside the region does not change (every frame is within 0.5/255 of the reference), so no effect was added." : "The ring does not drift (every frame is within 0.5/255 of the reference), so no effect was added.");
     return { ...result, applied: false };
   }
 
@@ -1990,7 +2049,6 @@ async function finishColor(
   // The seam before and after, on the frames the correction moves most.
   if (st.verify && body.verifyTimes.length) {
     try {
-      const inside = st.measure === "inside";
       const after = await compLease(ctx, o.toolName, `${o.label} verify`, args.comp_id, { maxRenders: 8, maxSeconds: 60 }, async (snap) => {
         const track = st.track_id ? loadTrack(st.track_id) : null;
         return inside
@@ -2495,6 +2553,8 @@ interface FinishBody {
   worstSeam: number;
   before: RgbaImage | null;
   skipped: string[];
+  /** The grabs' px per comp px (under 1 when the comp renders at less than Full resolution). */
+  grabScale: number;
 }
 
 function centroid(poly: Pt[]): Pt {
@@ -2658,8 +2718,9 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
       const interior = ringMask(crop.img.width, crop.img.height, cropPoly, -1e5, -ERODE_PX * s);
       const patchGray = toGray(crop.img);
       const patchEnergy = laplacianEnergy(patchGray, interior);
-      // The blur is read from edges on both sides (texture said a plate's sharp print was too sharp for the glossy body round it).
-      const ps0 = edgeSpread(patchGray, interior);
+      // The blur is read from edges on both sides (texture said a plate's sharp print was too sharp for the glossy body round it),
+      // each read over comp px whatever the grab's size, and in the patch only where its whole profile stays inside.
+      const ps0 = edgeSpread(patchGray, interior, { scale: s, within: interior });
       const patchSpread = { sigma: ps0.sigma === null ? null : ps0.sigma / s, edges: ps0.edges };
       const ringSpread: FinishBody["ringSpread"] = [];
       let renderedSamples = 0;
@@ -2679,7 +2740,7 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
           const plateGray = toGray(plate);
           const ps = plate.width / comp.width;
           ringEnergy.push({ time: sample.time, energy: laplacianEnergy(plateGray, ringSet.mask) });
-          const rs = edgeSpread(plateGray, ringSet.mask);
+          const rs = edgeSpread(plateGray, ringSet.mask, { scale: ps });
           const ringSigma = rs.sigma === null ? null : rs.sigma / ps;
           ringSpread.push({ time: sample.time, sigma: ringSigma, edges: rs.edges });
           // The extra blur the patch needs: the two combine as independent Gaussians.
@@ -2690,7 +2751,7 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
         await yieldLoop();
       }
       if (renderedSamples === 0) throw new Error("no frame could be rendered within the budget");
-      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped };
+      return { blurSigmaComp, patchSpread, ringSpread, patchEnergy, ringEnergy, seam, worstSeam: seam.length ? Math.max(...seam.map((x) => x.score)) : 0, before: crop.img, skipped, grabScale: s };
     },
   });
 
@@ -2753,6 +2814,9 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
       }
     } else if (body.patchSpread.sigma === null || !body.ringSpread.some((x) => x.sigma !== null)) {
       const why = body.patchSpread.sigma === null ? `the patch has no clean edge to read its blur from (${body.patchSpread.edges} found)` : "the plate round the patch has no clean edge to read its blur from (a smooth or glossy surface, or texture only)";
+      // Below Full resolution an edge needs 4 grab px of flat surface each side: more comp px than at Full.
+      const reach = spreadReachPx(body.grabScale) / body.grabScale;
+      if (body.grabScale < 0.99 && reach > spreadReachPx(1) + 0.5) notes.push(`The comp renders at less than Full resolution (grabs at ${r2(body.grabScale)}x), so an edge needs about ${Math.round(reach)} comp px of surface each side to be read (${spreadReachPx(1)} at Full): at Full resolution more edges may be read.`);
       report.sharpness = { ...(report.sharpness as object), result: `No blur: ${why}.` };
       notes.push(`No sharpness blur was added: ${why}; texture alone cannot tell blur from a smoother surface. Look at it, or give the blur by hand.`);
     } else {
@@ -2854,7 +2918,9 @@ async function finishHandler(args: AePatchFinishArgs, ctx: ToolContext): Promise
     return { ...header, applied: false, notes };
   }
   if (empty) {
-    notes.push("Nothing needs changing: the patch already sits in the shot by these measures.");
+    // A sharpness that could not be read is not a sharpness that matches.
+    const unread = args.sharpness && /^No blur:/.test(String((report.sharpness as { result?: unknown } | undefined)?.result ?? ""));
+    notes.push(unread ? "Nothing else measured needs changing, but the sharpness could not be read (see above): look at the patch before calling it done." : "Nothing needs changing: the patch already sits in the shot by these measures.");
     return { ...header, applied: false, notes };
   }
   const times = plan.blur?.times ?? [];
@@ -2939,7 +3005,7 @@ export const patchfitTools: ToolDefinition<any>[] = [
   {
     name: "ae_patch_finish",
     description:
-      "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). " +
+      "Sets the remaining 'sit-in' properties of a patch from the shot, in one undo step after a measurement. Sharpness: reads the blur of the patch (in the composite, so the blur the insert already has counts) and of the plate in the ring on sampled frames from their clean step edges (the 10-90% spread across each edge, read 7 comp px either side (4 render px at least, when the comp renders below Full) and, in the patch, only where that stays inside it, not over the seam; the median), not from texture (texture said a sharp licence plate was too sharp for the glossy body round it), and adds the Gaussian sigma that makes up the difference (the root of the difference of squares); where either side has no clean edge to read, it adds none and says so; keys (or sets) Gaussian Blur 'Chroma sit-in blur' Blurriness, placed before any pin (Blurriness is estimated as 2.5 x sigma until calibrated live). " +
       "Edge: scores the seam on the composite and, if it is over `seam_max` and the patch layer has masks, raises their Mask Feather and keeps Mask Expansion at least half of it. " +
       "Motion blur: from the track's speed and the shutter (the comp's, or `shutter_angle`) it turns on layer motion blur for a patch moved by its transform, or adds CC Force Motion Blur after the pin for a pinned one; switching the comp's motion blur or shutter angle affects every layer, so it is only reported unless `allow_comp_change`. It cannot see object motion inside the patch. " +
       "Blur sigma and mask feather are measured in comp pixels and converted to the layer's own pixels through the layer's Scale and its parents', an enabled pin's own scale (its quad's area against the layer's) and the source's pixel shape against the comp's (all at the comp's current time); 3D or camera scale is not measured. Also sets sampling quality bicubic, frame blending off and quality best (`quality`). Returns what was measured, what was set, and before/after crops. `dry_run` returns the plan only. " +

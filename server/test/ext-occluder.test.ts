@@ -219,6 +219,42 @@ describe("score and matte", () => {
     expect(res.fg[35 * w + 2]).toBe(1);
   });
 
+  it("where the frame cuts the surface off, the frame's edge is its outline: what comes in through it is kept, a gap open to it is no hole", () => {
+    // A truck side running out of frame on the left and at the bottom: drawn to the frame's edge, or past it.
+    const cw = 200;
+    const ch = 120;
+    for (const left of [0, -40]) {
+      const poly: Pt[] = [[left, 20], [180, 20], [180, ch + 40], [left, ch + 40]];
+      const box = boxOf(poly, 16, cw, ch);
+      expect([box.x0, box.y0 + box.h]).toEqual([0, ch]);
+      const m = surfaceMasks(poly, box);
+      const bw = box.w;
+      const at = (x: number, y: number) => (y - box.y0) * bw + (x - box.x0);
+      const score = new Float32Array(bw * box.h);
+      // a hand in from the left edge (it never reaches the region's top outline)
+      for (let y = 50; y < 70; y++) for (let x = 0; x < 60; x++) score[at(x, y)] = 3;
+      // a person in from the bottom edge, the gap between the legs open to it
+      for (let y = 60; y < ch; y++) for (let x = 100; x < 150; x++) if (y < 75 || x < 118 || x >= 132) score[at(x, y)] = 3;
+      // Without the frame's edge as outline both were print: dropped.
+      const before = occluderMatte(score, bw, box.h, m.region, m.edge, m.border);
+      expect(before.fg[at(30, 60)]).toBe(0);
+      expect(before.dropped).toBe(2);
+      const res = occluderMatte(score, bw, box.h, m.region, m.edge, m.border, { cut: m.cut });
+      expect(res.dropped).toBe(0);
+      expect(res.fg[at(0, 60)]).toBe(1);
+      expect(res.fg[at(30, 60)]).toBe(1);
+      expect(res.fg[at(110, 100)]).toBe(1);
+      // the gap stays the surface (no hole filled), and the matte is not carried along the frame's edge
+      expect(res.fg[at(125, 100)]).toBe(0);
+      expect(res.filledPx).toBe(0);
+      expect(res.fg[at(1, 44)]).toBe(0);
+      expect(res.fg[at(1, 76)]).toBe(0);
+    }
+    // A region inside the frame has no cut: its in-frame outline does that.
+    const poly: Pt[] = [[20, 20], [180, 20], [180, 100], [20, 100]];
+    expect(surfaceMasks(poly, boxOf(poly, 16, cw, ch)).cut.edge.some((v) => v === 1)).toBe(false);
+  });
+
   it("components, dilation and erosion", () => {
     const m = new Uint8Array(20 * 10);
     for (let x = 2; x < 6; x++) m[5 * 20 + x] = 1;

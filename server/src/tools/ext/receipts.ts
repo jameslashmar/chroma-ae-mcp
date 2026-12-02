@@ -607,6 +607,9 @@ export const AUTO_CHECKPOINT_TOOLS = [
   "ae_screen_replace",
   "ae_screen_foreground",
   "ae_segment",
+  "ae_occluder_matte",
+  // With isolate_layers (the temporary comp); without it the tool reads only.
+  "ae_track_edges",
   "ae_cryptomatte_select",
   "ae_create_comp",
   "ae_project_items",

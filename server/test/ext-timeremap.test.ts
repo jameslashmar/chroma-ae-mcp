@@ -28,6 +28,7 @@ import {
   FakeProject,
   GUARD,
   ImportOptions,
+  keyChanges,
   KeyframeInterpolationType,
   loadHost,
   PropertyValueType,
@@ -755,6 +756,36 @@ describe("timeremap.jsx", () => {
     s.run({ operation: "freeze", at_time: 2 }).apply();
     expect(s.prop.numKeys).toBe(1);
     expect(s.prop.keyValue(1)).toBe(2);
+  });
+
+  it("a per_frame ramp changes only the keys that are not linear: the same keys as setting every one", () => {
+    const ramp = { operation: "ramp", method: "per_frame", points: [{ time: 0, speed: 100 }, { time: 2, speed: 0 }] };
+    const make = (everyKey: boolean, first?: Record<string, unknown>) => {
+      const s = scene();
+      // Without core's linearizeKeys (an older core) every key is set, as before.
+      if (everyKey) s.A.linearizeKeys = undefined;
+      if (first) s.run(first).apply();
+      const eased = s.prop.keys.filter((k) => k.inI !== KeyframeInterpolationType.LINEAR || k.outI !== KeyframeInterpolationType.LINEAR).length;
+      keyChanges.count = 0;
+      s.run(ramp).apply();
+      return { changes: keyChanges.count, eased, keys: s.prop.keys };
+    };
+    // On a layer not remapped yet every key is new, and linear already.
+    const fresh = make(false);
+    const freshBefore = make(true);
+    expect(fresh.keys.length).toBe(100);
+    expect(freshBefore.changes).toBe(100);
+    expect(fresh.changes).toBe(0);
+    expect(fresh.keys).toEqual(freshBefore.keys);
+    // Over an earlier bezier ramp: its eased keys at frame times are kept and made linear, and only they.
+    const bezier = { ...ramp, method: "bezier" };
+    const over = make(false, bezier);
+    const overBefore = make(true, bezier);
+    expect(over.eased).toBeGreaterThan(0);
+    expect(over.changes).toBe(over.eased);
+    expect(overBefore.changes).toBe(100);
+    expect(over.keys).toEqual(overBefore.keys);
+    for (const k of over.keys) expect([k.inI, k.outI]).toEqual([KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR]);
   });
 
   it("replaces the keys of a remapped layer without ever emptying Time Remap (AE hides it at zero keys)", () => {

@@ -335,6 +335,71 @@ describe("the ring fit", () => {
     near(insideRatio(comp(1), comp(0.8), set, translate(0, 0), 1)!, 0.8, 0.01);
   });
 
+  it("measure inside: a board that fills under half of a box region is still the key, whatever is round it", () => {
+    // A tilted board in its bounding box: a diamond over 45% of the region. Round it a pale wall (brighter than the
+    // board: the face reading took the wall), or green foliage (the majority's lower excess became the key, and the
+    // foliage was counted with the board); the board's light falls to 0.7, the rest stays.
+    const KEY = [60, 190, 50];
+    const inD = (x: number, y: number) => Math.abs(x - 119.5) + Math.abs(y - 79.5) <= 17;
+    const set = makeInsideSet(W, H, POLY, 2);
+    for (const rest of [
+      [200, 200, 195],
+      [70, 120, 60],
+    ]) {
+      const frame = (g: number) => image(W, H, (x, y, c) => (inD(x, y) ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : rest[c]));
+      const ref = frame(1);
+      const key = insideKeyOf(ref, set)!;
+      expect(key.dom).toBe(1);
+      expect(key.excess).toBeGreaterThan(100);
+      near(fitInside(ref, frame(0.7), set, translate(0, 0), 1, key, { minVisible: 0.4 }).gain[1], 0.7, 0.02);
+    }
+    // A blue sky over most of the box does not become the key of a green board.
+    const sky = (g: number) => image(W, H, (x, y, c) => (inD(x, y) ? KEY[c] * g : [90, 120, 165][c]));
+    const sk = insideKeyOf(sky(1), set)!;
+    expect(sk.dom).toBe(1);
+    near(fitInside(sky(1), sky(0.7), set, translate(0, 0), 1, sk, { minVisible: 0.4 }).gain[1], 0.7, 0.02);
+  });
+
+  it("measure inside: follows a board in deep shade (its key colour falls with its light)", () => {
+    // The key test on frame t was the reference's excess: below about half the reference light the whole board
+    // failed it and the frame was left to interpolation.
+    const KEY = [60, 190, 50];
+    const board = (g: number) => image(W, H, (x, y, c) => (x >= 100 && x < 140 && y >= 60 && y < 100 ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : 0.6 * tex(x, y, c)));
+    const set = makeInsideSet(W, H, POLY, 2);
+    const ref = board(1);
+    const key = insideKeyOf(ref, set)!;
+    for (const g of [0.45, 0.35, 0.25]) {
+      const fit = fitInside(ref, board(g), set, translate(0, 0), 1, key, { minVisible: 0.4 });
+      expect(fit.ok).toBe(true);
+      near(fit.gain[1], g, 0.02);
+    }
+    // A grey card over it still is not the key.
+    const card = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? 90 : 0.6 * tex(x, y, c)));
+    expect(fitInside(ref, card, set, translate(0, 0), 1, key, { minVisible: 0.4 }).ok).toBe(false);
+  });
+
+  it("measure inside: leaves clipped pixels out, says when the surface clips, and a person on a plain face is not light", () => {
+    const set = makeInsideSet(W, H, POLY, 2);
+    // A pale face from 100 to 240 across: at 1.3 most of its bright part (the part read) clips, and those ratios held
+    // the median at 1.21.
+    const face = (g: number) => image(W, H, (x, y, c) => (100 + 140 * ((x - 100) / 40)) * g + 0 * y + 0 * c);
+    const ref = face(1);
+    const fk = insideKeyOf(ref, set)!;
+    expect(fk.dom).toBe(0);
+    const fit = fitInside(ref, face(1.3), set, translate(0, 0), 1, fk, { minVisible: 0.4 });
+    near(fit.gain[0], 1.3, 0.02);
+    expect(fit.clipped).toBeFalsy();
+    // All of the face clipped: the most the frame can show, marked as such.
+    const all = fitInside(ref, face(1.6), set, translate(0, 0), 1, fk, { minVisible: 0.4 });
+    expect(all.ok).toBe(true);
+    expect(all.clipped).toBe(true);
+    // A person (skin) over 60% of a white sign, the light unchanged: not read as the light dimming.
+    const sign = image(W, H, () => 225);
+    const sk = insideKeyOf(sign, set)!;
+    const person = image(W, H, (x, y, c) => (x < 124 ? [190, 140, 115][c] : 225) + 0 * y);
+    near(fitInside(sign, person, set, translate(0, 0), 1, sk, { minVisible: 0.4 }).gain[0], 1, 0.02);
+  });
+
   it("shrugs off a person walking through the ring (trimmed fit)", () => {
     const frame = image(W, H, (x, y, c) => {
       const v = 1.1 * tex(x, y, c);
@@ -889,6 +954,22 @@ describe("ae_patch_color_match", () => {
     expect(dark.message).toMatch(/neither a green or blue key colour nor a bright face/);
   });
 
+  it("measure inside: a tilted board's box follows the board, and the result says what was read", async () => {
+    const LIGHT = [1, 0.85, 0.72, 0.65, 0.7, 0.85, 1.05, 1.2, 1.3, 1.15];
+    const KEY = [60, 190, 50];
+    const inD = (x: number, y: number) => Math.abs(x - 119.5) + Math.abs(y - 79.5) <= 17;
+    // The box round the board (REGION); a pale wall round it, in the same light all shot.
+    const scene: Scene = { plate: (k, x, y, c) => (inD(x, y) ? KEY[c] * LIGHT[k] : [200, 200, 195][c]), patch: (_k, x, y, c) => 0.7 * tex(x, y, c) + 25 };
+    const out = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.measured.inside_key).toMatchObject({ reading: "key", colour: "green" });
+    for (const row of out.curves.samples) near(row.gain[1], LIGHT[Math.round(row.time * FPS)], 0.02);
+    // A plain surface is read by its face, and the result says so.
+    const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
+    expect(grey.measured.inside_key.reading).toBe("face");
+    expect(grey.notes.join(" ")).toMatch(/read as the surface's own face/);
+  });
+
   it("follows a moving shot through the track", async () => {
     const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(2 * k, k), points: [], confidence: [], rms_px: 0, inliers: 1 }));
     const track: PlanarTrack = { version: 1, track_id: "trk_pf_move", comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack;
@@ -1221,6 +1302,57 @@ describe("ae_patch_finish", () => {
     expect(out.crops_path).toMatch(/patchfit_finish/);
   });
 
+  // Print edges 18 px apart (at x = 9 mod 18) blurred by a Gaussian of `sigma`, each grab pixel the mean of 4 sub-samples.
+  const erf = (x: number) => {
+    const t = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return x >= 0 ? y : -y;
+  };
+  const print18 = (x: number, sigma: number) => {
+    const p = ((x % 36) + 36) % 36;
+    const d = Math.min(Math.abs(p - 9), Math.abs(p - 27));
+    return 0.5 + 0.5 * (p > 9 && p < 27 ? 1 : -1) * erf(d / (Math.SQRT2 * sigma));
+  };
+  const printScene = (seam: number, scale = 1): Scene => {
+    const box = (sigma: number, x: number) => [0, 1, 2, 3].reduce((a, i) => a + print18(x + ((i + 0.5) / 4 - 0.5) / scale, sigma), 0) / 4;
+    return { plate: (_k, x) => 40 + 170 * box(1.5, x), patch: (_k, x) => 40 + seam + 170 * box(0.4, x) };
+  };
+
+  it("reads the patch's blur from its own edges, not across the seam into the plate", async () => {
+    // A sharp patch 35 levels brighter than the soft plate (a residual seam): an edge 5 px inside the region's edge
+    // read its profile on into the plate, came out 2 px soft, and the patch got 'not sharper than the plate'.
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: printScene(35) }).ctx)) as Out;
+    expect(out.measured.sharpness.patch_edge_sigma_px).toBeLessThan(0.8);
+    expect(out.plan.blur).toBeDefined();
+    near(out.plan.blur.values[0], 3.62, 0.4);
+  });
+
+  it("reads the blur from half-size grabs as from full-size ones (the edge read's reach is in comp px)", async () => {
+    // At Half resolution the grabs are half size: a reach of 7 grab px needed edges 14 comp px apart, so the
+    // finish scene's (12 apart) gave no edge at all and no blur, blaming the patch.
+    const full = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: finishScene() }).ctx)) as Out;
+    const half = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: finishScene(), renderScale: 0.5 }).ctx)) as Out;
+    expect(full.plan.blur).toBeDefined();
+    expect(half.measured.sharpness.patch_edges).toBeGreaterThan(11);
+    expect(half.plan.blur).toBeDefined();
+    near(half.plan.blur.values[0], full.plan.blur.values[0], 0.6);
+    // The seam scene at half size too.
+    const seam = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: printScene(35, 0.5), renderScale: 0.5 }).ctx)) as Out;
+    expect(seam.plan.blur).toBeDefined();
+    near(seam.plan.blur.values[0], 3.62, 0.6);
+  });
+
+  it("does not call a patch whose sharpness could not be read already sitting in the shot", async () => {
+    // No clean edge in the patch, every other measure fine: the all-clear said the patch already sits in the shot.
+    const flat: Scene = { plate: (k, x) => bars(x - 2 * k, 2.5), patch: (_k, x, y) => 120 + 0.3 * x + 0.2 * y };
+    const ae = fakeAe({ scene: flat, info: { layer: { sampling_bicubic: true, frame_blend_none: true, quality_best: true } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ motion_blur: false, edge: false }), ae.ctx)) as Out;
+    expect(out.measured.sharpness.result).toMatch(/No blur: the patch has no clean edge/);
+    expect(out.applied).toBe(false);
+    expect(out.notes.join(" ")).not.toMatch(/already sits in the shot/);
+    expect(out.notes.join(" ")).toMatch(/sharpness could not be read/);
+  });
+
   it("a sharp plate on a smooth, glossy body gets no blur: the body has no edge to read its blur from", async () => {
     // The HD licence plate: crisp print inside, a car body round it that is all slow gradients and a soft highlight.
     const gloss: Scene = {
@@ -1272,7 +1404,8 @@ describe("ae_patch_finish", () => {
   });
 
   it("changes nothing when the patch already sits in the shot", async () => {
-    const plain: Scene = { plate: (_k, x, y, c) => tex(x, y, c), patch: (_k, x, y, c) => tex(x, y, c) };
+    // The patch is the plate as it is: its edges read as soft as the ring's, no seam, the layer's switches already set.
+    const plain: Scene = { plate: (_k, x) => bars(x, 2.5), patch: (_k, x) => bars(x, 2.5) };
     const ae = fakeAe({ scene: plain, info: { layer: { sampling_bicubic: true, frame_blend_none: true, quality_best: true } } });
     const out = (await tool("ae_patch_finish").handler(finishArgs({ motion_blur: false }), ae.ctx)) as Out;
     expect(out.applied).toBe(false);
@@ -1634,6 +1767,20 @@ describe("patchfit.jsx: patchfitGrainApply", () => {
     expect(out.grain.table.find((r: any) => r.role === "viewing_mode").how).toBe("name");
     expect(out.grain.viewing_mode_index).toBe(3);
     expect(out.adjustment.name).toBe("Patch GRAIN");
+  });
+
+  it("makes the grain layer with the comp's pixel shape, so it covers the whole comp on a non-square one", () => {
+    // A square-pixel solid in a comp of 1.5-wide pixels is drawn 1/1.5 as wide: a patch near the left edge got no grain.
+    const s = scene();
+    (s.comp as any).pixelAspect = 1.5;
+    const made: number[] = [];
+    const addSolid = (s.comp.layers as any).addSolid;
+    (s.comp.layers as any).addSolid = (...a: any[]) => {
+      made.push(a[4]);
+      return addSolid(...a);
+    };
+    apply(s);
+    expect(made).toEqual([1.5]);
   });
 
   it("degrains the patch first (Median radius 1, or Remove Grain at Final Output)", () => {

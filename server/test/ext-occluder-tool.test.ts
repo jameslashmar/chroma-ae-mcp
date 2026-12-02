@@ -15,8 +15,10 @@ import {
   cleanLook,
   cropFrame,
   frameToRef,
+  occluderFolderName,
   occluderMismatches,
   occluderTools,
+  outOfTime,
   sampleOf,
   scoreFrame,
   warpFrameToRef,
@@ -25,6 +27,7 @@ import {
 } from "../src/tools/ext/occluder.js";
 import type { SegLayerRead, SegRead } from "../src/tools/ext/occluder-seg.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
+import { AUTO_CHECKPOINT_TOOLS } from "../src/tools/ext/receipts.js";
 import type { Mat3, PlanarTrack } from "../src/tools/ext/planar-math.js";
 import { FakeLayer, FakeProject, loadHost, type FakeComp } from "./support/fake-ae.js";
 
@@ -93,9 +96,12 @@ function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => n
   return { width: w, height: h, data };
 }
 
-const trackOf = (id: string) => {
-  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(k, 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
-  saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
+/** The surface's track: 1 px a frame to the right (`speed` px) from frame 0 (`refFrame` re-bases it), or standing still. */
+const trackOf = (id: string, o: { still?: boolean; refFrame?: number; speed?: number } = {}) => {
+  const ref = o.refFrame ?? 0;
+  const speed = o.still ? 0 : (o.speed ?? 1);
+  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(speed * (k - ref), 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
+  saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: ref / FPS, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
   return { track_id: id };
 };
 
@@ -105,6 +111,21 @@ describe("the pipeline's pieces", () => {
   it("boxes round a polygon are clipped to the comp", () => {
     expect(boxOf([[10, 10], [30, 20]], 5, 100, 100)).toEqual({ x0: 5, y0: 5, w: 30, h: 20 });
     expect(boxOf([[-10, 90], [30, 120]], 0, 100, 100)).toEqual({ x0: 0, y0: 90, w: 30, h: 10 });
+  });
+
+  it("a half-size snapshot reaches the frame's edge: its outermost px are the image's edge pixels, seen", () => {
+    // AE renders the snapshots at half size; the comp's edge px land a quarter pixel past the image's outer centres.
+    const img = imageOf(W / 2, H / 2, (x, y, c) => (x === 0 ? 200 : x === W / 2 - 1 ? 60 : 120) + c);
+    const poly: Pt[] = [[-10, -10], [W + 10, -10], [W + 10, H + 10], [-10, H + 10]];
+    const fc = cropFrame(img, translate(0, 0), poly, W, H)!;
+    expect(fc.fb).toEqual({ x0: 0, y0: 0, w: W, h: H });
+    const row = 40 * fc.fb.w;
+    expect([fc.rgb[row * 3], fc.rgb[(row + W - 1) * 3], fc.rgb[(row + 60) * 3]]).toEqual([200, 60, 120]);
+    expect(fc.rgb[(W - 1) * 3 + 1]).toBe(61);
+    const rb = boxOf(poly, 24, W, H);
+    const s = sampleOf(img, translate(0, 0), rb, poly, W, H)!;
+    expect([s.valid[40 * rb.w], s.valid[40 * rb.w + W - 1], s.valid[(H - 1) * rb.w + 5]]).toEqual([1, 1, 1]);
+    expect(s.planes[0][40 * rb.w]).toBe(200);
   });
 
   it("a frame carried into the reference box and back comes out as it was", () => {
@@ -229,10 +250,28 @@ const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.9));
 
 interface FakeOpts {
   earlier?: boolean;
+  /** The earlier set's matte sequence, its first frame on disk. */
+  earlierFile?: string;
   /** A plain backing behind glass: a reflection sliding over it, a striped letter fixed in front. */
   glass?: boolean;
   failProbe?: boolean;
+  /** The write throws as a broken bridge would: whether it ran is not known. */
   failApply?: boolean;
+  /** The host refuses the write before its undo group (nothing changed). */
+  refuseApply?: boolean;
+  /** The plate layer is locked; the earlier set's EDGE is locked. */
+  lockedPlate?: boolean;
+  lockedEarlier?: boolean;
+  /** The earlier set's MATTE was not made by the tool for this insert (the read names it). */
+  foreignEarlier?: boolean;
+  /** ae_screen_replace's reflections layer on the insert (layer 1, id 150; the insert 2, the plate 3). */
+  screenRefl?: boolean;
+  /** Called on every render (a test's clock). */
+  onRender?: () => void;
+  /** The surface stands still (the figure still crosses it). */
+  still?: boolean;
+  /** The surface alone, sliding this many px a frame: nothing in front. */
+  bare?: number;
   /** What occluderSegRead answers: a SEG layer (on top of the comp, its video on) and its sequence. */
   seg?: SegRead;
 }
@@ -244,13 +283,17 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
   const quarantine = new QuarantineStore(path.join(dir, "quarantine.json"));
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
   const state: { applied: any | null } = { applied: null };
-  const earlierIds = opts.earlier ? { fg: 300, matte: 301, edge: 302 } : null;
+  // An earlier set, top down: EDGE, MATTE (off), FG, REFLECTIONS (Add), then the insert and the plate.
+  const earlierIds = opts.earlier ? { fg: 300, matte: 301, edge: 302, reflections: 303 } : null;
+  // On above the plate besides the insert: the SEG layer (its video on) and ae_screen_replace's reflections layer.
+  const above = [...(opts.seg ? [{ index: 1, id: opts.seg.layers[0].id }] : []), ...(opts.screenRefl ? [{ index: opts.seg ? 2 : 1, id: 150 }] : [])];
+  const plateIndex = earlierIds ? 6 : above.length + 2;
   const info = () => ({
     comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false },
-    layer: { index: earlierIds ? 4 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
+    layer: { index: earlierIds ? 5 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
     hidden: [],
-    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 5, id: 101 }] : opts.seg ? [{ index: 1, id: opts.seg.layers[0].id }, { index: 3, id: 101 }] : [{ index: 2, id: 101 }],
-    total_layers: earlierIds ? 5 : opts.seg ? 3 : 2,
+    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 4, id: earlierIds.reflections }, { index: 6, id: 101 }] : [...above, { index: plateIndex, id: 101 }],
+    total_layers: earlierIds ? 6 : opts.seg ? plateIndex : 2,
   });
   const read = () => {
     if (state.applied && opts.glass) {
@@ -278,12 +321,15 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       return {
         fg: { index: 3, id: earlierIds.fg, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: earlierIds.matte },
         matte: { index: 2, id: earlierIds.matte, name: "New side occluder MATTE", enabled: false },
-        edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, frames: 10 },
-        sequence: { id: 6, frames: 10 },
-        num_layers: 5,
-        insert_index: 4,
+        edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, locked: !!opts.lockedEarlier, frames: 10 },
+        reflections: { index: 4, id: earlierIds.reflections, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
+        sequence: { id: 6, frames: 10, file: opts.earlierFile ?? null },
+        num_layers: 6,
+        insert_index: 5,
+        ...(opts.foreignEarlier ? { foreign: ["New side occluder MATTE"] } : {}),
       };
     }
+    if (opts.screenRefl) return { fg: null, matte: null, edge: null, sequence: null, num_layers: 3, insert_index: 2, base_index: 1, screen_reflections: { index: 1, id: 150, name: "New side reflections" } };
     return { fg: null, matte: null, edge: null, sequence: null, num_layers: 2, insert_index: 1 };
   };
   const render = (compId: number, time: number) => {
@@ -295,6 +341,8 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     }
     const k = Math.round(time * FPS);
     if (opts.glass) return imageOf(W, H, (x, y, c) => glassPlate(k, x, y, c));
+    if (opts.still) return imageOf(W, H, (x, y, c) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x, y, c)));
+    if (opts.bare !== undefined) return imageOf(W, H, (x, y, c) => tex(x - (opts.bare as number) * k, y, c));
     return imageOf(W, H, (x, y, c) => plate(k, x, y, c));
   };
   const host = new PanelHost({
@@ -306,7 +354,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       if (fn === "patchfitInfo") return ok(info());
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
       if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
-      if (fn === "occluderRead") return ok(read());
+      if (fn === "occluderRead") return ok({ ...read(), ...(args.plate ? { plate: { index: plateIndex, id: 101, name: "Plate", locked: !!opts.lockedPlate } } : {}) });
       if (fn === "occluderSegRead" && opts.seg) return ok(opts.seg);
       if (fn === "occluderProbeBegin") {
         if (opts.failProbe) throw new Error("import refused");
@@ -314,12 +362,16 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       }
       if (fn === "occluderProbeEnd") return ok({ removed: [PROBE_COMP, 951] });
       if (fn === "snapshotFrame") {
+        opts.onRender?.();
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
         fs.writeFileSync(args.output_path, PNG.sync.write(Object.assign(new PNG({ width: 1, height: 1 }), render(args.comp_id, args.time))));
+        // Written now by the test's clock too (the stale-frame check compares it with the request).
+        if (opts.onRender) fs.utimesSync(args.output_path, Date.now() / 1000, Date.now() / 1000);
         return ok({ path: args.output_path, time: args.time });
       }
       if (fn === "occluderApply") {
         if (opts.failApply) throw new Error("The plate layer is locked.");
+        if (opts.refuseApply) return { ok: false, error: { message: "A 'New side occluder FG' ... layer is already in the comp: pass replace_existing, or another name.", kind: "bad_args", touched: false } };
         state.applied = args;
         return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, ...(args.reflections_first_file ? { reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", blending: 5220 } } : {}), sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
       }
@@ -381,14 +433,79 @@ describe("ae_occluder_matte", () => {
     expect(fs.existsSync(out.preview_path)).toBe(true);
   });
 
-  it("its own earlier layers are left out of the plate it measures", async () => {
+  it("a surface running out of frame: the figure coming in through the frame's edge is kept", async () => {
+    // The region drawn past the left and bottom edges: the figure only ever crosses the frame's edges.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_still", { still: true });
+    const ae = fakeAe(proj, { still: true });
+    const out = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_still" }, region: { kind: "polygon", points: [[-20, 15], [150, 15], [150, 140], [-20, 140]] } }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (const k of [1, 3, 5]) {
+      const m = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, `New side occluder_0000${k}.png`)));
+      const d = disc(k);
+      expect(m.data[(d.y * W + d.x) * 4]).toBe(255);
+      expect(m.data[(100 * W + d.x) * 4]).toBe(255);
+      expect(m.data[(30 * W + 120) * 4]).toBe(0);
+    }
+  });
+
+  it("surface out of frame at ref_time that comes into view has no clean look: nothing is matted there", async () => {
+    // The region drawn past the left edge at ref_time 0; the surface slides 4 px a frame to the right, nothing in front.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_pan", { speed: 4 });
+    const ae = fakeAe(proj, { bare: 4 });
+    const out = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_pan" }, region: { kind: "polygon", points: [[-60, 15], [130, 15], [130, 110], [-60, 110]] } }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (let k = 0; k < 10; k++) {
+      const m = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, `New side occluder_0000${k}.png`)));
+      let solid = 0;
+      for (let i = 0; i < W * H; i++) if (m.data[i * 4] > 0) solid++;
+      expect(solid, `frame ${k}`).toBe(0);
+    }
+    expect(out.notes.join(" ")).toMatch(/clean look does not cover/);
+  });
+
+  it("the sequence is start to end, frame by frame, wherever the track's reference frame is", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    // The reference frame before start: file 0 is frame 5, played at 0.5 s.
+    trackOf("trk_occ_ref0");
+    const a = fakeAe(proj);
+    const outA = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_ref0" }, start: 0.5, end: 0.9, sample_every: 1 }), a.ctx)) as Out;
+    expect(outA.ok).toBe(true);
+    expect(a.state.applied).toMatchObject({ start_time: 0.5, frames: 5 });
+    expect(outA).toMatchObject({ frames: 5, range: [0.5, 0.9], ref_time: 0 });
+    expect(fs.readdirSync(outA.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(5);
+    const f0 = PNG.sync.read(fs.readFileSync(path.join(outA.sequence_folder, "New side occluder_00000.png")));
+    expect(f0.data[(disc(5).y * W + disc(5).x) * 4]).toBe(255);
+    // The reference frame after end: no extra frame at end + 1.
+    trackOf("trk_occ_ref9", { refFrame: 9 });
+    const b = fakeAe(proj);
+    const outB = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_ref9" }, start: 0, end: 0.5, sample_every: 1 }), b.ctx)) as Out;
+    expect(outB.ok).toBe(true);
+    expect(b.state.applied).toMatchObject({ start_time: 0, frames: 6 });
+    expect(outB).toMatchObject({ frames: 6, range: [0, 0.5], ref_time: 0.9 });
+    const f5 = PNG.sync.read(fs.readFileSync(path.join(outB.sequence_folder, "New side occluder_00005.png")));
+    expect(f5.data[(disc(5).y * W + disc(5).x) * 4]).toBe(255);
+  });
+
+  it("its own earlier layers are left out of the plate it measures, REFLECTIONS (Add mode, on) included", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
     const ae = fakeAe(proj, { earlier: true });
     const out = (await tool.handler(argsFor(proj, { replace_existing: true }), ae.ctx)) as Out;
     expect(out.ok).toBe(true);
     const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
-    expect(iso.args.show_layers).toEqual([{ index: 5, id: 101 }]);
+    expect(iso.args.show_layers).toEqual([{ index: 6, id: 101 }]);
+  });
+
+  it("ae_screen_replace's reflections layer on the insert is left out of the plate it measures too", async () => {
+    // A plate copy in Screen mode matted by the insert: on in the plate copy, it put the glass's glare on the surface measured.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { screenRefl: true });
+    await tool.handler(argsFor(proj), ae.ctx);
+    const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
+    expect(iso.args.show_layers).toEqual([{ index: 3, id: 101 }]);
   });
 
   it("a probe that fails writes the sequences as they are and says so", async () => {
@@ -401,13 +518,160 @@ describe("ae_occluder_matte", () => {
     expect(out.notes.join(" ")).toMatch(/could not be measured/);
   });
 
-  it("a failed write is reported with the sequence folder", async () => {
+  it("a failed write that may have run keeps its sequences and says what to do", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
     const ae = fakeAe(proj, { failApply: true });
     const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
     expect(out.ok).toBe(false);
-    expect(out.sequence_folder).toBeTruthy();
+    expect(out.outcome).toBe("unknown");
+    expect(out.next_steps.join(" ")).toMatch(/Undo/);
+    expect(fs.readdirSync(out.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(10);
+  });
+
+  it("a write refused before anything changed takes back the files this call wrote, and only those", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    fs.mkdirSync(plates, { recursive: true });
+    fs.writeFileSync(path.join(plates, "Plate_f0012.png"), "painted");
+    const ae = fakeAe(proj, { refuseApply: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, outcome: "not_applied", sequences_removed: true });
+    expect(fs.readdirSync(plates)).toEqual(["Plate_f0012.png"]);
+  });
+
+  it("each call writes a folder of its own: another comp's set with the same name keeps its frames", async () => {
+    // Two shots whose inserts have the same name, so the same default name: the second call used to empty the first's folder.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const first = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Out;
+    expect(first.ok).toBe(true);
+    const before = new Map(fs.readdirSync(first.sequence_folder).filter((f: string) => f.endsWith(".png")).map((f: string) => [f, fs.readFileSync(path.join(first.sequence_folder, f))]));
+    expect(before.size).toBe(10);
+    const second = (await tool.handler(argsFor(proj, { end: 0.5, sample_every: 1 }), fakeAe(proj, { still: true }).ctx)) as Out;
+    expect(second.ok).toBe(true);
+    expect(path.basename(second.sequence_folder)).toBe("New side occluder 2");
+    expect(path.dirname(second.sequence_folder)).toBe(path.dirname(first.sequence_folder));
+    const after = fs.readdirSync(first.sequence_folder).filter((f: string) => f.endsWith(".png"));
+    expect(after.length).toBe(10);
+    for (const f of after) expect(fs.readFileSync(path.join(first.sequence_folder, f)).equals(before.get(f)!), f).toBe(true);
+    expect(fs.readdirSync(second.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(6);
+  });
+
+  it("an earlier set without replace_existing is refused before anything is rendered or written", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { earlier: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, error: "bad_args" });
+    expect(out.message).toMatch(/replace_existing/);
+    for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
+    expect(fs.existsSync(path.join(path.dirname(proj), "Chroma"))).toBe(false);
+  });
+
+  it("replacing an earlier set writes a new folder and leaves the earlier one (Undo and the checkpoint read it)", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const old = path.join(path.dirname(proj), "Chroma", "MCP", "show plates", "New side occluder");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "New side occluder_00000.png"), "earlier");
+    const out = (await tool.handler(argsFor(proj, { replace_existing: true }), fakeAe(proj, { earlier: true, earlierFile: path.join(old, "New side occluder_00000.png") }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(path.basename(out.sequence_folder)).toBe("New side occluder 2");
+    expect(fs.readFileSync(path.join(old, "New side occluder_00000.png"), "utf8")).toBe("earlier");
+    expect(out.notes.join(" ")).toContain(`The earlier set's sequences stay in '${old}'`);
+  });
+
+  it("a name that would leave its folder is refused; trailing dots and spaces are dropped from the folder", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    fs.mkdirSync(plates, { recursive: true });
+    fs.writeFileSync(path.join(plates, "Plate_f0012.png"), "painted");
+    for (const name of [".", "..", " . ", "..."]) {
+      const ae = fakeAe(proj);
+      const out = (await tool.handler(argsFor(proj, { name }), ae.ctx)) as Out;
+      expect(out, name).toMatchObject({ ok: false, error: "bad_args" });
+      expect(ae.fns()).not.toContain("snapshotFrame");
+    }
+    expect(fs.readdirSync(plates)).toEqual(["Plate_f0012.png"]);
+    expect(occluderFolderName("Side. ")).toBe("Side");
+    expect(occluderFolderName('a/b\\c:d*e?f"g<h>i|j\u0001')).toBe("a_b_c_d_e_f_g_h_i_j_");
+    expect(occluderFolderName("..")).toBeNull();
+    const out = (await tool.handler(argsFor(proj, { name: "Side.", end: 0.5, sample_every: 1 }), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.sequence_folder).toBe(path.join(plates, "Side"));
+    expect(fs.existsSync(path.join(plates, "Side", "Side_00000.png"))).toBe(true);
+    expect(fs.readFileSync(path.join(plates, "Plate_f0012.png"), "utf8")).toBe("painted");
+  });
+
+  it("a locked plate, a locked layer of the set it replaces, or one the tool did not make for this insert, is refused before anything is rendered", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    for (const [opts, extra, what] of [
+      [{ lockedPlate: true }, {}, /plate layer "Plate" is locked/],
+      [{ earlier: true, lockedEarlier: true }, { replace_existing: true }, /'New side occluder EDGE' is locked/],
+      // A layer with the set's name the tool did not make for this insert (ae_matte's '<target> MATTE', another
+      // insert's set): replace_existing deleted it and its solid or sequence item.
+      [{ earlier: true, foreignEarlier: true }, { replace_existing: true }, /'New side occluder MATTE' is in the way.*Pass another name/],
+    ] as const) {
+      const ae = fakeAe(proj, opts);
+      const out = (await tool.handler(argsFor(proj, extra), ae.ctx)) as Out;
+      expect(out).toMatchObject({ ok: false, error: "refused" });
+      expect(out.message).toMatch(what);
+      for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
+      expect(ae.calls.find((c) => c.fn === "occluderRead")!.args.plate).toEqual({ id: 101 });
+    }
+  });
+
+  it("out of time, the answer says how far it got, what the range needs at that pace and how much of it fits", () => {
+    const m = outOfTime({ maxSeconds: 540, seconds: 540, renders: 160, samples: 60, samplesDone: 60, frames: 240, framesDone: 100 });
+    expect(m).toMatch(/after the 60 sampled frames and 100 of the 240 frames of the range \(160 renders, 540 s\): nothing was written/);
+    expect(m).toMatch(/needs about 1013 s; about 127 of its 240 frames fit in one call\. Raise max_seconds \(at most 3600\), or narrow start \/ end/);
+    expect(outOfTime({ maxSeconds: 3600, seconds: 3600, renders: 900, samples: 60, samplesDone: 60, frames: 2000, framesDone: 400 })).toMatch(/fit in one call\. Narrow start \/ end/);
+    expect(outOfTime({ maxSeconds: 120, seconds: 121, renders: 9, samples: 20, samplesDone: 9, frames: 80, framesDone: 0 })).toMatch(/after 9 of the 20 sampled frames .* Raise max_seconds \(at most 3600\), or narrow/);
+  });
+
+  it("max_renders is checked before anything is rendered", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    // 5 sampled frames (every 2nd of 10), then the 10 frames of the range.
+    const ae = fakeAe(proj);
+    const out = (await tool.handler(argsFor(proj, { max_renders: 14 }), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, error: "bad_args" });
+    expect(out.message).toMatch(/needs 15 renders \(5 sampled frames, then its 10 frames\); max_renders is 14/);
+    for (const fn of ["planarIsolateBegin", "snapshotFrame"]) expect(ae.fns()).not.toContain(fn);
+    expect(((await tool.handler(argsFor(proj, { max_renders: 15 }), fakeAe(proj).ctx)) as Out).ok).toBe(true);
+  });
+
+  it("max_seconds is checked before every render: out of time the call stops, writes nothing and takes back its files", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    // Each render takes 3 s on this clock.
+    const real = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    try {
+      // Out in the sampled frames: 4 renders take 12 s of 10.
+      const a = fakeAe(proj, { onRender: () => (skew += 3000) });
+      const outA = (await tool.handler(argsFor(proj, { max_seconds: 10 }), a.ctx)) as Out;
+      expect(outA).toMatchObject({ ok: false, error: "budget_exhausted" });
+      expect(outA.message).toMatch(/max_seconds \(10 s\) ran out after 4 of the 5 sampled frames .*nothing was written/);
+      expect(a.fns().filter((f) => f === "snapshotFrame").length).toBe(4);
+      expect(outA.temp_comp).toMatchObject({ copy_removed: true });
+      // Out in the frames of the range: the frames it wrote go again.
+      const b = fakeAe(proj, { onRender: () => (skew += 3000) });
+      const outB = (await tool.handler(argsFor(proj, { max_seconds: 30 }), b.ctx)) as Out;
+      expect(outB).toMatchObject({ ok: false, error: "budget_exhausted" });
+      expect(outB.message).toMatch(/ran out after the 5 sampled frames and [1-9] of the 10 frames of the range/);
+      expect(outB.message).toMatch(/about \d+ of its 10 frames fit in one call/);
+      expect(b.fns()).not.toContain("occluderApply");
+      expect(fs.readdirSync(plates)).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("behind glass: the fixed letter stays in front and the sliding reflection goes over the insert in Add mode", async () => {
@@ -435,6 +699,17 @@ describe("ae_occluder_matte", () => {
     expect(at(130, 90)).toBeLessThanOrEqual(3);
     expect(at(83, 47)).toBe(0);
     expect(r6.data[(5 * W + 5) * 4 + 3]).toBe(0);
+  });
+
+  it("copies the saved project before it writes, and ae_auto_checkpoint lists it", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    fs.writeFileSync(proj, "aep");
+    trackOf("trk_occ_test");
+    const out = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.checkpoint).toMatchObject({ status: "created" });
+    expect(path.basename(out.checkpoint.path)).toMatch(/_auto-ae_occluder_matte\.aep$/);
+    expect(AUTO_CHECKPOINT_TOOLS).toContain("ae_occluder_matte");
   });
 
   it("refuses when moving, fixed and reflections are all off", async () => {
@@ -571,6 +846,49 @@ describe("ae_occluder_matte with seg_layer", () => {
     expect(() => argsFor(proj, { seg_layer: [1, 2, 3, 4, 5].map((id) => ({ id })) })).toThrow();
   });
 
+  it("the pre-release fixes hold with seg_layer: refusals before any render, the plate without the SEG and screen reflections layers, a folder of its own, out of time nothing left", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    const segArgs = { seg_layer: { name: "New side SEG fig" } };
+    // An earlier set without replace_existing, a locked plate, too many renders: refused before anything renders or is written.
+    for (const [opts, extra, what] of [
+      [{ earlier: true }, {}, /replace_existing/],
+      [{ lockedPlate: true }, {}, /plate layer "Plate" is locked/],
+      [{}, { max_renders: 14 }, /needs 15 renders/],
+    ] as const) {
+      const ae = fakeAe(proj, { ...opts, seg: segSequence() });
+      const out = (await tool.handler(argsFor(proj, { ...segArgs, ...extra }), ae.ctx)) as Out;
+      expect(out.ok).toBe(false);
+      expect(out.message).toMatch(what);
+      for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
+    }
+    expect(fs.existsSync(path.join(path.dirname(proj), "Chroma"))).toBe(false);
+    // Over ae_screen_replace's reflections: the plate copy shows the plate alone, and each call writes a folder of its own.
+    const ae = fakeAe(proj, { seg: segSequence(), screenRefl: true });
+    const first = (await tool.handler(argsFor(proj, segArgs), ae.ctx)) as Out;
+    expect(first.ok).toBe(true);
+    expect(ae.calls.find((c) => c.fn === "planarIsolateBegin")!.args.show_layers).toEqual([{ index: 4, id: 101 }]);
+    expect(first.seg).toMatchObject({ frames_with_file: 10 });
+    const second = (await tool.handler(argsFor(proj, segArgs), fakeAe(proj, { seg: segSequence() }).ctx)) as Out;
+    expect(second.ok).toBe(true);
+    expect(path.basename(second.sequence_folder)).toBe("New side occluder 2");
+    expect(fs.readdirSync(first.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(10);
+    // Out of time in the frames of the range: nothing is written, and the files it made go.
+    const real = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    try {
+      const b = fakeAe(proj, { seg: segSequence(), onRender: () => (skew += 3000) });
+      const out = (await tool.handler(argsFor(proj, { ...segArgs, max_seconds: 30 }), b.ctx)) as Out;
+      expect(out).toMatchObject({ ok: false, error: "budget_exhausted" });
+      expect(b.fns()).not.toContain("occluderApply");
+      expect(fs.readdirSync(plates).sort()).toEqual(["New side occluder", "New side occluder 2"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("without seg_layer nothing reads a seg layer and the result has no seg", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
@@ -629,7 +947,7 @@ describe("occluder.jsx", () => {
     fs.writeFileSync(first, "x");
     fs.writeFileSync(edgeFirst, "x");
     fs.writeFileSync(reflFirst, "x");
-    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst };
+    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst, undo: h.undo };
   }
   const applyArgs = (s: ReturnType<typeof scene>, extra: Record<string, unknown> = {}) => ({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" }, insert: { id: s.insert.id }, first_file: s.first, edge_first_file: s.edgeFirst, fps: FPS, start_time: 0, pixel_aspect: 1, frames: 10, replace_existing: false, expect: { project_path: "<unsaved>" }, ...extra });
 
@@ -668,6 +986,24 @@ describe("occluder.jsx", () => {
     expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(0);
   });
 
+  it("puts the set above ae_screen_replace's reflections layer, which stays on the insert, and the read-back agrees", () => {
+    // ae_screen_replace reflections: a plate copy in Screen mode, matted by the insert, directly above it. Under it the
+    // person got the glass's glare screened over them a second time.
+    for (const withRefl of [false, true]) {
+      const s = scene();
+      const glare = s.comp.layers.add(s.plateLayer.source) as FakeLayer;
+      glare.name = "New side reflections";
+      glare.setTrackMatte(s.insert, 5013);
+      glare.moveBefore(s.insert);
+      const r = s.A.occluderApply(applyArgs(s, withRefl ? { reflections_first_file: s.reflFirst } : {}));
+      expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["W EDGE", "W MATTE", "W FG", ...(withRefl ? ["W REFLECTIONS"] : []), "New side reflections", "New side INSERT", "Plate"]);
+      expect(glare.trackMatteLayer).toBe(s.insert);
+      const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id });
+      expect(d.base_index).toBe(glare.index);
+      expect(occluderMismatches(d, r, d.sequence.frames)).toEqual([]);
+    }
+  });
+
   it("refuses a second pair without replace_existing, and replaces the earlier one with it", () => {
     const s = scene();
     s.A.occluderApply(applyArgs(s));
@@ -678,6 +1014,34 @@ describe("occluder.jsx", () => {
     expect(r.removed_items.length).toBe(2);
   });
 
+  it("replaces only a set it made for this insert: never a layer that only has the name, nor its item", () => {
+    // ae_matte's garbage matte on a layer 'W': a solid named 'W MATTE' matting it.
+    const s = scene();
+    const target = s.comp.layers.add(s.plateLayer.source) as FakeLayer;
+    target.name = "W";
+    const garbage = s.comp.layers.addSolid([1, 1, 1], "W MATTE", W, H, 1) as FakeLayer;
+    target.setTrackMatte(garbage, 5013);
+    const items = s.project.all.length;
+    expect(() => s.A.occluderApply(applyArgs(s, { replace_existing: true }))).toThrow(/'W MATTE' is in the way.*another name/);
+    expect(s.undo.begun).toBe(0);
+    expect(s.comp.stack).toContain(garbage);
+    expect(target.trackMatteLayer).toBe(garbage);
+    expect(s.project.all.length).toBe(items);
+    expect(s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id }).foreign).toEqual(["W MATTE"]);
+    // Two inserts of one name (two `range` writes): the set made for the first is not the second's to replace.
+    const t = scene();
+    const second = t.comp.layers.add(t.project.addFootage("insert2.png", W, H)) as FakeLayer;
+    second.name = "New side INSERT";
+    second.moveAfter(t.insert);
+    t.A.occluderApply(applyArgs(t));
+    const before = t.comp.stack.map((l: FakeLayer) => l.name);
+    expect(() => t.A.occluderApply(applyArgs(t, { insert: { id: second.id }, replace_existing: true }))).toThrow(/'W FG' is in the way/);
+    expect(t.comp.stack.map((l: FakeLayer) => l.name)).toEqual(before);
+    // The set made for this insert is still recognised in a copy of the comp (ids change; it sits on the insert as built).
+    for (const l of t.comp.stack.filter((x: FakeLayer) => / (FG|MATTE|EDGE)$/.test(x.name))) (l as any).comment = "Chroma AE MCP: ae_occluder_matte, insert 99999";
+    expect(t.A.occluderApply(applyArgs(t, { replace_existing: true })).replaced).toBe(true);
+  });
+
   it("refuses a missing frame, a missing insert and a bad fps before touching anything", () => {
     const s = scene();
     expect(() => s.A.occluderApply(applyArgs(s, { first_file: s.first + "x" }))).toThrow(/not on disk/);
@@ -685,6 +1049,35 @@ describe("occluder.jsx", () => {
     expect(() => s.A.occluderApply(applyArgs(s, { insert: { id: 9999 } }))).toThrow(/insert layer/);
     expect(() => s.A.occluderApply(applyArgs(s, { fps: 0 }))).toThrow(/fps/);
     expect(s.comp.stack.length).toBe(2);
+  });
+
+  it("refuses a locked plate before its undo group", () => {
+    const s = scene();
+    s.plateLayer.locked = true;
+    expect(() => s.A.occluderApply(applyArgs(s))).toThrow(/plate layer "Plate" is locked/);
+    expect(s.undo.begun).toBe(0);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["New side INSERT", "Plate"]);
+    // the read reports it, and a plate selector that finds nothing, without failing
+    const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" } });
+    expect(d.plate).toMatchObject({ name: "Plate", locked: true });
+    const none = s.A.occluderRead({ comp_id: s.comp.id, name: "W", plate: { name: "Nope" } });
+    expect(none.plate).toBeNull();
+    expect(none.plate_error).toMatch(/No layer named "Nope"/);
+  });
+
+  it("a step that throws part-way takes back what the call made: the comp is as it was, the earlier set included", () => {
+    const s = scene();
+    s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst }));
+    const names = s.comp.stack.map((l: FakeLayer) => l.name);
+    const items = s.project.all.map((it: any) => it.name);
+    // AE refuses a write to a layer, as it does on a locked one: here the plate's copy.
+    (s.plateLayer as any).duplicate = () => {
+      throw new Error('Can\'t call method "duplicate" of layer "Plate" because the layer is locked.');
+    };
+    expect(() => s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst, replace_existing: true }))).toThrow(/duplicate/);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(names);
+    expect(s.project.all.map((it: any) => it.name)).toEqual(items);
+    expect(s.A.occluderRead({ comp_id: s.comp.id, name: "W" }).fg.matte_layer_id).toBe(s.comp.stack[1].id);
   });
 
   it("the import probe makes a comp of the image's size and removes only its own items", () => {

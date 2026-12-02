@@ -536,7 +536,11 @@
     removeKeysNotAt(prop, pf.times);
     var kept = prop.numKeys;
     if (kept === pf.times.length) {
-      for (i = 1; i <= pf.times.length; i++) prop.setInterpolationTypeAtKey(i, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);
+      // Only a key that is not linear is changed (core.jsx A.linearizeKeys reads every key: a key an earlier eased
+      // ramp left at one of these times keeps its ease, the new ones are linear already; each change costs AE work).
+      // A panel reloaded on an older core sets every key.
+      if (typeof A.linearizeKeys === "function") A.linearizeKeys(prop, 1, kept);
+      else for (i = 1; i <= kept; i++) prop.setInterpolationTypeAtKey(i, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);
     }
     return kept;
   }

@@ -1204,6 +1204,9 @@
       var matteId;
       if (hasMask) {
         matte = comp.layers.addSolid([1, 1, 1], matteName, comp.width, comp.height, comp.pixelAspect, comp.duration);
+        // With "Create Layers at Composition Start Time" off, the solid starts at the CTI and its targets would
+        // vanish before it: the matte covers the whole comp from 0.
+        matte.startTime = 0;
         matte.name = matteName;
         matteId = matte.id;
         // Directly above the topmost target.

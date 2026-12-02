@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
+import * as vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HostTransport } from "../src/host.js";
 import { QuarantineStore } from "../src/quarantine.js";
@@ -399,6 +400,74 @@ describe("ext/dialogs tools (Task G5)", () => {
       allow_destructive: true,
       user_instruction: 'Jay: "Click Don\'t Save on the closing prompt"',
     });
+  });
+
+  it("destructive buttons are known in After Effects' other languages and as OCR misreads them (safety-2)", () => {
+    const destructive = [
+      // German, French, Spanish, Italian, Brazilian Portuguese (and macOS's German "Sichern")
+      "Nicht speichern", "Speichern", "Nicht sichern", "Ersetzen", "Löschen", "Loschen", "Überschreiben", "Verwerfen", "Entfernen",
+      "Ne pas enregistrer", "Enregistrer", "Remplacer", "Supprimer", "Écraser",
+      "No guardar", "Guardar", "Reemplazar", "Eliminar", "Sobrescribir", "Descartar",
+      "Non salvare", "Salva", "Sostituisci", "Elimina", "Sovrascrivi", "Scarta", "Rimuovi",
+      "Não salvar", "Salvar", "Substituir", "Excluir", "Remover",
+      // Russian, Japanese, Korean, Chinese
+      "Сохранить", "Не сохранять", "Заменить", "Удалить", "Перезаписать",
+      "保存", "保存しない", "置き換え", "削除", "上書き", "破棄",
+      "저장", "저장 안 함", "바꾸기", "삭제", "덮어쓰기",
+      "不保存", "替换", "删除", "覆盖", "儲存", "取代", "刪除",
+      // OCR's look-alikes: 0 for O, 1 or I or | for l, 5 for S; fullwidth letters
+      "0verwrite", "Rem0ve", "De1ete", "DeIete", "De|ete", "Rep1ace", "5ave", "D1scard", "Ｓａｖｅ",
+    ];
+    for (const name of destructive) {
+      expect(isDestructiveButton(name), name).toBe(true);
+      expect(evaluateRespondPolicy({ button: name, caused_by_op: "op_1", user_instruction: "Jay: go on" }), name).toMatchObject({ allowed: false, error: "refused_destructive_button" });
+    }
+    const harmless = [
+      "OK", "Cancel", "Yes", "No", "Close", "Continue", "Skip", "Next", "Back", "Retry", "Ignore", "Help", "Resolve Fonts", "Start in Safe Mode", "Don't Show Again", "Open", "Apply",
+      "Abbrechen", "Ja", "Nein", "Schließen", "Weiter", "Überspringen", "Annuler", "Oui", "Non", "Fermer", "Continuer", "Cancelar", "Aceptar", "Sí", "Cerrar", "Continuar",
+      "Annulla", "Chiudi", "Continua", "Sim", "Não", "Fechar",
+      "Отмена", "ОК", "Да", "Нет", "Закрыть", "Продолжить",
+      "キャンセル", "はい", "いいえ", "閉じる", "続行", "戻る",
+      "취소", "확인", "예", "아니요", "닫기", "계속",
+      "取消", "确定", "是", "否", "关闭", "继续",
+    ];
+    for (const name of harmless) expect(isDestructiveButton(name), name).toBe(false);
+  });
+
+  it("a German macOS sheet: Nicht speichern needs both flags, as Don't Save does (safety-2)", async () => {
+    const macCalls: string[][] = [];
+    const sheet = {
+      handle: 101,
+      title: "",
+      class: "AXSheet",
+      isModal: true,
+      text: "Änderungen an Show.aep speichern?",
+      buttons: [
+        { name: "Abbrechen", automationId: "", enabled: true },
+        { name: "Nicht speichern", automationId: "", enabled: true },
+      ],
+      checkboxes: [],
+      boundingRect: { x: 10, y: 20, width: 300, height: 120 },
+      screenshot: null,
+    };
+    setDialogsTestOverrides({
+      platform: "darwin",
+      dialogsDir: tempDialogsDir,
+      macRunner: async (args) => {
+        macCalls.push(args);
+        if (args[0] === "list") return JSON.stringify({ ok: true, ae_pid: 501, dialogs: [sheet] });
+        return JSON.stringify({ ok: true, handle: 101, pressed: args[2], checked: null, closed: true });
+      },
+    });
+    noteOpStarted("op_close_de");
+    const list: any = await getTool("ae_dialogs").handler({ screenshots: false }, fakeCtx);
+    noteOpFinished("op_close_de");
+    expect(list.dialogs[0].kind).toBe("destructive");
+    const refused: any = await getTool("ae_dialog_respond").handler({ handle: 101, button: "Nicht speichern", reason: "our close raised it" }, fakeCtx);
+    expect(refused).toMatchObject({ ok: false, error: "refused_destructive_button" });
+    expect(macCalls.map((c) => c[0])).toEqual(["list"]);
+    const both: any = await getTool("ae_dialog_respond").handler({ handle: 101, button: "Nicht speichern", reason: "r", allow_destructive: true, user_instruction: 'Jay: "nicht speichern"' }, fakeCtx);
+    expect(both.ok).toBe(true);
   });
 
   it("OK or Yes on a real-button dialog whose text talks about losing or replacing needs both destructive flags (UI Automation and macOS)", async () => {
@@ -1150,6 +1219,152 @@ describe("ae_dialogs / ae_dialog_respond on AE-painted dialogs (OCR boxes and sc
     expect(b.dialogs[0].first_seen).toBe(a.dialogs[0].first_seen);
   });
 
+  // ---- labels outside Latin letters, and labels that cannot be told apart (safety-1) ----
+
+  /** A three-button row (the first ringed) whose labels sit at x 110, 200 and 330: their middles are 124, 235 and 365. */
+  const row3 = (a: string, b: string, c: string, body = "?"): Fixture => ({
+    rect: "0,0,480,300",
+    lines: [line(word(body, 40, 120, 160)), line(word(a, 110, 250, 28), word(b, 200, 250, 70), word(c, 330, 250, 70))],
+    pills: [{ cx: 124, cy: 257, w: 70, ring: true }, { cx: 235, cy: 257, w: 100 }, { cx: 365, cy: 257, w: 100 }],
+  });
+  const userPick = (b: string) => ({ user_instruction: `The user chose "${b}" in the chat.` });
+
+  it("Japanese save prompt: the button asked for is the one clicked, never the first one", async () => {
+    install(() => listed(row3("保存", "保存しない", "キャンセル", "変更を保存しますか")));
+    const list = await listOwn("op_ja");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["保存", "保存しない", "キャンセル"]);
+    expect(list.dialogs[0].default_button).toBe("保存");
+    // キャンセル (Cancel): clicked at its own label, not at 保存 (Save, the first button and the default).
+    const res = await answer("キャンセル", userPick("キャンセル"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()).toHaveLength(1);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "365,257"]));
+  });
+
+  it("Japanese yes/no: いいえ (No) clicks いいえ, not はい (Yes)", async () => {
+    const yesNo: Fixture = {
+      rect: "0,0,480,300",
+      lines: [line(word("続行しますか", 40, 120, 120)), line(word("はい", 300, 250, 28), word("いいえ", 380, 250, 42))],
+      pills: [{ cx: 314, cy: 257, w: 70, ring: true }, { cx: 401, cy: 257, w: 80 }],
+    };
+    install(() => listed(yesNo));
+    await listOwn("op_ja_yn");
+    const res = await answer("いいえ", userPick("いいえ"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "401,257"]));
+  });
+
+  it("Russian save prompt: Отмена (Cancel) clicks Отмена, not Сохранить (Save)", async () => {
+    const ru: Fixture = {
+      rect: "0,0,480,300",
+      lines: [
+        line(word("Сохранить", 40, 120, 70), word("изменения?", 116, 120, 80)),
+        line(
+          word("Сохранить", 100, 250, 48),
+          word("Не", 190, 250, 14),
+          word("сохранять", 207, 250, 56),
+          word("Отмена", 340, 250, 44)
+        ),
+      ],
+      pills: [{ cx: 124, cy: 257, w: 80, ring: true }, { cx: 226, cy: 257, w: 104 }, { cx: 362, cy: 257, w: 80 }],
+    };
+    install(() => listed(ru));
+    const list = await listOwn("op_ru");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["Сохранить", "Не сохранять", "Отмена"]);
+    const res = await answer("Отмена", userPick("Отмена"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "362,257"]));
+  });
+
+  it("a request with no letter or digit, or one that matches two read buttons, is never pressed", async () => {
+    install(() => listed(row3("保存", "保存しない", "キャンセル")));
+    await listOwn("op_ja2");
+    for (const b of ["?", "…", " - "]) {
+      expect(await answer(b, userPick(b)), b).toMatchObject({ ok: false, error: "button_not_answerable" });
+    }
+    expect(respondCalls()).toHaveLength(0);
+    // Two labels read the same ("OK" and the misread "0K"): which one is meant is not certain.
+    const twoOk: Fixture = { rect: "0,0,480,300", lines: [...TALL_BODY.slice(0, 2), line(word("OK", 300, 250, 22)), line(word("0K", 380, 250, 22))], pills: [{ cx: 311, cy: 257, w: 70, ring: true }, { cx: 391, cy: 257, w: 70 }] };
+    install(() => listed(twoOk));
+    const list = await listOwn("op_two");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["OK", "OK"]);
+    expect(list.dialogs[0].unattended.answerable).toEqual([]);
+    const res = await answer("OK");
+    expect(res).toMatchObject({ ok: false, error: "button_not_answerable" });
+    expect(res.message).toMatch(/read the same/);
+    expect(respondCalls()).toHaveLength(0);
+  });
+
+  // ---- the destructive gate on painted clicks: other languages, misreads, labels whose meaning cannot be checked (safety-2) ----
+
+  /** A two-button row (the first ringed): labels at x 300 and 380, their middles 311 and 400. */
+  const row2 = (a: string, b: string, body: OcrLine[] = TALL_BODY.slice(0, 2)): Fixture => ({
+    rect: "0,0,480,300",
+    lines: [...body, line(word(a, 300, 250, 22)), line(word(b, 380, 250, 40))],
+    pills: [{ cx: 311, cy: 257, w: 70, ring: true }, { cx: 400, cy: 257, w: 80 }],
+  });
+  const both = { allow_destructive: true, user_instruction: 'Jay: "replace it"' };
+
+  it("German replace prompt: Ersetzen is destructive (kind, gate) and is clicked only with both flags", async () => {
+    const de = row2("Ersetzen", "Abbrechen", [line(word("Datei", 40, 60, 40), word("ersetzen?", 84, 60, 70))]);
+    install(() => listed(de));
+    const list = await listOwn("op_de");
+    expect(list.dialogs[0].kind).toBe("destructive");
+    expect(await answer("Ersetzen")).toMatchObject({ ok: false, error: "refused_destructive_button" });
+    expect(await answer("Ersetzen", { user_instruction: "Jay: go on" })).toMatchObject({ ok: false, error: "refused_destructive_button" });
+    expect(respondCalls()).toHaveLength(0);
+    const res = await answer("Ersetzen", both);
+    expect(res.ok).toBe(true);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "311,257"]));
+  });
+
+  it("German and French save prompts: Nicht speichern and Ne pas enregistrer need both flags", async () => {
+    for (const [save, dont, cancel] of [
+      ["Speichern", "Nicht speichern", "Abbrechen"],
+      ["Enregistrer", "Ne pas enregistrer", "Annuler"],
+    ]) {
+      install(() => listed(row3(save, dont, cancel)));
+      const list = await listOwn("op_save_" + save);
+      expect(list.dialogs[0].kind, save).toBe("destructive");
+      expect(await answer(dont, { user_instruction: "Jay: close it" }), dont).toMatchObject({ ok: false, error: "refused_destructive_button" });
+      expect(respondCalls(), dont).toHaveLength(0);
+    }
+  });
+
+  it("an OCR misread of a destructive label (0verwrite, Rem0ve, De|ete) is gated, by the name asked for or by the label read", async () => {
+    for (const label of ["0verwrite", "Rem0ve", "De|ete"]) {
+      install(() => listed(row2(label, "Cancel")));
+      await listOwn("op_mis_" + label);
+      // "Deete" (what the agent may type for De|ete) matches its label, which reads as Delete: gated all the same.
+      for (const asked of label === "De|ete" ? ["De|ete", "Deete"] : [label]) {
+        expect(await answer(asked, { user_instruction: "Jay: go on" }), asked).toMatchObject({ ok: false, error: "refused_destructive_button" });
+      }
+      expect(respondCalls(), label).toHaveLength(0);
+    }
+  });
+
+  it("a click on a label whose meaning cannot be checked (not OK, Yes, Continue, Cancel, No or Close) needs the user's pick", async () => {
+    for (const [label, other] of [
+      ["Resolve Fonts", "OK"],
+      ["Abbrechen", "OK"],
+      ["Đóng", "OK"],
+    ]) {
+      install(() => listed(row2(other, label)));
+      await listOwn("op_unv_" + label);
+      const alone = await answer(label);
+      expect(alone, label).toMatchObject({ ok: false, error: "refused_unverified_button" });
+      expect(alone.message, label).toMatch(/user_instruction/);
+      expect(respondCalls(), label).toHaveLength(0);
+      const picked = await answer(label, userPick(label));
+      expect(picked.ok, label).toBe(true);
+      expect(respondCalls()[0], label).toEqual(expect.arrayContaining(["-Click", "400,257"]));
+    }
+    // OK, Yes, Continue, Cancel, No and Close are still answered without the user (here OK, clicked: not the default).
+    install(() => listed(okCancel("cancel")));
+    await listOwn("op_unv_ok");
+    expect((await answer("OK")).ok).toBe(true);
+  });
+
   it("tool descriptions keep the three dialog rules and name the default button", () => {
     for (const t of dialogsTools) {
       expect(t.description).toMatch(/never suppress/i);
@@ -1157,6 +1372,58 @@ describe("ae_dialogs / ae_dialog_respond on AE-painted dialogs (OCR boxes and sc
       expect(t.description).toMatch(/destructive/i);
       expect(t.description).toMatch(/default/i);
     }
+  });
+});
+
+// ---------- ae-dialogs-mac.js, run against a fake System Events ----------
+
+describe("ae-dialogs-mac.js respond (JXA run with a fake System Events)", () => {
+  const scriptPath = path.resolve(__dirname, "../../panel/tools/ae-dialogs-mac.js");
+
+  /** An accessibility element as System Events hands it to JXA: attributes by name, children, AXPress. */
+  function axEl(role: string, o: { name?: string; desc?: string; subrole?: string; modal?: boolean; kids?: any[]; pressed?: string[] } = {}): any {
+    const attrs: Record<string, unknown> = { AXRole: role, AXSubrole: o.subrole ?? "", AXModal: o.modal ?? false, AXTitle: "", AXDescription: o.desc ?? "" };
+    return {
+      attributes: { byName: (n: string) => ({ value: () => attrs[n] ?? null }) },
+      name: () => o.name ?? "",
+      title: () => "",
+      uiElements: () => o.kids ?? [],
+      sheets: () => [],
+      position: () => [0, 0],
+      size: () => [300, 120],
+      enabled: () => true,
+      value: () => "",
+      actions: { byName: () => ({ perform: () => o.pressed?.push(o.name || o.desc || "(unlabeled)") }) },
+    };
+  }
+  /** One AE dialog (handle 100) holding these buttons; returns what the script printed and what was pressed. */
+  function respond(buttons: Array<{ name?: string; desc?: string }>, want: string) {
+    const pressed: string[] = [];
+    const win = axEl("AXLayoutArea", { subrole: "AXDialog", modal: true, name: "After Effects", kids: buttons.map((b) => axEl("AXButton", { ...b, pressed })) });
+    const proc = { uiElements: () => [win], windows: () => [win], unixId: () => 501 };
+    const se = { applicationProcesses: { whose: () => () => [proc] } };
+    const ctx = vm.createContext({ Application: () => se, delay: () => {}, argv: ["respond", "100", want, "", "", ""], out: "" });
+    vm.runInContext(`${fs.readFileSync(scriptPath, "utf8")}\nout = run(argv);`, ctx);
+    return { res: JSON.parse(ctx.out as string), pressed };
+  }
+
+  it("presses the one button with that label (AE's typographic apostrophe matched)", () => {
+    const r = respond([{ desc: "Cancel" }, { desc: "Don’t Save" }, { desc: "Save" }], "Don't Save");
+    expect(r.res).toMatchObject({ ok: true, pressed: "Don't Save" });
+    expect(r.pressed).toEqual(["Don’t Save"]);
+  });
+
+  it("a name of nothing but spaces presses nothing, not an unlabeled button", () => {
+    const r = respond([{ desc: "OK" }, {}], "  ");
+    expect(r.res).toEqual({ ok: false, error: "missing_button_name" });
+    expect(r.pressed).toEqual([]);
+  });
+
+  it("a label two buttons share is not pressed: which one is meant is not certain", () => {
+    const r = respond([{ desc: "Reset" }, { desc: "OK" }, { desc: "reset" }], "Reset");
+    expect(r.res.ok).toBe(false);
+    expect(r.res.error).toMatch(/^button_not_answerable: 2 buttons/);
+    expect(r.pressed).toEqual([]);
   });
 });
 

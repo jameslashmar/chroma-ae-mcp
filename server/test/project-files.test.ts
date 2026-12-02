@@ -15,6 +15,8 @@ import {
   subfolderInUse,
 } from "../src/project-files.js";
 import { checkpointDirFor } from "../src/tools/mutate.js";
+import { ALL_TOOLS } from "../src/tools/registry.js";
+import { zodToJsonSchema } from "../src/schema.js";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -98,5 +100,18 @@ describe("project files: everything the MCP writes for a project goes in <projec
     expect(insideMcpStore("/jobs/spot/Chroma/MCP/Spot plates/a.png")).toBeNull();
     expect(insideMcpStore("/jobs/spot/MCP/backups/a.aep")).toBeNull();
     expect(insideMcpStore("/jobs/spot/backups/a.aep")).toBeNull();
+  });
+
+  it("the tools that keep a project's state file tell the agent it is in Chroma/MCP, not next to the .aep", () => {
+    // What the agent reads: the description and the input schema's field descriptions.
+    const text = (name: string) => {
+      const t = ALL_TOOLS.find((x) => x.name === name);
+      expect(t, name).toBeDefined();
+      return `${t!.description} ${JSON.stringify(zodToJsonSchema(t!.schema))}`;
+    };
+    for (const name of ["ae_brief", "ae_deliver_recipe", "ae_deliver_status", "ae_version_footage"]) expect(text(name), name).toContain(mcpRelative());
+    for (const name of ["ae_brief", "ae_deliver_recipe", "ae_deliver_step", "ae_deliver_status", "ae_version_footage", "ae_multi_comp_apply"]) {
+      expect(text(name), name).not.toMatch(/(next to|beside) the (right )?\.aep/);
+    }
   });
 });

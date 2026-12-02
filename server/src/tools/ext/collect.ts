@@ -34,7 +34,7 @@ import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { formatRanges, missingRanges } from "../../seqscan.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { checkpointDirFor, verifyTargetGuard } from "../mutate.js";
-import { mcpRelative, mcpSubfolder, readableSubfolders } from "../../project-files.js";
+import { legacySubfolder, mcpRelative, mcpSubfolder, readableSubfolders } from "../../project-files.js";
 import { readAfterWrite } from "../read-back.js";
 import { getSessionTracker } from "./session.js";
 import { expectThat } from "./write-runner.js";
@@ -52,7 +52,9 @@ const DestSchema = z
   .min(1)
   .refine((p) => path.isAbsolute(p), "dest must be an absolute path")
   .optional()
-  .describe(`The collect folder (absolute). Default: ${mcpRelative("collect")} in the .aep's folder. The .aep copy, _Footage/, manifest.json and the report go in it.`);
+  .describe(
+    `The collect folder (absolute). Default: ${mcpRelative("collect")} in the .aep's folder; relink and report also find a collect an earlier version made in _collect beside the .aep while it is the project's only one. The .aep copy, _Footage/, manifest.json and the report go in it.`
+  );
 
 export const AeCollectFilesSchema = z.object({
   dest: DestSchema,
@@ -1038,8 +1040,32 @@ async function resolveAll(entries: FootageEntry[], opts: { include_proxies?: boo
   return out;
 }
 
+/** dest, or Chroma/MCP/collect in the .aep's folder: where ae_collect_files collects. */
 function destFolder(project: string, dest?: string): string {
   return path.resolve(dest ?? mcpSubfolder(project, "collect"));
+}
+
+/** The manifest in dir when it is a collect of this project, else null. */
+async function collectOf(dir: string, project: string): Promise<Manifest | null> {
+  const m = await readManifest(dir);
+  return m && pathKey(m.project.path) === pathKey(project) ? m : null;
+}
+
+/**
+ * The _collect an earlier version made beside the .aep, while it is this project's only collect
+ * (Chroma/MCP/collect holds none of it). Relink and report use it when no dest is given; it is never moved.
+ */
+async function olderCollect(project: string): Promise<{ dir: string; manifest: Manifest } | null> {
+  if (await collectOf(destFolder(project), project)) return null;
+  const dir = path.resolve(legacySubfolder(project, "collect"));
+  const manifest = await collectOf(dir, project);
+  return manifest ? { dir, manifest } : null;
+}
+
+/** dest, or the folder holding this project's collect: Chroma/MCP/collect, or the old _collect while only it holds one. */
+async function collectFolderToRead(project: string, dest?: string): Promise<string> {
+  if (dest !== undefined) return path.resolve(dest);
+  return (await olderCollect(project))?.dir ?? destFolder(project);
 }
 
 const bad = (message: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, error: "bad_args", message, ...extra });
@@ -1187,6 +1213,14 @@ async function collectFilesBody(args: FilesArgs, ctx: ToolContext, hold: { relea
   const plan = planCollect(foot.entries, resolved, args);
   const warnings: string[] = [];
   if (destIssue) warnings.push(destIssue);
+  if (args.dest === undefined) {
+    // Collects always go to Chroma/MCP/collect; one an earlier version left in _collect is named, not ignored.
+    const older = await olderCollect(project);
+    if (older) {
+      const state0 = `${older.manifest.complete ? "complete" : "incomplete"}${older.manifest.relinked ? ", relinked" : ""}`;
+      warnings.push(`An earlier version collected this project into ${older.dir} (${state0}). Without dest the collect goes to ${dest} and copies every file again; pass dest "${older.dir}" to continue or update that one instead.`);
+    }
+  }
   const longest = plan.files.reduce((n, f) => Math.max(n, path.join(dest, f.path).length), 0);
   if (process.platform === "win32" && longest > 240) warnings.push(`Some collected paths are ${longest} characters long; Windows may refuse paths past 259. Pick a shorter dest.`);
   const sameFolder = plan.files.filter((f) => pathKey(path.join(dest, f.path)) === pathKey(f.source));
@@ -1503,7 +1537,11 @@ export interface VersionReport {
     /** An image-sequence output (a [###] pattern): its frame count. */
     frames?: number;
   }>;
-  checkpoints: { dir: string; count: number; latest: string[] };
+  /**
+   * count is every checkpoint, latest the newest five as full paths. older_dir and older_count say how many of
+   * them are in the _mcp_checkpoints an earlier version made beside the .aep, not in dir.
+   */
+  checkpoints: { dir: string; count: number; latest: string[]; older_dir?: string; older_count?: number };
   collect: { dest: string; complete: boolean; files: number; relinked: boolean; updated: string } | null;
   /** The manifest stamp this report was made for: a later collect with the same stamp keeps this report as the diff baseline. */
   collect_stamp?: string | null;
@@ -1564,7 +1602,8 @@ export function diffReports(prev: Partial<VersionReport> | null, cur: VersionRep
 
 async function buildReport(
   ctx: ToolContext,
-  opts: { dest: string; hash_outputs: boolean; manifest?: Manifest | null; deadline?: number },
+  /** baseline false: no "changes since the last report" (the report in dest is another project's). */
+  opts: { dest: string; hash_outputs: boolean; manifest?: Manifest | null; deadline?: number; baseline?: boolean },
   toolName: string
 ): Promise<VersionReport> {
   const info = await read<InfoRead>(ctx, "collectInfo", {}, toolName);
@@ -1643,17 +1682,24 @@ async function buildReport(
   let checkpoints: VersionReport["checkpoints"] = { dir: "", count: 0, latest: [] };
   if (project !== "<unsaved>") {
     const dir = checkpointDirFor(project);
-    // The old _mcp_checkpoints beside the .aep counts too.
-    const names: string[] = [];
+    // The old _mcp_checkpoints beside the .aep counts too, and each file keeps its folder: the report says where they are.
+    const older = legacySubfolder(project, "checkpoints");
+    const found: Array<{ dir: string; name: string }> = [];
     for (const d of readableSubfolders(project, "checkpoints")) {
       try {
-        names.push(...(await fs.promises.readdir(d)).filter((n) => n.toLowerCase().endsWith(".aep")));
+        for (const name of await fs.promises.readdir(d)) if (name.toLowerCase().endsWith(".aep")) found.push({ dir: d, name });
       } catch {
         // A folder that is not there holds no checkpoints.
       }
     }
-    names.sort();
-    checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
+    found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const olderCount = found.filter((f) => f.dir === older).length;
+    checkpoints = {
+      dir,
+      count: found.length,
+      latest: found.slice(-5).reverse().map((f) => path.join(f.dir, f.name)),
+      ...(olderCount ? { older_dir: older, older_count: olderCount } : {}),
+    };
   }
   const m = opts.manifest === undefined ? await readManifest(opts.dest) : opts.manifest;
   const report: VersionReport = {
@@ -1678,7 +1724,7 @@ async function buildReport(
   };
   let prev: Partial<VersionReport> | null = null;
   try {
-    prev = JSON.parse(await fs.promises.readFile(path.join(opts.dest, "collect-report.json"), "utf8"));
+    if (opts.baseline !== false) prev = JSON.parse(await fs.promises.readFile(path.join(opts.dest, "collect-report.json"), "utf8"));
   } catch {
     prev = null;
   }
@@ -1722,7 +1768,11 @@ export function renderReportMarkdown(r: VersionReport): string {
     L.push(`- ${o.comp ?? "?"} (${o.output_module ?? "?"}): ${o.file ?? "no file"} - ${verdict}${o.bytes !== null ? `, ${formatBytes(o.bytes)}` : ""}${o.sha1 ? `, sha1 ${o.sha1}` : ""}${o.note ? ` (${o.note})` : ""}`);
   }
   L.push("", "## Checkpoints", "");
-  L.push(`${r.checkpoints.count} in \`${r.checkpoints.dir || "-"}\`${r.checkpoints.latest.length ? `; latest: ${r.checkpoints.latest.join(", ")}` : ""}`);
+  const cp = r.checkpoints;
+  const where = cp.older_count
+    ? `${cp.count - cp.older_count} in \`${cp.dir}\`, ${cp.older_count} in \`${cp.older_dir}\` (from earlier versions)`
+    : `${cp.count} in \`${cp.dir || "-"}\``;
+  L.push(`${where}${cp.latest.length ? `; latest: ${cp.latest.map((p) => `\`${p}\``).join(", ")}` : ""}`);
   if (r.changes_since_last_report) {
     const c = r.changes_since_last_report as Record<string, unknown[]>;
     L.push("", `## Changes since ${String(r.changes_since_last_report.since)}`, "");
@@ -1742,12 +1792,23 @@ async function reportHandler(args: z.infer<typeof AeCollectReportSchema>, ctx: T
   if (badDest) return bad(badDest);
   const state = await read<ProjectState>(ctx, "collectState", {}, tool);
   if (state.project_path === "<unsaved>" && !args.dest) return bad("The project has never been saved: give dest.");
-  const dest = destFolder(state.project_path, args.dest);
-  const report = await buildReport(ctx, { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1000 }, tool);
+  const dest = await collectFolderToRead(state.project_path, args.dest);
+  // A folder holding another project's collect (a sibling .aep's, or the original's while a checkpoint or backup
+  // of it is open) keeps its own report: this one is not written there, and does not borrow its collect or baseline.
+  const manifest = await readManifest(dest);
+  const owner = manifest?.project.path;
+  const foreign = owner !== undefined && pathKey(owner) !== pathKey(state.project_path);
+  const report = await buildReport(
+    ctx,
+    { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1000, manifest: foreign ? null : manifest, ...(foreign ? { baseline: false } : {}) },
+    tool
+  );
   const format = args.format ?? "markdown";
   let written: string | null = null;
   let writeError: string | null = null;
-  if (args.write !== false) {
+  if (args.write !== false && foreign) {
+    writeError = `${dest} holds a collect of ${owner}, not of this project, so the report was not written there (that collect's own report is kept). Give dest to write it somewhere else.`;
+  } else if (args.write !== false) {
     try {
       written = path.join(dest, format === "json" ? "collect-report.json" : "collect-report.md");
       await writeFileAtomic(written, format === "json" ? JSON.stringify(report, null, 2) : renderReportMarkdown(report));
@@ -1946,10 +2007,10 @@ async function relinkHandler(args: RelinkArgs, ctx: ToolContext) {
   if (original === "<unsaved>") return bad("The project has never been saved: there is nothing to collect or reopen.");
   const badDest = destProblem(args.dest);
   if (badDest) return bad(badDest);
-  const dest = destFolder(original, args.dest);
+  const dest = await collectFolderToRead(original, args.dest);
   const manifest = await readManifest(dest);
   if (!manifest) return bad(`No manifest in ${dest}. Run ae_collect_files with dry_run false first.`);
-  if (!manifest.complete) return bad("The collect is not complete. Call ae_collect_files again until it says complete.");
+  if (!manifest.complete) return bad(`The collect in ${dest} is not complete. Call ae_collect_files again with dest "${dest}" until it says complete.`);
   if (pathKey(manifest.project.path) !== pathKey(original)) return bad(`The collect in ${dest} is of ${manifest.project.path}, not the open project.`);
   const copyPath = path.join(dest, manifest.project.name);
   if (!fs.existsSync(copyPath)) return bad(`The .aep copy is not at ${copyPath}.`);
@@ -2170,7 +2231,7 @@ export const collectTools: ToolDefinition<any>[] = [
     name: "ae_collect_report",
     description:
       "The version report, doubling as a delivery note: AE version and build, comps with their specs, footage with sizes and frame counts, fonts, effects, expression count, render-queue outputs " +
-      "(on disk, size, sha1, newer than the saved project), checkpoints, what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default. Read-only in AE.",
+      "(on disk, size, sha1, newer than the saved project), checkpoints (each folder with its own count, the newest as full paths), what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default, never into a folder that holds another project's collect (write_error says so). Read-only in AE.",
     schema: AeCollectReportSchema,
     handler: (args: z.infer<typeof AeCollectReportSchema>, ctx) => reportHandler(args, ctx),
   },

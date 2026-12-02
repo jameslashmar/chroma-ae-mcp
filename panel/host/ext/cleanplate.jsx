@@ -815,6 +815,9 @@
           }
           src = comp.layers.add(item, comp.duration);
           made.srcLayer = src;
+          // With "Create Layers at Composition Start Time" off, layers.add starts the layer at the CTI: the
+          // still covers the whole comp from 0.
+          src.startTime = 0;
           src.moveBefore(plate);
           src.name = plate.name + " (still)";
         } else {
@@ -919,7 +922,10 @@
             for (var sk = 0; sk < regions[i].keys.shapes.length; sk++) shapes.push(makeShape(regions[i].keys.shapes[sk]));
             var sp = masks.property(midx).property("ADBE Mask Shape");
             sp.setValuesAtTimes(regions[i].keys.times, shapes);
-            for (var ik = 1; ik <= sp.numKeys; ik++) sp.setInterpolationTypeAtKey(ik, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);
+            // Keys set by script are linear in time already: only a key that is not is changed (core.jsx
+            // A.linearizeKeys; each change costs AE work). A panel reloaded on an older core sets every key.
+            if (typeof A.linearizeKeys === "function") A.linearizeKeys(sp, 1, sp.numKeys);
+            else for (var ik = 1; ik <= sp.numKeys; ik++) sp.setInterpolationTypeAtKey(ik, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);
           }
         }
         out.masks = regions.length;

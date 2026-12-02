@@ -2,11 +2,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import type { ToolContext } from "../src/tools/common.js";
+import { clearImportLutCache } from "../src/tools/ext/import-lut.js";
 import { AeScreenForegroundSchema, screenfgTools } from "../src/tools/ext/screenfg.js";
 
 // The sheet goes to the data dir's frames folder: keep it out of the real one.
@@ -26,6 +27,8 @@ afterAll(() => {
 });
 const tmpDirs: string[] = [];
 afterEach(() => {
+  // What AE does to an imported PNG is measured once per project setting: each test measures its own.
+  clearImportLutCache();
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -75,9 +78,9 @@ function plainAt(x: number, y: number, t: number): number[] | null {
 }
 
 /** The plate's pixel; a screen that is no key colour (`grey`) for the refusal test; with or without markers. */
-function platePx(x: number, y: number, t: number, grey: boolean, markers = false, plain = false): number[] {
+function platePx(x: number, y: number, t: number, grey: boolean, markers = false, plain = false, bar = false): number[] {
   const a = cover(x, y, t);
-  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : plain && inArea(x, y) ? (plainAt(x, y, t) ?? GREEN) : GREEN;
+  const screen = grey ? [120, 120, 125] : markers && onMarker(x, y) ? BLUE : bar && y >= 95 && y < 99 ? [10, 10, 12] : plain && inArea(x, y) ? (plainAt(x, y, t) ?? GREEN) : GREEN;
   if (!inArea(x, y)) return [40, 40, 45];
   // The old screen bleeds into the subject's edge: its colour mixed in where the coverage is under 1.
   return [0, 1, 2].map((c) => a * SKIN[c] + (1 - a) * screen[c]);
@@ -112,13 +115,31 @@ interface FakeOpts {
   /** The host lays the plain markers' sequence over the plate (Calculations) instead of cutting them out. */
   paint?: boolean;
   projectPath?: string;
-  existing?: "all" | "some";
+  /** Parts already there: all, some (marked as this tool's), or only a comp and layer of the user's with the KEY's name. */
+  existing?: "all" | "some" | "foreign";
+  /** What the earlier parts copied from their insert (their source, span and pin against the insert now), and the layer they were copied from when it is not this insert. */
+  copies?: Array<Record<string, unknown>>;
+  owner?: { index: number; id: number; name: string } | null;
   info?: Record<string, any>;
   insert?: Record<string, any>;
   failRenders?: boolean;
   breakRead?: (read: any) => void;
+  /** Part comps the host's remove kept because other comps still use them. */
+  kept?: Array<{ name: string; used_in: string[] }>;
+  /** The import probe: what an imported PNG's values come back as (default: as written), how much each channel leaks into the others, or a probe that fails. */
+  importCurve?: (v: number) => number;
+  importMix?: number;
+  probeFails?: boolean;
+  /** A black bar right across the screen (y 95-98): plain, but it runs on, so it is no marker. */
+  bar?: boolean;
+  /** Seconds each render takes on a faked clock. */
+  renderSeconds?: number;
+  /** The plain markers' pass renders the KEY comp at half size (its frames are 2000 and up). */
+  smallMarkersRenders?: boolean;
 }
 
+/** The import probe's comp (import-lut.ts: a ramp imported into a comp of its own and rendered). */
+const PROBE = 90;
 const IDS = { key: 50, area: 51, wrap: 52, wrap_in: 61, wrap_out: 62, wrapL: 63, keyL: 64, areaL: 65, insert: 66 };
 
 function fakeAe(opts: FakeOpts = {}) {
@@ -188,16 +209,20 @@ function fakeAe(opts: FakeOpts = {}) {
   // The insert's pin corners on every frame of its span (10 fps, 1 s): moving 3 px a frame.
   const frames = Array.from({ length: 10 }, (_, f) => ({ t: f / 10, c: [[20 + 3 * f, 15], [140 + 3 * f, 15], [20 + 3 * f, 105], [140 + 3 * f, 105]], p: [80, 60] }));
   const existing = () =>
-    built || opts.existing
+    opts.existing === "foreign"
+      ? { layers: { key: { index: 4, id: IDS.keyL, source_id: IDS.key, marked: false }, area: null, wrap: null, wrap_in: null, wrap_out: null }, comps: { key: { id: IDS.key, marked: false }, area: null, wrap: null } }
+      : built || opts.existing
       ? {
           layers: {
-            key: { index: 4, id: IDS.keyL, source_id: IDS.key },
-            area: opts.existing === "some" ? null : { index: 5, id: IDS.areaL, source_id: IDS.area },
-            wrap: { index: 3, id: IDS.wrapL, source_id: IDS.wrap },
-            wrap_in: { index: 1, id: IDS.wrap_in },
-            wrap_out: { index: 2, id: IDS.wrap_out },
+            key: { index: 4, id: IDS.keyL, source_id: IDS.key, marked: true },
+            area: opts.existing === "some" ? null : { index: 5, id: IDS.areaL, source_id: IDS.area, marked: true },
+            wrap: { index: 3, id: IDS.wrapL, source_id: IDS.wrap, marked: true },
+            wrap_in: { index: 1, id: IDS.wrap_in, marked: true },
+            wrap_out: { index: 2, id: IDS.wrap_out, marked: true },
           },
-          comps: { key: { id: IDS.key }, area: { id: IDS.area }, wrap: { id: IDS.wrap } },
+          comps: { key: { id: IDS.key, marked: true }, area: { id: IDS.area, marked: true }, wrap: { id: IDS.wrap, marked: true } },
+          ...(opts.copies ? { copies: opts.copies } : {}),
+          ...(opts.owner !== undefined ? { owner: opts.owner } : {}),
         }
       : { layers: { key: null, area: null, wrap: null, wrap_in: null, wrap_out: null }, comps: { key: null, area: null, wrap: null } };
   const host = new PanelHost({
@@ -254,10 +279,15 @@ function fakeAe(opts: FakeOpts = {}) {
         }
         if (args.mode === "markers") {
           holdout = { first: args.plain_markers.first_file, start: args.plain_markers.start };
-          return ok({ mode: opts.paint ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
+          return ok({ mode: opts.paint && args.plain_markers.cut !== true ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
         }
-        if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: ["K", "A", "W"] } });
+        if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: opts.kept ? [] : ["K", "A", "W"] }, kept: opts.kept ?? [] });
       }
+      if (fn === "occluderProbeBegin") {
+        if (opts.probeFails) throw new Error("the probe image could not be imported");
+        return ok({ comp_id: PROBE, item_id: PROBE + 1 });
+      }
+      if (fn === "occluderProbeEnd") return ok({ removed: [PROBE, PROBE + 1] });
       if (fn === "screenfgRead") {
         const r = read();
         opts.breakRead?.(r);
@@ -265,13 +295,27 @@ function fakeAe(opts: FakeOpts = {}) {
       }
       if (fn === "snapshotFrame") {
         if (opts.failRenders) throw new Error("render failed");
+        // A slow render, on the clock the render budget reads (the test fakes Date).
+        if (opts.renderSeconds) vi.setSystemTime(Date.now() + opts.renderSeconds * 1000);
         const t = args.time;
         let pic: PNG;
-        if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
+        if (args.comp_id === PROBE) {
+          // The ramp (rows grey, red, green, blue, 0-255) as AE shows it once imported.
+          pic = new PNG({ width: 256, height: 4 });
+          const cv = opts.importCurve ?? ((v: number) => v);
+          for (let y = 0; y < 4; y++) {
+            for (let x = 0; x < 256; x++) {
+              const o = (y * 256 + x) * 4;
+              for (let c = 0; c < 3; c++) pic.data[o + c] = y === 0 || y === c + 1 ? cv(x) : x > 0 ? (opts.importMix ?? 0) : 0;
+              pic.data[o + 3] = 255;
+            }
+          }
+        } else if (opts.smallMarkersRenders && /_f2\d\d\d_/.test(args.output_path)) pic = new PNG({ width: W / 2, height: H / 2 });
+        else if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
         else if (args.comp_id === IDS.key) {
           const ho = holdoutAt(t);
           pic = png((x, y) => {
-            const p = platePx(x, y, t, !!opts.grey, !!opts.markers, !!opts.plain);
+            const p = platePx(x, y, t, !!opts.grey, !!opts.markers, !!opts.plain, !!opts.bar);
             const cut = ho ? 1 - ho.data[(y * W + x) * 4 + 3] / 255 : 1;
             const plainOpaque = !!opts.plain && plainAt(x, y, t) !== null && inArea(x, y) && cover(x, y, t) < 0.5;
             const a = plainOpaque ? 1 : keyAlpha(x, y, t, key, !!opts.markers, !!ctc);
@@ -311,6 +355,8 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     const applies = ae.calls.filter((c) => c.fn === "screenfgApply");
     expect(applies.map((c) => c.args.mode)).toEqual(["build", "set", "set"]);
     expect(applies[0].args).toMatchObject({ name: "Phone", insert: { index: 6, id: IDS.insert }, plate: { index: 7, id: 99 } });
+    // The plate it keyed, named: a wrong guess shows.
+    expect(out.plate).toEqual({ index: 7, id: 99, name: "Plate" });
     expect(out.receipts).toHaveLength(3);
     for (const r of out.receipts) expect(r.matches).toBe(true);
     // The screen colour, measured on the plate inside the area.
@@ -383,18 +429,171 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.notes.join(" ")).toContain("painted out with the screen round them");
   });
 
-  it("with checker markers, stops with a clear message (never a crash) when the budget leaves no frame for Keylight's matte", async () => {
+  it("keeps a marker given by place with too small a radius, and says when one given is left out", async () => {
+    const proj = path.join(dataDir, "given", "proj.aep");
+    // The first checker's centre at 0 s (8 x 8 px: its corners reach 5.7 px), given at 3 px: before, dropped with no word.
+    const small = await run({ expect: { project_path: proj }, markers: { at: [[42, 37]], radius_px: 3 } }, fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(small.out.ok).toBe(true);
+    expect(small.out.key.plain_markers).toMatchObject({ found: 1, frames: 10 });
+    expect(small.out.key.plain_markers.held_out_px_mean).toBeGreaterThan(40);
+    // A place on a black bar right across the screen: its print runs on however far it is followed, so it is no marker.
+    const bar = await run({ expect: { project_path: proj }, markers: { at: [[80, 96.5]], radius_px: 3 } }, fakeAe({ bar: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(bar.out.ok).toBe(true);
+    expect(bar.out.key.plain_markers).toBeNull();
+    expect(bar.out.notes.join(" ")).toMatch(/1 of the 1 marker\(s\) given by place were left out: each one's print runs on past where a marker reaches, even followed out to 2.5 times radius_px \(3 px\)/);
+  });
+
+  it("writes the markers' paint through what AE's colour management does to an imported PNG, and cuts when it cannot", async () => {
+    const comp = (o: Record<string, unknown>) => ({ comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90, ...o } });
+    const ins = { anchor: [80, 60], scale: [100, 100] };
+    // A Rec.709 Gamma 2.4 project: an imported PNG's values come back lighter (in AE, 40 came back as 51).
+    const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.8));
+    const proj = path.join(dataDir, "colour", "proj.aep");
+    const { out, ae } = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, paint: true, importCurve: curve, insert: ins, projectPath: proj, info: comp({ working_space: "Rec.709 Gamma 2.4" }) }));
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.mode).toBe("paint");
+    expect(pm.import_colour).toMatchObject({ measured: true, round_trip_unchanged: false });
+    expect(ae.fns()).toContain("occluderProbeEnd");
+    // A marker's quarter on frame 3, painted: written darker, so that what AE shows of it is the screen's colour.
+    const f3 = PNG.sync.read(fs.readFileSync(path.join(pm.folder, "Phone_markers_00003.png")));
+    const i = ((15 + 18 + 1) * W + Math.floor(20 + 9 + 0.6 * 120 + 1)) * 4;
+    const written = [f3.data[i], f3.data[i + 1], f3.data[i + 2]];
+    expect(f3.data[i + 3]).toBe(255);
+    written.forEach((v, c) => expect(Math.abs(curve(v) - GREEN[c])).toBeLessThanOrEqual(4));
+    expect(written[1]).toBeLessThan(GREEN[1] - 10);
+    expect(out.notes.join(" ")).toMatch(/AE converts imported PNGs on this project \(working space Rec.709 Gamma 2.4\): the markers' paint was written through the measured inverse/);
+    // A working space that mixes the channels, or a probe that failed: cut out of the key (alpha only), not painted.
+    for (const [o, why] of [
+      [{ importMix: 12 }, /mixes the channels of an imported PNG \(up to 12 levels\)/],
+      [{ probeFails: true }, /what AE does to an imported PNG on this project could not be measured \(.*could not be imported\)/],
+    ] as Array<[FakeOpts, RegExp]>) {
+      const p2 = path.join(dataDir, "colour2", `p${Object.keys(o)[0]}.aep`);
+      const cut = await run({ expect: { project_path: p2 } }, fakeAe({ plain: true, paint: true, insert: ins, projectPath: p2, ...o }));
+      expect(cut.out.ok).toBe(true);
+      expect(cut.ae.calls.find((c) => c.fn === "screenfgApply" && c.args.mode === "markers")!.args.plain_markers.cut).toBe(true);
+      expect(cut.out.key.plain_markers.mode).toBe("cut");
+      expect(cut.out.notes.join(" ")).toMatch(why);
+    }
+  });
+
+  it("says when a long insert's pins, and so the markers' hold-out, stop before its end", async () => {
+    const proj = path.join(dataDir, "long", "proj.aep");
+    // The host read the pins on the first frames only (3000 in AE; 10 here) of an insert 3250 frames long.
+    const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100], frames_truncated: true, span_frames: 3250 }, projectPath: proj });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    expect(out.key.plain_markers).toMatchObject({ frames: 10, of: 3250 });
+    const notes = out.notes.join(" ");
+    expect(notes).toMatch(/The insert runs 3250 frames; its pins are read on the first 10 only/);
+    expect(notes).toMatch(/covers the first 10 of the insert's 3250 frames, all its pins were read on/);
+  });
+
+  it("writes each call's hold-out to a folder of its own, never over files already there, and a re-tune leaves the last call's", async () => {
+    const proj = path.join(dataDir, "fresh", "proj.aep");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "proj plates");
+    // Someone's own files in the folder the first call would have used.
+    const theirs = path.join(plates, "Phone markers");
+    fs.mkdirSync(theirs, { recursive: true });
+    fs.writeFileSync(path.join(theirs, "approved_0001.png"), "theirs");
+    const look = (dir: string) => fs.readdirSync(dir).map((n) => [n, fs.readFileSync(path.join(dir, n)).toString("base64")]);
+    const first = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(first.out.ok).toBe(true);
+    const f1 = first.out.key.plain_markers.folder;
+    expect(f1).toBe(path.join(plates, "Phone markers 2"));
+    expect(look(theirs)).toEqual([["approved_0001.png", Buffer.from("theirs").toString("base64")]]);
+    const frames1 = look(f1);
+    expect(frames1).toHaveLength(10);
+    // A re-tune writes to a new folder: the first call's frames, which undo or a checkpoint from before it still reads, stay.
+    const again = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, existing: "all", insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(again.out.mode).toBe("retuned");
+    expect(again.out.key.plain_markers.folder).toBe(path.join(plates, "Phone markers 3"));
+    expect(look(f1)).toEqual(frames1);
+  });
+
+  it("takes its own frames and folder off again when the hold-out is not made", async () => {
+    const proj = path.join(dataDir, "dropped", "proj.aep");
+    const { out } = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, smallMarkersRenders: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(out.ok).toBe(true);
+    expect(out.key.plain_markers.frames).toBe(0);
+    expect(out.notes.join(" ")).toMatch(/hold-out was not made: the KEY comp renders at 80x60/);
+    expect(fs.existsSync(path.join(path.dirname(proj), "Chroma", "MCP", "proj plates", "Phone markers"))).toBe(false);
+  });
+
+  it("keeps the markers' folder one folder inside the plates folder whatever the name holds (a backslash separates on Windows)", async () => {
+    const proj = path.join(dataDir, "bs", "Spot", "proj.aep");
+    const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj, info: { name: "..\\..\\..\\Renders\\final" } });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.frames).toBe(10);
+    expect(path.dirname(pm.folder)).toBe(path.join(path.dirname(proj), "Chroma", "MCP", "proj plates"));
+    expect(path.basename(pm.folder)).toBe(".._.._.._Renders_final markers");
+    // Where "..\..\..\" from the plates folder leads on Windows: nothing was made there.
+    expect(fs.existsSync(path.join(path.dirname(proj), "Renders"))).toBe(false);
+  });
+
+  it("with checker markers, keeps renders for Keylight's matte and the check whatever max_renders is: never stops after Keylight is on", async () => {
     const proj = path.join(dataDir, "proj.aep");
-    const seen = new Set<string>();
-    for (const n of [6, 7, 8, 9, 10, 11, 12, 14, 16, 20]) {
+    // The least allowed (one measured frame), the budgets where a second and a third frame first fit (10, 15), and all four
+    // (20). No timeout of its own: the suite's 120 s (vitest.config.ts) is what image tests get on CI's Windows runners.
+    for (const n of [6, 10, 15, 20]) {
       const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
       const { out } = await run({ expect: { project_path: proj }, max_renders: n }, ae);
-      seen.add(out.ok ? "ok" : String(out.error));
-      if (!out.ok) expect(["no_frames"]).toContain(out.error);
+      expect(out.ok).toBe(true);
+      expect(out.check.frames.length).toBeGreaterThan(0);
+      expect(out.budget.renders).toBeLessThanOrEqual(n);
+      expect(fs.existsSync(out.sheet_path)).toBe(true);
+      expect(out.measured_on).toHaveLength({ 6: 1, 10: 2, 15: 3, 20: 4 }[n]!);
+      if (n < 20) expect(out.notes.join(" ")).toMatch(new RegExp(`Measured on \\d of the 4 frames, spread over them: max_renders ${n} leaves room`));
     }
-    expect(seen.has("no_frames")).toBe(true);
-    // Ten runs of the tool: about 9 s alone, more on a busy machine.
-  }, 90_000);
+  });
+
+  it("measures on as many of 20 given times as leave renders for the matte and the check, and says so", async () => {
+    const comp = { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 30, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90 };
+    const times = Array.from({ length: 20 }, (_, k) => (k + 5) / 30);
+    const { out } = await run({ times }, fakeAe({ info: { comp } }));
+    expect(out.ok).toBe(true);
+    // 17 frames x 3 renders + 4 checked frames x 2 = 59 of the default 60: before, all 60 went to measuring and the matte.
+    expect(out.measured_on).toHaveLength(17);
+    expect(out.check.frames).toHaveLength(4);
+    expect(fs.existsSync(out.sheet_path)).toBe(true);
+    expect(out.notes.join(" ")).toMatch(/Measured on 17 of the 20 frames, spread over them: max_renders 60/);
+  });
+
+  it("keeps time for the matte and the check under max_seconds, and names both limits when there is none", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // An hour back: the renders' files, stamped by the real clock, still count as fresh however far the renders move it.
+    vi.setSystemTime(Date.now() - 3_600_000);
+    try {
+      // 1 s a render of 10: two frames measured (8 more renders would not fit after a third), then the matte and the check.
+      const paced = await run({ max_seconds: 10 }, fakeAe({ renderSeconds: 1 }));
+      expect(paced.out.ok).toBe(true);
+      expect(paced.out.measured_on).toHaveLength(2);
+      expect(paced.out.check.frames).toHaveLength(2);
+      expect(paced.out.notes.join(" ")).toMatch(/Measuring stopped after 2 frame\(s\) so that Keylight's matte and the check still fit/);
+      // 6 s a render: the first frame spends it all.
+      const spent = await run({ max_seconds: 10 }, fakeAe({ renderSeconds: 6 }));
+      expect(spent.out.ok).toBe(false);
+      expect(spent.out.error).toBe("no_frames");
+      expect(spent.out.message).toMatch(/render budget \(max_renders 60, max_seconds 10\) ran out before Keylight's matte/);
+      expect(spent.out.message).toMatch(/larger max_renders or max_seconds/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the insert's speed with its keyed Rotation (motion_blur transform_pin keys the turn on the layer), not from the pin alone", async () => {
+    // The pin stays put in the layer's own pixels; the layer turns 2 degrees a frame about its anchor, as
+    // ae_screen_replace's transform_pin writes a turning screen.
+    const c = [[20, 15], [140, 15], [20, 105], [140, 105]];
+    const frames = Array.from({ length: 10 }, (_, f) => ({ t: f / 10, c, p: [80, 60], r: 2 * f }));
+    const { out } = await run({}, fakeAe({ insert: { anchor: [80, 60], scale: [100, 100], rotation: 0, frames } }));
+    expect(out.ok).toBe(true);
+    // Its corners, 75 px from the anchor, move 2.6 px a frame (the pin alone reads 0): CC Force Motion Blur is added.
+    expect(out.insert_motion_blur.speed_px_per_frame.max).toBeCloseTo(2.62, 1);
+    expect(out.insert_motion_blur.set).toEqual({ angle: 180, phase: -90 });
+  });
 
   it("finds blue tracking markers on the screen, changes them to the key colour before Keylight, and checks they are gone", async () => {
     const { out, ae } = await run({}, fakeAe({ markers: true }));
@@ -431,6 +630,17 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.insert_motion_blur.set).toBeNull();
   });
 
+  it("says the wrap is not swapped as measured when the project blends at 1.0 gamma", async () => {
+    const comp = { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90, linear_blending: true };
+    const { out } = await run({}, fakeAe({ info: { comp } }));
+    expect(out.ok).toBe(true);
+    expect(out.wrap.strength).toBeGreaterThan(0);
+    expect(out.notes.join(" ")).toMatch(/blends colours at 1.0 gamma: the wrap's strength \([\d.]+\) was fitted on the plate's display values/);
+    // Display blending: no such note.
+    const plain = await run();
+    expect(plain.out.notes.join(" ")).not.toMatch(/1.0 gamma/);
+  });
+
   it("uses given clips and screen colour, and leaves the wrap off when asked", async () => {
     const { out, ae } = await run({ clip_black: 15, clip_white: 80, screen_colour: [0.38, 0.71, 0.22], wrap: "off", contact_sheet: false });
     expect(out.ok).toBe(true);
@@ -448,6 +658,10 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.error).toBe("not_a_key_screen");
     expect(out.how_to_remove).toMatch(/remove: true/);
     expect(out.parts.comps).toMatchObject({ key: IDS.key });
+    // Which layer it took for the plate, and what to do when that was not it.
+    expect(out.plate).toEqual({ index: 7, id: 99, name: "Plate" });
+    expect(out.message).toMatch(/the plate \("Plate", layer 7\)/);
+    expect(out.message).toMatch(/call again with `plate`/);
   });
 
   it("removes the parts of an earlier call, and says when there are none", async () => {
@@ -457,6 +671,47 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     const none = await run({ remove: true });
     expect(none.out).toMatchObject({ ok: true, applied: false, no_op: true });
     expect(none.ae.fns()).not.toContain("screenfgApply");
+    // Part comps a copy of the comp still uses stay, and the result says which and why.
+    const kept = [{ name: "Phone KEY", used_in: ["Main 2"] }, { name: "Phone AREA", used_in: ["Main 2"] }];
+    const some = await run({ remove: true }, fakeAe({ existing: "all", kept }));
+    expect(some.out.kept_comps).toEqual(kept);
+    expect(some.out.notes.join(" ")).toMatch(/'Phone KEY', 'Phone AREA' stayed in the project: other comps still use them \(Main 2\)/);
+  });
+
+  // What the parts copied from the insert at the build (the insert's source is comp 40 here).
+  const copy = (part: string, o: Record<string, unknown> = {}) => ({ part, source_id: 40, in_point: 0, out_point: 1, ...(part === "wrap_in" ? { pin_px: 0 } : {}), ...o });
+  const inSync = [copy("wrap_in"), copy("wrap_out"), copy("area")];
+
+  it("re-tunes only parts that are this insert's copies as it is now", async () => {
+    const same = await run({}, fakeAe({ existing: "all", insert: { source_id: 40 }, copies: inSync }));
+    expect(same.out.mode).toBe("retuned");
+    // The track fixed and applied again (its pin moved 20 px), or the insert re-trimmed: the AREA and wraps are on
+    // the old quad, and a re-tune only sets their parameters.
+    for (const [copies, msg] of [
+      [[copy("wrap_in", { pin_px: 20 }), copy("wrap_out"), copy("area")], /pin corners or Position moved by up to 20 px/],
+      [[copy("wrap_in"), copy("wrap_out", { out_point: 0.6 }), copy("area", { out_point: 0.6 })], /it runs 0-1 s, its copies 0-0.6 s/],
+      [[copy("wrap_in", { source_id: 39 }), copy("wrap_out", { source_id: 39 }), copy("area", { source_id: 39 })], /copied from another source/],
+    ] as Array<[Array<Record<string, unknown>>, RegExp]>) {
+      const { out, ae } = await run({}, fakeAe({ existing: "all", insert: { source_id: 40 }, copies }));
+      expect(out.ok).toBe(false);
+      expect(out.message).toMatch(msg);
+      expect(out.message).toMatch(/call with remove: true, then again/i);
+      expect(ae.fns()).not.toContain("screenfgApply");
+      // Taking them out is still allowed.
+      const gone = await run({ remove: true }, fakeAe({ existing: "all", insert: { source_id: 40 }, copies }));
+      expect(gone.out).toMatchObject({ ok: true, removed_parts: true });
+    }
+  });
+
+  it("neither re-tunes nor removes the parts of another insert of the same name (a second `range` write)", async () => {
+    const theirs = [copy("wrap_in", { source_id: 39 }), copy("wrap_out", { source_id: 39 }), copy("area", { source_id: 39 })];
+    const owner = { index: 8, id: 77, name: "Phone INSERT" };
+    for (const extra of [{}, { remove: true }]) {
+      const { out, ae } = await run(extra, fakeAe({ existing: "all", insert: { source_id: 40 }, copies: theirs, owner }));
+      expect(out.ok).toBe(false);
+      expect(out.message).toMatch(/built for another insert layer here \("Phone INSERT", layer 8, id 77\).*another `name` \("Phone 2"\)/);
+      expect(ae.fns()).not.toContain("screenfgApply");
+    }
   });
 
   it("refuses before writing: no plate, a locked insert, a plate with Keylight, half an earlier build, a keyframed opacity", async () => {
@@ -464,9 +719,15 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
       [{ info: { plate: null } }, /No plate layer/],
       [{ insert: { locked: true } }, /locked/],
       [{ info: { plate_has_keylight: true } }, /already has Keylight/],
-      [{ existing: "some" }, /remove: true/],
+      [{ existing: "some" }, /are here \(key, wrap, wrap_in, wrap_out, key, area, wrap\) and some are missing: call it with remove: true, then again\./],
+      // A comp and a layer of the user's with the KEY's name, not marked as this tool's: another name, not remove.
+      [{ existing: "foreign" }, /has the name of a part of "Phone" \(key, key\) but not this tool's mark.*Pass another `name`; remove: true leaves it alone/],
       [{ insert: { opacity_keyed: true } }, /keyframed/],
       [{ info: { can_set_track_matte: false } }, /track mattes/],
+      // Copies precomposed into KEY and AREA would lose a parent (a reframe or stabilise null) or be seen through
+      // another camera: the key would be pulled off the plate.
+      [{ info: { plate: { index: 7, id: 99, name: "Plate", locked: false, enabled: true, source_kind: "footage", parent: "Reframe null", three_d: false } } }, /plate "Plate" has a parent \("Reframe null"\)/],
+      [{ insert: { three_d: true } }, /insert "Phone INSERT" is a 3D layer/],
     ];
     for (const [o, msg] of cases) {
       const { out, ae } = await run({}, fakeAe(o));
