@@ -2233,6 +2233,51 @@ describe("planar.jsx", () => {
       }
     });
 
+    it("straightens Auto Bezier pin keys with only the changes they need: the same keys as setting every part of every key", () => {
+      // AE's own default ("Default Spatial Interpolation to Linear" off): keys set by script are linear in time and
+      // Auto Bezier in space. The writer used to set all four parts of every key, the loop AE stalled in.
+      const { project, comp, layer } = scene();
+      const a = layer("A");
+      const b = layer("B");
+      withEffects(a, ["CC Power Pin"]);
+      withEffects(b, ["CC Power Pin"]);
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const n = 40;
+      const ts = Array.from({ length: n }, (_, i) => i * 0.04);
+      const walk = (x0: number, y0: number) => ts.map((_, i) => [x0 + 2 * i, y0 + 0.05 * i * i]);
+      const values: Record<string, number[][]> = { ul: walk(0, 0), ur: walk(100, 0), ll: walk(0, 100), lr: walk(100, 100) };
+      const points = (l: FakeLayer) =>
+        ["Top Left", "Top Right", "Bottom Left", "Bottom Right"].map((nm) => ((l.property("ADBE Effect Parade") as FakeGroup).property(1) as FakeGroup).property(nm) as FakeProperty);
+      keyDefaults.spatial = "auto";
+      try {
+        keyChanges.count = 0;
+        A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: a.index, layer_id: a.id, target: "power_pin", add_effect: false, times: ts, values }] });
+        const changes = keyChanges.count;
+        // The same keys made and every part of every key set, as the writer did before.
+        keyChanges.count = 0;
+        points(b).forEach((p, i) => {
+          p.setValuesAtTimes(ts, values[["ul", "ur", "ll", "lr"][i]]);
+          for (let k = 1; k <= p.numKeys; k++) {
+            p.setInterpolationTypeAtKey(k, 6612, 6612);
+            p.setSpatialAutoBezierAtKey(k, false);
+            p.setSpatialContinuousAtKey(k, false);
+            p.setSpatialTangentsAtKey(k, [0, 0], [0, 0]);
+          }
+        });
+        expect(keyChanges.count).toBe(4 * 4 * n);
+        // The interpolation in time is linear already: three changes a key (the path), not four.
+        expect(changes).toBe(3 * 4 * n);
+        const got = points(a);
+        const want = points(b);
+        for (let i = 0; i < 4; i++) {
+          expect(got[i].numKeys).toBe(n);
+          expect(got[i].keys).toEqual(want[i].keys);
+        }
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
+    });
+
     it("makes keys linear only where they are not: keysLinearAt and linearizeKeys", () => {
       const { project, comp, layer } = scene();
       const l = layer("Card");
