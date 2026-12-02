@@ -42,6 +42,7 @@ import { sanitizeCompName } from "./frame-save.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
 import { applyH, invertH, type Mat3, type Vec2 } from "./planar-math.js";
 import { createRenderBudget, PlanarError, platesFolderFor } from "./planar.js";
+import { measureImportLut, type ImportLut } from "./import-lut.js";
 import { encodePng, type RgbaImage } from "./png-utils.js";
 import {
   alphaOf,
@@ -121,7 +122,7 @@ export const AeScreenForegroundSchema = z.object({
     ])
     .default("auto")
     .describe(
-      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
+      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; written through what AE's colour management does to an imported PNG, measured once per project; a plate not laid 1:1 in the KEY comp, or a working space whose import a curve per channel cannot undo, gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
     ),
   markers_max_seconds: z.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
   wrap_radius_px: z.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
@@ -554,8 +555,15 @@ async function plainMarkerPass(p: {
   let px = 0;
   let kept = 0;
   let sizeOff: string | null = null;
+  let lr: { lut: ImportLut; measured: boolean; error?: string; leftover?: string } | null = null;
   try {
     await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
+      // What AE does to an imported PNG on this project: with colour management on, an untagged PNG is taken as sRGB and
+      // converted into the working space, so the paint (the screen's colour from a render, in working-space values) came
+      // back lighter than the screen beside it and kept faint marker-shaped patches in the key. It is written through the
+      // measured inverse (a ramp imported, rendered and removed, once per project setting), as ae_occluder_matte does.
+      lr = await measureImportLut({ ctx: p.ctx, opId: p.opId, toolName: TOOL, framesDir: p.framesDir, expect: p.expect, note: { opId: p.opId, toolName: TOOL, label: `${p.label} markers`, expect: p.expect }, key: [p.args.expect.project_path, p.comp.working_space, p.comp.bits_per_channel, p.comp.linearize_working_space, p.comp.linear_blending].join("|") });
+      const inv = lr.lut.identity ? null : lr.lut.inverse;
       for (let i = 0; i < p.span.length; i++) {
         if (budget.exhausted()) break;
         const t = p.span[i].t;
@@ -568,7 +576,11 @@ async function plainMarkerPass(p: {
         const H = p.toFrameAt(t, img);
         const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
         const png = new PNG({ width: img.width, height: img.height });
-        if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
+        if (ho) {
+          const paint = plainMarkerPaint(img, ho.alpha, p.key);
+          if (inv) for (let o = 0; o < paint.length; o += 4) if (paint[o + 3]) for (let c = 0; c < 3; c++) paint[o + c] = inv[c][paint[o + c]];
+          png.data.set(paint);
+        }
         const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
         files.push(file);
         fs.writeFileSync(file, encodePng(png));
@@ -589,6 +601,10 @@ async function plainMarkerPass(p: {
     return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
   }
   const start = p.span[0].t;
+  // A curve per channel cannot undo a working space that mixes the channels, and an unmeasured one may not be the
+  // identity: the markers are then cut out of the key (the cut uses only the alpha), not painted.
+  const lut = lr as { lut: ImportLut; measured: boolean; error?: string; leftover?: string } | null;
+  const cutWhy = !lut || !lut.measured ? `what AE does to an imported PNG on this project could not be measured (${lut?.error ?? "no probe"}), so a painted colour might come back changed` : lut.lut.mixing > 3 ? `AE's colour management on this project (working space ${p.comp.working_space ?? "?"}) mixes the channels of an imported PNG (up to ${lut.lut.mixing} levels), which a curve per channel cannot undo` : null;
   let res: unknown;
   try {
     res = await runGuardedWrite(p.ctx, {
@@ -597,7 +613,7 @@ async function plainMarkerPass(p: {
       expect: p.expect,
       compId: p.args.comp_id,
       read: (phase) => (phase === "before" ? null : p.readFor()),
-      write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
+      write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect, cut: cutWhy !== null } }, timeoutMs: SLOW_TIMEOUT_MS },
       check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
     });
   } catch (err) {
@@ -609,13 +625,15 @@ async function plainMarkerPass(p: {
   notes.push(
     mode === "paint"
       ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).`
-      : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
+      : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: ${cutWhy ?? "the plate is not laid 1:1 in it, so it cannot be painted"}); where something stands in front of one, it stays (${kept} px over the shot).`
   );
+  if (lut?.measured && !lut.lut.identity && !cutWhy) notes.push(`AE converts imported PNGs on this project (working space ${p.comp.working_space ?? "?"}): the markers' paint was written through the measured inverse (largest miss ${lut.lut.maxError} level(s)), so it comes back as the screen's colour.`);
+  if (lut?.leftover) notes.push(lut.leftover);
   if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.total} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
   else if (files.length < p.total) notes.push(`The markers' hold-out covers the first ${files.length} of the insert's ${p.total} frames, all its pins were read on: after that the markers stay in the key. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
   return {
     receipt: (res as { receipt?: unknown }).receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.total, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.total, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir, import_colour: lut ? { measured: lut.measured, round_trip_unchanged: lut.lut.identity, largest_miss_levels: lut.lut.maxError, channel_mixing_levels: lut.lut.mixing, ...(lut.error ? { error: lut.error } : {}) } : null },
     notes,
   };
 }

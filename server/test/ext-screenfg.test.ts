@@ -853,6 +853,7 @@ function makeEffect(matchName: string, fail: Set<string>): FakeGroup {
     "ADBE Change To Color": [PC("From", "ADBE Change To Color-0001", [1, 0, 0, 1]), PC("To", "ADBE Change To Color-0002", [0, 0, 1, 1]), P1("Change", "ADBE Change To Color-0003", 1), P1("Change By", "ADBE Change To Color-0004", 1), P1("Hue", "ADBE Change To Color-0005", 0.1), P1("Softness", "ADBE Change To Color-0008", 0.5)],
     "CC Power Pin": [P2("Top Left", "CC Power Pin-0002", [0, 0]), P2("Top Right", "CC Power Pin-0003", [100, 0]), P2("Bottom Left", "CC Power Pin-0004", [0, 100]), P2("Bottom Right", "CC Power Pin-0005", [100, 100])],
     "ADBE Pro Levels2": [P1("Input Black", "l1", 0)],
+    "ADBE Calculations": [P1("Second Layer", "ADBE Calculations-0006", 0), P1("Second Layer Opacity", "ADBE Calculations-0008", 1)],
   };
   const g = new FakeGroup(matchName, matchName, params[matchName] ?? []);
   (g as any).enabled = true;
@@ -1311,6 +1312,29 @@ describe("screenfg.jsx", () => {
     // The copy keeps its KEY, AREA and WRAP layers, and the comps they show.
     for (const id of [r.comps.key.id, r.comps.area.id, r.comps.wrap.id]) expect(s.project.itemByID(id)).not.toBeNull();
     expect(names(copy)).toContain("Phone KEY");
+  });
+
+  it("paints the plain markers over a plate laid 1:1, and cuts them out of the key instead when the server asks", () => {
+    const s = fgScene();
+    const { A, G } = s.hostLoad() as any;
+    G.BlendingMode.SILHOUETE_ALPHA = 5226;
+    G.AlphaMode = { STRAIGHT: 1 };
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyComp = s.project.itemByID(r.comps.key.id) as FakeComp;
+    // The plate laid 1:1 in the KEY comp (its anchor at its centre, as a plate's is).
+    keyComp.layer(1)!.transform("ADBE Anchor Point").setValue([160, 100, 0]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fg-cut-"));
+    const first = path.join(dir, "Phone_markers_00000.png");
+    fs.writeFileSync(first, "x");
+    const pm = { first_file: first, fps: 10, start: 0, pixel_aspect: 1 };
+    expect(A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD }).mode).toBe("paint");
+    // The paint's colour would not come back as written (AE's colour management on import): cut, by its alpha only.
+    const cut = A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: { ...pm, cut: true }, expect: GUARD });
+    expect(cut.mode).toBe("cut");
+    expect((keyComp.layer(1) as any).blendingMode).toBe(5226);
+    expect(fxList(keyComp.layer(2)!)).toEqual(["Keylight 906"]);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("removes the parts by id and leaves the insert", () => {

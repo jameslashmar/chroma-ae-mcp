@@ -7,6 +7,7 @@ import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import type { ToolContext } from "../src/tools/common.js";
+import { clearImportLutCache } from "../src/tools/ext/import-lut.js";
 import { AeScreenForegroundSchema, screenfgTools } from "../src/tools/ext/screenfg.js";
 
 // The sheet goes to the data dir's frames folder: keep it out of the real one.
@@ -26,6 +27,8 @@ afterAll(() => {
 });
 const tmpDirs: string[] = [];
 afterEach(() => {
+  // What AE does to an imported PNG is measured once per project setting: each test measures its own.
+  clearImportLutCache();
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -120,6 +123,10 @@ interface FakeOpts {
   breakRead?: (read: any) => void;
   /** Part comps the host's remove kept because other comps still use them. */
   kept?: Array<{ name: string; used_in: string[] }>;
+  /** The import probe: what an imported PNG's values come back as (default: as written), how much each channel leaks into the others, or a probe that fails. */
+  importCurve?: (v: number) => number;
+  importMix?: number;
+  probeFails?: boolean;
   /** A black bar right across the screen (y 95-98): plain, but it runs on, so it is no marker. */
   bar?: boolean;
   /** Seconds each render takes on a faked clock. */
@@ -128,6 +135,8 @@ interface FakeOpts {
   smallMarkersRenders?: boolean;
 }
 
+/** The import probe's comp (import-lut.ts: a ramp imported into a comp of its own and rendered). */
+const PROBE = 90;
 const IDS = { key: 50, area: 51, wrap: 52, wrap_in: 61, wrap_out: 62, wrapL: 63, keyL: 64, areaL: 65, insert: 66 };
 
 function fakeAe(opts: FakeOpts = {}) {
@@ -265,10 +274,15 @@ function fakeAe(opts: FakeOpts = {}) {
         }
         if (args.mode === "markers") {
           holdout = { first: args.plain_markers.first_file, start: args.plain_markers.start };
-          return ok({ mode: opts.paint ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
+          return ok({ mode: opts.paint && args.plain_markers.cut !== true ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
         }
         if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: opts.kept ? [] : ["K", "A", "W"] }, kept: opts.kept ?? [] });
       }
+      if (fn === "occluderProbeBegin") {
+        if (opts.probeFails) throw new Error("the probe image could not be imported");
+        return ok({ comp_id: PROBE, item_id: PROBE + 1 });
+      }
+      if (fn === "occluderProbeEnd") return ok({ removed: [PROBE, PROBE + 1] });
       if (fn === "screenfgRead") {
         const r = read();
         opts.breakRead?.(r);
@@ -280,7 +294,18 @@ function fakeAe(opts: FakeOpts = {}) {
         if (opts.renderSeconds) vi.setSystemTime(Date.now() + opts.renderSeconds * 1000);
         const t = args.time;
         let pic: PNG;
-        if (opts.smallMarkersRenders && /_f2\d\d\d_/.test(args.output_path)) pic = new PNG({ width: W / 2, height: H / 2 });
+        if (args.comp_id === PROBE) {
+          // The ramp (rows grey, red, green, blue, 0-255) as AE shows it once imported.
+          pic = new PNG({ width: 256, height: 4 });
+          const cv = opts.importCurve ?? ((v: number) => v);
+          for (let y = 0; y < 4; y++) {
+            for (let x = 0; x < 256; x++) {
+              const o = (y * 256 + x) * 4;
+              for (let c = 0; c < 3; c++) pic.data[o + c] = y === 0 || y === c + 1 ? cv(x) : x > 0 ? (opts.importMix ?? 0) : 0;
+              pic.data[o + 3] = 255;
+            }
+          }
+        } else if (opts.smallMarkersRenders && /_f2\d\d\d_/.test(args.output_path)) pic = new PNG({ width: W / 2, height: H / 2 });
         else if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
         else if (args.comp_id === IDS.key) {
           const ho = holdoutAt(t);
@@ -411,6 +436,40 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(bar.out.ok).toBe(true);
     expect(bar.out.key.plain_markers).toBeNull();
     expect(bar.out.notes.join(" ")).toMatch(/1 of the 1 marker\(s\) given by place were left out: each one's print runs on past where a marker reaches, even followed out to 2.5 times radius_px \(3 px\)/);
+  });
+
+  it("writes the markers' paint through what AE's colour management does to an imported PNG, and cuts when it cannot", async () => {
+    const comp = (o: Record<string, unknown>) => ({ comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90, ...o } });
+    const ins = { anchor: [80, 60], scale: [100, 100] };
+    // A Rec.709 Gamma 2.4 project: an imported PNG's values come back lighter (in AE, 40 came back as 51).
+    const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.8));
+    const proj = path.join(dataDir, "colour", "proj.aep");
+    const { out, ae } = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, paint: true, importCurve: curve, insert: ins, projectPath: proj, info: comp({ working_space: "Rec.709 Gamma 2.4" }) }));
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.mode).toBe("paint");
+    expect(pm.import_colour).toMatchObject({ measured: true, round_trip_unchanged: false });
+    expect(ae.fns()).toContain("occluderProbeEnd");
+    // A marker's quarter on frame 3, painted: written darker, so that what AE shows of it is the screen's colour.
+    const f3 = PNG.sync.read(fs.readFileSync(path.join(pm.folder, "Phone_markers_00003.png")));
+    const i = ((15 + 18 + 1) * W + Math.floor(20 + 9 + 0.6 * 120 + 1)) * 4;
+    const written = [f3.data[i], f3.data[i + 1], f3.data[i + 2]];
+    expect(f3.data[i + 3]).toBe(255);
+    written.forEach((v, c) => expect(Math.abs(curve(v) - GREEN[c])).toBeLessThanOrEqual(4));
+    expect(written[1]).toBeLessThan(GREEN[1] - 10);
+    expect(out.notes.join(" ")).toMatch(/AE converts imported PNGs on this project \(working space Rec.709 Gamma 2.4\): the markers' paint was written through the measured inverse/);
+    // A working space that mixes the channels, or a probe that failed: cut out of the key (alpha only), not painted.
+    for (const [o, why] of [
+      [{ importMix: 12 }, /mixes the channels of an imported PNG \(up to 12 levels\)/],
+      [{ probeFails: true }, /what AE does to an imported PNG on this project could not be measured \(.*could not be imported\)/],
+    ] as Array<[FakeOpts, RegExp]>) {
+      const p2 = path.join(dataDir, "colour2", `p${Object.keys(o)[0]}.aep`);
+      const cut = await run({ expect: { project_path: p2 } }, fakeAe({ plain: true, paint: true, insert: ins, projectPath: p2, ...o }));
+      expect(cut.out.ok).toBe(true);
+      expect(cut.ae.calls.find((c) => c.fn === "screenfgApply" && c.args.mode === "markers")!.args.plain_markers.cut).toBe(true);
+      expect(cut.out.key.plain_markers.mode).toBe("cut");
+      expect(cut.out.notes.join(" ")).toMatch(why);
+    }
   });
 
   it("says when a long insert's pins, and so the markers' hold-out, stop before its end", async () => {

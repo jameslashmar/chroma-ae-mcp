@@ -1191,7 +1191,8 @@
   // pixels). When the KEY comp's plate is laid 1:1 in it, the sequence's layer is off and Calculations lays it over
   // the plate just before Keylight, so the markers key exactly as the screen beside them (a glare's haze included);
   // otherwise it goes on top of the KEY comp in Silhouette Alpha and cuts them out of the key. args: { parts, name,
-  // plain_markers: { first_file, fps, start, pixel_aspect } }; an earlier MARKERS layer and paint are replaced.
+  // plain_markers: { first_file, fps, start, pixel_aspect, cut? } }; an earlier MARKERS layer and paint are replaced.
+  // cut: true when the server could not write the paint through what AE's colour management does to an imported PNG.
   function markersApply(comp, a) {
     var parts = resolveParts(comp, a.parts);
     var name = String(a.name);
@@ -1202,7 +1203,7 @@
     checkNumber(pm.fps, 1, 240, "plain_markers.fps");
     checkNumber(pm.start, -100000, 100000, "plain_markers.start");
     var inner = parts.key_inner;
-    var paint = layerIsComp(inner, parts.key_comp);
+    var paint = pm.cut !== true && layerIsComp(inner, parts.key_comp);
     var mode = silhouetteAlpha();
     if (!paint && mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
     if (inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");
