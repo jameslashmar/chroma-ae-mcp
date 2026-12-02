@@ -44,6 +44,11 @@ export interface PlanarFrame {
    */
   ncc?: number | null;
   coverage?: number | null;
+  /**
+   * Region tracks: the median distance of the surface's own marks from where the track puts them, comp px; null
+   * when too few were found to judge the frame (surface-points.ts). Absent where they were not looked for.
+   */
+  marks_px?: number | null;
   /** Why a frame is not ok, or a warning about it. */
   note?: string;
 }
