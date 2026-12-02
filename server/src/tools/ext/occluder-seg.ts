@@ -205,18 +205,21 @@ export function segToRef(alpha: Uint8Array | null, cw: number, ch: number, H: Ma
   return out;
 }
 
-/** The score under which a pixel matches the clean look (occluderMatte's low threshold). */
+/** The score under which a pixel matches the clean look (occluderMatte's low threshold), and the score that seeds a part (its high one). */
 const CHECK_LOW = 0.7;
+const CHECK_HIGH = 1.6;
 /** The smallest part (px at 1080 lines, x k²) that counts as a leak or a miss, and how far either keeps from seg's outline. */
 const CHECK_LEAK_PX = 400;
 const CHECK_MISS_PX = 600;
 const CHECK_INSET_PX = 3;
 const CHECK_CLEAR_PX = 4;
+/** The share of a missed part that must differ clearly (over CHECK_HIGH): a hand's shadow on a screen, beside it, only darkens it a little. */
+const CHECK_MISS_STRONG = 0.5;
 
 export interface SegCheck {
   /** Seg's own pixels (2+ px inside its outline, on the surface) that match the clean look, in parts of CHECK_LEAK_PX or more. */
   leakPx: number;
-  /** The colour difference's parts, away from seg, of CHECK_MISS_PX or more. */
+  /** The colour difference's parts, away from seg, of CHECK_MISS_PX or more, that differ clearly. */
   missedPx: number;
 }
 
@@ -225,7 +228,9 @@ export interface SegCheck {
  * pixels match the clean look (a leak onto the surface, or an occluder of the surface's own colour: a dark sleeve
  * over a dark panel), or the difference finds a large part seg lacks (missed: another object, a hand seg lost).
  * `det`: today's detection (occluderMatte) in the frame box; `score` its score; `inner` the surface's inside; `edge`
- * the band along the surface's outline, left out of the misses (the detection is carried along it on purpose).
+ * the band along the surface's outline, left out of the misses (the detection is carried along it on purpose). A
+ * missed part must differ clearly over half its pixels: on HCW's Laptop plate the hand's shadow beside it, a weak
+ * difference the detection takes in with the hand, flagged 140 of 150 frames.
  */
 export function segCheck(seg: Uint8Array, det: Uint8Array, score: Float32Array, inner: Uint8Array, w: number, h: number, k: number, edge: Uint8Array | null = null): SegCheck {
   const n = w * h;
@@ -235,12 +240,14 @@ export function segCheck(seg: Uint8Array, det: Uint8Array, score: Float32Array, 
   const near = dilateMask(seg, w, h, Math.max(1, Math.round(CHECK_CLEAR_PX * k)));
   const miss = new Uint8Array(n);
   for (let i = 0; i < n; i++) miss[i] = det[i] && !near[i] && inner[i] && !(edge && edge[i]) ? 1 : 0;
-  const sum = (m: Uint8Array, min: number) => {
+  const sum = (m: Uint8Array, min: number, strongShare: number) => {
     const lc = labelComponents(m, w, h);
+    const strong = new Float64Array(lc.areas.length);
+    if (strongShare > 0) for (let i = 0; i < n; i++) if (lc.labels[i] && score[i] >= CHECK_HIGH) strong[lc.labels[i]]++;
     let s = 0;
-    for (let l = 1; l < lc.areas.length; l++) if (lc.areas[l] >= min) s += lc.areas[l];
+    for (let l = 1; l < lc.areas.length; l++) if (lc.areas[l] >= min && strong[l] >= strongShare * lc.areas[l]) s += lc.areas[l];
     return s;
   };
   const k2 = k * k;
-  return { leakPx: sum(leak, CHECK_LEAK_PX * k2), missedPx: sum(miss, CHECK_MISS_PX * k2) };
+  return { leakPx: sum(leak, CHECK_LEAK_PX * k2, 0), missedPx: sum(miss, CHECK_MISS_PX * k2, CHECK_MISS_STRONG) };
 }

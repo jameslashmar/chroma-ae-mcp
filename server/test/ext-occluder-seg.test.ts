@@ -1,7 +1,7 @@
 /**
- * The SEG sequence ae_occluder_matte's seg_layer reads (occluder-seg.ts): its files and frame mapping, the union of
- * the layers, the matte carried into the reference box and cut to a frame's box, the self-check; and occluderSegRead
- * (occluder.jsx) run under node:vm against the simulated AE DOM.
+ * ae_occluder_matte's seg_layer: the SEG sequence's files and frame mapping (occluder-seg.ts), the matte that follows
+ * seg with the strong core passed to the edge (movingMatte), the clean look without what seg covers (cleanLook), the
+ * self-check, and occluderSegRead (occluder.jsx) run under node:vm against the simulated AE DOM.
  */
 
 import * as fs from "node:fs";
@@ -9,6 +9,22 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The edge's options as movingMatte passes them (the real edgeMatte runs).
+const edgeSpy = vi.hoisted(() => ({ last: null as unknown[] | null }));
+vi.mock("../src/tools/ext/occluder-math.js", async () => {
+  const real = await vi.importActual<typeof import("../src/tools/ext/occluder-math.js")>("/src/tools/ext/occluder-math.ts");
+  return {
+    ...real,
+    edgeMatte: (...a: Parameters<typeof real.edgeMatte>) => {
+      edgeSpy.last = a;
+      return real.edgeMatte(...a);
+    },
+  };
+});
+
+import { erodeMask, linOf, type EdgeOptions } from "../src/tools/ext/occluder-math.js";
+import { boxOf, cleanLook, cropFrame, movingMatte, sampleOf, scoreFrame, type Sample } from "../src/tools/ext/occluder.js";
 import { readSegAlpha, resolveSeg, SegReader, segCheck, segIndexAt, segInBox, segToRef, sequenceFiles, type SegLayerRead } from "../src/tools/ext/occluder-seg.js";
 import type { Mat3 } from "../src/tools/ext/planar-math.js";
 import { FakeProject, FileSource, loadHost, type FakeComp, type FakeLayer } from "./support/fake-ae.js";
@@ -25,10 +41,24 @@ const tmp = (tag: string) => {
   return d;
 };
 
+type Pt = [number, number];
 const W = 160;
 const H = 120;
 const FPS = 10;
 const translate = (tx: number, ty: number): Mat3 => [1, 0, tx, 0, 1, ty, 0, 0, 1];
+const tex = (x: number, y: number, c: number) => 140 + 30 * Math.sin(0.31 * x + c) * Math.cos(0.27 * y) + 20 * Math.sin(0.11 * x + 0.17 * y + c);
+const REGION: Pt[] = [[30, 15], [150, 15], [150, 110], [30, 110]];
+
+function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => number) {
+  const data = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      for (let c = 0; c < 3; c++) data[(y * w + x) * 4 + c] = Math.max(0, Math.min(255, Math.round(f(x, y, c))));
+      data[(y * w + x) * 4 + 3] = 255;
+    }
+  }
+  return { width: w, height: h, data };
+}
 
 /** A SEG frame as ae_segment writes it: RGB white, the matte in alpha. */
 function writeSeg(file: string, w: number, h: number, inside: (x: number, y: number) => number) {
@@ -177,8 +207,17 @@ describe("the SEG sequence", () => {
         det[i] = x < 30 ? 1 : 0;
       }
     }
-    // a part only the colour difference sees, far from seg
-    for (let y = 60; y < 95; y++) for (let x = 70; x < 110; x++) det[y * w + x] = 1;
+    // a part only the colour difference sees, far from seg, clearly different; and a weak one (a shadow) it took in
+    for (let y = 60; y < 95; y++) {
+      for (let x = 70; x < 110; x++) {
+        det[y * w + x] = 1;
+        score[y * w + x] = 3;
+      }
+      for (let x = 10; x < 50; x++) {
+        det[y * w + x] = 1;
+        score[y * w + x] = 1;
+      }
+    }
     const c = segCheck(seg, det, score, inner, w, h, 1);
     expect(c.leakPx).toBeGreaterThan(400);
     expect(c.leakPx).toBeLessThan(20 * 40);
@@ -186,6 +225,121 @@ describe("the SEG sequence", () => {
     // in agreement: nothing to report
     const agree = segCheck(det, det, Float32Array.from(det, (v) => v * 3), inner, w, h, 1);
     expect(agree).toEqual({ leakPx: 0, missedPx: 0 });
+  });
+});
+
+// A surface sliding 1 px a frame to the right; a dark figure (a head on a body that runs off the bottom of the
+// frame) crossing it from the left, 15 px a frame.
+const disc = (k: number) => ({ x: 10 + 15 * k, y: 60, r: 16 });
+const inFigure = (k: number, x: number, y: number) => {
+  const d = disc(k);
+  return (x - d.x) ** 2 + (y - d.y) ** 2 < d.r * d.r || (y >= d.y && Math.abs(x - d.x) < 14);
+};
+const plate = (k: number, x: number, y: number, c: number) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x - k, y, c));
+
+describe("the matte with seg", () => {
+  async function frameScore(k: number) {
+    const rb = boxOf(REGION, 24, W, H);
+    const samples: Sample[] = [];
+    for (let j = 0; j < 10; j += 2) samples.push(sampleOf(imageOf(W, H, (x, y, c) => plate(j, x, y, c)), translate(j, 0), rb, REGION, W, H)!);
+    const look = await cleanLook(samples, REGION, rb);
+    const fc = cropFrame(imageOf(W, H, (x, y, c) => plate(k, x, y, c)), translate(k, 0), REGION, W, H)!;
+    return { fc, fsc: scoreFrame(fc, look.clean, look.persist, rb) };
+  }
+  const opts = { inPx: 3, outPx: 6, peelPx: 16, closePx: 5, strongPx: 3 };
+
+  it("follows seg, not the colour difference, and passes seg's inside to the edge as its strong core", async () => {
+    const k = 5;
+    const { fc, fsc } = await frameScore(k);
+    const { fb } = fc;
+    // seg marks a block where the plate shows only the surface (something of its colour), and not the figure
+    const block = (x: number, y: number) => x >= 100 && x < 130 && y >= 30 && y < 60;
+    const seg = segInBox(alphaOf(W, H, block), W, fb);
+    const Cl = linOf(fc.rgb, fb.w, fb.h);
+    const mv = movingMatte(fsc, Cl, opts, seg);
+    const at = (m: ArrayLike<number>, x: number, y: number) => m[(y - fb.y0) * fb.w + (x - fb.x0)];
+    for (let y = 0; y < fb.h; y++) for (let x = 0; x < fb.w; x++) expect(mv.res.fg[y * fb.w + x]).toBe(seg[y * fb.w + x] && (fsc.m.region[y * fb.w + x] || fsc.m.edge[y * fb.w + x]) ? 1 : 0);
+    expect(at(mv.em.core, 115, 45)).toBe(1);
+    const d = disc(k);
+    expect(at(mv.res.fg, d.x, d.y)).toBe(0);
+    expect(at(mv.em.core, d.x, d.y)).toBe(0);
+    expect(mv.peeledPx).toBe(0);
+    // the edge got seg's inside, 3 px in, as its strong core; seg's outline is not feathered as a weak detection's,
+    // and a band pixel outside seg that no colour explains is clear
+    const o = edgeSpy.last![4] as EdgeOptions;
+    expect(o.outPx).toBe(6);
+    expect(Array.from(o.strong!)).toEqual(Array.from(erodeMask(mv.res.fg, fb.w, fb.h, 3)));
+    expect(o.featherWeak).toBe(false);
+    expect(o.clearUnexplained).toBe(true);
+    // without seg the disc is found by its colour and the block is not
+    const plain = movingMatte(fsc, Cl, opts);
+    expect(at(plain.em.core, d.x, d.y)).toBe(1);
+    expect(at(plain.res.fg, 115, 45)).toBe(0);
+    expect((edgeSpy.last![4] as EdgeOptions).strong).toBeUndefined();
+    // seg = null is the matte without seg
+    const again = movingMatte(fsc, Cl, opts, null);
+    expect(Array.from(again.em.alpha)).toEqual(Array.from(plain.em.alpha));
+    expect(Array.from(again.res.fg)).toEqual(Array.from(plain.res.fg));
+  });
+
+  it("an empty seg frame is an empty matte, whatever the colour difference finds", async () => {
+    const { fc, fsc } = await frameScore(5);
+    const mv = movingMatte(fsc, linOf(fc.rgb, fc.fb.w, fc.fb.h), opts, new Uint8Array(fc.fb.w * fc.fb.h));
+    expect(mv.res.fg.every((v) => v === 0)).toBe(true);
+    expect(mv.em.core.every((v) => v === 0)).toBe(true);
+  });
+
+  it("a part too thin to have a deep inside (a finger) gets its colours from seg's inside, and no solid ring round it", async () => {
+    // a dark bar 8 px wide crossing the surface, 12 px a frame
+    const inBar = (k: number, x: number) => x >= 40 + 12 * k && x < 48 + 12 * k;
+    const barPlate = (k: number, x: number, y: number, c: number) => (inBar(k, x) ? 25 + 5 * c : tex(x - k, y, c));
+    const rb = boxOf(REGION, 24, W, H);
+    const samples: Sample[] = [];
+    for (let j = 0; j < 10; j += 2) samples.push(sampleOf(imageOf(W, H, (x, y, c) => barPlate(j, x, y, c)), translate(j, 0), rb, REGION, W, H)!);
+    const look = await cleanLook(samples, REGION, rb);
+    const fc = cropFrame(imageOf(W, H, (x, y, c) => barPlate(5, x, y, c)), translate(5, 0), REGION, W, H)!;
+    const fsc = scoreFrame(fc, look.clean, look.persist, rb);
+    const { fb } = fc;
+    const seg = segInBox(alphaOf(W, H, (x) => inBar(5, x)), W, fb);
+    const Cl = linOf(fc.rgb, fb.w, fb.h);
+    const alphaAt = (mv: ReturnType<typeof movingMatte>, x: number, y: number) => {
+      const i = (y - fb.y0) * fb.w + (x - fb.x0);
+      return mv.em.core[i] ? 1 : mv.em.alpha[i];
+    };
+    const o4 = { ...opts, outPx: 4 };
+    // the bar (x 100-107 at frame 5) solid; beside it the edge falls off within 2 px (its colour read against the
+    // surface) and the surface 3 px out is clear
+    const mv = movingMatte(fsc, Cl, o4, seg);
+    expect(alphaAt(mv, 103, 60)).toBe(1);
+    for (const x of [98, 109]) expect(alphaAt(mv, x, 60)).toBeLessThan(0.2);
+    for (const x of [97, 110]) expect(alphaAt(mv, x, 60)).toBeLessThan(0.05);
+    // without those two rules no colour is sampled near the bar and its band snaps solid: a ring of the old surface
+    const ring = movingMatte(fsc, Cl, { ...o4, clearUnexplained: false, thinSamples: false }, seg);
+    for (const x of [97, 98, 109, 110]) expect(alphaAt(ring, x, 60)).toBe(1);
+  });
+});
+
+describe("the clean look with seg", () => {
+  it("leaves out what seg covers, where someone stands over the same spot in most of the samples", async () => {
+    const rb = boxOf(REGION, 24, W, H);
+    // a dark block over x 90-120 from frame 3 on (7 of 10 frames), as the frame shows it
+    const inBlock = (k: number, x: number, y: number) => k >= 3 && x >= 90 && x < 120 && y >= 60;
+    const still = (k: number, x: number, y: number, c: number) => (inBlock(k, x, y) ? 25 + 5 * c : tex(x - k, y, c));
+    const samples: Sample[] = [];
+    const segFg: Uint8Array[] = [];
+    for (let k = 0; k < 10; k++) {
+      samples.push(sampleOf(imageOf(W, H, (x, y, c) => still(k, x, y, c)), translate(k, 0), rb, REGION, W, H)!);
+      segFg.push(segToRef(alphaOf(W, H, (x, y) => inBlock(k, x, y)), W, H, translate(k, 0), rb));
+    }
+    const at = (clean: Float32Array[], x: number, y: number) => clean[0][(y - rb.y0) * rb.w + (x - rb.x0)];
+    const plain = await cleanLook(samples, REGION, rb);
+    expect(Math.abs(at(plain.clean, 100, 80) - 25)).toBeLessThan(10);
+    const withSeg = await cleanLook(samples, REGION, rb, async () => {}, null, segFg);
+    expect(Math.abs(at(withSeg.clean, 100, 80) - tex(100, 80, 0))).toBeLessThan(4);
+    // where seg covers nothing the look is the same
+    expect(Math.abs(at(withSeg.clean, 60, 40) - at(plain.clean, 60, 40))).toBeLessThan(1);
+    // and the persistent level does not count the covered samples
+    expect(withSeg.out.every((o, k) => k < 3 || o[(80 - rb.y0) * rb.w + (100 - 3 - rb.x0)] === 1)).toBe(true);
   });
 });
 
