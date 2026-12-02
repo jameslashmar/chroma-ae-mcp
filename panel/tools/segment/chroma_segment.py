@@ -98,11 +98,22 @@ JUMP_REL = 0.35
 JUMP_MOVE_PX_1080 = 10.0
 JUMP_MIN_AREA_SHARE = 0.00035
 POP_SPIKE_RATIO = 3.0
-# pop (pixels that flip on one frame alone, per outline pixel) is near 0 on most frames (median 0.02-0.1 on the
-# HCW Laptop and U-Haul plates); at 1.0 a whole pixel's width of the outline flickers: fast blurred motion, a leak.
+# pop: pixels that flip on one frame alone (they differ from the frames before and after it, which agree, as they are
+# or moved with the object onto its centroid, whichever explains more), per outline pixel. Near 0 on most frames
+# (median 0.02-0.1 on the HCW Laptop and U-Haul plates); at 1.0 a whole pixel's width of the outline flickers.
 POP_FLOOR = 1.0
+# A moving outline jitters more: on held-out plates, blurred hands moving 25-140 px a frame whose mattes were right came
+# 1.4-3.2 px per outline pixel off where their neighbours (moved with them) put them. pop_spike needs the floor plus
+# this share of the object's step (px a frame); a shadow the track slid off came 3.3-8.5 px off at steps of 9-87 px.
+POP_PER_STEP = 0.05
 # Flagged frames this close together are one stretch: one review tile, one line in the result.
 STRETCH_GAP = 5
+# gap: frames without the object between frames with it, unless it left through the frame's edge and came back through
+# it: on the frames before and after the absence its mask reaches within EXIT_NEAR_CELLS rows (or columns) of the
+# mask grid of the edge and holds at most EXIT_AREA_SHARE of its median area (a hand leaving the held-out swipe plate
+# had 512 px on its last frame and 76 px on its first frame back, against a median of 179,000).
+EXIT_NEAR_CELLS = 2
+EXIT_AREA_SHARE = 0.25
 FAINT_LOGIT = 2.0
 FLAG_ORDER = ("gap", "jump", "pop_spike", "faint", "islands", "edge_of_frame")
 # edge_of_frame only says where the object is; it is not a fault, so it never picks a review tile.
@@ -788,6 +799,19 @@ class Progress:
         self.emit({"event": "progress", "phase": phase, "done": int(done), "total": int(total)})
 
 
+def _moved(m, dx, dy):
+    """A bool H x W mask moved by (dx, dy) rounded to whole pixels; what comes in from outside the frame is empty."""
+    import torch
+
+    dx, dy = int(round(dx)), int(round(dy))
+    h, w = m.shape
+    out = torch.zeros_like(m)
+    if abs(dx) >= w or abs(dy) >= h:
+        return out
+    out[max(0, dy) : h + min(0, dy), max(0, dx) : w + min(0, dx)] = m[max(0, -dy) : h + min(0, -dy), max(0, -dx) : w + min(0, -dx)]
+    return out
+
+
 def _bbox_of(rows, cols):
     """First and last True of each object's row and column flags (k x H, k x W), as k x 4 [x0, y0, x1, y1]
     (exclusive ends) on the device; meaningful where the mask is not empty."""
@@ -1361,9 +1385,9 @@ def run_job(engine, job, emit, cancel):
             # ---- propagation, forward from the earliest prompted frame, then backward from it
             start = min(prompt_frames)
             seen = set()
-            # Per pass, the masks (p >= CUT) of the last two frames in the order they came: iou with the previous
-            # frame and the flicker ("pop") of the middle one need them. The first two frames of the forward pass
-            # are kept for the backward pass, which joins them at the start frame.
+            # Per pass, the masks (p >= CUT) of the last two frames in the order they came, with each object's
+            # centroid: iou with the previous frame and the flicker ("pop") of the middle one need them. The first two
+            # frames of the forward pass are kept for the backward pass, which joins them at the start frame.
             window = []
             junction = []
             outputs = spec["outputs"]
@@ -1394,7 +1418,12 @@ def run_job(engine, job, emit, cancel):
                 rws = m.any(2)
                 cls = m.any(1)
                 bb = _bbox_of(rws, cls)
+                colsum = m.sum(1)  # k x W
+                rowsum = m.sum(2)  # k x H
                 cols = [m.sum((1, 2)), edge.sum((1, 2)), band.sum((1, 2))]
+                # the mask's centroid, as sums of its pixels' x and y
+                cols.append((colsum * torch.arange(W, device=m.device)).sum(1))
+                cols.append((rowsum * torch.arange(H, device=m.device)).sum(1))
                 prev = window[-1] if window else None
                 prev2 = window[-2] if len(window) > 1 else None
                 has_prev = prev is not None and prev[0] == f - step
@@ -1408,11 +1437,33 @@ def run_job(engine, job, emit, cancel):
                 # CPU (MPS has no float64)
                 ints = torch.cat([torch.stack(cols, 1).to(torch.int64), bb.to(torch.int64)], 1)
                 small = torch.cat([ints.cpu().double(), scores.cpu().double()[:, None]], 1).tolist()
-                window.append((f, m))
+                cents = [(s[3] / s[0], s[4] / s[0]) if s[0] > 0 else None for s in small]
+                pops = [None] * len(ids)
+                if has_mid:
+                    mid = f - step
+                    for j, oid in enumerate(ids):
+                        # The middle frame's flicker against its neighbours as they are, or moved with the object
+                        # (their centroids onto its own), whichever explains more of it: a fast move is not a
+                        # flicker. Moving them only matters where the flicker could be flagged at all. Next to a frame
+                        # without the object the middle frame is where it enters or leaves: no flicker is measured.
+                        raw = int(small[j][7])
+                        ca, cm, cb = prev2[2][j], prev[2][j], cents[j]
+                        if cm is None or (ca is None) != (cb is None):
+                            continue
+                        pops[j] = raw
+                        if ca is None:
+                            continue  # there on this frame alone
+                        rm = rows[oid].setdefault(mid, {"f": mid})
+                        rm["step_px"] = round(math.hypot(cb[0] - ca[0], cb[1] - ca[1]) / 2.0, 1)
+                        if raw >= POP_FLOOR * max(1, rm.get("edge_px") or 0):
+                            a = _moved(prev2[1][j], cm[0] - ca[0], cm[1] - ca[1])
+                            b = _moved(m[j], cm[0] - cb[0], cm[1] - cb[1])
+                            pops[j] = min(raw, int(((a == b) & (prev[1][j] != a)).sum()))
+                window.append((f, m, cents))
                 if len(window) > 2:
                     window.pop(0)
                 if step == 1 and len(junction) < 2:
-                    junction.append((f, m))
+                    junction.append((f, m, cents))
                 arrays = []
                 for o in outputs:
                     if o["kind"] == "matte_rgba":
@@ -1428,7 +1479,7 @@ def run_job(engine, job, emit, cancel):
                 for j, oid in enumerate(ids):
                     s = small[j]
                     area, edge_px, band_px = int(s[0]), int(s[1]), int(s[2])
-                    c = 3
+                    c = 5
                     r = rows[oid].setdefault(f, {"f": f})
                     r["present"] = s[-1] >= 0
                     r["logit"] = round(s[-1], 2)
@@ -1442,8 +1493,8 @@ def run_job(engine, job, emit, cancel):
                         target = f if step == 1 else f + 1
                         rows[oid].setdefault(target, {"f": target})["iou_prev"] = round(inter / union, 4) if union else 1.0
                     if has_mid:
-                        mid = f - step
-                        rows[oid].setdefault(mid, {"f": mid})["pop_px"] = int(s[c])
+                        if pops[j] is not None:
+                            rows[oid].setdefault(f - step, {"f": f - step})["pop_px"] = pops[j]
                         c += 1
                     bx = s[c : c + 4]
                     r["bbox"] = [int(bx[0]), int(bx[1]), int(bx[2]), int(bx[3])] if area > 0 else None
@@ -1662,6 +1713,34 @@ def _pct(v, q):
     return v[min(len(v) - 1, max(0, int(round(q * (len(v) - 1)))))]
 
 
+def _gaps(frs, first, last, W, H, area_median):
+    """The frames of the absences between `first` and `last` (frs[f] is frame f) that are worth a look: all of them,
+    except an absence the object left through the frame's edge and came back from through it."""
+    near_x = max(1.0, EXIT_NEAR_CELLS * W / float(MASK_GRID))
+    near_y = max(1.0, EXIT_NEAR_CELLS * H / float(MASK_GRID))
+
+    def at_edge(r):
+        bb = r.get("bbox")
+        if not bb or r.get("area", 0) > EXIT_AREA_SHARE * (area_median or 0):
+            return False
+        return bb[0] <= near_x or bb[1] <= near_y or bb[2] >= W - near_x or bb[3] >= H - near_y
+
+    out = set()
+    if first is None:
+        return out
+    f = first + 1
+    while f < last:
+        if frs[f].get("present"):
+            f += 1
+            continue
+        g = f
+        while not frs[f].get("present"):
+            f += 1
+        if not (at_edge(frs[g - 1]) and at_edge(frs[f])):
+            out.update(range(g, f))
+    return out
+
+
 def summarize(frs, W, H):
     """Per object: where it is, and the frames worth a look (flags per frame, most serious first)."""
     present = [r["f"] for r in frs if r.get("present")]
@@ -1675,11 +1754,12 @@ def summarize(frs, W, H):
     move_px = max(3.0, JUMP_MOVE_PX_1080 * H / 1080.0)
     min_area = max(64.0, JUMP_MIN_AREA_SHARE * W * H)
     islands_min = max(float(ISLANDS_MIN_PX), ISLANDS_MIN_SHARE * W * H)
+    gaps = _gaps(frs, first, last, W, H, _median(areas))
     flags = {k: [] for k in FLAG_ORDER}
     for i, r in enumerate(frs):
         f = r["f"]
         fl = []
-        if first is not None and first < f < last and not r.get("present"):
+        if f in gaps:
             fl.append(("gap", 5.0))
         if r.get("present") and i > 0 and frs[i - 1].get("present"):
             a, b = r["area"], frs[i - 1]["area"]
@@ -1690,7 +1770,7 @@ def summarize(frs, W, H):
                 if rel > JUMP_REL and math.hypot(c1[0] - c0[0], c1[1] - c0[1]) < move_px:
                     fl.append(("jump", 4.0 + min(1.0, rel)))
         if r.get("present") and r.get("pop") is not None and pop_med is not None:
-            if r["pop"] >= POP_FLOOR and r["pop"] > POP_SPIKE_RATIO * max(pop_med, 1e-6):
+            if r["pop"] >= POP_FLOOR + POP_PER_STEP * (r.get("step_px") or 0.0) and r["pop"] > POP_SPIKE_RATIO * max(pop_med, 1e-6):
                 fl.append(("pop_spike", 3.0 + min(0.99, r["pop"] / 10.0)))
         if r.get("present") and r.get("logit") is not None and r["logit"] < FAINT_LOGIT:
             fl.append(("faint", 2.0 + (FAINT_LOGIT - r["logit"]) / FAINT_LOGIT))
@@ -2069,6 +2149,42 @@ def edge_clip(d, n=8, size=320):
     return frames
 
 
+def flags_selfcheck():
+    """summarize on made-up frames: an exit and re-entry through the frame's edge is no gap, a vanishing in the middle
+    of the frame is; the same outline flicker is a pop_spike on a still object and not on one moving 100 px a frame.
+    Returns None or what failed."""
+    W, H = 1000, 500
+
+    def frames(n, absent, last_box, first_box, step):
+        out = []
+        for f in range(n):
+            r = {"f": f, "present": f not in absent, "area": 0 if f in absent else 20000, "bbox": None if f in absent else [400, 200, 600, 300]}
+            if r["present"]:
+                r.update(logit=8.0, edge_px=600, pop_px=6, step_px=step)
+            out.append(r)
+        out[min(absent) - 1].update(area=300, bbox=last_box)
+        out[max(absent) + 1].update(area=300, bbox=first_box)
+        out[5].update(pop_px=1500)  # 2.5 px of the outline flicker on frame 5
+        for r in out:
+            if r.get("pop_px") is not None:
+                r["pop"] = r["pop_px"] / float(r["edge_px"])
+        return out
+
+    problems = []
+    absent = set(range(10, 15))
+    s = summarize(frames(20, absent, [450, 490, 520, 500], [470, 488, 530, 500], 0.0), W, H)
+    if s["flags"]["gap"]:
+        problems.append("an exit and re-entry at the frame's edge was a gap")
+    if s["flags"]["pop_spike"] != [5]:
+        problems.append("a flicker on a still object was not a pop_spike")
+    s = summarize(frames(20, absent, [450, 240, 520, 260], [470, 488, 530, 500], 100.0), W, H)
+    if s["flags"]["gap"] != sorted(absent):
+        problems.append("vanishing in the middle of the frame was no gap")
+    if s["flags"]["pop_spike"]:
+        problems.append("a flicker on a fast move was a pop_spike")
+    return "; ".join(problems) or None
+
+
 def clean_selfcheck(device):
     """clean_parts on this device against a made-up probability: a faint far blob goes, a second strong blob and the
     object stay, and an object SAM is unsure of all over keeps its largest part. Returns None or what failed."""
@@ -2135,7 +2251,7 @@ def cmd_selftest(args, out):
     discs boxed as one and then a background click alone on its bottom disc four frames on (that frame keeps the top
     disc and loses the bottom one, which it keeps without the click: 99% measured), the cleaning, and the fetch progress class.
     Then an arm running off the bottom of the frame: its matte reaches the frame's last row (over at least 60% of the
-    arm's width there on every frame: 88% measured, and 31% without edge_carry)."""
+    arm's width there on every frame: 88% measured, and 31% without edge_carry), and the flags on made-up frames."""
     import numpy as np
 
     info = probe_info()
@@ -2202,7 +2318,8 @@ def cmd_selftest(args, out):
         device = res["device"]
         cleaned = clean_selfcheck(device)
         progress = progress_selfcheck()
-        ok = min(ious) >= 0.9 and corrected and cleaned is None and progress in (None, "skipped") and reach >= 0.6
+        flagged = flags_selfcheck()
+        ok = min(ious) >= 0.9 and corrected and cleaned is None and progress in (None, "skipped") and reach >= 0.6 and flagged is None
         out.send(
             {
                 "ok": ok,
@@ -2211,6 +2328,7 @@ def cmd_selftest(args, out):
                 "correction": {"bottom_left": round(bottom_left, 3), "top_iou": round(top_iou, 3), "how": how, "ok": corrected},
                 "clean": cleaned or "ok",
                 "frame_edge": {"reach": round(reach, 3), "ok": reach >= 0.6},
+                "flags": flagged or "ok",
                 "fetch_progress": progress or "ok",
                 "model": model,
                 "device": device,
