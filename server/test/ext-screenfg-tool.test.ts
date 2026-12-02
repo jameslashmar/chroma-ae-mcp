@@ -479,6 +479,10 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
       [{ existing: "some" }, /remove: true/],
       [{ insert: { opacity_keyed: true } }, /keyframed/],
       [{ info: { can_set_track_matte: false } }, /track mattes/],
+      // Copies precomposed into KEY and AREA would lose a parent (a reframe or stabilise null) or be seen through
+      // another camera: the key would be pulled off the plate.
+      [{ info: { plate: { index: 7, id: 99, name: "Plate", locked: false, enabled: true, source_kind: "footage", parent: "Reframe null", three_d: false } } }, /plate "Plate" has a parent \("Reframe null"\)/],
+      [{ insert: { three_d: true } }, /insert "Phone INSERT" is a 3D layer/],
     ];
     for (const [o, msg] of cases) {
       const { out, ae } = await run({}, fakeAe(o));

@@ -417,9 +417,28 @@
     return null;
   }
 
+  function parentName(l) {
+    var p = null;
+    try {
+      p = l.parent;
+    } catch (e) {
+      p = null;
+    }
+    return p ? String(p.name) : null;
+  }
+
   function brief(l) {
     if (!l) return null;
-    return { index: l.index, id: l.id, name: l.name, locked: l.locked === true, enabled: l.enabled === true, source_kind: sourceKind(l) };
+    return { index: l.index, id: l.id, name: l.name, locked: l.locked === true, enabled: l.enabled === true, source_kind: sourceKind(l), parent: parentName(l), three_d: l.threeDLayer === true };
+  }
+
+  // The KEY and AREA comps are precomps of copies of the plate and the insert: a copy loses a parent that stays in this
+  // comp (AE cannot parent across comps), and a 3D one is seen through the precomp's own camera, so either would sit off
+  // the layer it copies and the key would be pulled from the wrong pixels.
+  function refuseUncopyable(l, what, part) {
+    var pn = parentName(l);
+    if (pn !== null) fail("refused", "The " + what + " \"" + l.name + "\" has a parent (\"" + pn + "\"): its copy in the " + part + " comp would lose it and sit off the " + what + ". Unparent it first, or precompose it with its parent.");
+    if (l.threeDLayer === true) fail("refused", "The " + what + " \"" + l.name + "\" is a 3D layer: its copy in the " + part + " comp would be seen through that comp's camera, not this comp's. Make it 2D, or precompose it, first.");
   }
 
   function effectList(l) {
@@ -603,6 +622,8 @@
         name: ins.name,
         locked: ins.locked === true,
         enabled: ins.enabled === true,
+        parent: parentName(ins),
+        three_d: ins.threeDLayer === true,
         in_point: ins.inPoint,
         out_point: ins.outPoint,
         source_kind: sourceKind(ins),
@@ -674,6 +695,8 @@
     if (typeof BlendingMode === "undefined" || BlendingMode.SUBTRACT === undefined) fail("refused", "This AE has no Subtract blending mode.");
     if (opacityKeyed(ins)) fail("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
     if (effectsOf(plate, KEYLIGHT).length > 0) fail("refused", "The plate \"" + plate.name + "\" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off or name the unkeyed plate.");
+    refuseUncopyable(plate, "plate", "KEY");
+    refuseUncopyable(ins, "insert", "AREA");
     var keysToCheck = ["key", "area", "wrap", "wrap_in", "wrap_out"];
     for (var k = 0; k < keysToCheck.length; k++) {
       if (layerByName(comp, n[keysToCheck[k]])) fail("exists", "A layer named \"" + n[keysToCheck[k]] + "\" is already in the comp; the parts of an earlier call are re-tuned, not rebuilt (the server reads them first).");

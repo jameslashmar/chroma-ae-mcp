@@ -1090,6 +1090,26 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(1);
   });
 
+  it("refuses a parented or 3D plate or insert before writing: its copy in the KEY or AREA precomp would sit off it", () => {
+    const s = fgScene();
+    const { A, undo } = s.hostLoad();
+    const nul = s.comp.layers.addNull() as FakeLayer;
+    nul.name = "Reframe null";
+    s.plate.parent = nul;
+    const before = names(s.comp);
+    expect(() => A.screenfgApply(buildArgs(s, { insert: { index: s.ins.index, id: s.ins.id }, plate: { index: s.plate.index, id: s.plate.id } }))).toThrow(/plate "Plate" has a parent \("Reframe null"\)/);
+    s.plate.parent = null;
+    s.ins.threeDLayer = true;
+    expect(() => A.screenfgApply(buildArgs(s, { insert: { index: s.ins.index, id: s.ins.id }, plate: { index: s.plate.index, id: s.plate.id } }))).toThrow(/insert "Phone INSERT" is a 3D layer/);
+    expect(undo.begun).toBe(0);
+    expect(names(s.comp)).toEqual(before);
+    // The info read says so, for the server to refuse before any write.
+    s.ins.parent = nul;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert).toMatchObject({ parent: "Reframe null", three_d: true });
+    expect(info.plate).toMatchObject({ parent: null, three_d: false });
+  });
+
   it("removes what it made when a step fails half way, in the same call", () => {
     const s = fgScene({ fail: ["ADBE Minimax"] });
     const { A } = s.hostLoad();

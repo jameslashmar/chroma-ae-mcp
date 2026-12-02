@@ -190,6 +190,9 @@ interface FgInfo {
     name: string;
     locked: boolean;
     enabled: boolean;
+    /** The name of its parent layer, and whether it is 3D: a copy precomposed into the AREA comp keeps neither. */
+    parent?: string | null;
+    three_d?: boolean;
     in_point: number;
     out_point: number;
     source_kind: string;
@@ -208,7 +211,7 @@ interface FgInfo {
     frames: PinFrame[];
     frames_truncated: boolean;
   };
-  plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string } | null;
+  plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string; parent?: string | null; three_d?: boolean } | null;
   plate_has_keylight: boolean;
   existing: {
     layers: Record<"key" | "area" | "wrap" | "wrap_in" | "wrap_out", PartRef | null>;
@@ -665,6 +668,12 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   if (info.plate.id === info.insert.id) throw new PlanarError("bad_args", "The insert and the plate are the same layer.");
   if (info.insert.locked) throw new PlanarError("refused", `The insert layer "${info.insert.name}" is locked; unlock it first.`);
   if (info.plate.locked) throw new PlanarError("refused", `The plate layer "${info.plate.name}" is locked; unlock it first.`);
+  // KEY and AREA are precomps of copies of the plate and the insert: a copy loses a parent left in this comp, and a 3D
+  // one is seen through the precomp's own camera, so the key would be pulled off the plate (and the pins' quads are 2D).
+  for (const [what, l, part] of [["plate", info.plate, "KEY"], ["insert", info.insert, "AREA"]] as const) {
+    if (l.parent) throw new PlanarError("refused", `The ${what} "${l.name}" has a parent ("${l.parent}"): its copy in the ${part} comp would lose it and sit off the ${what}. Unparent it first, or precompose it with its parent.`);
+    if (l.three_d) throw new PlanarError("refused", `The ${what} "${l.name}" is a 3D layer: its copy in the ${part} comp would be seen through that comp's camera, not this comp's. Make it 2D, or precompose it, first.`);
+  }
   if (!info.can_set_track_matte) throw new PlanarError("refused", `The key and the wrap need layer-based track mattes (After Effects 23 or later); this is AE ${info.ae_version}.`);
   if (!info.has_subtract) throw new PlanarError("refused", "This AE has no Subtract blending mode, which the wrap needs.");
   if (info.plate_has_keylight) throw new PlanarError("refused", `The plate "${info.plate.name}" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off, or name the unkeyed plate.`);
@@ -1148,7 +1157,7 @@ export const screenfgTools: ToolDefinition<any>[] = [
       "Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). " +
       "insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. " +
       "Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. " +
-      "Refuses before writing on a locked insert or plate, a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " +
+      "Refuses before writing on a locked insert or plate, a parented or 3D insert or plate (their copies in the KEY and AREA precomps would sit elsewhere), a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeScreenForegroundSchema,
     handler: async (args: AeScreenForegroundArgs, ctx: ToolContext) => {
