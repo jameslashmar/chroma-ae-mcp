@@ -1154,6 +1154,25 @@ describe("ae_track_multi", () => {
     expect(one.ok).toBe(false);
     const missing = await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, continue_track_id: "trk_missing", preview: false }), flat.ctx);
     expect(missing).toMatchObject({ ok: false, error: "not_found" });
+    // A quad in a Corner Pin's order (UL, UR, LL, LR) is folded: refused before any render, not every frame failed.
+    const pinOrder = fakeAe();
+    const folded = (await tool("ae_track_multi").handler(multi({ quad: [[50, 30], [190, 30], [50, 130], [190, 130]] }), pinOrder.ctx)) as Out;
+    expect(folded).toMatchObject({ ok: false, error: "bad_args" });
+    expect(folded.message).toMatch(/folded.*\[UL, UR, LR, LL\]/);
+    expect(pinOrder.fns()).not.toContain("snapshotFrame");
+    const rightOrder = fakeAe();
+    expect(await tool("ae_track_multi").handler(multi({ quad: [[50, 30], [190, 30], [190, 130], [50, 130]] }), rightOrder.ctx)).toMatchObject({ ok: true });
+  });
+
+  it("says when a points track's frames cannot be checked against the surface: 1-2 points or points on one line, without quad", async () => {
+    const unchecked = /Frames are not checked against the surface: 1-2 points/;
+    const notesOf = async (extra: Record<string, unknown>) => ((await tool("ae_track_multi").handler(multi(extra), fakeAe().ctx)) as Out).notes.join(" ");
+    expect(await notesOf({ points: [[60, 40], [180, 45]] })).toMatch(unchecked);
+    expect(await notesOf({ points: [[60, 40], [120, 80], [180, 120]], model: "translate" })).toMatch(unchecked);
+    const withQuad = (await tool("ae_track_multi").handler(multi({ points: [[60, 40], [180, 45]], quad: QUAD }), fakeAe().ctx)) as Out;
+    expect(withQuad.notes.join(" ")).not.toMatch(unchecked);
+    expect(withQuad.surface_check).toBeDefined();
+    expect(await notesOf({})).not.toMatch(unchecked);
   });
 
   it("with isolate_layers: guards, renders the plate copy, removes it, and reports it", async () => {
