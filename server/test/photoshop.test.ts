@@ -1,8 +1,26 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import * as vm from "node:vm";
+import { PNG } from "pngjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AePhotoshopFillSchema, fillMask, fillScript, photoshopTools } from "../src/tools/ext/photoshop.js";
+
+// While a test sets `hook.run`, the handler's processes (reg or mdfind to find Photoshop, then PowerShell's COM call
+// or osascript) go to it instead, and a fake Photoshop runs the script they name.
+const hook = vi.hoisted(() => ({ run: null as null | ((cmd: string, args: string[]) => { err: Error | null; out: string }) }));
+vi.mock("node:child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...real,
+    execFile: (cmd: string, args: string[], opts: unknown, cb: (e: Error | null, out: string, err: string) => void) => {
+      if (!hook.run) return (real.execFile as (...a: unknown[]) => unknown)(cmd, args, opts, cb);
+      const r = hook.run(cmd, args);
+      setImmediate(() => cb(r.err, r.out, r.err ? r.err.message : ""));
+      return undefined;
+    },
+  };
+});
 
 describe("ae_photoshop_fill", () => {
   const W = 40;
@@ -34,7 +52,7 @@ describe("ae_photoshop_fill", () => {
 
   it("writes a script that loads the mask as the selection and fills it content-aware, without dialogs", () => {
     // Real Windows paths, backslashes and all ("C:\a\still.png" in a JS string has none: \a is a, \t a TAB).
-    const s = fillScript({ input: "C:\\a\\still.png", mask: "C:\\t\\mask.png", output: "C:\\t\\filled.png", done: "C:\\t\\done.json" });
+    const s = fillScript({ still: "C:\\a\\still.png", input: "C:\\t\\still.png", mask: "C:\\t\\mask.png", output: "C:\\t\\filled.png", done: "C:\\t\\done.json" });
     expect(s).toContain("selection.load(mdoc.channels[0]");
     expect(s).toContain('stringIDToTypeID("contentAware")');
     expect(s).toContain("DialogModes.NO");
@@ -56,5 +74,219 @@ describe("ae_photoshop_fill", () => {
     const notPng = (await tool.handler(AePhotoshopFillSchema.parse({ file: jpg, polygons: box, user_confirmed: true }), {} as any)) as any;
     expect(notPng.error).toBe("bad_args");
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ---------- the round trip, with a fake Photoshop running the script ----------
+
+/**
+ * Photoshop as far as fill.jsx reaches it. app.open of a file that is already open hands back that document, as
+ * Photoshop does; saveAs writes a PNG (every channel 222, "the fill"); close records how. The script file is read as
+ * Photoshop reads one without a BOM: one byte per character, in the system code page.
+ */
+function fakePhotoshop(opts: { open?: string[]; failFill?: string } = {}) {
+  const docs: any[] = [];
+  const closed: Array<{ path: string; how: string }> = [];
+  const filled: string[] = [];
+  class PsFile {
+    fsName: string;
+    encoding = "ASCII";
+    private buf: string | null = null;
+    constructor(p: string) {
+      this.fsName = path.resolve(p);
+    }
+    open(mode: string) {
+      if (mode !== "w" || !fs.existsSync(path.dirname(this.fsName))) return false;
+      this.buf = "";
+      return true;
+    }
+    write(s: string) {
+      if (this.buf === null) return false;
+      this.buf += s;
+      return true;
+    }
+    close() {
+      if (this.buf !== null) fs.writeFileSync(this.fsName, this.buf, this.encoding === "UTF-8" ? "utf8" : "latin1");
+      this.buf = null;
+      return true;
+    }
+  }
+  const addDoc = (file: string) => {
+    const png = PNG.sync.read(fs.readFileSync(file));
+    const doc: any = {
+      fullName: new PsFile(file),
+      mode: "RGB",
+      channels: [{}],
+      width: { as: () => png.width },
+      height: { as: () => png.height },
+      selection: { load() {}, deselect() {} },
+      changeMode(m: string) {
+        doc.mode = m;
+      },
+      saveAs(f: PsFile) {
+        const out = new PNG({ width: png.width, height: png.height });
+        out.data.fill(222);
+        fs.writeFileSync(f.fsName, PNG.sync.write(out));
+      },
+      close(how: string) {
+        closed.push({ path: doc.fullName.fsName, how });
+        docs.splice(docs.indexOf(doc), 1);
+      },
+    };
+    docs.push(doc);
+    return doc;
+  };
+  for (const f of opts.open ?? []) addDoc(f);
+  const app: any = {
+    displayDialogs: "ALL",
+    version: "27.1.0",
+    documents: docs,
+    activeDocument: null,
+    open(f: PsFile) {
+      const already = docs.find((d) => d.fullName.fsName.toLowerCase() === f.fsName.toLowerCase());
+      if (already) return already;
+      if (!fs.existsSync(f.fsName)) throw new Error(`Could not open "${f.fsName}" because the file could not be found.`);
+      return addDoc(f.fsName);
+    },
+  };
+  const context = vm.createContext({
+    app,
+    File: PsFile,
+    DialogModes: { NO: "NO" },
+    DocumentMode: { GRAYSCALE: "GRAYSCALE" },
+    ChangeMode: { GRAYSCALE: "GRAYSCALE" },
+    SelectionType: { REPLACE: "REPLACE" },
+    ActionDescriptor: function () {
+      return { putEnumerated() {}, putBoolean() {}, putUnitDouble() {} };
+    },
+    charIDToTypeID: (s: string) => s,
+    stringIDToTypeID: (s: string) => s,
+    executeAction: () => {
+      if (opts.failFill) throw new Error(opts.failFill);
+      filled.push(app.activeDocument.fullName.fsName);
+    },
+    ColorProfile: { NONE: "NONE" },
+    PNGSaveOptions: function () {},
+    Extension: { LOWERCASE: "LOWERCASE" },
+    SaveOptions: { DONOTSAVECHANGES: "DONOTSAVECHANGES" },
+  });
+  return {
+    docs,
+    closed,
+    filled,
+    run(jsxPath: string) {
+      vm.runInContext(fs.readFileSync(jsxPath).toString("latin1").replace(/^#target[^\n]*\n/, ""), context);
+    },
+  };
+}
+
+describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () => {
+  const box = [[[4, 4], [36, 4], [36, 26], [4, 26]]];
+  const tool = photoshopTools[0];
+  const dirs: string[] = [];
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  const savedEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+
+  afterEach(() => {
+    hook.run = null;
+    Object.defineProperty(process, "platform", realPlatform);
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const tempDir = (prefix: string) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    dirs.push(d);
+    return d;
+  };
+  /** os.tmpdir() (where the work folder goes) is `dir` until the test ends. */
+  const tmpdirAt = (dir: string) => {
+    process.env.TEMP = dir;
+    process.env.TMP = dir;
+    process.env.TMPDIR = dir;
+  };
+  const still = (dir: string, name = "still.png") => {
+    const p = new PNG({ width: 40, height: 30 });
+    p.data.fill(60);
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, PNG.sync.write(p));
+    return file;
+  };
+  /** Photoshop is found (reg / mdfind) and runs the script the COM call or osascript names. */
+  const drive = (ps: ReturnType<typeof fakePhotoshop>) => {
+    const seen: string[][] = [];
+    hook.run = (cmd, args) => {
+      seen.push([cmd, ...args]);
+      if (cmd === "reg") return { err: null, out: "HKEY_CLASSES_ROOT\\Photoshop.Application\r\n" };
+      if (cmd === "mdfind") return { err: null, out: "/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app\n" };
+      const all = args.join("\n");
+      const mac = /POSIX file ("(?:[^"\\]|\\.)*")/.exec(all);
+      const win = /DoJavaScriptFile\('((?:[^']|'')*)'\)/.exec(all);
+      const jsx = mac ? (JSON.parse(mac[1]) as string) : win ? win[1].replace(/''/g, "'") : null;
+      if (!jsx) return { err: new Error(`unexpected ${cmd}`), out: "" };
+      try {
+        ps.run(jsx);
+        return { err: null, out: "" };
+      } catch (e) {
+        return { err: e as Error, out: "" };
+      }
+    };
+    return seen;
+  };
+  const fill = (file: string, extra: Record<string, unknown> = {}) =>
+    tool.handler(AePhotoshopFillSchema.parse({ file, polygons: box, user_confirmed: true, ...extra }), {} as any) as Promise<any>;
+  const firstByte = (file: string) => PNG.sync.read(fs.readFileSync(file)).data[0];
+
+  it("fills a private copy and closes only the two documents it opened; another open document is left alone", async () => {
+    const dir = tempDir("chroma-ps-run-");
+    const file = still(dir);
+    const other = still(dir, "other.png");
+    const ps = fakePhotoshop({ open: [other] });
+    drive(ps);
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: true, file, backup: file.replace(/\.png$/, ".before_fill.png"), photoshop: "27.1.0" });
+    // The user's file is never opened in Photoshop: the fill ran on a copy in the work folder.
+    expect(ps.filled).toHaveLength(1);
+    expect(path.dirname(ps.filled[0])).not.toBe(path.resolve(dir));
+    expect(ps.closed).toHaveLength(2);
+    expect(ps.closed.every((c) => c.how === "DONOTSAVECHANGES" && path.dirname(c.path) !== path.resolve(dir))).toBe(true);
+    expect(ps.docs.map((d) => d.fullName.fsName)).toEqual([path.resolve(other)]);
+    // The fill over the still, the original beside it.
+    expect(firstByte(file)).toBe(222);
+    expect(firstByte(res.backup)).toBe(60);
+  });
+
+  it("refuses while the user has the still open in Photoshop, and that document (unsaved work and all) is not touched", async () => {
+    const dir = tempDir("chroma-ps-open-");
+    const file = still(dir);
+    const before = fs.readFileSync(file);
+    const ps = fakePhotoshop({ open: [file] });
+    drive(ps);
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: false, error: "still_open_in_photoshop" });
+    expect(res.message).toMatch(/open in Photoshop/);
+    expect(res.message).toMatch(/Nothing was changed/);
+    expect(ps.closed).toEqual([]);
+    expect(ps.filled).toEqual([]);
+    expect(ps.docs.map((d) => d.fullName.fsName)).toEqual([path.resolve(file)]);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(fs.existsSync(file.replace(/\.png$/, ".before_fill.png"))).toBe(false);
+  });
+
+  it("removes its work folder, and the copy of the still in it, when Photoshop fails", async () => {
+    const tmp = tempDir("chroma-ps-tmp-");
+    const dir = tempDir("chroma-ps-fail-");
+    const file = still(dir);
+    tmpdirAt(tmp);
+    drive(fakePhotoshop({ failFill: "The command Fill is not currently available." }));
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: false, error: "photoshop_failed" });
+    expect(res.message).toContain("The command Fill is not currently available");
+    expect(res.message).toMatch(/Nothing was changed/);
+    expect(firstByte(file)).toBe(60);
+    expect(fs.readdirSync(tmp)).toEqual([]);
   });
 });
