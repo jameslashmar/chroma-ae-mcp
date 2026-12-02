@@ -38,6 +38,7 @@ import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
 import { defaultFramesDir } from "../render.js";
+import { sanitizeCompName } from "./frame-save.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
 import { applyH, invertH, type Mat3, type Vec2 } from "./planar-math.js";
 import { createRenderBudget, PlanarError, platesFolderFor } from "./planar.js";
@@ -483,7 +484,10 @@ async function plainMarkerPass(p: {
   readFor: () => ReturnType<typeof readFor>;
 }): Promise<{ receipt: unknown; out: Record<string, unknown>; notes: string[] }> {
   const notes: string[] = [];
-  const base = p.name.replace(/[\/:*?"<>|]/g, "_");
+  // One path component on every platform: on Windows a backslash in the name (the insert layer's, or `name`) is a
+  // separator too, so "A\B" nested the folder (the first frame's write then failed) and "..\..\..\Renders\x" put it,
+  // and the PNGs deleted there, outside Chroma/MCP.
+  const base = sanitizeCompName(p.name);
   const markersOut0 = p.plain.map((mk) => ({ u: r4(mk.u), v: r4(mk.v), r: r4(mk.r), seen: mk.seen }));
   let plates: string;
   try {

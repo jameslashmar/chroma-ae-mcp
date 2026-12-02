@@ -383,6 +383,19 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.notes.join(" ")).toContain("painted out with the screen round them");
   });
 
+  it("keeps the markers' folder one folder inside the plates folder whatever the name holds (a backslash separates on Windows)", async () => {
+    const proj = path.join(dataDir, "bs", "Spot", "proj.aep");
+    const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj, info: { name: "..\\..\\..\\Renders\\final" } });
+    const { out } = await run({ expect: { project_path: proj } }, ae);
+    expect(out.ok).toBe(true);
+    const pm = out.key.plain_markers;
+    expect(pm.frames).toBe(10);
+    expect(path.dirname(pm.folder)).toBe(path.join(path.dirname(proj), "Chroma", "MCP", "proj plates"));
+    expect(path.basename(pm.folder)).toBe(".._.._.._Renders_final markers");
+    // Where "..\..\..\" from the plates folder leads on Windows: nothing was made there.
+    expect(fs.existsSync(path.join(path.dirname(proj), "Renders"))).toBe(false);
+  });
+
   it("with checker markers, stops with a clear message (never a crash) when the budget leaves no frame for Keylight's matte", async () => {
     const proj = path.join(dataDir, "proj.aep");
     const seen = new Set<string>();
