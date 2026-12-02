@@ -107,11 +107,11 @@
       } catch (e1) {
         tm = null;
       }
-      out.fg = { index: fg.index, id: fg.id, name: fg.name, enabled: fg.enabled === true, track_matte_type: fg.trackMatteType, matte_layer_id: tm, source_id: fg.source ? fg.source.id : null };
+      out.fg = { index: fg.index, id: fg.id, name: fg.name, enabled: fg.enabled === true, locked: fg.locked === true, track_matte_type: fg.trackMatteType, matte_layer_id: tm, source_id: fg.source ? fg.source.id : null };
     }
     if (mt) {
       var src = mt.source;
-      out.matte = { index: mt.index, id: mt.id, name: mt.name, enabled: mt.enabled === true, start_time: mt.startTime, source_id: src ? src.id : null };
+      out.matte = { index: mt.index, id: mt.id, name: mt.name, enabled: mt.enabled === true, locked: mt.locked === true, start_time: mt.startTime, source_id: src ? src.id : null };
       if (src) {
         var path = null;
         try {
@@ -136,7 +136,7 @@
       } catch (e4) {
         efr = null;
       }
-      out.edge = { index: ed.index, id: ed.id, name: ed.name, enabled: ed.enabled === true, source_id: es ? es.id : null, frames: es && efr ? Math.round(es.duration * efr) : null };
+      out.edge = { index: ed.index, id: ed.id, name: ed.name, enabled: ed.enabled === true, locked: ed.locked === true, source_id: es ? es.id : null, frames: es && efr ? Math.round(es.duration * efr) : null };
     }
     if (rf) {
       var rs = rf.source;
@@ -152,7 +152,7 @@
       } catch (e6) {
         bm = null;
       }
-      out.reflections = { index: rf.index, id: rf.id, name: rf.name, enabled: rf.enabled === true, blending: bm, source_id: rs ? rs.id : null, frames: rs && rfr ? Math.round(rs.duration * rfr) : null };
+      out.reflections = { index: rf.index, id: rf.id, name: rf.name, enabled: rf.enabled === true, locked: rf.locked === true, blending: bm, source_id: rs ? rs.id : null, frames: rs && rfr ? Math.round(rs.duration * rfr) : null };
     }
     return out;
   }
@@ -231,13 +231,23 @@
     return { removed: removed };
   };
 
-  // args: { comp_id, name, insert_id? }
+  // args: { comp_id, name, insert_id?, plate? }. With `plate` (a selector): the plate the FG is copied from, or
+  // plate_error when the selector finds none (a read never fails on it).
   A.occluderRead = function (args) {
     var comp = requireComp(args.comp_id);
     var d = describe(comp, String(args.name));
     d.num_layers = comp.numLayers;
     var ins = args.insert_id !== undefined && args.insert_id !== null ? layerById(comp, args.insert_id) : null;
     d.insert_index = ins ? ins.index : null;
+    if (args.plate) {
+      try {
+        var pl = findLayer(comp, args.plate);
+        d.plate = { index: pl.index, id: pl.id, name: pl.name, locked: pl.locked === true };
+      } catch (eP) {
+        d.plate = null;
+        d.plate_error = String(eP && eP.message ? eP.message : eP);
+      }
+    }
     return d;
   };
 
@@ -250,6 +260,8 @@
     var plate = findLayer(comp, args.plate);
     var insert = layerById(comp, args.insert && args.insert.id);
     if (!insert) fail("not_found", "The insert layer (id " + (args.insert && args.insert.id) + ") is not in the comp.");
+    // A locked layer refuses script writes: its copy (locked too) could not be renamed, moved or matted.
+    if (plate.locked === true) fail("bad_args", "The plate layer \"" + plate.name + "\" is locked: unlock it first.");
     if (typeof plate.duplicate !== "function") fail("bad_args", "This AE has no Layer.duplicate.");
     if (typeof plate.setTrackMatte !== "function") fail("bad_args", "Track mattes by layer need After Effects 23 or later.");
     if (!isNum(args.fps) || args.fps <= 0) fail("bad_args", "fps is not a number > 0");
@@ -289,41 +301,64 @@
           src.remove();
         }
       };
-      dropLayer(oldEd);
-      dropLayer(oldMt);
-      dropLayer(oldRf);
-      if (oldFg) oldFg.remove();
-      // The reflections first, directly above the insert (added in Add mode: the glass's light over the picture).
+      // All or nothing: the new set is built first, beside the earlier one, and what this call made is taken away
+      // again (newest first) if a step throws, so the comp is left as it was, the earlier set included.
+      var made = [];
       var refl = null;
-      if (reflFirst) {
-        var rseq = importSequence(reflFirst, args.fps, args.pixel_aspect, false);
-        rseq.name = name + " reflections";
-        refl = comp.layers.add(rseq);
-        refl.name = name + " REFLECTIONS";
-        refl.startTime = args.start_time;
-        refl.blendingMode = BlendingMode.ADD;
-        refl.moveBefore(insert);
-      }
-      var seq = importSequence(first, args.fps, args.pixel_aspect, false);
-      seq.name = name + " matte";
-      var mt = comp.layers.add(seq);
-      mt.name = name + " MATTE";
-      mt.startTime = args.start_time;
-      var fg = plate.duplicate();
-      fg.name = name + " FG";
-      fg.enabled = true;
-      fg.moveBefore(refl ? refl : insert);
-      mt.moveBefore(fg);
-      fg.setTrackMatte(mt, TrackMatteType.LUMA);
-      mt.enabled = false;
+      var seq = null;
+      var mt = null;
+      var fg = null;
       var edge = null;
-      if (edgeFirst) {
-        var eseq = importSequence(edgeFirst, args.fps, args.pixel_aspect, true);
-        eseq.name = name + " edge";
-        edge = comp.layers.add(eseq);
-        edge.name = name + " EDGE";
-        edge.startTime = args.start_time;
-        edge.moveBefore(mt);
+      try {
+        // The reflections first, directly above the insert (added in Add mode: the glass's light over the picture).
+        if (reflFirst) {
+          var rseq = importSequence(reflFirst, args.fps, args.pixel_aspect, false);
+          made.push(rseq);
+          rseq.name = name + " reflections";
+          refl = comp.layers.add(rseq);
+          made.push(refl);
+          refl.name = name + " REFLECTIONS";
+          refl.startTime = args.start_time;
+          refl.blendingMode = BlendingMode.ADD;
+          refl.moveBefore(insert);
+        }
+        seq = importSequence(first, args.fps, args.pixel_aspect, false);
+        made.push(seq);
+        seq.name = name + " matte";
+        mt = comp.layers.add(seq);
+        made.push(mt);
+        mt.name = name + " MATTE";
+        mt.startTime = args.start_time;
+        fg = plate.duplicate();
+        made.push(fg);
+        fg.name = name + " FG";
+        fg.enabled = true;
+        fg.moveBefore(refl ? refl : insert);
+        mt.moveBefore(fg);
+        fg.setTrackMatte(mt, TrackMatteType.LUMA);
+        mt.enabled = false;
+        if (edgeFirst) {
+          var eseq = importSequence(edgeFirst, args.fps, args.pixel_aspect, true);
+          made.push(eseq);
+          eseq.name = name + " edge";
+          edge = comp.layers.add(eseq);
+          made.push(edge);
+          edge.name = name + " EDGE";
+          edge.startTime = args.start_time;
+          edge.moveBefore(mt);
+        }
+        // The new set is in: the earlier one goes.
+        dropLayer(oldEd);
+        dropLayer(oldMt);
+        dropLayer(oldRf);
+        if (oldFg) oldFg.remove();
+      } catch (eBuild) {
+        for (var k = made.length - 1; k >= 0; k--) {
+          try {
+            made[k].remove();
+          } catch (eUndo) {}
+        }
+        throw eBuild;
       }
       result = {
         fg: { index: fg.index, id: fg.id, name: fg.name },

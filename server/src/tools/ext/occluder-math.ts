@@ -594,6 +594,13 @@ export interface MatteOptions {
   minArea?: number;
   /** Opening radius that cuts thin necks, px (default 4). */
   neckPx?: number;
+  /**
+   * The surface along where it runs out of view (the frame's edge, or where the clean look stops: surfaceMasks' `cut`),
+   * which is its outline there: a part that reaches `edge` comes in from outside and is kept, a piece of surface that
+   * reaches `border` is open to the outside, not a hole. The matte is not carried across it (EDGE_CARRY): the score
+   * has no inset strip there.
+   */
+  cut?: { edge: Uint8Array; border: Uint8Array };
 }
 
 export interface MatteResult {
@@ -606,14 +613,17 @@ export interface MatteResult {
 
 /**
  * The occluder from its score: hysteresis, parts that reach the surface's edge (`edge`: a band along the surface's
- * outline) after an opening, the detail near them put back, enclosed holes filled (`region`: the surface; `border`:
- * a narrower band along its outline, where a hole is open to the outside), a small closing.
+ * outline; `o.cut`: where the surface runs out of view) after an opening, the detail near them put back, enclosed
+ * holes filled (`region`: the surface; `border`: a narrower band along its outline, where a hole is open to the
+ * outside), a small closing.
  */
 export function occluderMatte(score: Float32Array, w: number, h: number, region: Uint8Array, edge: Uint8Array, border: Uint8Array, o: MatteOptions = {}): MatteResult {
   const high = o.high ?? 1.6;
   const low = o.low ?? 0.7;
   const minArea = o.minArea ?? 150;
   const neck = o.neckPx ?? 4;
+  const cutEdge = o.cut?.edge ?? null;
+  const cutBorder = o.cut?.border ?? null;
   const n = w * h;
   const lo = new Uint8Array(n);
   for (let i = 0; i < n; i++) lo[i] = score[i] > low ? 1 : 0;
@@ -629,7 +639,7 @@ export function occluderMatte(score: Float32Array, w: number, h: number, region:
   const opened = dilateMask(erodeMask(full, w, h, neck), w, h, neck);
   const oc = labelComponents(opened, w, h);
   const reach = new Uint8Array(oc.areas.length);
-  for (let i = 0; i < n; i++) if (edge[i] && oc.labels[i]) reach[oc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) if ((edge[i] || (cutEdge !== null && cutEdge[i])) && oc.labels[i]) reach[oc.labels[i]] = 1;
   let dropped = 0;
   for (let l = 1; l < oc.areas.length; l++) if (!reach[l]) dropped++;
   const kept = new Uint8Array(n);
@@ -643,7 +653,7 @@ export function occluderMatte(score: Float32Array, w: number, h: number, region:
   for (let i = 0; i < n; i++) bg[i] = region[i] && !fg[i] ? 1 : 0;
   const bc = labelComponents(bg, w, h);
   const open = new Uint8Array(bc.areas.length);
-  for (let i = 0; i < n; i++) if (border[i] && bc.labels[i]) open[bc.labels[i]] = 1;
+  for (let i = 0; i < n; i++) if ((border[i] || (cutBorder !== null && cutBorder[i])) && bc.labels[i]) open[bc.labels[i]] = 1;
   let filledPx = 0;
   for (let i = 0; i < n; i++) {
     const l = bc.labels[i];
