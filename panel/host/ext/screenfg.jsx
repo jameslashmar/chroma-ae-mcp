@@ -509,15 +509,18 @@
     if (pin) {
       var props = pinCornerProps(pin.effect);
       var pos = ins.property("ADBE Transform Group").property("ADBE Position");
-      var t0 = Math.max(0, ins.inPoint);
-      var t1 = Math.min(comp.duration, ins.outPoint);
-      var n = Math.floor((t1 - t0) * fps + 1e-6);
+      // The comp's frames the layer shows, on the frame grid: from the first at or after its in point to the last before
+      // its out point. ae_screen_replace cuts an insert under motion blur half a frame before its first key; sampled
+      // from there, every pin, every hold-out render and the MARKERS layer's start fell between frames, where the plate
+      // shows the frame before, and the hold-out landed a frame late.
+      var f0 = Math.ceil(Math.max(0, ins.inPoint) * fps - 1e-6);
+      var n = Math.ceil(Math.min(comp.duration, ins.outPoint) * fps - 1e-6) - f0;
       if (n > MAX_FRAMES) {
         n = MAX_FRAMES;
         truncated = true;
       }
       for (var f = 0; f < n; f++) {
-        var t = t0 + f / fps;
+        var t = (f0 + f) / fps;
         var cs = [];
         for (var c = 0; c < props.length; c++) {
           var v = props[c].valueAtTime(t, false);

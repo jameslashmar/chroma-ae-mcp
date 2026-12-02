@@ -712,6 +712,10 @@ describe("ae_screen_foreground planning", () => {
     expect(planTimes(undefined, { start: 0, end: 2 }, 24, 4)).toEqual([0.25, 0.75, 1.2083, 1.7083]);
     expect(planTimes([0.51, 3, 0.51], { start: 0, end: 2 }, 24, 4)).toEqual([0.5]);
     expect(planTimes([5], { start: 0, end: 2 }, 24, 4)).toEqual([]);
+    // An insert cut half a frame before its first key (frame 10 at 10 fps) and after its last (frame 20), as
+    // ae_screen_replace cuts one under motion blur: it shows frames 10 to 20, the last one included.
+    expect(planTimes([2], { start: 0.95, end: 2.05 }, 10, 4)).toEqual([2]);
+    expect(planTimes(undefined, { start: 0.95, end: 2.05 }, 10, 2)).toEqual([1.3, 1.8]);
   });
 
   const comp = { id: 1, name: "c", width: 100, height: 100, pixel_aspect: 1, fps: 24, duration: 4, motion_blur: false, shutter_angle: 180, shutter_phase: 0 };
@@ -923,6 +927,22 @@ describe("screenfg.jsx", () => {
     expect(info.has_subtract).toBe(true);
     expect(Object.values(info.existing.layers).every((v) => v === null)).toBe(true);
     expect(undo.begun).toBe(0);
+  });
+
+  it("samples the pins on the comp's frames when the insert starts half a frame early (cut to its keys under motion blur)", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    // ae_screen_replace cuts an insert under motion blur from half a frame before its first key (frame 10 at 10 fps) to
+    // half a frame after its last (frame 20).
+    s.ins.inPoint = 0.95;
+    s.ins.outPoint = 2.05;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    const ts = info.insert.frames.map((f: any) => f.t * 10);
+    expect(ts).toHaveLength(11);
+    for (const k of ts) expect(Math.abs(k - Math.round(k))).toBeLessThan(1e-9);
+    expect([ts[0], ts[10]].map(Math.round)).toEqual([10, 20]);
+    // The pin as it is on frame 10 (its key at 1 s), not half way to the frame before.
+    expect(info.insert.frames[0].c[0]).toEqual([16, 18]);
   });
 
   it("takes as its own parts only another screen's comps that no comp uses, never a second screen's of the same name", () => {

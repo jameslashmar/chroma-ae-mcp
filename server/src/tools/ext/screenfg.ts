@@ -255,16 +255,19 @@ function errMessage(err: unknown): string {
 
 // ---------- pure planning ----------
 
-/** Frames to measure on: the given times inside the insert's span, else `n` spread over it; snapped to frames. */
+/**
+ * Frames to measure on: the given times inside the insert's span, else `n` spread over it; snapped to frames. The span
+ * is the comp's frames the layer shows, from the first at or after its in point to the last before its out point: an
+ * insert cut half a frame before its first key (ae_screen_replace under motion blur) shows that key's frame, and the last.
+ */
 export function planTimes(given: number[] | undefined, span: { start: number; end: number }, fps: number, n: number): number[] {
   const f = fps > 0 ? fps : 25;
-  const lo = Math.max(0, span.start);
-  const hi = Math.max(lo, span.end - 1 / f);
-  const snap = (t: number) => Math.round(t * f) / f;
-  let out: number[];
-  if (given && given.length) out = given.map(snap).filter((t) => t >= lo - 1e-6 && t <= hi + 1e-6);
-  else out = Array.from({ length: n }, (_, k) => snap(lo + ((hi - lo) * (k + 0.5)) / n));
-  return [...new Set(out.map(r4))].sort((a, b) => a - b);
+  const k0 = Math.ceil(Math.max(0, span.start) * f - 1e-6);
+  const k1 = Math.max(k0, Math.ceil(span.end * f - 1e-6) - 1);
+  let ks: number[];
+  if (given && given.length) ks = given.map((t) => Math.round(t * f)).filter((k) => k >= k0 && k <= k1);
+  else ks = Array.from({ length: n }, (_, j) => Math.round(k0 + ((k1 - k0) * (j + 0.5)) / n));
+  return [...new Set(ks.map((k) => r4(k / f)))].sort((a, b) => a - b);
 }
 
 export interface MbPlan {
