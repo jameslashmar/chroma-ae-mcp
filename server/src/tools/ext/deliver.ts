@@ -7,7 +7,7 @@
  * exist, not a prompt: a prompt keeps no state, can't refuse to go on past a
  * blocker and can't resume after a crash.
  * - ae_deliver_recipe: the stage list per client (list, get, set, delete),
- *   kept in <project>.deliver.json next to the .aep
+ *   kept in Chroma/MCP/<project>.deliver.json in the .aep's folder
  * - ae_deliver_step: start a run from a recipe, then next / retry / skip /
  *   cancel. Each call runs stages until one blocks, waits (a render is in
  *   flight) or max_stages is reached. A stage is one existing tool, run
@@ -29,7 +29,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { projectStateFile } from "../../project-files.js";
+import { mcpRelative, projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { QuarantineBlockedError } from "../../quarantine.js";
@@ -916,8 +916,8 @@ export function saveStore(projectPath: string, store: Store): { file: string | n
 }
 
 function storeNotes(projectPath: string, saved: { file: string | null; error?: string }): Record<string, unknown> {
-  if (saved.error) return { state_file_error: saved.error, state_file_note: "The record could not be written next to the project; it is kept in this server's memory only." };
-  if (projectPath === "<unsaved>") return { state_file_note: "The project is unsaved, so the record is kept in this server's memory only; save the project to keep it beside the .aep." };
+  if (saved.error) return { state_file_error: saved.error, state_file_note: `The record could not be written to ${deliverPath(projectPath)}; it is kept in this server's memory only.` };
+  if (projectPath === "<unsaved>") return { state_file_note: `The project is unsaved, so the record is kept in this server's memory only; save the project to keep it in ${mcpRelative()}/ in the project's folder.` };
   return {};
 }
 
@@ -1963,7 +1963,7 @@ export const deliverTools: ToolDefinition<any>[] = [
   {
     name: "ae_deliver_recipe",
     description:
-      "The delivery recipe for a client or channel: an ordered list of stages (preflight, house_style, save, render, verify, scrub, save, loudness, collect) kept in <project>.deliver.json next to the .aep. " +
+      `The delivery recipe for a client or channel: an ordered list of stages (preflight, house_style, save, render, verify, scrub, save, loudness, collect) kept in the .aep's folder as ${mcpRelative()}/<project>.deliver.json (state_file in the result). ` +
       "action 'list' / 'get' read it ('get' also says whether each stage's tool exists on this server), 'set' creates or changes one (comp_id, stages, checkpoint_mode, notes; a new recipe without stages gets the default nine), 'delete' removes one. " +
       "The render stage needs its outputs in args (ae_render_batch: output_dir and specs; the run follows the batch to the end), the collect stage needs dest. Verify and scrub leave the project changed, so the default recipe saves again before loudness and collect, which refuse a changed project. Edit a recipe per client; a run in progress takes the edited definition of a stage when that stage is retried. Changes nothing in After Effects. " +
       AGENT_SAFETY_GUIDANCE,
@@ -1987,7 +1987,7 @@ export const deliverTools: ToolDefinition<any>[] = [
     name: "ae_deliver_status",
     description:
       "Show a delivery run: the stage table (status, findings, per-file results), the files it produced, what to do next and a plain-text report to hand to the client. " +
-      "Default the latest run; list: true lists the runs. Reads the record next to the .aep; changes nothing in After Effects.",
+      `Default the latest run; list: true lists the runs. Reads the project's record, ${mcpRelative()}/<project>.deliver.json in the .aep's folder (state_file in the result); changes nothing in After Effects.`,
     schema: AeDeliverStatusSchema,
     handler: deliverStatus,
   },
