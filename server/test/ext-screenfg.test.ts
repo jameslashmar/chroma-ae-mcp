@@ -979,6 +979,19 @@ describe("screenfg.jsx", () => {
     expect(info.insert.rotation).toBe(0);
   });
 
+  it("guesses the plate past another screen's insert and its parts (two screens replaced on one plate)", () => {
+    const s = fgScene();
+    // ae_screen_replace puts each insert just above the plate: the tablet's, replaced second, sits over the phone's.
+    const tablet = s.comp.layers.add(s.project.addComp("Tablet INSERT", 160, 90, 4)) as FakeLayer;
+    tablet.name = "Tablet INSERT";
+    const { A } = s.hostLoad();
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Tablet INSERT" } }).plate).toMatchObject({ name: "Plate", id: s.plate.id });
+    // The phone keyed first: its wrap layers (copies of its insert), WRAP, KEY and AREA now sit between them.
+    A.screenfgApply(buildArgs(s));
+    expect(names(s.comp)).toEqual(["Tablet INSERT", "Phone wrap IN (new screen)", "Phone wrap OUT (old screen)", "Phone WRAP", "Phone KEY", "Phone AREA", "Phone INSERT", "Plate"]);
+    expect(A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Tablet INSERT" } }).plate).toMatchObject({ name: "Plate", id: s.plate.id });
+  });
+
   it("takes as its own parts only another screen's comps that no comp uses, never a second screen's of the same name", () => {
     const s = fgScene();
     const { A } = s.hostLoad();

@@ -406,11 +406,36 @@
     return l.name === n.key || l.name === n.area || l.name === n.wrap || l.name === n.wrap_in || l.name === n.wrap_out;
   }
 
-  // The plate when none is named: the first enabled layer below the insert with a picture that is not ours.
+  function endsWith(s, suffix) {
+    s = String(s);
+    return s.length >= suffix.length && s.substring(s.length - suffix.length) === suffix;
+  }
+
+  // What a screen replacement made, for any screen: an insert (ae_screen_replace), a copy of one (its wrap IN and OUT),
+  // its reflections (a copy of the plate with Levels, in Screen), or this tool's parts. Two screens replaced on one
+  // plate stack as [A INSERT, B INSERT, plate]: the first layer below A was taken for the plate, and A's key was
+  // pulled from B's picture.
+  function screenPart(l) {
+    var n = String(l.name);
+    if (endsWith(n, " INSERT") || endsWith(n, " reflections")) return true;
+    for (var k in SUFFIX) {
+      if (SUFFIX.hasOwnProperty(k) && endsWith(n, SUFFIX[k])) return true;
+    }
+    var s = null;
+    try {
+      s = l.source;
+    } catch (e) {
+      s = null;
+    }
+    return !!(s && s instanceof CompItem && endsWith(s.name, " INSERT"));
+  }
+
+  // The plate when none is named: the first enabled layer below the insert with a picture that no screen replacement
+  // made.
   function guessPlate(comp, ins, name) {
     for (var i = ins.index + 1; i <= comp.numLayers; i++) {
       var l = comp.layer(i);
-      if (!l.enabled || !hasVideo(l) || ours(name, l)) continue;
+      if (!l.enabled || !hasVideo(l) || ours(name, l) || screenPart(l)) continue;
       var k = sourceKind(l);
       if (k === "footage" || k === "comp") return l;
     }

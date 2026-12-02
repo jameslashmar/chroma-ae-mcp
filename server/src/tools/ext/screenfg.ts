@@ -95,7 +95,7 @@ const MB_SPEED_PX = 1.5;
 export const AeScreenForegroundSchema = z.object({
   comp_id: z.number().int(),
   insert: LayerSelectorSchema.describe("The insert layer ae_screen_replace made ('<name> INSERT'): the key acts only inside its alpha (grown by grow_px), and the wrap layers are copies of it."),
-  plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert."),
+  plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert that no screen replacement made (not another screen's ' INSERT', a copy of one, its reflections or its parts); the result names it as `plate`."),
   remove: z.boolean().default(false).describe("true: take the parts of an earlier call out again (the insert is left as it is). Default false: build the parts, or re-tune them when an earlier call made them."),
   name: z.string().min(1).max(150).optional().describe("Base name of the parts ('<name> KEY', '<name> AREA', '<name> WRAP', '<name> wrap IN (new screen)', '<name> wrap OUT (old screen)'). Default: the insert layer's name without ' INSERT'."),
   screen_colour: z.array(z.number().min(0).max(1)).length(3).optional().describe("The screen's key colour [r, g, b], 0..1 display values. Default: measured inside the insert's area on the plate."),
@@ -780,6 +780,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
 
   // From here the project holds the parts: nothing below throws; failures come back as a result with what is there.
   const partsOut = { comps: parts.comps, layers: parts.layers };
+  // The layer the KEY comp's copy was made from (a re-tune keys the copy made then): a wrong guess shows.
+  const plateOut = mode === "built" ? { index: info.plate.index, id: info.plate.id, name: info.plate.name } : undefined;
+  const plateSaid = plateOut ? `the plate ("${plateOut.name}", layer ${plateOut.index})` : "the KEY comp's plate";
   const stopped = (error: string, message: string, extra: Record<string, unknown> = {}) => ({
     ok: false,
     applied: true,
@@ -787,6 +790,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     message,
     name,
     mode,
+    ...(plateOut ? { plate: plateOut } : {}),
     parts: partsOut,
     ...extra,
     notes,
@@ -842,7 +846,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       if (!key) {
         return stopped(
           "not_a_key_screen",
-          "Inside the insert's area the plate is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. A screen showing a picture needs a roto or a difference matte of what crosses it instead. Remove these parts with remove: true."
+          `Inside the insert's area ${plateSaid} is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. Remove these parts with remove: true. If that layer is not the plate, call again with \`plate\`; a screen showing a picture needs a roto or a difference matte of what crosses it instead.`
         );
       }
     }
@@ -1124,6 +1128,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       comp_id: args.comp_id,
       name,
       mode,
+      ...(plateOut ? { plate: plateOut } : {}),
       parts: partsOut,
       key: {
         screen_colour: key.rgb.map(r4),

@@ -311,6 +311,8 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     const applies = ae.calls.filter((c) => c.fn === "screenfgApply");
     expect(applies.map((c) => c.args.mode)).toEqual(["build", "set", "set"]);
     expect(applies[0].args).toMatchObject({ name: "Phone", insert: { index: 6, id: IDS.insert }, plate: { index: 7, id: 99 } });
+    // The plate it keyed, named: a wrong guess shows.
+    expect(out.plate).toEqual({ index: 7, id: 99, name: "Plate" });
     expect(out.receipts).toHaveLength(3);
     for (const r of out.receipts) expect(r.matches).toBe(true);
     // The screen colour, measured on the plate inside the area.
@@ -473,6 +475,10 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.error).toBe("not_a_key_screen");
     expect(out.how_to_remove).toMatch(/remove: true/);
     expect(out.parts.comps).toMatchObject({ key: IDS.key });
+    // Which layer it took for the plate, and what to do when that was not it.
+    expect(out.plate).toEqual({ index: 7, id: 99, name: "Plate" });
+    expect(out.message).toMatch(/the plate \("Plate", layer 7\)/);
+    expect(out.message).toMatch(/call again with `plate`/);
   });
 
   it("removes the parts of an earlier call, and says when there are none", async () => {
