@@ -11,7 +11,7 @@
 - **A copy opened from the backups or checkpoints** (new place or old) belongs to the folder they are kept for (`projectHome`), so its checkpoints do not nest inside them.
 - **Nothing already there is moved.** Footage imported from the old folders keeps its path.
   - Outputs always go to `Chroma/MCP`.
-  - `ae_checkpoint_list`, `ae_project_session` recover and `ae_collect_report` also read the old `_mcp_checkpoints` / `_mcp_backups`. `ae_checkpoint_list` names the old folder in `older_checkpoint_dir`.
+  - `ae_checkpoint_list`, `ae_project_session` recover and `ae_collect_report` also read the old `_mcp_checkpoints` / `_mcp_backups`. `ae_checkpoint_list` names the old folder in `older_checkpoint_dir`, `ae_collect_report` in `checkpoints.older_dir` with its own count.
   - The asset folder, project skills and the state files stay where they are while only the old one exists, so a project's state never splits (`subfolderInUse`, `projectStateFile`).
   - Renders and `save_as` refuse both places (`insideMcpStore`).
 - **Checked.**

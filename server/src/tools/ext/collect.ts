@@ -34,7 +34,7 @@ import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { formatRanges, missingRanges } from "../../seqscan.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { checkpointDirFor, verifyTargetGuard } from "../mutate.js";
-import { mcpRelative, mcpSubfolder, readableSubfolders } from "../../project-files.js";
+import { legacySubfolder, mcpRelative, mcpSubfolder, readableSubfolders } from "../../project-files.js";
 import { readAfterWrite } from "../read-back.js";
 import { getSessionTracker } from "./session.js";
 import { expectThat } from "./write-runner.js";
@@ -1503,7 +1503,11 @@ export interface VersionReport {
     /** An image-sequence output (a [###] pattern): its frame count. */
     frames?: number;
   }>;
-  checkpoints: { dir: string; count: number; latest: string[] };
+  /**
+   * count is every checkpoint, latest the newest five as full paths. older_dir and older_count say how many of
+   * them are in the _mcp_checkpoints an earlier version made beside the .aep, not in dir.
+   */
+  checkpoints: { dir: string; count: number; latest: string[]; older_dir?: string; older_count?: number };
   collect: { dest: string; complete: boolean; files: number; relinked: boolean; updated: string } | null;
   /** The manifest stamp this report was made for: a later collect with the same stamp keeps this report as the diff baseline. */
   collect_stamp?: string | null;
@@ -1643,17 +1647,24 @@ async function buildReport(
   let checkpoints: VersionReport["checkpoints"] = { dir: "", count: 0, latest: [] };
   if (project !== "<unsaved>") {
     const dir = checkpointDirFor(project);
-    // The old _mcp_checkpoints beside the .aep counts too.
-    const names: string[] = [];
+    // The old _mcp_checkpoints beside the .aep counts too, and each file keeps its folder: the report says where they are.
+    const older = legacySubfolder(project, "checkpoints");
+    const found: Array<{ dir: string; name: string }> = [];
     for (const d of readableSubfolders(project, "checkpoints")) {
       try {
-        names.push(...(await fs.promises.readdir(d)).filter((n) => n.toLowerCase().endsWith(".aep")));
+        for (const name of await fs.promises.readdir(d)) if (name.toLowerCase().endsWith(".aep")) found.push({ dir: d, name });
       } catch {
         // A folder that is not there holds no checkpoints.
       }
     }
-    names.sort();
-    checkpoints = { dir, count: names.length, latest: names.slice(-5).reverse() };
+    found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const olderCount = found.filter((f) => f.dir === older).length;
+    checkpoints = {
+      dir,
+      count: found.length,
+      latest: found.slice(-5).reverse().map((f) => path.join(f.dir, f.name)),
+      ...(olderCount ? { older_dir: older, older_count: olderCount } : {}),
+    };
   }
   const m = opts.manifest === undefined ? await readManifest(opts.dest) : opts.manifest;
   const report: VersionReport = {
@@ -1722,7 +1733,11 @@ export function renderReportMarkdown(r: VersionReport): string {
     L.push(`- ${o.comp ?? "?"} (${o.output_module ?? "?"}): ${o.file ?? "no file"} - ${verdict}${o.bytes !== null ? `, ${formatBytes(o.bytes)}` : ""}${o.sha1 ? `, sha1 ${o.sha1}` : ""}${o.note ? ` (${o.note})` : ""}`);
   }
   L.push("", "## Checkpoints", "");
-  L.push(`${r.checkpoints.count} in \`${r.checkpoints.dir || "-"}\`${r.checkpoints.latest.length ? `; latest: ${r.checkpoints.latest.join(", ")}` : ""}`);
+  const cp = r.checkpoints;
+  const where = cp.older_count
+    ? `${cp.count - cp.older_count} in \`${cp.dir}\`, ${cp.older_count} in \`${cp.older_dir}\` (from earlier versions)`
+    : `${cp.count} in \`${cp.dir || "-"}\``;
+  L.push(`${where}${cp.latest.length ? `; latest: ${cp.latest.map((p) => `\`${p}\``).join(", ")}` : ""}`);
   if (r.changes_since_last_report) {
     const c = r.changes_since_last_report as Record<string, unknown[]>;
     L.push("", `## Changes since ${String(r.changes_since_last_report.since)}`, "");
@@ -2170,7 +2185,7 @@ export const collectTools: ToolDefinition<any>[] = [
     name: "ae_collect_report",
     description:
       "The version report, doubling as a delivery note: AE version and build, comps with their specs, footage with sizes and frame counts, fonts, effects, expression count, render-queue outputs " +
-      "(on disk, size, sha1, newer than the saved project), checkpoints, what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default. Read-only in AE.",
+      "(on disk, size, sha1, newer than the saved project), checkpoints (each folder with its own count, the newest as full paths), what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default. Read-only in AE.",
     schema: AeCollectReportSchema,
     handler: (args: z.infer<typeof AeCollectReportSchema>, ctx) => reportHandler(args, ctx),
   },

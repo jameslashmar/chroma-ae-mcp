@@ -884,6 +884,42 @@ describe("ae_collect_report", () => {
     const out: any = await tool("ae_collect_report").handler({ dest: s.dest, write: false, format: "json" }, ctx);
     expect(out.report.fonts.error).toMatch(/Fonts could not be read/);
   });
+
+  it("counts checkpoints in the old _mcp_checkpoints under that folder's own name, not Chroma/MCP's", async () => {
+    const s = makeScene();
+    const proj = path.dirname(s.aep);
+    const now = path.join(proj, "Chroma", "MCP", "checkpoints");
+    const old = path.join(proj, "_mcp_checkpoints");
+    fs.mkdirSync(old);
+    for (const n of ["Show_20261101-090000_auto-ae_set_property.aep", "Show_20261102-090000_auto-ae_add_layer.aep", "Show_20261103-090000_before-grade.aep"]) fs.writeFileSync(path.join(old, n), "aep");
+    const { ctx } = fakeAe(s.handlers);
+    const report = async () => ((await tool("ae_collect_report").handler({ dest: s.dest, format: "json", write: false }, ctx)) as any).report as VersionReport;
+
+    // Only the old folder (a project from 0.9.1 before its first write here): Chroma/MCP/checkpoints does not exist.
+    const a = await report();
+    expect(a.checkpoints).toEqual({
+      dir: now,
+      count: 3,
+      older_dir: old,
+      older_count: 3,
+      latest: [path.join(old, "Show_20261103-090000_before-grade.aep"), path.join(old, "Show_20261102-090000_auto-ae_add_layer.aep"), path.join(old, "Show_20261101-090000_auto-ae_set_property.aep")],
+    });
+    expect(renderReportMarkdown(a)).toContain(`0 in \`${now}\`, 3 in \`${old}\` (from earlier versions); latest: \`${path.join(old, "Show_20261103-090000_before-grade.aep")}\``);
+
+    // Both folders: each count is its own folder's, and each of the newest says where it is.
+    fs.mkdirSync(now, { recursive: true });
+    fs.writeFileSync(path.join(now, "Show_20261201-101500_auto-ae_set_property.aep"), "aep");
+    const b = await report();
+    expect(b.checkpoints).toMatchObject({ dir: now, count: 4, older_dir: old, older_count: 3 });
+    expect(b.checkpoints.latest.slice(0, 2)).toEqual([path.join(now, "Show_20261201-101500_auto-ae_set_property.aep"), path.join(old, "Show_20261103-090000_before-grade.aep")]);
+    expect(renderReportMarkdown(b)).toContain(`1 in \`${now}\`, 3 in \`${old}\` (from earlier versions)`);
+
+    // No old folder: one count, no older_dir.
+    fs.rmSync(old, { recursive: true });
+    const c = await report();
+    expect(c.checkpoints).toEqual({ dir: now, count: 1, latest: [path.join(now, "Show_20261201-101500_auto-ae_set_property.aep")] });
+    expect(renderReportMarkdown(c)).toContain(`1 in \`${now}\`; latest:`);
+  });
 });
 
 describe("ae_collect_relink", () => {
