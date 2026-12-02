@@ -33,12 +33,15 @@ describe("ae_photoshop_fill", () => {
   });
 
   it("writes a script that loads the mask as the selection and fills it content-aware, without dialogs", () => {
-    const s = fillScript({ input: "C:\a\still.png", mask: "C:\t\mask.png", output: "C:\t\filled.png", done: "C:\t\done.json" });
+    // Real Windows paths, backslashes and all ("C:\a\still.png" in a JS string has none: \a is a, \t a TAB).
+    const s = fillScript({ input: "C:\\a\\still.png", mask: "C:\\t\\mask.png", output: "C:\\t\\filled.png", done: "C:\\t\\done.json" });
     expect(s).toContain("selection.load(mdoc.channels[0]");
     expect(s).toContain('stringIDToTypeID("contentAware")');
     expect(s).toContain("DialogModes.NO");
     expect(s).toContain("ColorProfile.NONE");
+    // A backslash pasted raw into an ExtendScript string is an escape, and the path breaks.
     expect(s).not.toContain("\\a\\still");
+    if (process.platform === "win32") expect(s).toContain('new File("C:/a/still.png")');
   });
 
   it("asks for the user's yes, and refuses a missing still or one that is not a PNG before starting Photoshop", async () => {
