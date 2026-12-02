@@ -89,6 +89,7 @@ export const AeSetPropertySchema = z
         "Static value to set on the property (when not keyframed; on a keyframed property it sets a key at the comp's current time). " +
           "Numbers for a one-dimensional property, [x, y] / [x, y, z] arrays for the others, [r, g, b] or [r, g, b, a] (0-1) for a colour: the count and the property's min/max are checked before anything changes. " +
           "Source Text takes a string or { text, font (PostScript name), fontSize, fillColor, justification }, justification being 'left', 'center', 'right', 'full_left', 'full_center', 'full_right' or 'full'; " +
+          "what it leaves out keeps the document's value (in a key, the document's at the key's time); " +
           "the other TextDocument enum fields (fontCapsOption, fontBaselineOption, autoKernType, lineJoinType, direction, ...) also go by the names ae_get_layer_props reads back, and an unknown name is refused with the list. " +
           "A mask or shape path (ADBE Mask Shape, ADBE Vector Shape) takes { vertices: [[x, y], ...], inTangents?: [[x, y], ...], outTangents?: [[x, y], ...], closed?: boolean } (missing tangents are zeros; every path key needs the same vertex count; ae_path_write keeps feather points and can change the vertex count). " +
           "A marker is written as a keyframe: keyframes: [{ time, value: { comment, duration?, chapter?, url?, frameTarget?, cuePointName?, label?, protectedRegion?, params? } }]."

@@ -34,6 +34,7 @@ import {
   FakeProject,
   FakeProperty,
   GUARD,
+  KeyframeInterpolationType,
   loadHost,
   MarkerValue,
   PropertyValueType,
@@ -1702,6 +1703,34 @@ describe("Source Text enum fields by name (issue #27)", () => {
     );
     expect(undo.begun).toBe(0);
     expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
+  it("a key written as a style-only object or a string keeps that key's own text and style, not the playhead's (fixes-32-34-35-0)", () => {
+    const { project, comp } = scene();
+    const layer = comp.layers.addText("Hi");
+    asRealRoot(layer);
+    const prop = (layer.group.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+    // Two hold keys, as a caption layer has them: "One" at 0 s and "Two" at 2 s, each with its own size.
+    const keyDoc = (text: string, fontSize: number) => Object.assign(new TextDocument(text), { fontSize, justification: 7413 });
+    prop.setValueAtTime(0, keyDoc("One", 50));
+    prop.setValueAtTime(2, keyDoc("Two", 90));
+    for (const k of [1, 2]) prop.setInterpolationTypeAtKey(k, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.HOLD);
+    // AE hands out a copy of the document on every read (the fake would hand out the key's own object).
+    const copy = (d: any) => Object.assign(Object.create(Object.getPrototypeOf(d)), d);
+    const at = prop.valueAtTime.bind(prop);
+    prop.valueAtTime = (t: number, pre: boolean) => copy(at(t, pre));
+    comp.time = 0;
+    const { A, G } = loadHost(project, []);
+    Object.assign(G, AE_TEXT_ENUMS);
+    const write = (keyframes: unknown[]) => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, keyframes, expect: GUARD });
+    write([{ time: 2, value: { justification: "center" } }]);
+    expect(prop.numKeys).toBe(2);
+    expect(prop.keyValue(1)).toMatchObject({ text: "One", fontSize: 50, justification: 7413 });
+    expect(prop.keyValue(2)).toMatchObject({ text: "Two", fontSize: 90, justification: 7415 });
+    // A new key after them starts from the document held there (the "Two" key's), so a string keeps that style.
+    write([{ time: 3, value: "Drei" }]);
+    expect(prop.keyValue(3)).toMatchObject({ text: "Drei", fontSize: 90, justification: 7415 });
+    expect(prop.keyValue(1)).toMatchObject({ text: "One", fontSize: 50 });
   });
 
   /** ae_set_property over the real host code: the fake AE holds AE's numbers, as AE does. */

@@ -1841,8 +1841,10 @@
   // ---------- writes ----------
 
   // what names the value in refusals ("value", "keyframes[2].value"). Everything here that can refuse runs before
-  // the undo group: setProperty builds every value first.
-  function toPropValue(p, v, what) {
+  // the undo group: setProperty builds every value first. keyTime is given for a key: a Source Text value is then
+  // built on the document stored at the key's time, so the fields it leaves out keep that key's own text and style
+  // (p.value is the document at the current time, which would overwrite the key with the playhead's text).
+  function toPropValue(p, v, what, keyTime) {
     var vt = null;
     try { vt = p.propertyValueType; } catch (e0) {}
     if (vt === PropertyValueType.SHAPE && v && typeof v === "object" && !(typeof Shape !== "undefined" && v instanceof Shape)) {
@@ -1854,7 +1856,9 @@
     var isText = false;
     try { isText = (vt === PropertyValueType.TEXT_DOCUMENT); } catch (e1) {}
     if (!isText) return v;
-    var doc = p.value;
+    var doc;
+    if (typeof keyTime === "number") doc = p.valueAtTime(keyTime, true);
+    else doc = p.value;
     if (typeof v === "string") {
       doc.text = v;
       return doc;
@@ -1985,7 +1989,7 @@
         if (typeof kf.time !== "number" || isNaN(kf.time)) fail("bad_args", "keyframes[" + i + "].time must be a number of seconds.");
         checkNumericValue(p, kf.value, "keyframes[" + i + "].value");
         checkTextFont(p, kf.value, args);
-        preparedKeys.push(toPropValue(p, kf.value, "keyframes[" + i + "].value"));
+        preparedKeys.push(toPropValue(p, kf.value, "keyframes[" + i + "].value", kf.time));
       }
     }
     if (hasValue) {
