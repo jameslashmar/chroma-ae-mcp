@@ -664,7 +664,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       notes,
       next: missed.length
         ? `Not finished: call ae_track_edges again with track {track_id: "${out.track_id}"}, the returned corners and ref_time, and start ${resume}; then ae_screen_replace.`
-        : "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame.",
+        : "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame. Foreground parts already built on an insert written with the old track are copies of it: remove them (ae_screen_foreground remove: true) and build them again on the new insert; an ae_occluder_matte made with the old track is made again (replace_existing).",
     };
   });
 }

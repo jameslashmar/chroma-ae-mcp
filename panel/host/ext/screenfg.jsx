@@ -533,6 +533,87 @@
     return out;
   }
 
+  // What an earlier build copied from its insert: the AREA comp's layer, wrap OUT and wrap IN are duplicates of the
+  // insert made once, at the build, and a re-tune only sets their parameters. For each: its source, its span on this
+  // comp's time, and for wrap IN how far its pin corners and Position are from the insert's on the insert's frames (px).
+  // After a track fix (the insert re-keyed, or a new insert written) they keyed, matted and wrapped the old quad; and a
+  // second insert of the same name (a `range` write) took the first one's parts and switched its key off.
+  function partCopies(comp, ex, frames) {
+    var out = [];
+    var specs = [["wrap_in", ex.layers.wrap_in], ["wrap_out", ex.layers.wrap_out]];
+    for (var i = 0; i < specs.length; i++) {
+      var ref = specs[i][1];
+      var l = ref && !ref.many ? layerById(comp, ref.id) : null;
+      if (l) out.push({ part: specs[i][0], layer: l, offset: 0 });
+    }
+    var areaL = ex.layers.area && !ex.layers.area.many ? layerById(comp, ex.layers.area.id) : null;
+    var areaC = null;
+    try {
+      areaC = ex.comps.area ? app.project.itemByID(ex.comps.area.id) : null;
+    } catch (eA) {
+      areaC = null;
+    }
+    if (areaL && areaC && areaC instanceof CompItem && areaC.numLayers >= 1) out.push({ part: "area", layer: areaC.layer(1), offset: Number(areaL.startTime) || 0 });
+    var rows = [];
+    for (var k = 0; k < out.length; k++) {
+      var c = out[k];
+      var src = null;
+      try {
+        src = c.layer.source;
+      } catch (eS) {
+        src = null;
+      }
+      var row = { part: c.part, source_id: src ? src.id : null, in_point: c.offset + Number(c.layer.inPoint), out_point: c.offset + Number(c.layer.outPoint) };
+      var pin = c.part === "wrap_in" && frames.length ? pinOf(c.layer) : null;
+      if (pin) {
+        var props = pinCornerProps(pin.effect);
+        var pos = c.layer.property("ADBE Transform Group").property("ADBE Position");
+        var d = 0;
+        for (var f = 0; f < frames.length; f++) {
+          var t = frames[f].t;
+          for (var q = 0; q < props.length && q < frames[f].c.length; q++) {
+            var v = props[q].valueAtTime(t, false);
+            d = Math.max(d, Math.abs(Number(v[0]) - frames[f].c[q][0]), Math.abs(Number(v[1]) - frames[f].c[q][1]));
+          }
+          var pv = pos.valueAtTime(t, false);
+          d = Math.max(d, Math.abs(Number(pv[0]) - frames[f].p[0]), Math.abs(Number(pv[1]) - frames[f].p[1]));
+        }
+        row.pin_px = d;
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  // The layer directly above the insert that the insert mattes: ae_screen_replace's '<name> reflections' (a copy of the
+  // plate in Screen mode, the glass's glare). What crosses the screen goes above it. Null when there is none.
+  function glassOver(comp, ins) {
+    if (ins.index <= 1) return null;
+    var up = comp.layer(ins.index - 1);
+    var m = null;
+    try {
+      m = up.trackMatteLayer;
+    } catch (e) {
+      m = null;
+    }
+    return m && m.id === ins.id ? up : null;
+  }
+
+  // A layer of this comp, not a part, that shows `sourceId`: the insert the parts were copied from.
+  function ownerOf(comp, name, sourceId) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var l = comp.layer(i);
+      var s = null;
+      try {
+        s = l.source;
+      } catch (e) {
+        s = null;
+      }
+      if (s && s.id === sourceId && !ours(name, l)) return { index: l.index, id: l.id, name: l.name };
+    }
+    return null;
+  }
+
   // All five layers and three comps by their names: a set this tool made, even before parts were marked.
   function wholeSet(ex) {
     var all = ["key", "area", "wrap", "wrap_in", "wrap_out"];
@@ -671,6 +752,18 @@
     var lb = projectSetting("linearBlending");
     var ws = projectSetting("workingSpace");
     var lz = projectSetting("linearizeWorkingSpace");
+    // An earlier build's parts, and what they copied from their insert (this one, as it is now, or another).
+    var ex = existingParts(comp, name);
+    ex.copies = partCopies(comp, ex, frames);
+    ex.owner = null;
+    var insSrcId = src ? src.id : null;
+    for (var pc = 0; pc < ex.copies.length; pc++) {
+      var copySrc = ex.copies[pc].source_id;
+      if (copySrc !== null && copySrc !== insSrcId) {
+        ex.owner = ownerOf(comp, name, copySrc);
+        if (ex.owner) break;
+      }
+    }
     return {
       comp: {
         id: comp.id,
@@ -704,6 +797,7 @@
         out_point: ins.outPoint,
         source_kind: sourceKind(ins),
         source_pixel_aspect: srcPar,
+        source_id: src ? src.id : null,
         motion_blur: ins.motionBlur === true,
         opacity_keyed: opacityKeyed(ins),
         effects: effectList(ins),
@@ -722,7 +816,7 @@
       },
       plate: brief(plate),
       plate_has_keylight: keylightOnPlate,
-      existing: existingParts(comp, name)
+      existing: ex
     };
   };
 
@@ -789,6 +883,10 @@
       checkNumber(a.insert_mb.angle, 0, 720, "insert_mb.angle");
       checkNumber(a.insert_mb.phase, -360, 360, "insert_mb.phase");
     }
+    // ae_screen_replace's '<name> reflections' (the glass's glare, a plate copy in Screen mode the insert mattes) sits
+    // directly above the insert: the parts go above it, or the hand in front got the glare screened over it again.
+    var glass = glassOver(comp, ins);
+    var glassId = glass ? glass.id : null;
 
     return A.withUndo("ae_screen_foreground: build", function () {
       var madeLayers = [];
@@ -897,9 +995,10 @@
         wi.property("ADBE Transform Group").property("ADBE Opacity").setValue(0);
         wi.setTrackMatte(wrapLayer, TrackMatteType.LUMA);
 
-        // Order, top down: wrap IN, wrap OUT, WRAP, KEY, AREA, the insert.
+        // Order, top down: wrap IN, wrap OUT, WRAP, KEY, AREA, the insert's reflections (when it has them), the insert.
         ins = layerById(comp, a.insert.id);
-        areaLayer.moveBefore(ins);
+        var base = glassId !== null ? layerById(comp, glassId) : null;
+        areaLayer.moveBefore(base ? base : ins);
         keyLayer.moveBefore(areaLayer);
         wrapLayer.moveBefore(keyLayer);
         wo.moveBefore(wrapLayer);

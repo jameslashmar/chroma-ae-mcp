@@ -802,14 +802,24 @@ const SPREAD_FLAT = 0.18;
 const SPREAD_MIN_EDGES = 12;
 const SPREAD_MAX_EDGES = 600;
 
+/** How far edgeSpread reads either side of an edge, in grab px, for grabs of `scale` px per comp px: SPREAD_REACH comp px, at least 4 grab px. */
+export function spreadReachPx(scale = 1): number {
+  return Math.max(4, Math.round(SPREAD_REACH * (scale > 0 ? scale : 1)));
+}
+
 /**
  * The blur of a region as a Gaussian sigma (px), from its edges, not its texture: at each clean step edge under the
  * mask (a gradient maximum across the edge, a step of SPREAD_MIN_STEP or more, both sides flat), the profile across it
  * from one flat side to the other, and the distance between its 10% and 90% points over 2.563 (a step blurred by a
  * Gaussian). The median over the edges; null with fewer than SPREAD_MIN_EDGES. Texture energy compared two different
  * surfaces: a licence plate's sharp print against the glossy body round it read as a plate 7 px too sharp.
+ *
+ * `scale`: the grab's px per comp px. The profile reaches SPREAD_REACH comp px (at least 4 grab px): at a fixed 7 grab px,
+ * a half-size grab needed edges 14 comp px apart and read none where a full-size one read them.
+ * `within`: a profile that leaves it is not read (the patch: past its edge the profile runs over the seam into the
+ * plate, where a level step made a sharp patch's edge read 2 px soft).
  */
-export function edgeSpread(gray: GrayImage, mask: ArrayLike<number>): { sigma: number | null; edges: number } {
+export function edgeSpread(gray: GrayImage, mask: ArrayLike<number>, o: { scale?: number; within?: ArrayLike<number> } = {}): { sigma: number | null; edges: number } {
   const { width: w, height: h, data } = gray;
   const gx = new Float32Array(w * h);
   const gy = new Float32Array(w * h);
@@ -840,7 +850,8 @@ export function edgeSpread(gray: GrayImage, mask: ArrayLike<number>): { sigma: n
     const k = y0 * w + x0;
     return (data[k] * (1 - fx) + data[k + 1] * fx) * (1 - fy) + (data[k + w] * (1 - fx) + data[k + w + 1] * fx) * fy;
   };
-  const R = SPREAD_REACH;
+  const R = spreadReachPx(o.scale);
+  const within = o.within;
   const cand: number[] = [];
   for (let y = R + 1; y < h - R - 1; y++) {
     for (let x = R + 1; x < w - R - 1; x++) {
@@ -867,10 +878,22 @@ export function edgeSpread(gray: GrayImage, mask: ArrayLike<number>): { sigma: n
     const y = (k - x) / w;
     const nx = gx[k] / mag[k];
     const ny = gy[k] / mag[k];
+    let leaves = false;
     for (let s = 0; s < steps; s++) {
       const t = (s - 2 * R) / 2;
-      prof[s] = sample(x + t * nx, y + t * ny);
+      const u = x + t * nx;
+      const v = y + t * ny;
+      if (within) {
+        const ui = Math.round(u);
+        const vi = Math.round(v);
+        if (ui < 0 || vi < 0 || ui >= w || vi >= h || !(within[vi * w + ui] >= 0.5)) {
+          leaves = true;
+          break;
+        }
+      }
+      prof[s] = sample(u, v);
     }
+    if (leaves) continue;
     // The two flat sides: the outer 2 px each way.
     const side = 4;
     let lo = 0;

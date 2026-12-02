@@ -315,7 +315,7 @@ async function trackJoin(ctx: ToolContext, args: AeTrackJoinArgs): Promise<Recor
       ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r4(f.frame / fps), kind: f.kind, px: r2(f.px), limit_px: r2(f.limit_px) })) } }
       : {}),
     notes,
-    next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time.",
+    next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time. Foreground parts already built on the insert are copies of it as it was: remove them (ae_screen_foreground remove: true) and build them again; an ae_occluder_matte made with the old track is made again (replace_existing).",
   };
 }
 

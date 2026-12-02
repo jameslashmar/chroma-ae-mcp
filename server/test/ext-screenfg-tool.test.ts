@@ -117,6 +117,9 @@ interface FakeOpts {
   projectPath?: string;
   /** Parts already there: all, some (marked as this tool's), or only a comp and layer of the user's with the KEY's name. */
   existing?: "all" | "some" | "foreign";
+  /** What the earlier parts copied from their insert (their source, span and pin against the insert now), and the layer they were copied from when it is not this insert. */
+  copies?: Array<Record<string, unknown>>;
+  owner?: { index: number; id: number; name: string } | null;
   info?: Record<string, any>;
   insert?: Record<string, any>;
   failRenders?: boolean;
@@ -218,6 +221,8 @@ function fakeAe(opts: FakeOpts = {}) {
             wrap_out: { index: 2, id: IDS.wrap_out, marked: true },
           },
           comps: { key: { id: IDS.key, marked: true }, area: { id: IDS.area, marked: true }, wrap: { id: IDS.wrap, marked: true } },
+          ...(opts.copies ? { copies: opts.copies } : {}),
+          ...(opts.owner !== undefined ? { owner: opts.owner } : {}),
         }
       : { layers: { key: null, area: null, wrap: null, wrap_in: null, wrap_out: null }, comps: { key: null, area: null, wrap: null } };
   const host = new PanelHost({
@@ -671,6 +676,42 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     const some = await run({ remove: true }, fakeAe({ existing: "all", kept }));
     expect(some.out.kept_comps).toEqual(kept);
     expect(some.out.notes.join(" ")).toMatch(/'Phone KEY', 'Phone AREA' stayed in the project: other comps still use them \(Main 2\)/);
+  });
+
+  // What the parts copied from the insert at the build (the insert's source is comp 40 here).
+  const copy = (part: string, o: Record<string, unknown> = {}) => ({ part, source_id: 40, in_point: 0, out_point: 1, ...(part === "wrap_in" ? { pin_px: 0 } : {}), ...o });
+  const inSync = [copy("wrap_in"), copy("wrap_out"), copy("area")];
+
+  it("re-tunes only parts that are this insert's copies as it is now", async () => {
+    const same = await run({}, fakeAe({ existing: "all", insert: { source_id: 40 }, copies: inSync }));
+    expect(same.out.mode).toBe("retuned");
+    // The track fixed and applied again (its pin moved 20 px), or the insert re-trimmed: the AREA and wraps are on
+    // the old quad, and a re-tune only sets their parameters.
+    for (const [copies, msg] of [
+      [[copy("wrap_in", { pin_px: 20 }), copy("wrap_out"), copy("area")], /pin corners or Position moved by up to 20 px/],
+      [[copy("wrap_in"), copy("wrap_out", { out_point: 0.6 }), copy("area", { out_point: 0.6 })], /it runs 0-1 s, its copies 0-0.6 s/],
+      [[copy("wrap_in", { source_id: 39 }), copy("wrap_out", { source_id: 39 }), copy("area", { source_id: 39 })], /copied from another source/],
+    ] as Array<[Array<Record<string, unknown>>, RegExp]>) {
+      const { out, ae } = await run({}, fakeAe({ existing: "all", insert: { source_id: 40 }, copies }));
+      expect(out.ok).toBe(false);
+      expect(out.message).toMatch(msg);
+      expect(out.message).toMatch(/call with remove: true, then again/i);
+      expect(ae.fns()).not.toContain("screenfgApply");
+      // Taking them out is still allowed.
+      const gone = await run({ remove: true }, fakeAe({ existing: "all", insert: { source_id: 40 }, copies }));
+      expect(gone.out).toMatchObject({ ok: true, removed_parts: true });
+    }
+  });
+
+  it("neither re-tunes nor removes the parts of another insert of the same name (a second `range` write)", async () => {
+    const theirs = [copy("wrap_in", { source_id: 39 }), copy("wrap_out", { source_id: 39 }), copy("area", { source_id: 39 })];
+    const owner = { index: 8, id: 77, name: "Phone INSERT" };
+    for (const extra of [{}, { remove: true }]) {
+      const { out, ae } = await run(extra, fakeAe({ existing: "all", insert: { source_id: 40 }, copies: theirs, owner }));
+      expect(out.ok).toBe(false);
+      expect(out.message).toMatch(/built for another insert layer here \("Phone INSERT", layer 8, id 77\).*another `name` \("Phone 2"\)/);
+      expect(ae.fns()).not.toContain("screenfgApply");
+    }
   });
 
   it("refuses before writing: no plate, a locked insert, a plate with Keylight, half an earlier build, a keyframed opacity", async () => {

@@ -9,7 +9,8 @@
 //   '<name> MATTE', a copy of the plate as '<name> FG' directly above the insert (luma-matted by it), and the soft
 //   edge (RGBA, straight alpha) as '<name> EDGE' above them; with a reflections sequence, '<name> REFLECTIONS'
 //   in Add mode directly above the insert, under the FG; with replace_existing, the earlier layers (and their
-//   sequence items) go first
+//   sequence items) go first. When ae_screen_replace put its reflections layer on the insert (matted by it), the set
+//   goes directly above that instead.
 //
 // Rules:
 // - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
@@ -90,8 +91,65 @@
     return null;
   }
 
+  // The layer directly above the insert that the insert mattes: ae_screen_replace's '<name> reflections' (a copy of the
+  // plate in Screen mode, the glass's glare). What passes in front goes above it, or the glare was screened over the
+  // person a second time. Null when there is none.
+  function glassOver(comp, ins) {
+    if (!ins || ins.index <= 1) return null;
+    var up = comp.layer(ins.index - 1);
+    var m = null;
+    try {
+      m = up.trackMatteLayer;
+    } catch (e) {
+      m = null;
+    }
+    return m && m.id === ins.id ? up : null;
+  }
+
   function isNum(v) {
     return typeof v === "number" && isFinite(v);
+  }
+
+  // What occluderApply makes carries a comment (the timeline's and the Project panel's Comment column): its layers
+  // name the insert they were made for, its sequences say they are this tool's. replace_existing takes away only
+  // those, never a layer that only has a set's name (ae_matte's '<target> MATTE', another insert's set) or its item.
+  var LAYER_MARK = "Chroma AE MCP: ae_occluder_matte, insert ";
+  var ITEM_MARK = "Chroma AE MCP: ae_occluder_matte sequence";
+
+  function commentOf(x) {
+    try {
+      return String(x.comment);
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function setComment(x, text) {
+    try {
+      x.comment = text;
+    } catch (e) {}
+  }
+
+  // The earlier set's layers by name, and the names of those that are not an earlier set made for this insert: a
+  // layer made by this tool (its mark) for this insert (the id in its mark, or the set sits on the insert as built:
+  // the FG, or the REFLECTIONS under it, directly on `base`). Without `insert` only the mark is checked.
+  function earlierSet(comp, name, insert, base) {
+    var s = { fg: layerByName(comp, name + " FG"), mt: layerByName(comp, name + " MATTE"), ed: layerByName(comp, name + " EDGE"), rf: layerByName(comp, name + " REFLECTIONS"), foreign: [] };
+    var onBase = false;
+    if (base) {
+      if (s.fg && s.fg.index === base.index - 1) onBase = true;
+      if (s.fg && s.rf && s.rf.index === base.index - 1 && s.fg.index === s.rf.index - 1) onBase = true;
+    }
+    var all = [s.fg, s.mt, s.ed, s.rf];
+    for (var i = 0; i < all.length; i++) {
+      var l = all[i];
+      if (!l) continue;
+      var c = commentOf(l);
+      var made = c.indexOf(LAYER_MARK) === 0;
+      var forThis = !insert || onBase || c === LAYER_MARK + insert.id;
+      if (!made || !forThis) s.foreign.push(l.name);
+    }
+    return s;
   }
 
   function describe(comp, name) {
@@ -239,6 +297,13 @@
     d.num_layers = comp.numLayers;
     var ins = args.insert_id !== undefined && args.insert_id !== null ? layerById(comp, args.insert_id) : null;
     d.insert_index = ins ? ins.index : null;
+    // What the set sits directly on: the insert, or the reflections layer ae_screen_replace put on it.
+    var glassR = glassOver(comp, ins);
+    d.base_index = glassR ? glassR.index : d.insert_index;
+    d.screen_reflections = glassR ? { index: glassR.index, id: glassR.id, name: glassR.name } : null;
+    // Layers with a set's name that an earlier call did not make for this insert: replace_existing leaves them, so the
+    // call is refused (another name).
+    d.foreign = earlierSet(comp, String(args.name), ins, glassR ? glassR : ins).foreign;
     if (args.plate) {
       try {
         var pl = findLayer(comp, args.plate);
@@ -279,10 +344,17 @@
       if (!reflFirst.exists) fail("not_found", "The first reflections frame is not on disk: " + args.reflections_first_file);
       if (typeof BlendingMode === "undefined" || BlendingMode.ADD === undefined) fail("bad_args", "This AE has no BlendingMode.ADD.");
     }
-    var oldFg = layerByName(comp, name + " FG");
-    var oldMt = layerByName(comp, name + " MATTE");
-    var oldEd = layerByName(comp, name + " EDGE");
-    var oldRf = layerByName(comp, name + " REFLECTIONS");
+    // The set goes directly on the insert, or on the reflections layer ae_screen_replace put on it.
+    var glass = glassOver(comp, insert);
+    var base = glass ? glass : insert;
+    var earlier = earlierSet(comp, name, insert, base);
+    var oldFg = earlier.fg;
+    var oldMt = earlier.mt;
+    var oldEd = earlier.ed;
+    var oldRf = earlier.rf;
+    // Only what an earlier call made for this insert is replaced: a layer that only has the name (ae_matte's
+    // '<target> MATTE', a set made for another insert of the same name) stays, and so the call cannot go on.
+    if (earlier.foreign.length) fail("bad_args", "'" + earlier.foreign[0] + "' is in the way: it has the name of a layer of this set but was not made by ae_occluder_matte for this insert (" + earlier.foreign.join(", ") + "): another tool's or the user's layer, a set made for another insert, or one made before sets were marked (delete that by hand). Pass another name.");
     if ((oldFg || oldMt || oldEd || oldRf) && args.replace_existing !== true) fail("bad_args", "A '" + name + " FG', '" + name + " MATTE', '" + name + " EDGE' or '" + name + " REFLECTIONS' layer is already in the comp: pass replace_existing, or another name.");
     if (oldFg && oldFg.locked) fail("bad_args", "'" + oldFg.name + "' is locked.");
     if (oldMt && oldMt.locked) fail("bad_args", "'" + oldMt.name + "' is locked.");
@@ -291,12 +363,12 @@
     var result = null;
     A.withUndo("Chroma AE MCP: occluder matte", function () {
       var removedItems = [];
-      // The earlier sequences go too when nothing else uses them.
+      // The earlier sequences go too when nothing else uses them, and only this tool's.
       var dropLayer = function (l) {
         if (!l) return;
         var src = l.source;
         l.remove();
-        if (src && src instanceof FootageItem && src.usedIn && src.usedIn.length === 0) {
+        if (src && src instanceof FootageItem && commentOf(src) === ITEM_MARK && src.usedIn && src.usedIn.length === 0) {
           removedItems.push(src.name);
           src.remove();
         }
@@ -320,7 +392,7 @@
           refl.name = name + " REFLECTIONS";
           refl.startTime = args.start_time;
           refl.blendingMode = BlendingMode.ADD;
-          refl.moveBefore(insert);
+          refl.moveBefore(base);
         }
         seq = importSequence(first, args.fps, args.pixel_aspect, false);
         made.push(seq);
@@ -333,7 +405,7 @@
         made.push(fg);
         fg.name = name + " FG";
         fg.enabled = true;
-        fg.moveBefore(refl ? refl : insert);
+        fg.moveBefore(refl ? refl : base);
         mt.moveBefore(fg);
         fg.setTrackMatte(mt, TrackMatteType.LUMA);
         mt.enabled = false;
@@ -346,6 +418,19 @@
           edge.name = name + " EDGE";
           edge.startTime = args.start_time;
           edge.moveBefore(mt);
+        }
+        // Marked as this tool's: the layers with the insert they were made for, the sequences as its own.
+        var layerMark = LAYER_MARK + insert.id;
+        setComment(fg, layerMark);
+        setComment(mt, layerMark);
+        setComment(seq, ITEM_MARK);
+        if (edge) {
+          setComment(edge, layerMark);
+          setComment(eseq, ITEM_MARK);
+        }
+        if (refl) {
+          setComment(refl, layerMark);
+          setComment(rseq, ITEM_MARK);
         }
         // The new set is in: the earlier one goes.
         dropLayer(oldEd);
