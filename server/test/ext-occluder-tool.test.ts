@@ -256,6 +256,9 @@ interface FakeOpts {
   failApply?: boolean;
   /** The host refuses the write before its undo group (nothing changed). */
   refuseApply?: boolean;
+  /** The plate layer is locked; the earlier set's EDGE is locked. */
+  lockedPlate?: boolean;
+  lockedEarlier?: boolean;
   /** The surface stands still (the figure still crosses it). */
   still?: boolean;
   /** The surface alone, sliding this many px a frame: nothing in front. */
@@ -304,7 +307,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       return {
         fg: { index: 3, id: earlierIds.fg, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: earlierIds.matte },
         matte: { index: 2, id: earlierIds.matte, name: "New side occluder MATTE", enabled: false },
-        edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, locked: !!opts.lockedEarlier, frames: 10 },
         reflections: { index: 4, id: earlierIds.reflections, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
         sequence: { id: 6, frames: 10, file: opts.earlierFile ?? null },
         num_layers: 6,
@@ -335,7 +338,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       if (fn === "patchfitInfo") return ok(info());
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
       if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
-      if (fn === "occluderRead") return ok(read());
+      if (fn === "occluderRead") return ok({ ...read(), ...(args.plate ? { plate: { index: earlierIds ? 6 : 2, id: 101, name: "Plate", locked: !!opts.lockedPlate } } : {}) });
       if (fn === "occluderProbeBegin") {
         if (opts.failProbe) throw new Error("import refused");
         return ok({ comp_id: PROBE_COMP, item_id: 951 });
@@ -573,6 +576,19 @@ describe("ae_occluder_matte", () => {
     expect(fs.readFileSync(path.join(plates, "Plate_f0012.png"), "utf8")).toBe("painted");
   });
 
+  it("a locked plate, or a locked layer of the set it replaces, is refused before anything is rendered", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    for (const [opts, extra, what] of [[{ lockedPlate: true }, {}, /plate layer "Plate" is locked/], [{ earlier: true, lockedEarlier: true }, { replace_existing: true }, /'New side occluder EDGE' is locked/]] as const) {
+      const ae = fakeAe(proj, opts);
+      const out = (await tool.handler(argsFor(proj, extra), ae.ctx)) as Out;
+      expect(out).toMatchObject({ ok: false, error: "refused" });
+      expect(out.message).toMatch(what);
+      for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
+      expect(ae.calls.find((c) => c.fn === "occluderRead")!.args.plate).toEqual({ id: 101 });
+    }
+  });
+
   it("behind glass: the fixed letter stays in front and the sliding reflection goes over the insert in Add mode", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
@@ -671,7 +687,7 @@ describe("occluder.jsx", () => {
     fs.writeFileSync(first, "x");
     fs.writeFileSync(edgeFirst, "x");
     fs.writeFileSync(reflFirst, "x");
-    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst };
+    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst, undo: h.undo };
   }
   const applyArgs = (s: ReturnType<typeof scene>, extra: Record<string, unknown> = {}) => ({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" }, insert: { id: s.insert.id }, first_file: s.first, edge_first_file: s.edgeFirst, fps: FPS, start_time: 0, pixel_aspect: 1, frames: 10, replace_existing: false, expect: { project_path: "<unsaved>" }, ...extra });
 
@@ -727,6 +743,35 @@ describe("occluder.jsx", () => {
     expect(() => s.A.occluderApply(applyArgs(s, { insert: { id: 9999 } }))).toThrow(/insert layer/);
     expect(() => s.A.occluderApply(applyArgs(s, { fps: 0 }))).toThrow(/fps/);
     expect(s.comp.stack.length).toBe(2);
+  });
+
+  it("refuses a locked plate before its undo group", () => {
+    const s = scene();
+    s.plateLayer.locked = true;
+    expect(() => s.A.occluderApply(applyArgs(s))).toThrow(/plate layer "Plate" is locked/);
+    expect(s.undo.begun).toBe(0);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["New side INSERT", "Plate"]);
+    // the read reports it, and a plate selector that finds nothing, without failing
+    const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" } });
+    expect(d.plate).toMatchObject({ name: "Plate", locked: true });
+    const none = s.A.occluderRead({ comp_id: s.comp.id, name: "W", plate: { name: "Nope" } });
+    expect(none.plate).toBeNull();
+    expect(none.plate_error).toMatch(/No layer named "Nope"/);
+  });
+
+  it("a step that throws part-way takes back what the call made: the comp is as it was, the earlier set included", () => {
+    const s = scene();
+    s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst }));
+    const names = s.comp.stack.map((l: FakeLayer) => l.name);
+    const items = s.project.all.map((it: any) => it.name);
+    // AE refuses a write to a layer, as it does on a locked one: here the plate's copy.
+    (s.plateLayer as any).duplicate = () => {
+      throw new Error('Can\'t call method "duplicate" of layer "Plate" because the layer is locked.');
+    };
+    expect(() => s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst, replace_existing: true }))).toThrow(/duplicate/);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(names);
+    expect(s.project.all.map((it: any) => it.name)).toEqual(items);
+    expect(s.A.occluderRead({ comp_id: s.comp.id, name: "W" }).fg.matte_layer_id).toBe(s.comp.stack[1].id);
   });
 
   it("the import probe makes a comp of the image's size and removes only its own items", () => {

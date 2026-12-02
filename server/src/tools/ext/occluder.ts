@@ -646,12 +646,18 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
         if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
-        const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
-        // An earlier set is replaced only when asked, and that is known now, before minutes of rendering (the write
-        // refuses it too).
-        if ((earlier.fg || earlier.matte || earlier.edge || earlier.reflections) && !args.replace_existing) {
+        const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id, plate: args.plate });
+        // What the write would refuse is known now, before minutes of rendering (the write refuses it too): a plate
+        // that is not there or is locked (its copy could not be renamed, moved or matted), and an earlier set that is
+        // not to be replaced, or is locked.
+        if (earlier.plate === null) throw new PlanarError("not_found", `The plate: ${earlier.plate_error ?? "no such layer"}.`);
+        if (earlier.plate?.locked) throw new PlanarError("refused", `The plate layer "${earlier.plate.name}" is locked: unlock it first.`);
+        const old = [earlier.fg, earlier.matte, earlier.edge, earlier.reflections].filter((l): l is NonNullable<typeof l> => !!l);
+        if (old.length && !args.replace_existing) {
           throw new PlanarError("bad_args", `A '${name} FG', '${name} MATTE', '${name} EDGE' or '${name} REFLECTIONS' layer is already in the comp: pass replace_existing, or another name.`);
         }
+        const lockedOld = old.find((l) => l.locked === true);
+        if (lockedOld) throw new PlanarError("refused", `'${lockedOld.name}' is locked: unlock it to replace it.`);
         // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out,
         // and the reflections (on, in Add mode) would be measured as part of the surface (twice as bright on a re-run).
         const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id].filter((v): v is number => typeof v === "number");
@@ -982,13 +988,16 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
 }
 
 interface OccluderRead {
-  fg: { index: number; id: number; name: string; enabled: boolean; track_matte_type: number; matte_layer_id: number | null } | null;
-  matte: { index: number; id: number; name: string; enabled: boolean } | null;
-  edge?: { index: number; id: number; name: string; enabled: boolean; frames?: number | null } | null;
-  reflections?: { index: number; id: number; name: string; enabled: boolean; blending?: number | null; frames?: number | null } | null;
+  fg: { index: number; id: number; name: string; enabled: boolean; locked?: boolean; track_matte_type: number; matte_layer_id: number | null } | null;
+  matte: { index: number; id: number; name: string; enabled: boolean; locked?: boolean } | null;
+  edge?: { index: number; id: number; name: string; enabled: boolean; locked?: boolean; frames?: number | null } | null;
+  reflections?: { index: number; id: number; name: string; enabled: boolean; locked?: boolean; blending?: number | null; frames?: number | null } | null;
   /** The MATTE's sequence: `file` is its first frame on disk. */
   sequence: { id: number; frames: number | null; file?: string | null } | null;
   insert_index?: number | null;
+  /** Asked with `plate`: the plate layer, or null (and plate_error) when the selector finds none. */
+  plate?: { index: number; id: number; name: string; locked: boolean } | null;
+  plate_error?: string;
 }
 
 interface OccluderWritten extends Record<string, unknown> {
