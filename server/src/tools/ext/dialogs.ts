@@ -414,9 +414,19 @@ export function normalizeOcrLabel(name: string): string {
 const CANCEL_LIKE = /^(cancel|no|close)$/;
 const OK_LIKE = /^(ok|yes|continue)$/;
 
-/** The label the way ae-dialogs.ps1 (Get-NormalizedLabel) compares it: lower-case, 0 read as o, anything but letters and spaces dropped. */
-function psLabel(name: string): string {
-  return (name ?? "").trim().toLowerCase().replace(/0/g, "o").replace(/[^a-z ]/g, "").trim();
+/**
+ * A button label the way two reads of it are compared: NFKC, lower case, 0 read as o (OCR's misread of OK), and only
+ * the letters, marks and digits of any script ("Don't Save", "dont save" and "DON'T SAVE" are one label; "キャンセル"
+ * and "保存" stay apart). A label with no letter or digit has the key "" and matches nothing.
+ */
+export function labelKey(name: string): string {
+  return (name ?? "").normalize("NFKC").toLowerCase().replace(/0/g, "o").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+}
+
+/** Per button: its key is not "" and no other button on the row has it (otherwise which one is meant is not certain). */
+function distinctKeys(buttons: DialogButton[]): boolean[] {
+  const keys = buttons.map((b) => labelKey(b.name));
+  return keys.map((k) => k !== "" && keys.indexOf(k) === keys.lastIndexOf(k));
 }
 
 /**
@@ -424,16 +434,18 @@ function psLabel(name: string): string {
  * sent as Escape; the DEFAULT button (outlined, `default: true`) or a lone button is sent as Enter when
  * it is OK/Yes/Continue; any other button whose label was read on its pill (`box`) is clicked there.
  * Without boxes (no screenshot) a dialog whose default could not be identified can only be cancelled.
+ * A label with no letter or digit, or one that reads the same as another button's, is never answerable.
  */
 export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
-  const labels = buttons.map((b) => psLabel(b.name));
+  const labels = buttons.map((b) => labelKey(b.name));
+  const distinct = distinctKeys(buttons);
   const answerable: string[] = [];
   const viaEscape: string[] = [];
   let viaEnter: string | null = null;
   const hasCancel = labels.includes("cancel");
   for (let i = 0; i < labels.length; i++) {
     // Escape answers Cancel: with a Cancel on the row, No and Close would be reported pressed but Cancel would be.
-    if (CANCEL_LIKE.test(labels[i]) && (labels[i] === "cancel" || !hasCancel)) {
+    if (distinct[i] && CANCEL_LIKE.test(labels[i]) && (labels[i] === "cancel" || !hasCancel)) {
       answerable.push(normalizeOcrLabel(buttons[i].name));
       viaEscape.push(normalizeOcrLabel(buttons[i].name));
     }
@@ -441,7 +453,7 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
   let defaultIdx = buttons.findIndex((b) => b.default === true);
   if (defaultIdx === -1 && buttons.length === 1 && buttons[0].default === undefined) defaultIdx = 0;
   const defaultName = defaultIdx >= 0 ? normalizeOcrLabel(buttons[defaultIdx].name) : null;
-  if (defaultIdx >= 0 && OK_LIKE.test(labels[defaultIdx])) {
+  if (defaultIdx >= 0 && distinct[defaultIdx] && OK_LIKE.test(labels[defaultIdx])) {
     answerable.push(normalizeOcrLabel(buttons[defaultIdx].name));
     viaEnter = normalizeOcrLabel(buttons[defaultIdx].name);
   }
@@ -449,7 +461,7 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
   const viaClick: string[] = [];
   for (let i = 0; i < buttons.length; i++) {
     const name = normalizeOcrLabel(buttons[i].name);
-    if (buttons[i].box && !answerable.includes(name)) {
+    if (distinct[i] && buttons[i].box && !answerable.includes(name)) {
       answerable.push(name);
       viaClick.push(name);
     }
@@ -496,7 +508,7 @@ export function unattendedAnswers(buttons: DialogButton[]): UnattendedAnswers {
 /** What the buttons of a listed dialog say about it (advisory). */
 export function dialogKind(buttons: DialogButton[], checkboxes: DialogCheckbox[]): DialogKind {
   if (buttons.some((b) => DESTRUCTIVE_BUTTON_PATTERN.test(b.name ?? ""))) return "destructive";
-  if (buttons.length === 1 && checkboxes.length === 0 && OK_LIKE.test(psLabel(buttons[0].name))) return "info";
+  if (buttons.length === 1 && checkboxes.length === 0 && OK_LIKE.test(labelKey(buttons[0].name))) return "info";
   return "question";
 }
 
@@ -1101,14 +1113,14 @@ export const AeDialogRespondSchema = z.object({
 
 
 type PaintedDecision =
-  | { action: "escape" | "enter"; pressed: string }
-  | { action: "click"; pressed: string; x: number; y: number }
+  | { action: "escape" | "enter"; pressed: string; index: number }
+  | { action: "click"; pressed: string; index: number; x: number; y: number }
   | { action: "refuse"; error: "button_not_default" | "button_not_answerable"; message: string };
 
 /** The middle of a button's label: where the click goes. */
-function clickOf(b: DialogButton): PaintedDecision | null {
+function clickOf(b: DialogButton, index: number): PaintedDecision | null {
   if (!b.box) return null;
-  return { action: "click", pressed: b.name, x: Math.round(b.box.x + b.box.w / 2), y: Math.round(b.box.y + b.box.h / 2) };
+  return { action: "click", pressed: b.name, index, x: Math.round(b.box.x + b.box.w / 2), y: Math.round(b.box.y + b.box.h / 2) };
 }
 
 /**
@@ -1116,26 +1128,45 @@ function clickOf(b: DialogButton): PaintedDecision | null {
  * Cancel/No/Close (when that label is on the dialog), Enter for the default button when it is
  * OK/Yes/Continue (the default is the outlined or filled one, or the lone button), and a click on the
  * label for any other button read on its pill. Anything else is refused, and a refusal says whether the
- * dialog's default is known.
+ * dialog's default is known. `want` must match exactly one button by labelKey: a request with no letter or
+ * digit, or one that two buttons read as, is refused, never sent to whichever button comes first.
  */
 export function decidePaintedKey(buttons: DialogButton[], want: string): PaintedDecision {
-  const wantL = psLabel(want);
-  const idx = buttons.findIndex((b) => psLabel(b.name) === wantL);
-  if (idx === -1) {
-    const names = buttons.map((b) => b.name);
+  const wantL = labelKey(want);
+  const names = buttons.map((b) => b.name);
+  const read = names.length > 0 ? names.map((n) => `"${n}"`).join(", ") : "none";
+  if (wantL === "") {
+    return {
+      action: "refuse",
+      error: "button_not_answerable",
+      message: `"${want}" was NOT pressed: it has no letter or digit to compare with the labels read on the dialog (read: ${read}). Name the button as ae_dialogs lists it, or ask the user to answer it.`,
+    };
+  }
+  const hits = buttons.flatMap((b, i) => (labelKey(b.name) === wantL ? [i] : []));
+  if (hits.length === 0) {
     return {
       action: "refuse",
       error: "button_not_answerable",
       message:
-        `"${want}" was NOT pressed: no button with that label was found on the dialog (read: ${names.length > 0 ? names.map((n) => `"${n}"`).join(", ") : "none"}). ` +
+        `"${want}" was NOT pressed: no button with that label was found on the dialog (read: ${read}). ` +
         "AE painted this dialog itself: ask the user to answer it.",
     };
   }
+  if (hits.length > 1) {
+    return {
+      action: "refuse",
+      error: "button_not_answerable",
+      message:
+        `"${want}" was NOT pressed: ${hits.length} buttons on the dialog read the same (${hits.map((i) => `"${names[i]}"`).join(", ")}), ` +
+        "so which one is meant is not certain. Ask the user to click it in After Effects.",
+    };
+  }
+  const idx = hits[0];
   const found = buttons[idx];
   if (CANCEL_LIKE.test(wantL)) {
     // Escape answers Cancel. "No" or "Close" next to a Cancel would report pressed:"No" while Cancel was answered: it is clicked instead.
-    if (wantL !== "cancel" && buttons.some((b) => psLabel(b.name) === "cancel")) {
-      const click = clickOf(found);
+    if (wantL !== "cancel" && buttons.some((b) => labelKey(b.name) === "cancel")) {
+      const click = clickOf(found, idx);
       if (click) return click;
       return {
         action: "refuse",
@@ -1145,13 +1176,13 @@ export function decidePaintedKey(buttons: DialogButton[], want: string): Painted
           "Ask the user to click it.",
       };
     }
-    return { action: "escape", pressed: found.name };
+    return { action: "escape", pressed: found.name, index: idx };
   }
 
   let defaultIdx = buttons.findIndex((b) => b.default === true);
   if (defaultIdx === -1 && buttons.length === 1 && buttons[0].default === undefined) defaultIdx = 0;
-  if (defaultIdx === idx && OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name };
-  const click = clickOf(found);
+  if (defaultIdx === idx && OK_LIKE.test(wantL)) return { action: "enter", pressed: found.name, index: idx };
+  const click = clickOf(found, idx);
   if (click) return click;
   if (defaultIdx === idx) {
     return {
@@ -1228,7 +1259,7 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
     const buttonCount = meta?.buttons ? meta.buttons.split("|").length : 0;
     if (
       buttonCount > 1 &&
-      OK_LIKE.test(psLabel(args.button)) &&
+      OK_LIKE.test(labelKey(args.button)) &&
       DESTRUCTIVE_BODY_PATTERN.test(meta?.text ?? "") &&
       !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
     ) {
@@ -1271,7 +1302,7 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
             refuse("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
           } else {
             shown = d;
-            const cancelOnly = psLabel(args.button) === "cancel";
+            const cancelOnly = labelKey(args.button) === "cancel";
             const sameText = textKey(d.text, cancelOnly) === textKey(seen.text, cancelOnly);
             if (
               d.title !== seen.title ||
@@ -1301,7 +1332,7 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
               } else if (decision.action === "click" && !d.window_rect) {
                 refuse("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
               } else if (
-                (decision.action === "enter" || (decision.action === "click" && OK_LIKE.test(psLabel(args.button)))) &&
+                (decision.action === "enter" || (decision.action === "click" && OK_LIKE.test(labelKey(args.button)))) &&
                 (d.buttons.length > 1 || d.other_pill_unread === true) &&
                 DESTRUCTIVE_BODY_PATTERN.test(d.text) &&
                 !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
@@ -1396,7 +1427,7 @@ export const dialogsTools: ToolDefinition<any>[] = [
   {
     name: "ae_dialogs",
     description:
-      "READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE's blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: \"ocr\"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source \"ring\", \"fill\" or \"only_button\"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27's white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked). Look at the screenshot when in doubt. " +
+      "READ-ONLY. Lists modal/popup dialogs currently open in After Effects from outside AE's blocked ExtendScript thread (Windows: UI Automation; macOS: System Events, which needs Accessibility permission for After Effects and gives no screenshots), returning handle, title, class, text, buttons, checkboxes, boundingRect, screenshot path (in dialogs/ in the data folder (ae_status: state_dir)), first_seen, caused_by_op and kind (info: one OK button, nothing to decide; question; destructive: a button that loses work; advisory only). AE paints many dialogs itself, so UI Automation sees no text or buttons in them; then text and button labels come from OCR of the screenshot (text_source: \"ocr\"; the usual misread 0K is corrected to OK and the original kept as raw_name, other misreads are possible). The button row is the bottom row of the dialog only (a wrapped last line of the message is never a button) and the DEFAULT button is the one outlined in blue (AE 26) or filled in blue (AE 27) (buttons[].default, default_button, default_source \"ring\", \"fill\" or \"only_button\"; null when none was found). The button row is also read on its own, as it is and inverted, because AE 27's white-on-blue OK is missed in the whole window. For those dialogs `unattended` lists the buttons ae_dialog_respond can press: Cancel/No/Close, the default button when it is OK/Yes/Continue, and every other button whose label was read on its pill (buttons[].box, where it is clicked); two buttons that read the same, or a label with no letter or digit, are never listed there. Look at the screenshot when in doubt. " +
       JAY_DIALOG_RULES +
       " " +
       AGENT_SAFETY_GUIDANCE,
@@ -1420,7 +1451,7 @@ export const dialogsTools: ToolDefinition<any>[] = [
   {
     name: "ae_dialog_respond",
     description:
-      "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " +
+      "Responds to an open After Effects modal dialog by its handle using Windows UI Automation, or on macOS the button's AXPress through System Events (never brings windows to the foreground or moves the mouse; on macOS the handle is window index * 100 + sheet index and the dialog's title must be unchanged). For AE-painted dialogs (OCR buttons), without focusing AE or moving the mouse: Cancel/No/Close is sent as Escape, the DEFAULT button (outlined or filled in blue, see default_button in ae_dialogs; a lone button is its own default) as Enter when it is OK/Yes/Continue, and any other button read on its pill (Don't Save, Replace, Resolve Fonts, Skip, Next...) is clicked at its label with a mouse click posted to the dialog's window. The dialog is read again just before and refused with dialog_changed when its title, text, buttons, default or position differ from what ae_dialogs showed. button_not_default and button_not_answerable mean it was NOT pressed (a button whose place could not be read, or a name that matches no read label, several of them, or has no letter or digit: labels are compared in any script, case and punctuation aside), so ask the user to click it. A clicked button that changes the dialog instead of closing it (a tab, Next) returns closed: false: list it again. The result carries dialog.title and dialog.text (what the popup said, for example how many frames are missing) and a message: tell the user what you dismissed. If the key did not close the dialog (closed: false) nothing else is tried: ask the user. Logs every response to dialogs/responses.jsonl in the data folder (ae_status: state_dir). " +
       JAY_DIALOG_RULES +
       " " +
       AGENT_SAFETY_GUIDANCE,

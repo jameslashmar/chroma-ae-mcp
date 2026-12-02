@@ -1150,6 +1150,82 @@ describe("ae_dialogs / ae_dialog_respond on AE-painted dialogs (OCR boxes and sc
     expect(b.dialogs[0].first_seen).toBe(a.dialogs[0].first_seen);
   });
 
+  // ---- labels outside Latin letters, and labels that cannot be told apart (safety-1) ----
+
+  /** A three-button row (the first ringed) whose labels sit at x 110, 200 and 330: their middles are 124, 235 and 365. */
+  const row3 = (a: string, b: string, c: string, body = "?"): Fixture => ({
+    rect: "0,0,480,300",
+    lines: [line(word(body, 40, 120, 160)), line(word(a, 110, 250, 28), word(b, 200, 250, 70), word(c, 330, 250, 70))],
+    pills: [{ cx: 124, cy: 257, w: 70, ring: true }, { cx: 235, cy: 257, w: 100 }, { cx: 365, cy: 257, w: 100 }],
+  });
+  const userPick = (b: string) => ({ user_instruction: `The user chose "${b}" in the chat.` });
+
+  it("Japanese save prompt: the button asked for is the one clicked, never the first one", async () => {
+    install(() => listed(row3("保存", "保存しない", "キャンセル", "変更を保存しますか")));
+    const list = await listOwn("op_ja");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["保存", "保存しない", "キャンセル"]);
+    expect(list.dialogs[0].default_button).toBe("保存");
+    // キャンセル (Cancel): clicked at its own label, not at 保存 (Save, the first button and the default).
+    const res = await answer("キャンセル", userPick("キャンセル"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()).toHaveLength(1);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "365,257"]));
+  });
+
+  it("Japanese yes/no: いいえ (No) clicks いいえ, not はい (Yes)", async () => {
+    const yesNo: Fixture = {
+      rect: "0,0,480,300",
+      lines: [line(word("続行しますか", 40, 120, 120)), line(word("はい", 300, 250, 28), word("いいえ", 380, 250, 42))],
+      pills: [{ cx: 314, cy: 257, w: 70, ring: true }, { cx: 401, cy: 257, w: 80 }],
+    };
+    install(() => listed(yesNo));
+    await listOwn("op_ja_yn");
+    const res = await answer("いいえ", userPick("いいえ"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "401,257"]));
+  });
+
+  it("Russian save prompt: Отмена (Cancel) clicks Отмена, not Сохранить (Save)", async () => {
+    const ru: Fixture = {
+      rect: "0,0,480,300",
+      lines: [
+        line(word("Сохранить", 40, 120, 70), word("изменения?", 116, 120, 80)),
+        line(
+          word("Сохранить", 100, 250, 48),
+          word("Не", 190, 250, 14),
+          word("сохранять", 207, 250, 56),
+          word("Отмена", 340, 250, 44)
+        ),
+      ],
+      pills: [{ cx: 124, cy: 257, w: 80, ring: true }, { cx: 226, cy: 257, w: 104 }, { cx: 362, cy: 257, w: 80 }],
+    };
+    install(() => listed(ru));
+    const list = await listOwn("op_ru");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["Сохранить", "Не сохранять", "Отмена"]);
+    const res = await answer("Отмена", userPick("Отмена"));
+    expect(res.ok).toBe(true);
+    expect(respondCalls()[0]).toEqual(expect.arrayContaining(["-Click", "362,257"]));
+  });
+
+  it("a request with no letter or digit, or one that matches two read buttons, is never pressed", async () => {
+    install(() => listed(row3("保存", "保存しない", "キャンセル")));
+    await listOwn("op_ja2");
+    for (const b of ["?", "…", " - "]) {
+      expect(await answer(b, userPick(b)), b).toMatchObject({ ok: false, error: "button_not_answerable" });
+    }
+    expect(respondCalls()).toHaveLength(0);
+    // Two labels read the same ("OK" and the misread "0K"): which one is meant is not certain.
+    const twoOk: Fixture = { rect: "0,0,480,300", lines: [...TALL_BODY.slice(0, 2), line(word("OK", 300, 250, 22)), line(word("0K", 380, 250, 22))], pills: [{ cx: 311, cy: 257, w: 70, ring: true }, { cx: 391, cy: 257, w: 70 }] };
+    install(() => listed(twoOk));
+    const list = await listOwn("op_two");
+    expect(list.dialogs[0].buttons.map((b: any) => b.name)).toEqual(["OK", "OK"]);
+    expect(list.dialogs[0].unattended.answerable).toEqual([]);
+    const res = await answer("OK");
+    expect(res).toMatchObject({ ok: false, error: "button_not_answerable" });
+    expect(res.message).toMatch(/read the same/);
+    expect(respondCalls()).toHaveLength(0);
+  });
+
   it("tool descriptions keep the three dialog rules and name the default button", () => {
     for (const t of dialogsTools) {
       expect(t.description).toMatch(/never suppress/i);
