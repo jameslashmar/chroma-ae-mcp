@@ -114,6 +114,12 @@ export interface PathCheckOptions {
   wholeHalf?: number;
   /** The comp's height, px: the limits scale with it from 1080 (a 4K comp's 1 px is half as big on screen). */
   compHeight?: number;
+  /**
+   * The comp's pixel aspect (DVCPRO HD's 1.5): x is scaled by it first, so the check works in square pixels of the
+   * comp's height. In comp pixels a camera's roll is not a similarity, and what it left over read as the surface's
+   * shape jumping (a 1 degree roll flagged 5 frames of a walk at 1.5, 15 at 2). Flags are then in those pixels.
+   */
+  pixelAspect?: number;
 }
 
 /** Robust sigma of 2-D residual lengths: the median of a Rayleigh is 1.1774 sigma. */
@@ -255,7 +261,11 @@ function robustPath(f: number[], xs: number[], ys: number[], half: number, fromM
  * every one has the same number of points. Fewer than 9 frames: nothing is checked (null).
  */
 export function checkPaths(samples: PathSample[], opts: PathCheckOptions = {}): PathCheckResult | null {
-  const s = samples.filter((x) => x.points.length > 0 && x.points.every((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))).sort((a, b) => a.frame - b.frame);
+  const par = typeof opts.pixelAspect === "number" && opts.pixelAspect > 0 ? opts.pixelAspect : 1;
+  const s = samples
+    .filter((x) => x.points.length > 0 && x.points.every((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1])))
+    .map((x) => (par === 1 ? x : { frame: x.frame, points: x.points.map((p) => [p[0] * par, p[1]] as Vec2) }))
+    .sort((a, b) => a.frame - b.frame);
   if (s.length < 9) return null;
   const nPts = s[0].points.length;
   if (s.some((x) => x.points.length !== nPts)) return null;

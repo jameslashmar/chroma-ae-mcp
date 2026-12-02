@@ -198,7 +198,10 @@ export function joinTracks(base: PlanarTrack, add: PlanarTrack, opts: { limitPx:
     }
     if (src === "add") {
       const fa = aAt.get(k)!;
-      out.push({ ...fa, time, ok: true, H: mulH(fa.H!, G), points: [], confidence: [], note: undefined });
+      const H = mulH(fa.H!, G);
+      // The add's points index its own ref_points: give the frame the base's points where the joined motion puts
+      // them, so what reads points (a refit_model, the per-point nulls) sees this frame too.
+      out.push({ ...fa, time, ok: true, H, points: base.ref_points.map((p) => applyH(H, p)), confidence: base.ref_points.map(() => null), note: undefined });
       continue;
     }
     const fb = bAt.get(k)!;
@@ -220,7 +223,8 @@ export function joinTracks(base: PlanarTrack, add: PlanarTrack, opts: { limitPx:
     }
     const s = from.length === 4 ? solveModel("perspective", from, to) : null;
     if (s) blended++;
-    out.push({ ...fb, time, H: s ? s.H : fb.H });
+    // The points go with the blend too (the base's own tracked ones would undo it for whatever reads points).
+    out.push(s ? { ...fb, time, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time });
   }
   const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r4(d.k / fps), px: r2(d.px) }));
   // How much larger the surface shows on the frames taken from either side than on the shared ones.
@@ -263,6 +267,7 @@ async function trackJoin(ctx: ToolContext, args: AeTrackJoinArgs): Promise<Recor
     track_id: newTrackId(),
     comp_id: base.comp_id,
     comp_size: base.comp_size,
+    ...(base.pixel_aspect ? { pixel_aspect: base.pixel_aspect } : {}),
     fps: base.fps,
     ref_time: base.ref_time,
     model: "perspective",
@@ -282,7 +287,8 @@ async function trackJoin(ctx: ToolContext, args: AeTrackJoinArgs): Promise<Recor
     .filter((f) => f.ok && f.H)
     .map((f) => ({ frame: Math.round(f.time * fps), points: quad.map((c) => applyH(f.H!, c)) }))
     .filter((s) => s.points.every((p) => p !== null)) as Array<{ frame: number; points: Vec2[] }>;
-  const pc = checkPaths(samples, {});
+  // The same limits as the tracker's own check: scaled to the comp's height, in square pixels.
+  const pc = checkPaths(samples, { compHeight: base.comp_size[1], pixelAspect: base.pixel_aspect });
   const seamFrames = new Set(report.seams.map((t) => Math.round(t * fps)));
   const nearSeam = pc ? pc.flags.filter((f) => [...seamFrames].some((s) => Math.abs(f.frame - s) <= 2)) : [];
   const notes: string[] = [];

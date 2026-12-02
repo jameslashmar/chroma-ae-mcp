@@ -321,7 +321,7 @@ const ApplyFields = {
     .min(0)
     .max(30)
     .optional()
-    .describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the corner paths, then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more lags fast moves. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model."),
+    .describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the paths of the surface quad's corners, each fitted locally as a straight line (so a steady move is kept to the track's first and last frames and next to frames that are not ok), then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more rounds off quick changes of speed or direction. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model."),
 };
 
 export const ApplyTargetSchema = z.object(ApplyFields).refine((v) => v.mode === "nulls" || v.layer !== undefined, { message: "Give `layer` for every mode but nulls." });
@@ -398,7 +398,7 @@ export const AeTrackMultiSchema = z
       .max(60)
       .optional()
       .describe(
-        "Local contrast normalisation before matching (every method), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
+        "Local contrast normalisation before matching (points, region and screen tracks; an outline track follows the key's colour and does not use it), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
       ),
     fb_check_px: z
       .number()
@@ -409,7 +409,13 @@ export const AeTrackMultiSchema = z
         "Points: forward-backward check (px at 1080 lines). Each point's match is searched back in the frame before; further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost for the frame (then re-acquired where the other points' motion puts it). Default 2; 0 turns it off."
       ),
     channel: z.enum(["luma", "red", "green", "blue", "saturation"]).default("luma").describe("Which channel to track. Default luma."),
-    quad: z.array(Point).length(4).optional().describe("The surface's corners [UL, UR, LR, LL] in comp pixels at ref_time, drawn in the preview as it moves. Default: the bounding box of the points."),
+    quad: z
+      .array(Point)
+      .length(4)
+      .optional()
+      .describe(
+        "The surface's corners [UL, UR, LR, LL] in comp pixels at ref_time (not a Corner Pin's UL, UR, LL, LR: a folded quad is refused), drawn in the preview as it moves; a frame where it folds is not ok. For points, also where every frame is checked against the surface (without it: the points' hull, which 1-2 points or points on one line do not have). Default: the bounding box of the points."
+      ),
     isolate_layers: z
       .array(LayerSelectorSchema)
       .min(1)
@@ -838,6 +844,8 @@ export interface StepResult {
   stop: "lost" | "cut" | null;
   lost: number[];
   reacquired: number[];
+  /** Why the direction stopped, when it is not the misses in a row the other trackers stop on. */
+  why?: string;
 }
 
 /**
@@ -957,7 +965,11 @@ export class MultiTracker {
     const freshLost = lost.filter((i) => this.prevFound[i]);
     if (wasFound.length >= 2 && freshLost.length >= Math.ceil(wasFound.length * 0.75)) return { frame: null, stop: "cut", lost, reacquired: [] };
     const survivors = alive.filter((i) => pos[i] !== null);
-    if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) return { frame: null, stop: "lost", lost, reacquired: [] };
+    if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) {
+      // One frame is enough here (no misses are counted): say so, not the two seconds the other trackers wait.
+      const why = `only ${survivors.length} of ${alive.length} point(s) were found on that frame and the ${this.opts.model} model needs ${MODEL_MIN_POINTS[this.opts.model]} (more points on the surface carry a direction past a frame where some are lost)`;
+      return { frame: null, stop: "lost", lost, reacquired: [], why };
+    }
 
     let sol = this.solve(survivors, pos);
     if (!sol) {
@@ -1272,9 +1284,17 @@ function inRegion(r: Region, x: number, y: number, grow: number): boolean {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [xi, yi] = pts[i];
     const [xj, yj] = pts[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (yi > y !== yj > y && x < crossingX(xi, yi, xj, yj, y)) inside = !inside;
   }
   if (inside || grow <= 0) return inside;
+  return nearPolygonEdge(pts, x, y, grow);
+}
+
+/** Where the edge (xi, yi)-(xj, yj) crosses the row at `y`: the even-odd test's crossing. */
+const crossingX = (xi: number, yi: number, xj: number, yj: number, y: number): number => ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+
+/** Whether (x, y) is within `grow` of an edge of the polygon. */
+function nearPolygonEdge(pts: number[][], x: number, y: number, grow: number): boolean {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [ax, ay] = pts[j];
     const [bx, by] = pts[i];
@@ -1287,6 +1307,33 @@ function inRegion(r: Region, x: number, y: number, grow: number): boolean {
   return false;
 }
 
+/** The polygon's crossings with the row at `y`, sorted: inRegion's even-odd test on that row, worked out once. */
+function rowCrossings(pts: number[][], y: number): number[] {
+  const xs: number[] = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > y !== yj > y) {
+      const c = crossingX(xi, yi, xj, yj, y);
+      // A crossing that is not a number never flips the test (x < NaN is false).
+      if (!Number.isNaN(c)) xs.push(c);
+    }
+  }
+  return xs.sort((a, b) => a - b);
+}
+
+/** Inside by the row's crossings: an odd number of them right of x (x < crossing), as inRegion counts them. */
+function insideByCrossings(xs: number[], x: number): boolean {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return (xs.length - lo) % 2 === 1;
+}
+
 /** The longer side of a region's bounding box, comp px. */
 export function regionLongerSide(r: Region): number {
   if ("rect" in r) return Math.max(Math.abs(r.rect[2]), Math.abs(r.rect[3]));
@@ -1296,16 +1343,45 @@ export function regionLongerSide(r: Region): number {
   return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 }
 
-/** 1 where points may be: inside `region`, outside every `exclude` (grown by `growPx` comp px). Image pixels, `scale` image px per comp px. */
+/**
+ * 1 where points may be: inside `region`, outside every `exclude` (grown by `growPx` comp px). Image pixels, `scale`
+ * image px per comp px. The same mask as testing inRegion at every pixel, without walking every polygon's edges for
+ * each pixel of a full frame (a 4K frame with a 64-point region and eight 64-point excludes took two minutes, and the
+ * MCP answered nothing meanwhile): a polygon's even-odd crossings are worked out once per row, and an exclude polygon
+ * is only tested inside its bounding box grown by the margin (and a pixel more), outside which it can only be false.
+ */
 export function regionMask(width: number, height: number, scale: number, region: Region, exclude: Region[], growPx: number): Float32Array {
   const mask = new Float32Array(width * height);
+  const regionPoly = "polygon" in region ? region.polygon : null;
+  const ex = exclude.map((e) => {
+    if (!("polygon" in e)) return { e, poly: null, box: null };
+    const g = Math.max(0, growPx) + 1;
+    const xs = e.polygon.map((p) => p[0]);
+    const ys = e.polygon.map((p) => p[1]);
+    return { e, poly: e.polygon, box: [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g] };
+  });
   for (let y = 0; y < height; y++) {
     const cy = (y + 0.5) / scale;
+    const regionRow = regionPoly ? rowCrossings(regionPoly, cy) : null;
+    if (regionRow && regionRow.length === 0) continue;
+    // Per exclude on this row: null where its box misses the row, its crossings for a polygon, else undefined (inRegion).
+    const exRow = ex.map((x) => (x.box && (cy < x.box[1] || cy > x.box[3]) ? null : x.poly ? rowCrossings(x.poly, cy) : undefined));
     for (let x = 0; x < width; x++) {
       const cx = (x + 0.5) / scale;
-      if (!inRegion(region, cx, cy, 0)) continue;
-      if (exclude.some((e) => inRegion(e, cx, cy, growPx))) continue;
-      mask[y * width + x] = 1;
+      if (regionRow ? !insideByCrossings(regionRow, cx) : !inRegion(region, cx, cy, 0)) continue;
+      let excluded = false;
+      for (let k = 0; k < ex.length && !excluded; k++) {
+        const row = exRow[k];
+        if (row === null) continue;
+        if (row === undefined) {
+          excluded = inRegion(ex[k].e, cx, cy, growPx);
+          continue;
+        }
+        const box = ex[k].box as number[];
+        if (cx < box[0] || cx > box[2]) continue;
+        excluded = insideByCrossings(row, cx) || (growPx > 0 && nearPolygonEdge(ex[k].poly as number[][], cx, cy, growPx));
+      }
+      if (!excluded) mask[y * width + x] = 1;
     }
   }
   return mask;
@@ -1474,14 +1550,14 @@ export function flagUnreliableFrames(track: PlanarTrack): number[] {
 const CORNER_NAMES = ["UL", "UR", "LR", "LL"];
 const cornerName = (k: number, n: number) => (n === 4 ? CORNER_NAMES[k] : `point ${k + 1}`);
 
-/** The corners' paths of a track's solved frames (path-check.ts), comp px. */
+/** The corners' paths of a track's solved frames (path-check.ts): comp px, checked in square ones (pixel_aspect). */
 function pathCheckOf(track: PlanarTrack): { res: PathCheckResult | null; quad: Vec2[] } {
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   const samples = track.frames
     .filter((f) => f.ok && f.H)
     .map((f) => ({ frame: Math.round(f.time * track.fps), points: quad.map((p) => applyH(f.H as Mat3, p)) }))
     .filter((x) => x.points.every((p) => p !== null)) as Array<{ frame: number; points: Vec2[] }>;
-  return { res: checkPaths(samples, { compHeight: track.comp_size[1] }), quad };
+  return { res: checkPaths(samples, { compHeight: track.comp_size[1], pixelAspect: track.pixel_aspect }), quad };
 }
 
 /** The bounded report of a path check. */
@@ -1719,7 +1795,10 @@ export function adjustTrack(track: PlanarTrack, opts: { refit_model?: MotionMode
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   let t = track;
   if (refit) t = refitFrames(t, refit);
-  if (sigma) t = smoothFrames(t, sigma);
+  // The surface's own corners: what the insert follows. The comp rectangle's corners, far off the surface,
+  // move along curves under perspective, and smoothing them bent the surface by pixels. The reference frame,
+  // where the target was placed, is held.
+  if (sigma) t = smoothFrames(t, sigma, { corners: quad, holdRef: true });
   const did = [refit ? `refit ${track.model} -> ${refit}` : "", sigma ? `smoothed over ${sigma} frame(s)` : ""].filter(Boolean).join(", ");
   const derived: PlanarTrack = { ...t, track_id: newTrackId(), source: `${track.source} (${did}, from ${track.track_id})`, created: new Date().toISOString() };
   saveTrack(derived);
@@ -2419,7 +2498,7 @@ interface TrackOptionsStored {
   channel: Channel;
   /** Forward-backward limit, px at 1080 lines (points); older tracks have none: off. */
   fb_check_px?: number;
-  /** Local contrast normalisation radius, px at 1080 lines (every method); older tracks have none: off. */
+  /** Local contrast normalisation radius, px at 1080 lines (points, region and screen; not outline); older tracks have none: off. */
   normalize_light?: number;
   isolate_layers?: LayerSelector[];
   /** Layers whose matte is left out of the fit (region and screen tracks). */
@@ -2480,6 +2559,12 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
     stored = loadTrack(args.continue_track_id);
     if (!stored || !stored.tracking) throw new PlanarError("not_found", `No stored multi-point track "${args.continue_track_id}" to continue.`);
     if (stored.comp_id !== args.comp_id) throw new PlanarError("bad_args", `Track ${args.continue_track_id} was made in comp ${stored.comp_id}, not ${args.comp_id}.`);
+  }
+  // The surface quad is checked on every frame (a points track's frame is not ok when it folds): a folded one, such as a
+  // Corner Pin's UL, UR, LL, LR, would fail every frame of the range after rendering it all.
+  if (args.quad && !stored) {
+    const qc = quadCheck(args.quad as Vec2[]);
+    if (!qc.ok) throw new PlanarError("bad_args", `quad's corners do not make a quad (${qc.reason}): give them as [UL, UR, LR, LL], not in a Corner Pin's order (UL, UR, LL, LR).`);
   }
   const storedOpts = stored?.tracking?.options as unknown as TrackOptionsStored | undefined;
   const isolate = args.isolate_layers ?? storedOpts?.isolate_layers;
@@ -2552,7 +2637,9 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       o.model = "perspective";
     }
     const maxMisses = maxMissesFor(fps);
-    const prep = (png: RgbaImage): GrayImage => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), ((o.normalize_light ?? 0) * png.height) / 1080);
+    // An outline track never reads the gray frame (it fits the key's colour): its normalisation, about ten times the fit's own cost, is not made.
+    const lightRadius = o.method === "outline" ? 0 : (o.normalize_light ?? 0);
+    const prep = (png: RgbaImage): GrayImage => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), (lightRadius * png.height) / 1080);
 
     // The guard, checkpoint and session record come before the temporary comp exists.
     let note: WriteInfo | undefined;
@@ -2698,6 +2785,11 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
         };
       } else if (!stored) {
         o.area = verifyAreaFor({ quad: args.quad as Vec2[] | undefined, autoRegion: args.auto_points?.region, points: refPoints, patternSize: o.pattern_size });
+        if (!o.area) {
+          notes.push(
+            "Frames are not checked against the surface: 1-2 points, or points on one line, have no area to check them against. Give `quad` (the surface's corners at ref_time) to have every frame checked; without it, judge the track by the preview."
+          );
+        }
         // Model: translate for one point, similarity for more, unless asked.
         const probe = new MultiTracker(refGray!, refPoints, scale, { ...mkOpts(), model: "translate" }, quad);
         const aliveN = probe.alive;
@@ -2740,6 +2832,8 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       if (((!state.forward.done && !fwd) || (!state.backward.done && !bwd)) && o.area && o.method !== "outline") {
         try {
           const mask = regionMask(refGray!.width, refGray!.height, scale, o.area, o.exclude ?? [], 0);
+          // The mask, the aligner and the surface's points each take a second or more on a 4K frame: let the server answer between them.
+          await yieldLoop();
           if (o.method === "screen") {
             const key = o.screen_key as ScreenKey;
             // The brightness and the key together; only the key says whether a frame is on the screen (its brightness drifts as the bezel turns to the light).
@@ -2854,7 +2948,7 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
           await yieldLoop();
           if (res.stop) {
             ds.done = true;
-            ds.stop = { time: times[i], reason: res.stop };
+            ds.stop = { time: times[i], reason: res.stop, ...(res.why ? { why: res.why } : {}) };
             ds.next_time = null;
             return;
           }
@@ -2877,14 +2971,18 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       await run("forward", fwd);
       await run("backward", bwd);
 
-      // The track, merged with what earlier chunks stored.
+      // The track, merged with what earlier chunks stored. A comp of non-square pixels is tracked in its own
+      // pixels; its pixel aspect is kept so the path check can work in square ones.
+      const par = Number(comp.pixel_aspect);
+      const parField = par > 0 && Math.abs(par - 1) > 1e-6 ? { pixel_aspect: par } : {};
       const track: PlanarTrack = stored
-        ? { ...stored, frames: mergeFrames(stored.frames, added, fps), tracking: state }
+        ? { ...stored, ...parField, frames: mergeFrames(stored.frames, added, fps), tracking: state }
         : {
             version: 1,
             track_id: newTrackId(),
             comp_id: args.comp_id,
             comp_size: compSize,
+            ...parField,
             fps,
             ref_time: refTime,
             model: o.model,
@@ -3065,7 +3163,10 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
   else if (method === "region") notes.push("The area must be one flat surface: whatever in it is at another depth (a frame's edge standing out, a shelf) moves differently and is pushed out of the fit, but a large part of it off the plane pulls the solve.");
   else notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
   const lostDir = [st.forward, st.backward].find((d) => d.stop?.reason === "lost");
-  if (lostDir && lostDir.stop) notes.push(`A direction stopped at ${r2(lostDir.stop.time)} s: ${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame). Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  if (lostDir && lostDir.stop) {
+    const why = lostDir.stop.why ?? `${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame)`;
+    notes.push(`A direction stopped at ${r2(lostDir.stop.time)} s: ${why}. Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  }
   if (ran.temp) notes.push(ran.temp.copies && ran.temp.copies > 1 ? `The plate and the holdout mattes were rendered from ${ran.temp.copies} temporary copies of the comp, each removed again: two undo entries for each.` : "isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (ran.blocked) notes.push("AE stopped responding during a render (often a modal dialog); check ae_dialogs and continue the track.");
   const baseMismatches: ReceiptMismatch[] = [];
@@ -3133,7 +3234,7 @@ export const planarTools: ToolDefinition<any>[] = [
       "Track 1-8 points together through a comp, inside the MCP (nothing to install): AE renders each frame once and every point is followed on it by normalized cross-correlation, then a motion model is solved per frame (translate, similarity = position+rotation+scale, affine, perspective). " +
       "Runs forwards AND backwards from a reference frame (`ref_time`, where `points` apply), so a frame you cleaned can be tracked back. A lost point is re-acquired where the other points' motion says it should be; the track stops only when too few points survive (reported with the frame and reason: lost, or cut). " +
       "For a textured flat surface (a sign, a wall, a painting, a screen showing a picture) give `region` {area, exclude}: every textured pixel of the area is aligned to the reference frame (perspective), people and objects crossing in front later are pushed out of the fit (exclude what is in front at ref_time), and it is the most accurate (0.1-0.9 px on real plates, through a person walking in front). For a keyable screen give `screen` {corners}; for a key-coloured surface of any other shape (a green cut-out, a round or rounded sign, a card: no corners to give), `outline` {area, exclude}: its traced outline is fitted to the key's edge every frame, half way between the surface's level and the background's, so light changing on it as it turns does not pull it (HCW's Green Cloud: every frame within 0.9 px of the edge (90%) where the region track refused 12 frames and sat 3-5 px off in the turn); a round shape cannot be placed by its edge alone and `expected_error_px` says so. When something in front still pulls the fit, `holdout_layers` names layers with a matte of it (a solid with an animated mask, a Roto Brush matte): it is left out of every frame. Otherwise give `points`, or `auto_points` {region, exclude, count} to let the tool pick Shi-Tomasi corners inside a region and outside the object you are removing; the chosen points come back. Points must lie on ONE plane. " +
-      "Every frame is checked against the surface (the region, `quad`, the auto_points region or the points' hull): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. " +
+      "Every frame is checked against the surface (the region, `quad`, the auto_points region or the hull of 3 or more points not on one line; 1-2 points, or points on one line, without `quad` are not checked, and a note says so): a frame that does not line up is ok false with a note (frames_not_ok) and is never written as a key; two seconds of such frames in a row stop the direction as lost. Comps with non-square pixels (DVCPRO HD, anamorphic) are tracked and written in comp pixels. Once the track is finished its corners' paths are checked too, whatever made them (`path_check`): a frame where the surface's shape jumps against its neighbours, or leaves the path of the frames around it, is not written either, and `jump_preview_path` shows close-ups of the four corners round the worst ones. " +
       "`isolate_layers` renders a temporary copy of the comp with only the plate on, so patches and overlays above it cannot corrupt the track (the copy is removed in the same call; needs `expect`). " +
       "Long shots are chunked (`max_frames`, `max_seconds`): while `complete` is false, call again with `continue_track_id`. The result is a summary with at most 500 sampled frames; the full track is stored under `track_id` for ae_track_apply and the other planar tools. " +
       "`preview_path` is a contact sheet of the first, reference and last frame of the call with the points (cyan, lost ones red) and the surface quad (green): look at it before trusting the track. Judge the track by `expected_error_px` (how far the surface is likely off, per frame), `corner_jitter_px`, `sliding_points` (points that do not move with the plane) and `lens` (a lens that bends lines, seen when the points reach out towards the frame's edges), not by `rms_px`, which only says how well the points agree. When the corners shake (corner_jitter_px 1 px or more), `model_advice` gives the same points solved with fewer parameters and the model to write with (ae_track_apply refit_model, no new tracking); points that cover only a thin band of the surface make a perspective fit swing its corners. `apply` writes the finished track like ae_track_apply. Every frame is a render. " +
