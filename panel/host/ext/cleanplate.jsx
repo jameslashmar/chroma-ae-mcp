@@ -815,6 +815,9 @@
           }
           src = comp.layers.add(item, comp.duration);
           made.srcLayer = src;
+          // With "Create Layers at Composition Start Time" off, layers.add starts the layer at the CTI: the
+          // still covers the whole comp from 0.
+          src.startTime = 0;
           src.moveBefore(plate);
           src.name = plate.name + " (still)";
         } else {
