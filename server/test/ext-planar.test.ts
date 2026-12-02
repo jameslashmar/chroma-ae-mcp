@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
-import type { ToolContext } from "../src/tools/common.js";
+import { toolInputSchema, type ToolContext } from "../src/tools/common.js";
 import {
   AeTrackApplySchema,
   AeTrackMultiSchema,
@@ -337,6 +337,12 @@ describe("schemas", () => {
 
   it("ae_track_read previews by default", () => {
     expect(AeTrackReadSchema.parse({ comp_id: 1, source: { track_id: "a" } }).preview).toBe(true);
+  });
+
+  it("normalize_light is described for the methods that use it: an outline track fits the key's colour, not the gray frame", () => {
+    const d = String((toolInputSchema(tool("ae_track_multi")) as any).properties.normalize_light.description);
+    expect(d).not.toMatch(/every method/);
+    expect(d).toMatch(/points, region and screen tracks; an outline track .* does not use it/);
   });
 
   it("the mutating tools say so in their descriptions", () => {

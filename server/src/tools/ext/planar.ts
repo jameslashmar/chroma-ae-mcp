@@ -398,7 +398,7 @@ export const AeTrackMultiSchema = z
       .max(60)
       .optional()
       .describe(
-        "Local contrast normalisation before matching (every method), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
+        "Local contrast normalisation before matching (points, region and screen tracks; an outline track follows the key's colour and does not use it), radius in px at 1080 lines: each frame less its local mean, divided by its local contrast, so light that changes across the surface (a shadow sweeping over it, a flicker, uneven light) stops moving or losing the track. A plain high-pass (Mocha's, SynthEyes' Hi-Pass) handles only light that adds; this also handles a shadow that halves the texture's contrast. 8 is the measured setting; 0 (default) is off, because it lifts noise in flat areas."
       ),
     fb_check_px: z
       .number()
@@ -2498,7 +2498,7 @@ interface TrackOptionsStored {
   channel: Channel;
   /** Forward-backward limit, px at 1080 lines (points); older tracks have none: off. */
   fb_check_px?: number;
-  /** Local contrast normalisation radius, px at 1080 lines (every method); older tracks have none: off. */
+  /** Local contrast normalisation radius, px at 1080 lines (points, region and screen; not outline); older tracks have none: off. */
   normalize_light?: number;
   isolate_layers?: LayerSelector[];
   /** Layers whose matte is left out of the fit (region and screen tracks). */
@@ -2637,7 +2637,9 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       o.model = "perspective";
     }
     const maxMisses = maxMissesFor(fps);
-    const prep = (png: RgbaImage): GrayImage => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), ((o.normalize_light ?? 0) * png.height) / 1080);
+    // An outline track never reads the gray frame (it fits the key's colour): its normalisation, about ten times the fit's own cost, is not made.
+    const lightRadius = o.method === "outline" ? 0 : (o.normalize_light ?? 0);
+    const prep = (png: RgbaImage): GrayImage => normalizeLight(boxBlurGray(channelGray(png, o.channel), o.pre_blur), (lightRadius * png.height) / 1080);
 
     // The guard, checkpoint and session record come before the temporary comp exists.
     let note: WriteInfo | undefined;
