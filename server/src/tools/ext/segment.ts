@@ -1,0 +1,840 @@
+/**
+ * server/src/tools/ext/segment.ts
+ *
+ * ae_segment: a clean matte of an object in a shot (a hand, a person, a pole), made by SAM 2.1 on this machine from a
+ * box or a few clicks on one frame, and followed through the whole range.
+ *
+ * - Render: inside one queue lease, the comp with its own mattes off (earlier SEG layers, the occluder's FG, MATTE,
+ *   EDGE and REFLECTIONS, `hide_layers`) is rendered frame by frame from a temporary copy (patchfit.ts compPlateRun:
+ *   guard, checkpoint, the copy removed again) into `<segRoot>/jobs/<id>/frames/`.
+ * - Run: the helper (segment/worker.ts) segments the frames as a background job, outside the lease, so After Effects
+ *   stays free. A call waits up to wait_s; a longer run is picked up by calling again with its job_id.
+ * - Write: the call that sees the run done imports one PNG sequence per object (written by the helper into
+ *   `Chroma/MCP/<project> plates/<name> seg/<obj>/`) and adds '<name> SEG <obj>' layers, switched off, in one guarded
+ *   write with its receipt. A run again writes into a fresh folder; the old one is deleted once no footage item reads
+ *   from it.
+ *
+ * SAM decides which pixels are the object: identity, holes, where it goes behind something, where it enters and
+ * leaves. Its edge sits about 2 px inside a motion-blurred edge and is not the final soft edge (measured on the HCW
+ * Laptop plate against a green-screen key): ae_occluder_matte takes the layer as `seg_layer` and makes the edge
+ * against the clean surface; elsewhere it is a holdout or garbage matte.
+ */
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { z } from "zod";
+import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
+import { buildJsxCall } from "../../jsx.js";
+import type { ReceiptMismatch } from "../../receipts.js";
+import { SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
+import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
+import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type WorkerMessage } from "../../segment/worker.js";
+import { isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
+import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { captureCompFrame } from "./frames.js";
+import { compPlateRun, planFrameTimes, type CompHostInfo } from "./patchfit.js";
+import { PlanarError, platesFolderFor } from "./planar.js";
+import { expectThat, runGuardedWrite } from "./write-runner.js";
+
+const TOOL = "ae_segment";
+/** Frames one run renders and segments at most. */
+const MAX_FRAMES = 3000;
+/** The project-panel folder the sequences go in. */
+export const SEG_FOLDER_NAME = "Chroma MCP";
+/** Marks a sequence folder as this tool's: only those are ever deleted. */
+const MARKER = ".chroma-segment.json";
+/** Job folders (stats.json, review.png) kept. */
+const KEEP_JOBS = 5;
+/** The matte's alpha: smoothstep from p = 0.05 to 0.35 (0.2, its middle, matched an independent key's edge best). */
+const MATTE_LO = 0.05;
+const MATTE_HI = 0.35;
+const r4 = (v: number): number => Math.round(v * 10000) / 10000;
+const yieldLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
+const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+// ---------- schema ----------
+
+const BoxSchema = z
+  .object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() })
+  .describe("A box round the object at that time, comp px (right > left, bottom > top).");
+
+const PointSchema = z
+  .object({
+    x: z.number(),
+    y: z.number(),
+    label: z.enum(["object", "background"]).default("object").describe("'object': on it; 'background': not it (cuts a leak or a neighbour off)."),
+  })
+  .describe("A click at that time, comp px.");
+
+const MoreSchema = z.object({
+  time: z.number().min(0).describe("Another frame (comp seconds), to correct the object there."),
+  box: BoxSchema.optional(),
+  points: z.array(PointSchema).max(10).optional(),
+});
+
+const PromptSchema = z.object({
+  name: z.string().min(1).max(40).describe("The object's name: its layer is '<name> SEG <this>'. Unique in the call."),
+  time: z.number().min(0).describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen."),
+  box: BoxSchema.optional(),
+  points: z.array(PointSchema).max(10).optional().describe("Up to 10 clicks; with a box they refine it (a background click inside the box cuts out what is not the object)."),
+  more: z.array(MoreSchema).max(8).optional().describe("Corrections on other frames (a flagged frame from an earlier run), each with a box or an object point."),
+});
+
+export const AeSegmentSchema = z
+  .object({
+    comp_id: z.number().int().optional().describe("The comp to segment. Needed for a new run."),
+    prompts: z.array(PromptSchema).min(1).max(8).optional().describe("1 to 8 objects, each with a box or at least one object point on one frame. Needed for a new run."),
+    start: z.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
+    end: z.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
+    hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
+    model: z.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else by device (NVIDIA GPU large, Apple base-plus, CPU tiny)."),
+    name: z.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
+    replace_existing: z.boolean().default(false).describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them)."),
+    wait_s: z.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
+    job_id: z.string().min(1).max(100).optional().describe("Continue a run: wait for it and write its layers when it is done."),
+    cancel: z.boolean().optional().describe("With job_id: stop that run."),
+    max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds one call renders for (it holds the AE queue). Default 540."),
+    expect: ExpectSchema,
+  })
+  .superRefine((v, ctx) => {
+    const issue = (message: string, p: Array<string | number> = []) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: p, message });
+    if (v.cancel && v.job_id === undefined) issue("cancel goes with job_id.", ["cancel"]);
+    if (v.job_id !== undefined) return;
+    if (v.comp_id === undefined || v.prompts === undefined) {
+      issue("A new run needs comp_id and prompts; a run already started is continued with job_id.");
+      return;
+    }
+    if (v.start !== undefined && v.end !== undefined && v.end < v.start) issue("end is before start.", ["end"]);
+    const seen = new Set<string>();
+    v.prompts.forEach((p, k) => {
+      const key = fileSafe(p.name).toLowerCase();
+      if (seen.has(key)) issue(`Two objects are named "${p.name}" (or the same once made safe for a file name).`, ["prompts", k, "name"]);
+      seen.add(key);
+      if (!hasPrompt(p)) issue(`"${p.name}" needs a box or at least one point labelled 'object'.`, ["prompts", k]);
+      (p.more ?? []).forEach((m, j) => {
+        if (!hasPrompt(m)) issue(`"${p.name}" more[${j}] needs a box or at least one point labelled 'object'.`, ["prompts", k, "more", j]);
+      });
+    });
+    if (v.model !== undefined && !isSegmentModel(v.model)) issue(`model must be one of ${SEGMENT_MODEL_NAMES.join(", ")} or a Hugging Face repo id ("owner/name").`, ["model"]);
+  });
+
+export type AeSegmentArgs = z.infer<typeof AeSegmentSchema>;
+type PromptArgs = z.infer<typeof PromptSchema>;
+type Box = z.infer<typeof BoxSchema>;
+type Point = z.infer<typeof PointSchema>;
+
+function hasPrompt(p: { box?: Box; points?: Point[] }): boolean {
+  return p.box !== undefined || (p.points ?? []).some((q) => (q.label ?? "object") === "object");
+}
+
+/** A name as it can be a file or folder name on every system. */
+export function fileSafe(s: string): string {
+  const t = s
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^\.*$/.test(t) ? "_" : t;
+}
+
+// ---------- frames and prompts ----------
+
+/** A prompt as the helper takes it: a frame index into the rendered frames, comp px. */
+export interface HelperPrompt {
+  frame: number;
+  box?: [number, number, number, number];
+  points?: Array<[number, number]>;
+  labels?: number[];
+}
+
+export interface HelperObject {
+  id: number;
+  /** The file-safe name (folders, file names); `display` is the layer's. */
+  name: string;
+  display: string;
+  prompts: HelperPrompt[];
+}
+
+/**
+ * The prompts on the rendered frames: comp time t is frame round(t * fps) - f0. Refuses a time outside the range
+ * and a point or box off the comp (comp px are what the tool takes; layer px are a common slip).
+ */
+export function helperObjects(prompts: PromptArgs[], o: { fps: number; f0: number; n: number; width: number; height: number }): HelperObject[] {
+  const first = r4(o.f0 / o.fps);
+  const last = r4((o.f0 + o.n - 1) / o.fps);
+  const one = (name: string, q: { time: number; box?: Box; points?: Point[] }): HelperPrompt => {
+    const frame = Math.round(q.time * o.fps) - o.f0;
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `"${name}" at ${q.time} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the prompt.`);
+    const out: HelperPrompt = { frame };
+    if (q.box) {
+      const b = q.box;
+      if (!(b.right > b.left && b.bottom > b.top)) throw new PlanarError("bad_args", `"${name}"'s box at ${q.time} s needs right > left and bottom > top.`);
+      if (b.right <= 0 || b.bottom <= 0 || b.left >= o.width || b.top >= o.height) throw new PlanarError("bad_args", `"${name}"'s box at ${q.time} s is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+      out.box = [b.left, b.top, b.right, b.bottom];
+    }
+    if (q.points?.length) {
+      for (const p of q.points) {
+        if (p.x < 0 || p.y < 0 || p.x > o.width || p.y > o.height) throw new PlanarError("bad_args", `"${name}"'s point (${p.x}, ${p.y}) at ${q.time} s is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+      }
+      out.points = q.points.map((p) => [p.x, p.y]);
+      out.labels = q.points.map((p) => ((p.label ?? "object") === "object" ? 1 : 0));
+    }
+    return out;
+  };
+  return prompts.map((p, k) => {
+    // Corrections on the same frame as another prompt merge into it (a frame's inputs replace each other).
+    const byFrame = new Map<number, HelperPrompt>();
+    for (const q of [{ time: p.time, box: p.box, points: p.points }, ...(p.more ?? [])]) {
+      const h = one(p.name, q);
+      const was = byFrame.get(h.frame);
+      if (!was) byFrame.set(h.frame, h);
+      else {
+        if (!was.box && h.box) was.box = h.box;
+        if (h.points) {
+          was.points = [...(was.points ?? []), ...h.points];
+          was.labels = [...(was.labels ?? []), ...(h.labels ?? [])];
+        }
+      }
+    }
+    return { id: k + 1, name: fileSafe(p.name), display: p.name, prompts: [...byFrame.values()].sort((a, b) => a.frame - b.frame) };
+  });
+}
+
+/** Width and height from a PNG's header, without decoding it. */
+export function pngSize(file: string): { width: number; height: number } | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, "r");
+    const b = Buffer.alloc(24);
+    if (fs.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+/** Moves a file; across drives it is copied and the original removed. */
+function moveFile(from: string, to: string): void {
+  try {
+    fs.renameSync(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+    fs.copyFileSync(from, to);
+    fs.rmSync(from, { force: true });
+  }
+}
+
+// ---------- the run's folders ----------
+
+const segFolderName = (base: string, k: number): string => (k <= 1 ? `${base} seg` : `${base} seg ${k}`);
+
+function isOurs(dir: string): boolean {
+  return fs.existsSync(path.join(dir, MARKER));
+}
+
+/** This tool's sequence folders for a run name in the plates folder (marked as ours). */
+export function ourSegFolders(plates: string, base: string): string[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(plates);
+  } catch {
+    return [];
+  }
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} seg( \\d+)?$`, "i");
+  return names.filter((n) => re.test(n)).map((n) => path.join(plates, n)).filter(isOurs);
+}
+
+/** A new, empty folder for a run: '<base> seg', else the first free '<base> seg N'. Marked as ours. */
+export function freshSegFolder(plates: string, base: string, jobId: string): string {
+  for (let k = 1; k < 1000; k++) {
+    const dir = path.join(plates, segFolderName(base, k));
+    if (fs.existsSync(dir)) continue;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ tool: TOOL, job_id: jobId, created: new Date().toISOString() }));
+    return dir;
+  }
+  throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
+}
+
+function removeOurs(dir: string | null | undefined): void {
+  if (dir && isOurs(dir)) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---------- host reads and the receipt ----------
+
+interface LayerRow {
+  index: number;
+  id: number;
+  name: string;
+  enabled: boolean;
+}
+
+export interface SegmentRead {
+  num_layers: number;
+  layers: Array<LayerRow & { obj: string; locked?: boolean; start_time: number; source: { id: number; name: string; file: string | null; frame_rate: number | null; frames: number | null } | null }>;
+  seg_layers: LayerRow[];
+  occluder_layers: LayerRow[];
+  folder: { id: number; name: string } | null;
+}
+
+export interface SegmentWritten extends Record<string, unknown> {
+  layers?: Array<{ obj: string; id: number; name: string; index?: number }>;
+  sequences?: Array<{ obj: string; id: number; name: string; file: string | null; frames: number }>;
+  removed_layers?: string[];
+  removed_items?: Array<{ name: string; file: string | null }>;
+  replaced?: boolean;
+  folder?: { id: number; name: string; created: boolean };
+}
+
+const normPath = (p: string): string => {
+  const s = p.replace(/\\/g, "/");
+  return process.platform === "win32" ? s.toLowerCase() : s;
+};
+
+/** The read-back against what was meant: one switched-off layer per object, on the run's first frame, its whole sequence, from the new folder. */
+export function segmentMismatches(after: SegmentRead | null, want: { objects: string[]; frames: number; start: number; fps: number; folder: string }): ReceiptMismatch[] {
+  const m: ReceiptMismatch[] = [];
+  if (!after) return m;
+  const folder = normPath(want.folder).replace(/\/?$/, "/");
+  for (const obj of want.objects) {
+    const row = after.layers.find((l) => l.obj === obj);
+    if (!row) {
+      m.push({ path: `layers.${obj}`, expected: obj, actual: undefined, message: `The '${obj}' SEG layer is not in the comp` });
+      continue;
+    }
+    expectThat(m, row.enabled === false, `layers.${obj}.enabled`, false, row.enabled, `'${row.name}' is switched on (a SEG layer is a matte for other layers, kept off)`);
+    expectThat(m, Math.abs(row.start_time - want.start) <= 0.5 / want.fps, `layers.${obj}.start_time`, want.start, row.start_time, `'${row.name}' does not start on the run's first frame`);
+    if (row.source && typeof row.source.frames === "number") expectThat(m, row.source.frames === want.frames, `layers.${obj}.frames`, want.frames, row.source.frames, `'${row.name}''s sequence has another number of frames`);
+    if (row.source?.file) expectThat(m, normPath(row.source.file).startsWith(folder), `layers.${obj}.file`, want.folder, row.source.file, `'${row.name}' reads another folder`);
+  }
+  const extra = after.layers.filter((l) => !want.objects.includes(l.obj));
+  if (extra.length) m.push({ path: "layers", expected: want.objects, actual: after.layers.map((l) => l.obj), message: `More SEG layers of this name than objects: ${extra.map((l) => l.name).join(", ")}` });
+  return m;
+}
+
+async function readHost<T>(ctx: ToolContext, opId: string, tag: string, host: string, args: unknown): Promise<T> {
+  const res = await ctx.bridge.evalRaw<T>({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL} ${tag}`, mutates: false, toolName: TOOL });
+  return res.result;
+}
+
+// ---------- jobs ----------
+
+/** What a run keeps to be finished by a later call. */
+interface RunData {
+  projectPath: string;
+  compId: number;
+  name: string;
+  fileBase: string;
+  objects: HelperObject[];
+  fps: number;
+  /** The comp frame of the run's frame 0. */
+  f0: number;
+  frames: number;
+  pixelAspect: number;
+  replaceExisting: boolean;
+  root: string;
+  jobDir: string;
+  framesDir: string;
+  segDir: string;
+  plates: string;
+  model: string;
+  render: Record<string, unknown>;
+  worker: SegmentWorkerLike;
+  requestId: string | null;
+  cancelRequested: boolean;
+  writing: Promise<Record<string, unknown>> | null;
+  final: Record<string, unknown> | null;
+}
+
+type RunJob = SegJob<RunData, WorkerMessage>;
+
+/** What the tool needs of a worker (tests pass a fake). */
+export interface SegmentWorkerLike {
+  start(): Promise<ProbeInfo>;
+  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void): Promise<WorkerMessage>;
+  cancel(requestId: string): boolean;
+}
+
+export interface SegmentToolsOptions {
+  jobs?: SegmentJobs;
+  /** Default: resolveRuntime with the settings (read again when settings.json changed). */
+  runtime?: (ctx: ToolContext) => RuntimeCheck;
+  /** Default: one shared helper per runtime. */
+  workerFor?: (rt: SegmentRuntime, ctx: ToolContext) => SegmentWorkerLike;
+}
+
+let sharedWorker: SegmentWorker | null = null;
+
+function defaultWorkerFor(rt: SegmentRuntime, ctx: ToolContext): SegmentWorkerLike {
+  if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
+  // Another Python or folder now: the old helper goes (a run still in it fails with "stopped").
+  if (sharedWorker) void sharedWorker.stop();
+  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log });
+  return sharedWorker;
+}
+
+function defaultRuntime(ctx: ToolContext): RuntimeCheck {
+  ctx.settings?.refreshIfChanged();
+  return resolveRuntime({ settings: ctx.settings?.get().segment ?? null, settingsPath: ctx.settings?.path, dataDir: dataDirOf(ctx) });
+}
+
+// ---------- the tool ----------
+
+interface Prep {
+  name: string;
+  fileBase: string;
+  fps: number;
+  f0: number;
+  times: number[];
+  objects: HelperObject[];
+  plates: string;
+  pixelAspect: number;
+  width: number;
+  height: number;
+  hidden: string[];
+}
+
+interface Body {
+  rendered: number;
+  budget: boolean;
+  seconds: number;
+  size: { width: number; height: number } | null;
+}
+
+export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefinition<any>[] {
+  const jobs = options.jobs ?? new SegmentJobs();
+  const runtimeOf = options.runtime ?? defaultRuntime;
+  const workerFor = options.workerFor ?? defaultWorkerFor;
+
+  function startFailure(err: unknown, rt: SegmentRuntime): Record<string, unknown> {
+    const code = err instanceof SegmentWorkerError ? err.code : "failed";
+    const broken = code === "runtime_broken" || code === "spawn_failed";
+    return {
+      ok: false,
+      error: broken ? "segment_runtime_missing" : "segment_worker_failed",
+      message: `${errMessage(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow (see the segment.python setting).` : `The helper's log: ${path.join(rt.root, "logs", "worker.log")}.`}`,
+      python: rt.python,
+    };
+  }
+
+  /** Ends a run that will not be written: its partial sequences and frames go. */
+  function discard(job: RunJob): void {
+    try {
+      fs.rmSync(job.data.framesDir, { recursive: true, force: true });
+      removeOurs(job.data.segDir);
+    } catch {
+      // housekeeping
+    }
+  }
+
+  function launch(job: RunJob, payload: Record<string, unknown>): void {
+    const d = job.data;
+    // The frames were only for the helper (the write imports the sequences): they go as soon as it is done, and a run
+    // that will not be written loses its sequences too, before the job ends, so a waiting call never sees them.
+    const dropFrames = () => {
+      try {
+        fs.rmSync(d.framesDir, { recursive: true, force: true });
+      } catch {
+        // housekeeping
+      }
+    };
+    d.worker
+      .segment(
+        payload,
+        (ev) => {
+          if (ev.event === "progress") jobs.progress(job.id, { phase: String(ev.phase ?? ""), done: Number(ev.done ?? 0), total: Number(ev.total ?? 0) });
+        },
+        (rid) => {
+          d.requestId = rid;
+          if (d.cancelRequested) d.worker.cancel(rid);
+        }
+      )
+      .then(
+        (m) => {
+          dropFrames();
+          if (m.ok === true) {
+            jobs.finish(job.id, "done", { result: m });
+            return;
+          }
+          discard(job);
+          jobs.finish(job.id, m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: String(m.message ?? "the helper failed") } });
+        },
+        (err: unknown) => {
+          dropFrames();
+          discard(job);
+          jobs.finish(job.id, "failed", { error: { code: err instanceof SegmentWorkerError ? err.code : "failed", message: errMessage(err) } });
+        }
+      );
+  }
+
+  const timeOf = (d: RunData, i: number | null | undefined): number | null => (typeof i === "number" ? r4((d.f0 + i) / d.fps) : null);
+
+  function progressOf(job: RunJob): Record<string, unknown> | null {
+    const p = job.progress;
+    if (!p) return null;
+    return { phase: p.phase, done: p.done, total: p.total, seconds: Math.round((Date.now() - job.started) / 1000) };
+  }
+
+  async function writeRun(job: RunJob, args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
+    const d = job.data;
+    const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string };
+    const helperObjs = Array.isArray(r.objects) ? r.objects : [];
+    const objects = d.objects.map((o) => {
+      const h = helperObjs.find((x) => x.id === o.id) ?? {};
+      const out = (Array.isArray(h.outputs) ? h.outputs : []).find((x: any) => x.kind === "matte_rgba");
+      const dir = out?.dir ?? path.join(d.segDir, o.name);
+      const base = out?.base ?? `${d.fileBase}_${o.name}`;
+      return { o, h, dir, first: path.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
+    });
+    const missing = objects.filter((x) => !fs.existsSync(x.first));
+    if (missing.length) {
+      return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The matte sequence of ${missing.map((x) => `'${x.o.display}'`).join(", ")} is not on disk (${missing[0].first}). Run again.` };
+    }
+    const label = `${TOOL}(${d.compId}) write`;
+    let written: SegmentWritten;
+    try {
+      written = await runGuardedWrite<SegmentWritten>(ctx, {
+        toolName: TOOL,
+        label,
+        expect: { project_path: args.expect.project_path, comp_id: d.compId },
+        compId: d.compId,
+        read: () => ({ host: "segmentRead", args: { comp_id: d.compId, name: d.name, folder_name: SEG_FOLDER_NAME } }),
+        write: {
+          host: "segmentApply",
+          args: {
+            comp_id: d.compId,
+            name: d.name,
+            objects: objects.map((x) => ({ obj: x.o.display, first_file: x.first, frames: d.frames })),
+            fps: d.fps,
+            start_time: r4(d.f0 / d.fps),
+            pixel_aspect: d.pixelAspect,
+            replace_existing: d.replaceExisting,
+            folder_name: SEG_FOLDER_NAME,
+          },
+          timeoutMs: SLOW_TIMEOUT_MS,
+        },
+        check: (_b, after) => segmentMismatches(after as SegmentRead, { objects: d.objects.map((o) => o.display), frames: d.frames, start: r4(d.f0 / d.fps), fps: d.fps, folder: d.segDir }),
+      });
+    } catch (err) {
+      const kind = err instanceof BridgeError ? err.kind : "write_failed";
+      return { ok: false, state: "done", job_id: job.id, error: kind, message: `The segmentation finished but its layers were not written: ${errMessage(err)} Call again with this job_id to write them.`, sequence_folder: d.segDir };
+    }
+    // The run's earlier folders go once no footage item reads from them (replace_existing removed theirs).
+    const old = ourSegFolders(d.plates, d.fileBase).filter((p) => normPath(p) !== normPath(d.segDir));
+    const removedFolders: string[] = [];
+    const keptFolders: string[] = [];
+    if (old.length) {
+      try {
+        const opId = ctx.bridge.newOpId();
+        const use = await ctx.queue.run(`${TOOL} folder use`, () => readHost<{ counts: number[] }>(ctx, opId, "folders", "segmentFootageIn", { folders: old }));
+        old.forEach((p, k) => {
+          if (use.counts?.[k] === 0) {
+            removeOurs(p);
+            removedFolders.push(p);
+          } else keptFolders.push(p);
+        });
+      } catch {
+        keptFolders.push(...old);
+      }
+    }
+    pruneJobs(d.root, KEEP_JOBS, jobs.list().filter((j) => j.state === "running").map((j) => j.id));
+    const layers = written.layers ?? [];
+    const flaggedAny = helperObjs.some((h) => Array.isArray(h.stretches) && h.stretches.length > 0);
+    const outObjects = objects.map((x) => {
+      const h = x.h as Record<string, any>;
+      const layer = layers.find((l) => l.obj === x.o.display);
+      const stretches = Array.isArray(h.stretches) ? h.stretches : [];
+      return {
+        name: x.o.display,
+        layer: layer?.name ?? `${d.name} SEG ${x.o.display}`,
+        layer_id: layer?.id ?? null,
+        frames_present: h.frames ?? null,
+        first_time: timeOf(d, h.first),
+        last_time: timeOf(d, h.last),
+        flag_counts: h.flag_counts ?? null,
+        flagged: stretches.map((s: any) => ({ from: timeOf(d, s.from), to: timeOf(d, s.to), worst: timeOf(d, s.worst), flags: s.flags })),
+        ...(h.stretches_truncated ? { flagged_truncated: true } : {}),
+        ...(Array.isArray(h.edge_of_frame) && h.edge_of_frame.length ? { at_frame_edge: h.edge_of_frame.map((e: number[]) => [timeOf(d, e[0]), timeOf(d, e[1])]) } : {}),
+        folder: x.dir,
+      };
+    });
+    const layerNames = outObjects.map((o) => `'${o.layer}'`).join(", ");
+    const notes = [
+      "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
+      "Flags: gap (absent between frames where it is present), jump (the area changes by over 35% while it hardly moves), pop_spike (a flicker of over a pixel along the outline), faint (barely seen). at_frame_edge lists where it touches the frame's edge (not a fault).",
+    ];
+    if (keptFolders.length) notes.push(`Earlier sequence folders still read by footage items were kept: ${keptFolders.join(", ")}.`);
+    const result: Record<string, unknown> = {
+      ok: true,
+      tool: TOOL,
+      state: "written",
+      job_id: job.id,
+      name: d.name,
+      model: r.model ?? d.model,
+      device: r.device ?? null,
+      frames: d.frames,
+      range: [r4(d.f0 / d.fps), r4((d.f0 + d.frames - 1) / d.fps)],
+      objects: outObjects,
+      review_path: r.review_path ?? null,
+      stats_path: r.stats_path ?? null,
+      sequence_folder: d.segDir,
+      ...(removedFolders.length ? { removed_folders: removedFolders } : {}),
+      timing: { render: d.render, helper: r.timing ?? null },
+      write: written,
+      next: [
+        `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
+        `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}. As a holdout for tracking: ae_track_multi holdout_layers.`,
+        flaggedAny
+          ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time."
+          : "Nothing was flagged; still check the review sheet at the object's fastest motion.",
+      ],
+      notes,
+    };
+    return result;
+  }
+
+  async function respond(job: RunJob, args: AeSegmentArgs, ctx: ToolContext, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const d = job.data;
+    if (job.state === "running") {
+      return {
+        ok: true,
+        state: "running",
+        job_id: job.id,
+        frames: d.frames,
+        progress: progressOf(job),
+        message: `SAM is segmenting ${d.frames} frames in the background (After Effects is free). Call ae_segment again with job_id "${job.id}" and expect to wait for it and write the layers.`,
+        ...extra,
+      };
+    }
+    if (job.state !== "done") {
+      const err = job.error ?? { code: "failed", message: "the run failed" };
+      let hint = "";
+      if (err.code === "model_missing") hint = " A later version fetches weights with ae_segment_setup; until then they go in the helper's hf folder.";
+      if (err.code === "cancelled") hint = " Its partial sequences were deleted.";
+      return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra };
+    }
+    if (d.final) return { ...d.final, already_written: true };
+    if (!d.writing) {
+      d.writing = writeRun(job, args, ctx).then(
+        (res) => {
+          if (res.ok === true) d.final = res;
+          d.writing = null;
+          return res;
+        },
+        (err: unknown) => {
+          d.writing = null;
+          throw err;
+        }
+      );
+    }
+    return { ...(await d.writing), ...extra };
+  }
+
+  async function newRun(args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
+    const compId = args.comp_id as number;
+    const prompts = args.prompts as PromptArgs[];
+    const rt = runtimeOf(ctx);
+    if (!rt.ok) return { ok: false, error: rt.error, message: rt.message, missing: rt.missing };
+    const worker = workerFor(rt.runtime, ctx);
+    let probe: ProbeInfo;
+    try {
+      probe = await worker.start();
+    } catch (err) {
+      return startFailure(err, rt.runtime);
+    }
+    const model = args.model ?? ctx.settings?.get().segment.model ?? probe.default_model ?? "large";
+    if ((SEGMENT_MODEL_NAMES as readonly string[]).includes(model) && probe.models && probe.models[model] === false) {
+      const have = Object.entries(probe.models).filter(([, v]) => v).map(([k]) => k);
+      return {
+        ok: false,
+        error: "model_missing",
+        message: `The ${model} weights are not in the helper's model cache (${probe.hf_home ?? "?"}).${have.length ? ` It has: ${have.join(", ")} (pass model).` : ""} A later version fetches them with ae_segment_setup.`,
+      };
+    }
+    const jobId = newSegJobId();
+    const dir = jobDir(rt.runtime.root, jobId);
+    const framesDir = path.join(dir, "frames");
+    const name = args.name ?? prompts[0].name;
+    const label = `${TOOL}(${compId})`;
+    const run = await compPlateRun<Prep, Body>(ctx, {
+      toolName: TOOL,
+      label,
+      compId,
+      expect: args.expect,
+      hide: args.hide_layers,
+      anyPixelAspect: true,
+      maxRenders: MAX_FRAMES + 10,
+      maxSeconds: args.max_seconds,
+      prepare: async (opId, info: CompHostInfo) => {
+        const comp = { id: info.comp.id, name: info.comp.name, width: info.comp.width, height: info.comp.height };
+        try {
+          const plan = planFrameTimes({
+            fps: info.comp.fps,
+            duration: info.comp.duration,
+            workStart: info.comp.work_area_start,
+            workDuration: info.comp.work_area_duration,
+            start: args.start,
+            end: args.end,
+            step: 1,
+            maxFrames: MAX_FRAMES,
+          });
+          const fps = info.comp.fps;
+          const f0 = Math.round(plan.times[0] * fps);
+          const objects = helperObjects(prompts, { fps, f0, n: plan.times.length, width: info.comp.width, height: info.comp.height });
+          const plates = platesFolderFor(args.expect.project_path);
+          const read = await readHost<SegmentRead>(ctx, opId, "read", "segmentRead", { comp_id: compId, name, folder_name: SEG_FOLDER_NAME });
+          if (read.layers.length && !args.replace_existing) {
+            throw new PlanarError("bad_args", `${read.layers.map((l) => `'${l.name}'`).join(", ")} ${read.layers.length === 1 ? "is" : "are"} already in the comp: pass replace_existing (they and their sequences go), or another name.`);
+          }
+          const hide = [...read.seg_layers, ...read.occluder_layers].filter((l) => l.enabled);
+          return {
+            prep: { name, fileBase: fileSafe(name), fps, f0, times: plan.times, objects, plates, pixelAspect: Number(info.comp.pixel_aspect) || 1, width: info.comp.width, height: info.comp.height, hidden: hide.map((l) => l.name) },
+            hideIds: hide.map((l) => l.id),
+          };
+        } catch (err) {
+          if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
+          throw err;
+        }
+      },
+      body: async (env, prep) => {
+        fs.mkdirSync(framesDir, { recursive: true });
+        const t0 = Date.now();
+        let size: Body["size"] = null;
+        for (let i = 0; i < prep.times.length; i++) {
+          if (env.budget.exhausted()) return { rendered: i, budget: true, seconds: (Date.now() - t0) / 1000, size };
+          const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: env.plateId, time: prep.times[i], frameIndex: i, framesDir: env.framesDir, toolName: TOOL });
+          env.budget.spend();
+          if (!size) size = pngSize(shot.path);
+          // AE's own PNG, as it is: decoding and writing it again would hold the queue longer than the render.
+          moveFile(shot.path, path.join(framesDir, frameName(i)));
+          await yieldLoop();
+        }
+        return { rendered: prep.times.length, budget: false, seconds: (Date.now() - t0) / 1000, size };
+      },
+    });
+    const dropRender = () => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // housekeeping
+      }
+    };
+    if (run.refused) {
+      dropRender();
+      return run.refused;
+    }
+    const tail = { temp_comp: run.temp ? { copy_removed: run.temp.removed, ...(run.temp.error ? { error: run.temp.error } : {}) } : null, checkpoint: run.checkpoint, receipt: run.receipt, ...run.sessionFields };
+    const prep = run.prep;
+    const body = run.value;
+    if (!body) {
+      dropRender();
+      return { ok: false, error: "render_failed", message: run.bodyError ?? "the frames were not rendered", ...tail };
+    }
+    const n = prep.times.length;
+    if (body.budget) {
+      dropRender();
+      const fit = Math.max(1, Math.floor(body.rendered * 0.9));
+      return {
+        ok: false,
+        error: "render_budget",
+        message: `Rendered ${body.rendered} of ${n} frames in ${args.max_seconds} s, the most one call renders for (it holds the AE queue). Narrow start / end to about ${fit} frames per run${args.max_seconds < 540 ? " or raise max_seconds (up to 540)" : ""}.`,
+        rendered: body.rendered,
+        frames: n,
+        ...tail,
+      };
+    }
+    let segDir: string;
+    try {
+      segDir = freshSegFolder(prep.plates, prep.fileBase, jobId);
+    } catch (err) {
+      dropRender();
+      return { ok: false, error: err instanceof PlanarError ? err.code : "failed", message: errMessage(err), ...tail };
+    }
+    const w = body.size?.width ?? prep.width;
+    const payload: Record<string, unknown> = {
+      frames_dir: framesDir,
+      model,
+      // Prompts are comp px; the helper scales them to the frames when AE rendered another size.
+      size: [prep.width, prep.height],
+      objects: prep.objects.map((o) => ({ id: o.id, name: o.name, prompts: o.prompts })),
+      outputs: [{ kind: "matte_rgba", dir: path.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
+      review: { path: path.join(dir, "review.png"), tiles: 6 },
+      stats_path: path.join(dir, "stats.json"),
+    };
+    const renderInfo = { frames: n, seconds: Math.round(body.seconds * 10) / 10, size: body.size ?? null, hidden_layers: prep.hidden, ...(w !== prep.width ? { scaled_prompts: true } : {}) };
+    const job: RunJob = jobs.create<RunData, WorkerMessage>(
+      "segment",
+      {
+        projectPath: args.expect.project_path,
+        compId,
+        name: prep.name,
+        fileBase: prep.fileBase,
+        objects: prep.objects,
+        fps: prep.fps,
+        f0: prep.f0,
+        frames: n,
+        pixelAspect: prep.pixelAspect,
+        replaceExisting: args.replace_existing,
+        root: rt.runtime.root,
+        jobDir: dir,
+        framesDir,
+        segDir,
+        plates: prep.plates,
+        model,
+        render: renderInfo,
+        worker,
+        requestId: null,
+        cancelRequested: false,
+        writing: null,
+        final: null,
+      },
+      jobId
+    );
+    launch(job, payload);
+    await jobs.wait(job.id, args.wait_s);
+    return respond(job, args, ctx, { render: renderInfo, ...tail });
+  }
+
+  return [
+    {
+      name: TOOL,
+      description:
+        "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
+        "The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. " +
+        "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +
+        "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time. " +
+        "SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. " +
+        "Needs a local Python with torch, transformers>=5.25,<6, numpy and pillow and the SAM 2.1 weights (the segment.python setting in the server's settings.json); without it the answer is segment_runtime_missing with what to do. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
+        AGENT_SAFETY_GUIDANCE,
+      schema: AeSegmentSchema,
+      handler: async (args: AeSegmentArgs, ctx: ToolContext) => {
+        try {
+          if (args.job_id !== undefined) {
+            const job = jobs.get<RunData, WorkerMessage>(args.job_id) as RunJob | undefined;
+            if (!job) return { ok: false, error: "unknown_job", message: `No ae_segment run ${args.job_id} (runs live in memory until the panel restarts). Start it again without job_id.` };
+            if (job.data.projectPath !== args.expect.project_path) {
+              return { ok: false, error: "guard", message: `Run ${job.id} belongs to ${job.data.projectPath}, not ${args.expect.project_path}. Open that project, or start a new run.` };
+            }
+            if (args.cancel) {
+              if (job.state === "running") {
+                job.data.cancelRequested = true;
+                if (job.data.requestId) job.data.worker.cancel(job.data.requestId);
+                await jobs.wait(job.id, Math.min(args.wait_s, 15));
+              }
+              return respond(job, args, ctx);
+            }
+            await jobs.wait(job.id, args.wait_s);
+            return respond(job, args, ctx);
+          }
+          return await newRun(args, ctx);
+        } catch (err) {
+          if (err instanceof PlanarError) return { ok: false, error: err.code, message: err.message };
+          throw err;
+        }
+      },
+    },
+  ];
+}
+
+export const segmentTools: ToolDefinition<any>[] = createSegmentTools();

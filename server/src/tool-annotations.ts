@@ -79,6 +79,7 @@ const ADDITIVE = new Set([
   "ae_screen_replace",
   "ae_track_point",
   "ae_track_multi",
+  "ae_segment",
   "ae_variants",
   // start background work whose output goes to new files
   "ae_aerender_start",

@@ -606,6 +606,7 @@ export const AUTO_CHECKPOINT_TOOLS = [
   "ae_screen_corners",
   "ae_screen_replace",
   "ae_screen_foreground",
+  "ae_segment",
   "ae_cryptomatte_select",
   "ae_create_comp",
   "ae_project_items",
