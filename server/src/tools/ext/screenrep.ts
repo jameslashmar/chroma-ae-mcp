@@ -2838,9 +2838,23 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   // A screen leaving the frame at an end of the track: followed out instead of cut (exit_frames).
   const exits = extrapolateExits(basedTrack.frames, corners, [info.comp.width, info.comp.height], info.comp.fps > 0 ? info.comp.fps : 25, args.exit_frames);
   const based = exits.lead || exits.trail ? { ...basedTrack, frames: exits.frames } : basedTrack;
-  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H) : prep.okFrames;
-  if (exits.trail) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${exits.trail} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
-  if (exits.lead) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${exits.lead} frame(s) before it.`);
+  // The frames followed in or out are frames of the whole track: `range` still holds (it held for prep's frames), and
+  // so does the key limit, or every range of a long track would write the whole of it.
+  const halfFrame = 0.5 / (basedTrack.fps || 25);
+  const inRange = (f: PlanarFrame) => !args.range || (f.time >= args.range.start - halfFrame && f.time <= args.range.end + halfFrame);
+  const okFrames = exits.lead || exits.trail ? based.frames.filter((f) => f.ok && f.H && inRange(f)) : prep.okFrames;
+  if (okFrames.length > MAX_KEYS) {
+    throw new PlanarError("bad_args", `The track has ${okFrames.length} frames to write, over the ${MAX_KEYS} keys per property one call writes. Write it in ranges (range: {start, end}).`);
+  }
+  const followed = (dir: 1 | -1) => {
+    const solved = basedTrack.frames.filter((f) => f.ok && f.H);
+    const edge = solved.length ? (dir === 1 ? solved[solved.length - 1].time : solved[0].time) : 0;
+    return exits.frames.filter((f, i) => f.ok && f.H && !(basedTrack.frames[i].ok && basedTrack.frames[i].H) && (dir === 1 ? f.time > edge : f.time < edge) && inRange(f)).length;
+  };
+  const followedOut = exits.trail ? followed(1) : 0;
+  const followedIn = exits.lead ? followed(-1) : 0;
+  if (followedOut) notes.push(`The screen leaves the frame where the track ends: it is followed out at its last speed for ${followedOut} frame(s), until it is out of frame, instead of the insert being cut while part of it still shows.`);
+  if (followedIn) notes.push(`The screen enters the frame where the track starts: it is followed in, at the first solved frame's speed, for ${followedIn} frame(s) before it.`);
   const comp = info.comp;
   const name = args.name ?? item.name;
   // Blend Colors Using 1.0 Gamma only makes the blending linear; Levels sees linear values only when the working space is linearized.

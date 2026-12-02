@@ -2367,6 +2367,21 @@ describe("ae_screen_replace", () => {
     expect(full.out.notes.join(" ")).not.toMatch(/cut to its range/);
   });
 
+  it("keeps to the range when the screen is followed out of the frame at the track's end", async () => {
+    // Moving left 20 px a frame, solved to 0.6 s where it reaches the frame's edge: followed out on 0.7-0.9 s.
+    storeTrack("trk_sr_exit", { frames: trackOf(Array.from({ length: 10 }, (_, k) => ({ t: k / 10, H: k <= 6 ? rotH(0, 1, -20 * k, 0) : null }))).frames });
+    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true };
+    const early = await run(base("trk_sr_exit", { range: { start: 0, end: 0.3 }, ...extra }));
+    expect(early.out.ok).toBe(true);
+    // The whole track (0-0.9 s) was written for this range before, the layer cut to it.
+    expect(early.ae.calls.find((c) => c.fn === "screenrepApply")!.args.times).toEqual([0, 0.1, 0.2, 0.3]);
+    expect(early.out.notes.join(" ")).not.toMatch(/followed out/);
+    const late = await run(base("trk_sr_exit", { range: { start: 0.5, end: 0.9 }, ...extra }));
+    expect(late.out.ok).toBe(true);
+    expect(late.ae.calls.find((c) => c.fn === "screenrepApply")!.args.times).toEqual([0.5, 0.6, 0.7, 0.8, 0.9]);
+    expect(late.out.notes.join(" ")).toMatch(/followed out at its last speed for 3 frame/);
+  });
+
   it("re-bases the track on ref_time: at that frame the insert's corners are on the screen", async () => {
     storeTrack("trk_sr_12");
     const { ae } = await run(base("trk_sr_12", { ref_time: 0.3, match_look: false, contact_sheet: false }));
