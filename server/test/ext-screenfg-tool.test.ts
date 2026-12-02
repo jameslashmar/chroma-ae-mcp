@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
@@ -120,6 +120,8 @@ interface FakeOpts {
   breakRead?: (read: any) => void;
   /** Part comps the host's remove kept because other comps still use them. */
   kept?: Array<{ name: string; used_in: string[] }>;
+  /** Seconds each render takes on a faked clock. */
+  renderSeconds?: number;
   /** The plain markers' pass renders the KEY comp at half size (its frames are 2000 and up). */
   smallMarkersRenders?: boolean;
 }
@@ -272,6 +274,8 @@ function fakeAe(opts: FakeOpts = {}) {
       }
       if (fn === "snapshotFrame") {
         if (opts.failRenders) throw new Error("render failed");
+        // A slow render, on the clock the render budget reads (the test fakes Date).
+        if (opts.renderSeconds) vi.setSystemTime(Date.now() + opts.renderSeconds * 1000);
         const t = args.time;
         let pic: PNG;
         if (opts.smallMarkersRenders && /_f2\d\d\d_/.test(args.output_path)) pic = new PNG({ width: W / 2, height: H / 2 });
@@ -437,18 +441,53 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(fs.existsSync(path.join(path.dirname(proj), "Renders"))).toBe(false);
   });
 
-  it("with checker markers, stops with a clear message (never a crash) when the budget leaves no frame for Keylight's matte", async () => {
+  it("with checker markers, keeps renders for Keylight's matte and the check whatever max_renders is: never stops after Keylight is on", async () => {
     const proj = path.join(dataDir, "proj.aep");
-    const seen = new Set<string>();
     for (const n of [6, 7, 8, 9, 10, 11, 12, 14, 16, 20]) {
       const ae = fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj });
       const { out } = await run({ expect: { project_path: proj }, max_renders: n }, ae);
-      seen.add(out.ok ? "ok" : String(out.error));
-      if (!out.ok) expect(["no_frames"]).toContain(out.error);
+      expect(out.ok).toBe(true);
+      expect(out.check.frames.length).toBeGreaterThan(0);
+      expect(out.budget.renders).toBeLessThanOrEqual(n);
+      expect(fs.existsSync(out.sheet_path)).toBe(true);
+      if (n < 20) expect(out.notes.join(" ")).toMatch(new RegExp(`Measured on \\d of the 4 frames, spread over them: max_renders ${n} leaves room`));
     }
-    expect(seen.has("no_frames")).toBe(true);
     // Ten runs of the tool: about 9 s alone, more on a busy machine.
   }, 90_000);
+
+  it("measures on as many of 20 given times as leave renders for the matte and the check, and says so", async () => {
+    const comp = { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 30, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90 };
+    const times = Array.from({ length: 20 }, (_, k) => (k + 5) / 30);
+    const { out } = await run({ times }, fakeAe({ info: { comp } }));
+    expect(out.ok).toBe(true);
+    // 17 frames x 3 renders + 4 checked frames x 2 = 59 of the default 60: before, all 60 went to measuring and the matte.
+    expect(out.measured_on).toHaveLength(17);
+    expect(out.check.frames).toHaveLength(4);
+    expect(fs.existsSync(out.sheet_path)).toBe(true);
+    expect(out.notes.join(" ")).toMatch(/Measured on 17 of the 20 frames, spread over them: max_renders 60/);
+  });
+
+  it("keeps time for the matte and the check under max_seconds, and names both limits when there is none", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // An hour back: the renders' files, stamped by the real clock, still count as fresh however far the renders move it.
+    vi.setSystemTime(Date.now() - 3_600_000);
+    try {
+      // 1 s a render of 10: two frames measured (8 more renders would not fit after a third), then the matte and the check.
+      const paced = await run({ max_seconds: 10 }, fakeAe({ renderSeconds: 1 }));
+      expect(paced.out.ok).toBe(true);
+      expect(paced.out.measured_on).toHaveLength(2);
+      expect(paced.out.check.frames).toHaveLength(2);
+      expect(paced.out.notes.join(" ")).toMatch(/Measuring stopped after 2 frame\(s\) so that Keylight's matte and the check still fit/);
+      // 6 s a render: the first frame spends it all.
+      const spent = await run({ max_seconds: 10 }, fakeAe({ renderSeconds: 6 }));
+      expect(spent.out.ok).toBe(false);
+      expect(spent.out.error).toBe("no_frames");
+      expect(spent.out.message).toMatch(/render budget \(max_renders 60, max_seconds 10\) ran out before Keylight's matte/);
+      expect(spent.out.message).toMatch(/larger max_renders or max_seconds/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("reads the insert's speed with its keyed Rotation (motion_blur transform_pin keys the turn on the layer), not from the pin alone", async () => {
     // The pin stays put in the layer's own pixels; the layer turns 2 degrees a frame about its anchor, as

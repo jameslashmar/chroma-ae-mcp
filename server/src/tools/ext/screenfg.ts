@@ -132,8 +132,8 @@ export const AeScreenForegroundSchema = z.object({
     .describe("auto (default): CC Force Motion Blur on the insert, centred on the frame (phase -angle / 2, the comp's angle), when the screen moves over 1.5 px a frame and the insert has none, or when its CC Force Motion Blur is not centred; keep: leave the insert alone."),
   times: z.array(z.number().min(0)).min(1).max(24).optional().describe("Seconds to measure on: frames where something crosses the screen. Default: max_samples frames spread over the insert's span."),
   max_samples: z.number().int().min(2).max(24).default(8).describe("Frames to measure on when `times` is not given. Default 8."),
-  max_renders: z.number().int().min(6).max(150).default(60).describe("Most renders in the call. Default 60."),
-  max_seconds: z.number().min(10).max(900).default(300).describe("Most seconds spent rendering. Default 300."),
+  max_renders: z.number().int().min(6).max(150).default(60).describe("Most renders in the call (the plain markers' hold-out has its own limit). A measured frame takes 3, the check 2 on each of up to 4 frames: when the times do not all fit, fewer are measured, spread over them, and the result says so. Default 60."),
+  max_seconds: z.number().min(10).max(900).default(300).describe("Most seconds spent rendering; measuring stops in time for Keylight's matte and the check at the pace of its renders. Default 300."),
   contact_sheet: z.boolean().default(true).describe("Write a before / after sheet of crops round the subject's edge (`sheet_path`). Default true."),
   max_size: z.number().int().min(160).max(1200).default(480).describe("Long edge of one sheet tile in pixels. Default 480."),
   expect: ExpectSchema,
@@ -854,17 +854,41 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
 
   try {
     // ----- render 1: the plate (Keylight still off) and the area -----
+    // What comes after measuring: Keylight's matte on each measured frame, then the check (the KEY comp and the comp on
+    // up to 4 of them). Measuring stops while those still fit in max_renders, and in max_seconds at the pace of its own
+    // renders: spent first-come, 20 times took all 60 renders and the call came back with no check and no sheet, and a
+    // small max_renders stopped it after Keylight was on, with nothing to say why.
+    const budgetSaid = `max_renders ${args.max_renders}, max_seconds ${args.max_seconds}`;
+    const laterRenders = (m: number) => m + 2 * Math.min(4, m);
+    let fit = 1;
+    while (fit < times.length && 2 * (fit + 1) + laterRenders(fit + 1) <= args.max_renders) fit++;
+    const measureTimes = fit >= times.length ? times : Array.from({ length: fit }, (_, k) => times[Math.floor(((k + 0.5) * times.length) / fit)]);
+    if (measureTimes.length < times.length) {
+      notes.push(`Measured on ${measureTimes.length} of the ${times.length} frames, spread over them: max_renders ${args.max_renders} leaves room for Keylight's matte and the check on no more (a measured frame takes 3 renders, each of up to 4 checked frames 2 more). Raise max_renders to measure on all.`);
+    }
     const frames: Array<{ time: number; plate: RgbaImage; inside: Uint8Array }> = [];
     const skipped: string[] = [];
     await queued(ctx, `${label} measure`, opId, async () => {
       let idx = 0;
-      for (const t of times) {
+      const loopStart = Date.now();
+      let loopRenders = 0;
+      for (const t of measureTimes) {
         if (budget.exhausted()) break;
+        if (frames.length > 0) {
+          const need = 2 + laterRenders(frames.length + 1);
+          const pace = loopRenders ? (Date.now() - loopStart) / 1000 / loopRenders : 0;
+          if (budget.used.renders + need > args.max_renders || budget.used.seconds + pace * need > args.max_seconds) {
+            notes.push(`Measuring stopped after ${frames.length} frame(s) so that Keylight's matte and the check still fit in the render budget (${budgetSaid}; ${budget.used.renders} renders in ${budget.used.seconds} s so far).`);
+            break;
+          }
+        }
         try {
           const plate = await renderImage(ctx, `${opId}_plate`, parts.comps.key, t, idx++, framesDir);
           budget.spend();
+          loopRenders++;
           const area = await renderImage(ctx, `${opId}_area`, parts.comps.area, t, idx++, framesDir);
           budget.spend();
+          loopRenders++;
           let mask = maskFromAlpha(area, 128);
           if (area.width !== plate.width || area.height !== plate.height) mask = resizeMask(mask, area.width, area.height, plate.width, plate.height);
           const box = maskBox(mask, plate.width, plate.height, 0);
@@ -1025,8 +1049,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       }
     });
     if (raws.length === 0) {
-      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+      return stopped("no_frames", `The render budget (${budgetSaid}) ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_renders or max_seconds, or fewer times (max_samples).`, { budget: budget.used });
     }
+    if (raws.length < frames.length) notes.push(`Keylight's matte was rendered on ${raws.length} of the ${frames.length} measured frames (the render budget: ${budgetSaid}): the clips and the wrap were fitted on those.`);
     const used = frames.slice(0, raws.length);
     const classes = used.map((f) => {
       const c = classify(f.plate, f.inside, key!, 3, markers);
@@ -1121,6 +1146,13 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         }
       }
     });
+    if (finals.length < pick.length && budget.exhausted()) {
+      notes.push(
+        finals.length
+          ? `The render budget (${budgetSaid}) ran out during the check: ${finals.length} of ${pick.length} frames were checked.`
+          : `The render budget (${budgetSaid}) ran out before the check: the key and the wrap are written, but no frame was rendered to check them${args.contact_sheet ? " and no sheet was made" : ""}. Call again with a larger max_renders or max_seconds, or fewer times.`
+      );
+    }
     const same = (a: RgbaImage, b: RgbaImage) => a.width === b.width && a.height === b.height;
     const qFrames = finals.filter((f) => same(f.keyed, used[f.i].plate));
     const quality = qFrames.length ? keyQuality(qFrames.map((f) => ({ plate: used[f.i].plate, keyed: f.keyed, screen: classes[f.i].screen, fg: classes[f.i].fg }))) : null;
