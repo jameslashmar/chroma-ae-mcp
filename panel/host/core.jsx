@@ -1429,7 +1429,9 @@
       }
       if (!present) fail("bad_args", what + "." + field + ": this After Effects' TextDocument has no " + field + " (it needs a later version); nothing was written.");
       var en = textEnumObject(field);
-      var val;
+      // Set on every pass: a bare `var val;` keeps the previous field's value in ES3, so a field whose enum is
+      // missing would take the field before's constant instead of being refused.
+      var val = undefined;
       if (en !== null) {
         try { val = en[opts[idx][1]]; } catch (e3) { val = undefined; }
       }

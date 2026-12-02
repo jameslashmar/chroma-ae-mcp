@@ -1278,6 +1278,25 @@ describe("production.jsx: batch with paths, markers, ranges and expression error
     expect(prop.staticValue).toMatchObject({ text: "x", justification: 7415 });
   });
 
+  it("refuses the batch when a later enum field's enum is missing in this AE, before the first op is written (jsx-runtime-0)", () => {
+    const { A, G, comp, solid, undo, op } = batchScene();
+    const text = comp.layers.addText("Hi") as FakeLayer;
+    const textPath = ["ADBE Text Properties", "ADBE Text Document"];
+    const prop = (text.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+    Object.assign(prop.staticValue as object, { justification: 7413, fontCapsOption: 8012 });
+    // The TextDocument has fontCapsOption, but this AE has no FontCapsOption global.
+    G.ParagraphJustification = { LEFT_JUSTIFY: 7413, RIGHT_JUSTIFY: 7414, CENTER_JUSTIFY: 7415 };
+    const ops = [
+      { layer: { id: solid.id }, path: opacity, value: 50 },
+      { layer: { id: text.id }, path: textPath, value: { text: "x", justification: "center", fontCapsOption: "all" } },
+    ];
+    expect(A.batchValidate({ comp_id: comp.id, ops }).error).toContain("Op 2: value.fontCapsOption: FontCapsOption.FONT_ALL_CAPS is not in this After Effects");
+    expect(() => A.batchSet({ comp_id: comp.id, ops, expect: GUARD })).toThrow(/FONT_ALL_CAPS is not in this After Effects/);
+    expect(undo.begun).toBe(0);
+    expect(op.staticValue).toBe(100);
+    expect(prop.staticValue).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
   it("validates path vertex counts and fonts up front, as setProperty would", () => {
     const { A, comp, solid, shapeLayer, shapePath } = batchScene();
     const check = (ops: unknown[]) => A.batchValidate({ comp_id: comp.id, ops });

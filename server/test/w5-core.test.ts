@@ -1691,6 +1691,19 @@ describe("Source Text enum fields by name (issue #27)", () => {
     expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
   });
 
+  it("refuses a later field whose enum this AE lacks, rather than giving it the field before's constant (jsx-runtime-0)", () => {
+    const { A, G, comp, doc, undo } = enumTextScene();
+    delete G.FontCapsOption;
+    // justification is planned first (the table's order), so its CENTER_JUSTIFY was carried into fontCapsOption.
+    const value = { text: "Skills", justification: "center", fontCapsOption: "all" };
+    expect(() => A.textEnumPlan(doc(), value, "value")).toThrow(/value\.fontCapsOption: FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/);
+    expect(() => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, value, expect: GUARD })).toThrow(
+      /FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/
+    );
+    expect(undo.begun).toBe(0);
+    expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
   /** ae_set_property over the real host code: the fake AE holds AE's numbers, as AE does. */
   function liveSet(afterWrite: (doc: any) => void = () => {}) {
     const scene_ = enumTextScene();
