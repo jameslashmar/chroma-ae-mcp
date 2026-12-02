@@ -433,6 +433,91 @@ describe("helpers other groups share", () => {
     expect(poly[50 * 60 + 50]).toBe(0);
   });
 
+  it("builds the same region mask as testing every pixel against every edge, without the per-pixel walk", () => {
+    // The per-pixel walk the mask used to make (inRegion at every pixel), kept here as the reference.
+    const inRegionRef = (r: any, x: number, y: number, grow: number): boolean => {
+      if ("rect" in r) {
+        const [rx, ry, rw, rh] = r.rect;
+        return x >= rx - grow && x <= rx + rw + grow && y >= ry - grow && y <= ry + rh + grow;
+      }
+      if ("ellipse" in r) {
+        const [cx, cy, ex, ey] = r.ellipse;
+        const a = ex + grow;
+        const b = ey + grow;
+        return a > 0 && b > 0 && ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 <= 1;
+      }
+      const pts = r.polygon as number[][];
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i];
+        const [xj, yj] = pts[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside || grow <= 0) return inside;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [ax, ay] = pts[j];
+        const [bx, by] = pts[i];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+        if (Math.hypot(x - (ax + t * dx), y - (ay + t * dy)) <= grow) return true;
+      }
+      return false;
+    };
+    const maskRef = (w: number, h: number, scale: number, region: any, exclude: any[], grow: number) => {
+      const m = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const cx = (x + 0.5) / scale;
+          const cy = (y + 0.5) / scale;
+          if (inRegionRef(region, cx, cy, 0) && !exclude.some((e) => inRegionRef(e, cx, cy, grow))) m[y * w + x] = 1;
+        }
+      }
+      return m;
+    };
+    let s = 0x1234567;
+    const rnd = () => {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return (s >>> 0) / 4294967296;
+    };
+    // Star-shaped, concave and self-crossing polygons, vertices on the pixel grid and off it, rows through vertices.
+    const polygon = (n: number, cx: number, cy: number, r: number, grid: boolean) => ({
+      polygon: Array.from({ length: n }, (_, i) => {
+        const a = (2 * Math.PI * i) / n + rnd();
+        const rr = r * (0.3 + 0.7 * rnd());
+        const p = [cx + rr * Math.cos(a), cy + rr * Math.sin(a)];
+        return grid ? p.map((v) => Math.round(v) + 0.5) : p;
+      }),
+    });
+    const cases: Array<[number, number, number, any, any[], number]> = [];
+    for (let i = 0; i < 24; i++) {
+      const scale = [1, 0.5, 2, 0.75][i % 4];
+      const w = 97 + (i % 3);
+      const h = 61 + (i % 5);
+      const cw = w / scale;
+      const ch = h / scale;
+      const region = i % 6 === 5 ? { rect: [cw * 0.1, ch * 0.1, cw * 0.7, ch * 0.8] } : i % 6 === 4 ? { ellipse: [cw / 2, ch / 2, cw / 3, ch / 2.5] } : polygon(3 + (i % 9) * 7, cw / 2, ch / 2, Math.min(cw, ch) * 0.6, i % 2 === 0);
+      const exclude = Array.from({ length: i % 4 }, (_, k) => (k === 2 ? { ellipse: [cw * rnd(), ch * rnd(), 6, 9] } : k === 1 ? { rect: [cw * rnd(), ch * rnd(), 12, 7] } : polygon(3 + ((i + k) % 7) * 5, cw * rnd(), ch * rnd(), 20, i % 3 === 0)));
+      cases.push([w, h, scale, region, exclude, [0, 4, 9.5, 0][i % 4]]);
+    }
+    // A self-crossing bow tie and a polygon with a horizontal edge exactly on a row of pixel centres.
+    cases.push([80, 60, 1, { polygon: [[5, 5], [70, 50], [70, 5], [5, 50]] }, [{ polygon: [[30, 20.5], [50, 20.5], [40, 40]] }], 3]);
+    cases.push([80, 60, 1, { polygon: [[10, 10.5], [60, 10.5], [60, 40.5], [10, 40.5]] }, [], 0]);
+    for (const [w, h, scale, region, exclude, grow] of cases) {
+      const got = regionMask(w, h, scale, region, exclude, grow);
+      const want = maskRef(w, h, scale, region, exclude, grow);
+      expect(Buffer.from(got.buffer).equals(Buffer.from(want.buffer))).toBe(true);
+    }
+    // A 4K frame with a 64-point region and eight 64-point excludes grown by 31 px took two minutes.
+    const t0 = Date.now();
+    const big = regionMask(3840, 2160, 1, polygon(64, 1920, 1080, 1000, false), Array.from({ length: 8 }, (_, k) => polygon(64, 900 + 280 * k, 1080, 150, false)), 31);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(big.some((v) => v === 1)).toBe(true);
+  });
+
   it("reads other channels", () => {
     const png = new PNG({ width: 1, height: 1 });
     png.data.set([200, 100, 50, 255]);

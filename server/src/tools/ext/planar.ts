@@ -1272,9 +1272,17 @@ function inRegion(r: Region, x: number, y: number, grow: number): boolean {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [xi, yi] = pts[i];
     const [xj, yj] = pts[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (yi > y !== yj > y && x < crossingX(xi, yi, xj, yj, y)) inside = !inside;
   }
   if (inside || grow <= 0) return inside;
+  return nearPolygonEdge(pts, x, y, grow);
+}
+
+/** Where the edge (xi, yi)-(xj, yj) crosses the row at `y`: the even-odd test's crossing. */
+const crossingX = (xi: number, yi: number, xj: number, yj: number, y: number): number => ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+
+/** Whether (x, y) is within `grow` of an edge of the polygon. */
+function nearPolygonEdge(pts: number[][], x: number, y: number, grow: number): boolean {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [ax, ay] = pts[j];
     const [bx, by] = pts[i];
@@ -1287,6 +1295,33 @@ function inRegion(r: Region, x: number, y: number, grow: number): boolean {
   return false;
 }
 
+/** The polygon's crossings with the row at `y`, sorted: inRegion's even-odd test on that row, worked out once. */
+function rowCrossings(pts: number[][], y: number): number[] {
+  const xs: number[] = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > y !== yj > y) {
+      const c = crossingX(xi, yi, xj, yj, y);
+      // A crossing that is not a number never flips the test (x < NaN is false).
+      if (!Number.isNaN(c)) xs.push(c);
+    }
+  }
+  return xs.sort((a, b) => a - b);
+}
+
+/** Inside by the row's crossings: an odd number of them right of x (x < crossing), as inRegion counts them. */
+function insideByCrossings(xs: number[], x: number): boolean {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return (xs.length - lo) % 2 === 1;
+}
+
 /** The longer side of a region's bounding box, comp px. */
 export function regionLongerSide(r: Region): number {
   if ("rect" in r) return Math.max(Math.abs(r.rect[2]), Math.abs(r.rect[3]));
@@ -1296,16 +1331,45 @@ export function regionLongerSide(r: Region): number {
   return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 }
 
-/** 1 where points may be: inside `region`, outside every `exclude` (grown by `growPx` comp px). Image pixels, `scale` image px per comp px. */
+/**
+ * 1 where points may be: inside `region`, outside every `exclude` (grown by `growPx` comp px). Image pixels, `scale`
+ * image px per comp px. The same mask as testing inRegion at every pixel, without walking every polygon's edges for
+ * each pixel of a full frame (a 4K frame with a 64-point region and eight 64-point excludes took two minutes, and the
+ * MCP answered nothing meanwhile): a polygon's even-odd crossings are worked out once per row, and an exclude polygon
+ * is only tested inside its bounding box grown by the margin (and a pixel more), outside which it can only be false.
+ */
 export function regionMask(width: number, height: number, scale: number, region: Region, exclude: Region[], growPx: number): Float32Array {
   const mask = new Float32Array(width * height);
+  const regionPoly = "polygon" in region ? region.polygon : null;
+  const ex = exclude.map((e) => {
+    if (!("polygon" in e)) return { e, poly: null, box: null };
+    const g = Math.max(0, growPx) + 1;
+    const xs = e.polygon.map((p) => p[0]);
+    const ys = e.polygon.map((p) => p[1]);
+    return { e, poly: e.polygon, box: [Math.min(...xs) - g, Math.min(...ys) - g, Math.max(...xs) + g, Math.max(...ys) + g] };
+  });
   for (let y = 0; y < height; y++) {
     const cy = (y + 0.5) / scale;
+    const regionRow = regionPoly ? rowCrossings(regionPoly, cy) : null;
+    if (regionRow && regionRow.length === 0) continue;
+    // Per exclude on this row: null where its box misses the row, its crossings for a polygon, else undefined (inRegion).
+    const exRow = ex.map((x) => (x.box && (cy < x.box[1] || cy > x.box[3]) ? null : x.poly ? rowCrossings(x.poly, cy) : undefined));
     for (let x = 0; x < width; x++) {
       const cx = (x + 0.5) / scale;
-      if (!inRegion(region, cx, cy, 0)) continue;
-      if (exclude.some((e) => inRegion(e, cx, cy, growPx))) continue;
-      mask[y * width + x] = 1;
+      if (regionRow ? !insideByCrossings(regionRow, cx) : !inRegion(region, cx, cy, 0)) continue;
+      let excluded = false;
+      for (let k = 0; k < ex.length && !excluded; k++) {
+        const row = exRow[k];
+        if (row === null) continue;
+        if (row === undefined) {
+          excluded = inRegion(ex[k].e, cx, cy, growPx);
+          continue;
+        }
+        const box = ex[k].box as number[];
+        if (cx < box[0] || cx > box[2]) continue;
+        excluded = insideByCrossings(row, cx) || (growPx > 0 && nearPolygonEdge(ex[k].poly as number[][], cx, cy, growPx));
+      }
+      if (!excluded) mask[y * width + x] = 1;
     }
   }
   return mask;
@@ -2743,6 +2807,8 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       if (((!state.forward.done && !fwd) || (!state.backward.done && !bwd)) && o.area && o.method !== "outline") {
         try {
           const mask = regionMask(refGray!.width, refGray!.height, scale, o.area, o.exclude ?? [], 0);
+          // The mask, the aligner and the surface's points each take a second or more on a 4K frame: let the server answer between them.
+          await yieldLoop();
           if (o.method === "screen") {
             const key = o.screen_key as ScreenKey;
             // The brightness and the key together; only the key says whether a frame is on the screen (its brightness drifts as the bezel turns to the light).
