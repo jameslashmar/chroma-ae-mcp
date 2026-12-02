@@ -406,20 +406,64 @@
     return l.name === n.key || l.name === n.area || l.name === n.wrap || l.name === n.wrap_in || l.name === n.wrap_out;
   }
 
-  // The plate when none is named: the first enabled layer below the insert with a picture that is not ours.
+  function endsWith(s, suffix) {
+    s = String(s);
+    return s.length >= suffix.length && s.substring(s.length - suffix.length) === suffix;
+  }
+
+  // What a screen replacement made, for any screen: an insert (ae_screen_replace), a copy of one (its wrap IN and OUT),
+  // its reflections (a copy of the plate with Levels, in Screen), or this tool's parts. Two screens replaced on one
+  // plate stack as [A INSERT, B INSERT, plate]: the first layer below A was taken for the plate, and A's key was
+  // pulled from B's picture.
+  function screenPart(l) {
+    var n = String(l.name);
+    if (endsWith(n, " INSERT") || endsWith(n, " reflections")) return true;
+    for (var k in SUFFIX) {
+      if (SUFFIX.hasOwnProperty(k) && endsWith(n, SUFFIX[k])) return true;
+    }
+    var s = null;
+    try {
+      s = l.source;
+    } catch (e) {
+      s = null;
+    }
+    return !!(s && s instanceof CompItem && endsWith(s.name, " INSERT"));
+  }
+
+  // The plate when none is named: the first enabled layer below the insert with a picture that no screen replacement
+  // made.
   function guessPlate(comp, ins, name) {
     for (var i = ins.index + 1; i <= comp.numLayers; i++) {
       var l = comp.layer(i);
-      if (!l.enabled || !hasVideo(l) || ours(name, l)) continue;
+      if (!l.enabled || !hasVideo(l) || ours(name, l) || screenPart(l)) continue;
       var k = sourceKind(l);
       if (k === "footage" || k === "comp") return l;
     }
     return null;
   }
 
+  function parentName(l) {
+    var p = null;
+    try {
+      p = l.parent;
+    } catch (e) {
+      p = null;
+    }
+    return p ? String(p.name) : null;
+  }
+
   function brief(l) {
     if (!l) return null;
-    return { index: l.index, id: l.id, name: l.name, locked: l.locked === true, enabled: l.enabled === true, source_kind: sourceKind(l) };
+    return { index: l.index, id: l.id, name: l.name, locked: l.locked === true, enabled: l.enabled === true, source_kind: sourceKind(l), parent: parentName(l), three_d: l.threeDLayer === true };
+  }
+
+  // The KEY and AREA comps are precomps of copies of the plate and the insert: a copy loses a parent that stays in this
+  // comp (AE cannot parent across comps), and a 3D one is seen through the precomp's own camera, so either would sit off
+  // the layer it copies and the key would be pulled from the wrong pixels.
+  function refuseUncopyable(l, what, part) {
+    var pn = parentName(l);
+    if (pn !== null) fail("refused", "The " + what + " \"" + l.name + "\" has a parent (\"" + pn + "\"): its copy in the " + part + " comp would lose it and sit off the " + what + ". Unparent it first, or precompose it with its parent.");
+    if (l.threeDLayer === true) fail("refused", "The " + what + " \"" + l.name + "\" is a 3D layer: its copy in the " + part + " comp would be seen through that comp's camera, not this comp's. Make it 2D, or precompose it, first.");
   }
 
   function effectList(l) {
@@ -445,6 +489,24 @@
     return f;
   }
 
+  // What the build makes carries this comment (the Project panel's and the timeline's Comment column), so a comp or a
+  // layer that only has a part's name (the user's own "Phone KEY") is never taken for a part, nor removed with them.
+  var MADE_BY = "Chroma AE MCP: an ae_screen_foreground part";
+
+  function mark(x) {
+    try {
+      x.comment = MADE_BY;
+    } catch (e) {}
+  }
+
+  function marked(x) {
+    try {
+      return String(x.comment) === MADE_BY;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function existingParts(comp, name) {
     var n = namesFor(name);
     var out = { layers: {}, comps: {} };
@@ -452,22 +514,33 @@
     for (var k = 0; k < keys.length; k++) {
       var l = layerByName(comp, n[keys[k]]);
       if (l && l.many) out.layers[keys[k]] = { many: true };
-      else out.layers[keys[k]] = l ? { index: l.index, id: l.id, source_id: l.source ? l.source.id : null } : null;
+      else out.layers[keys[k]] = l ? { index: l.index, id: l.id, source_id: l.source ? l.source.id : null, marked: marked(l) } : null;
     }
     // A part comp is this comp's: the source of its own part layer, or one of that name no comp uses (left by a
-    // removed layer). Another screen's parts can carry the same names (two phones, both "Phone screen"): found by
-    // name alone, the HD phone 01's call took phone 02's KEY, AREA and WRAP comps and removed them.
+    // removed layer) that this tool made. Another screen's parts can carry the same names (two phones, both "Phone
+    // screen"): found by name alone, the HD phone 01's call took phone 02's KEY, AREA and WRAP comps and removed them;
+    // and an unused comp of the user's with that name was taken for a part and then removed with remove: true.
     var cks = ["key", "area", "wrap"];
     for (var c = 0; c < cks.length; c++) {
       var own = layerByName(comp, n[cks[c]]);
       var src = own && !own.many && own.source instanceof CompItem && own.source.name === n[cks[c]] ? own.source : null;
       if (!src) {
         var it = compByName(n[cks[c]]);
-        if (it && !it.many && it.usedIn.length === 0) src = it;
+        if (it && !it.many && it.usedIn.length === 0 && marked(it)) src = it;
       }
-      out.comps[cks[c]] = src ? { id: src.id } : null;
+      out.comps[cks[c]] = src ? { id: src.id, marked: marked(src) } : null;
     }
     return out;
+  }
+
+  // All five layers and three comps by their names: a set this tool made, even before parts were marked.
+  function wholeSet(ex) {
+    var all = ["key", "area", "wrap", "wrap_in", "wrap_out"];
+    for (var i = 0; i < all.length; i++) {
+      var l = ex.layers[all[i]];
+      if (!l || l.many) return false;
+    }
+    return !!(ex.comps.key && ex.comps.area && ex.comps.wrap);
   }
 
   // Whether ae_screen_replace masked the insert to the screen's own outline (its "Screen shape" mask).
@@ -488,6 +561,35 @@
     }
   }
 
+  function layerNum(l, match, t) {
+    try {
+      var v = Number(l.property("ADBE Transform Group").property(match).valueAtTime(t, false));
+      return isNum(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Whether a property can change over time (keys or an expression): read on every frame, else once.
+  function moves(p) {
+    try {
+      return p.numKeys > 0 || (p.expressionEnabled === true && String(p.expression) !== "");
+    } catch (e) {
+      return true;
+    }
+  }
+
+  // A project setting, or undefined where this AE has none.
+  function projectSetting(key) {
+    var v;
+    try {
+      v = app.project[key];
+    } catch (e) {
+      v = undefined;
+    }
+    return v;
+  }
+
   // args: { comp_id, insert: selector, plate?: selector, name? }
   A.screenfgInfo = function (args) {
     var comp = requireComp(args.comp_id);
@@ -505,26 +607,50 @@
     var pin = pinOf(ins);
     var frames = [];
     var truncated = false;
-    var t0Info = Math.max(0, ins.inPoint);
+    // The comp's frames the layer shows, on the frame grid: from the first at or after its in point to the last before
+    // its out point. ae_screen_replace cuts an insert under motion blur half a frame before its first key; sampled from
+    // there, every pin, every hold-out render and the MARKERS layer's start fell between frames, where the plate shows
+    // the frame before, and the hold-out landed a frame late.
+    var f0 = Math.ceil(Math.max(0, ins.inPoint) * fps - 1e-6);
+    var t0Info = f0 / fps;
+    // How many frames the layer shows; its pins are read on the first MAX_FRAMES of them.
+    var spanFrames = Math.max(0, Math.ceil(Math.min(comp.duration, ins.outPoint) * fps - 1e-6) - f0);
     if (pin) {
       var props = pinCornerProps(pin.effect);
-      var pos = ins.property("ADBE Transform Group").property("ADBE Position");
-      var t0 = Math.max(0, ins.inPoint);
-      var t1 = Math.min(comp.duration, ins.outPoint);
-      var n = Math.floor((t1 - t0) * fps + 1e-6);
+      var tgI = ins.property("ADBE Transform Group");
+      var pos = tgI.property("ADBE Position");
+      // Anchor Point, Scale and Rotation too, on every frame when they change: ae_screen_replace's motion_blur
+      // "transform_pin" keys the track's turn and size on the layer itself and leaves the pin only the rest.
+      var anc = tgI.property("ADBE Anchor Point");
+      var scl = tgI.property("ADBE Scale");
+      var rot = tgI.property("ADBE Rotate Z");
+      var ancMoves = moves(anc);
+      var sclMoves = moves(scl);
+      var rotMoves = moves(rot);
+      var n = spanFrames;
       if (n > MAX_FRAMES) {
         n = MAX_FRAMES;
         truncated = true;
       }
       for (var f = 0; f < n; f++) {
-        var t = t0 + f / fps;
+        var t = (f0 + f) / fps;
         var cs = [];
         for (var c = 0; c < props.length; c++) {
           var v = props[c].valueAtTime(t, false);
           cs.push([Number(v[0]), Number(v[1])]);
         }
         var pv = pos.valueAtTime(t, false);
-        frames.push({ t: t, c: cs, p: [Number(pv[0]), Number(pv[1])] });
+        var fr = { t: t, c: cs, p: [Number(pv[0]), Number(pv[1])] };
+        if (ancMoves) {
+          var av = anc.valueAtTime(t, false);
+          fr.a = [Number(av[0]), Number(av[1])];
+        }
+        if (sclMoves) {
+          var sv = scl.valueAtTime(t, false);
+          fr.s = [Number(sv[0]), Number(sv[1])];
+        }
+        if (rotMoves) fr.r = Number(rot.valueAtTime(t, false));
+        frames.push(fr);
       }
     }
     var keylightOnPlate = plate ? effectsOf(plate, KEYLIGHT).length > 0 : false;
@@ -540,6 +666,11 @@
     } catch (ePa) {
       srcPar = 1;
     }
+    // Colour: how the wrap's Add and Subtract blend, and what AE does to an imported PNG (the markers' paint).
+    var bpc = projectSetting("bitsPerChannel");
+    var lb = projectSetting("linearBlending");
+    var ws = projectSetting("workingSpace");
+    var lz = projectSetting("linearizeWorkingSpace");
     return {
       comp: {
         id: comp.id,
@@ -551,7 +682,11 @@
         duration: comp.duration,
         motion_blur: comp.motionBlur === true,
         shutter_angle: shutterAngle,
-        shutter_phase: shutterPhase
+        shutter_phase: shutterPhase,
+        bits_per_channel: bpc === undefined ? null : Number(bpc),
+        linear_blending: lb === undefined ? null : lb === true,
+        working_space: ws === undefined ? null : String(ws),
+        linearize_working_space: lz === undefined ? null : lz === true
       },
       ae_version: String(app.version),
       can_set_track_matte: typeof ins.setTrackMatte === "function",
@@ -563,6 +698,8 @@
         name: ins.name,
         locked: ins.locked === true,
         enabled: ins.enabled === true,
+        parent: parentName(ins),
+        three_d: ins.threeDLayer === true,
         in_point: ins.inPoint,
         out_point: ins.outPoint,
         source_kind: sourceKind(ins),
@@ -573,12 +710,15 @@
         pin: pin ? pin.kind : null,
         force_mb: forceMbFacts(ins),
         shape_mask: hasShapeMask(ins),
-        // The layer's anchor and scale (at its first frame): with the Position per frame they carry the pin's corners
-        // from the layer's own pixels into the comp's.
+        // The layer's anchor, scale and rotation at its first frame, for the frames that do not carry their own (they
+        // do when it changes): with the Position per frame they carry the pin's corners from the layer's own pixels
+        // into the comp's.
         anchor: layerVec(ins, "ADBE Anchor Point", t0Info),
         scale: layerVec(ins, "ADBE Scale", t0Info),
+        rotation: layerNum(ins, "ADBE Rotate Z", t0Info),
         frames: frames,
-        frames_truncated: truncated
+        frames_truncated: truncated,
+        span_frames: spanFrames
       },
       plate: brief(plate),
       plate_has_keylight: keylightOnPlate,
@@ -632,6 +772,8 @@
     if (typeof BlendingMode === "undefined" || BlendingMode.SUBTRACT === undefined) fail("refused", "This AE has no Subtract blending mode.");
     if (opacityKeyed(ins)) fail("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
     if (effectsOf(plate, KEYLIGHT).length > 0) fail("refused", "The plate \"" + plate.name + "\" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off or name the unkeyed plate.");
+    refuseUncopyable(plate, "plate", "KEY");
+    refuseUncopyable(ins, "insert", "AREA");
     var keysToCheck = ["key", "area", "wrap", "wrap_in", "wrap_out"];
     for (var k = 0; k < keysToCheck.length; k++) {
       if (layerByName(comp, n[keysToCheck[k]])) fail("exists", "A layer named \"" + n[keysToCheck[k]] + "\" is already in the comp; the parts of an earlier call are re-tuned, not rebuilt (the server reads them first).");
@@ -721,6 +863,11 @@
         madeLayers.push(wrapLayer);
         wrapLayer.name = n.wrap;
         wrapLayer.enabled = false;
+        // With "Create Layers at Composition Start Time" off, layers.add starts the layer at the CTI: the matte would
+        // be the KEY of seconds before, and none before the CTI. On the comp's own time, as KEY and AREA are.
+        wrapLayer.startTime = 0;
+        wrapLayer.inPoint = 0;
+        wrapLayer.outPoint = comp.duration;
 
         // The two wrap layers: copies of the insert (its pin and keys), blurred, through the WRAP matte.
         ins = layerById(comp, a.insert.id);
@@ -757,6 +904,9 @@
         wrapLayer.moveBefore(keyLayer);
         wo.moveBefore(wrapLayer);
         wi.moveBefore(wo);
+        // Marked as this tool's: only marked parts are adopted or removed on their own (a whole set is, marked or not).
+        for (var im = 0; im < madeComps.length; im++) mark(madeComps[im]);
+        for (var il = 0; il < madeLayers.length; il++) mark(madeLayers[il]);
 
         if (a.insert_mb) mbOut = setForceMb(layerById(comp, a.insert.id), a.insert_mb);
       } catch (err) {
@@ -838,6 +988,25 @@
       if (parts.insert.locked) fail("refused", "The insert layer is locked; unlock it to change its motion blur.");
     }
     if (wr && wr.opacity !== undefined && (opacityKeyed(parts.wrap_in) || opacityKeyed(parts.wrap_out))) fail("refused", "A wrap layer's Opacity is keyframed; remove the keys first.");
+    // Every layer the set writes, before anything changes: AE refuses a script's write to a locked layer, and part way
+    // through a re-tune's reset Keylight was already off, leaving the green plate over the insert.
+    var writes = [];
+    if (k || mk !== undefined) writes.push(parts.key_inner);
+    if (wr && (wr.opacity !== undefined || wr.light_radius !== undefined || wr.colour !== undefined)) writes.push(parts.wrap_in, parts.wrap_out);
+    if (wr && wr.map_radius !== undefined) writes.push(parts.wrap_blur);
+    if (a.grow_px !== undefined) writes.push(parts.area_inner);
+    if (a.plain_markers === null && a.name !== undefined) writes.push(parts.key_inner, markersLayerOf(parts.key_comp, String(a.name)));
+    for (var wl = 0; wl < writes.length; wl++) {
+      var lw = writes[wl];
+      if (!lw || lw.locked !== true) continue;
+      var inComp = null;
+      try {
+        inComp = lw.containingComp;
+      } catch (eCc) {
+        inComp = null;
+      }
+      fail("refused", "\"" + lw.name + "\"" + (inComp && inComp.id !== comp.id ? " in \"" + inComp.name + "\"" : "") + " is locked; unlock it first.");
+    }
     return A.withUndo("ae_screen_foreground: set", function () {
       var done = [];
       var mbOut = null;
@@ -899,8 +1068,10 @@
         var ki = parts.key_inner;
         if (!lastEffect(ki, CTC)) {
           addEffect(ki, CTC);
-          // Before Keylight: the markers must be the key colour when Keylight sees them.
-          lastEffect(ki, CTC).moveTo(1);
+          // Just before Keylight, after the plate's own effects (a grade, a LUT): its From and To were measured on the
+          // plate as rendered with them, and the markers must be the key colour when Keylight sees them. At the top of
+          // the stack it compared the ungraded plate with a graded colour, and the grade then moved its To colour.
+          lastEffect(ki, CTC).moveTo(lastEffect(ki, KEYLIGHT).propertyIndex);
         }
         setParam(ki, CTC, "ADBE Change To Color-0001", [mk.from[0], mk.from[1], mk.from[2]]);
         setParam(ki, CTC, "ADBE Change To Color-0002", [mk.to[0], mk.to[1], mk.to[2]]);
@@ -915,10 +1086,43 @@
     });
   }
 
-  // Removes the parts by id (layers, then the three comps); only what carries this tool's names.
+  // The comps (and layers of `comp`) that use `item` other than the layers and comps going with it.
+  function othersUsing(item, comp, layers, comps) {
+    var out = [];
+    var users = item.usedIn;
+    for (var u = 0; u < users.length; u++) {
+      var user = users[u];
+      var going = false;
+      for (var j = 0; !going && j < comps.length; j++) if (comps[j].id === user.id) going = true;
+      if (going) continue;
+      if (user.id !== comp.id) {
+        out.push(user.name);
+        continue;
+      }
+      for (var i = 1; i <= comp.numLayers; i++) {
+        var l = comp.layer(i);
+        var src = null;
+        try {
+          src = l.source;
+        } catch (eS) {
+          src = null;
+        }
+        if (!src || src.id !== item.id) continue;
+        var gone = false;
+        for (var g = 0; !gone && g < layers.length; g++) if (layers[g].id === l.id) gone = true;
+        if (!gone) out.push(comp.name + " (layer \"" + l.name + "\")");
+      }
+    }
+    return out;
+  }
+
+  // Removes the parts by id (layers, then the three comps): only what carries this tool's names, and of a part set
+  // that is not whole only what this tool marked as made by it (a comp or layer of the user's with a part's name stays).
   function removeParts(comp, a) {
     var name = String(a.name);
     var p = a.parts || {};
+    var whole = wholeSet(existingParts(comp, name));
+    var left = [];
     var layers = [];
     var names = ["wrap_in", "wrap_out", "wrap", "key", "area"];
     for (var i = 0; i < names.length; i++) {
@@ -926,6 +1130,10 @@
       if (id === null || id === undefined) continue;
       var l = layerById(comp, id);
       if (l && ours(name, l)) {
+        if (!whole && !marked(l)) {
+          left.push(l.name);
+          continue;
+        }
         if (l.locked) fail("refused", "\"" + l.name + "\" is locked; unlock it first.");
         layers.push(l);
       }
@@ -942,9 +1150,26 @@
       } catch (eI) {
         it = null;
       }
-      if (it && it instanceof CompItem && it.name === n[cks[c]]) comps.push(it);
+      if (!it || !(it instanceof CompItem) || it.name !== n[cks[c]]) continue;
+      if (!whole && !marked(it)) left.push(it.name);
+      else comps.push(it);
     }
-    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] } };
+    // A part comp goes only when nothing but the parts going with it uses it: a copy of this comp (Ctrl+D,
+    // ae_variants' comp.duplicate()) holds layers of the same three comps, and AE removes those layers with the comp,
+    // silently, in every comp. Read until nothing changes: a kept WRAP keeps the KEY it holds.
+    var kept = [];
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var ci = comps.length - 1; ci >= 0; ci--) {
+        var others = othersUsing(comps[ci], comp, layers, comps);
+        if (others.length === 0) continue;
+        kept.push({ name: comps[ci].name, id: comps[ci].id, used_in: others });
+        comps.splice(ci, 1);
+        changed = true;
+      }
+    }
+    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] }, kept: kept, left: left };
     return A.withUndo("ae_screen_foreground: remove", function () {
       var gone = { layers: [], comps: [] };
       for (var r = 0; r < layers.length; r++) {
@@ -958,7 +1183,7 @@
         gone.comps.push(comps[q].name);
         comps[q].remove();
       }
-      return { removed: gone };
+      return { removed: gone, kept: kept, left: left };
     });
   }
 
@@ -966,7 +1191,8 @@
   // pixels). When the KEY comp's plate is laid 1:1 in it, the sequence's layer is off and Calculations lays it over
   // the plate just before Keylight, so the markers key exactly as the screen beside them (a glare's haze included);
   // otherwise it goes on top of the KEY comp in Silhouette Alpha and cuts them out of the key. args: { parts, name,
-  // plain_markers: { first_file, fps, start, pixel_aspect } }; an earlier MARKERS layer and paint are replaced.
+  // plain_markers: { first_file, fps, start, pixel_aspect, cut? } }; an earlier MARKERS layer and paint are replaced.
+  // cut: true when the server could not write the paint through what AE's colour management does to an imported PNG.
   function markersApply(comp, a) {
     var parts = resolveParts(comp, a.parts);
     var name = String(a.name);
@@ -977,7 +1203,7 @@
     checkNumber(pm.fps, 1, 240, "plain_markers.fps");
     checkNumber(pm.start, -100000, 100000, "plain_markers.start");
     var inner = parts.key_inner;
-    var paint = layerIsComp(inner, parts.key_comp);
+    var paint = pm.cut !== true && layerIsComp(inner, parts.key_comp);
     var mode = silhouetteAlpha();
     if (!paint && mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
     if (inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");

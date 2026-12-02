@@ -38,9 +38,11 @@ import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
 import { defaultFramesDir } from "../render.js";
+import { sanitizeCompName } from "./frame-save.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
 import { applyH, invertH, type Mat3, type Vec2 } from "./planar-math.js";
 import { createRenderBudget, PlanarError, platesFolderFor } from "./planar.js";
+import { measureImportLut, type ImportLut } from "./import-lut.js";
 import { encodePng, type RgbaImage } from "./png-utils.js";
 import {
   alphaOf,
@@ -60,6 +62,7 @@ import {
   findPlainMarkers,
   plainMarkerHoldout,
   plainMarkerPaint,
+  PLAIN_GIVEN_GROW,
   unitToQuad,
   type PlainMarker,
   hueSat,
@@ -94,7 +97,7 @@ const MB_SPEED_PX = 1.5;
 export const AeScreenForegroundSchema = z.object({
   comp_id: z.number().int(),
   insert: LayerSelectorSchema.describe("The insert layer ae_screen_replace made ('<name> INSERT'): the key acts only inside its alpha (grown by grow_px), and the wrap layers are copies of it."),
-  plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert."),
+  plate: LayerSelectorSchema.optional().describe("The plate layer. Default: the first enabled footage or comp layer below the insert that no screen replacement made (not another screen's ' INSERT', a copy of one, its reflections or its parts); the result names it as `plate`."),
   remove: z.boolean().default(false).describe("true: take the parts of an earlier call out again (the insert is left as it is). Default false: build the parts, or re-tune them when an earlier call made them."),
   name: z.string().min(1).max(150).optional().describe("Base name of the parts ('<name> KEY', '<name> AREA', '<name> WRAP', '<name> wrap IN (new screen)', '<name> wrap OUT (old screen)'). Default: the insert layer's name without ' INSERT'."),
   screen_colour: z.array(z.number().min(0).max(1)).length(3).optional().describe("The screen's key colour [r, g, b], 0..1 display values. Default: measured inside the insert's area on the plate."),
@@ -114,12 +117,12 @@ export const AeScreenForegroundSchema = z.object({
       z.object({
         at: z.array(z.array(z.number().finite()).length(2)).min(1).max(20).describe("Plain (black-and-white) markers' centres, comp px at `time`: for the ones auto misses (thin crosses by the screen's corners)."),
         time: z.number().min(0).optional().describe("The frame `at` is given on, seconds. Default: the first frame of the insert."),
-        radius_px: z.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (half a cross's arm, a checker's half width, a little over). Default 20."),
+        radius_px: z.number().min(2).max(200).default(20).describe("How far each reaches from its centre, comp px at `time` (a cross's arm tip; a square checker's corner, 1.41 times its half width; a little over). A print reaching further is followed out to 2.5 times this. Default 20."),
       }),
     ])
     .default("auto")
     .describe(
-      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; a plate not laid 1:1 in the KEY comp gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
+      "Tracking markers on the screen (tape, dots or crosses of one colour): auto (default) finds small blobs of one saturated colour that is not the key's inside the area and changes that colour to the key colour before Keylight (Change To Color), so they key out with the screen; off: leave them (they stay over the insert as part of the foreground); or give their colour. Markers that are no colour (black or white tape, printed black-and-white checkers, black crosses) cannot be changed by colour (black hair is the same colour): auto finds them too, by shape, with the screen all round them, takes each one's clean look from the frames where nothing covers it, and on every frame of the insert's span paints out only the pixels that still match it, with the screen round them (a glare's haze included), laid over the plate just before Keylight ('<name> MARKERS paint', Calculations reading the '<name> MARKERS' sequence; written through what AE's colour management does to an imported PNG, measured once per project; a plate not laid 1:1 in the KEY comp, or a working space whose import a curve per channel cannot undo, gets the sequence in Silhouette Alpha instead, cutting them out of the key), so a face or hand over a marker stays."
     ),
   markers_max_seconds: z.number().min(10).max(3600).default(900).describe("Most seconds spent rendering the frames the plain markers' hold-out is made on (every frame of the insert's span). Default 900."),
   wrap_radius_px: z.number().min(1).max(40).optional().describe("Fast Box Blur radius of the wrap map (how deep into the edge it reaches), comp px. Default: fitted among 2, 3, 4 and 6 px per 1080 lines."),
@@ -131,8 +134,8 @@ export const AeScreenForegroundSchema = z.object({
     .describe("auto (default): CC Force Motion Blur on the insert, centred on the frame (phase -angle / 2, the comp's angle), when the screen moves over 1.5 px a frame and the insert has none, or when its CC Force Motion Blur is not centred; keep: leave the insert alone."),
   times: z.array(z.number().min(0)).min(1).max(24).optional().describe("Seconds to measure on: frames where something crosses the screen. Default: max_samples frames spread over the insert's span."),
   max_samples: z.number().int().min(2).max(24).default(8).describe("Frames to measure on when `times` is not given. Default 8."),
-  max_renders: z.number().int().min(6).max(150).default(60).describe("Most renders in the call. Default 60."),
-  max_seconds: z.number().min(10).max(900).default(300).describe("Most seconds spent rendering. Default 300."),
+  max_renders: z.number().int().min(6).max(150).default(60).describe("Most renders in the call (the plain markers' hold-out has its own limit). A measured frame takes 3, the check 2 on each of up to 4 frames: when the times do not all fit, fewer are measured, spread over them, and the result says so. Default 60."),
+  max_seconds: z.number().min(10).max(900).default(300).describe("Most seconds spent rendering; measuring stops in time for Keylight's matte and the check at the pace of its renders. Default 300."),
   contact_sheet: z.boolean().default(true).describe("Write a before / after sheet of crops round the subject's edge (`sheet_path`). Default true."),
   max_size: z.number().int().min(160).max(1200).default(480).describe("Long edge of one sheet tile in pixels. Default 480."),
   expect: ExpectSchema,
@@ -142,15 +145,62 @@ export type AeScreenForegroundArgs = z.infer<typeof AeScreenForegroundSchema>;
 
 // ---------- host shapes ----------
 
+/** The insert at one frame: its pin's corners (layer px), Position, and Anchor Point, Scale (%) and Rotation when they change. */
+export interface PinFrame {
+  t: number;
+  c: number[][];
+  p: number[];
+  a?: number[];
+  s?: number[];
+  r?: number;
+}
+
+/**
+ * The insert's pin corners in comp px at a frame, as AE draws a 2D layer: Position + R(Rotation) . S(Scale) . (corner -
+ * Anchor Point), turned in square px (x times the source's pixel aspect, then over the comp's). A frame without its own
+ * Anchor Point, Scale or Rotation takes the layer's (`still`). ae_screen_replace's motion_blur "transform_pin" keys the
+ * track's turn and size on the layer itself: left out, a 12 degree turn put the quad up to 140 px off the screen.
+ */
+export function pinQuad(fr: PinFrame, still: { anchor?: number[] | null; scale?: number[] | null; rotation?: number | null }, srcPar: number, par: number): Vec2[] {
+  const a = fr.a ?? still.anchor ?? [0, 0];
+  const sc = fr.s ?? still.scale ?? [100, 100];
+  const th = ((fr.r ?? still.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(th);
+  const sin = Math.sin(th);
+  return fr.c.map((c) => {
+    const x = (c[0] - a[0]) * (sc[0] / 100) * srcPar;
+    const y = (c[1] - a[1]) * (sc[1] / 100);
+    return [fr.p[0] + (cos * x - sin * y) / par, fr.p[1] + sin * x + cos * y] as Vec2;
+  });
+}
+
 interface PartRef {
   index: number;
   id: number;
   source_id?: number | null;
   many?: boolean;
+  /** Marked as made by this tool (builds mark their parts; one with a part's name only is not). */
+  marked?: boolean;
 }
 
 interface FgInfo {
-  comp: { id: number; name: string; width: number; height: number; pixel_aspect: number; fps: number; duration: number; motion_blur: boolean; shutter_angle: number | null; shutter_phase: number | null };
+  comp: {
+    id: number;
+    name: string;
+    width: number;
+    height: number;
+    pixel_aspect: number;
+    fps: number;
+    duration: number;
+    motion_blur: boolean;
+    shutter_angle: number | null;
+    shutter_phase: number | null;
+    /** The project's colour settings: how layers blend (the wrap), and what AE does to an imported PNG (the paint). */
+    bits_per_channel?: number | null;
+    linear_blending?: boolean | null;
+    working_space?: string | null;
+    linearize_working_space?: boolean | null;
+  };
   ae_version: string;
   can_set_track_matte: boolean;
   has_subtract: boolean;
@@ -161,6 +211,9 @@ interface FgInfo {
     name: string;
     locked: boolean;
     enabled: boolean;
+    /** The name of its parent layer, and whether it is 3D: a copy precomposed into the AREA comp keeps neither. */
+    parent?: string | null;
+    three_d?: boolean;
     in_point: number;
     out_point: number;
     source_kind: string;
@@ -172,17 +225,20 @@ interface FgInfo {
     force_mb: { enabled: boolean; override: number | null; angle: number | null; phase: number | null } | null;
     /** The insert is masked to the screen's own outline (ae_screen_replace shape). */
     shape_mask?: boolean;
-    /** The layer's Anchor Point and Scale (%) at its first frame. */
+    /** The layer's Anchor Point, Scale (%) and Rotation (degrees) at its first frame. */
     anchor?: number[] | null;
     scale?: number[] | null;
-    frames: Array<{ t: number; c: number[][]; p: number[] }>;
+    rotation?: number | null;
+    frames: PinFrame[];
     frames_truncated: boolean;
+    /** How many frames the layer shows (its pins are read on the first 3000). */
+    span_frames?: number;
   };
-  plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string } | null;
+  plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string; parent?: string | null; three_d?: boolean } | null;
   plate_has_keylight: boolean;
   existing: {
     layers: Record<"key" | "area" | "wrap" | "wrap_in" | "wrap_out", PartRef | null>;
-    comps: Record<"key" | "area" | "wrap", { id: number; many?: boolean } | null>;
+    comps: Record<"key" | "area" | "wrap", { id: number; many?: boolean; marked?: boolean } | null>;
   };
 }
 
@@ -245,6 +301,21 @@ async function renderImage(ctx: ToolContext, opId: string, compId: number, time:
   }
 }
 
+/** `<parent>/<name>`, else `<name> 2`, `<name> 3`, ...: the first that does not exist yet, made here, empty. */
+export function newFolder(parent: string, name: string): string {
+  fs.mkdirSync(parent, { recursive: true });
+  for (let n = 1; n <= 10000; n++) {
+    const d = path.join(parent, n === 1 ? name : `${name} ${n}`);
+    try {
+      fs.mkdirSync(d);
+      return d;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+  throw new Error(`No free folder name for "${name}" in ${parent}.`);
+}
+
 function isAeBlocked(err: unknown): boolean {
   return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
 }
@@ -255,16 +326,21 @@ function errMessage(err: unknown): string {
 
 // ---------- pure planning ----------
 
-/** Frames to measure on: the given times inside the insert's span, else `n` spread over it; snapped to frames. */
+/**
+ * Frames to measure on: the given times inside the insert's span, else `n` spread over it; snapped to frames. The span
+ * is the comp's frames the layer shows, from the first at or after its in point to the last before its out point: an
+ * insert cut half a frame before its first key (ae_screen_replace under motion blur) shows that key's frame, and the last.
+ */
 export function planTimes(given: number[] | undefined, span: { start: number; end: number }, fps: number, n: number): number[] {
   const f = fps > 0 ? fps : 25;
-  const lo = Math.max(0, span.start);
-  const hi = Math.max(lo, span.end - 1 / f);
-  const snap = (t: number) => Math.round(t * f) / f;
-  let out: number[];
-  if (given && given.length) out = given.map(snap).filter((t) => t >= lo - 1e-6 && t <= hi + 1e-6);
-  else out = Array.from({ length: n }, (_, k) => snap(lo + ((hi - lo) * (k + 0.5)) / n));
-  return [...new Set(out.map(r4))].sort((a, b) => a - b);
+  const k0 = Math.ceil(Math.max(0, span.start) * f - 1e-6);
+  const k1 = Math.max(k0, Math.ceil(span.end * f - 1e-6) - 1);
+  let ks: number[];
+  if (given && given.length) ks = given.map((t) => Math.round(t * f)).filter((k) => k >= k0 && k <= k1);
+  else ks = Array.from({ length: n }, (_, j) => Math.round(k0 + ((k1 - k0) * (j + 0.5)) / n));
+  // The frame times themselves, not rounded: at 0.1 ms, a third or more of them fell up to 50 µs before their frame
+  // starts at 23.976, 24 or 29.97 fps, where footage shows the frame before. Only the reported times are rounded.
+  return [...new Set(ks)].sort((a, b) => a - b).map((k) => k / f);
 }
 
 export interface MbPlan {
@@ -438,6 +514,8 @@ async function plainMarkerPass(p: {
   key: KeyColour;
   plain: PlainMarker[];
   span: FgInfo["insert"]["frames"];
+  /** The frames the insert shows: more than `span` when its pins were read on the first 3000 only. */
+  total: number;
   toFrameAt: (t: number, img: RgbaImage) => Mat3 | null;
   shutterAt?: (t: number, img: RgbaImage) => { open: Mat3; close: Mat3 } | null;
   framesDir: string;
@@ -445,7 +523,10 @@ async function plainMarkerPass(p: {
   readFor: () => ReturnType<typeof readFor>;
 }): Promise<{ receipt: unknown; out: Record<string, unknown>; notes: string[] }> {
   const notes: string[] = [];
-  const base = p.name.replace(/[\/:*?"<>|]/g, "_");
+  // One path component on every platform: on Windows a backslash in the name (the insert layer's, or `name`) is a
+  // separator too, so "A\B" nested the folder (the first frame's write then failed) and "..\..\..\Renders\x" put it,
+  // and the PNGs deleted there, outside Chroma/MCP.
+  const base = sanitizeCompName(p.name);
   const markersOut0 = p.plain.map((mk) => ({ u: r4(mk.u), v: r4(mk.v), r: r4(mk.r), seen: mk.seen }));
   let plates: string;
   try {
@@ -454,62 +535,105 @@ async function plainMarkerPass(p: {
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but the project is not saved, so their hold-out has no folder to go in: they stay in the key. Save the project and call again.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut0, frames: 0 }, notes };
   }
-  const dir = path.join(plates, `${base} markers`);
-  fs.mkdirSync(dir, { recursive: true });
-  for (const f of fs.readdirSync(dir)) if (/.png$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
-  const budget = createRenderBudget({ maxRenders: 3000, maxSeconds: p.args.markers_max_seconds });
+  // A folder of its own for each call, made empty here; nothing in an earlier one is written over or deleted. Undo, a
+  // checkpoint or a saved copy of the project from before a re-tune keeps the earlier MARKERS footage, which reads its
+  // own frames (a re-tune used to delete them and write its own under the same names), and two screens' parts of the
+  // same name no longer share a folder. The sequence is imported from its first file, so the folder holds only this
+  // call's frames.
+  const dir = newFolder(plates, `${base} markers`);
   const files: string[] = [];
+  // This call's own frames come off again when nothing imported them (and its folder, when nothing else is in it).
+  const dropOwn = () => {
+    for (const f of files) fs.rmSync(f, { force: true });
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      // not empty, or gone: left as it is
+    }
+  };
+  const budget = createRenderBudget({ maxRenders: 3000, maxSeconds: p.args.markers_max_seconds });
   let px = 0;
   let kept = 0;
   let sizeOff: string | null = null;
-  await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
-    for (let i = 0; i < p.span.length; i++) {
-      if (budget.exhausted()) break;
-      const t = p.span[i].t;
-      const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2000 + i, p.framesDir);
-      budget.spend();
-      if (img.width !== p.comp.width || img.height !== p.comp.height) {
-        sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
-        break;
+  let lr: { lut: ImportLut; measured: boolean; error?: string; leftover?: string } | null = null;
+  try {
+    await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
+      // What AE does to an imported PNG on this project: with colour management on, an untagged PNG is taken as sRGB and
+      // converted into the working space, so the paint (the screen's colour from a render, in working-space values) came
+      // back lighter than the screen beside it and kept faint marker-shaped patches in the key. It is written through the
+      // measured inverse (a ramp imported, rendered and removed, once per project setting), as ae_occluder_matte does.
+      lr = await measureImportLut({ ctx: p.ctx, opId: p.opId, toolName: TOOL, framesDir: p.framesDir, expect: p.expect, note: { opId: p.opId, toolName: TOOL, label: `${p.label} markers`, expect: p.expect }, key: [p.args.expect.project_path, p.comp.working_space, p.comp.bits_per_channel, p.comp.linearize_working_space, p.comp.linear_blending].join("|") });
+      const inv = lr.lut.identity ? null : lr.lut.inverse;
+      for (let i = 0; i < p.span.length; i++) {
+        if (budget.exhausted()) break;
+        const t = p.span[i].t;
+        const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2000 + i, p.framesDir);
+        budget.spend();
+        if (img.width !== p.comp.width || img.height !== p.comp.height) {
+          sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
+          break;
+        }
+        const H = p.toFrameAt(t, img);
+        const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
+        const png = new PNG({ width: img.width, height: img.height });
+        if (ho) {
+          const paint = plainMarkerPaint(img, ho.alpha, p.key);
+          if (inv) for (let o = 0; o < paint.length; o += 4) if (paint[o + 3]) for (let c = 0; c < 3; c++) paint[o + c] = inv[c][paint[o + c]];
+          png.data.set(paint);
+        }
+        const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+        files.push(file);
+        fs.writeFileSync(file, encodePng(png));
+        if (ho) {
+          px += ho.px;
+          kept += ho.kept;
+        }
       }
-      const H = p.toFrameAt(t, img);
-      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
-      const png = new PNG({ width: img.width, height: img.height });
-      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
-      const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
-      fs.writeFileSync(file, encodePng(png));
-      files.push(file);
-      if (ho) {
-        px += ho.px;
-        kept += ho.kept;
-      }
-    }
-  });
+    });
+  } catch (err) {
+    dropOwn();
+    throw err;
+  }
   const markersOut = markersOut0;
   if (sizeOff || files.length === 0) {
+    dropOwn();
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but their hold-out was not made: ${sizeOff ?? "no frame could be rendered within markers_max_seconds"}. They stay in the key.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
   }
   const start = p.span[0].t;
-  const res = await runGuardedWrite(p.ctx, {
-    toolName: TOOL,
-    label: `${p.label} markers`,
-    expect: p.expect,
-    compId: p.args.comp_id,
-    read: (phase) => (phase === "before" ? null : p.readFor()),
-    write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
-    check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
-  });
+  // A curve per channel cannot undo a working space that mixes the channels, and an unmeasured one may not be the
+  // identity: the markers are then cut out of the key (the cut uses only the alpha), not painted.
+  const lut = lr as { lut: ImportLut; measured: boolean; error?: string; leftover?: string } | null;
+  const cutWhy = !lut || !lut.measured ? `what AE does to an imported PNG on this project could not be measured (${lut?.error ?? "no probe"}), so a painted colour might come back changed` : lut.lut.mixing > 3 ? `AE's colour management on this project (working space ${p.comp.working_space ?? "?"}) mixes the channels of an imported PNG (up to ${lut.lut.mixing} levels), which a curve per channel cannot undo` : null;
+  let res: unknown;
+  try {
+    res = await runGuardedWrite(p.ctx, {
+      toolName: TOOL,
+      label: `${p.label} markers`,
+      expect: p.expect,
+      compId: p.args.comp_id,
+      read: (phase) => (phase === "before" ? null : p.readFor()),
+      write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect, cut: cutWhy !== null } }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
+    });
+  } catch (err) {
+    // Never sent to AE: nothing imported the frames. Sent and failed, they may be in the project: they stay.
+    if ((err as { outcome?: string }).outcome === "not_applied") dropOwn();
+    throw err;
+  }
   const mode = ((res as { result?: { mode?: string } }).result?.mode ?? (res as { mode?: string }).mode) === "paint" ? "paint" : "cut";
   notes.push(
     mode === "paint"
       ? `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are painted out with the screen round them (a glare's haze included) and laid over the plate just before Keylight ('${p.name} MARKERS paint', Calculations, reading the '${p.name} MARKERS' layer, which is off); where something stands in front of one, it stays (${kept} px over the shot).`
-      : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: the plate is not laid 1:1 in it, so it cannot be painted); where something stands in front of one, it stays (${kept} px over the shot).`
+      : `${p.plain.length} plain (black-and-white) marker(s) on the screen: Change To Color cannot reach them (black hair is the same colour), so on each of ${files.length} frames the pixels that still match each one's clean look are cut out of the key ('${p.name} MARKERS', Silhouette Alpha on top of the KEY comp: ${cutWhy ?? "the plate is not laid 1:1 in it, so it cannot be painted"}); where something stands in front of one, it stays (${kept} px over the shot).`
   );
-  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.span.length} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  if (lut?.measured && !lut.lut.identity && !cutWhy) notes.push(`AE converts imported PNGs on this project (working space ${p.comp.working_space ?? "?"}): the markers' paint was written through the measured inverse (largest miss ${lut.lut.maxError} level(s)), so it comes back as the screen's colour.`);
+  if (lut?.leftover) notes.push(lut.leftover);
+  if (files.length < p.span.length) notes.push(`The markers' hold-out covers ${files.length} of the insert's ${p.total} frames (markers_max_seconds): after that the markers stay in the key. Raise it and call again.`);
+  else if (files.length < p.total) notes.push(`The markers' hold-out covers the first ${files.length} of the insert's ${p.total} frames, all its pins were read on: after that the markers stay in the key. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
   return {
     receipt: (res as { receipt?: unknown }).receipt ?? null,
-    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.span.length, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir },
+    out: { found: p.plain.length, markers: markersOut, mode, frames: files.length, of: p.total, held_out_px_mean: Math.round(px / files.length), kept_for_subject_px: kept, folder: dir, import_colour: lut ? { measured: lut.measured, round_trip_unchanged: lut.lut.identity, largest_miss_levels: lut.lut.maxError, channel_mixing_levels: lut.lut.mixing, ...(lut.error ? { error: lut.error } : {}) } : null },
     notes,
   };
 }
@@ -545,10 +669,11 @@ export function setMismatches(read: FgRead, plan: SetPlan): ReceiptMismatch[] {
     expectThat(m, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003") === MINIMAX_ALPHA, "area.channel", MINIMAX_ALPHA, paramOf(read.inner.area, "ADBE Minimax", "ADBE Minimax-0003"), "The AREA's Minimax does not grow the alpha (Channel)");
   }
   if (plan.markers) {
-    const fx = key?.effects ?? [];
-    const iC = fx.findIndex((e) => e.match === "ADBE Change To Color");
-    const iK = fx.findIndex((e) => e.match === "Keylight 906");
-    expectThat(m, iC >= 0 && iK >= 0 && iC < iK, "markers.order", "Change To Color before Keylight", fx.map((e) => e.match), "Change To Color is missing, or not before Keylight, in the KEY comp");
+    // Just before Keylight, after the plate's own effects: its colours were measured on the plate as rendered with them.
+    const fx = (key?.effects ?? []).map((e) => e.match);
+    const iC = fx.lastIndexOf("ADBE Change To Color");
+    const iK = fx.lastIndexOf("Keylight 906");
+    expectThat(m, iC >= 0 && iK >= 0 && iC === iK - 1, "markers.order", "Change To Color just before Keylight", fx, "Change To Color is missing, or not just before Keylight, in the KEY comp");
     expectThat(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), plan.markers.from), "markers.from", plan.markers.from, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0001"), "Change To Color's From did not stick");
     expectThat(m, nearColour(paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), plan.markers.to), "markers.to", plan.markers.to, paramOf(key, "ADBE Change To Color", "ADBE Change To Color-0002"), "Change To Color's To did not stick");
   } else if (plan.markers === null) {
@@ -622,23 +747,43 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       layers: Object.fromEntries(Object.entries(ex.layers).filter(([, v]) => v).map(([k, v]) => [k, { index: v!.index, id: v!.id }])),
     };
     const res = await runGuardedWrite(ctx, { toolName: TOOL, label: `${label} remove`, expect, compId: args.comp_id, write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "remove", name, parts: removeParts } } });
-    const w = res as unknown as { removed?: unknown; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
-    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, notes: ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."], checkpoint: w.checkpoint, receipt: w.receipt };
+    const w = res as unknown as { removed?: unknown; kept?: Array<{ name: string; used_in: string[] }>; left?: string[]; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
+    const kept = w.kept ?? [];
+    const left = w.left ?? [];
+    const removeNotes = ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."];
+    // A part comp another comp still uses stays: removing it would take that comp's layers with it.
+    if (kept.length) removeNotes.push(`${kept.map((k) => `'${k.name}'`).join(", ")} stayed in the project: other comps still use ${kept.length > 1 ? "them" : "it"} (${[...new Set(kept.flatMap((k) => k.used_in))].join(", ")}), and removing a comp takes their layers with it. A new build here needs another \`name\`.`);
+    if (left.length) removeNotes.push(`${left.map((n) => `'${n}'`).join(", ")} carr${left.length > 1 ? "y" : "ies"} a part's name but not this tool's mark, so ${left.length > 1 ? "they were" : "it was"} left alone (the user's own, or made before parts were marked: delete by hand if it is the latter). A new build here needs another \`name\`.`);
+    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, kept_comps: kept, ...(left.length ? { left_alone: left } : {}), notes: removeNotes, checkpoint: w.checkpoint, receipt: w.receipt };
   }
 
   if (!info.plate) throw new PlanarError("bad_args", "No plate layer was found below the insert (an enabled footage or comp layer): name it as `plate`.");
   if (info.plate.id === info.insert.id) throw new PlanarError("bad_args", "The insert and the plate are the same layer.");
   if (info.insert.locked) throw new PlanarError("refused", `The insert layer "${info.insert.name}" is locked; unlock it first.`);
   if (info.plate.locked) throw new PlanarError("refused", `The plate layer "${info.plate.name}" is locked; unlock it first.`);
+  // KEY and AREA are precomps of copies of the plate and the insert: a copy loses a parent left in this comp, and a 3D
+  // one is seen through the precomp's own camera, so the key would be pulled off the plate (and the pins' quads are 2D).
+  for (const [what, l, part] of [["plate", info.plate, "KEY"], ["insert", info.insert, "AREA"]] as const) {
+    if (l.parent) throw new PlanarError("refused", `The ${what} "${l.name}" has a parent ("${l.parent}"): its copy in the ${part} comp would lose it and sit off the ${what}. Unparent it first, or precompose it with its parent.`);
+    if (l.three_d) throw new PlanarError("refused", `The ${what} "${l.name}" is a 3D layer: its copy in the ${part} comp would be seen through that comp's camera, not this comp's. Make it 2D, or precompose it, first.`);
+  }
   if (!info.can_set_track_matte) throw new PlanarError("refused", `The key and the wrap need layer-based track mattes (After Effects 23 or later); this is AE ${info.ae_version}.`);
   if (!info.has_subtract) throw new PlanarError("refused", "This AE has no Subtract blending mode, which the wrap needs.");
   if (info.plate_has_keylight) throw new PlanarError("refused", `The plate "${info.plate.name}" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off, or name the unkeyed plate.`);
   if (!existing && anyExisting) {
-    const have = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v).map(([k]) => k);
-    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${have.join(", ")}) and some are missing: call it with remove: true, then again.`);
+    // Only what carries this tool's mark is an earlier call's: remove: true leaves a comp or layer that only has a
+    // part's name (the user's own "Phone KEY"), so the way out for those is another name.
+    const found = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v) as Array<[string, { marked?: boolean }]>;
+    const ours = found.filter(([, v]) => v.marked).map(([k]) => k);
+    const others = found.filter(([, v]) => !v.marked).map(([k]) => k);
+    if (!ours.length) throw new PlanarError("refused", `A layer or comp here has the name of a part of "${name}" (${others.join(", ")}) but not this tool's mark: someone's own, or made before parts were marked. Pass another \`name\`; remove: true leaves it alone.`);
+    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${ours.join(", ")}) and some are missing: call it with remove: true, then again.${others.length ? ` (${others.join(", ")}: the name but not this tool's mark, which remove: true leaves alone; pass another \`name\` if it is in the way.)` : ""}`);
   }
   if (!existing && info.insert.opacity_keyed) throw new PlanarError("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
   if (!info.insert.pin) notes.push("The insert has no CC Power Pin or Corner Pin: its alpha is used as the area as it is, and its speed could not be read.");
+  // The pins are read on 3000 frames at most: a longer insert's speed, and its plain markers' hold-out, cover only those.
+  const spanFrames = info.insert.frames_truncated ? Math.max(info.insert.frames.length, info.insert.span_frames ?? Math.ceil(Math.min(info.comp.duration, info.insert.out_point) * info.comp.fps - 1e-6) - Math.ceil(Math.max(0, info.insert.in_point) * info.comp.fps - 1e-6)) : info.insert.frames.length;
+  if (info.insert.frames_truncated) notes.push(`The insert runs ${spanFrames} frames; its pins are read on the first ${info.insert.frames.length} only, so its speed, and any plain markers' hold-out, cover those. Write a long insert in ranges (ae_screen_replace \`range\`) and call once per insert layer.`);
 
   const comp = info.comp;
   const par = parOf(comp.pixel_aspect);
@@ -649,8 +794,10 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
   if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r2(info.insert.in_point)}-${r2(info.insert.out_point)} s).`);
   const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
+  // The pin's corners in comp px on a frame: carried by the layer's Position, Anchor Point, Scale and Rotation.
+  const quadAt = (fr: PinFrame): Vec2[] => pinQuad(fr, info.insert, srcPar, par);
   const speed = cornerSpeed(
-    info.insert.frames.map((f) => ({ time: f.t, corners: f.c.map((c) => [(c[0] * srcPar) / par + f.p[0], c[1] + f.p[1]] as Vec2) })),
+    info.insert.frames.map((f) => ({ time: f.t, corners: quadAt(f) })),
     par
   );
   const mb = planInsertMb(args.insert_motion_blur, info, speed);
@@ -729,6 +876,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
 
   // From here the project holds the parts: nothing below throws; failures come back as a result with what is there.
   const partsOut = { comps: parts.comps, layers: parts.layers };
+  // The layer the KEY comp's copy was made from (a re-tune keys the copy made then): a wrong guess shows.
+  const plateOut = mode === "built" ? { index: info.plate.index, id: info.plate.id, name: info.plate.name } : undefined;
+  const plateSaid = plateOut ? `the plate ("${plateOut.name}", layer ${plateOut.index})` : "the KEY comp's plate";
   const stopped = (error: string, message: string, extra: Record<string, unknown> = {}) => ({
     ok: false,
     applied: true,
@@ -736,6 +886,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     message,
     name,
     mode,
+    ...(plateOut ? { plate: plateOut } : {}),
     parts: partsOut,
     ...extra,
     notes,
@@ -746,17 +897,41 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
 
   try {
     // ----- render 1: the plate (Keylight still off) and the area -----
+    // What comes after measuring: Keylight's matte on each measured frame, then the check (the KEY comp and the comp on
+    // up to 4 of them). Measuring stops while those still fit in max_renders, and in max_seconds at the pace of its own
+    // renders: spent first-come, 20 times took all 60 renders and the call came back with no check and no sheet, and a
+    // small max_renders stopped it after Keylight was on, with nothing to say why.
+    const budgetSaid = `max_renders ${args.max_renders}, max_seconds ${args.max_seconds}`;
+    const laterRenders = (m: number) => m + 2 * Math.min(4, m);
+    let fit = 1;
+    while (fit < times.length && 2 * (fit + 1) + laterRenders(fit + 1) <= args.max_renders) fit++;
+    const measureTimes = fit >= times.length ? times : Array.from({ length: fit }, (_, k) => times[Math.floor(((k + 0.5) * times.length) / fit)]);
+    if (measureTimes.length < times.length) {
+      notes.push(`Measured on ${measureTimes.length} of the ${times.length} frames, spread over them: max_renders ${args.max_renders} leaves room for Keylight's matte and the check on no more (a measured frame takes 3 renders, each of up to 4 checked frames 2 more). Raise max_renders to measure on all.`);
+    }
     const frames: Array<{ time: number; plate: RgbaImage; inside: Uint8Array }> = [];
     const skipped: string[] = [];
     await queued(ctx, `${label} measure`, opId, async () => {
       let idx = 0;
-      for (const t of times) {
+      const loopStart = Date.now();
+      let loopRenders = 0;
+      for (const t of measureTimes) {
         if (budget.exhausted()) break;
+        if (frames.length > 0) {
+          const need = 2 + laterRenders(frames.length + 1);
+          const pace = loopRenders ? (Date.now() - loopStart) / 1000 / loopRenders : 0;
+          if (budget.used.renders + need > args.max_renders || budget.used.seconds + pace * need > args.max_seconds) {
+            notes.push(`Measuring stopped after ${frames.length} frame(s) so that Keylight's matte and the check still fit in the render budget (${budgetSaid}; ${budget.used.renders} renders in ${budget.used.seconds} s so far).`);
+            break;
+          }
+        }
         try {
           const plate = await renderImage(ctx, `${opId}_plate`, parts.comps.key, t, idx++, framesDir);
           budget.spend();
+          loopRenders++;
           const area = await renderImage(ctx, `${opId}_area`, parts.comps.area, t, idx++, framesDir);
           budget.spend();
+          loopRenders++;
           let mask = maskFromAlpha(area, 128);
           if (area.width !== plate.width || area.height !== plate.height) mask = resizeMask(mask, area.width, area.height, plate.width, plate.height);
           const box = maskBox(mask, plate.width, plate.height, 0);
@@ -791,7 +966,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       if (!key) {
         return stopped(
           "not_a_key_screen",
-          "Inside the insert's area the plate is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. A screen showing a picture needs a roto or a difference matte of what crosses it instead. Remove these parts with remove: true."
+          `Inside the insert's area ${plateSaid} is not mostly one green or blue key colour (under 25% of it, or too little saturation): there is nothing to key. Remove these parts with remove: true. If that layer is not the plate, call again with \`plate\`; a screen showing a picture needs a roto or a difference matte of what crosses it instead.`
         );
       }
     }
@@ -813,11 +988,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     }
 
     // ----- plain (black-and-white) markers: found by shape, cut out of the key on every frame -----
-    // The insert's pin quad at a time, in a render's pixels: the layer's corners carried by its anchor, scale and Position.
-    const anchor = info.insert.anchor ?? [0, 0];
-    const lscale = info.insert.scale ?? [100, 100];
+    // The insert's pin quad at a time, in a render's pixels.
     const pinFrames = info.insert.frames;
-    const quadOf = (fr: (typeof pinFrames)[number], s: number): Vec2[] => fr.c.map((c) => [(fr.p[0] + ((c[0] - anchor[0]) * (lscale[0] / 100) * srcPar) / par) * s, (fr.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s] as Vec2);
+    const quadOf = (fr: PinFrame, s: number): Vec2[] => quadAt(fr).map((q) => [q[0] * s, q[1] * s] as Vec2);
     const nearestPin = (t: number): number => {
       let bi = 0;
       for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;
@@ -869,13 +1042,16 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
           return q && e ? [{ u: q[0], v: q[1], r: Math.max(0.005, Math.hypot(e[0] - q[0], e[1] - q[1])) }] : [];
         });
         plain = findPlainMarkers(sampled, key, places);
+        if (plain.length < given.at.length) {
+          notes.push(`${given.at.length - plain.length} of the ${given.at.length} marker(s) given by place were left out: each one's print runs on past where a marker reaches, even followed out to ${PLAIN_GIVEN_GROW} times radius_px (${given.radius_px} px), so it was taken for something joined to it (the bezel, a glare), or the place is off the screen. They stay in the key: give radius_px as how far each reaches from its centre (a cross's arm tip, a square checker's corner), a little over.`);
+        }
       } else notes.push(`The insert has no pins at ${r2(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain.length) {
       // The pass renders every frame of the span under its own limit (markers_max_seconds): its time is left out of
       // the measuring budget, which would otherwise run out before Keylight's matte is rendered.
       const plainStarted = Date.now();
-      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
+      const run = await plainMarkerPass({ ctx, opId, label, args, comp, name, parts, key, plain, span: pinFrames, total: spanFrames, toFrameAt, shutterAt, framesDir, expect, readFor: () => readFor(args, parts, name) });
       budget.exclude(Date.now() - plainStarted);
       receipts.push(run.receipt);
       plainOut = run.out;
@@ -919,8 +1095,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       }
     });
     if (raws.length === 0) {
-      return stopped("no_frames", "The render budget ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_seconds or fewer times.", { budget: budget.used });
+      return stopped("no_frames", `The render budget (${budgetSaid}) ran out before Keylight's matte could be rendered on any measuring frame, so the clips were not set (the parts and the key colour are in). Call again with a larger max_renders or max_seconds, or fewer times (max_samples).`, { budget: budget.used });
     }
+    if (raws.length < frames.length) notes.push(`Keylight's matte was rendered on ${raws.length} of the ${frames.length} measured frames (the render budget: ${budgetSaid}): the clips and the wrap were fitted on those.`);
     const used = frames.slice(0, raws.length);
     const classes = used.map((f) => {
       const c = classify(f.plate, f.inside, key!, 3, markers);
@@ -978,6 +1155,12 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         if (wrapFit.unclamped > 1.1) notes.push(`The edge holds more of the old screen than one wrap layer at 100% takes out (fitted ${wrapFit.unclamped} at the widest radius): some green may stay in the edge. Lower clip_white a little, or raise wrap_radius_px.`);
       }
     }
+    // The strength is fitted on the plate's display values; with 1.0 gamma blending AE subtracts and adds the wrap
+    // layers in linear light, which takes a different share of the old screen out (too little on a light edge, too
+    // much on a dark one). Fitting in linear light needs a live check of how AE reads the WRAP luma matte there.
+    if (comp.linear_blending === true && strength > 0) {
+      notes.push(`The project blends colours at 1.0 gamma: the wrap's strength (${r2(strength)}) was fitted on the plate's display values, but AE subtracts the old screen and adds the new one in linear light, so the edge is not swapped as measured (old screen left on a light edge, too much taken from a dark one), and check.edge.swapped_pct does not show it reliably. Look at the sheet, and set \`wrap\` by hand if the edge is off.`);
+    }
 
     // ----- write 3: the clips and the wrap -----
     const plan3: SetPlan = {
@@ -1015,6 +1198,13 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         }
       }
     });
+    if (finals.length < pick.length && budget.exhausted()) {
+      notes.push(
+        finals.length
+          ? `The render budget (${budgetSaid}) ran out during the check: ${finals.length} of ${pick.length} frames were checked.`
+          : `The render budget (${budgetSaid}) ran out before the check: the key and the wrap are written, but no frame was rendered to check them${args.contact_sheet ? " and no sheet was made" : ""}. Call again with a larger max_renders or max_seconds, or fewer times.`
+      );
+    }
     const same = (a: RgbaImage, b: RgbaImage) => a.width === b.width && a.height === b.height;
     const qFrames = finals.filter((f) => same(f.keyed, used[f.i].plate));
     const quality = qFrames.length ? keyQuality(qFrames.map((f) => ({ plate: used[f.i].plate, keyed: f.keyed, screen: classes[f.i].screen, fg: classes[f.i].fg }))) : null;
@@ -1075,6 +1265,7 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       comp_id: args.comp_id,
       name,
       mode,
+      ...(plateOut ? { plate: plateOut } : {}),
       parts: partsOut,
       key: {
         screen_colour: key.rgb.map(r4),
@@ -1113,7 +1304,7 @@ export const screenfgTools: ToolDefinition<any>[] = [
       "Measured, in three guarded writes with renders between: the screen colour inside the insert's area; Keylight's Clip Black and Clip White from its raw matte on pixels the plate says are surely screen or surely foreground (so the old screen is gone and the subject is not see-through); how much the old screen bled into the subject's edge on the plate, which is the wrap's strength (the fingertip then carries the new screen's light, not a green rim). " +
       "insert_motion_blur auto adds CC Force Motion Blur to the insert, centred on the frame (phase -angle / 2), when the screen moves and the insert had none, and centres one that was not (its default phase 0 puts the blur ahead of the track). Calling again re-tunes the same parts; remove: true takes them out. " +
       "Returns the measurements, a check on renders (see-through %, old screen left, colour shift of the subject, the edge's colour before and after) and `sheet_path`: crops round the subject's edge, plate above, comp below. Look at it. " +
-      "Refuses before writing on a locked insert or plate, a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " +
+      "Refuses before writing on a locked insert or plate, a parented or 3D insert or plate (their copies in the KEY and AREA precomps would sit elsewhere), a plate that already has Keylight, AE before 23 (layer track mattes), a keyframed insert opacity, and parts of an earlier call that are half there. If the screen turns out not to be a key colour, the parts are already made: the result says so and how to remove them. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeScreenForegroundSchema,
     handler: async (args: AeScreenForegroundArgs, ctx: ToolContext) => {
