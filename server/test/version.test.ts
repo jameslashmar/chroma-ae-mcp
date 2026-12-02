@@ -26,4 +26,11 @@ describe("version", () => {
     expect(ids.length).toBeGreaterThan(0);
     for (const m of ids) expect(m[2], m[1]).toBe(version);
   });
+
+  it("matches VERSION in the panel bundle, which package.ps1 ships as it is (npm run bundle after a bump)", () => {
+    const bundle = fs.readFileSync(path.join(repo, "panel/client/mcp-bundle.cjs"), "utf8");
+    const found = /\bSERVER_VERSION = "([^"]*)"/.exec(bundle);
+    expect(found, "SERVER_VERSION in panel/client/mcp-bundle.cjs").not.toBeNull();
+    expect(found![1]).toBe(version);
+  });
 });

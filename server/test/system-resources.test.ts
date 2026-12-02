@@ -8,6 +8,7 @@ import {
   parsePsOutput,
   GPU_HIGH_FRACTION,
   GPU_WARN_FRACTION,
+  PROBE_TIMEOUT_MS,
   parseProbeOutput,
   readResources,
   resetResourceCache,
@@ -268,10 +269,14 @@ describe("the real probe pieces", () => {
     expect(found).toEqual([{ pid: 101, name: "Blender", gpu_mb: null }, { pid: 303, name: "Cinema 4D", gpu_mb: null }]);
   });
 
-  it("execText returns what a program prints, and nothing for one that fails", async () => {
+  it("execText returns what a program prints, and nothing for one that fails or outlives its limit", async () => {
     expect((await execText(process.execPath, ["-e", "process.stdout.write('hello')"])).trim()).toBe("hello");
     expect(await execText(process.execPath, ["-e", "process.exit(3)"])).toBe("");
     expect(await execText("chroma-no-such-program-xyz", [])).toBe("");
+    // The caller sets the limit: a program that prints late is killed at a short one and heard with a long one.
+    const late = (ms: number) => ["-e", `setTimeout(() => process.stdout.write('late'), ${ms})`];
+    expect(await execText(process.execPath, late(3000), 200)).toBe("");
+    expect(await execText(process.execPath, late(100), 30_000)).toBe("late");
   });
 
   it("locateProbe finds resource-probe.ps1 from here", () => {
@@ -285,8 +290,28 @@ describe("the real probe pieces", () => {
     expect(await defaultRun("aix" as NodeJS.Platform)).toBeNull();
   });
 
+  it("defaultRun hears a slow probe within the limit it is given, and nothing past it", async () => {
+    // A probe that needs 7 s to answer: cut off at readResources' 5 s (no reading), heard at the 15 s the live test gives it.
+    const NEEDS_MS = 7000;
+    const line = JSON.stringify({ ok: true, adapters: [{ luid: "a", used_mb: 512 }], totals: [{ name: "x", total_mb: 8192 }], processes: [] });
+    const asked: Array<{ file: string; timeoutMs: number }> = [];
+    resourceDeps.exec = async (file, _args, timeoutMs) => {
+      asked.push({ file, timeoutMs });
+      if (timeoutMs < NEEDS_MS) return "";
+      return file === "ps" ? "  101 /Applications/Blender.app/Contents/MacOS/Blender\n" : `${line}\n`;
+    };
+    expect(await defaultRun("win32")).toBeNull();
+    expect(await defaultRun("win32", 15_000)).toMatchObject({ ok: true, adapters: [{ luid: "a", used_mb: 512 }] });
+    expect((await defaultRun("darwin"))!.processes).toEqual([]);
+    expect((await defaultRun("darwin", 15_000))!.processes).toEqual([{ pid: 101, name: "Blender", gpu_mb: null }]);
+    expect(asked.map((a) => a.timeoutMs)).toEqual([PROBE_TIMEOUT_MS, 15_000, PROBE_TIMEOUT_MS, 15_000]);
+    expect(asked[0].file).toMatch(/powershell\.exe$/i);
+  });
+
+  // A cold PowerShell on a busy runner has needed more than the 5 s readResources allows (killed at 5121 ms on windows-latest,
+  // which left no output and failed here). This test is about the probe, not that limit, so it gives PowerShell 15 s.
   it.skipIf(process.platform !== "win32")("defaultRun on Windows runs the script and returns a reading (reads counters and the process list only)", async () => {
-    const raw = await defaultRun("win32");
+    const raw = await defaultRun("win32", 15_000);
     expect(raw).not.toBeNull();
     expect(raw!.ok).toBe(true);
     expect(Array.isArray(raw!.adapters)).toBe(true);

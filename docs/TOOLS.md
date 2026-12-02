@@ -1,4 +1,4 @@
-# Tools (190)
+# Tools (194)
 
 Every tool the MCP serves, by group. Each tool's schema and description, as the agent sees them, live in `server/src/tools/`. The rules every write follows are in [SAFETY.md](SAFETY.md).
 
@@ -11,12 +11,12 @@ Every tool the MCP serves, by group. Each tool's schema and description, as the 
 
 Why core is the default (measured 2026-11-27): Claude Code 2.1.332 over HTTP sent all 136 full-list schemas with every request, about 143k tokens. The same one-line question cost $2.35 with the full list and $0.27 with core. The task bench (`qa/bench`) passed 15/15 on core.
 
-The counts in this file are for the tools themselves: the three meta-tools below are not in the 190.
+The counts in this file are for the tools themselves: the three meta-tools below are not in the 194.
 
-- **full** (on request: `X-Chroma-Toolset: full`): all 194 tools as 140 entries, because 20 [tool families](#tool-families) stand in for 74 of them; about 784,000 characters (807,000 before the families). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
+- **full** (on request: `X-Chroma-Toolset: full`): all 194 tools as 140 entries, because 20 [tool families](#tool-families) stand in for 74 of them; about 867,000 characters (925,000 with every tool listed on its own). Every other tool is listed exactly as it defines itself. No meta-tools are listed and `initialize` sends no `instructions`. Use it only for a client that loads tool schemas on demand; Claude Code 2.1.332 did not (above).
 - **core** (the default): 34 everyday tools with shortened text, plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`. The list and the `instructions` that `initialize` returns (the safety text once, how to use the three tools, the group index) are held to 74,000 characters (about 18,500 tokens; measured 72,496 on 2026-11-27, down from 85,210) by a test. A large optional argument (`ae_set_text` style, paragraph, box, ranges and paragraphs; `ae_layer_ops` where; `ae_create_layer` light options and placement; `ae_multi_comp_apply` op; `ae_render_queue_edit` output modules; `ae_import_assets` interpret and rules) is listed as one line: every field with its type, optionality and enum values, and `ae_get_tool_schema` for the per-field text and bounds. Required arguments, `expect` and the edit payloads (`ae_batch_set` ops, effect params) stay whole, and the server checks every call against the full schema. We added it because it is **not confirmed** that Claude Desktop defers tool schemas the way Claude Code does, and 200,000 tokens of schemas per conversation is too much to risk.
 
-The shortened text keeps every property name, type, enum, `required` and nested structure; only descriptions shrink (the first clause; 28 of the 33 tools have a hand-written summary, and a few untyped values such as `ae_set_property.value`, `ae_batch_set` `ops[].value` and the effect `params[].value` keep up to 400-600 characters because their text is the only description of what they accept). Calls are always validated against the full schema.
+The shortened text keeps every property name, type, enum, `required` and nested structure; only descriptions shrink (the first clause; 29 of the 34 tools have a hand-written summary, and a few untyped values such as `ae_set_property.value`, `ae_batch_set` `ops[].value` and the effect `params[].value` keep up to 400-600 characters because their text is the only description of what they accept). Calls are always validated against the full schema.
 
 | Meta-tool | What it does |
 |---|---|
@@ -74,17 +74,17 @@ Every tool belongs to exactly one group (`TOOL_GROUPS` in `server/src/toolsets.t
 | `inspect` | 23 | Read-only views of the project, comps, layers, keyframes, effects and cuts |
 | `edit` | 16 | Set properties, create layers and comps, layer operations, masks, shapes, markers, batch edits |
 | `project` | 10 | Import and replace footage, interpretation, proxies, versions, save, comp and project settings |
-| `effects` | 5 | Add, change and remove effects, presets, green-screen keying |
+| `effects` | 6 (7) | Add, change and remove effects, presets, green-screen keying, Cryptomatte selections |
 | `text` | 9 | Text content and styling, animators, fitting, measuring, backdrops, fonts, legibility |
 | `motion` | 9 | Keyframe easing and retiming, staggers, time remap, graphs, timing checks, camera rigs |
 | `rig_paths` | 7 (15) | Rigs and controls, paths, expression recipes, Essential Graphics, .mogrt |
-| `tracking_patching` | 13 (22) | Tracking, stabilizing, object removal, patches, screen replacement |
+| `tracking_patching` | 15 (27) | Tracking, stabilizing, object removal, patches, screen replacement |
 | `render` | 5 (18) | Render queue, rendering in After Effects or with aerender, batches, templates, verifying |
 | `delivery` | 5 (10) | Delivery specs and recipes, preflight, house style, collect and relink |
 | `captions_audio` | 5 (10) | Captions, transcription, audio analysis, loudness, cue keys |
 | `review` | 8 (11) | Stills, contact sheets, annotated frames, motion review, brief and taste |
-| `safety` | 8 (11) | Quarantine, checkpoints, variants, session changes, project sessions |
-| `app` | 11 (14) | ExtendScript, dialogs, questions to the user, diagnostics, memory, panels, skills, viewer |
+| `safety` | 8 (12) | Quarantine, checkpoints, variants, session changes, project sessions |
+| `app` | 12 (15) | Task plans, ExtendScript, dialogs, questions to the user, diagnostics, memory, panels, skills, viewer |
 | `products` | 2 | Chroma products in After Effects (Gulp, VoxMark): their actions and skills, in their own panels. Each installed product's actions are listed here too, as `<product>.<action>` |
 
 ## Motion guidance

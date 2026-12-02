@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
@@ -9,9 +9,12 @@ import type { ToolContext } from "../src/tools/common.js";
 import {
   AeMemoryPurgeSchema,
   AeMemoryStatusSchema,
+  memoryDeps,
   memoryTools,
+  parseVmStat,
   preflightWarnings,
   purgeMismatches,
+  readAvailableBytes,
   readServerMemory,
   purgeWarnings,
   type MemoryRead,
@@ -28,6 +31,44 @@ afterEach(() => {
 const tool = (name: string) => memoryTools.find((t) => t.name === name)!;
 const MB = 1048576;
 const expectArg = { project_path: "<unsaved>" };
+
+// No test reads this machine's memory (a macOS runner reports 64 MB of free pages): a fixed Windows reading with plenty
+// available, unless a test sets its own. The one test of the real readings puts these back.
+const realMemoryDeps = { ...memoryDeps };
+beforeEach(() => {
+  Object.assign(memoryDeps, { platform: () => "win32" as const, freemem: () => 8000 * MB, totalmem: () => 32768 * MB, vmStat: async () => "" });
+});
+afterEach(() => {
+  Object.assign(memoryDeps, realMemoryDeps);
+});
+
+/** vm_stat on an Apple Silicon Mac with 32 GB: 16 KB pages, few free, most of the cache inactive. */
+const VM_STAT_ARM = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                3946.
+Pages active:                            317009.
+Pages inactive:                          314216.
+Pages speculative:                         2539.
+Pages throttled:                              0.
+Pages wired down:                        151240.
+Pages purgeable:                           8418.
+"Translation faults":                 548408412.
+Pages copy-on-write:                   18853180.
+Pages zero filled:                    259004853.
+Pages reactivated:                      9015813.
+Pages purged:                           4253093.
+File-backed pages:                       201004.
+Anonymous pages:                         432760.
+Pages stored in compressor:             1201584.
+Pages occupied by compressor:            365095.
+Decompressions:                        11797329.
+Compressions:                          23116632.
+Pageins:                               17617578.
+Pageouts:                                 98567.
+Swapins:                                 140412.
+Swapouts:                                250815.
+`;
+const ARM_AVAILABLE = (3946 + 2539 + 314216) * 16384; // about 5011 MB
+const ARM_FREE_LIST = (3946 + 2539) * 16384; // what os.freemem() reports there: about 101 MB
 
 /** A PanelHost whose AE answers from a script of results, recording each call. */
 function fakeAe(results: Record<string, unknown[]>) {
@@ -93,13 +134,40 @@ describe("schemas", () => {
 });
 
 describe("pure logic", () => {
-  it("warns on low free RAM by default and on AE memory above the threshold", () => {
-    expect(preflightWarnings({ aeBytes: 2000 * MB, freeBytes: 8000 * MB })).toEqual({ ready: true, warnings: [] });
-    expect(preflightWarnings({ aeBytes: 2000 * MB, freeBytes: 500 * MB }).ready).toBe(false);
-    expect(preflightWarnings({ aeBytes: 2000 * MB, freeBytes: 500 * MB, minFreeMb: 256 }).ready).toBe(true);
-    const w = preflightWarnings({ aeBytes: 9000 * MB, freeBytes: 8000 * MB, warnAboveMb: 8000 });
+  it("warns on low available RAM by default and on AE memory above the threshold", () => {
+    expect(preflightWarnings({ aeBytes: 2000 * MB, availableBytes: 8000 * MB })).toEqual({ ready: true, warnings: [] });
+    expect(preflightWarnings({ aeBytes: 2000 * MB, availableBytes: 500 * MB })).toEqual({
+      ready: false,
+      warnings: ["The system has 500 MB of available RAM, below 1024 MB. Close other apps or purge before a heavy batch or render."],
+    });
+    expect(preflightWarnings({ aeBytes: 2000 * MB, availableBytes: 500 * MB, minFreeMb: 256 }).ready).toBe(true);
+    const w = preflightWarnings({ aeBytes: 9000 * MB, availableBytes: 8000 * MB, warnAboveMb: 8000 });
     expect(w.ready).toBe(false);
     expect(w.warnings[0]).toContain("9000 MB");
+  });
+
+  it("says so when the available RAM could not be read, without making the pre-flight not ready", () => {
+    expect(preflightWarnings({ aeBytes: 2000 * MB, availableBytes: null })).toEqual({
+      ready: true,
+      warnings: ["The system's available RAM could not be read, so it was not checked against 1024 MB."],
+    });
+    // The other checks still count.
+    const w = preflightWarnings({ aeBytes: 9000 * MB, availableBytes: null, warnAboveMb: 8000, minFreeMb: 2048 });
+    expect(w.ready).toBe(false);
+    expect(w.warnings).toHaveLength(2);
+    expect(w.warnings[0]).toContain("9000 MB");
+    expect(w.warnings[1]).toContain("not checked against 2048 MB");
+  });
+
+  it("reads macOS's available RAM from vm_stat: free, speculative and inactive pages, at the page size it prints", () => {
+    expect(parseVmStat(VM_STAT_ARM)).toBe(ARM_AVAILABLE);
+    const intel = VM_STAT_ARM.replace("page size of 16384 bytes", "page size of 4096 bytes");
+    expect(parseVmStat(intel)).toBe(ARM_AVAILABLE / 4);
+    expect(parseVmStat(VM_STAT_ARM.replace(/\n/g, "\r\n"))).toBe(ARM_AVAILABLE);
+    // Anything missing: no reading rather than a wrong one.
+    expect(parseVmStat("")).toBeNull();
+    expect(parseVmStat(VM_STAT_ARM.replace(/^Pages inactive:.*$/m, ""))).toBeNull();
+    expect(parseVmStat(VM_STAT_ARM.replace("page size of 16384 bytes", "page size unknown"))).toBeNull();
   });
 
   it("adds the GPU warnings: ready only below level high, and unchanged when there is no report", () => {
@@ -107,7 +175,7 @@ describe("pure logic", () => {
     const high = classifyResources(raw(22.5));
     const warn = classifyResources(raw(20.5));
     const calm = classifyResources(raw(8));
-    const base = { aeBytes: 2000 * MB, freeBytes: 8000 * MB };
+    const base = { aeBytes: 2000 * MB, availableBytes: 8000 * MB };
     const h = preflightWarnings({ ...base, resources: high });
     expect(h.ready).toBe(false);
     expect(h.warnings).toHaveLength(1);
@@ -117,13 +185,13 @@ describe("pure logic", () => {
     expect(preflightWarnings({ ...base, resources: calm })).toEqual({ ready: true, warnings: [] });
     expect(preflightWarnings(base)).toEqual({ ready: true, warnings: [] });
     // a RAM problem still counts, and comes first
-    const both = preflightWarnings({ aeBytes: 2000 * MB, freeBytes: 500 * MB, resources: warn });
+    const both = preflightWarnings({ aeBytes: 2000 * MB, availableBytes: 500 * MB, resources: warn });
     expect(both.ready).toBe(false);
-    expect(both.warnings[0]).toContain("free RAM");
+    expect(both.warnings[0]).toContain("available RAM");
   });
 
   it("is still ready when After Effects itself holds the VRAM, and says so when the GPU could not be read", () => {
-    const base = { aeBytes: 2000 * MB, freeBytes: 8000 * MB };
+    const base = { aeBytes: 2000 * MB, availableBytes: 8000 * MB };
     const aeHolds = classifyResources({ ok: true, adapters: [{ luid: "a", used_mb: 22.5 * 1024 }], totals: [{ name: "x", total_mb: 24 * 1024 }], processes: [{ pid: 1, name: "AfterFX", gpu_mb: 20 * 1024 }] });
     expect(aeHolds.level).toBe("high");
     const w = preflightWarnings({ ...base, resources: aeHolds });
@@ -138,7 +206,7 @@ describe("pure logic", () => {
   });
 
   it("says so when AE gave no reading to check the threshold against", () => {
-    const w = preflightWarnings({ aeBytes: null, freeBytes: 8000 * MB, warnAboveMb: 8000 });
+    const w = preflightWarnings({ aeBytes: null, availableBytes: 8000 * MB, warnAboveMb: 8000 });
     expect(w.ready).toBe(false);
     expect(w.warnings[0]).toContain("no app.memoryInUse");
   });
@@ -151,10 +219,33 @@ describe("pure logic", () => {
     expect(purgeWarnings({ target: "ram", purged: false, undo_history_may_be_cleared: false })).toEqual([]);
   });
 
-  it("reads the server's own memory and the system's", () => {
+  it("reads the server's own memory and the system's (the real readings: vm_stat on a Mac)", async () => {
+    Object.assign(memoryDeps, realMemoryDeps);
     const m = readServerMemory();
     expect(m.panel_rss_bytes).toBeGreaterThan(0);
     expect(m.system_total_bytes).toBeGreaterThanOrEqual(m.system_free_bytes);
+    const available = await readAvailableBytes();
+    expect(available).not.toBeNull();
+    expect(available!).toBeGreaterThan(0);
+    expect(available!).toBeLessThanOrEqual(m.system_total_bytes);
+  });
+
+  it("on macOS takes vm_stat's figure, and none at all when vm_stat gives nothing usable", async () => {
+    Object.assign(memoryDeps, { platform: () => "darwin" as const, freemem: () => ARM_FREE_LIST, totalmem: () => 32768 * MB, vmStat: async () => VM_STAT_ARM });
+    expect(await readAvailableBytes()).toBe(ARM_AVAILABLE);
+    memoryDeps.vmStat = async () => "";
+    expect(await readAvailableBytes()).toBeNull();
+    memoryDeps.vmStat = async () => {
+      throw new Error("spawn failed");
+    };
+    expect(await readAvailableBytes()).toBeNull();
+    // A figure above the machine's memory is a misreading.
+    memoryDeps.vmStat = async () => VM_STAT_ARM;
+    memoryDeps.totalmem = () => 4096 * MB;
+    expect(await readAvailableBytes()).toBeNull();
+    // Windows and Linux: os.freemem() is already what the system can hand out; vm_stat is not run.
+    Object.assign(memoryDeps, { platform: () => "linux" as const, freemem: () => 3000 * MB, vmStat: async () => { throw new Error("must not run"); } });
+    expect(await readAvailableBytes()).toBe(3000 * MB);
   });
 
   it("flags a changed project and a purge the host did not do", () => {
@@ -179,6 +270,8 @@ describe("tools with a fake bridge", () => {
     expect(calls[0].script).toContain('"section":"S"');
     expect(out.ae.memory_in_use_bytes).toBe(6000 * MB);
     expect(out.server.panel_rss_bytes).toBeGreaterThan(0);
+    // Windows: os.freemem() is already what the system can hand out.
+    expect(out.server).toMatchObject({ system_free_bytes: 8000 * MB, system_available_bytes: 8000 * MB, system_total_bytes: 32768 * MB });
     expect(out.preflight.warnings.some((w: string) => w.includes("6000 MB"))).toBe(true);
   });
 
@@ -190,9 +283,12 @@ describe("tools with a fake bridge", () => {
         platform: () => "win32" as const,
         run: async () => ({ ok: true, adapters: [{ luid: "a", used_mb: 22.5 * 1024 }], totals: [{ name: "RTX 4090", total_mb: 24 * 1024 }], processes: [{ pid: 41264, name: "Cinema 4D", gpu_mb: 9000 }] }),
       });
+      // The memory reading is the fixed 8000 MB of the beforeEach, not this machine's (a macOS runner read 64 MB free and put
+      // its RAM warning first), so the GPU alone makes it not ready.
       const { ctx } = fakeAe({ memoryRead: [read(2000 * MB)] });
       const out = (await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({ min_free_mb: 100 }), ctx)) as any;
       expect(out.preflight.ready).toBe(false);
+      expect(out.preflight.warnings).toHaveLength(1);
       expect(out.preflight.warnings[0]).toMatch(/94 % full.*Cinema 4D \(pid 41264\)/);
       expect(tool("ae_memory_status").description).toMatch(/GPU memory/);
     } finally {
@@ -210,8 +306,8 @@ describe("tools with a fake bridge", () => {
       const plain = fakeAe({ memoryRead: [read(2000 * MB)] });
       const out = (await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({}), plain.ctx)) as any;
       expect(probes).toBe(0);
-      // No GPU warning without a probe. The free-RAM warning depends on the test machine (a macOS runner reports a few hundred MB free), so it is left out.
-      expect(out.preflight.warnings.filter((w: string) => !/of free RAM/.test(w))).toEqual([]);
+      // No GPU warning without a probe, and no RAM warning with the fixed reading of the beforeEach.
+      expect(out.preflight).toEqual({ ready: true, warnings: [] });
       const asked = fakeAe({ memoryRead: [read(2000 * MB)] });
       await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({ warn_above_mb: 8000 }), asked.ctx);
       expect(probes).toBe(1);
@@ -219,6 +315,29 @@ describe("tools with a fake bridge", () => {
       Object.assign(resourceDeps, saved);
       resetResourceCache();
     }
+  });
+
+  it("ae_memory_status on a Mac checks the RAM vm_stat counts as available, not the free page list", async () => {
+    // What CI's macOS runner had: os.freemem() about 100 MB (the kernel keeps few pages free), most of the cache inactive.
+    Object.assign(memoryDeps, { platform: () => "darwin" as const, freemem: () => ARM_FREE_LIST, totalmem: () => 32768 * MB, vmStat: async () => VM_STAT_ARM });
+    const mac = fakeAe({ memoryRead: [read(2000 * MB)] });
+    const out = (await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({}), mac.ctx)) as any;
+    expect(out.server).toMatchObject({ system_free_bytes: ARM_FREE_LIST, system_available_bytes: ARM_AVAILABLE, system_total_bytes: 32768 * MB });
+    expect(out.preflight).toEqual({ ready: true, warnings: [] });
+    // A Mac that really is short: little inactive either.
+    memoryDeps.vmStat = async () => VM_STAT_ARM.replace(/^Pages inactive:\s+\d+\./m, "Pages inactive:                           20000.");
+    const short = fakeAe({ memoryRead: [read(2000 * MB)] });
+    const tight = (await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({}), short.ctx)) as any;
+    expect(tight.preflight.ready).toBe(false);
+    expect(tight.preflight.warnings).toEqual([
+      `The system has ${Math.round(((3946 + 2539 + 20000) * 16384) / MB)} MB of available RAM, below 1024 MB. Close other apps or purge before a heavy batch or render.`,
+    ]);
+    // vm_stat gave nothing: the free page list is still reported, but not judged.
+    memoryDeps.vmStat = async () => "";
+    const blind = fakeAe({ memoryRead: [read(2000 * MB)] });
+    const unread = (await tool("ae_memory_status").handler(AeMemoryStatusSchema.parse({}), blind.ctx)) as any;
+    expect(unread.server).toMatchObject({ system_free_bytes: ARM_FREE_LIST, system_available_bytes: null });
+    expect(unread.preflight).toEqual({ ready: true, warnings: ["The system's available RAM could not be read, so it was not checked against 1024 MB."] });
   });
 
   it("ae_memory_purge guards, reads, purges, and reads back in a separate call", async () => {
