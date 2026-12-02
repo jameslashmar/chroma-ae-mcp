@@ -2,6 +2,7 @@
 // same JSON-lines protocol, no Python and no model. Behaviour is set by environment variables:
 //   FAKE_SEG_FRAME_MS     time per frame of a segment job (default 5)
 //   FAKE_SEG_PING_MS      delay before answering a ping (default 0)
+//   FAKE_SEG_RESTART_PING_MS  the same, only for a helper started after FAKE_SEG_CRASH_FILE ran out (a restart)
 //   FAKE_SEG_PROBE_BAD    "1": the ping answers ok:false (torch missing)
 //   FAKE_SEG_CRASH_FILE   a counter file: while it holds a number > 0, the next segment request decrements it and
 //                         the process dies (exit code 3) halfway through the job
@@ -20,7 +21,8 @@ const args = process.argv.slice(2);
 const idleAt = args.indexOf("--idle");
 const idleS = idleAt >= 0 ? Number(args[idleAt + 1]) : 600;
 const frameMs = Number(process.env.FAKE_SEG_FRAME_MS ?? 5);
-const pingMs = Number(process.env.FAKE_SEG_PING_MS ?? 0);
+const crashedBefore = !!process.env.FAKE_SEG_CRASH_FILE && fs.existsSync(process.env.FAKE_SEG_CRASH_FILE) && Number(fs.readFileSync(process.env.FAKE_SEG_CRASH_FILE, "utf8")) <= 0;
+const pingMs = Number((crashedBefore && process.env.FAKE_SEG_RESTART_PING_MS) || process.env.FAKE_SEG_PING_MS || 0);
 const send = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const log = (m) => process.stderr.write(`fake helper: ${m}\n`);
 // A 1x1 white, fully transparent RGBA PNG.

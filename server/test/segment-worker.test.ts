@@ -163,8 +163,8 @@ describe("SegmentWorker", () => {
   it("a cancel while the helper restarts after a crash ends the job instead of sending it again", async () => {
     const counter = path.join(tmp("c"), "crash");
     fs.writeFileSync(counter, "1");
-    // Every ping takes 600 ms: the window between the crash and the restarted helper's answer.
-    const { w } = worker({ FAKE_SEG_CRASH_FILE: counter, FAKE_SEG_PING_MS: "600" });
+    // The restarted helper answers its ping after 1.5 s: the window between the crash and the restart.
+    const { w } = worker({ FAKE_SEG_CRASH_FILE: counter, FAKE_SEG_RESTART_PING_MS: "1500" });
     let id = "";
     let afterCancel = 0;
     let cancelled = false;
