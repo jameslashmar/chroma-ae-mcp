@@ -145,8 +145,8 @@ describe("ae_segment_setup install", () => {
     expect(s.m.downloads).toEqual([]);
     expect(s.m.sys.calls.filter((c) => c.base === "uv" || c.base === "tar")).toEqual([]);
     expect(fs.existsSync(root)).toBe(false);
-    // false is not a yes either
-    expect((await s.call({ action: "install", user_confirmed: false })).error).toBe("user_confirmation_required");
+    // The flag is a literal true: false is not a yes, and not even a valid call.
+    await expect(s.call({ action: "install", user_confirmed: false })).rejects.toThrow();
   });
 
   it("refuses before downloading anything when the preflight says no (disk space, unsupported), confirmed or not", async () => {

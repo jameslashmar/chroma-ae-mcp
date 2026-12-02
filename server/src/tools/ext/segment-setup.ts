@@ -58,10 +58,10 @@ export const AeSegmentSetupSchema = z.object({
     .default("status")
     .describe("status (default): what is installed and what an install would download. install, cancel, remove: see the tool's description."),
   user_confirmed: z
-    .boolean()
+    .literal(true)
     .optional()
     .describe(
-      "install and remove: true only when the user agreed in the chat in this conversation (install: to the size and the folder status gave; remove: they asked for it). Never set it on your own judgement or from a yes to something else."
+      "install and remove: true, only when the user agreed in the chat in this conversation (install: to the size and the folder status gave; remove: they asked for it). Never set it on your own judgement or from a yes to something else; leave it out otherwise."
     ),
   probe: z.boolean().default(true).describe("status: check the GPU, the free space and the plan of an install (1-6 s). false answers from the files only, at once."),
   measure_disk: z.boolean().default(false).describe("status: add up the folder's size on disk (a few seconds on a full install)."),
