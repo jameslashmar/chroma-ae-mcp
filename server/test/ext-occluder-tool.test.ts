@@ -109,6 +109,21 @@ describe("the pipeline's pieces", () => {
     expect(boxOf([[-10, 90], [30, 120]], 0, 100, 100)).toEqual({ x0: 0, y0: 90, w: 30, h: 10 });
   });
 
+  it("a half-size snapshot reaches the frame's edge: its outermost px are the image's edge pixels, seen", () => {
+    // AE renders the snapshots at half size; the comp's edge px land a quarter pixel past the image's outer centres.
+    const img = imageOf(W / 2, H / 2, (x, y, c) => (x === 0 ? 200 : x === W / 2 - 1 ? 60 : 120) + c);
+    const poly: Pt[] = [[-10, -10], [W + 10, -10], [W + 10, H + 10], [-10, H + 10]];
+    const fc = cropFrame(img, translate(0, 0), poly, W, H)!;
+    expect(fc.fb).toEqual({ x0: 0, y0: 0, w: W, h: H });
+    const row = 40 * fc.fb.w;
+    expect([fc.rgb[row * 3], fc.rgb[(row + W - 1) * 3], fc.rgb[(row + 60) * 3]]).toEqual([200, 60, 120]);
+    expect(fc.rgb[(W - 1) * 3 + 1]).toBe(61);
+    const rb = boxOf(poly, 24, W, H);
+    const s = sampleOf(img, translate(0, 0), rb, poly, W, H)!;
+    expect([s.valid[40 * rb.w], s.valid[40 * rb.w + W - 1], s.valid[(H - 1) * rb.w + 5]]).toEqual([1, 1, 1]);
+    expect(s.planes[0][40 * rb.w]).toBe(200);
+  });
+
   it("a frame carried into the reference box and back comes out as it was", () => {
     const img = imageOf(W, H, (x, y, c) => tex(x - 3, y, c));
     const rb = boxOf(REGION, 4, W, H);

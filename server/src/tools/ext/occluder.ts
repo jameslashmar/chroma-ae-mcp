@@ -101,13 +101,20 @@ export function boxOf(poly: Pt[], m: number, cw: number, ch: number): Box {
   return { x0, y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 }
 
-/** Bilinear RGB of an image at image px (u, v), into out[o..o + 2]; false outside. */
+/**
+ * Bilinear RGB of an image at image px (u, v) (pixel centres at integers), into out[o..o + 2]; false outside the
+ * image. The image covers -0.5 to width - 0.5: the half pixel round the outer centres takes the edge pixels. The
+ * snapshots are at half the comp's size, so the comp's outermost px land a quarter pixel past the outer centres: read
+ * as outside, the frame's edge was black in every crop and never seen in the clean look.
+ */
 function sampleRgb(img: RgbaImage, u: number, v: number, out: Uint8Array, o: number): boolean {
-  if (!(u >= 0 && v >= 0 && u <= img.width - 1 && v <= img.height - 1)) return false;
-  const x0 = Math.min(img.width - 2, Math.floor(u));
-  const y0 = Math.min(img.height - 2, Math.floor(v));
-  const fx = u - x0;
-  const fy = v - y0;
+  if (!(u >= -0.5 && v >= -0.5 && u <= img.width - 0.5 && v <= img.height - 0.5)) return false;
+  const uc = Math.min(Math.max(u, 0), img.width - 1);
+  const vc = Math.min(Math.max(v, 0), img.height - 1);
+  const x0 = Math.min(img.width - 2, Math.floor(uc));
+  const y0 = Math.min(img.height - 2, Math.floor(vc));
+  const fx = uc - x0;
+  const fy = vc - y0;
   const d = img.data;
   const i = (y0 * img.width + x0) * 4;
   const j = i + img.width * 4;
