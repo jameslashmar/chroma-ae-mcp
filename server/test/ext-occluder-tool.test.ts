@@ -261,6 +261,8 @@ interface FakeOpts {
   /** The plate layer is locked; the earlier set's EDGE is locked. */
   lockedPlate?: boolean;
   lockedEarlier?: boolean;
+  /** The earlier set's MATTE was not made by the tool for this insert (the read names it). */
+  foreignEarlier?: boolean;
   /** Called on every render (a test's clock). */
   onRender?: () => void;
   /** The surface stands still (the figure still crosses it). */
@@ -316,6 +318,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
         sequence: { id: 6, frames: 10, file: opts.earlierFile ?? null },
         num_layers: 6,
         insert_index: 5,
+        ...(opts.foreignEarlier ? { foreign: ["New side occluder MATTE"] } : {}),
       };
     }
     return { fg: null, matte: null, edge: null, sequence: null, num_layers: 2, insert_index: 1 };
@@ -583,10 +586,16 @@ describe("ae_occluder_matte", () => {
     expect(fs.readFileSync(path.join(plates, "Plate_f0012.png"), "utf8")).toBe("painted");
   });
 
-  it("a locked plate, or a locked layer of the set it replaces, is refused before anything is rendered", async () => {
+  it("a locked plate, a locked layer of the set it replaces, or one the tool did not make for this insert, is refused before anything is rendered", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
-    for (const [opts, extra, what] of [[{ lockedPlate: true }, {}, /plate layer "Plate" is locked/], [{ earlier: true, lockedEarlier: true }, { replace_existing: true }, /'New side occluder EDGE' is locked/]] as const) {
+    for (const [opts, extra, what] of [
+      [{ lockedPlate: true }, {}, /plate layer "Plate" is locked/],
+      [{ earlier: true, lockedEarlier: true }, { replace_existing: true }, /'New side occluder EDGE' is locked/],
+      // A layer with the set's name the tool did not make for this insert (ae_matte's '<target> MATTE', another
+      // insert's set): replace_existing deleted it and its solid or sequence item.
+      [{ earlier: true, foreignEarlier: true }, { replace_existing: true }, /'New side occluder MATTE' is in the way.*Pass another name/],
+    ] as const) {
       const ae = fakeAe(proj, opts);
       const out = (await tool.handler(argsFor(proj, extra), ae.ctx)) as Out;
       expect(out).toMatchObject({ ok: false, error: "refused" });
@@ -819,6 +828,34 @@ describe("occluder.jsx", () => {
     expect(r.replaced).toBe(true);
     expect(s.comp.stack.filter((l: FakeLayer) => /^W (EDGE|MATTE|FG)$/.test(l.name)).length).toBe(3);
     expect(r.removed_items.length).toBe(2);
+  });
+
+  it("replaces only a set it made for this insert: never a layer that only has the name, nor its item", () => {
+    // ae_matte's garbage matte on a layer 'W': a solid named 'W MATTE' matting it.
+    const s = scene();
+    const target = s.comp.layers.add(s.plateLayer.source) as FakeLayer;
+    target.name = "W";
+    const garbage = s.comp.layers.addSolid([1, 1, 1], "W MATTE", W, H, 1) as FakeLayer;
+    target.setTrackMatte(garbage, 5013);
+    const items = s.project.all.length;
+    expect(() => s.A.occluderApply(applyArgs(s, { replace_existing: true }))).toThrow(/'W MATTE' is in the way.*another name/);
+    expect(s.undo.begun).toBe(0);
+    expect(s.comp.stack).toContain(garbage);
+    expect(target.trackMatteLayer).toBe(garbage);
+    expect(s.project.all.length).toBe(items);
+    expect(s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id }).foreign).toEqual(["W MATTE"]);
+    // Two inserts of one name (two `range` writes): the set made for the first is not the second's to replace.
+    const t = scene();
+    const second = t.comp.layers.add(t.project.addFootage("insert2.png", W, H)) as FakeLayer;
+    second.name = "New side INSERT";
+    second.moveAfter(t.insert);
+    t.A.occluderApply(applyArgs(t));
+    const before = t.comp.stack.map((l: FakeLayer) => l.name);
+    expect(() => t.A.occluderApply(applyArgs(t, { insert: { id: second.id }, replace_existing: true }))).toThrow(/'W FG' is in the way/);
+    expect(t.comp.stack.map((l: FakeLayer) => l.name)).toEqual(before);
+    // The set made for this insert is still recognised in a copy of the comp (ids change; it sits on the insert as built).
+    for (const l of t.comp.stack.filter((x: FakeLayer) => / (FG|MATTE|EDGE)$/.test(x.name))) (l as any).comment = "Chroma AE MCP: ae_occluder_matte, insert 99999";
+    expect(t.A.occluderApply(applyArgs(t, { replace_existing: true })).replaced).toBe(true);
   });
 
   it("refuses a missing frame, a missing insert and a bad fps before touching anything", () => {
