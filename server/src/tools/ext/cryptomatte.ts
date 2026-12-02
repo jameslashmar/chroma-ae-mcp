@@ -65,7 +65,10 @@ export const AeCryptomatteSelectSchema = z.object({
       "What to select. Each entry is a whole object name from ae_cryptomatte_list, a pattern with * and ? (\"*Outer Shell.*\"), or a word: a part of the name between dots, slashes or colons (\"Screen\" picks \"SCENE.DEVICE.Screen\"), else any piece of it. Case aside, except with match 'exact'."
     ),
   exclude: z.array(z.string().min(1).max(500)).max(200).optional().describe("Names, patterns or words to leave out of what `select` picks."),
-  match: z.enum(["auto", "exact"]).optional().describe("'auto' (default): names, patterns and words as above. 'exact': whole names only."),
+  match: z
+    .enum(["auto", "exact"])
+    .optional()
+    .describe("'auto' (default): names, patterns and words as above. 'exact': whole names only; on a sequence, a whole name the frames read do not list goes to the effect as given (an object that appears only in other frames)."),
   cryptomatte_layer: z
     .string()
     .min(1)
@@ -97,8 +100,14 @@ export interface CryptoSourceInfo {
 
 type Refusal = { ok: false; error: string; message: string; [k: string]: unknown };
 
-/** The merged Cryptomatte layers of a footage file (and its sequence's sampled frames), or why there are none. */
-export function readCryptoLayers(src: CryptoSourceInfo, read: (file: string) => CryptoLayer[] = (f) => cryptomatteLayers(readExrHeader(f), f)): { layers: CryptoLayer[]; files: string[]; notes: string[] } | Refusal {
+/**
+ * The merged Cryptomatte layers of a footage file (and its sequence's sampled frames), or why there are none.
+ * `sampled`: the names come from a few frames of a sequence, so an object seen only in its other frames is missing.
+ */
+export function readCryptoLayers(
+  src: CryptoSourceInfo,
+  read: (file: string) => CryptoLayer[] = (f) => cryptomatteLayers(readExrHeader(f), f)
+): { layers: CryptoLayer[]; files: string[]; notes: string[]; sampled: boolean } | Refusal {
   if (src.source_kind !== "footage" || !src.footage || !src.footage.path) {
     const what = src.source_kind === "comp" ? "a precomp" : src.source_kind === "none" ? "no source (a text, shape, light or camera layer)" : "not a footage file";
     return {
@@ -149,8 +158,14 @@ export function readCryptoLayers(src: CryptoSourceInfo, read: (file: string) => 
       files_read: files,
     };
   }
-  if (samples.length > 1) notes.push(`Names come from ${files.length} frames of the sequence (first, middle, last): objects that appear only elsewhere are not listed, but can still be selected by their exact name.`);
-  return { layers: [...merged.values()], files, notes };
+  const sampled = samples.length > 1;
+  if (sampled) {
+    notes.push(
+      `Names come from ${files.length} frames of the sequence (first, middle, last): objects that appear only in other frames are not listed. ` +
+        "Select one of those by its whole name with match: 'exact': it goes to the effect as given, which finds it by the name's hash in any frame."
+    );
+  }
+  return { layers: [...merged.values()], files, notes, sampled };
 }
 
 async function readSource(ctx: ToolContext, args: { comp_id: number; layer: unknown }, toolName: string): Promise<CryptoSourceInfo> {
@@ -201,7 +216,7 @@ export const cryptomatteTools: ToolDefinition<any>[] = [
     name: "ae_cryptomatte_list",
     description:
       "List what can be selected with Cryptomatte on an EXR footage layer: its Cryptomatte layers (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...) with the object names in their manifests, read from the file's header (for a sequence, its first, middle and last frame), and the Cryptomatte effects already on the layer with their Output. " +
-      "Use the names to pick what the user means (\"the phone's screen\"), then ae_cryptomatte_select. A file without a manifest lists no names; exact names still work. Read-only.",
+      "Use the names to pick what the user means (\"the phone's screen\"), then ae_cryptomatte_select. A file without a manifest lists no names; exact names still work. An object that appears only in a sequence's other frames is not listed; select it by its whole name with match 'exact'. Read-only.",
     schema: AeCryptomatteListSchema,
     handler: async (args: AeCryptomatteListArgs, ctx: ToolContext) => {
       const src = await readSource(ctx, args, "ae_cryptomatte_list");
@@ -241,7 +256,7 @@ export const cryptomatteTools: ToolDefinition<any>[] = [
       "Select objects on an EXR footage layer with After Effects' own Cryptomatte effect, by name, pattern or a word of their name, in one undo group guarded by `expect`. " +
       "Puts a Cryptomatte effect on the layer with that selection, its Cryptomatte layer and its manifest, and the Output asked for (default Matte Only: white where the objects are, for a track matte or a holdout; matted_rgba cuts the picture out), or puts it in place of a Cryptomatte effect already there (`replace`). " +
       "The effect's selection is a parameter scripts cannot set, so it goes in through a one-effect preset made for the call (the layer is selected alone for it and the user's selection is restored); the user can still change it with the effect's own picker afterwards. " +
-      "Names come from the file's manifest (ae_cryptomatte_list); a term that matches nothing is refused with the closest names, and nothing changes. The effect reads the channels of its own layer's source: it must go on the EXR footage layer itself, not a precomp of it. " +
+      "Names come from the file's manifest (ae_cryptomatte_list); a term that matches nothing is refused with the closest names, and nothing changes, except a whole name with match 'exact' on a sequence, which goes to the effect as given (its names come from three frames). The effect reads the channels of its own layer's source: it must go on the EXR footage layer itself, not a precomp of it. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeCryptomatteSelectSchema,
     handler: async (args: AeCryptomatteSelectArgs, ctx: ToolContext) => {
@@ -265,19 +280,32 @@ export const cryptomatteTools: ToolDefinition<any>[] = [
         notes.push(`The ${layer.name} layer has no manifest${layer.manifest_error ? ` (${layer.manifest_error})` : ""}: the names are used as given and the effect hashes them, so they must be whole names as the renderer wrote them.`);
       } else {
         const r = resolveNames(all, args.select, args.exclude ?? [], mode);
-        if (r.unmatched.length > 0) {
+        // A sequence's names come from a few of its frames. Under 'exact', a whole name they lack goes to the effect
+        // as given (the plug-in hashes a name, manifest or not): an object that appears only in other frames.
+        const passThrough = read.sampled && mode === "exact";
+        const asGiven = passThrough ? [...new Set(r.unmatched)].filter((t) => !(args.exclude ?? []).includes(t)) : [];
+        const unmatched = passThrough ? [] : r.unmatched;
+        if (unmatched.length > 0) {
+          const elsewhere = read.sampled ? " The names come from the sequence's first, middle and last frames only: for an object that appears only in other frames, give its whole name with match: 'exact'." : "";
           return {
             ok: false,
             error: "names_not_found",
             applied: false,
-            message: `Nothing in ${layer.name} matches ${r.unmatched.map((t) => `"${t}"`).join(", ")}. Nothing was changed.`,
-            unmatched: r.unmatched.map((t) => ({ term: t, close: closeNames(all, t) })),
+            message: `Nothing in ${layer.name} matches ${unmatched.map((t) => `"${t}"`).join(", ")}. Nothing was changed.${elsewhere}`,
+            unmatched: unmatched.map((t) => ({ term: t, close: closeNames(all, t) })),
             names_count: all.length,
           };
         }
-        names = r.names;
-        terms = r.terms.map((t) => ({ term: t.term, how: t.how, matched: t.matched.length }));
+        names = [...r.names, ...asGiven];
+        terms = r.terms.map((t) => (asGiven.includes(t.term) ? { term: t.term, how: "as_given", matched: 1 } : { term: t.term, how: t.how, matched: t.matched.length }));
         excluded = r.excluded;
+        if (asGiven.length > 0) {
+          notes.push(`${asGiven.map((t) => `"${t}"`).join(", ")} ${asGiven.length === 1 ? "is" : "are"} not in the manifests of the frames read: passed to the effect as given, which selects what has that name in any frame (nothing, if it is not the whole name the renderer wrote).`);
+        }
+        const loose = read.sampled ? r.terms.filter((t) => t.how === "part" || t.how === "contains") : [];
+        if (loose.length > 0) {
+          notes.push(`${loose.map((t) => `"${t.term}"`).join(", ")} matched by a word or a piece of the names in the frames read; for the whole name of an object that appears only in other frames, use match: 'exact'.`);
+        }
       }
       if (names.length === 0) return { ok: false, error: "nothing_selected", applied: false, message: "The exclusions leave nothing selected. Nothing was changed.", excluded };
       const output: CryptoOutput = args.output ?? "matte_only";
