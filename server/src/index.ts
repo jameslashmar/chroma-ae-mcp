@@ -5,7 +5,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
+import { formatArgIssues } from "./arg-issues.js";
 import { BridgeClient } from "./bridge.js";
 import { SERVER_VERSION } from "./mcp-rpc.js";
 import { QuarantineStore } from "./quarantine.js";
@@ -76,9 +76,7 @@ export function createMcpServer(customCtx?: Partial<ToolContext>): {
     if (!parsed.success) {
       return formatToolError(
         new Error(
-          `Invalid arguments for ${toolName}: ${parsed.error.issues
-            .map((i: z.ZodIssue) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-            .join("; ")}`
+          `Invalid arguments for ${toolName}: ${formatArgIssues(parsed.error.issues)}`
         )
       );
     }
