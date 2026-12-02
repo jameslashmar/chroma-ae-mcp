@@ -108,7 +108,7 @@ export function fillScript(job: { still: string; input: string; mask: string; ou
   // without a BOM, which ExtendScript reads in the system code page (cp1252, MacRoman...), so "İşler" written as
   // UTF-8 would reach Photoshop as "Ä°ÅŸler"; U+2028 would even end the string in ES3.
   const q = (s: string) =>
-    JSON.stringify(s.split(path.sep).join("/")).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+    JSON.stringify(s.split(path.sep).join("/")).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return `#target photoshop
 (function () {
   // A JSON string. A control character (a CR or a TAB in an error text) becomes a space: raw, it breaks the JSON.
