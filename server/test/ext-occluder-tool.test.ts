@@ -263,6 +263,8 @@ interface FakeOpts {
   lockedEarlier?: boolean;
   /** The earlier set's MATTE was not made by the tool for this insert (the read names it). */
   foreignEarlier?: boolean;
+  /** ae_screen_replace's reflections layer on the insert (layer 1, id 150; the insert 2, the plate 3). */
+  screenRefl?: boolean;
   /** Called on every render (a test's clock). */
   onRender?: () => void;
   /** The surface stands still (the figure still crosses it). */
@@ -284,7 +286,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false },
     layer: { index: earlierIds ? 5 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
     hidden: [],
-    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 4, id: earlierIds.reflections }, { index: 6, id: 101 }] : [{ index: 2, id: 101 }],
+    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 4, id: earlierIds.reflections }, { index: 6, id: 101 }] : opts.screenRefl ? [{ index: 1, id: 150 }, { index: 3, id: 101 }] : [{ index: 2, id: 101 }],
     total_layers: earlierIds ? 6 : 2,
   });
   const read = () => {
@@ -321,6 +323,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
         ...(opts.foreignEarlier ? { foreign: ["New side occluder MATTE"] } : {}),
       };
     }
+    if (opts.screenRefl) return { fg: null, matte: null, edge: null, sequence: null, num_layers: 3, insert_index: 2, base_index: 1, screen_reflections: { index: 1, id: 150, name: "New side reflections" } };
     return { fg: null, matte: null, edge: null, sequence: null, num_layers: 2, insert_index: 1 };
   };
   const render = (compId: number, time: number) => {
@@ -486,6 +489,16 @@ describe("ae_occluder_matte", () => {
     expect(out.ok).toBe(true);
     const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
     expect(iso.args.show_layers).toEqual([{ index: 6, id: 101 }]);
+  });
+
+  it("ae_screen_replace's reflections layer on the insert is left out of the plate it measures too", async () => {
+    // A plate copy in Screen mode matted by the insert: on in the plate copy, it put the glass's glare on the surface measured.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { screenRefl: true });
+    await tool.handler(argsFor(proj), ae.ctx);
+    const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
+    expect(iso.args.show_layers).toEqual([{ index: 3, id: 101 }]);
   });
 
   it("a probe that fails writes the sequences as they are and says so", async () => {

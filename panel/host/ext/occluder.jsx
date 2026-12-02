@@ -300,6 +300,7 @@
     // What the set sits directly on: the insert, or the reflections layer ae_screen_replace put on it.
     var glassR = glassOver(comp, ins);
     d.base_index = glassR ? glassR.index : d.insert_index;
+    d.screen_reflections = glassR ? { index: glassR.index, id: glassR.id, name: glassR.name } : null;
     // Layers with a set's name that an earlier call did not make for this insert: replace_existing leaves them, so the
     // call is refused (another name).
     d.foreign = earlierSet(comp, String(args.name), ins, glassR ? glassR : ins).foreign;
