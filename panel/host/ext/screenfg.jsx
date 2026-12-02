@@ -908,6 +908,25 @@
       if (parts.insert.locked) fail("refused", "The insert layer is locked; unlock it to change its motion blur.");
     }
     if (wr && wr.opacity !== undefined && (opacityKeyed(parts.wrap_in) || opacityKeyed(parts.wrap_out))) fail("refused", "A wrap layer's Opacity is keyframed; remove the keys first.");
+    // Every layer the set writes, before anything changes: AE refuses a script's write to a locked layer, and part way
+    // through a re-tune's reset Keylight was already off, leaving the green plate over the insert.
+    var writes = [];
+    if (k || mk !== undefined) writes.push(parts.key_inner);
+    if (wr && (wr.opacity !== undefined || wr.light_radius !== undefined || wr.colour !== undefined)) writes.push(parts.wrap_in, parts.wrap_out);
+    if (wr && wr.map_radius !== undefined) writes.push(parts.wrap_blur);
+    if (a.grow_px !== undefined) writes.push(parts.area_inner);
+    if (a.plain_markers === null && a.name !== undefined) writes.push(parts.key_inner, markersLayerOf(parts.key_comp, String(a.name)));
+    for (var wl = 0; wl < writes.length; wl++) {
+      var lw = writes[wl];
+      if (!lw || lw.locked !== true) continue;
+      var inComp = null;
+      try {
+        inComp = lw.containingComp;
+      } catch (eCc) {
+        inComp = null;
+      }
+      fail("refused", "\"" + lw.name + "\"" + (inComp && inComp.id !== comp.id ? " in \"" + inComp.name + "\"" : "") + " is locked; unlock it first.");
+    }
     return A.withUndo("ae_screen_foreground: set", function () {
       var done = [];
       var mbOut = null;

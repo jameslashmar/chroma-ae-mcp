@@ -1090,6 +1090,28 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(1);
   });
 
+  it("refuses a set that would write a locked part before writing anything: Keylight stays as it was", () => {
+    const s = fgScene();
+    const { A, undo } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    A.screenfgApply({ comp_id: s.comp.id, mode: "set", parts, keylight: { enabled: true, clip_black: 24, clip_white: 83.5 }, expect: GUARD });
+    s.comp.layer("Phone wrap IN (new screen)")!.locked = true;
+    const begun = undo.begun;
+    // A re-tune's reset, as the server sends it.
+    const reset = { comp_id: s.comp.id, mode: "set", name: "Phone", parts, keylight: { enabled: false, clip_black: 0, clip_white: 100 }, wrap: { opacity: 0, map_radius: 3, light_radius: 8 }, grow_px: 6, markers: null, plain_markers: null, expect: GUARD };
+    expect(() => A.screenfgApply(reset)).toThrow(/"Phone wrap IN \(new screen\)" is locked/);
+    expect(undo.begun).toBe(begun);
+    const keyInner = (s.project.itemByID(r.comps.key.id) as FakeComp).layer(1)!;
+    expect(fxOf(keyInner, "Keylight 906").enabled).toBe(true);
+    expect(pv(keyInner, "Keylight 906", "Keylight 906-0012")).toBe(24);
+    // A part inside a precomp is named with it.
+    s.comp.layer("Phone wrap IN (new screen)")!.locked = false;
+    keyInner.locked = true;
+    expect(() => A.screenfgApply(reset)).toThrow(/"Plate" in "Phone KEY" is locked/);
+    expect(undo.begun).toBe(begun);
+  });
+
   it("puts the WRAP layer on the comp's own time when layers are made at the current time (the preference off)", () => {
     const s = fgScene();
     const orig = s.comp.layers.add;
