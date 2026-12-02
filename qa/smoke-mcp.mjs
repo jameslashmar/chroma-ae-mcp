@@ -535,7 +535,8 @@ const segStateCode = (compId, label) =>
  * (replace_existing) covers the whole work area. Checked: the '<name> SEG <obj>' layer (on top, video off, exactly on
  * the run's first frame, its length), its footage (a numbered PNG sequence under Chroma/MCP, nothing new beside the
  * .aep), the matte against the ellipse on five frames (IoU of the PNG files' alpha), the receipts, and that the second
- * run replaces the first's layer, footage and folder and deletes nothing else.
+ * run gives the first's layer its new sequence in place (the same layer), removes the first's footage item, keeps the
+ * first's folder on disk (undo and saved versions may read it) and deletes nothing else.
  */
 async function segmentStep(expect) {
   const CW = 640;
@@ -775,19 +776,20 @@ async function segmentStep(expect) {
   const othersKept = others.length === 2 && others.every((l) => (s2?.layers ?? []).some((x) => x.id === l.id && x.name === l.name));
   const lostItems = itemIds(before2).filter((id) => id !== src1?.id && !itemIds(s2).includes(id));
   check(
-    step("replace_existing: the earlier SEG layer and its footage replaced by the new run's, none stale, nothing else removed"),
+    step("replace_existing: the earlier SEG layer gets the new sequence in place, its old footage goes, none stale, nothing else removed"),
     d2.ok === true &&
       d2.state === "written" &&
       d2.frames === N &&
       two.first.receipt?.matches === true &&
       d2.write?.replaced === true &&
       d2.write?.receipt?.matches === true &&
-      js(d2.write?.removed_layers) === js([LABEL]) &&
+      js(d2.write?.removed_layers) === js([]) &&
+      d2.write?.layers?.[0]?.reused === true &&
       d2.write?.removed_items?.length === 1 &&
       L1 !== null &&
       src1 !== null &&
       L2 !== null &&
-      L2.id !== L1.id &&
+      L2.id === L1.id &&
       L2.index === 1 &&
       L2.enabled === false &&
       Math.abs(L2.start_time) < 1e-6 &&
@@ -801,28 +803,30 @@ async function segmentStep(expect) {
       before2 !== null &&
       othersKept &&
       lostItems.length === 0,
-    `${d2.state ?? d2.error ?? "no answer"}${two.cancelled ? ` (still running after ${two.seconds} s: cancelled)` : ""}, ${d2.frames} frames, ${two.seconds} s; render receipt ${two.first.receipt?.matches}; replaced ${d2.write?.replaced}, removed ${js(d2.write?.removed_layers, 60)} and ${d2.write?.removed_items?.length ?? "?"} item(s), write receipt ${d2.write?.receipt?.matches}; now ${s2?.seg?.length ?? "?"} layer(s) and ${s2?.footage_named ?? "?"} footage item(s) named '${LABEL}', ${s2?.num_layers ?? "?"} layers${L2 ? `, layer ${L1?.id} -> ${L2.id} from ${f4(L2.start_time)} s` : ""}; the first footage ${s2 && src1 && !itemIds(s2).includes(src1.id) ? "removed" : "still there"}; other layers kept: ${othersKept}; other items lost: ${lostItems.length}; ${why(d2)}`
+    `${d2.state ?? d2.error ?? "no answer"}${two.cancelled ? ` (still running after ${two.seconds} s: cancelled)` : ""}, ${d2.frames} frames, ${two.seconds} s; render receipt ${two.first.receipt?.matches}; replaced ${d2.write?.replaced}, layer reused ${d2.write?.layers?.[0]?.reused}, removed ${js(d2.write?.removed_layers, 60)} and ${d2.write?.removed_items?.length ?? "?"} item(s), write receipt ${d2.write?.receipt?.matches}; now ${s2?.seg?.length ?? "?"} layer(s) and ${s2?.footage_named ?? "?"} footage item(s) named '${LABEL}', ${s2?.num_layers ?? "?"} layers${L2 ? `, layer ${L1?.id} -> ${L2.id} from ${f4(L2.start_time)} s` : ""}; the first footage ${s2 && src1 && !itemIds(s2).includes(src1.id) ? "removed" : "still there"}; other layers kept: ${othersKept}; other items lost: ${lostItems.length}; ${why(d2)}`
   );
 
   const seq2 = String(d2.sequence_folder ?? "");
   const dir2 = String(d2.objects?.[0]?.folder ?? "");
   const pngs2 = listDir(dir2).filter(isPng).sort();
-  // The first run's folder is the only one that may go (the first run already deleted any of this name an earlier smoke left).
-  const platesLost = platesBefore.filter((x) => !listDir(plates).includes(x) && !samePath(path.join(plates, x), seq1));
+  // Nothing in the plates folder goes: earlier run folders stay (undo, the checkpoint and saved versions of the
+  // project may read them), and the result's notes name them for the user to delete by hand.
+  const platesLost = platesBefore.filter((x) => !listDir(plates).includes(x));
   const decoyKept = fs.existsSync(path.join(decoy, "keep.txt"));
+  const keptNote = (d2.notes ?? []).some((x) => /earlier sequence folders are kept/.test(String(x)) && String(x).includes(path.basename(seq1)));
   check(
-    step("replace_existing on disk: a fresh sequence folder, the earlier one deleted once nothing reads it, nothing else deleted"),
+    step("replace_existing on disk: a fresh sequence folder, the earlier one kept and named in the notes, nothing deleted"),
     d2.ok === true &&
       seq2 !== "" &&
       insideDir(plates, seq2) &&
       !samePath(seq2, seq1) &&
       insideDir(seq2, dir2) &&
       numbered(pngs2, N) &&
-      !fs.existsSync(seq1) &&
-      (d2.removed_folders ?? []).some((x) => samePath(x, seq1)) &&
+      fs.existsSync(seq1) &&
+      keptNote &&
       decoyKept &&
       platesLost.length === 0,
-    `new ${path.basename(seq2) || "none"} with ${pngs2.length} PNG(s); earlier ${path.basename(seq1)} ${fs.existsSync(seq1) ? "still on disk" : "deleted"} (removed_folders ${js((d2.removed_folders ?? []).map((x) => path.basename(x)), 80)}); a look-alike folder without the tool's marker ${decoyKept ? "kept" : "DELETED"}; anything else deleted: ${platesLost.join(", ") || "nothing"}`
+    `new ${path.basename(seq2) || "none"} with ${pngs2.length} PNG(s); earlier ${path.basename(seq1)} ${fs.existsSync(seq1) ? "kept" : "DELETED"}, named in the notes: ${keptNote}; a look-alike folder without the tool's marker ${decoyKept ? "kept" : "DELETED"}; anything else deleted: ${platesLost.join(", ") || "nothing"}`
   );
 
   if (d2.ok === true && d2.state === "written") {
@@ -2326,7 +2330,7 @@ async function main() {
         r.ok === true && r.write?.receipt?.matches === true && typeof r.fixed?.px_at_ref === "number" && fs.existsSync(String(r.reflections?.folder)),
         `${js(r.fixed, 80)}; ${js(r.reflections, 160)}; ${why(r)}`
       );
-      // TODO(seg_layer): ae_occluder_matte's seg_layer is not on this branch; once it is, segment the Walker here (ae_segment, a box round it, the insert in hide_layers) and run the occluder with seg_layer "<name> SEG <obj>".
+      // TODO(seg_layer): no smoke step yet for ae_occluder_matte's seg_layer (run live on HCW's U-Haul Walk only): segment the Walker here (ae_segment, a box round it, the insert in hide_layers) and run the occluder with seg_layer "<name> SEG <obj>".
     }
   }
 
