@@ -16,15 +16,28 @@ import type { RgbaImage } from "./png-utils.js";
 import { insideConvex } from "./screenrep.js";
 import { keyStrength, type ScreenKey } from "./screen-track.js";
 
-/** A marker on the reference frame: where it is (comp px), its dark mass and the radius it spans, at that frame's scale. */
+/**
+ * A marker on the reference frame: where it is (comp px), its dark mass and the radius it spans, at that frame's scale;
+ * `ink`, the chromaticity [r, g] / (r + g + b) of its pixels (the ink mixed with some key at its rim).
+ */
 export interface KeyMarker {
   at: Vec2;
   mass: number;
   radius: number;
+  ink?: [number, number];
 }
 
-/** A pixel is the marker's in proportion to how far it is from the key, if it is darker than this share of the key's luma (skin is not). */
+/** A pixel is the marker's in proportion to how far it is from the key, if it is darker than this share of the key's luma (light skin is not). */
 const MARKER_LUMA_SHARE = 0.85;
+/**
+ * Something dark in front (darker or shaded skin, a sleeve or a stylus of another colour than the ink) is told from the
+ * markers by colour: the screen's own pixels round a marker are its ink, the key and mixes of the two, whose
+ * chromaticity lies on the line from the key's through the ink's. A pixel off that line by more than this is not the
+ * marker's: dark skin (125, 88, 66) is 0.09 off it on a green screen with black crosses. Pixels darker than
+ * INK_CHROMA_MIN_SUM (r + g + b) are not judged by colour: noise moves their chromaticity.
+ */
+const INK_OFF_LINE = 0.05;
+const INK_CHROMA_MIN_SUM = 120;
 /** Markers are blobs this share of the screen's area at least and at most. */
 const MARKER_MIN_AREA = 0.0002;
 const MARKER_MAX_AREA = 0.02;
@@ -99,8 +112,11 @@ interface Weights {
   key: (x: number, y: number) => boolean;
 }
 
-/** Per-pixel marker weight, skin and key flags on a frame, round the quad (img px; a quad only estimated may be off). */
-function weights(img: RgbaImage, key: ScreenKey, q: Vec2[]): Weights | null {
+/**
+ * Per-pixel marker weight, skin and key flags on a frame, round the quad (img px; a quad only estimated may be off).
+ * With the markers' `ink`, a dark pixel of another colour (dark skin, a shaded hand) counts as skin, not as ink.
+ */
+function weights(img: RgbaImage, key: ScreenKey, q: Vec2[], ink?: [number, number]): Weights | null {
   const xs = q.map((p) => p[0]);
   const ys = q.map((p) => p[1]);
   const pad = 0.3 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
@@ -110,17 +126,31 @@ function weights(img: RgbaImage, key: ScreenKey, q: Vec2[]): Weights | null {
   const level = kl.level;
   const lumaMax = MARKER_LUMA_SHARE * kl.luma;
   const luma = (i: number) => 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2];
+  // Off the line from the key's chromaticity through the ink's (on the ink's side of the key): not ink, nor ink mixed with key.
+  const ux = ink ? ink[0] - key.chroma[0] : 0;
+  const uy = ink ? ink[1] - key.chroma[1] : 0;
+  const ul = Math.hypot(ux, uy);
+  const offInk = (i: number): boolean => {
+    if (!(ul > 0.02)) return false;
+    const r = img.data[i * 4];
+    const g = img.data[i * 4 + 1];
+    const sum = r + g + img.data[i * 4 + 2];
+    if (sum < INK_CHROMA_MIN_SUM) return false;
+    const vx = r / sum - key.chroma[0];
+    const vy = g / sum - key.chroma[1];
+    if (vx * ux + vy * uy < 0) return false;
+    return Math.abs(vx * uy - vy * ux) / ul > INK_OFF_LINE;
+  };
+  // Off the key and not the markers': bright (a hand), or dark of another colour than their ink (a hand in shade, dark skin).
+  const notInk = (i: number) => s.data[i] / level < 0.5 && (luma(i) > lumaMax || offInk(i));
   return {
     wt: (x, y) => {
       const i = y * img.width + x;
-      if (luma(i) > lumaMax) return 0;
+      if (luma(i) > lumaMax || notInk(i)) return 0;
       const v = 1 - s.data[i] / level;
       return v <= 0 ? 0 : v >= 1 ? 1 : v;
     },
-    skin: (x, y) => {
-      const i = y * img.width + x;
-      return luma(i) > lumaMax && s.data[i] / level < 0.5;
-    },
+    skin: (x, y) => notInk(y * img.width + x),
     key: (x, y) => s.data[y * img.width + x] >= 0.5 * level,
   };
 }
@@ -268,6 +298,7 @@ export function findKeyMarkers(img: RgbaImage, key: ScreenKey, quadComp: Vec2[],
       let n = 0;
       let sx = 0;
       let sy = 0;
+      const rgb = [0, 0, 0];
       let bx0 = x;
       let bx1 = x;
       let by0 = y;
@@ -277,6 +308,7 @@ export function findKeyMarkers(img: RgbaImage, key: ScreenKey, quadComp: Vec2[],
         n++;
         sx += a;
         sy += b;
+        for (let c = 0; c < 3; c++) rgb[c] += img.data[(b * img.width + a) * 4 + c];
         bx0 = Math.min(bx0, a);
         bx1 = Math.max(bx1, a);
         by0 = Math.min(by0, b);
@@ -304,7 +336,13 @@ export function findKeyMarkers(img: RgbaImage, key: ScreenKey, quadComp: Vec2[],
       const radius = Math.hypot(bx1 - bx0, by1 - by0) / 2 + 6;
       const m = discCentroid(img, ws, c, radius);
       if (m.cut || m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * radius) continue;
-      out.push({ at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale], mass: m.mass / (scale * scale), radius: radius / scale });
+      const sum = rgb[0] + rgb[1] + rgb[2];
+      out.push({
+        at: [(m.at[0] + 0.5) / scale, (m.at[1] + 0.5) / scale],
+        mass: m.mass / (scale * scale),
+        radius: radius / scale,
+        ...(sum > 0 ? { ink: [rgb[0] / sum, rgb[1] / sum] as [number, number] } : {}),
+      });
     }
   }
   return out;
@@ -328,7 +366,10 @@ export function measureKeyMarkers(
 ): Array<{ i: number; at: Vec2 } | null> {
   const toImg = (p: Vec2): Vec2 => [p[0] * scale - 0.5, p[1] * scale - 0.5];
   const q = est.map(toImg);
-  const ws = weights(img, key, q);
+  // The markers' ink: what else is dark round one (dark skin, a hand in shade) is not counted as its.
+  const inks = markers.filter((m) => m.ink).map((m) => m.ink as [number, number]);
+  const ink: [number, number] | undefined = inks.length ? [inks.reduce((a, c) => a + c[0], 0) / inks.length, inks.reduce((a, c) => a + c[1], 0) / inks.length] : undefined;
+  const ws = weights(img, key, q, ink);
   const sol = solveModel("perspective", refQuad, est);
   if (!ws || !sol) return markers.map(() => null);
   return markers.map((mk, i) => {
