@@ -218,6 +218,8 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
   };
   /** Photoshop is found (reg / mdfind) and runs the script the COM call or osascript names. */
   const drive = (ps: ReturnType<typeof fakePhotoshop>) => {
+    // The tool drives Photoshop on Windows and macOS only: elsewhere the run takes the macOS way.
+    if (process.platform !== "win32" && process.platform !== "darwin") Object.defineProperty(process, "platform", { ...realPlatform, value: "darwin" });
     const seen: string[][] = [];
     hook.run = (cmd, args) => {
       seen.push([cmd, ...args]);
