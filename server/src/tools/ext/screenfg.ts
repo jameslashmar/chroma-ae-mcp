@@ -177,6 +177,8 @@ interface PartRef {
   id: number;
   source_id?: number | null;
   many?: boolean;
+  /** Marked as made by this tool (builds mark their parts; one with a part's name only is not). */
+  marked?: boolean;
 }
 
 interface FgInfo {
@@ -216,7 +218,7 @@ interface FgInfo {
   plate_has_keylight: boolean;
   existing: {
     layers: Record<"key" | "area" | "wrap" | "wrap_in" | "wrap_out", PartRef | null>;
-    comps: Record<"key" | "area" | "wrap", { id: number; many?: boolean } | null>;
+    comps: Record<"key" | "area" | "wrap", { id: number; many?: boolean; marked?: boolean } | null>;
   };
 }
 
@@ -665,12 +667,14 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       layers: Object.fromEntries(Object.entries(ex.layers).filter(([, v]) => v).map(([k, v]) => [k, { index: v!.index, id: v!.id }])),
     };
     const res = await runGuardedWrite(ctx, { toolName: TOOL, label: `${label} remove`, expect, compId: args.comp_id, write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "remove", name, parts: removeParts } } });
-    const w = res as unknown as { removed?: unknown; kept?: Array<{ name: string; used_in: string[] }>; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
+    const w = res as unknown as { removed?: unknown; kept?: Array<{ name: string; used_in: string[] }>; left?: string[]; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
     const kept = w.kept ?? [];
+    const left = w.left ?? [];
     const removeNotes = ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."];
     // A part comp another comp still uses stays: removing it would take that comp's layers with it.
     if (kept.length) removeNotes.push(`${kept.map((k) => `'${k.name}'`).join(", ")} stayed in the project: other comps still use ${kept.length > 1 ? "them" : "it"} (${[...new Set(kept.flatMap((k) => k.used_in))].join(", ")}), and removing a comp takes their layers with it. A new build here needs another \`name\`.`);
-    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, kept_comps: kept, notes: removeNotes, checkpoint: w.checkpoint, receipt: w.receipt };
+    if (left.length) removeNotes.push(`${left.map((n) => `'${n}'`).join(", ")} carr${left.length > 1 ? "y" : "ies"} a part's name but not this tool's mark, so ${left.length > 1 ? "they were" : "it was"} left alone (the user's own, or made before parts were marked: delete by hand if it is the latter). A new build here needs another \`name\`.`);
+    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, kept_comps: kept, ...(left.length ? { left_alone: left } : {}), notes: removeNotes, checkpoint: w.checkpoint, receipt: w.receipt };
   }
 
   if (!info.plate) throw new PlanarError("bad_args", "No plate layer was found below the insert (an enabled footage or comp layer): name it as `plate`.");
@@ -687,8 +691,13 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   if (!info.has_subtract) throw new PlanarError("refused", "This AE has no Subtract blending mode, which the wrap needs.");
   if (info.plate_has_keylight) throw new PlanarError("refused", `The plate "${info.plate.name}" already has Keylight on it: the key here is made on a copy of the plate as it was shot. Turn that Keylight off, or name the unkeyed plate.`);
   if (!existing && anyExisting) {
-    const have = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v).map(([k]) => k);
-    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${have.join(", ")}) and some are missing: call it with remove: true, then again.`);
+    // Only what carries this tool's mark is an earlier call's: remove: true leaves a comp or layer that only has a
+    // part's name (the user's own "Phone KEY"), so the way out for those is another name.
+    const found = [...Object.entries(ex.layers), ...Object.entries(ex.comps)].filter(([, v]) => v) as Array<[string, { marked?: boolean }]>;
+    const ours = found.filter(([, v]) => v.marked).map(([k]) => k);
+    const others = found.filter(([, v]) => !v.marked).map(([k]) => k);
+    if (!ours.length) throw new PlanarError("refused", `A layer or comp here has the name of a part of "${name}" (${others.join(", ")}) but not this tool's mark: someone's own, or made before parts were marked. Pass another \`name\`; remove: true leaves it alone.`);
+    throw new PlanarError("refused", `Some parts of an earlier ae_screen_foreground named "${name}" are here (${ours.join(", ")}) and some are missing: call it with remove: true, then again.${others.length ? ` (${others.join(", ")}: the name but not this tool's mark, which remove: true leaves alone; pass another \`name\` if it is in the way.)` : ""}`);
   }
   if (!existing && info.insert.opacity_keyed) throw new PlanarError("refused", "The insert's Opacity is keyframed; the wrap layers copy it and set their own opacity. Remove the keys or bake them into the insert comp first.");
   if (!info.insert.pin) notes.push("The insert has no CC Power Pin or Corner Pin: its alpha is used as the area as it is, and its speed could not be read.");

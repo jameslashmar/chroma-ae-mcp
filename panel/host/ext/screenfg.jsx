@@ -489,6 +489,24 @@
     return f;
   }
 
+  // What the build makes carries this comment (the Project panel's and the timeline's Comment column), so a comp or a
+  // layer that only has a part's name (the user's own "Phone KEY") is never taken for a part, nor removed with them.
+  var MADE_BY = "Chroma AE MCP: an ae_screen_foreground part";
+
+  function mark(x) {
+    try {
+      x.comment = MADE_BY;
+    } catch (e) {}
+  }
+
+  function marked(x) {
+    try {
+      return String(x.comment) === MADE_BY;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function existingParts(comp, name) {
     var n = namesFor(name);
     var out = { layers: {}, comps: {} };
@@ -496,22 +514,33 @@
     for (var k = 0; k < keys.length; k++) {
       var l = layerByName(comp, n[keys[k]]);
       if (l && l.many) out.layers[keys[k]] = { many: true };
-      else out.layers[keys[k]] = l ? { index: l.index, id: l.id, source_id: l.source ? l.source.id : null } : null;
+      else out.layers[keys[k]] = l ? { index: l.index, id: l.id, source_id: l.source ? l.source.id : null, marked: marked(l) } : null;
     }
     // A part comp is this comp's: the source of its own part layer, or one of that name no comp uses (left by a
-    // removed layer). Another screen's parts can carry the same names (two phones, both "Phone screen"): found by
-    // name alone, the HD phone 01's call took phone 02's KEY, AREA and WRAP comps and removed them.
+    // removed layer) that this tool made. Another screen's parts can carry the same names (two phones, both "Phone
+    // screen"): found by name alone, the HD phone 01's call took phone 02's KEY, AREA and WRAP comps and removed them;
+    // and an unused comp of the user's with that name was taken for a part and then removed with remove: true.
     var cks = ["key", "area", "wrap"];
     for (var c = 0; c < cks.length; c++) {
       var own = layerByName(comp, n[cks[c]]);
       var src = own && !own.many && own.source instanceof CompItem && own.source.name === n[cks[c]] ? own.source : null;
       if (!src) {
         var it = compByName(n[cks[c]]);
-        if (it && !it.many && it.usedIn.length === 0) src = it;
+        if (it && !it.many && it.usedIn.length === 0 && marked(it)) src = it;
       }
-      out.comps[cks[c]] = src ? { id: src.id } : null;
+      out.comps[cks[c]] = src ? { id: src.id, marked: marked(src) } : null;
     }
     return out;
+  }
+
+  // All five layers and three comps by their names: a set this tool made, even before parts were marked.
+  function wholeSet(ex) {
+    var all = ["key", "area", "wrap", "wrap_in", "wrap_out"];
+    for (var i = 0; i < all.length; i++) {
+      var l = ex.layers[all[i]];
+      if (!l || l.many) return false;
+    }
+    return !!(ex.comps.key && ex.comps.area && ex.comps.wrap);
   }
 
   // Whether ae_screen_replace masked the insert to the screen's own outline (its "Screen shape" mask).
@@ -852,6 +881,9 @@
         wrapLayer.moveBefore(keyLayer);
         wo.moveBefore(wrapLayer);
         wi.moveBefore(wo);
+        // Marked as this tool's: only marked parts are adopted or removed on their own (a whole set is, marked or not).
+        for (var im = 0; im < madeComps.length; im++) mark(madeComps[im]);
+        for (var il = 0; il < madeLayers.length; il++) mark(madeLayers[il]);
 
         if (a.insert_mb) mbOut = setForceMb(layerById(comp, a.insert.id), a.insert_mb);
       } catch (err) {
@@ -1061,10 +1093,13 @@
     return out;
   }
 
-  // Removes the parts by id (layers, then the three comps); only what carries this tool's names.
+  // Removes the parts by id (layers, then the three comps): only what carries this tool's names, and of a part set
+  // that is not whole only what this tool marked as made by it (a comp or layer of the user's with a part's name stays).
   function removeParts(comp, a) {
     var name = String(a.name);
     var p = a.parts || {};
+    var whole = wholeSet(existingParts(comp, name));
+    var left = [];
     var layers = [];
     var names = ["wrap_in", "wrap_out", "wrap", "key", "area"];
     for (var i = 0; i < names.length; i++) {
@@ -1072,6 +1107,10 @@
       if (id === null || id === undefined) continue;
       var l = layerById(comp, id);
       if (l && ours(name, l)) {
+        if (!whole && !marked(l)) {
+          left.push(l.name);
+          continue;
+        }
         if (l.locked) fail("refused", "\"" + l.name + "\" is locked; unlock it first.");
         layers.push(l);
       }
@@ -1088,7 +1127,9 @@
       } catch (eI) {
         it = null;
       }
-      if (it && it instanceof CompItem && it.name === n[cks[c]]) comps.push(it);
+      if (!it || !(it instanceof CompItem) || it.name !== n[cks[c]]) continue;
+      if (!whole && !marked(it)) left.push(it.name);
+      else comps.push(it);
     }
     // A part comp goes only when nothing but the parts going with it uses it: a copy of this comp (Ctrl+D,
     // ae_variants' comp.duplicate()) holds layers of the same three comps, and AE removes those layers with the comp,
@@ -1105,7 +1146,7 @@
         changed = true;
       }
     }
-    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] }, kept: kept };
+    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] }, kept: kept, left: left };
     return A.withUndo("ae_screen_foreground: remove", function () {
       var gone = { layers: [], comps: [] };
       for (var r = 0; r < layers.length; r++) {
@@ -1119,7 +1160,7 @@
         gone.comps.push(comps[q].name);
         comps[q].remove();
       }
-      return { removed: gone, kept: kept };
+      return { removed: gone, kept: kept, left: left };
     });
   }
 

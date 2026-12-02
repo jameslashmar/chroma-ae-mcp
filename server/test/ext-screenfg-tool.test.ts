@@ -112,7 +112,8 @@ interface FakeOpts {
   /** The host lays the plain markers' sequence over the plate (Calculations) instead of cutting them out. */
   paint?: boolean;
   projectPath?: string;
-  existing?: "all" | "some";
+  /** Parts already there: all, some (marked as this tool's), or only a comp and layer of the user's with the KEY's name. */
+  existing?: "all" | "some" | "foreign";
   info?: Record<string, any>;
   insert?: Record<string, any>;
   failRenders?: boolean;
@@ -190,16 +191,18 @@ function fakeAe(opts: FakeOpts = {}) {
   // The insert's pin corners on every frame of its span (10 fps, 1 s): moving 3 px a frame.
   const frames = Array.from({ length: 10 }, (_, f) => ({ t: f / 10, c: [[20 + 3 * f, 15], [140 + 3 * f, 15], [20 + 3 * f, 105], [140 + 3 * f, 105]], p: [80, 60] }));
   const existing = () =>
-    built || opts.existing
+    opts.existing === "foreign"
+      ? { layers: { key: { index: 4, id: IDS.keyL, source_id: IDS.key, marked: false }, area: null, wrap: null, wrap_in: null, wrap_out: null }, comps: { key: { id: IDS.key, marked: false }, area: null, wrap: null } }
+      : built || opts.existing
       ? {
           layers: {
-            key: { index: 4, id: IDS.keyL, source_id: IDS.key },
-            area: opts.existing === "some" ? null : { index: 5, id: IDS.areaL, source_id: IDS.area },
-            wrap: { index: 3, id: IDS.wrapL, source_id: IDS.wrap },
-            wrap_in: { index: 1, id: IDS.wrap_in },
-            wrap_out: { index: 2, id: IDS.wrap_out },
+            key: { index: 4, id: IDS.keyL, source_id: IDS.key, marked: true },
+            area: opts.existing === "some" ? null : { index: 5, id: IDS.areaL, source_id: IDS.area, marked: true },
+            wrap: { index: 3, id: IDS.wrapL, source_id: IDS.wrap, marked: true },
+            wrap_in: { index: 1, id: IDS.wrap_in, marked: true },
+            wrap_out: { index: 2, id: IDS.wrap_out, marked: true },
           },
-          comps: { key: { id: IDS.key }, area: { id: IDS.area }, wrap: { id: IDS.wrap } },
+          comps: { key: { id: IDS.key, marked: true }, area: { id: IDS.area, marked: true }, wrap: { id: IDS.wrap, marked: true } },
         }
       : { layers: { key: null, area: null, wrap: null, wrap_in: null, wrap_out: null }, comps: { key: null, area: null, wrap: null } };
   const host = new PanelHost({
@@ -502,7 +505,9 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
       [{ info: { plate: null } }, /No plate layer/],
       [{ insert: { locked: true } }, /locked/],
       [{ info: { plate_has_keylight: true } }, /already has Keylight/],
-      [{ existing: "some" }, /remove: true/],
+      [{ existing: "some" }, /are here \(key, wrap, wrap_in, wrap_out, key, area, wrap\) and some are missing: call it with remove: true, then again\./],
+      // A comp and a layer of the user's with the KEY's name, not marked as this tool's: another name, not remove.
+      [{ existing: "foreign" }, /has the name of a part of "Phone" \(key, key\) but not this tool's mark.*Pass another `name`; remove: true leaves it alone/],
       [{ insert: { opacity_keyed: true } }, /keyframed/],
       [{ info: { can_set_track_matte: false } }, /track mattes/],
       // Copies precomposed into KEY and AREA would lose a parent (a reframe or stabilise null) or be seen through

@@ -1227,6 +1227,39 @@ describe("screenfg.jsx", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("takes no comp of the user's with a part's name for a part, and remove leaves it", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    // The user's own hand key, not used anywhere: named as this screen's KEY part would be.
+    const mine = s.project.addComp("Phone KEY", 320, 200, 4);
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.existing.comps.key).toBeNull();
+    // Even sent by id, remove leaves it and says so.
+    const r = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts: { layers: {}, comps: { key: mine.id } }, expect: GUARD });
+    expect(r).toMatchObject({ no_op: true, left: ["Phone KEY"] });
+    expect(s.project.itemByID(mine.id)).toBe(mine);
+  });
+
+  it("marks what it builds, and removes the marked parts of a set that is no longer whole", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.existing.layers.key.marked).toBe(true);
+    expect(info.existing.comps.wrap.marked).toBe(true);
+    // The WRAP layer deleted by hand: its comp is left unused, and still found as this tool's by its mark.
+    s.comp.layer("Phone WRAP")!.remove();
+    const half = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(half.existing.layers.wrap).toBeNull();
+    expect(half.existing.comps.wrap).toMatchObject({ id: r.comps.wrap.id, marked: true });
+    const layers = Object.fromEntries(Object.entries(half.existing.layers).filter(([, v]) => v));
+    const gone = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts: { layers, comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id } }, expect: GUARD });
+    expect(gone.removed.layers).toHaveLength(4);
+    expect(gone.removed.comps).toHaveLength(3);
+    expect(gone.left).toEqual([]);
+    expect(names(s.comp)).toEqual(["Phone INSERT", "Plate"]);
+  });
+
   it("keeps a part comp another comp still uses (a copy of this one) and removes only this comp's parts", () => {
     const s = fgScene();
     const { A } = s.hostLoad();
