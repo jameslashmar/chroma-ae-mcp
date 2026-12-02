@@ -3,8 +3,9 @@
  *
  * Memory tools:
  * - ae_memory_status: app.memoryInUse, the panel's Node memory and the
- *   system's free RAM, best-effort preference values, and a pre-flight warning
- *   before a heavy batch or render. Read-only.
+ *   system's available RAM (on macOS from vm_stat: os.freemem() there is only
+ *   the free page list), best-effort preference values, and a pre-flight
+ *   warning before a heavy batch or render. Read-only.
  * - ae_memory_purge: app.purge, a guarded write with a memory reading before
  *   and after in separate evalScripts. image and snapshot need nothing; ram, undo
  *   and all need a saved, clean project and confirm_undo_purge; all (which wipes
@@ -23,7 +24,7 @@ import type { ReceiptMismatch } from "../../receipts.js";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
 import { QueueWaitError } from "../../queue.js";
-import { readResources, resourceWarnings, type ResourceReport } from "../../system-resources.js";
+import { execText, readResources, resourceWarnings, type ResourceReport } from "../../system-resources.js";
 import { buildReceipt } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
@@ -100,7 +101,7 @@ export const AeMemoryStatusSchema = z.object({
     .min(0)
     .max(1_000_000)
     .optional()
-    .describe("Pre-flight: warn when the system's free RAM is below this many megabytes. Default 1024."),
+    .describe("Pre-flight: warn when the system's available RAM (what it can hand out now, its file cache included) is below this many megabytes. Default 1024."),
 });
 
 export const AeMemoryPurgeSchema = z
@@ -140,23 +141,73 @@ export interface ServerMemory {
   /** The panel's own Node process, not After Effects. */
   panel_rss_bytes: number;
   panel_heap_used_bytes: number;
+  /** os.freemem(): on Windows and Linux what the system can hand out now; on macOS only the free page list (readAvailableBytes). */
   system_free_bytes: number;
   system_total_bytes: number;
 }
+
+export interface MemoryDeps {
+  platform: () => NodeJS.Platform;
+  freemem: () => number;
+  totalmem: () => number;
+  /** vm_stat's report (macOS); "" when it could not run. */
+  vmStat: () => Promise<string>;
+}
+
+/** The system readings. Tests replace them. */
+export const memoryDeps: MemoryDeps = {
+  platform: () => process.platform,
+  freemem: () => os.freemem(),
+  totalmem: () => os.totalmem(),
+  vmStat: () => execText("/usr/bin/vm_stat", []),
+};
 
 export function readServerMemory(): ServerMemory {
   const u = process.memoryUsage();
   return {
     panel_rss_bytes: u.rss,
     panel_heap_used_bytes: u.heapUsed,
-    system_free_bytes: os.freemem(),
-    system_total_bytes: os.totalmem(),
+    system_free_bytes: memoryDeps.freemem(),
+    system_total_bytes: memoryDeps.totalmem(),
   };
+}
+
+/**
+ * Bytes macOS can hand out now, from vm_stat's report: its free, speculative and inactive pages times the page size it
+ * prints (what psutil and Zabbix call available). Purgeable pages are left out: they sit in the active and inactive
+ * queues already. null when the report lacks any of them.
+ */
+export function parseVmStat(text: string): number | null {
+  const page = Number(/page size of (\d+) bytes/.exec(text)?.[1]);
+  if (!(page > 0)) return null;
+  let pages = 0;
+  for (const kind of ["free", "speculative", "inactive"]) {
+    const m = new RegExp(`^Pages ${kind}:\\s+(\\d+)\\.?\\s*$`, "m").exec(text);
+    if (!m) return null;
+    pages += Number(m[1]);
+  }
+  return pages * page;
+}
+
+/**
+ * The memory the system can hand out now, file cache included: what the pre-flight checks. null when it could not be read.
+ * Windows (ullAvailPhys) and Linux (MemAvailable): os.freemem(). macOS: os.freemem() is only the free page list, which the
+ * kernel keeps near a small target however much it caches (64 MB on a CI runner), so vm_stat's count. Never throws.
+ */
+export async function readAvailableBytes(): Promise<number | null> {
+  try {
+    if (memoryDeps.platform() !== "darwin") return memoryDeps.freemem();
+    const bytes = parseVmStat(await memoryDeps.vmStat());
+    return bytes !== null && bytes <= memoryDeps.totalmem() ? bytes : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface PreflightInput {
   aeBytes: number | null;
-  freeBytes: number;
+  /** readAvailableBytes; null (not readable) is said, and does not make the pre-flight not ready. */
+  availableBytes: number | null;
   warnAboveMb?: number;
   minFreeMb?: number;
   /** The GPU and other-app reading (system-resources.ts); absent: no GPU check. */
@@ -169,9 +220,9 @@ export const DEFAULT_MIN_FREE_MB = 1024;
 export function preflightWarnings(input: PreflightInput): { ready: boolean; warnings: string[] } {
   const warnings: string[] = [];
   const minFree = input.minFreeMb ?? DEFAULT_MIN_FREE_MB;
-  const freeMb = input.freeBytes / MB;
-  if (freeMb < minFree) {
-    warnings.push(`The system has ${Math.round(freeMb)} MB of free RAM, below ${minFree} MB. Close other apps or purge before a heavy batch or render.`);
+  const availableMb = input.availableBytes === null ? null : input.availableBytes / MB;
+  if (availableMb !== null && availableMb < minFree) {
+    warnings.push(`The system has ${Math.round(availableMb)} MB of available RAM, below ${minFree} MB. Close other apps or purge before a heavy batch or render.`);
   }
   if (input.warnAboveMb !== undefined) {
     if (input.aeBytes === null) {
@@ -186,6 +237,8 @@ export function preflightWarnings(input: PreflightInput): { ready: boolean; warn
   // Level "high" makes the pre-flight not ready, "warn" only adds the text, and so does After Effects holding most of the VRAM
   // itself (closing another app would not help). A GPU that could not be read is said so: ready is not silently true.
   const memoryProblems = warnings.length;
+  // RAM that could not be read is said so too, and not counted: on macOS the fallback, os.freemem(), is only the free page list.
+  if (availableMb === null) warnings.push(`The system's available RAM could not be read, so it was not checked against ${minFree} MB.`);
   const r = input.resources;
   let gpuBlocks = false;
   if (r) {
@@ -218,7 +271,7 @@ export const memoryTools: ToolDefinition<any>[] = [
   {
     name: "ae_memory_status",
     description:
-      "Memory report: After Effects' app.memoryInUse, the panel's Node memory (not AE's), the system's free and total RAM, which purge targets this AE supports, " +
+      "Memory report: After Effects' app.memoryInUse, the panel's Node memory (not AE's), the system's total RAM and the RAM it can hand out now (`system_available_bytes`, file cache included; on macOS from vm_stat), which purge targets this AE supports, " +
       "and any preference keys you name (Memory & Cache keys are undocumented; a missing key reads exists: false). " +
       "Give warn_above_mb and/or min_free_mb for a pre-flight check before a heavy batch or render: `preflight.ready` is false with the reasons in `warnings`. " +
       "With warn_above_mb or min_free_mb the pre-flight also reads GPU memory and the process list (Windows; macOS lists apps only): GPU memory nearly full (`ready` false from 93 %, unless After Effects itself holds it), or another app such as Cinema 4D or Blender running, adds a warning, and a GPU that could not be read is said so; tell the user. " +
@@ -231,14 +284,14 @@ export const memoryTools: ToolDefinition<any>[] = [
         toolName: "ae_memory_status",
       });
       const ae = res.result;
-      const server = readServerMemory();
       // The GPU probe takes about a second: only when the caller asked for a pre-flight check.
       const wantsPreflight = args.warn_above_mb !== undefined || args.min_free_mb !== undefined;
-      const resources = wantsPreflight ? await readResources() : undefined;
+      const [available, resources] = await Promise.all([readAvailableBytes(), wantsPreflight ? readResources() : Promise.resolve(undefined)]);
+      const server = { ...readServerMemory(), system_available_bytes: available };
       const preflight = preflightWarnings({
         resources,
         aeBytes: ae?.memory_in_use_bytes ?? null,
-        freeBytes: server.system_free_bytes,
+        availableBytes: available,
         warnAboveMb: args.warn_above_mb,
         minFreeMb: args.min_free_mb,
       });
