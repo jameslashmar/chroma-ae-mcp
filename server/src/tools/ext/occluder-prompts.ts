@@ -5,25 +5,27 @@
  * in front of a tracked surface, so "replace the screen, a hand passes in front" needs nobody to click. Pure: no AE,
  * no files; the caller runs the occluder's passes on sampled frames and SAM, and hands the results in.
  *
- * 1. Parts: the detection's 8-connected parts inside the region (carried into each frame by the track), over 150 px.
+ * 1. Parts: the detection's 8-connected parts inside the region (carried into each frame by the track), over 150 px,
+ *    whose median score reaches the occluder's seed level (fainter ones are light drifting over the surface).
  * 2. Objects: parts whose boxes, carried back to the reference frame, overlap in consecutive samples are one object.
  *    An object that leaves and comes back where it left, or that the detection lost for a while, stays one object with
  *    a prompt per appearance; two objects at once stay two.
  * 3. One prompt per appearance, on its sample with the largest area x mean score:
- *    - the box round the part, 4 px out; on the sides where the part runs off the surface (an arm coming over a
- *      screen's edge, a body below a truck's side) the box goes on to the frame's edge, since the object does: a box
- *      cut at the surface's outline gave SAM half a person to follow;
+ *    - the box round the part, 4 px out; on the side, or sides, where most of its outline meets the surface's edge
+ *      (an arm coming over a screen's edge, a body below a truck's side) the box goes on to the frame's edge, since the
+ *      object does. Kept round the part, the box gave SAM half a person to follow and it lost her on 19 frames of
+ *      U-Haul; carried on every side the part touched (three there), SAM dropped her altogether;
  *    - 1-3 object points on the ridges of the part's distance transform, the deepest first, then spread apart (deep
  *      inside: the part's outline is the detection's least sure place);
  *    - 2-4 background points on the clean surface just outside the box, inside the region (the surface is what SAM
  *      must not take).
  * 4. At most 6 objects, the largest first; the rest come back in `dropped`.
  *
- * coverageCheck, after a SAM run: the detected parts that no SAM object covers (IoU under 0.3 round the part) become
- * an extra prompt for the object SAM lost there, or a new object.
+ * coverageCheck, after a SAM run: the detected parts that no SAM object covers (under 30% of the part inside one, and
+ * no object lying inside the part) become an extra prompt for the object SAM lost there, or a new object.
  */
 
-import { dilateMask, erodeMask, labelComponents, polygonMasks } from "./occluder-math.js";
+import { erodeMask, labelComponents, polygonMasks } from "./occluder-math.js";
 import { applyH, invertH, type Mat3 } from "./planar-math.js";
 
 export type Pt = [number, number];
@@ -868,7 +870,11 @@ export function coverageCheck(samples: SampleParts[], plan: Pick<PromptPlan, "pr
   samples.forEach((sp, s) => {
     if (!sp.parts.length) return;
     const masks = new Map<number, ArrayLike<number> | null>();
-    for (const id of ids) masks.set(id, samMask(id, sp.frame));
+    for (const id of ids) {
+      const m = samMask(id, sp.frame);
+      if (m && m.length !== W * Hh) throw new Error(`the SAM mask of object ${id} on frame ${sp.frame} has ${m.length} px, the comp ${W * Hh}`);
+      masks.set(id, m);
+    }
     sp.parts.forEach((part, p) => {
       checked++;
       let share = 0;

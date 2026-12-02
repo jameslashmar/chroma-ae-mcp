@@ -395,6 +395,8 @@ describe("coverageCheck", () => {
       expect(r.share).toBeLessThan(0.3);
     }
     expect(coverageCheck(plan.samples, plan, beside, geom, { minShare: 0.1 }).uncovered).toEqual([]);
+    // A mask of another size is refused, not read as empty.
+    expect(() => coverageCheck(plan.samples, plan, () => new Uint8Array(10), geom)).toThrow(/SAM mask of object 1 on frame 0 has 10 px/);
     // A fifth of the part, all of SAM's object inside it: SAM has the object there, the detection is larger (covered).
     const slice = (id: number, f: number) => {
       const d = discAt(frames.indexOf(f));
