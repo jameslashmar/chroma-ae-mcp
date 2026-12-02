@@ -335,6 +335,71 @@ describe("the ring fit", () => {
     near(insideRatio(comp(1), comp(0.8), set, translate(0, 0), 1)!, 0.8, 0.01);
   });
 
+  it("measure inside: a board that fills under half of a box region is still the key, whatever is round it", () => {
+    // A tilted board in its bounding box: a diamond over 45% of the region. Round it a pale wall (brighter than the
+    // board: the face reading took the wall), or green foliage (the majority's lower excess became the key, and the
+    // foliage was counted with the board); the board's light falls to 0.7, the rest stays.
+    const KEY = [60, 190, 50];
+    const inD = (x: number, y: number) => Math.abs(x - 119.5) + Math.abs(y - 79.5) <= 17;
+    const set = makeInsideSet(W, H, POLY, 2);
+    for (const rest of [
+      [200, 200, 195],
+      [70, 120, 60],
+    ]) {
+      const frame = (g: number) => image(W, H, (x, y, c) => (inD(x, y) ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : rest[c]));
+      const ref = frame(1);
+      const key = insideKeyOf(ref, set)!;
+      expect(key.dom).toBe(1);
+      expect(key.excess).toBeGreaterThan(100);
+      near(fitInside(ref, frame(0.7), set, translate(0, 0), 1, key, { minVisible: 0.4 }).gain[1], 0.7, 0.02);
+    }
+    // A blue sky over most of the box does not become the key of a green board.
+    const sky = (g: number) => image(W, H, (x, y, c) => (inD(x, y) ? KEY[c] * g : [90, 120, 165][c]));
+    const sk = insideKeyOf(sky(1), set)!;
+    expect(sk.dom).toBe(1);
+    near(fitInside(sky(1), sky(0.7), set, translate(0, 0), 1, sk, { minVisible: 0.4 }).gain[1], 0.7, 0.02);
+  });
+
+  it("measure inside: follows a board in deep shade (its key colour falls with its light)", () => {
+    // The key test on frame t was the reference's excess: below about half the reference light the whole board
+    // failed it and the frame was left to interpolation.
+    const KEY = [60, 190, 50];
+    const board = (g: number) => image(W, H, (x, y, c) => (x >= 100 && x < 140 && y >= 60 && y < 100 ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : 0.6 * tex(x, y, c)));
+    const set = makeInsideSet(W, H, POLY, 2);
+    const ref = board(1);
+    const key = insideKeyOf(ref, set)!;
+    for (const g of [0.45, 0.35, 0.25]) {
+      const fit = fitInside(ref, board(g), set, translate(0, 0), 1, key, { minVisible: 0.4 });
+      expect(fit.ok).toBe(true);
+      near(fit.gain[1], g, 0.02);
+    }
+    // A grey card over it still is not the key.
+    const card = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? 90 : 0.6 * tex(x, y, c)));
+    expect(fitInside(ref, card, set, translate(0, 0), 1, key, { minVisible: 0.4 }).ok).toBe(false);
+  });
+
+  it("measure inside: leaves clipped pixels out, says when the surface clips, and a person on a plain face is not light", () => {
+    const set = makeInsideSet(W, H, POLY, 2);
+    // A pale face from 100 to 240 across: at 1.3 most of its bright part (the part read) clips, and those ratios held
+    // the median at 1.21.
+    const face = (g: number) => image(W, H, (x, y, c) => (100 + 140 * ((x - 100) / 40)) * g + 0 * y + 0 * c);
+    const ref = face(1);
+    const fk = insideKeyOf(ref, set)!;
+    expect(fk.dom).toBe(0);
+    const fit = fitInside(ref, face(1.3), set, translate(0, 0), 1, fk, { minVisible: 0.4 });
+    near(fit.gain[0], 1.3, 0.02);
+    expect(fit.clipped).toBeFalsy();
+    // All of the face clipped: the most the frame can show, marked as such.
+    const all = fitInside(ref, face(1.6), set, translate(0, 0), 1, fk, { minVisible: 0.4 });
+    expect(all.ok).toBe(true);
+    expect(all.clipped).toBe(true);
+    // A person (skin) over 60% of a white sign, the light unchanged: not read as the light dimming.
+    const sign = image(W, H, () => 225);
+    const sk = insideKeyOf(sign, set)!;
+    const person = image(W, H, (x, y, c) => (x < 124 ? [190, 140, 115][c] : 225) + 0 * y);
+    near(fitInside(sign, person, set, translate(0, 0), 1, sk, { minVisible: 0.4 }).gain[0], 1, 0.02);
+  });
+
   it("shrugs off a person walking through the ring (trimmed fit)", () => {
     const frame = image(W, H, (x, y, c) => {
       const v = 1.1 * tex(x, y, c);
@@ -887,6 +952,22 @@ describe("ae_patch_color_match", () => {
     const dark = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: { plate: () => 20, patch: () => 20 } }).ctx)) as Out;
     expect(dark.ok).toBe(false);
     expect(dark.message).toMatch(/neither a green or blue key colour nor a bright face/);
+  });
+
+  it("measure inside: a tilted board's box follows the board, and the result says what was read", async () => {
+    const LIGHT = [1, 0.85, 0.72, 0.65, 0.7, 0.85, 1.05, 1.2, 1.3, 1.15];
+    const KEY = [60, 190, 50];
+    const inD = (x: number, y: number) => Math.abs(x - 119.5) + Math.abs(y - 79.5) <= 17;
+    // The box round the board (REGION); a pale wall round it, in the same light all shot.
+    const scene: Scene = { plate: (k, x, y, c) => (inD(x, y) ? KEY[c] * LIGHT[k] : [200, 200, 195][c]), patch: (_k, x, y, c) => 0.7 * tex(x, y, c) + 25 };
+    const out = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.measured.inside_key).toMatchObject({ reading: "key", colour: "green" });
+    for (const row of out.curves.samples) near(row.gain[1], LIGHT[Math.round(row.time * FPS)], 0.02);
+    // A plain surface is read by its face, and the result says so.
+    const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
+    expect(grey.measured.inside_key.reading).toBe("face");
+    expect(grey.notes.join(" ")).toMatch(/read as the surface's own face/);
   });
 
   it("follows a moving shot through the track", async () => {
