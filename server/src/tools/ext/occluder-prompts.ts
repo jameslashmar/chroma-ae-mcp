@@ -779,19 +779,22 @@ export function autoPrompts(samples: DetectionSample[], geom: PromptGeometry, op
 }
 
 export interface CoverageOptions extends PromptOptions {
-  /** A part is covered when an object's mask meets it with this IoU or more, round the part (default 0.3). */
-  minIou?: number;
+  /** A part is covered when this share of it or more lies inside one SAM object's mask (default 0.3). */
+  minShare?: number;
 }
 
-export interface UncoveredPart {
+export interface CheckedPart {
   frame: number;
   bbox: BoxXYXY;
   area: number;
-  /** The best IoU any SAM object reached round it, and that object (null: none came near). */
+  /** The best of the SAM objects round the part: the share of the part inside it, and the IoU round the part (the mask counted inside the region and the part's box grown by a quarter). */
+  share: number;
   iou: number;
+  /** That object (null: none came near). */
   nearest: number | null;
   /** The object the part was taken for when the prompts were built (negative: one left out). */
   owner: number;
+  covered: boolean;
 }
 
 export interface AddedPrompt {
@@ -805,15 +808,19 @@ export interface CoverageResult {
   /** The prompts with the extra prompts and new objects added (the next SAM run's input). */
   prompts: SegPromptSet;
   added: AddedPrompt[];
-  uncovered: UncoveredPart[];
-  /** Parts checked and parts covered. */
+  /** Every part checked, and the ones not covered. */
+  parts: CheckedPart[];
+  uncovered: CheckedPart[];
   checked: number;
   covered: number;
   notes: string[];
 }
 
-/** IoU of a part with a SAM mask round it: the mask counts only inside the region and the part's box grown by a quarter (8 px or more). */
-function localIou(sp: SampleParts, part: DetectedPart, mask: ArrayLike<number>, W: number): { iou: number; near: number } {
+/**
+ * A part against a SAM mask round it (the mask counts only inside the region and the part's box grown by a quarter, 8 px
+ * or more): the pixels both have, their union, and the mask's pixels there.
+ */
+function against(sp: SampleParts, part: DetectedPart, mask: ArrayLike<number>, W: number): { inter: number; uni: number; near: number } {
   const pad = Math.max(8, Math.round(0.25 * side(part.bbox)));
   const { rb } = sp;
   const x0 = Math.max(rb.x0, part.bbox[0] - pad);
@@ -834,23 +841,26 @@ function localIou(sp: SampleParts, part: DetectedPart, mask: ArrayLike<number>, 
       if (inP || (inM && inR)) uni++;
     }
   }
-  return { iou: uni ? inter / uni : 0, near };
+  return { inter, uni, near };
 }
 
 /**
  * After a SAM run: each detected part (over minPartPx) on the samples against every SAM object's mask on that frame
- * (`samMask(id, frame)`, comp px, nonzero = the object; null = none). A part no object meets with IoU minIou round it
- * is uncovered. Uncovered parts of an object SAM has nothing of on that frame, or only round the part, become one extra
- * prompt for that object per run of consecutive samples (on the run's largest part); the others (a second object,
- * one left out by the cap) become new objects, the largest first, while there is room.
+ * (`samMask(id, frame)`, comp px, nonzero = the object; null = none). A part is covered when minShare of it lies inside
+ * an object's mask, or when the object round it lies mostly inside it (the detection is larger than the object there:
+ * light drifting over a screen next to a hand; SAM has the hand). An IoU test fired on both: a hand SAM had right met
+ * the detection with IoU 0.32-0.6 on HCW Laptop, and a prompt rebuilt from a detection that size lost the hand for
+ * good. Uncovered parts of an object SAM has nothing of on that frame, or only round the part, become one extra prompt
+ * for that object per run of consecutive samples (on the run's largest part); the others (a second object, one left
+ * out by the cap) become new objects, the largest first, while there is room.
  */
 export function coverageCheck(samples: SampleParts[], plan: Pick<PromptPlan, "prompts" | "owner">, samMask: (id: number, frame: number) => ArrayLike<number> | null, geom: PromptGeometry, opts: CoverageOptions = {}): CoverageResult {
   const o: Required<PromptOptions> = { ...DEFAULTS, ...opts } as Required<PromptOptions>;
-  const minIou = opts.minIou ?? 0.3;
+  const minShare = opts.minShare ?? 0.3;
   const W = geom.width;
   const Hh = geom.height;
   const ids = plan.prompts.objects.map((ob) => ob.id);
-  const uncovered: UncoveredPart[] = [];
+  const all: CheckedPart[] = [];
   // Per uncovered part: whether the object it was taken for has nothing on that frame or only round it (SAM lost it there).
   const lost: Array<{ s: number; p: number; owner: number; lostOwner: boolean; value: number }> = [];
   let checked = 0;
@@ -861,29 +871,35 @@ export function coverageCheck(samples: SampleParts[], plan: Pick<PromptPlan, "pr
     for (const id of ids) masks.set(id, samMask(id, sp.frame));
     sp.parts.forEach((part, p) => {
       checked++;
-      let best = 0;
+      let share = 0;
+      let iou = 0;
       let nearest: number | null = null;
+      let isCovered = false;
       for (const id of ids) {
         const m = masks.get(id);
         if (!m) continue;
-        const r = localIou(sp, part, m, W);
-        if (r.iou > best || (nearest === null && r.near > 0)) {
-          if (r.iou > best) best = r.iou;
+        const r = against(sp, part, m, W);
+        const sh = r.inter / part.area;
+        if (sh > share || (nearest === null && r.near > 0)) {
+          share = Math.max(share, sh);
           nearest = id;
         }
+        iou = Math.max(iou, r.uni ? r.inter / r.uni : 0);
+        if (sh >= minShare || (r.inter > o.minPartPx && r.inter >= 0.5 * r.near)) isCovered = true;
       }
-      if (best >= minIou) {
+      const owner = plan.owner[s]?.[p] ?? 0;
+      const rec: CheckedPart = { frame: sp.frame, bbox: part.bbox, area: part.area, share: Math.round(share * 1000) / 1000, iou: Math.round(iou * 1000) / 1000, nearest, owner, covered: isCovered };
+      all.push(rec);
+      if (isCovered) {
         covered++;
         return;
       }
-      const owner = plan.owner[s]?.[p] ?? 0;
-      uncovered.push({ frame: sp.frame, bbox: part.bbox, area: part.area, iou: Math.round(best * 1000) / 1000, nearest, owner });
       let lostOwner = false;
       if (owner > 0) {
         const m = masks.get(owner);
         let elsewhere = false;
         if (m) {
-          const { near } = localIou(sp, part, m, W);
+          const { near } = against(sp, part, m, W);
           let total = 0;
           for (let y = sp.rb.y0; y < sp.rb.y0 + sp.rb.h && !elsewhere; y++) for (let x = sp.rb.x0; x < sp.rb.x0 + sp.rb.w; x++) if (m[y * W + x] && sp.inside[(y - sp.rb.y0) * sp.rb.w + (x - sp.rb.x0)]) total++;
           elsewhere = total - near > o.minPartPx && near === 0;
@@ -935,5 +951,5 @@ export function coverageCheck(samples: SampleParts[], plan: Pick<PromptPlan, "pr
     added.push({ id, frame: sp.frame, kind: "new", area: sp.parts[q.p].area });
   }
   if (skipped) notes.push(`${skipped} uncovered object(s) left out: already ${o.maxObjects} objects.`);
-  return { prompts: { objects: next }, added, uncovered, checked, covered, notes };
+  return { prompts: { objects: next }, added, parts: all, uncovered: all.filter((r) => !r.covered), checked, covered, notes };
 }

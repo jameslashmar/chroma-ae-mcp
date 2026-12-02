@@ -360,6 +360,14 @@ describe("coverageCheck", () => {
     expect(good.added).toEqual([]);
     expect(good.covered).toBe(6);
     expect(good.checked).toBe(6);
+    expect(good.parts).toHaveLength(6);
+    for (const r of good.parts) {
+      expect(r.covered).toBe(true);
+      expect(r.share).toBe(1);
+      expect(r.iou).toBeGreaterThan(0.6);
+      expect(r.iou).toBeLessThan(0.8); // SAM is fatter than the detection: IoU drops, the share does not
+      expect(r).toMatchObject({ nearest: 1, owner: 1 });
+    }
     // SAM loses it on frames 12 and 16: one extra prompt for object 1 on one of them.
     const lost = coverageCheck(plan.samples, plan, (id, f) => (f === 12 || f === 16 ? null : fill(discAt(frames.indexOf(f)))), geom);
     expect(lost.uncovered.map((u) => u.frame)).toEqual([12, 16]);
@@ -374,7 +382,44 @@ describe("coverageCheck", () => {
     // A SAM mask somewhere else on the surface does not cover it either.
     const off = coverageCheck(plan.samples, plan, (id, f) => (f === 20 ? fill({ x: 100, y: 60, r: 15 }) : fill(discAt(frames.indexOf(f)))), geom);
     expect(off.uncovered.map((u) => u.frame)).toEqual([20]);
-    expect(off.uncovered[0].iou).toBe(0);
+    expect(off.uncovered[0]).toMatchObject({ iou: 0, share: 0, covered: false });
+    // SAM's object overlapping a fifth of the part, most of it beside it: uncovered at the default share, covered at a lower one.
+    const beside = (id: number, f: number) => {
+      const d = discAt(frames.indexOf(f));
+      return fill({ ...d, x: d.x + 1.4 * d.r });
+    };
+    const b = coverageCheck(plan.samples, plan, beside, geom);
+    expect(b.uncovered).toHaveLength(6);
+    for (const r of b.parts) {
+      expect(r.share).toBeGreaterThan(0.12);
+      expect(r.share).toBeLessThan(0.3);
+    }
+    expect(coverageCheck(plan.samples, plan, beside, geom, { minShare: 0.1 }).uncovered).toEqual([]);
+    // A fifth of the part, all of SAM's object inside it: SAM has the object there, the detection is larger (covered).
+    const slice = (id: number, f: number) => {
+      const d = discAt(frames.indexOf(f));
+      const m = fill(d);
+      for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) if (x > d.x - d.r + 0.52 * d.r) m[y * W + x] = 0;
+      return m;
+    };
+    const s = coverageCheck(plan.samples, plan, slice, geom);
+    expect(s.parts.every((r) => r.share < 0.3 && r.covered)).toBe(true);
+    expect(s.added).toEqual([]);
+  });
+
+  it("leaves a detection larger than the object alone when SAM's object lies inside it", () => {
+    // Light drifting over the surface next to a hand: the detection is a big blob holding the hand; SAM has the hand.
+    const blob = (k: number): Disc => ({ x: 160, y: 120, r: 70 + k });
+    const samples = frames.map((f, k) => sample(f, [blob(k)]));
+    const plan = autoPrompts(samples, geom);
+    const hand = (id: number, f: number) => fill({ x: 140 + frames.indexOf(f), y: 110, r: 30 });
+    const res = coverageCheck(plan.samples, plan, hand, geom);
+    expect(res.parts.every((r) => r.share < 0.3)).toBe(true); // a fifth of the blob or less
+    expect(res.added).toEqual([]);
+    expect(res.uncovered).toEqual([]);
+    // A hand too small to say where the object is does not count as inside.
+    const speck = coverageCheck(plan.samples, plan, () => fill({ x: 160, y: 120, r: 5 }), geom);
+    expect(speck.uncovered).toHaveLength(6);
   });
 
   it("makes a new object of what no SAM object covers and no prompt was for, within the cap", () => {
