@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { followUpFor, PopupCenter, popupButtons, popupSaid, type PopupDeps } from "../src/popups.js";
 import { callTool } from "../src/tool-call.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { resetDialogsState, setDialogsTestOverrides, type EnrichedDialog } from "../src/tools/ext/dialogs.js";
+import { resetDialogsState, setDialogsTestOverrides, unattendedAnswers, type EnrichedDialog } from "../src/tools/ext/dialogs.js";
 
 const flush = async () => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
@@ -317,6 +317,21 @@ describe("popups: seen, asked about in the chat only, and reported", () => {
     expect(followUpFor("2 files are missing from the project")).toContain("ae_collect_relink");
     expect(followUpFor("The effect 'Foo' is missing: the plug-in is not installed")).toContain("install");
     expect(followUpFor("Save changes?")).toBeUndefined();
+  });
+
+  it("offers only the painted buttons Claude can press, whatever script their labels are in", () => {
+    // 保存しない was read but its place was not (no box): the user clicks it in After Effects.
+    const buttons = [
+      { name: "保存", automationId: "", enabled: true, source: "ocr", default: true, box: { x: 110, y: 250, w: 28, h: 14 } },
+      { name: "保存しない", automationId: "", enabled: true, source: "ocr" },
+      { name: "キャンセル", automationId: "", enabled: true, source: "ocr", box: { x: 330, y: 250, w: 70, h: 14 } },
+    ];
+    const d = dlg({ buttons, unattended: unattendedAnswers(buttons), kind: "question", caused_by_op: "op_ja" });
+    expect(popupButtons(d).map((b) => [b.name, b.pressable])).toEqual([
+      ["保存", true],
+      ["保存しない", false],
+      ["キャンセル", true],
+    ]);
   });
 
   it("marks OK as destructive on a popup with several buttons that talks about replacing", () => {

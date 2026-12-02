@@ -28,6 +28,7 @@ import { askByElicitation } from "./tools/ext/ask.js";
 import {
   DESTRUCTIVE_BODY_PATTERN,
   isDestructiveButton,
+  labelKey,
   normalizeOcrLabel,
   type DialogWatch,
   type EnrichedDialog,
@@ -98,8 +99,9 @@ const LEAVE_ID = "leave";
 function label(name: string): string {
   return normalizeOcrLabel(name ?? "").trim();
 }
+/** As ae_dialog_respond compares labels (labelKey): letters of any script, so 保存 and キャンセル do not both read as "". */
 function plain(name: string): string {
-  return label(name).toLowerCase().replace(/[^a-z ]/g, "").trim();
+  return labelKey(label(name));
 }
 function letters(text: string): string {
   return (text ?? "").toLowerCase().replace(/[^\p{L}]/gu, "");
