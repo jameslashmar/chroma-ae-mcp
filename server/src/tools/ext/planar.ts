@@ -321,7 +321,7 @@ const ApplyFields = {
     .min(0)
     .max(30)
     .optional()
-    .describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the corner paths, then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more lags fast moves. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model."),
+    .describe("Smooth the surface's motion before writing: a Gaussian of this many frames (sigma) over the paths of the surface quad's corners, each fitted locally as a straight line (so a steady move is kept to the track's first and last frames and next to frames that are not ok), then each frame is solved again. 1-2 takes out frame-to-frame shake and keeps the motion; more rounds off quick changes of speed or direction. Per-point nulls keep their tracked positions. Saved under a new track_id like refit_model."),
 };
 
 export const ApplyTargetSchema = z.object(ApplyFields).refine((v) => v.mode === "nulls" || v.layer !== undefined, { message: "Give `layer` for every mode but nulls." });
@@ -1719,7 +1719,10 @@ export function adjustTrack(track: PlanarTrack, opts: { refit_model?: MotionMode
   const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
   let t = track;
   if (refit) t = refitFrames(t, refit);
-  if (sigma) t = smoothFrames(t, sigma);
+  // The surface's own corners: what the insert follows. The comp rectangle's corners, far off the surface,
+  // move along curves under perspective, and smoothing them bent the surface by pixels. The reference frame,
+  // where the target was placed, is held.
+  if (sigma) t = smoothFrames(t, sigma, { corners: quad, holdRef: true });
   const did = [refit ? `refit ${track.model} -> ${refit}` : "", sigma ? `smoothed over ${sigma} frame(s)` : ""].filter(Boolean).join(", ");
   const derived: PlanarTrack = { ...t, track_id: newTrackId(), source: `${track.source} (${did}, from ${track.track_id})`, created: new Date().toISOString() };
   saveTrack(derived);

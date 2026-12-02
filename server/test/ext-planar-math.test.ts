@@ -244,6 +244,38 @@ describe("track helpers", () => {
     expect(Math.abs(smooth)).toBeLessThan(Math.abs(raw));
     expect(smoothFrames(t, 0)).toBe(t);
   });
+
+  it("keeps a steady move exactly to both ends and beside frames that are not ok, wherever the reference frame is", () => {
+    // 50 frames panning 6 px a frame; frames 20-22, 28-29 and 33-34 not ok (30-32 a short run between them).
+    const bad = new Set([20, 21, 22, 28, 29, 33, 34]);
+    for (const refK of [0, 25, 49]) {
+      const frames = Array.from({ length: 50 }, (_, k) => fr(k / 10, bad.has(k) ? null : [1, 0, 6 * (k - refK), 0, 1, 0.5 * (k - refK), 0, 0, 1], !bad.has(k)));
+      const t = { ...trackOf(frames, refK / 10), model: "translate" as const };
+      for (const sigma of [1, 2]) {
+        const s = smoothFrames(t, sigma);
+        let worst = 0;
+        s.frames.forEach((f, k) => {
+          expect(f.ok).toBe(!bad.has(k));
+          if (f.ok) worst = Math.max(worst, Math.abs(f.H![2] - 6 * (k - refK)), Math.abs(f.H![5] - 0.5 * (k - refK)));
+        });
+        // The plain Gaussian mean left the last frame 15.6 px behind (sigma 2, reference at the first frame).
+        expect(worst).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it("smooths the corners it is given: a perspective surface whose corners move in straight lines stays on them", () => {
+    const quad: Vec2[] = [[200, 100], [400, 100], [400, 250], [200, 250]];
+    const vel: Vec2[] = [[3, 0.5], [4.5, -1], [6, 1.5], [2, 1]];
+    const at = (k: number) => quad.map((p, c) => [p[0] + vel[c][0] * k, p[1] + vel[c][1] * k] as Vec2);
+    const frames = Array.from({ length: 30 }, (_, k) => fr(k / 10, solveModel("perspective", quad, at(k))!.H));
+    const t: PlanarTrack = { ...trackOf(frames, 0), model: "perspective" };
+    const worstOff = (s: PlanarTrack) => Math.max(...s.frames.map((f, k) => Math.max(...quad.map((p, c) => Math.hypot(applyH(f.H!, p)![0] - at(k)[c][0], applyH(f.H!, p)![1] - at(k)[c][1])))));
+    expect(worstOff(smoothFrames(t, 2, { corners: quad }))).toBeLessThan(1e-6);
+    expect(worstOff(smoothFrames(t, 2, { corners: quad, holdRef: true }))).toBeLessThan(1e-6);
+    // The comp rectangle's corners move along curves here, so smoothing them bends the surface.
+    expect(worstOff(smoothFrames(t, 2))).toBeGreaterThan(0.5);
+  });
 });
 
 describe("transformShape", () => {

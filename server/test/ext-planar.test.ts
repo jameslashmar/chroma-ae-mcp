@@ -39,7 +39,7 @@ import {
   lensCheck,
   slidingPoints,
 } from "../src/tools/ext/planar.js";
-import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { applyH, identityH, invertH, mulH, solveModel, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { installSessionTracking, resetSessionTracking } from "../src/tools/ext/session.js";
 import { RegionAligner } from "../src/tools/ext/region-track.js";
 import { toGray } from "../src/tools/ext/track.js";
@@ -1250,6 +1250,95 @@ describe("ae_track_apply", () => {
     expect(out.track_adjusted).toMatchObject({ from_track_id: "trk_apply_refit", model: "translate", smooth_frames: 1 });
     expect(out.track_id).toBe(out.track_adjusted.track_id);
     expect(out.track_id).not.toBe("trk_apply_refit");
+  });
+
+  it("smooth_frames writes the pin on the unsmoothed track: no shift at the first, middle or last frame, beside a gap, wherever ref_time is", async () => {
+    // The fake layer is a 100x100 rectangle at the origin. The surface: in perspective, each corner moves in a
+    // straight line at its own speed. Frames 12-14 are not ok. The plain Gaussian mean put the pin 20-40 px off.
+    const quad: Vec2[] = [[0, 0], [100, 0], [100, 100], [0, 100]];
+    const vel: Vec2[] = [[2, 0.5], [3, -0.5], [4, 1], [1.5, 0.8]];
+    const bad = new Set([12, 13, 14]);
+    // Tracker noise on each corner, each frame: uniform +-0.3 px from a fixed xorshift sequence.
+    let s = 0x2545f491;
+    const rnd = () => {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return (s >>> 0) / 4294967296;
+    };
+    const noise = Array.from({ length: 40 }, () => quad.map(() => [0.6 * rnd() - 0.3, 0.6 * rnd() - 0.3]));
+    /** A stored track of the surface, reference frame refK (where nothing is off: every frame is measured against it). */
+    const make = (id: string, noisy: boolean, refK = 0) => {
+      const at = (k: number) => quad.map((p, c) => [p[0] + vel[c][0] * k + (noisy && k !== refK ? noise[k][c][0] : 0), p[1] + vel[c][1] * k + (noisy && k !== refK ? noise[k][c][1] : 0)] as Vec2);
+      const frames: PlanarFrame[] = Array.from({ length: 40 }, (_, k) => ({
+        time: k / 10,
+        ok: !bad.has(k),
+        H: bad.has(k) ? null : solveModel("perspective", at(refK), at(k))!.H,
+        points: [],
+        confidence: [],
+        rms_px: 0,
+        inliers: 4,
+      }));
+      saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: 10, ref_time: refK / 10, model: "perspective", ref_points: at(refK), frames, source: "ae_track_multi", created: "c" });
+      return frames;
+    };
+    // Pin role -> the layer corner it carries.
+    const roles: Array<["ul" | "ur" | "lr" | "ll", Vec2]> = [["ul", [0, 0]], ["ur", [100, 0]], ["lr", [100, 100]], ["ll", [0, 100]]];
+    const written = async (id: string, refTime?: number) => {
+      const { ctx, calls } = fakeAe();
+      const out = (await tool("ae_track_apply").handler(
+        AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: id }, ...(refTime !== undefined ? { ref_time: refTime } : {}), mode: "corner_pin", layer: { index: 1 }, smooth_frames: 2, expect: expectArg }),
+        ctx
+      )) as Out;
+      expect(out.ok).toBe(true);
+      return calls.find((c) => c.fn === "planarApply")!.args.writes[0] as { times: number[]; values: Record<string, Vec2[]> };
+    };
+    // Where a track puts the pin corner over layer point p at frame k, re-based on the frame at refK.
+    const pinAt = (frames: PlanarFrame[], k: number, refK: number, p: Vec2) => applyH(mulH(frames[k].H!, invertH(frames[refK].H!)!), p) as Vec2;
+    const dist = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+    // A steady move: written exactly where the unsmoothed track puts it, for a reference frame at the start, in
+    // the middle or at the end.
+    const steady = make("trk_apply_smooth_steady", false);
+    for (const refK of [0, 20, 39]) {
+      const w = await written("trk_apply_smooth_steady", refK === 0 ? undefined : refK / 10);
+      expect(w.times).toEqual(steady.map((f, k) => (f.ok ? k / 10 : null)).filter((t) => t !== null));
+      let worst = 0;
+      w.times.forEach((t, i) => {
+        for (const [role, p] of roles) worst = Math.max(worst, dist(w.values[role][i], pinAt(steady, Math.round(t * 10), refK, p)));
+      });
+      expect(worst).toBeLessThan(1e-3);
+    }
+
+    // With noise on the corners: the frame-to-frame shake goes, and no written frame is further from the truth
+    // than the worst frame of the noisy track (the held reference frame is exact; nothing is re-based on a
+    // smoothed one, whose error the surface's growth would carry to the far frames).
+    for (const refK of [0, 20]) {
+      const truth = make(`trk_apply_smooth_truth${refK}`, false, refK);
+      const noisy = make(`trk_apply_smooth_noisy${refK}`, true, refK);
+      const w = await written(`trk_apply_smooth_noisy${refK}`);
+      let worstWritten = 0;
+      let worstRaw = 0;
+      let shakeWritten = 0;
+      let shakeRaw = 0;
+      w.times.forEach((t, i) => {
+        const k = Math.round(t * 10);
+        for (const [role, p] of roles) {
+          const want = pinAt(truth, k, refK, p);
+          worstWritten = Math.max(worstWritten, dist(w.values[role][i], want));
+          worstRaw = Math.max(worstRaw, dist(pinAt(noisy, k, refK, p), want));
+          if (i >= 2 && Math.round(w.times[i - 2] * 10) === k - 2) {
+            const second = (f: (j: number) => Vec2) => Math.hypot(f(k)[0] - 2 * f(k - 1)[0] + f(k - 2)[0], f(k)[1] - 2 * f(k - 1)[1] + f(k - 2)[1]);
+            shakeWritten = Math.max(shakeWritten, second((j) => w.values[role][i - (k - j)]));
+            shakeRaw = Math.max(shakeRaw, second((j) => pinAt(noisy, j, refK, p)));
+          }
+        }
+      });
+      // Measured: reference at the start 0.29 px worst against 0.41, shake 0.06 against 1.31; in the middle
+      // (the layer is off the surface there, so both grow) 0.80 against 1.17, shake 0.14 against 1.89.
+      expect(worstWritten).toBeLessThan(worstRaw);
+      expect(shakeWritten).toBeLessThan(shakeRaw / 5);
+    }
   });
 
   it("non-square comp pixels: pins and nulls are written (the host checks the layer's pixels), a similarity on the transform is refused", async () => {

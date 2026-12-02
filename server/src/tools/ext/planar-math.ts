@@ -680,14 +680,26 @@ export function relativeTo(track: PlanarTrack, refTime: number): PlanarTrack {
 }
 
 /**
- * Smooths the track: a Gaussian over the trajectories of the four corners of
- * the reference comp rectangle, then H is solved again from the smoothed
- * corners with the track's own model. Frames that are not ok stay that way and
- * do not count in the average. The reference frame is made the identity again.
+ * Smooths the track: the paths of `corners` (reference comp px; by default the comp rectangle's corners,
+ * ae_track_apply passes the surface quad) are smoothed, then H is solved again from the smoothed corners
+ * with the track's own model. Each corner's position at a frame is read off a straight line fitted to its
+ * path by Gaussian-weighted least squares over the ok frames within 3 sigma (a local linear fit). Inside
+ * an unbroken path that is the plain Gaussian mean; where the track's ends or frames that are not ok cut
+ * the window, a steady move is still kept exactly. (The plain mean lagged there by 1.3 x the speed per
+ * frame at sigma 2, and re-basing on a reference frame at an end carried that lag to every frame.) Frames
+ * that are not ok stay that way and do not count.
+ *
+ * The reference frame comes out as the identity. By default (stabilizing, where the shake is the camera's
+ * own and is smoothed away at the reference frame too) every frame is re-based on its smoothed reference
+ * frame. With `holdRef` (writing a track, whose reference frame is where the target was placed and every
+ * frame was measured against: no error of its own) the reference frame is kept as it is, and what the
+ * smoothing moved it by is taken back from the frames round it, faded as the smoothed noise's own
+ * correlation fades (exp(-d^2 / 4 sigma^2)): re-basing on it instead composed that error into every frame,
+ * grown by the surface's own growth (0.5 px at the far end of a growing surface with 0.3 px noise).
  */
-export function smoothFrames(track: PlanarTrack, sigmaFrames: number): PlanarTrack {
+export function smoothFrames(track: PlanarTrack, sigmaFrames: number, opts: { corners?: Vec2[]; holdRef?: boolean } = {}): PlanarTrack {
   if (!(sigmaFrames > 0)) return track;
-  const corners = rectQuad(track.comp_size[0], track.comp_size[1]);
+  const corners = opts.corners ?? rectQuad(track.comp_size[0], track.comp_size[1]);
   const moved: Array<Vec2[] | null> = track.frames.map((fr) => {
     if (!fr.ok || !fr.H) return null;
     const out: Vec2[] = [];
@@ -699,23 +711,51 @@ export function smoothFrames(track: PlanarTrack, sigmaFrames: number): PlanarTra
     return out;
   });
   const radius = Math.ceil(sigmaFrames * 3);
-  const frames: PlanarFrame[] = track.frames.map((fr, i) => {
-    const mine = moved[i];
-    if (!mine) return fr;
-    const acc: Vec2[] = corners.map(() => [0, 0]);
-    let wsum = 0;
+  const smoothed: Array<Vec2[] | null> = moved.map((mine, i) => {
+    if (!mine) return null;
+    // Weighted sums over d = k - i; the fitted line at d = 0 is (sdd * sy - sd * sdy) / (sw * sdd - sd^2).
+    const sy: Vec2[] = corners.map(() => [0, 0]);
+    const sdy: Vec2[] = corners.map(() => [0, 0]);
+    let sw = 0;
+    let sd = 0;
+    let sdd = 0;
     for (let k = Math.max(0, i - radius); k <= Math.min(track.frames.length - 1, i + radius); k++) {
       const m = moved[k];
       if (!m) continue;
-      const w = Math.exp(-((k - i) * (k - i)) / (2 * sigmaFrames * sigmaFrames));
-      wsum += w;
-      for (let c = 0; c < 4; c++) {
-        acc[c][0] += m[c][0] * w;
-        acc[c][1] += m[c][1] * w;
+      const d = k - i;
+      const w = Math.exp(-(d * d) / (2 * sigmaFrames * sigmaFrames));
+      sw += w;
+      sd += w * d;
+      sdd += w * d * d;
+      for (let c = 0; c < corners.length; c++) {
+        sy[c][0] += w * m[c][0];
+        sy[c][1] += w * m[c][1];
+        sdy[c][0] += w * d * m[c][0];
+        sdy[c][1] += w * d * m[c][1];
       }
     }
-    const smooth: Vec2[] = acc.map((p) => [p[0] / wsum, p[1] / wsum]);
-    const sol = solveModel(track.model, corners, smooth);
+    const den = sw * sdd - sd * sd;
+    // Nothing else in reach in time: the frame keeps its own position.
+    const line = den > 1e-9 * sw * sw;
+    return sy.map((s, c) => (line ? [(sdd * s[0] - sd * sdy[c][0]) / den, (sdd * s[1] - sd * sdy[c][1]) / den] : [s[0] / sw, s[1] / sw]) as Vec2);
+  });
+  if (opts.holdRef) {
+    const refFrame = frameAt(track, track.ref_time);
+    const r = refFrame ? track.frames.indexOf(refFrame) : -1;
+    const atRef = r >= 0 ? smoothed[r] : null;
+    if (atRef) {
+      const back = (moved[r] as Vec2[]).map((p, c) => [p[0] - atRef[c][0], p[1] - atRef[c][1]]);
+      smoothed.forEach((s, i) => {
+        if (!s) return;
+        const g = Math.exp(-((i - r) * (i - r)) / (4 * sigmaFrames * sigmaFrames));
+        for (let c = 0; c < s.length; c++) s[c] = [s[c][0] + back[c][0] * g, s[c][1] + back[c][1] * g];
+      });
+    }
+  }
+  const frames: PlanarFrame[] = track.frames.map((fr, i) => {
+    const s = smoothed[i];
+    if (!s) return fr;
+    const sol = solveModel(track.model, corners, s);
     if (!sol) return fr;
     return { ...fr, H: sol.H };
   });
