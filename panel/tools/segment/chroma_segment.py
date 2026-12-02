@@ -21,7 +21,9 @@ Measured on the SAM 2.1 spike (RTX 3080 Ti) and kept here:
   silently dropped the earlier ones);
 - propagation goes forward from the earliest prompted frame to the end, then backward from it to frame 0;
 - masks are soft probabilities at full frame size (post_process_masks(binarize=False), then a sigmoid); an object
-  whose presence logit is below 0 is absent on that frame (its mask logits are -1024).
+  whose presence logit is below 0 is absent on that frame (its mask logits are -1024);
+- the mask falls off over its outermost grid row at the top and the bottom of the frame (not at the sides): the rows
+  there take p from two grid rows in where that is higher (EDGE_CARRY_CELLS).
 
 serve protocol, one JSON object per line each way (ids are the caller's strings):
     {"id":"r1","cmd":"ping"}  ->  {"id":"r1","ok":true, ...probe fields, "busy": <job id or null>, "queued": n}
@@ -115,6 +117,18 @@ CLEAN_PEAK = 0.8
 # "islands" flags a frame whose dropped area (p >= CUT) is worth a person's look: as large as a jump has to be.
 ISLANDS_MIN_SHARE = JUMP_MIN_AREA_SHARE
 ISLANDS_MIN_PX = 64
+
+# Frame edges (the job's "edge_carry", on by default). Where an object runs off the top or the bottom of the frame,
+# SAM 2.1's mask falls off over the outermost row of its 256-row mask grid: on the held-out plates p was 0.1-0.5 on the
+# frame's last rows and above 0.9 four to six px in (a forearm leaving a 1080p frame: 0.03 on the last row), so the
+# matte stopped 2-6 px short of the edge in most frames; against a green key, 14-25% of the object's pixels in the 12
+# rows nearest those edges were missing. At the left and right edges p stays at 0.85-0.99 to the last column. The rows
+# that the outermost grid row reaches (bilinear upsampling: 1.5 grid rows) carry nothing of their own, so the
+# EDGE_CARRY_CELLS grid rows nearest the top and the bottom take p from the first row past them where that is higher:
+# a part that runs on to the edge goes on to it. (Mirroring the frame out before the model sees it fixed the edge too,
+# but SAM then found a hand coming back into the frame 2-16 frames late, with far lower presence.)
+EDGE_CARRY_CELLS = 2
+MASK_GRID = 256
 
 PNG_LEVEL = 3
 PROGRESS_EVERY_S = 0.25
@@ -465,6 +479,23 @@ def frame_size(path):
         return im.size  # (w, h)
 
 
+def edge_carry_rows(h, cells=EDGE_CARRY_CELLS):
+    """The rows nearest the top and the bottom of an h-row frame that take p from the row past them: `cells` rows of
+    the model's mask grid, rounded up (a third of the frame at most)."""
+    return min(h // 3, int(math.ceil(cells * h / float(MASK_GRID))))
+
+
+def carry_to_edges(prob, rows):
+    """In place, on each object's probability (k x H x W): the `rows` rows nearest the top take at least row `rows`'s
+    p, those nearest the bottom at least row H - 1 - rows's (EDGE_CARRY_CELLS)."""
+    if rows <= 0:
+        return
+    import torch
+
+    prob[:, :rows] = torch.maximum(prob[:, :rows], prob[:, rows : rows + 1])
+    prob[:, -rows:] = torch.maximum(prob[:, -rows:], prob[:, -rows - 1 : -rows])
+
+
 class LazyFrames(collections.abc.Mapping):
     """Stands in for Sam2VideoInferenceSession.processed_frames (a dict frame_idx -> 3x1024x1024 tensor). Frames are
     decoded on a thread pool ahead of use, in the direction of travel, and preprocessed one at a time with the model's
@@ -686,6 +717,9 @@ def validate_job(job, n_frames):
         clean_spec = {"peak": peak, "lo": lo}
     else:
         raise JobError("bad_request", 'clean must be true, false or {"peak": p}')
+    edge_carry = job.get("edge_carry", True)
+    if not isinstance(edge_carry, bool) and edge_carry is not None:
+        raise JobError("bad_request", "edge_carry must be true or false")
     return {
         "objects": out_objs,
         "outputs": out_specs,
@@ -696,6 +730,7 @@ def validate_job(job, n_frames):
         "revision": job.get("revision"),
         "device": device,
         "clean": clean_spec,
+        "edge_carry": edge_carry is not False,
     }
 
 
@@ -1245,6 +1280,7 @@ def run_job(engine, job, emit, cancel):
     lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
     session.processed_frames = lazy
     session.video_height, session.video_width = H, W
+    carry = edge_carry_rows(H) if spec["edge_carry"] else 0
     writer = ThreadPoolExecutor(max_workers=4, thread_name_prefix="write")
     pending = []
     rows = {o["id"]: {} for o in objects}
@@ -1341,6 +1377,7 @@ def run_job(engine, job, emit, cancel):
                 seen.add(f)
                 logits = proc.post_process_masks([out.pred_masks.float()], original_sizes=[[H, W]], binarize=False)[0]
                 prob = torch.sigmoid(logits[:, 0])  # k x H x W
+                carry_to_edges(prob, carry)
                 ids = [int(i) for i in out.object_ids]
                 scores = out.object_score_logits.float().reshape(-1)
                 # before anything is written or measured: the parts SAM is unsure of go
@@ -1524,6 +1561,7 @@ def run_job(engine, job, emit, cancel):
         "pass1_frames": pass1_frames,
         "corrections": corrections,
         "clean": clean_spec if clean_spec is not None else False,
+        "edge_carry_rows": carry,
         "label_rounds_max": label_rounds,
         "state_device": state_dev,
         "cut": CUT,
@@ -2011,6 +2049,26 @@ def synthetic_clip(d, n=8, size=320, radius=36):
     return frames
 
 
+def edge_clip(d, n=8, size=320):
+    """n frames over fixed noise (2 px blocks): a flat skin-coloured arm with a round hand, running off the bottom of
+    the frame and moving right. Returns per frame {"arm": its true mask, "x": its centre}."""
+    import numpy as np
+    from PIL import Image
+
+    rng = np.random.default_rng(7)
+    bg = np.repeat(np.repeat(rng.integers(0, 256, (size // 2, size // 2, 3), dtype=np.uint8), 2, 0), 2, 1)
+    yy, xx = np.mgrid[0:size, 0:size]
+    frames = []
+    for i in range(n):
+        x = 70 + 50 * i / float(max(1, n - 1))
+        arm = ((np.abs(xx - x) <= 24) & (yy >= 230)) | ((xx - x) ** 2 + (yy - 220) ** 2 <= 34**2)
+        img = bg.copy()
+        img[arm] = (205, 150, 120)
+        Image.fromarray(img).save(os.path.join(d, "f_%05d.png" % i))
+        frames.append({"arm": arm, "x": x})
+    return frames
+
+
 def clean_selfcheck(device):
     """clean_parts on this device against a made-up probability: a faint far blob goes, a second strong blob and the
     object stay, and an object SAM is unsure of all over keeps its largest part. Returns None or what failed."""
@@ -2075,7 +2133,9 @@ def progress_selfcheck():
 def cmd_selftest(args, out):
     """A synthetic clip through the whole helper: a disc followed from a box (iou >= 0.9 on every frame), a pair of
     discs boxed as one and then a background click alone on its bottom disc four frames on (that frame keeps the top
-    disc and loses the bottom one, which it keeps without the click: 99% measured), the cleaning, and the fetch progress class."""
+    disc and loses the bottom one, which it keeps without the click: 99% measured), the cleaning, and the fetch progress class.
+    Then an arm running off the bottom of the frame: its matte reaches the frame's last row (over at least 60% of the
+    arm's width there on every frame: 88% measured, and 31% without edge_carry)."""
     import numpy as np
 
     info = probe_info()
@@ -2105,12 +2165,29 @@ def cmd_selftest(args, out):
         if args.device:
             job["device"] = args.device
         t0 = time.perf_counter()
-        res = run_job(Engine(), job, lambda ev: None, threading.Event())
+        engine = Engine()
+        res = run_job(engine, job, lambda ev: None, threading.Event())
+        edge_frames = os.path.join(root, "edge")
+        os.makedirs(edge_frames)
+        arm = edge_clip(edge_frames, n=n)
+        x = arm[3]["x"]
+        ejob = {
+            "frames_dir": edge_frames,
+            "model": model,
+            "objects": [{"id": 1, "name": "arm", "prompts": [{"frame": 3, "box": [x - 40, 180, x + 40, 320]}]}],
+            "outputs": [{"kind": "soft16", "dir": os.path.join(root, "out"), "base": "{obj}"}],
+        }
+        if args.device:
+            ejob["device"] = args.device
+        run_job(engine, ejob, lambda ev: None, threading.Event())
         from PIL import Image
 
         def mask(name, i):
             with Image.open(os.path.join(root, "out", "%s_%05d.png" % (name, i))) as im:
                 return np.asarray(im).astype(np.float32) / 65535.0 >= 0.5
+
+        # the share of the arm's width on the frame's last row that its matte covers, at worst
+        reach = min(np.count_nonzero(mask("arm", i)[-1] & arm[i]["arm"][-1]) / float(np.count_nonzero(arm[i]["arm"][-1])) for i in range(n))
 
         def iou(a, b):
             u = np.count_nonzero(a | b)
@@ -2125,7 +2202,7 @@ def cmd_selftest(args, out):
         device = res["device"]
         cleaned = clean_selfcheck(device)
         progress = progress_selfcheck()
-        ok = min(ious) >= 0.9 and corrected and cleaned is None and progress in (None, "skipped")
+        ok = min(ious) >= 0.9 and corrected and cleaned is None and progress in (None, "skipped") and reach >= 0.6
         out.send(
             {
                 "ok": ok,
@@ -2133,6 +2210,7 @@ def cmd_selftest(args, out):
                 "iou_mean": round(sum(ious) / len(ious), 4),
                 "correction": {"bottom_left": round(bottom_left, 3), "top_iou": round(top_iou, 3), "how": how, "ok": corrected},
                 "clean": cleaned or "ok",
+                "frame_edge": {"reach": round(reach, 3), "ok": reach >= 0.6},
                 "fetch_progress": progress or "ok",
                 "model": model,
                 "device": device,
