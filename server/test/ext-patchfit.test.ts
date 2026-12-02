@@ -1302,6 +1302,57 @@ describe("ae_patch_finish", () => {
     expect(out.crops_path).toMatch(/patchfit_finish/);
   });
 
+  // Print edges 18 px apart (at x = 9 mod 18) blurred by a Gaussian of `sigma`, each grab pixel the mean of 4 sub-samples.
+  const erf = (x: number) => {
+    const t = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return x >= 0 ? y : -y;
+  };
+  const print18 = (x: number, sigma: number) => {
+    const p = ((x % 36) + 36) % 36;
+    const d = Math.min(Math.abs(p - 9), Math.abs(p - 27));
+    return 0.5 + 0.5 * (p > 9 && p < 27 ? 1 : -1) * erf(d / (Math.SQRT2 * sigma));
+  };
+  const printScene = (seam: number, scale = 1): Scene => {
+    const box = (sigma: number, x: number) => [0, 1, 2, 3].reduce((a, i) => a + print18(x + ((i + 0.5) / 4 - 0.5) / scale, sigma), 0) / 4;
+    return { plate: (_k, x) => 40 + 170 * box(1.5, x), patch: (_k, x) => 40 + seam + 170 * box(0.4, x) };
+  };
+
+  it("reads the patch's blur from its own edges, not across the seam into the plate", async () => {
+    // A sharp patch 35 levels brighter than the soft plate (a residual seam): an edge 5 px inside the region's edge
+    // read its profile on into the plate, came out 2 px soft, and the patch got 'not sharper than the plate'.
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: printScene(35) }).ctx)) as Out;
+    expect(out.measured.sharpness.patch_edge_sigma_px).toBeLessThan(0.8);
+    expect(out.plan.blur).toBeDefined();
+    near(out.plan.blur.values[0], 3.62, 0.4);
+  });
+
+  it("reads the blur from half-size grabs as from full-size ones (the edge read's reach is in comp px)", async () => {
+    // At Half resolution the grabs are half size: a reach of 7 grab px needed edges 14 comp px apart, so the
+    // finish scene's (12 apart) gave no edge at all and no blur, blaming the patch.
+    const full = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: finishScene() }).ctx)) as Out;
+    const half = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: finishScene(), renderScale: 0.5 }).ctx)) as Out;
+    expect(full.plan.blur).toBeDefined();
+    expect(half.measured.sharpness.patch_edges).toBeGreaterThan(11);
+    expect(half.plan.blur).toBeDefined();
+    near(half.plan.blur.values[0], full.plan.blur.values[0], 0.6);
+    // The seam scene at half size too.
+    const seam = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false, motion_blur: false, quality: false }), fakeAe({ scene: printScene(35, 0.5), renderScale: 0.5 }).ctx)) as Out;
+    expect(seam.plan.blur).toBeDefined();
+    near(seam.plan.blur.values[0], 3.62, 0.6);
+  });
+
+  it("does not call a patch whose sharpness could not be read already sitting in the shot", async () => {
+    // No clean edge in the patch, every other measure fine: the all-clear said the patch already sits in the shot.
+    const flat: Scene = { plate: (k, x) => bars(x - 2 * k, 2.5), patch: (_k, x, y) => 120 + 0.3 * x + 0.2 * y };
+    const ae = fakeAe({ scene: flat, info: { layer: { sampling_bicubic: true, frame_blend_none: true, quality_best: true } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ motion_blur: false, edge: false }), ae.ctx)) as Out;
+    expect(out.measured.sharpness.result).toMatch(/No blur: the patch has no clean edge/);
+    expect(out.applied).toBe(false);
+    expect(out.notes.join(" ")).not.toMatch(/already sits in the shot/);
+    expect(out.notes.join(" ")).toMatch(/sharpness could not be read/);
+  });
+
   it("a sharp plate on a smooth, glossy body gets no blur: the body has no edge to read its blur from", async () => {
     // The HD licence plate: crisp print inside, a car body round it that is all slow gradients and a soft highlight.
     const gloss: Scene = {
@@ -1353,7 +1404,8 @@ describe("ae_patch_finish", () => {
   });
 
   it("changes nothing when the patch already sits in the shot", async () => {
-    const plain: Scene = { plate: (_k, x, y, c) => tex(x, y, c), patch: (_k, x, y, c) => tex(x, y, c) };
+    // The patch is the plate as it is: its edges read as soft as the ring's, no seam, the layer's switches already set.
+    const plain: Scene = { plate: (_k, x) => bars(x, 2.5), patch: (_k, x) => bars(x, 2.5) };
     const ae = fakeAe({ scene: plain, info: { layer: { sampling_bicubic: true, frame_blend_none: true, quality_best: true } } });
     const out = (await tool("ae_patch_finish").handler(finishArgs({ motion_blur: false }), ae.ctx)) as Out;
     expect(out.applied).toBe(false);
