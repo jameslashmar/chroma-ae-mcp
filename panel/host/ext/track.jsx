@@ -61,9 +61,15 @@
       n.name = args.name;
       var pos = n.property("ADBE Transform Group").property("ADBE Position");
       pos.setValuesAtTimes(times, values);
-      var lin = KeyframeInterpolationType.LINEAR;
-      for (var k = 1; k <= pos.numKeys; k++) {
-        pos.setInterpolationTypeAtKey(k, lin, lin);
+      // Keys set by script are linear in time already: only a key that is not is changed (core.jsx A.linearizeKeys;
+      // each change costs AE work). Core loads once an AE session, so a panel reloaded on an older core sets every key.
+      if (typeof A.linearizeKeys === "function") {
+        A.linearizeKeys(pos, 1, pos.numKeys);
+      } else {
+        var lin = KeyframeInterpolationType.LINEAR;
+        for (var k = 1; k <= pos.numKeys; k++) {
+          pos.setInterpolationTypeAtKey(k, lin, lin);
+        }
       }
       return { layer_id: n.id, layer_index: n.index, name: n.name, numKeys: pos.numKeys };
     });
