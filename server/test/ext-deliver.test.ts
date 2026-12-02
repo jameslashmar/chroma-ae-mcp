@@ -951,6 +951,9 @@ describe("ae_deliver_step: a full delivery", () => {
     expect(run.stages[0].checkpoint.status).toBe("skipped");
     expect(run.state_file).toBeNull();
     expect(run.state_file_note).toContain("memory");
+    // Saving the project keeps the record in Chroma/MCP, not beside the .aep.
+    expect(run.state_file_note).toContain("Chroma/MCP/");
+    expect(run.state_file_note).not.toMatch(/beside the \.aep/);
   });
 
   it("ends a save of an unsaved project as a guard error, as the real ae_save does, with its checkpoint skipped", async () => {

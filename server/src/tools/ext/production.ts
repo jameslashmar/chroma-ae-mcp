@@ -8,7 +8,7 @@
  * - ae_render_templates: render-settings and output-module template names,
  *   and saving a queue item's settings or output module as a named template
  * - ae_version_footage: which footage has newer versions on disk, and
- *   swapping to them, logged next to the .aep
+ *   swapping to them, logged in Chroma/MCP/ in the .aep's folder
  * - ae_batch_set: many property writes in one undo group per 500, checked
  *   before anything changes, with a pause between chunks so AE stays usable
  */
@@ -20,6 +20,7 @@ import { QuarantineBlockedError } from "../../quarantine.js";
 import { CancelledError } from "../../call-context.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { compareValues } from "../../receipts.js";
+import { mcpRelative } from "../../project-files.js";
 import { appendVersionLog, planVersion, versionToken, type VersionLogEntry } from "../../versions.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { KeyframeItemSchema } from "../mutate.js";
@@ -544,7 +545,7 @@ export const productionTools: ToolDefinition<any>[] = [
     description:
       "Shot versioning. Reports which footage items have a newer version on disk (the last v<number> in the file name, or in the folder name for sequences in versioned folders), " +
       "and with update swaps them to the latest (or a given version) in one undo group guarded by `expect`, keeping the item, so every comp using it follows. " +
-      "Image sequences are swapped as sequences. Each swap is logged in <project>.versions.json next to the .aep. dry_run shows the plan without touching AE. " +
+      `Image sequences are swapped as sequences. Each swap is logged in the .aep's folder in ${mcpRelative()}/<project>.versions.json (log_path in the result). dry_run shows the plan without touching AE. ` +
       "The read-back (a separate evalScript) checks each item now points at the new file. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeVersionFootageSchema,
