@@ -27,7 +27,9 @@ import {
   httpsDownload,
   install,
   installStatus,
+  killInstallsSync,
   killTree,
+  killTreeSync,
   longPathNeed,
   nodeFs,
   parseDfAvailableBytes,
@@ -719,6 +721,40 @@ describe("install (fake programs, real folders)", () => {
     expect(fs.readFileSync(path.join(root, "cache", "torch.whl.unpacked"), "utf8")).toBe("kept");
     expect(fs.readFileSync(path.join(root, "logs", "install.log"), "utf8")).toMatch(/clean start: removed uv, py, venv/);
     expect(fs.existsSync(path.join(root, "logs", "install.log.1"))).toBe(true);
+  });
+
+  it("at the panel's shutdown, killInstallsSync kills the running program's tree at once and cancels the install", async () => {
+    const m = fakeMachine(home, { pip: { stderr: ["Resolved 45 packages in 559ms"], hang: true } });
+    // taskkill run to its end (spawnSync): here it ends the fake process it names, as the fake taskkill does.
+    const syncCalls: Array<{ cmd: string; args: string[] }> = [];
+    const spawnSync = (cmd: string, args: readonly string[]) => {
+      syncCalls.push({ cmd, args: [...args] });
+      m.sys.byPid.get(Number(args[args.indexOf("/PID") + 1]))?.finish(1, null);
+      return { status: 0 };
+    };
+    const job = startInstall(root, helper, { deps: { ...m.deps, spawnSync }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    await waitFor(() => m.sys.calls.some((c) => c.base === "uv" && c.args[0] === "pip"));
+    const pipPid = m.sys.calls.find((c) => c.base === "uv" && c.args[0] === "pip")?.pid as number;
+    expect(killInstallsSync()).toBe(1);
+    if (HOST === "win32") expect(syncCalls[0]).toEqual({ cmd: `${SYSROOT}\\System32\\taskkill.exe`, args: ["/T", "/F", "/PID", String(pipPid)] });
+    else expect(m.sys.kills[0]).toEqual({ pid: -pipPid, signal: "SIGKILL" });
+    const out = await job.promise;
+    expect(out).toMatchObject({ ok: false, status: "partial", error: { code: "cancelled", step: "packages" } });
+    expect(readStateFile()).toMatchObject({ status: "partial", phase: "cancelled" });
+    expect(killInstallsSync()).toBe(0);
+  });
+
+  it("killTreeSync runs taskkill /T /F to its end on Windows, nothing without a spawnSync, and SIGKILLs a POSIX group", () => {
+    const m = fakeMachine(home, { platform: "win32" });
+    const calls: string[][] = [];
+    killTreeSync(4321, { ...(m.deps as InstallDeps), spawnSync: (cmd, args) => (calls.push([cmd, ...args]), { status: 0 }) });
+    expect(calls).toEqual([[`${SYSROOT}\\System32\\taskkill.exe`, "/T", "/F", "/PID", "4321"]]);
+    // A stand-in spawn comes without a spawnSync: its pids are not real processes.
+    expect(() => killTreeSync(4321, { ...(m.deps as InstallDeps), spawnSync: undefined })).not.toThrow();
+    expect(m.sys.calls).toEqual([]);
+    const posix = fakeMachine(home, { platform: "linux" });
+    expect(() => killTreeSync(77, posix.deps as InstallDeps)).not.toThrow();
+    expect(posix.sys.kills).toEqual([{ pid: -77, signal: "SIGKILL" }]);
   });
 
   it("starts clean from a partial state left by an interrupted run, keeping the cache and the weights", async () => {

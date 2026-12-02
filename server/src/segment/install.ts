@@ -27,8 +27,10 @@
  * does not know is kept and reported.
  *
  * API: planInstall (preflight and the consent summary, writes nothing), startInstall / install (the steps of
- * STEPS, one install per root), cancelInstall, removeRuntime, installStatus. Every outside effect goes through
- * InstallDeps (spawn, download, fs, kill, clock, model check), so the tests need no network.
+ * STEPS, one install per root), cancelInstall, killInstallsSync (the panel's shutdown: on Windows uv and Python
+ * outlive Node), removeRuntime, installStatus. Every outside effect goes through InstallDeps (spawn, download, fs,
+ * kill, clock, model check), so the tests need no network. The venv's Python and the helper's folders and
+ * environment come from paths.ts, as the worker's do.
  * Node 17 APIs only: no fetch, no fs.statfs (free space comes from PowerShell or df), no AbortSignal.timeout.
  */
 
@@ -117,6 +119,8 @@ export class InstallError extends Error {
 export class CancelSignal {
   private flag = false;
   private readonly handlers = new Set<() => void>();
+  /** The programs running under this signal now (runProgram adds and removes them): the shutdown kills them at once. */
+  readonly children = new Set<childProcess.ChildProcess>();
   get cancelled(): boolean {
     return this.flag;
   }
@@ -143,6 +147,7 @@ export class CancelSignal {
 }
 
 export type SpawnLike = (command: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess;
+export type SpawnSyncLike = (command: string, args: readonly string[], options: childProcess.SpawnSyncOptions) => { status: number | null };
 
 export interface DownloadRequest {
   url: string;
@@ -216,6 +221,11 @@ export interface InstallDeps {
   /** Read only: system folders, proxy and certificate variables. Never copied whole into a child. */
   env: NodeJS.ProcessEnv;
   spawn: SpawnLike;
+  /**
+   * taskkill at the panel's shutdown, which cannot wait (killTreeSync). Absent when `spawn` is a stand-in without one:
+   * its programs are not real processes, and a real taskkill would reach whatever has their pid.
+   */
+  spawnSync?: SpawnSyncLike;
   download: DownloadFn;
   fs: FsOps;
   /** POSIX process-group kill: kill(-pid, signal). */
@@ -232,6 +242,7 @@ export function defaultDeps(): InstallDeps {
     arch: process.arch,
     env: process.env,
     spawn: childProcess.spawn as SpawnLike,
+    spawnSync: childProcess.spawnSync as SpawnSyncLike,
     download: (req) => httpsDownload(req),
     fs: nodeFs,
     kill: (pid, signal) => process.kill(pid, signal),
@@ -244,6 +255,7 @@ export function defaultDeps(): InstallDeps {
 function withDeps(partial?: Partial<InstallDeps>): InstallDeps {
   const d: InstallDeps = { ...defaultDeps(), ...(partial ?? {}) };
   if (!partial?.checkModel) d.checkModel = (hfHome, name, hash) => checkModel(hfHome, name, d.fs, d.platform, hash);
+  if (partial?.spawn && !partial.spawnSync) d.spawnSync = undefined;
   return d;
 }
 
@@ -494,6 +506,28 @@ export async function killTree(child: childProcess.ChildProcess, deps: InstallDe
   });
 }
 
+/**
+ * killTree without waiting, for the panel's shutdown (Node may exit right after): taskkill /T /F run to its end on
+ * Windows, SIGKILL to the process group elsewhere. Nothing when deps has no spawnSync on Windows (a stand-in spawn).
+ */
+export function killTreeSync(pid: number, deps: Pick<InstallDeps, "platform" | "spawnSync" | "kill" | "env" | "fs">): void {
+  if (deps.platform === "win32") {
+    const taskkill = systemTool(deps as InstallDeps, "taskkill");
+    if (!taskkill || !deps.spawnSync) return;
+    try {
+      deps.spawnSync(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout: 10_000 });
+    } catch {
+      // gone already, or taskkill could not run: nothing more to do at shutdown
+    }
+    return;
+  }
+  try {
+    deps.kill(-pid, "SIGKILL");
+  } catch {
+    // ESRCH: the group is gone
+  }
+}
+
 /** Runs a program by absolute path, line by line, with a timeout and a cancel that take its whole process tree down. */
 export function runProgram(deps: InstallDeps, file: string, args: string[], opts: RunOptions, graceMs = DEFAULT_TIMEOUTS.killGraceMs): Promise<RunResult> {
   const keep = opts.keepLines ?? 200;
@@ -516,6 +550,8 @@ export function runProgram(deps: InstallDeps, file: string, args: string[], opts
       reject(e);
       return;
     }
+    const tracked = opts.cancel?.children;
+    tracked?.add(child);
     const out: { stdout: string[]; stderr: string[] } = { stdout: [], stderr: [] };
     const partial: Record<"stdout" | "stderr", string> = { stdout: "", stderr: "" };
     let timedOut = false;
@@ -549,6 +585,7 @@ export function runProgram(deps: InstallDeps, file: string, args: string[], opts
       settled = true;
       clearTimeout(timer);
       unCancel();
+      tracked?.delete(child);
       for (const s of ["stdout", "stderr"] as const) {
         if (partial[s].length > 0) pushLine(s, partial[s]);
         partial[s] = "";
@@ -570,6 +607,7 @@ export function runProgram(deps: InstallDeps, file: string, args: string[], opts
     }) : () => undefined;
 
     child.on("error", (e) => {
+      tracked?.delete(child);
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -578,6 +616,7 @@ export function runProgram(deps: InstallDeps, file: string, args: string[], opts
     });
     child.on("exit", (code, signal) => {
       exited = { code, signal };
+      tracked?.delete(child);
       // Output may still be in the pipes: wait for close, but not forever (a grandchild can hold them open).
       setTimeout(finish, graceMs);
     });
@@ -1468,6 +1507,8 @@ export interface InstallJob {
   promise: Promise<InstallOutcome>;
   progress(): InstallProgress;
   cancel(): void;
+  /** For the panel's shutdown: kills the running program's tree without waiting (killTreeSync), then cancels. */
+  killNow(): void;
 }
 
 const jobs = new Map<string, InstallJob>();
@@ -1519,6 +1560,12 @@ export function startInstall(root: string, helperScript: string | null, opts: In
     promise: Promise.resolve(null as unknown as InstallOutcome),
     progress: () => ({ ...progress }),
     cancel: () => cancel.cancel(),
+    killNow: () => {
+      for (const child of Array.from(cancel.children)) {
+        if (child.pid !== undefined) killTreeSync(child.pid, deps);
+      }
+      cancel.cancel();
+    },
   };
   jobs.set(key, job);
   job.promise = runInstall(root, helperScript, opts, deps, cancel, report, startedMs).then((outcome) => {
@@ -1536,6 +1583,20 @@ export function startInstall(root: string, helperScript: string | null, opts: In
 /** Installs and waits for the end. */
 export function install(root: string, helperScript: string | null, opts: InstallOptions = {}): Promise<InstallOutcome> {
   return startInstall(root, helperScript, opts).promise;
+}
+
+/**
+ * The panel is shutting down: kills every running install's program tree at once and cancels it (on Windows uv and
+ * Python would outlive Node). Synchronous, for worker.ts onSegmentShutdown. Returns how many installs it stopped.
+ */
+export function killInstallsSync(): number {
+  let n = 0;
+  for (const job of Array.from(jobs.values())) {
+    if (job.progress().state !== "running") continue;
+    job.killNow();
+    n++;
+  }
+  return n;
 }
 
 /** Cancels the running install into root: kills the running program's tree, leaves state.json partial. */
