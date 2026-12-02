@@ -40,6 +40,7 @@ const SIDE_EFFECTS = new Set([
   "ae_transcribe", // uploads audio to ElevenLabs
   "ae_captions_export", // writes (and may overwrite) a sidecar file
   "ae_collect_report",
+  "ae_photoshop_fill", // opens Photoshop on the user's screen and writes the filled still over the file
 ]);
 
 /** Write tools that only read (the `expect` guard is there so the answer is about the right project). */
