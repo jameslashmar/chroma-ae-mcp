@@ -977,6 +977,14 @@ describe("screenfg.jsx", () => {
     expect(info.insert.frames[0].c[0]).toEqual([16, 18]);
   });
 
+  it("reads the project's colour settings: how the wrap blends, and what AE does to an imported PNG", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    Object.assign(s.project, { bitsPerChannel: 16, linearBlending: true, workingSpace: "Rec.709 Gamma 2.4", linearizeWorkingSpace: false });
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.comp).toMatchObject({ bits_per_channel: 16, linear_blending: true, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false });
+  });
+
   it("reads the pins on the first 3000 frames of a longer insert, and says how long it runs", () => {
     const s = fgScene();
     const { A } = s.hostLoad();

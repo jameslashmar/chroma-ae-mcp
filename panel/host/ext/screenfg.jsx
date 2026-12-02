@@ -579,6 +579,17 @@
     }
   }
 
+  // A project setting, or undefined where this AE has none.
+  function projectSetting(key) {
+    var v;
+    try {
+      v = app.project[key];
+    } catch (e) {
+      v = undefined;
+    }
+    return v;
+  }
+
   // args: { comp_id, insert: selector, plate?: selector, name? }
   A.screenfgInfo = function (args) {
     var comp = requireComp(args.comp_id);
@@ -655,6 +666,11 @@
     } catch (ePa) {
       srcPar = 1;
     }
+    // Colour: how the wrap's Add and Subtract blend, and what AE does to an imported PNG (the markers' paint).
+    var bpc = projectSetting("bitsPerChannel");
+    var lb = projectSetting("linearBlending");
+    var ws = projectSetting("workingSpace");
+    var lz = projectSetting("linearizeWorkingSpace");
     return {
       comp: {
         id: comp.id,
@@ -666,7 +682,11 @@
         duration: comp.duration,
         motion_blur: comp.motionBlur === true,
         shutter_angle: shutterAngle,
-        shutter_phase: shutterPhase
+        shutter_phase: shutterPhase,
+        bits_per_channel: bpc === undefined ? null : Number(bpc),
+        linear_blending: lb === undefined ? null : lb === true,
+        working_space: ws === undefined ? null : String(ws),
+        linearize_working_space: lz === undefined ? null : lz === true
       },
       ae_version: String(app.version),
       can_set_track_matte: typeof ins.setTrackMatte === "function",

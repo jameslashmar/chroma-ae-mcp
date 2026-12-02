@@ -183,7 +183,23 @@ interface PartRef {
 }
 
 interface FgInfo {
-  comp: { id: number; name: string; width: number; height: number; pixel_aspect: number; fps: number; duration: number; motion_blur: boolean; shutter_angle: number | null; shutter_phase: number | null };
+  comp: {
+    id: number;
+    name: string;
+    width: number;
+    height: number;
+    pixel_aspect: number;
+    fps: number;
+    duration: number;
+    motion_blur: boolean;
+    shutter_angle: number | null;
+    shutter_phase: number | null;
+    /** The project's colour settings: how layers blend (the wrap), and what AE does to an imported PNG (the paint). */
+    bits_per_channel?: number | null;
+    linear_blending?: boolean | null;
+    working_space?: string | null;
+    linearize_working_space?: boolean | null;
+  };
   ae_version: string;
   can_set_track_matte: boolean;
   has_subtract: boolean;
@@ -1120,6 +1136,12 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
         strength = wrapFit.strength;
         if (wrapFit.unclamped > 1.1) notes.push(`The edge holds more of the old screen than one wrap layer at 100% takes out (fitted ${wrapFit.unclamped} at the widest radius): some green may stay in the edge. Lower clip_white a little, or raise wrap_radius_px.`);
       }
+    }
+    // The strength is fitted on the plate's display values; with 1.0 gamma blending AE subtracts and adds the wrap
+    // layers in linear light, which takes a different share of the old screen out (too little on a light edge, too
+    // much on a dark one). Fitting in linear light needs a live check of how AE reads the WRAP luma matte there.
+    if (comp.linear_blending === true && strength > 0) {
+      notes.push(`The project blends colours at 1.0 gamma: the wrap's strength (${r2(strength)}) was fitted on the plate's display values, but AE subtracts the old screen and adds the new one in linear light, so the edge is not swapped as measured (old screen left on a light edge, too much taken from a dark one), and check.edge.swapped_pct does not show it reliably. Look at the sheet, and set \`wrap\` by hand if the edge is off.`);
     }
 
     // ----- write 3: the clips and the wrap -----

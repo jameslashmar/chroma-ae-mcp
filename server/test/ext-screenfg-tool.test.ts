@@ -566,6 +566,17 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(out.insert_motion_blur.set).toBeNull();
   });
 
+  it("says the wrap is not swapped as measured when the project blends at 1.0 gamma", async () => {
+    const comp = { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: 1, motion_blur: false, shutter_angle: 180, shutter_phase: -90, linear_blending: true };
+    const { out } = await run({}, fakeAe({ info: { comp } }));
+    expect(out.ok).toBe(true);
+    expect(out.wrap.strength).toBeGreaterThan(0);
+    expect(out.notes.join(" ")).toMatch(/blends colours at 1.0 gamma: the wrap's strength \([\d.]+\) was fitted on the plate's display values/);
+    // Display blending: no such note.
+    const plain = await run();
+    expect(plain.out.notes.join(" ")).not.toMatch(/1.0 gamma/);
+  });
+
   it("uses given clips and screen colour, and leaves the wrap off when asked", async () => {
     const { out, ae } = await run({ clip_black: 15, clip_white: 80, screen_colour: [0.38, 0.71, 0.22], wrap: "off", contact_sheet: false });
     expect(out.ok).toBe(true);
