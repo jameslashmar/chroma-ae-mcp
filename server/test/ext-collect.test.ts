@@ -974,10 +974,11 @@ describe("ae_collect_relink", () => {
   const echoChecks = (items: any[]) =>
     items.map((i) => ({ item_id: i.item_id, found: true, name: i.name, file: i.to, proxy_file: i.proxy_to, use_proxy: i.use_proxy }));
 
-  async function collected(extraHandlers: Record<string, Handler> = {}) {
+  async function collected(extraHandlers: Record<string, Handler> = {}, opts: { destOf?: (s: Scene) => string; report?: string } = {}) {
     const s = makeScene();
+    if (opts.destOf) s.dest = opts.destOf(s);
     const first = fakeAe(s.handlers);
-    await tool("ae_collect_files").handler({ dest: s.dest, dry_run: false, report: "none" }, first.ctx);
+    await tool("ae_collect_files").handler({ dest: s.dest, dry_run: false, report: opts.report ?? "none" }, first.ctx);
     const switches: any[] = [];
     let open = s.aep;
     const handlers: Record<string, Handler> = {
@@ -1240,6 +1241,46 @@ describe("ae_collect_relink", () => {
     expect(out.original_reopened).toBe(false);
     expect(out.receipt.matches).toBe(false);
     expect(out.receipt.mismatches.some((m: any) => /could not be reopened/.test(m.message))).toBe(true);
+  });
+
+  it("finds a collect an earlier version made in _collect beside the .aep: relinked and reported there, and named before a new collect", async () => {
+    // 0.9.1 collected into <project folder>/_collect by default.
+    const { s, ae, switches } = await collected({}, { destOf: (sc) => path.join(path.dirname(sc.aep), "_collect"), report: "markdown" });
+    const proj = path.dirname(s.aep);
+    const relinkNoDest = AeCollectRelinkSchema.parse({ confirm_close_project: true, expect: expectArg(s) });
+    const out: any = await tool("ae_collect_relink").handler(relinkNoDest, ae.ctx);
+    expect(out).toMatchObject({ applied: true, copy_path: path.join(s.dest, "Show.aep"), copy_saved: true });
+    expect(switches[0].to_path).toBe(path.join(s.dest, "Show.aep"));
+    expect(JSON.parse(fs.readFileSync(path.join(s.dest, "manifest.json"), "utf8")).relinked).toBe(true);
+
+    // The report describes that collect, diffs against its last report and is written beside its manifest.
+    const rep: any = await tool("ae_collect_report").handler({ format: "json" }, ae.ctx);
+    expect(rep).toMatchObject({ written: path.join(s.dest, "collect-report.json"), write_error: null });
+    expect(rep.report.collect).toMatchObject({ dest: s.dest, complete: true, relinked: true });
+    expect(rep.report.changes_since_last_report).not.toBeNull();
+    // Nothing new beside the .aep: the old folder was used where it is.
+    expect(fs.readdirSync(proj).sort()).toEqual(["Show.aep", "_collect"]);
+
+    // A new collect still goes to Chroma/MCP/collect, and says where the earlier one is first.
+    const dry: any = await tool("ae_collect_files").handler({}, ae.ctx);
+    expect(dry).toMatchObject({ dry_run: true, dest: path.join(proj, "Chroma", "MCP", "collect") });
+    expect(dry.warnings.find((w: string) => w.includes(s.dest))).toMatch(/earlier version collected this project into .*\(complete, relinked\).*pass dest/);
+    // Once Chroma/MCP/collect holds a collect of the project, that one is used and the old one is not named again.
+    const copy: any = await tool("ae_collect_files").handler({ dry_run: false, report: "none" }, ae.ctx);
+    expect(copy).toMatchObject({ complete: true, dest: path.join(proj, "Chroma", "MCP", "collect") });
+    expect((await tool("ae_collect_report").handler({ write: false }, ae.ctx) as any).markdown).toContain(`Collected into \`${path.join(proj, "Chroma", "MCP", "collect")}\``);
+    expect(((await tool("ae_collect_files").handler({}, ae.ctx)) as any).warnings.some((w: string) => w.includes(s.dest))).toBe(false);
+  });
+
+  it("does not take another project's _collect for this one's", async () => {
+    const { s, ae } = await collected({}, { destOf: (sc) => path.join(path.dirname(sc.aep), "_collect") });
+    const m = JSON.parse(fs.readFileSync(path.join(s.dest, "manifest.json"), "utf8"));
+    m.project.path = path.join(path.dirname(s.aep), "Show_v01.aep");
+    fs.writeFileSync(path.join(s.dest, "manifest.json"), JSON.stringify(m));
+    const out: any = await tool("ae_collect_relink").handler(AeCollectRelinkSchema.parse({ confirm_close_project: true, expect: expectArg(s) }), ae.ctx);
+    expect(out).toMatchObject({ ok: false, message: expect.stringContaining(path.join(path.dirname(s.aep), "Chroma", "MCP", "collect")) });
+    const dry: any = await tool("ae_collect_files").handler({}, ae.ctx);
+    expect(dry.warnings.some((w: string) => w.includes(s.dest))).toBe(false);
   });
 });
 
