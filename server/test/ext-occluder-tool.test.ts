@@ -15,6 +15,7 @@ import {
   cleanLook,
   cropFrame,
   frameToRef,
+  occluderFolderName,
   occluderMismatches,
   occluderTools,
   sampleOf,
@@ -246,10 +247,15 @@ const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.9));
 
 interface FakeOpts {
   earlier?: boolean;
+  /** The earlier set's matte sequence, its first frame on disk. */
+  earlierFile?: string;
   /** A plain backing behind glass: a reflection sliding over it, a striped letter fixed in front. */
   glass?: boolean;
   failProbe?: boolean;
+  /** The write throws as a broken bridge would: whether it ran is not known. */
   failApply?: boolean;
+  /** The host refuses the write before its undo group (nothing changed). */
+  refuseApply?: boolean;
   /** The surface stands still (the figure still crosses it). */
   still?: boolean;
   /** The surface alone, sliding this many px a frame: nothing in front. */
@@ -300,7 +306,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
         matte: { index: 2, id: earlierIds.matte, name: "New side occluder MATTE", enabled: false },
         edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, frames: 10 },
         reflections: { index: 4, id: earlierIds.reflections, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
-        sequence: { id: 6, frames: 10 },
+        sequence: { id: 6, frames: 10, file: opts.earlierFile ?? null },
         num_layers: 6,
         insert_index: 5,
       };
@@ -342,6 +348,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       }
       if (fn === "occluderApply") {
         if (opts.failApply) throw new Error("The plate layer is locked.");
+        if (opts.refuseApply) return { ok: false, error: { message: "A 'New side occluder FG' ... layer is already in the comp: pass replace_existing, or another name.", kind: "bad_args", touched: false } };
         state.applied = args;
         return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, ...(args.reflections_first_file ? { reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", blending: 5220 } } : {}), sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
       }
@@ -478,13 +485,92 @@ describe("ae_occluder_matte", () => {
     expect(out.notes.join(" ")).toMatch(/could not be measured/);
   });
 
-  it("a failed write is reported with the sequence folder", async () => {
+  it("a failed write that may have run keeps its sequences and says what to do", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");
     const ae = fakeAe(proj, { failApply: true });
     const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
     expect(out.ok).toBe(false);
-    expect(out.sequence_folder).toBeTruthy();
+    expect(out.outcome).toBe("unknown");
+    expect(out.next_steps.join(" ")).toMatch(/Undo/);
+    expect(fs.readdirSync(out.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(10);
+  });
+
+  it("a write refused before anything changed takes back the files this call wrote, and only those", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    fs.mkdirSync(plates, { recursive: true });
+    fs.writeFileSync(path.join(plates, "Plate_f0012.png"), "painted");
+    const ae = fakeAe(proj, { refuseApply: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, outcome: "not_applied", sequences_removed: true });
+    expect(fs.readdirSync(plates)).toEqual(["Plate_f0012.png"]);
+  });
+
+  it("each call writes a folder of its own: another comp's set with the same name keeps its frames", async () => {
+    // Two shots whose inserts have the same name, so the same default name: the second call used to empty the first's folder.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const first = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Out;
+    expect(first.ok).toBe(true);
+    const before = new Map(fs.readdirSync(first.sequence_folder).filter((f: string) => f.endsWith(".png")).map((f: string) => [f, fs.readFileSync(path.join(first.sequence_folder, f))]));
+    expect(before.size).toBe(10);
+    const second = (await tool.handler(argsFor(proj, { end: 0.5, sample_every: 1 }), fakeAe(proj, { still: true }).ctx)) as Out;
+    expect(second.ok).toBe(true);
+    expect(path.basename(second.sequence_folder)).toBe("New side occluder 2");
+    expect(path.dirname(second.sequence_folder)).toBe(path.dirname(first.sequence_folder));
+    const after = fs.readdirSync(first.sequence_folder).filter((f: string) => f.endsWith(".png"));
+    expect(after.length).toBe(10);
+    for (const f of after) expect(fs.readFileSync(path.join(first.sequence_folder, f)).equals(before.get(f)!), f).toBe(true);
+    expect(fs.readdirSync(second.sequence_folder).filter((f: string) => f.endsWith(".png")).length).toBe(6);
+  });
+
+  it("an earlier set without replace_existing is refused before anything is rendered or written", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { earlier: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, error: "bad_args" });
+    expect(out.message).toMatch(/replace_existing/);
+    for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
+    expect(fs.existsSync(path.join(path.dirname(proj), "Chroma"))).toBe(false);
+  });
+
+  it("replacing an earlier set writes a new folder and leaves the earlier one (Undo and the checkpoint read it)", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const old = path.join(path.dirname(proj), "Chroma", "MCP", "show plates", "New side occluder");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "New side occluder_00000.png"), "earlier");
+    const out = (await tool.handler(argsFor(proj, { replace_existing: true }), fakeAe(proj, { earlier: true, earlierFile: path.join(old, "New side occluder_00000.png") }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(path.basename(out.sequence_folder)).toBe("New side occluder 2");
+    expect(fs.readFileSync(path.join(old, "New side occluder_00000.png"), "utf8")).toBe("earlier");
+    expect(out.notes.join(" ")).toContain(`The earlier set's sequences stay in '${old}'`);
+  });
+
+  it("a name that would leave its folder is refused; trailing dots and spaces are dropped from the folder", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    fs.mkdirSync(plates, { recursive: true });
+    fs.writeFileSync(path.join(plates, "Plate_f0012.png"), "painted");
+    for (const name of [".", "..", " . ", "..."]) {
+      const ae = fakeAe(proj);
+      const out = (await tool.handler(argsFor(proj, { name }), ae.ctx)) as Out;
+      expect(out, name).toMatchObject({ ok: false, error: "bad_args" });
+      expect(ae.fns()).not.toContain("snapshotFrame");
+    }
+    expect(fs.readdirSync(plates)).toEqual(["Plate_f0012.png"]);
+    expect(occluderFolderName("Side. ")).toBe("Side");
+    expect(occluderFolderName('a/b\\c:d*e?f"g<h>i|j\u0001')).toBe("a_b_c_d_e_f_g_h_i_j_");
+    expect(occluderFolderName("..")).toBeNull();
+    const out = (await tool.handler(argsFor(proj, { name: "Side.", end: 0.5, sample_every: 1 }), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.sequence_folder).toBe(path.join(plates, "Side"));
+    expect(fs.existsSync(path.join(plates, "Side", "Side_00000.png"))).toBe(true);
+    expect(fs.readFileSync(path.join(plates, "Plate_f0012.png"), "utf8")).toBe("painted");
   });
 
   it("behind glass: the fixed letter stays in front and the sliding reflection goes over the insert in Add mode", async () => {

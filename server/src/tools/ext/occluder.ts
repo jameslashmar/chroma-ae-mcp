@@ -74,8 +74,8 @@ export const AeOccluderMatteSchema = z.object({
     .boolean()
     .default(false)
     .describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
-  name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', the sequence folder. Default '<plate> occluder'."),
-  replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG' / '<name> MATTE' pair (and its sequence)."),
+  name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
+  replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp. Without it, a comp that has one is refused before anything is rendered. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
   max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
   max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds of rendering. Default 540."),
   expect: ExpectSchema,
@@ -427,6 +427,56 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
   return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
 }
 
+/**
+ * The name a base name gives the sequence folder and its files: path separators, characters Windows refuses and
+ * control characters made '_', trailing dots and spaces dropped (Windows drops them: 'Side.' and 'Side' would be one
+ * folder). Null when only dots and spaces are left: '.' is the plates folder itself and '..' the one above it.
+ */
+export function occluderFolderName(name: string): string | null {
+  const s = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
+  return /^[. ]*$/.test(s) ? null : s;
+}
+
+/**
+ * A folder of this call's own in `parent`: '<base>', else '<base> 2', '<base> 3', ... It is made here, so nothing was
+ * in it: an earlier result (this comp's, or another comp's with the same name) and everything else in the plates
+ * folder stays as it is, and the layers and checkpoints that point at it keep their frames.
+ */
+export function freshFolder(parent: string, base: string): string {
+  fs.mkdirSync(parent, { recursive: true });
+  const home = path.resolve(parent);
+  for (let k = 1; k <= 9999; k++) {
+    const dir = path.join(home, k === 1 ? base : `${base} ${k}`);
+    if (path.dirname(dir) !== home) throw new PlanarError("bad_args", `"${base}" does not name a folder inside ${home}.`);
+    try {
+      fs.mkdirSync(dir);
+      return dir;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+  throw new PlanarError("refused", `'${base}' to '${base} 9999' are all taken in ${home}: pass another name.`);
+}
+
+/** Removes what this call wrote and nothing else: its files, then its folders when nothing else is in them. True when the folder is gone. */
+export function removeOwnRun(dir: string, files: string[]): boolean {
+  for (const f of files) {
+    try {
+      fs.rmSync(f, { force: true });
+    } catch {
+      // held open (an indexer, a viewer): left, and the folder with it
+    }
+  }
+  for (const d of [path.join(dir, EDGE_FOLDER), path.join(dir, REFLECTION_FOLDER), dir]) {
+    try {
+      fs.rmdirSync(d);
+    } catch {
+      // gone, or not empty: left as it is
+    }
+  }
+  return !fs.existsSync(dir);
+}
+
 interface Prep {
   track: PlanarTrack;
   times: number[];
@@ -436,8 +486,12 @@ interface Prep {
   polyRef: Pt[];
   refBox: Box;
   refTime: number;
-  dir: string;
+  /** The plates folder, and the name this call's sequence folder and files take (occluderFolderName). */
+  plates: string;
+  folder: string;
   name: string;
+  /** The folder an earlier set's matte sequence is in (it stays there), when this comp has one. */
+  earlierFolder: string | null;
 }
 
 interface FrameStat {
@@ -461,6 +515,8 @@ interface FrameStat {
 }
 
 interface Body {
+  /** The folder this call made for its sequences. */
+  dir: string;
   files: string[];
   edgeFiles: string[];
   reflFiles: string[];
@@ -533,6 +589,19 @@ async function readHost<T>(ctx: ToolContext, opId: string, tag: string, host: st
 async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Record<string, unknown>> {
   const label = `${TOOL}(${args.comp_id})`;
   const expect: ExpectGuard = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  // What this call put on disk (its folder and the files it made there), so a call that stops, or whose write is not
+  // applied, takes back exactly that and nothing else.
+  const own: { dir: string | null; files: string[] } = { dir: null, files: [] };
+  const writeOwn = (file: string, data: Buffer) => {
+    try {
+      fs.writeFileSync(file, data, { flag: "wx" });
+    } catch (err) {
+      // A file this call made and only part-wrote (a full disk) is its own; one that was there already is not.
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST" && fs.existsSync(file)) own.files.push(file);
+      throw err;
+    }
+    own.files.push(file);
+  };
   const run = await plateRun<Prep, Body>(ctx, {
     toolName: TOOL,
     label,
@@ -547,6 +616,10 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const comp = { id: info.comp.id, name: info.comp.name, width: info.comp.width, height: info.comp.height };
       try {
         if (!args.moving && !args.fixed && !args.reflections) throw new PlanarError("bad_args", "Nothing to look for: moving, fixed and reflections are all off.");
+        const name = args.name ?? `${info.layer.name.replace(/ INSERT$/, "")} occluder`;
+        const folder = occluderFolderName(name);
+        if (!folder) throw new PlanarError("bad_args", `The name "${name}" leaves no folder name ('.' is the plates folder itself, '..' the one above it): pass another name.`);
+        const plates = platesFolderFor(args.expect.project_path);
         const plan = planFrameTimes({
           fps: info.comp.fps,
           duration: info.comp.duration,
@@ -573,13 +646,18 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
         if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
-        const name = args.name ?? `${info.layer.name.replace(/ INSERT$/, "")} occluder`;
-        const dir = path.join(platesFolderFor(args.expect.project_path), name.replace(/[\\/:*?"<>|]/g, "_"));
+        const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
+        // An earlier set is replaced only when asked, and that is known now, before minutes of rendering (the write
+        // refuses it too).
+        if ((earlier.fg || earlier.matte || earlier.edge || earlier.reflections) && !args.replace_existing) {
+          throw new PlanarError("bad_args", `A '${name} FG', '${name} MATTE', '${name} EDGE' or '${name} REFLECTIONS' layer is already in the comp: pass replace_existing, or another name.`);
+        }
         // The tool's own earlier layers never count as plate: the edge layer carries colours with the surface taken out,
         // and the reflections (on, in Add mode) would be measured as part of the surface (twice as bright on a re-run).
-        const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id });
         const hideIds = [earlier.fg?.id, earlier.matte?.id, earlier.edge?.id, earlier.reflections?.id].filter((v): v is number => typeof v === "number");
-        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, dir, name }, hideIds };
+        const earlierFile = earlier.sequence?.file;
+        const earlierFolder = typeof earlierFile === "string" && earlierFile ? path.dirname(earlierFile) : null;
+        return { prep: { track, times, samples, cleanSet, polyRef, refBox, refTime: plan.ref_time, plates, folder, name, earlierFolder }, hideIds };
       } catch (err) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp } };
         throw err;
@@ -645,12 +723,14 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const ci = env.info.comp;
       const lutRun = await measureImportLut({ ctx: env.ctx, opId: env.opId, toolName: TOOL, framesDir: env.framesDir, expect: env.expect, note: env.note, key: [args.expect.project_path, ci.working_space, ci.bits_per_channel, ci.linearize_working_space, ci.linear_blending].join("|") });
       const inv = lutRun.lut.inverse;
-      const edgeDir = path.join(prep.dir, EDGE_FOLDER);
-      const reflDir = path.join(prep.dir, REFLECTION_FOLDER);
-      for (const d of [prep.dir, edgeDir, reflDir]) {
-        fs.mkdirSync(d, { recursive: true });
-        for (const f of fs.readdirSync(d)) if (/\.png$/i.test(f)) fs.rmSync(path.join(d, f), { force: true });
-      }
+      // A folder of this call's own: nothing already on disk is emptied or written over (an earlier set's layers, or
+      // another comp's with the same name, keep their frames, and so do Undo and the checkpoints).
+      const dir = freshFolder(prep.plates, prep.folder);
+      own.dir = dir;
+      const edgeDir = path.join(dir, EDGE_FOLDER);
+      const reflDir = path.join(dir, REFLECTION_FOLDER);
+      fs.mkdirSync(edgeDir);
+      if (envelope) fs.mkdirSync(reflDir);
       const files: string[] = [];
       const edgeFiles: string[] = [];
       const reflFiles: string[] = [];
@@ -661,7 +741,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const edgeOpts = { inPx: Math.max(2, Math.round(EDGE_IN_PX * k)), outPx: Math.max(2, Math.round(EDGE_OUT_PX * k)), peelPx: Math.max(4, Math.round(PEEL_DEPTH_PX * k)), closePx: Math.max(1, Math.round(CLOSE_PX * k)) };
       const linearBlend = ci.linear_blending === true;
       const rigidF = rigid ? Float32Array.from(rigid) : null;
-      const base = prep.name.replace(/[\\/:*?"<>|]/g, "_");
+      const base = prep.folder;
       let best: { px: number; img: PNG } | null = null;
       for (let fi = 0; fi < prep.times.length; fi++) {
         const t = prep.times[fi];
@@ -761,15 +841,15 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
           }
         }
         const stem = `${String(fi).padStart(5, "0")}.png`;
-        const file = path.join(prep.dir, `${base}_${stem}`);
-        fs.writeFileSync(file, encodePng(png));
+        const file = path.join(dir, `${base}_${stem}`);
+        writeOwn(file, encodePng(png));
         files.push(file);
         const edgeFile = path.join(edgeDir, `${base}_edge_${stem}`);
-        fs.writeFileSync(edgeFile, encodePng(edgePng));
+        writeOwn(edgeFile, encodePng(edgePng));
         edgeFiles.push(edgeFile);
         if (reflPng) {
           const reflFile = path.join(reflDir, `${base}_refl_${stem}`);
-          fs.writeFileSync(reflFile, encodePng(reflPng));
+          writeOwn(reflFile, encodePng(reflPng));
           reflFiles.push(reflFile);
         }
         await yieldLoop();
@@ -779,13 +859,17 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         preview = path.join(env.framesDir, `occluder_c${comp.id}_${Date.now().toString(36)}.png`);
         fs.writeFileSync(preview, encodePng(best.img));
       }
-      return { files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref.region.reduce((a, b) => a + b, 0), envelope: !!envelope };
+      return { dir, files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref.region.reduce((a, b) => a + b, 0), envelope: !!envelope };
     },
   });
   if (run.refused) return run.refused;
   const tail = plateTail(run);
   const body = run.value;
-  if (!body) return { ok: false, error: "measure_failed", message: run.bodyError ?? "the matte was not made", ...tail };
+  if (!body) {
+    // Stopped part-way: what it wrote is no use to anyone (nothing imported it), and only that goes.
+    const cleared = own.dir ? removeOwnRun(own.dir, own.files) : true;
+    return { ok: false, error: "measure_failed", message: run.bodyError ?? "the matte was not made", ...(own.dir && !cleared ? { partial_folder: own.dir } : {}), ...tail };
+  }
   const prep = run.prep;
   const info = run.info;
   const nFrames = body.files.length;
@@ -819,7 +903,20 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       check: (_b, after, w) => occluderMismatches(after as OccluderRead, w as OccluderWritten, nFrames),
     });
   } catch (err) {
-    return { ok: false, error: err instanceof PlanarError ? err.code : "write_failed", message: err instanceof Error ? err.message : String(err), sequence_folder: prep.dir, ...tail };
+    // What the write did to the project (the host's own refusal before its undo group is not_applied) and what to do.
+    const outcome = (err as { outcome?: unknown }).outcome;
+    const steps = (err as { next_steps?: unknown }).next_steps;
+    // Not applied: nothing in the project uses this call's sequences, so they go. Otherwise the project may: kept.
+    const cleared = outcome === "not_applied" && removeOwnRun(body.dir, own.files);
+    return {
+      ok: false,
+      error: err instanceof PlanarError ? err.code : "write_failed",
+      message: err instanceof Error ? err.message : String(err),
+      ...(typeof outcome === "string" ? { outcome } : {}),
+      ...(Array.isArray(steps) ? { next_steps: steps } : {}),
+      ...(cleared ? { sequences_removed: true } : { sequence_folder: body.dir }),
+      ...tail,
+    };
   }
   const covered = body.stats.filter((s) => s.px > 0);
   const reflStats = body.stats.filter((s) => s.refl_mean !== undefined);
@@ -833,6 +930,9 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
   if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
   else if (!lr.lut.identity) notes.push(`AE converts imported PNGs on this project (working space ${info.comp.working_space ?? "?"}): the sequences were written through the measured inverse (largest miss ${lr.lut.maxError} level(s))${lr.lut.mixing > 3 ? `; the working space also mixes the channels (up to ${lr.lut.mixing} levels), which a curve per channel cannot undo` : ""}.`);
   if (lr.leftover) notes.push(lr.leftover);
+  if ((written as { replaced?: unknown }).replaced === true && prep.earlierFolder && path.resolve(prep.earlierFolder) !== path.resolve(body.dir)) {
+    notes.push(`The earlier set's sequences stay in '${prep.earlierFolder}': Undo and the checkpoint taken before this call bring its layers back, and they read those frames. Delete that folder when they are no longer wanted.`);
+  }
   notes.push(`'${prep.name} EDGE' is the soft edge (fine hair, motion blur): an alpha from the clean look, the colour with the old surface taken out, so print behind a veil of hair does not ride along. '${prep.name} FG' is the plate itself inside it.`);
   if (body.fixedPx !== null) notes.push(body.fixedPx ? `Fixed parts: ${body.fixedPx} px of the surface's ${body.surfacePx} at ref_time (${Math.round((100 * body.fixedPx) / Math.max(1, body.surfacePx))}%), the spots rigid with the track in every sampled frame. Print on a plain surface counts too: look at the preview.` : "No fixed parts were found: nothing in the region moves exactly with the track while the surface does not.");
   if (args.reflections) {
@@ -865,14 +965,14 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     ...(body.reflFiles.length
       ? {
           reflections: {
-            folder: path.join(prep.dir, REFLECTION_FOLDER),
+            folder: path.join(body.dir, REFLECTION_FOLDER),
             mean_level: r2(reflStats.reduce((t, s) => t + (s.refl_mean ?? 0), 0) / Math.max(1, reflStats.length)),
             peak_level: Math.max(0, ...reflStats.map((s) => s.refl_peak ?? 0)),
           },
         }
       : {}),
-    sequence_folder: prep.dir,
-    edge_folder: path.join(prep.dir, EDGE_FOLDER),
+    sequence_folder: body.dir,
+    edge_folder: path.join(body.dir, EDGE_FOLDER),
     import_colour: { measured: body.lut.measured, round_trip_unchanged: body.lut.lut.identity, largest_miss_levels: body.lut.lut.maxError, channel_mixing_levels: body.lut.lut.mixing, ...(body.lut.error ? { error: body.lut.error } : {}) },
     ...(body.preview ? { preview_path: body.preview } : {}),
     write: written,
@@ -886,7 +986,8 @@ interface OccluderRead {
   matte: { index: number; id: number; name: string; enabled: boolean } | null;
   edge?: { index: number; id: number; name: string; enabled: boolean; frames?: number | null } | null;
   reflections?: { index: number; id: number; name: string; enabled: boolean; blending?: number | null; frames?: number | null } | null;
-  sequence: { id: number; frames: number | null } | null;
+  /** The MATTE's sequence: `file` is its first frame on disk. */
+  sequence: { id: number; frames: number | null; file?: string | null } | null;
   insert_index?: number | null;
 }
 
@@ -943,7 +1044,7 @@ export const occluderTools: ToolDefinition<any>[] = [
       "The edge (16 px in and 4 out at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). " +
       "On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. " +
       "A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. " +
-      "Writes PNG sequences in 'Chroma/MCP/<project> plates/<name>/' (the solid inside, the edge in 'edge/', the reflections in 'reflections/') and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers are left out of the plate it measures. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " +
+      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) are left out of the plate it measures; without `replace_existing` a comp that has them is refused before anything is rendered. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeOccluderMatteSchema,
     handler: async (args: AeOccluderMatteArgs, ctx: ToolContext) => {
