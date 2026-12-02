@@ -1812,6 +1812,25 @@ describe("planar.jsx", () => {
     (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
     (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
     expect(ask).toThrow(/rotated/);
+    // A rotated parent turns the layer's pixels just the same (AE rotates it in square pixels too): refused, at any
+    // depth of the chain; an unrotated parent is fine.
+    const { project: p2, comp: c2, layer: layer2 } = scene();
+    c2.pixelAspect = 1.5;
+    const insert = layer2("Insert");
+    const rig = layer2("Rig");
+    const top = layer2("Top");
+    for (const x of [insert, rig, top]) (x.source as any).pixelAspect = 1.5;
+    insert.parent = rig;
+    rig.parent = top;
+    const host2 = loadHost(p2, ["planar.jsx"]).A;
+    const ask2 = () => host2.planarLayerSpace({ comp_id: c2.id, layer: { index: insert.index, id: insert.id }, times: [0, 1], any_pixel_aspect: true });
+    expect(ask2().samples.length).toBe(2);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
+    expect(ask2).toThrow(/Layer "Top" \(a parent of "Insert"\) is rotated/);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 0);
+    (rig.transform("ADBE Rotate Z") as FakeProperty).setValue(-3);
+    expect(ask2).toThrow(/Layer "Rig" \(a parent of "Insert"\) is rotated/);
     // the write follows the read: any_pixel_aspect lets it through, without it the comp is refused
     expect(() => A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], expect: GUARD })).toThrow(/pixel aspect/);
     const out = A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], any_pixel_aspect: true, expect: GUARD });

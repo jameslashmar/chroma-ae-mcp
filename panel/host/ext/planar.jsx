@@ -251,8 +251,9 @@
   }
 
   // A comp of any pixel shape, for a layer whose own pixels are comp pixels moved by its transform: its source has
-  // the comp's pixel aspect and it is not rotated at these times (AE rotates in square pixels, which the matrix here
-  // does not). Then a pin's points in the layer's pixels land where the track's comp pixels say.
+  // the comp's pixel aspect and neither it nor any parent is rotated at these times (AE rotates in square pixels,
+  // which the matrices here do not, the parents' included). Then a pin's points in the layer's pixels land where the
+  // track's comp pixels say.
   function requireLayerPixels(comp, layer, times) {
     var pa = Number(comp.pixelAspect);
     if (!(pa > 0 && Math.abs(pa - 1) > 1e-6)) return;
@@ -264,7 +265,17 @@
     }
     if (lpa === null || !(Math.abs(lpa - pa) <= 1e-6)) fail("bad_args", "The comp's pixel aspect is " + pa + " and layer \"" + layer.name + "\"'s is " + lpa + ": its pixels are not the comp's, so a track in comp pixels cannot be written in them. Use a layer with the comp's pixel aspect (a solid made in this comp, or footage interpreted so).");
     for (var i = 0; i < times.length; i++) {
-      if (Math.abs(transformAt(layer, Number(times[i])).rotation) > 1e-6) fail("bad_args", "Layer \"" + layer.name + "\" is rotated in a comp whose pixel aspect is " + pa + ": AE rotates in square pixels, so a track in comp pixels cannot be written in its own.");
+      var t = Number(times[i]);
+      var l = layer;
+      var n = 0;
+      // A 3D parent is refused by parentChain with its own message.
+      while (l && n <= MAX_CHAIN && (l === layer || !isThreeD(l))) {
+        if (Math.abs(transformAt(l, t).rotation) > 1e-6) {
+          fail("bad_args", "Layer \"" + l.name + "\"" + (l === layer ? "" : " (a parent of \"" + layer.name + "\")") + " is rotated in a comp whose pixel aspect is " + pa + ": AE rotates in square pixels, so a track in comp pixels cannot be written in the layer's own.");
+        }
+        l = l.parent;
+        n++;
+      }
     }
   }
 
