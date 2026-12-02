@@ -54,7 +54,7 @@ describe("explain schemas and tools", () => {
     expect(AeExplainLayerSchema.safeParse({ comp_id: 1, point: [10] }).success).toBe(false);
     expect(AeExplainLayerSchema.safeParse({ comp_id: 1, layer: {} }).success).toBe(false);
     expect(AeExplainLayerSchema.safeParse({ comp_id: 1, layer: { index: 1 }, time: -1 }).success).toBe(false);
-    expect("expect" in AeExplainLayerSchema.innerType().shape).toBe(false);
+    expect("expect" in AeExplainLayerSchema.shape).toBe(false);
   });
 
   it("ae_explain_layer_proof takes expect, a layer and a known suspect", () => {

@@ -1206,9 +1206,9 @@ describe("production.jsx: batch with paths, markers, ranges and expression error
     op.minValue = 0;
     op.hasMax = true;
     op.maxValue = 100;
-    const { A, undo } = loadHost(project, ["production.jsx"]);
+    const { A, undo, G } = loadHost(project, ["production.jsx"]);
     const shapePath = ["ADBE Root Vectors Group", "ADBE Vector Shape - Group", "ADBE Vector Shape"];
-    return { A, undo, comp, solid, shapeLayer, shapePath, op };
+    return { A, undo, G, comp, solid, shapeLayer, shapePath, op };
   }
   const tri = { vertices: [[0, 0], [10, 0], [10, 10]], closed: true };
 
@@ -1255,6 +1255,27 @@ describe("production.jsx: batch with paths, markers, ranges and expression error
     const r = A.batchSet({ comp_id: comp.id, ops, expect: GUARD });
     expect(r.failed_at).toBeUndefined();
     expect(r.done).toBe(1);
+  });
+
+  it("checks Source Text enum names up front, and writes a good one as AE's value (issue #27)", () => {
+    const { A, G, comp, solid, undo } = batchScene();
+    const text = comp.layers.addText("Hi") as FakeLayer;
+    const textPath = ["ADBE Text Properties", "ADBE Text Document"];
+    const prop = (text.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+    // AE's TextDocument has the member and AE's enums are numbers; the fake has neither until given them.
+    (prop.staticValue as any).justification = 7413;
+    G.ParagraphJustification = { LEFT_JUSTIFY: 7413, RIGHT_JUSTIFY: 7414, CENTER_JUSTIFY: 7415 };
+    const bad = [
+      { layer: { id: solid.id }, path: opacity, value: 50 },
+      { layer: { id: text.id }, path: textPath, value: { text: "x", justification: "middle" } },
+    ];
+    expect(A.batchValidate({ comp_id: comp.id, ops: bad }).error).toContain("Op 2: value.justification must be one of left, center, right");
+    expect(() => A.batchSet({ comp_id: comp.id, ops: bad, expect: GUARD })).toThrow(/must be one of/);
+    expect(undo.begun).toBe(0);
+    const r = A.batchSet({ comp_id: comp.id, ops: [{ layer: { id: text.id }, path: textPath, value: { text: "x", justification: "center" } }], expect: GUARD });
+    expect(r).toMatchObject({ done: 1 });
+    expect(r.failed_at).toBeUndefined();
+    expect(prop.staticValue).toMatchObject({ text: "x", justification: 7415 });
   });
 
   it("validates path vertex counts and fonts up front, as setProperty would", () => {

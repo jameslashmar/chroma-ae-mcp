@@ -723,6 +723,11 @@
             fail("bad_args", "Op " + n + ": " + values[i].what + ": font \"" + v.font + "\" is not available. " + (fr.reason ? fr.reason + " " : "") + "Pick an installed font, or pass allow_substitute: true to write the name as it is (After Effects then substitutes).");
           }
         }
+        // Enum fields by name (justification and the like): a name setProperty would refuse half way through the
+        // undo group refuses the batch here instead, before anything is written.
+        if (v && typeof v === "object" && typeof A.textEnumPlan === "function") {
+          A.textEnumPlan(prop.value, v, "Op " + n + ": " + values[i].what);
+        }
       }
       if (vt === PropertyValueType.SHAPE) {
         // The core builder throws a clear message for a bad vertex list; the Shape is thrown away here.

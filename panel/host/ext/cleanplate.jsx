@@ -687,7 +687,10 @@
     var source = args.source;
     var i;
     var pa = Number(comp.pixelAspect);
-    if (pa > 0 && Math.abs(pa - 1) > 0.000001) fail("bad_args", "The comp's pixel aspect is " + pa + ", not 1.");
+    var nonSquare = pa > 0 && Math.abs(pa - 1) > 0.000001;
+    // A clone in a comp of non-square pixels: its pin and the mask keys are comp pixels when the plate's own pixels
+    // are (its source has the comp's pixel aspect, and it is not rotated: AE rotates in square pixels).
+    if (nonSquare && (args.any_pixel_aspect !== true || source !== "clone_offset")) fail("bad_args", "The comp's pixel aspect is " + pa + ", not 1" + (source === "clone_offset" ? "." : ": only a clone_offset works in it."));
     if (source !== "freeze" && source !== "still" && source !== "clone_offset") fail("bad_args", "Unknown source \"" + source + "\"");
     if (!isNum(args.ref_time) || args.ref_time < 0) fail("bad_args", "ref_time must be a number of seconds");
     var refTime = args.ref_time;
@@ -695,6 +698,17 @@
     var what = "Plate \"" + plate.name + "\"";
     if (plate.locked === true) fail("bad_args", what + " is locked");
     if (isThreeD(plate)) fail("bad_args", what + " is a 3D layer; the patch tools work in 2D only");
+    if (nonSquare) {
+      var ppa = null;
+      try {
+        ppa = plate.source ? Number(plate.source.pixelAspect) : null;
+      } catch (ePpa) {
+        ppa = null;
+      }
+      if (ppa === null || !(Math.abs(ppa - pa) <= 0.000001)) fail("bad_args", what + "'s pixel aspect is " + ppa + ", the comp's " + pa + ": its pixels are not the comp's, so the clone's pin cannot be worked out in them.");
+      var rot = child(plate.property("ADBE Transform Group"), "ADBE Rotate Z");
+      if (rot && Math.abs(Number(rot.valueAtTime(refTime, false))) > 0.000001) fail("bad_args", what + " is rotated in a comp of non-square pixels (AE rotates in square pixels).");
+    }
     if (source !== "still" && plate.parent) fail("bad_args", what + " has a parent; use source 'still'");
     if (source !== "still" && positionSeparated(plate)) fail("bad_args", what + " has separated Position dimensions (X and Y Position); join them first, or use source 'still'");
     var name = args.name;

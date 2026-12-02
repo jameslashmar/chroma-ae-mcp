@@ -1693,7 +1693,7 @@ describe("mattesGarbageApply matte layer switches (host)", () => {
 /** The object shape under a chain of refinements. */
 const shapeOf = (schema: any): any => {
   let s = schema;
-  while (s._def.schema) s = s._def.schema;
+  while (s.def?.type === "pipe") s = s.def.in;
   return s.shape;
 };
 

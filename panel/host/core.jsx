@@ -1,4 +1,7 @@
-// core.jsx: the __chromaAe host library, loaded once per AE session by panel/client/main.js.
+// core.jsx: the __chromaAe host library, loaded by the service's boot script
+// (panel/client/common.js buildBootScript). ExtendScript keeps __chromaAe across a
+// reload of the service page; the boot evaluates this file again when it changed on
+// disk, clearing __chromaAe first so the guard below does not skip the new copy.
 //
 // Rules (see SPEC.md and reference/engine-room/docs/fragile-areas-ae.md):
 // - ES3 only. No chained ternaries: ExtendScript parses them left-associatively.
@@ -183,6 +186,36 @@
     } finally {
       undoDepth = 0;
       app.endUndoGroup();
+    }
+  };
+
+  // ---------- linear keys ----------
+
+  // Keys set by script take the default interpolation, linear in time (measured on AE 26.2.1). Setting it again on
+  // every key costs a change a key, and in a heavy project After Effects stalled on thousands of changes in one
+  // script, its CPU idle (the HD plates, 2026-12-01), so writers leave keys alone that are linear already.
+
+  function keyLinear(prop, k) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    try {
+      return prop.keyInInterpolationType(k) === lin && prop.keyOutInterpolationType(k) === lin;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // True when keys first..last are linear in and out, judged by the first, middle and last: the keys one
+  // setValuesAtTimes made share their interpolation.
+  A.keysLinearAt = function (prop, first, last) {
+    if (!(last >= first)) return true;
+    return keyLinear(prop, first) && keyLinear(prop, Math.floor((first + last) / 2)) && keyLinear(prop, last);
+  };
+
+  // Makes keys first..last linear in and out, reading each and changing only those that are not.
+  A.linearizeKeys = function (prop, first, last) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    for (var k = first; k <= last; k++) {
+      if (!keyLinear(prop, k)) prop.setInterpolationTypeAtKey(k, lin, lin);
     }
   };
 
@@ -746,6 +779,10 @@
   //                                        -> {supported: true|false|null, missing, checked, truncated, scripts, suggested_default}
   //   A.textDocSerialise(doc, {full})      -> the TextDocument as plain data; {full:false} is the five fields core has
   //                                        always returned, {full:true} adds every attribute AE gives, with `mixed`.
+  //                                        Enum fields (justification, fontCapsOption, ...) are given by name.
+  //   A.textEnumName(field, value)         -> the name of a TextDocument enum value ("center"), or String(value).
+  //   A.textEnumPlan(doc, value, what)     -> [{field, value}]: AE's values for the enum fields of a Source Text
+  //                                        value given by name; throws bad_args on a name or member it lacks.
   //   A.propMeta(prop)                     -> what the property accepts (value type, units, min, max, ...).
   //   A.toShapeValue(spec) / A.serialiseShape(shape) / A.serialiseMarker(marker) / A.toMarkerValue(spec)
   //
@@ -1309,11 +1346,101 @@
 
   // ----- TextDocument -----
 
-  var TEXT_ENUM_FIELDS = {
-    justification: true, fontCapsOption: true, fontBaselineOption: true, autoKernType: true, lineJoinType: true, digitSet: true,
-    direction: true, baselineDirection: true, lineOrientation: true, leadingType: true, composerEngine: true,
-    boxVerticalAlignment: true, boxAutoFitPolicy: true, boxFirstBaselineAlignment: true
+  // One name table for the TextDocument enum fields, used both ways: a Source Text write (setProperty, and so
+  // ae_batch_set) takes these names, and the read-back (textDocSerialise) gives them, so a receipt compares a
+  // name with a name. AE reads every one of these back as a number (CENTER_JUSTIFY is 7415), which never
+  // matched the name that was written (issue #27). The names are the ones ae_set_text takes and reads back.
+  // A value the table does not name (or an AE without the enum) reads back as String(value), as before.
+  // field: { en: the enum's global object, the first one this AE has; opts: [[name, constant], ...] }
+  var TEXT_ENUMS = {
+    justification: { en: ["ParagraphJustification"], opts: [["left", "LEFT_JUSTIFY"], ["center", "CENTER_JUSTIFY"], ["right", "RIGHT_JUSTIFY"], ["full_left", "FULL_JUSTIFY_LASTLINE_LEFT"], ["full_center", "FULL_JUSTIFY_LASTLINE_CENTER"], ["full_right", "FULL_JUSTIFY_LASTLINE_RIGHT"], ["full", "FULL_JUSTIFY_LASTLINE_FULL"]] },
+    fontCapsOption: { en: ["FontCapsOption"], opts: [["normal", "FONT_NORMAL_CAPS"], ["small", "FONT_SMALL_CAPS"], ["all", "FONT_ALL_CAPS"], ["all_small", "FONT_ALL_SMALL_CAPS"]] },
+    fontBaselineOption: { en: ["FontBaselineOption"], opts: [["normal", "FONT_NORMAL_BASELINE"], ["superscript", "FONT_FAUXED_SUPERSCRIPT"], ["subscript", "FONT_FAUXED_SUBSCRIPT"]] },
+    autoKernType: { en: ["AutoKernType"], opts: [["metrics", "METRIC_KERN"], ["optical", "OPTICAL_KERN"], ["none", "NO_AUTO_KERN"]] },
+    lineJoinType: { en: ["LineJoinType"], opts: [["miter", "LINE_JOIN_MITER"], ["round", "LINE_JOIN_ROUND"], ["bevel", "LINE_JOIN_BEVEL"]] },
+    digitSet: { en: ["DigitSet"], opts: [["default_digits", "DEFAULT_DIGITS"], ["arabic_digits", "ARABIC_DIGITS"], ["hindi_digits", "HINDI_DIGITS"], ["farsi_digits", "FARSI_DIGITS"], ["arabic_digits_rtl", "ARABIC_DIGITS_RTL"]] },
+    direction: { en: ["ParagraphDirection", "Direction", "TextDirection"], opts: [["ltr", "DIRECTION_LEFT_TO_RIGHT"], ["rtl", "DIRECTION_RIGHT_TO_LEFT"]] },
+    baselineDirection: { en: ["BaselineDirection"], opts: [["baseline_western", "BASELINE_WESTERN"], ["baseline_vertical_rotated", "BASELINE_VERTICAL_ROTATED"], ["baseline_vertical_cross_stream", "BASELINE_VERTICAL_CROSS_STREAM"]] },
+    lineOrientation: { en: ["LineOrientation"], opts: [["horizontal", "HORIZONTAL"], ["vertical_rtl", "VERTICAL_RIGHT_TO_LEFT"], ["vertical_ltr", "VERTICAL_LEFT_TO_RIGHT"]] },
+    leadingType: { en: ["LeadingType"], opts: [["roman", "ROMAN_LEADING_TYPE"], ["japanese", "JAPANESE_LEADING_TYPE"]] },
+    composerEngine: { en: ["ComposerEngine"], opts: [["universal", "UNIVERSAL_TYPE_ENGINE"], ["latin_cjk_engine", "LATIN_CJK_ENGINE"]] },
+    boxVerticalAlignment: { en: ["BoxVerticalAlignment"], opts: [["top", "TOP"], ["center", "CENTER"], ["bottom", "BOTTOM"], ["justify", "JUSTIFY"]] },
+    boxAutoFitPolicy: { en: ["BoxAutoFitPolicy"], opts: [["none", "NONE"], ["height_cursor", "HEIGHT_CURSOR"], ["height_precise", "HEIGHT_PRECISE_BOUNDS"], ["height_baseline", "HEIGHT_BASELINE"]] },
+    boxFirstBaselineAlignment: { en: ["BoxFirstBaselineAlignment"], opts: [["ascent", "ASCENT"], ["cap_height", "CAP_HEIGHT"], ["em_box", "EM_BOX"], ["leading", "LEADING"], ["legacy_metric", "LEGACY_METRIC"], ["minimum_value_asian", "MINIMUM_VALUE_ASIAN"], ["minimum_value_roman", "MINIMUM_VALUE_ROMAN"], ["x_height", "X_HEIGHT"]] }
   };
+
+  function isTextEnumField(name) {
+    return TEXT_ENUMS.hasOwnProperty(name);
+  }
+
+  function textEnumObject(field) {
+    var spec = TEXT_ENUMS[field];
+    for (var i = 0; i < spec.en.length; i++) {
+      var en = null;
+      try { en = $.global[spec.en[i]]; } catch (e) { en = null; }
+      if (en !== null && en !== undefined) return en;
+    }
+    return null;
+  }
+
+  // The table's name for an enum value AE read back, or String(v) when the table or this AE does not name it.
+  function textEnumName(field, v) {
+    if (v === undefined || v === null || !isTextEnumField(field)) return String(v);
+    var en = textEnumObject(field);
+    if (en === null) return String(v);
+    var opts = TEXT_ENUMS[field].opts;
+    for (var i = 0; i < opts.length; i++) {
+      var c;
+      try { c = en[opts[i][1]]; } catch (e) { c = undefined; }
+      if (c !== undefined && c === v) return opts[i][0];
+    }
+    return String(v);
+  }
+  A.textEnumName = textEnumName;
+
+  // AE's values for the enum fields of a Source Text value given as an object, from the table's names:
+  // [{ field, value }]. Refuses (bad_args, so before any undo group) a name the table does not have, a field
+  // this AE's TextDocument lacks and a constant this AE does not have. doc is the property's current document,
+  // only read to see which fields this AE has.
+  function textEnumPlan(doc, v, what) {
+    var plan = [];
+    if (!v || typeof v !== "object" || isArray(v)) return plan;
+    for (var field in TEXT_ENUMS) {
+      if (!isTextEnumField(field)) continue;
+      var name = v[field];
+      if (name === undefined || name === null) continue;
+      var opts = TEXT_ENUMS[field].opts;
+      var names = [];
+      var idx = -1;
+      for (var i = 0; i < opts.length; i++) {
+        names.push(opts[i][0]);
+        if (opts[i][0] === name) idx = i;
+      }
+      if (idx < 0) {
+        var got = "";
+        if (typeof name === "string") got = ", got \"" + name + "\"";
+        else got = ", got " + String(name);
+        fail("bad_args", what + "." + field + " must be one of " + names.join(", ") + got + "; nothing was written.", { expected: names, actual: name });
+      }
+      var present = false;
+      try { present = (field in doc); } catch (e1) { present = false; }
+      if (!present) {
+        try { present = doc[field] !== undefined; } catch (e2) { present = false; }
+      }
+      if (!present) fail("bad_args", what + "." + field + ": this After Effects' TextDocument has no " + field + " (it needs a later version); nothing was written.");
+      var en = textEnumObject(field);
+      var val;
+      if (en !== null) {
+        try { val = en[opts[idx][1]]; } catch (e3) { val = undefined; }
+      }
+      if (val === undefined) {
+        fail("bad_args", what + "." + field + ": " + TEXT_ENUMS[field].en[0] + "." + opts[idx][1] + " is not in this After Effects; nothing was written.");
+      }
+      plan.push({ field: field, value: val });
+    }
+    return plan;
+  }
+  A.textEnumPlan = textEnumPlan;
 
   var TEXT_FULL_FIELDS = [
     "applyFill", "applyStroke", "strokeWidth", "tracking", "leading", "fontCapsOption", "fontBaselineOption",
@@ -1326,7 +1453,7 @@
 
   function textField(doc, name) {
     var v = doc[name];
-    if (TEXT_ENUM_FIELDS[name] === true && v !== undefined && v !== null) return String(v);
+    if (isTextEnumField(name) && v !== undefined && v !== null) return textEnumName(name, v);
     if (isArray(v)) return serialiseValue(v);
     return v;
   }
@@ -1338,7 +1465,7 @@
     try { td.font = doc.font; } catch (e1) {}
     try { td.fontSize = doc.fontSize; } catch (e2) {}
     try { td.fillColor = doc.fillColor; } catch (e3) {}
-    try { td.justification = String(doc.justification); } catch (e4) {}
+    try { td.justification = textEnumName("justification", doc.justification); } catch (e4) {}
     if (!full) return td;
 
     var mixed = [];
@@ -1711,7 +1838,9 @@
 
   // ---------- writes ----------
 
-  function toPropValue(p, v) {
+  // what names the value in refusals ("value", "keyframes[2].value"). Everything here that can refuse runs before
+  // the undo group: setProperty builds every value first.
+  function toPropValue(p, v, what) {
     var vt = null;
     try { vt = p.propertyValueType; } catch (e0) {}
     if (vt === PropertyValueType.SHAPE && v && typeof v === "object" && !(typeof Shape !== "undefined" && v instanceof Shape)) {
@@ -1729,10 +1858,13 @@
       return doc;
     }
     if (v && typeof v === "object") {
+      var enums = textEnumPlan(doc, v, what);
       if (v.text !== undefined) doc.text = v.text;
       if (v.fontSize !== undefined) doc.fontSize = v.fontSize;
       if (v.font !== undefined) doc.font = v.font;
       if (v.fillColor !== undefined) doc.fillColor = v.fillColor;
+      // Enum fields (justification and the like) by name, after the text and font, as ae_set_text writes them.
+      for (var i = 0; i < enums.length; i++) doc[enums[i].field] = enums[i].value;
       return doc;
     }
     return v;
@@ -1851,13 +1983,13 @@
         if (typeof kf.time !== "number" || isNaN(kf.time)) fail("bad_args", "keyframes[" + i + "].time must be a number of seconds.");
         checkNumericValue(p, kf.value, "keyframes[" + i + "].value");
         checkTextFont(p, kf.value, args);
-        preparedKeys.push(toPropValue(p, kf.value));
+        preparedKeys.push(toPropValue(p, kf.value, "keyframes[" + i + "].value"));
       }
     }
     if (hasValue) {
       checkNumericValue(p, args.value, "value");
       checkTextFont(p, args.value, args);
-      preparedValue = toPropValue(p, args.value);
+      preparedValue = toPropValue(p, args.value, "value");
     }
     if (vt === PropertyValueType.SHAPE && (hasKeys || hasValue)) {
       var fresh = [];
@@ -2007,7 +2139,14 @@
     var dir = f.parent;
     if (dir && !dir.exists) dir.create();
     c.saveFrameToPng(t, f);
-    return { path: f.fsName, time: t, width: c.width, height: c.height };
+    // At 32 bpc the PNG holds a tenth of each colour channel: the server restores it (tools/frame-depth.ts).
+    var bpc = null;
+    try {
+      bpc = app.project.bitsPerChannel;
+    } catch (eBpc) {
+      bpc = null;
+    }
+    return { path: f.fsName, time: t, width: c.width, height: c.height, bpc: bpc };
   };
 
   // Throws template_not_found when `owner.templates` (a render queue item's or an output module's) lacks

@@ -20,6 +20,7 @@ import { autoCheckpoint, verifyTargetGuard } from "./mutate.js";
 import { preflightRefusal, runPreflightGate } from "./ext/preflight.js";
 import { followQueue } from "./ext/rqfollow.js";
 import { captureCompFrame } from "./ext/frames.js";
+import { bpcOf, RANGE_RESTORED_NOTE, restoreFloatGrab } from "./frame-depth.js";
 import {
   MAX_SAVE_FRAMES,
   checkSaveFolder,
@@ -40,7 +41,6 @@ export const AeSnapshotFrameSchema = z.object({
     .number()
     .gt(0)
     .max(1)
-    .default(0.5)
     .optional()
     .describe(
       "Size of the returned PNG as a fraction of the comp (default 0.5). AE always renders at full resolution (changing the comp's resolution would put steps on the user's undo stack); the server shrinks the PNG afterwards and keeps the full-size file as `full_path`."
@@ -331,7 +331,8 @@ function snapshotOutput(
   fullPath: string,
   check: { size: number; mtimeMs: number },
   scale: number,
-  maxSize: number | undefined
+  maxSize: number | undefined,
+  hostResult?: unknown
 ): {
   path: string;
   full_path: string;
@@ -339,7 +340,9 @@ function snapshotOutput(
   mtimeMs: number;
   width: number;
   height: number;
+  range_restored?: string;
 } {
+  const restored = restoreFloatGrab(fullPath, bpcOf(hostResult));
   const copy = writeScaledCopy(fullPath, fullPath.replace(/\.png$/i, "_small.png"), {
     scale,
     maxSize,
@@ -351,6 +354,7 @@ function snapshotOutput(
     mtimeMs: check.mtimeMs,
     width: copy.width,
     height: copy.height,
+    ...(restored ? { range_restored: RANGE_RESTORED_NOTE } : {}),
   };
 }
 
@@ -494,7 +498,7 @@ export const renderTools: ToolDefinition<any>[] = [
             if (check1.fresh) {
               return {
                 ok: true,
-                ...snapshotOutput(pngPath1, check1, scale, args.max_size),
+                ...snapshotOutput(pngPath1, check1, scale, args.max_size, resp1.result),
                 comp_id: args.comp_id,
                 // snapshotFrame clamps time to the comp's duration; report what was
                 // actually rendered when the host tells us, not the raw request.
@@ -513,7 +517,7 @@ export const renderTools: ToolDefinition<any>[] = [
               if (late1.fresh) {
                 return {
                   ok: true,
-                  ...snapshotOutput(pngPath1, late1, scale, args.max_size),
+                  ...snapshotOutput(pngPath1, late1, scale, args.max_size, resp1.result),
                   comp_id: args.comp_id,
                   time: (resp1.result?.time as number | undefined) ?? time,
                   scale,
@@ -570,7 +574,7 @@ export const renderTools: ToolDefinition<any>[] = [
             if (check2.fresh) {
               return {
                 ok: true,
-                ...snapshotOutput(pngPath2, check2, scale, args.max_size),
+                ...snapshotOutput(pngPath2, check2, scale, args.max_size, resp2.result),
                 comp_id: args.comp_id,
                 time: (resp2.result?.time as number | undefined) ?? nudgedTime,
                 scale,
@@ -594,7 +598,7 @@ export const renderTools: ToolDefinition<any>[] = [
               if (late.fresh) {
                 return {
                   ok: true,
-                  ...snapshotOutput(x.p, late, scale, args.max_size),
+                  ...snapshotOutput(x.p, late, scale, args.max_size, x.resp.result),
                   comp_id: args.comp_id,
                   time: (x.resp.result?.time as number | undefined) ?? x.t,
                   scale,

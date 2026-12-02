@@ -40,7 +40,7 @@ server/            TypeScript MCP server (Node 20+, ESM, @modelcontextprotocol/s
 panel/             CEP 12 extension, id london.chroma.aemcp, a small visible panel (status + log)
   CSXS/manifest.xml  AE (AEFT) [25.0,99.9], CEP 12, --enable-nodejs, --mixed-context
   client/index.html, client/main.js, client/style.css
-  host/core.jsx      the __chromaAe host library (loaded once at panel start)
+  host/core.jsx      the __chromaAe host library (loaded at service start, and again when the file changed)
 scripts/
   install-dev.ps1    junctions panel/ into %APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp and sets
                      HKCU\Software\Adobe\CSXS.12 PlayerDebugMode=1

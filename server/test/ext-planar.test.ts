@@ -20,6 +20,7 @@ import {
   layerSampleOf,
   loadTrack,
   MultiTracker,
+  VerifiedPoints,
   planarTools,
   platesFolderFor,
   regionLongerSide,
@@ -40,8 +41,9 @@ import {
 } from "../src/tools/ext/planar.js";
 import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { installSessionTracking, resetSessionTracking } from "../src/tools/ext/session.js";
+import { RegionAligner } from "../src/tools/ext/region-track.js";
 import { toGray } from "../src/tools/ext/track.js";
-import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyType, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
+import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, keyChanges, keyDefaults, loadHost, PropertyType, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
 // The track store and the frame folder live under the data dir: keep them out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-planar-"));
@@ -383,6 +385,12 @@ describe("helpers other groups share", () => {
       const t = createRenderBudget({ maxRenders: 100, maxSeconds: 5 });
       vi.setSystemTime(Date.now() + 6000);
       expect(t.exhausted()).toBe(true);
+      // Time spent on work with a budget of its own is left out of this one.
+      const e = createRenderBudget({ maxRenders: 100, maxSeconds: 5 });
+      vi.setSystemTime(Date.now() + 60_000);
+      e.exclude(58_000);
+      expect(e.exhausted()).toBe(false);
+      expect(e.used.seconds).toBe(2);
     } finally {
       vi.useRealTimers();
     }
@@ -456,6 +464,24 @@ describe("the track store", () => {
     expect(tracksDir().startsWith(dataDir)).toBe(true);
     expect(loadTrack("trk_store_1")?.ref_points).toEqual([[1, 2]]);
     expect(fs.readdirSync(tracksDir()).some((n) => n.endsWith(".tmp"))).toBe(false);
+  });
+
+  it("keeps the 500 tracks used most recently: a track read again outlives newer ones never read", () => {
+    const dir = tracksDir();
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n), { force: true });
+    // 500 stored, oldest first (their times set apart), then the oldest is read: it is in use.
+    const base = Date.now() / 1000 - 10000;
+    for (let i = 0; i < 500; i++) {
+      const f = saveTrack(mk(`trk_lru_${i}`));
+      fs.utimesSync(f, base + i, base + i);
+    }
+    expect(loadTrack("trk_lru_0")).not.toBeNull();
+    // One more saved: the least recently used goes (trk_lru_1), not the one just read.
+    saveTrack(mk("trk_lru_new"));
+    expect(fs.existsSync(path.join(dir, "trk_lru_0.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "trk_lru_1.json"))).toBe(false);
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith(".json")).length).toBe(500);
   });
 
   it("refuses ids that could leave the folder, and files that are not tracks", () => {
@@ -703,9 +729,12 @@ interface Call {
 }
 
 const COPY_ID = 900;
+const MATTE_COPY_ID = 950;
 
 interface AeOpts {
   comp?: Record<string, unknown>;
+  /** The frame each render returns (default: the textured plane at frame k). */
+  frame?: (k: number) => PNG;
   failRenders?: boolean;
   failRendersOnCopy?: boolean;
   failEnd?: boolean;
@@ -718,6 +747,10 @@ interface AeOpts {
   refPin?: Record<"ul" | "ur" | "ll" | "lr", number[]>;
   /** planarItemExists answers true: the copy is still there after its removal. */
   copyStays?: boolean;
+  /** A holdout matte: the copy that shows layer id 300 renders this instead of `frame`. */
+  matte?: (k: number) => PNG;
+  /** The comp's pixel aspect (default 1). */
+  pixelAspect?: number;
 }
 
 function fakeAe(opts: AeOpts = {}) {
@@ -742,7 +775,7 @@ function fakeAe(opts: AeOpts = {}) {
           name: "Main",
           width: W,
           height: H,
-          pixel_aspect: 1,
+          pixel_aspect: opts.pixelAspect ?? 1,
           fps: 10,
           frame_duration: 0.1,
           duration: 1,
@@ -758,10 +791,13 @@ function fakeAe(opts: AeOpts = {}) {
         if (opts.failRenders || (opts.failRendersOnCopy && args.comp_id === COPY_ID)) throw new Error("render failed");
         const k = Math.round(args.time * 10);
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-        fs.writeFileSync(args.output_path, PNG.sync.write(frameAtK(k)));
+        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === MATTE_COPY_ID && opts.matte ? opts.matte(k) : (opts.frame ?? frameAtK)(k)));
         return ok({ path: args.output_path, time: args.time });
       }
-      if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
+      if (fn === "planarIsolateBegin") {
+        const matteCopy = (args.show_layers ?? []).some((l: any) => l.id === 300);
+        return ok({ copy_id: matteCopy ? MATTE_COPY_ID : COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
+      }
       if (fn === "planarIsolateEnd") {
         if (opts.failEnd) throw new Error("item is locked");
         return ok({ removed: true, copy_id: COPY_ID });
@@ -860,6 +896,11 @@ describe("ae_track_multi", () => {
     expect(out.directions.forward.stop.reason).toBe("end");
     expect(out.directions.backward.stop.reason).toBe("end");
     expect(fs.existsSync(out.preview_path)).toBe(true);
+    // Nothing was flagged: the close-ups show the frames round the one whose corners moved most, rendered again.
+    expect(out.path_check.frames_flagged).toBe(0);
+    expect(fs.existsSync(out.jump_preview_path)).toBe(true);
+    expect(out.budget.preview_renders).toBeGreaterThanOrEqual(3);
+    expect(out.budget.preview_renders).toBeLessThanOrEqual(5);
     expect(fs.existsSync(out.track_path)).toBe(true);
     expect(out.frame_rows).toHaveLength(10);
     // Read-only: no write host was called, and the frames were rendered from the comp itself.
@@ -1016,10 +1057,10 @@ describe("ae_track_multi", () => {
     expect(out.frames).toBe(3);
   }, 30000);
 
-  it("refuses a comp with non-square pixels, a bad reference time, and too few usable points, before rendering", async () => {
+  it("tracks a comp with non-square pixels in its own pixels; refuses a bad reference time and too few usable points before rendering", async () => {
+    // AE renders a comp of wider pixels on its own pixel grid, so it is tracked like any other.
     const odd = fakeAe({ comp: { pixel_aspect: 2 } });
-    expect(await tool("ae_track_multi").handler(multi({}), odd.ctx)).toMatchObject({ ok: false, error: "refused" });
-    expect(odd.fns()).not.toContain("snapshotFrame");
+    expect(await tool("ae_track_multi").handler(multi({}), odd.ctx)).toMatchObject({ ok: true });
     const late = fakeAe();
     expect(await tool("ae_track_multi").handler(multi({ ref_time: 5 }), late.ctx)).toMatchObject({ ok: false, error: "bad_args" });
     expect(late.fns()).not.toContain("snapshotFrame");
@@ -1211,6 +1252,24 @@ describe("ae_track_apply", () => {
     expect(out.track_id).not.toBe("trk_apply_refit");
   });
 
+  it("non-square comp pixels: pins and nulls are written (the host checks the layer's pixels), a similarity on the transform is refused", async () => {
+    stored("trk_apply_par");
+    const pin = fakeAe({ pixelAspect: 1.5 });
+    const out = (await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "corner_pin", layer: { index: 1 }, expect: expectArg }), pin.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(pin.calls.filter((c) => c.fn === "planarLayerSpace").every((c) => c.args.any_pixel_aspect === true)).toBe(true);
+    expect(pin.calls.find((c) => c.fn === "planarApply")!.args.any_pixel_aspect).toBe(true);
+    const tr = fakeAe({ pixelAspect: 1.5 });
+    const refused = (await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "transform", layer: { index: 1 }, expect: expectArg }), tr.ctx)) as Out;
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toMatch(/not square .*corner_pin or power_pin/);
+    expect(tr.fns()).not.toContain("planarApply");
+    // square pixels: the flag is not sent
+    const sq = fakeAe();
+    await tool("ae_track_apply").handler(AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: "trk_apply_par" }, mode: "corner_pin", layer: { index: 1 }, expect: expectArg }), sq.ctx);
+    expect(sq.calls.find((c) => c.fn === "planarApply")!.args.any_pixel_aspect).toBeUndefined();
+  });
+
   it("pins a layer: guard, read, write, separate read-back, and a receipt that matches", async () => {
     stored("trk_apply_pin");
     const { ctx, fns, calls } = fakeAe();
@@ -1362,7 +1421,8 @@ describe("ae_track_multi apply", () => {
 
 // ---------- planar.jsx under node:vm ----------
 
-const P2 = (name: string, matchName: string, v: number[]) => new FakeProperty(name, matchName, PropertyValueType.TwoD, v);
+/** A pin point: spatial, as AE's are (keys have a path between them). */
+const P2 = (name: string, matchName: string, v: number[]) => new FakeProperty(name, matchName, PropertyValueType.TwoD_SPATIAL, v, true);
 
 function decorate(g: any, fx: any) {
   Object.defineProperty(g, "propertyIndex", { get: () => fx.props.indexOf(g) + 1 });
@@ -1525,6 +1585,26 @@ describe("planar.jsx", () => {
     child.threeDLayer = false;
     parent.threeDLayer = true;
     expect(() => A.planarLayerSpace({ comp_id: comp.id, layer: { index: child.index, id: child.id }, times: [0] })).toThrow(/3D layer/);
+  });
+
+  it("in a comp of non-square pixels, gives the space only of a layer with the comp's pixels and no rotation", () => {
+    const { project, comp, layer } = scene();
+    const l = layer("Matte");
+    comp.pixelAspect = 1.5;
+    const { A } = loadHost(project, ["planar.jsx"]);
+    const ask = () => A.planarLayerSpace({ comp_id: comp.id, layer: { index: l.index, id: l.id }, times: [0, 1], any_pixel_aspect: true });
+    expect(() => A.planarLayerSpace({ comp_id: comp.id, layer: { index: l.index, id: l.id }, times: [0] })).toThrow(/pixel aspect/);
+    (l.source as any).pixelAspect = 1;
+    expect(ask).toThrow(/its pixels are not the comp's/);
+    (l.source as any).pixelAspect = 1.5;
+    expect(ask().samples.length).toBe(2);
+    (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
+    (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
+    expect(ask).toThrow(/rotated/);
+    // the write follows the read: any_pixel_aspect lets it through, without it the comp is refused
+    expect(() => A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], expect: GUARD })).toThrow(/pixel aspect/);
+    const out = A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], any_pixel_aspect: true, expect: GUARD });
+    expect(out.written.length).toBe(1);
   });
 
   describe("planarRead", () => {
@@ -1763,7 +1843,14 @@ describe("planar.jsx", () => {
       p.setSpatialContinuousAtKey = (k: number, v: boolean) => log.push(`ct${k}=${v}`);
       p.setSpatialTangentsAtKey = (k: number, a: number[], b: number[]) => log.push(`tg${k}=${a.join(",")}|${b.join(",")}`);
       const { A } = loadHost(project, ["planar.jsx"]);
-      A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0, 0.04], values: { position: [[1, 2], [3, 4]] } }], expect: GUARD });
+      // AE's own default (Auto Bezier): with "Default Spatial Interpolation to Linear" on, the keys come straight
+      // and are left alone (see "leaves pin keys alone").
+      keyDefaults.spatial = "auto";
+      try {
+        A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0, 0.04], values: { position: [[1, 2], [3, 4]] } }], expect: GUARD });
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
       const zeros = (n: number) => new Array(n).fill(0).join(",");
       const dims = (p.valueAtTime(0, false) as number[]).length;
       expect(log).toEqual(["ab1=false", "ct1=false", `tg1=${zeros(dims)}|${zeros(dims)}`, "ab2=false", "ct2=false", `tg2=${zeros(dims)}|${zeros(dims)}`]);
@@ -1879,6 +1966,53 @@ describe("planar.jsx", () => {
       expect(out.written[0].props[0].numKeys).toBe(3);
       expect(undo.begun).toBe(0);
       expect(() => A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times, values: { position: [[1, 2], [3, 4], [5, 6]] } }] })).toThrow(/already has/);
+    });
+
+    it("leaves pin keys alone that After Effects made straight, and straightens Auto Bezier ones", () => {
+      // AE 26.2.1 with "Default Spatial Interpolation to Linear" on: the keys come linear with zero tangents, and
+      // changing them again key by key is what stalled AE in a heavy project.
+      const { project, comp, layer } = scene();
+      const a = layer("A");
+      const b = layer("B");
+      withEffects(a, ["CC Power Pin"]);
+      withEffects(b, ["CC Power Pin"]);
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const write = (l: FakeLayer) => A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "power_pin", times, values: pinValues }] });
+      keyChanges.count = 0;
+      write(a);
+      expect(keyChanges.count).toBe(0);
+      keyDefaults.spatial = "auto";
+      try {
+        keyChanges.count = 0;
+        write(b);
+        expect(keyChanges.count).toBeGreaterThan(0);
+        const br = ((b.property("ADBE Effect Parade") as FakeGroup).property(1) as FakeGroup).property("Bottom Right") as FakeProperty;
+        for (let k = 1; k <= br.numKeys; k++) {
+          expect(br.keySpatialAutoBezier(k)).toBe(false);
+          expect(br.keyInSpatialTangent(k)).toEqual([0, 0]);
+          expect(br.keyOutSpatialTangent(k)).toEqual([0, 0]);
+          expect(br.keyInInterpolationType(k)).toBe(6612);
+        }
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
+    });
+
+    it("makes keys linear only where they are not: keysLinearAt and linearizeKeys", () => {
+      const { project, comp, layer } = scene();
+      const l = layer("Card");
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const p = pos(l);
+      p.setValuesAtTimes([0, 0.04, 0.08, 0.12], [[1, 1, 0], [2, 2, 0], [3, 3, 0], [4, 4, 0]]);
+      expect(A.keysLinearAt(p, 1, 4)).toBe(true);
+      p.setInterpolationTypeAtKey(2, 6613, 6613);
+      // Only the first, middle and last are read: a run one setValuesAtTimes made shares its interpolation.
+      expect(A.keysLinearAt(p, 1, 4)).toBe(false);
+      keyChanges.count = 0;
+      A.linearizeKeys(p, 1, 4);
+      expect(keyChanges.count).toBe(1);
+      expect(p.keyInInterpolationType(2)).toBe(6612);
+      expect(A.keysLinearAt(p, 3, 2)).toBe(true);
     });
 
     it("keys an existing CC Power Pin by its index and refuses one that is not a pin", () => {
@@ -2020,3 +2154,304 @@ describe("lens distortion seen through a track", () => {
     expect(lensCheck(t)).toBeNull();
   });
 });
+
+// ---------- region and screen tracks, and the surface check on points ----------
+
+/** Mean distance of a quad's corners under two motions, px. */
+const quadErr = (a: Mat3, b: Mat3, q: Vec2[]) => q.reduce((t, c) => t + Math.hypot((applyH(a, c) as Vec2)[0] - (applyH(b, c) as Vec2)[0], (applyH(a, c) as Vec2)[1] - (applyH(b, c) as Vec2)[1]), 0) / q.length;
+
+/** A green cut-out (circles) on the moving plane, its light scaled by `light`, a hand over its lower edge; 4x supersampled. */
+const CLOUD_C: Array<[number, number, number]> = [
+  [105, 75, 22],
+  [130, 68, 20],
+  [150, 85, 17],
+  [128, 98, 22],
+  [100, 96, 15],
+];
+function cloudFrame(k: number, o: { hand?: boolean; light?: number } = {}): PNG {
+  const inv = invertH(motion(k))!;
+  const png = new PNG({ width: W, height: H });
+  const light = o.light ?? 1;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          const px = x + 0.125 + sx * 0.25;
+          const py = y + 0.125 + sy * 0.25;
+          const p = applyH(inv, [px, py]) as Vec2;
+          const inC = CLOUD_C.some(([cx, cy, rr]) => (p[0] - cx) ** 2 + (p[1] - cy) ** 2 < rr * rr);
+          let c = inC ? [55 * light, 185 * light, 50 * light] : [120 + 30 * Math.sin(px * 0.2), 110 + 20 * Math.cos(py * 0.15), 95];
+          if (o.hand && px > 118 && px < 134 && py > 108) c = [210, 160, 130];
+          r += c[0];
+          g += c[1];
+          b += c[2];
+        }
+      }
+      const i = (y * W + x) * 4;
+      png.data[i] = Math.round(r / 16);
+      png.data[i + 1] = Math.round(g / 16);
+      png.data[i + 2] = Math.round(b / 16);
+      png.data[i + 3] = 255;
+    }
+  }
+  return png;
+}
+
+/** A green screen in a dark bezel on the moving plane (comp px), 4x supersampled. */
+const SCREEN_Q: Vec2[] = [[70, 45], [170, 45], [170, 115], [70, 115]];
+function greenFrame(k: number, hand = false): PNG {
+  const inv = invertH(motion(k))!;
+  const png = new PNG({ width: W, height: H });
+  const inQ = (q: Vec2[], p: Vec2) => p[0] >= q[0][0] && p[0] < q[1][0] && p[1] >= q[0][1] && p[1] < q[2][1];
+  const bezel: Vec2[] = [[60, 35], [180, 35], [180, 125], [60, 125]];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          const px = x + 0.125 + sx * 0.25;
+          const py = y + 0.125 + sy * 0.25;
+          const p = applyH(inv, [px, py]) as Vec2;
+          let c = inQ(SCREEN_Q, p) ? [50, 175, 55] : inQ(bezel, p) ? [25, 25, 28] : [140 + 30 * Math.sin(px * 0.2), 135, 120];
+          if (hand && px > 150 && px < 200 && py > 60 && py < 95) c = [210, 160, 130];
+          r += c[0];
+          g += c[1];
+          b += c[2];
+        }
+      }
+      const i = (y * W + x) * 4;
+      png.data[i] = Math.round(r / 16);
+      png.data[i + 1] = Math.round(g / 16);
+      png.data[i + 2] = Math.round(b / 16);
+      png.data[i + 3] = 255;
+    }
+  }
+  return png;
+}
+
+describe("ae_track_multi region, screen and the surface check", () => {
+  it("follows a region by its pixels, in perspective, and every frame is checked", async () => {
+    const { ctx } = fakeAe();
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, region: { area: { polygon: QUAD } }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.complete).toBe(true);
+    expect(out.model).toBe("perspective");
+    expect(out.frames_ok).toBe(10);
+    expect(out.surface_check.frames_failed).toBe(0);
+    expect(out.surface_check.ncc_min_ok).toBeGreaterThan(0.95);
+    // The quad's corners are the points; the motion is the plane's.
+    expect(out.points).toHaveLength(4);
+    const track = loadTrack(out.track_id)!;
+    for (const fr of track.frames) {
+      const k = Math.round(fr.time * 10);
+      const truth = mulH(motion(k), invertH(motion(5))!);
+      expect(quadErr(fr.H!, truth, QUAD)).toBeLessThan(0.1);
+    }
+    expect(out.notes.join(" ")).toMatch(/one flat surface/);
+  });
+
+  it("leaves what a holdout layer's matte covers out of the fit, rendered from its own copy of the comp", async () => {
+    // A block of the same kind of texture, moving the other way, over the lower right of the plane, and its matte.
+    const inBlock = (x: number, y: number) => x >= 130 && x < 190 && y >= 70 && y < 130;
+    const plate = (k: number) => {
+      const png = frameAtK(k);
+      const inv = invertH(motion(10 - k))!;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (!inBlock(x, y)) continue;
+          const p = applyH(inv, [x + 0.5, y + 0.5]) as Vec2;
+          const i = (y * W + x) * 4;
+          png.data[i] = png.data[i + 1] = png.data[i + 2] = Math.max(0, Math.min(255, Math.round(tex(p[0] + 37, p[1] - 23))));
+        }
+      }
+      return png;
+    };
+    const matte = () => {
+      const png = new PNG({ width: W, height: H });
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inBlock(x, y)) png.data.fill(255, (y * W + x) * 4, (y * W + x) * 4 + 4);
+      return png;
+    };
+    const layers = [
+      { index: 1, id: 100, name: "Plate" },
+      { index: 2, id: 300, name: "Hand matte" },
+    ];
+    const { ctx, calls } = fakeAe({ frame: plate, matte, layers });
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, region: { area: { polygon: QUAD } }, holdout_layers: [{ id: 300 }], expect: expectArg, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.complete).toBe(true);
+    expect(out.frames_ok).toBe(10);
+    const track = loadTrack(out.track_id)!;
+    for (const fr of track.frames) {
+      const k = Math.round(fr.time * 10);
+      expect(quadErr(fr.H!, mulH(motion(k), invertH(motion(5))!), QUAD)).toBeLessThan(0.15);
+    }
+    // Two copies: the matte alone, and the plate without it; both removed.
+    const begins = calls.filter((c) => c.fn === "planarIsolateBegin").map((c) => c.args.show_layers);
+    expect(begins).toEqual([[{ index: 2, id: 300 }], [{ index: 1, id: 100 }]]);
+    expect(calls.filter((c) => c.fn === "planarIsolateEnd")).toHaveLength(2);
+    expect(calls.filter((c) => c.fn === "snapshotFrame" && c.args.comp_id === MATTE_COPY_ID).length).toBeGreaterThanOrEqual(9);
+    expect(out.temp_comp).toEqual({ copy_removed: true });
+    expect(out.notes.join(" ")).toMatch(/2 temporary copies/);
+  }, 60000);
+
+  it("refuses holdout_layers without expect, and on a points track", async () => {
+    expect(AeTrackMultiSchema.safeParse({ comp_id: 1, region: { area: { polygon: QUAD } }, holdout_layers: [{ id: 300 }] }).success).toBe(false);
+    const { ctx } = fakeAe();
+    const out = (await tool("ae_track_multi").handler(multi({ holdout_layers: [{ id: 300 }], expect: expectArg }), ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/region, screen and outline/);
+  });
+
+  it("refuses a flat region with a way out", async () => {
+    const { ctx } = fakeAe({ frame: () => { const p = new PNG({ width: W, height: H }); p.data.fill(120); return p; } });
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, region: { area: { polygon: QUAD } }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/cannot be followed by its pixels.*points/);
+  });
+
+  it("follows a green screen by the whole screen and its rim, with a hand across one side", async () => {
+    const { ctx } = fakeAe({ frame: (k) => greenFrame(k, k >= 7) });
+    const rough = SCREEN_Q.map((p, i) => [p[0] + (i % 2 ? 2 : -2), p[1] + (i < 2 ? -2 : 2)]);
+    const at5 = rough.map((p) => applyH(motion(5), p as Vec2) as Vec2);
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, screen: { corners: at5 }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.frames_ok).toBe(10);
+    const truthAt5 = SCREEN_Q.map((p) => applyH(motion(5), p) as Vec2);
+    // The rough corners were snapped to the screen's edge.
+    out.points.forEach((p: any, i: number) => expect(Math.hypot(p.x - truthAt5[i][0], p.y - truthAt5[i][1])).toBeLessThan(0.3));
+    const track = loadTrack(out.track_id)!;
+    for (const fr of track.frames) {
+      const k = Math.round(fr.time * 10);
+      const truth = mulH(motion(k), invertH(motion(5))!);
+      expect(quadErr(fr.H!, truth, truthAt5)).toBeLessThan(0.3);
+    }
+  });
+
+  it("follows a green cut-out of any shape by its outline, through light changing on it and a hand on its edge", async () => {
+    const { ctx } = fakeAe({ frame: (k) => cloudFrame(k, { hand: k >= 7, light: 1 - 0.06 * Math.abs(k - 5) }) });
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { rect: [70, 35, 110, 98] } }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.complete).toBe(true);
+    expect(out.model).toBe("perspective");
+    expect(out.frames_ok).toBe(10);
+    // The quad written is the outline's bounding box at ref_time.
+    const box = [83, 48, 167, 120];
+    const got = out.points.map((p: any) => [p.x, p.y]);
+    expect(Math.abs(got[0][0] - box[0])).toBeLessThan(1);
+    expect(Math.abs(got[0][1] - box[1])).toBeLessThan(1);
+    expect(Math.abs(got[2][0] - box[2])).toBeLessThan(1);
+    expect(Math.abs(got[2][1] - box[3])).toBeLessThan(1);
+    const track = loadTrack(out.track_id)!;
+    const q = got as Vec2[];
+    for (const fr of track.frames) {
+      const k = Math.round(fr.time * 10);
+      expect(quadErr(fr.H!, mulH(motion(k), invertH(motion(5))!), q)).toBeLessThan(0.3);
+      if (k !== 5) expect(fr.inliers).toBeGreaterThan(40);
+    }
+    expect(out.notes.join(" ")).toMatch(/outline track fits/);
+    // The stored options carry what a continued call rebuilds from.
+    const o = track.tracking!.options as any;
+    expect(o.method).toBe("outline");
+    expect(o.area).toEqual({ rect: [70, 35, 110, 98] });
+    expect(o.screen_key.rgb[1]).toBeGreaterThan(150);
+    // ... and the outline it traced, for an insert's mask (ae_screen_replace shape "track").
+    expect(o.outline_ref.length).toBeGreaterThan(10);
+    for (const p of o.outline_ref) expect(Math.min(...CLOUD_C.map(([cx, cy, rr]) => Math.abs(Math.hypot(p[0] - cx, p[1] - cy) - rr)))).toBeLessThan(1.5);
+  }, 60000);
+
+  it("continues an outline track in chunks to the same result, and rebuilds it after a restart", async () => {
+    const frame = (k: number) => cloudFrame(k);
+    const area = { rect: [70, 35, 110, 98] };
+    const whole = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area }, preview: false }), fakeAe({ frame }).ctx)) as Out;
+    const a = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area }, preview: false, max_frames: 4 }), fakeAe({ frame }).ctx)) as Out;
+    expect(a.complete).toBe(false);
+    // A panel restart empties the cache: the outline is traced again from the reference frame.
+    vi.resetModules();
+    const fresh = await import("../src/tools/ext/planar.js");
+    const freshCtx = fakeAe({ frame });
+    let r = a;
+    while (r.ok && r.complete === false) r = (await fresh.planarTools[0].handler(fresh.AeTrackMultiSchema.parse({ comp_id: 1, continue_track_id: r.track_id, preview: false, max_frames: 4 }), freshCtx.ctx)) as Out;
+    expect(r.frames_ok).toBe(10);
+    const x = loadTrack(whole.track_id)!;
+    const y = loadTrack(r.track_id)!;
+    const q = x.tracking!.quad as Vec2[];
+    x.frames.forEach((f, i) => expect(quadErr(f.H!, y.frames[i].H!, q)).toBeLessThan(0.05));
+  }, 60000);
+
+  it("refuses an outline whose middle is not one colour, and one its area cuts", async () => {
+    const plain = fakeAe();
+    const bad = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { polygon: QUAD } }, preview: false }), plain.ctx)) as Out;
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toMatch(/not one saturated colour/);
+    const cut = fakeAe({ frame: (k) => cloudFrame(k) });
+    const out = (await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, outline: { area: { rect: [90, 35, 60, 98] } }, preview: false }), cut.ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/runs into the edge of the area/);
+    expect(AeTrackMultiSchema.safeParse({ comp_id: 1, outline: { area: { rect: [0, 0, 10, 10] } }, region: { area: { rect: [0, 0, 10, 10] } } }).success).toBe(false);
+  });
+
+  it("refuses a screen whose inside is not one colour", async () => {
+    const { ctx } = fakeAe();
+    const args = AeTrackMultiSchema.parse({ comp_id: 1, screen: { corners: QUAD }, preview: false });
+    const out = (await tool("ae_track_multi").handler(args, ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/not one saturated colour/);
+  });
+
+  it("never keys a frame that shows something else where the surface was", async () => {
+    const { ctx } = fakeAe({ frame: (k) => (k >= 7 ? frameAtKOther(k) : frameAtK(k)) });
+    const out = (await tool("ae_track_multi").handler(multi({ quad: QUAD, model: "perspective" }), ctx)) as Out;
+    expect(out.ok).toBe(true);
+    const track = loadTrack(out.track_id)!;
+    expect(track.frames.filter((fr) => fr.time >= 0.65).every((fr) => !fr.ok)).toBe(true);
+    expect(track.frames.filter((fr) => fr.time < 0.65 && fr.time > 0.05 && Math.abs(fr.time - 0.5) > 0.01).every((fr) => fr.ok && typeof fr.ncc === "number")).toBe(true);
+    expect(out.surface_check.frames_checked).toBeGreaterThan(0);
+  });
+
+  it("checks each solved points frame against the surface, and holds the last good motion when one fails", () => {
+    const ref = grayOf(5);
+    const mask = regionMask(W, H, 1, { polygon: QUAD }, [], 0);
+    const aligner = new RegionAligner(ref, mask);
+    // A stand-in point tracker that solves frame 6 right and the next ones 30 px off.
+    const right = mulH(motion(6), invertH(motion(5))!);
+    const wrong = mulH([1, 0, 30, 0, 1, 0, 0, 0, 1], right);
+    const fake: any = {
+      lastH: identityH(),
+      calls: 0,
+      step(_g: unknown, time: number) {
+        this.calls++;
+        const H = this.calls === 1 ? right : wrong;
+        this.lastH = H;
+        return { frame: { time, ok: true, H, points: [], confidence: [], rms_px: 0.1, inliers: 5 }, stop: null, lost: [], reacquired: [] };
+      },
+    };
+    const v = new VerifiedPoints(fake, aligner, 1, true, 3);
+    const a = v.step(grayOf(6), 0.6);
+    expect(a.frame!.ok).toBe(true);
+    expect(a.frame!.ncc).toBeGreaterThan(0.95);
+    const b = v.step(grayOf(6), 0.7);
+    expect(b.frame!.ok).toBe(false);
+    expect(b.frame!.H).toBeNull();
+    expect(b.frame!.note).toMatch(/^unverified/);
+    // The tracker's motion is put back to the last good frame's.
+    expect(quadErr(v.lastH, right, QUAD)).toBeLessThan(0.2);
+    // Three in a row stop the direction.
+    v.step(grayOf(6), 0.8);
+    expect(v.step(grayOf(6), 0.9).stop).toBe("lost");
+  });
+});
+
+/** Frame k drawn with other content than the plane (as when a person fills the surface). */
+function frameAtKOther(k: number): PNG {
+  return frameAtK(k, { other: true });
+}

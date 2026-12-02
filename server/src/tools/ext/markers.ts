@@ -44,7 +44,7 @@ const MarkerExtraFields = {
   cue_point_name: z.string().max(2000).optional().describe("Cue point name (legacy Flash cue points)."),
   event_cue_point: z.boolean().optional().describe("True for an event cue point, false for a navigation one."),
   params: z
-    .record(z.union([z.string().max(2000), z.number(), z.boolean()]))
+    .record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()]))
     .optional()
     .describe("Cue point parameters (name to value), set with MarkerValue.setParameters. Replaces the marker's parameters. At most 50."),
 };

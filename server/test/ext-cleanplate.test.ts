@@ -716,6 +716,17 @@ describe("ae_cleanplate_setup (build)", () => {
     expect(out.receipt.matches).toBe(true);
   }, 30000);
 
+  it("builds a clone in a comp of non-square pixels (the host checks the plate's), and says so", async () => {
+    const { ctx, calls } = fakeAe({ comp: { pixel_aspect: 1.5 } });
+    const out: any = await tool("ae_cleanplate_setup").handler(setupArgs({ source: "clone_offset", offset: { dx: 50 } }), ctx);
+    expect(out.ok).toBe(true);
+    expect(calls.find((c: any) => c.fn === "cleanplateBuild")!.args.any_pixel_aspect).toBe(true);
+    expect(out.notes.join(" ")).toMatch(/1.5 times as wide/);
+    const sq = fakeAe();
+    await tool("ae_cleanplate_setup").handler(setupArgs({ source: "clone_offset", offset: { dx: 50 } }), sq.ctx);
+    expect(sq.calls.find((c: any) => c.fn === "cleanplateBuild")!.args.any_pixel_aspect).toBeUndefined();
+  }, 30000);
+
   it("refuses before the write: locked, 3D, parented, missing time remap, bad holdout, bad track, odd pixels", async () => {
     const cases: Array<[AeOpts, Record<string, unknown>, RegExp]> = [
       [{ plate: { locked: true } }, {}, /locked/],
@@ -1406,6 +1417,24 @@ describe("cleanplate.jsx", () => {
     expect((clone3.transform("Opacity") as FakeProperty).expressionEnabled).toBe(false);
     expect((clone3.transform("Opacity") as FakeProperty).value).toBe(100);
     expect(o3.notes.join(" ")).toMatch(/Show Stabilized Plate/);
+  });
+
+  it("in a comp of non-square pixels builds only a clone, of a plate with the comp's pixels and no rotation", () => {
+    const s = scene();
+    s.comp.pixelAspect = 1.5;
+    (s.plate.source as any).pixelAspect = 1.5;
+    const h = loadHost(s.project, ["planar.jsx", "cleanplate.jsx"]);
+    const clone = { source: "clone_offset", clone: { frames: 0, static_shift: [-60, 0], position: null } };
+    expect(() => h.A.cleanplateBuild(buildArgs(s, { any_pixel_aspect: true }))).toThrow(/only a clone_offset/);
+    expect(() => h.A.cleanplateBuild(buildArgs(s, clone))).toThrow(/pixel aspect is 1.5/);
+    (s.plate.source as any).pixelAspect = 1;
+    expect(() => h.A.cleanplateBuild(buildArgs(s, { ...clone, any_pixel_aspect: true }))).toThrow(/its pixels are not the comp's/);
+    (s.plate.source as any).pixelAspect = 1.5;
+    (s.plate.transform("ADBE Rotate Z") as FakeProperty).setValue(5);
+    expect(() => h.A.cleanplateBuild(buildArgs(s, { ...clone, any_pixel_aspect: true }))).toThrow(/rotated/);
+    (s.plate.transform("ADBE Rotate Z") as FakeProperty).setValue(0);
+    const out = h.A.cleanplateBuild(buildArgs(s, { ...clone, any_pixel_aspect: true }));
+    expect(out.patch_comp.id).toBeGreaterThan(0);
   });
 
   it("resets a precomp layer whose matrix is the identity but whose anchor and position are not at the comp centre", () => {

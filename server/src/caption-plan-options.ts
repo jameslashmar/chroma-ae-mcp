@@ -61,7 +61,7 @@ export const PlanOptionFields = {
     .optional()
     .describe("How a speaker change shows: color (BBC order white, yellow, cyan, green per speaker), hyphen (two speakers in one caption, each line starting '- '), label ('NAME: ' at each change). Default none."),
   speaker_colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(1).max(16).optional().describe("Colours per speaker in order of first appearance instead of the BBC order."),
-  speaker_names: z.record(z.string().max(60)).optional().describe("Display names for speaker ids (e.g. {\"speaker_0\": \"ANNA\"}), for labels."),
+  speaker_names: z.record(z.string(), z.string().max(60)).optional().describe("Display names for speaker ids (e.g. {\"speaker_0\": \"ANNA\"}), for labels."),
   accessibility: z.boolean().optional().describe("Never use colour as the only cue: with speaker_style color, a label is added at each speaker change too. Default false."),
   sdh: SdhSchema.optional(),
 };

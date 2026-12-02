@@ -169,7 +169,11 @@
     try { td.strokeWidth = v.strokeWidth; } catch (e5) {}
     try { td.applyFill = v.applyFill; } catch (e6) {}
     try { td.applyStroke = v.applyStroke; } catch (e7) {}
-    try { td.justification = String(v.justification); } catch (e8) {}
+    try {
+      // By name ("center"), as core reads it back, when this panel's core.jsx has the table.
+      if (typeof A.textEnumName === "function") td.justification = A.textEnumName("justification", v.justification);
+      else td.justification = String(v.justification);
+    } catch (e8) {}
     try { td.tracking = v.tracking; } catch (e9) {}
     try { td.leading = v.leading; } catch (e10) {}
     try { td.baselineShift = v.baselineShift; } catch (e11) {}
