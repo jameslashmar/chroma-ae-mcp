@@ -53,7 +53,7 @@ describe("ae_brief", () => {
     expect(ALL_TOOLS.some((t) => t.name === "ae_taste")).toBe(true);
   });
 
-  it("keeps the brief next to the .aep", () => {
+  it("keeps the brief in Chroma/MCP in the .aep's folder", () => {
     expect(briefPath(path.join("C:", "jobs", "Shot 010.aep"))).toBe(path.join("C:", "jobs", "Chroma", "MCP", "Shot 010.brief.json"));
   });
 

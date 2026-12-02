@@ -70,9 +70,14 @@ const writeAudio = (dir: string, name = "talk.wav", bytes = "RIFFfakeaudiobytes"
 const engineWith = (status: number, body: string, seen: Seen[] = []) =>
   createElevenLabsEngine({ getKey: async () => KEY, request: fakeRequest(status, body, seen) });
 
-const noProject: ToolContext = { bridge: { callHost: async () => { throw new Error("no AE"); } } } as unknown as ToolContext;
+// Every context has its own temporary data dir: a transcript with no saved project goes to <data dir>/transcripts,
+// and no test may write into the real one.
+/** AE does not answer, so there is no project folder. */
+const noProject = (): ToolContext =>
+  ({ dataDir: tempDir("chroma-tr-data-"), bridge: { callHost: async () => { throw new Error("no AE"); } } }) as unknown as ToolContext;
 const withProject = (info: Record<string, unknown>, status?: Record<string, unknown>): ToolContext =>
   ({
+    dataDir: tempDir("chroma-tr-data-"),
     bridge: {
       callHost: async (fn: string) => {
         if (fn === "audioCompInfo") return { result: info };
@@ -102,7 +107,8 @@ describe("ae_transcribe with a file path", () => {
     const dir = tempDir("chroma-tr-");
     const seen: Seen[] = [];
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, JSON.stringify(SCRIBE), seen) } });
-    const out = await run(tools, { path: writeAudio(dir), language: "en", num_speakers: 2 }, noProject);
+    const ctx = noProject();
+    const out = await run(tools, { path: writeAudio(dir), language: "en", num_speakers: 2 }, ctx);
     expect(out).toMatchObject({
       ok: true,
       state: "done",
@@ -116,7 +122,9 @@ describe("ae_transcribe with a file path", () => {
       duration_s: 1.9,
       preview: "Hello there. Hi!",
     });
-    expect(out.transcript_path).toBe(path.join(dir, "talk.elevenlabs.json"));
+    // No project folder (AE did not answer): the data dir's transcripts/, not beside the source file.
+    expect(out.transcript_path).toBe(path.join(ctx.dataDir!, "transcripts", "talk.elevenlabs.json"));
+    expect(fs.readdirSync(dir)).toEqual(["talk.wav"]);
     expect(out.next).toContain("offset: 0");
     expect(JSON.parse(fs.readFileSync(out.transcript_path, "utf8"))).toEqual(SCRIBE);
 
@@ -137,7 +145,7 @@ describe("ae_transcribe with a file path", () => {
   it("writes JSON that parseTranscript reads into words with speakers", async () => {
     const dir = tempDir("chroma-tr-parse-");
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, JSON.stringify(SCRIBE)) } });
-    const out = await run(tools, { path: writeAudio(dir) }, noProject);
+    const out = await run(tools, { path: writeAudio(dir) }, noProject());
     const segs = parseTranscript(fs.readFileSync(out.transcript_path, "utf8"));
     const words = segs.flatMap((s) => s.words ?? []);
     expect(words.map((w) => w.text)).toEqual(["Hello", "there.", "Hi!"]);
@@ -148,15 +156,16 @@ describe("ae_transcribe with a file path", () => {
     const dir = tempDir("chroma-tr-name-");
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, JSON.stringify(SCRIBE)) } });
     const file = writeAudio(dir);
-    const a = await run(tools, { path: file }, noProject);
-    const b = await run(tools, { path: file }, noProject);
-    const c = await run(tools, { path: file }, noProject);
+    const ctx = noProject();
+    const a = await run(tools, { path: file }, ctx);
+    const b = await run(tools, { path: file }, ctx);
+    const c = await run(tools, { path: file }, ctx);
     expect(path.basename(a.transcript_path)).toBe("talk.elevenlabs.json");
     expect(path.basename(b.transcript_path)).toBe("talk 2.elevenlabs.json");
     expect(path.basename(c.transcript_path)).toBe("talk 3.elevenlabs.json");
     const custom = path.join(dir, "mine.json");
     fs.writeFileSync(custom, "keep");
-    const d = await run(tools, { path: file, out_path: custom }, noProject);
+    const d = await run(tools, { path: file, out_path: custom }, ctx);
     expect(path.basename(d.transcript_path)).toBe("mine 2.json");
     expect(fs.readFileSync(custom, "utf8")).toBe("keep");
   });
@@ -169,14 +178,25 @@ describe("ae_transcribe with a file path", () => {
     expect(out.transcript_path).toBe(path.join(dir, "Chroma", "MCP", "Job captions", "talk.elevenlabs.json"));
   });
 
+  it("with an unsaved project writes to transcripts/ in the data folder, never beside the source media", async () => {
+    const media = tempDir("chroma-tr-media-");
+    const file = writeAudio(media, "interview.wav");
+    const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, JSON.stringify(SCRIBE)) } });
+    const ctx = withProject({}, { project_path: "<unsaved>" });
+    const out = await run(tools, { path: file }, ctx);
+    expect(out).toMatchObject({ ok: true, state: "done", transcript_path: path.join(ctx.dataDir!, "transcripts", "interview.elevenlabs.json") });
+    expect(JSON.parse(fs.readFileSync(out.transcript_path, "utf8"))).toEqual(SCRIBE);
+    expect(fs.readdirSync(media)).toEqual(["interview.wav"]);
+  });
+
   it("refuses a missing file, a wrong extension and a file over the cap", async () => {
     const dir = tempDir("chroma-tr-bad-");
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, "{}") }, maxBytes: 10 });
-    expect(await run(tools, { path: path.join(dir, "nope.wav") }, noProject)).toMatchObject({ ok: false, error: "bad_path" });
+    expect(await run(tools, { path: path.join(dir, "nope.wav") }, noProject())).toMatchObject({ ok: false, error: "bad_path" });
     const txt = path.join(dir, "a.txt");
     fs.writeFileSync(txt, "x");
-    expect(await run(tools, { path: txt }, noProject)).toMatchObject({ ok: false, error: "bad_path" });
-    expect(await run(tools, { path: writeAudio(dir, "big.wav", "x".repeat(50)) }, noProject)).toMatchObject({ ok: false, error: "too_large" });
+    expect(await run(tools, { path: txt }, noProject())).toMatchObject({ ok: false, error: "bad_path" });
+    expect(await run(tools, { path: writeAudio(dir, "big.wav", "x".repeat(50)) }, noProject())).toMatchObject({ ok: false, error: "too_large" });
   });
 
   it("reports API errors with the status and no key", async () => {
@@ -187,7 +207,7 @@ describe("ae_transcribe with a file path", () => {
       [422, JSON.stringify({ detail: "Unsupported file" })],
     ] as const) {
       const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(status, body) } });
-      const out = await run(tools, { path: file }, noProject);
+      const out = await run(tools, { path: file }, noProject());
       expect(out).toMatchObject({ ok: false, error: "api_error", http_status: status });
       expect(out.message).toContain(String(status));
       expect(JSON.stringify(out)).not.toContain(KEY);
@@ -199,7 +219,7 @@ describe("ae_transcribe with a file path", () => {
     const file = writeAudio(dir);
     for (const body of [JSON.stringify({ text: "hi" }), "not json"]) {
       const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, body) } });
-      expect(await run(tools, { path: file }, noProject)).toMatchObject({ ok: false, error: "bad_response" });
+      expect(await run(tools, { path: file }, noProject())).toMatchObject({ ok: false, error: "bad_response" });
     }
   });
 
@@ -211,7 +231,7 @@ describe("ae_transcribe with a file path", () => {
       return req;
     };
     const tools = createTranscribeTools({ engines: { elevenlabs: createElevenLabsEngine({ getKey: async () => KEY, request }) } });
-    const out = await run(tools, { path: writeAudio(dir) }, noProject);
+    const out = await run(tools, { path: writeAudio(dir) }, noProject());
     expect(out).toMatchObject({ ok: false, error: "upload_failed" });
     expect(JSON.stringify(out)).not.toContain(KEY);
   });
@@ -220,14 +240,14 @@ describe("ae_transcribe with a file path", () => {
     const dir = tempDir("chroma-tr-nokey-");
     const getKey = createKeyResolver({ env: {}, platform: "linux" });
     const tools = createTranscribeTools({ engines: { elevenlabs: createElevenLabsEngine({ getKey, request: fakeRequest(200, "{}") }) } });
-    const out = await run(tools, { path: writeAudio(dir) }, noProject);
+    const out = await run(tools, { path: writeAudio(dir) }, noProject());
     expect(out).toMatchObject({ ok: false, error: "no_api_key" });
     expect(out.message).toContain("ELEVENLABS_API_KEY");
   });
 
   it("an unknown job_id is refused", async () => {
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, "{}") } });
-    expect(await run(tools, { job_id: "nope" }, noProject)).toMatchObject({ ok: false, error: "unknown_job" });
+    expect(await run(tools, { job_id: "nope" }, noProject())).toMatchObject({ ok: false, error: "unknown_job" });
   });
 });
 
@@ -342,9 +362,10 @@ import { FakeFootage, FakeGroup, FakeProject, FakeProperty, FileSource, Property
 
 describe("ae_transcribe with a comp whose sound is one footage file", () => {
   /** A comp with one audio footage layer over the fake AE; the tool's host calls run the real host JSX. */
-  function scene(file: string, tweak: (layer: FakeLayer, footage: FakeFootage) => void = () => {}) {
+  function scene(file: string, tweak: (layer: FakeLayer, footage: FakeFootage) => void = () => {}, opts: { unsaved?: boolean } = {}) {
     const project = new FakeProject();
-    project.file = { fsName: path.join(path.dirname(file), "Spot.aep") };
+    const aep = opts.unsaved ? "<unsaved>" : path.join(path.dirname(file), "Spot.aep");
+    project.file = opts.unsaved ? null : { fsName: aep };
     const comp = project.addComp("Interview", 1920, 1080, 20);
     comp.frameRate = 25;
     const footage = project.addFootage("talk.wav", 0, 0, Object.assign(new FileSource(), {}));
@@ -359,10 +380,11 @@ describe("ae_transcribe with a comp whose sound is one footage file", () => {
     const host = loadHost(project, ["captions.jsx", "audio.jsx"]);
     const calls: string[] = [];
     const ctx = {
+      dataDir: tempDir("chroma-tr-data-"),
       bridge: {
         callHost: async (fn: string, args: unknown) => {
           calls.push(fn);
-          if (fn === "status") return { result: { project_path: path.join(path.dirname(file), "Spot.aep") } };
+          if (fn === "status") return { result: { project_path: aep } };
           return { result: JSON.parse(JSON.stringify(host.G.__chromaAe[fn](args))) };
         },
       },
@@ -398,6 +420,16 @@ describe("ae_transcribe with a comp whose sound is one footage file", () => {
     expect(renders).toHaveLength(0);
     expect(seen[0].body.toString("latin1")).toContain("RIFFthefootage");
     expect(out.layer).toMatchObject({ name: "talk.wav", start_time: 2.5 });
+    expect(out.transcript_path).toBe(path.join(dir, "Chroma", "MCP", "Spot captions", "Interview.elevenlabs.json"));
+  });
+
+  it("in an unsaved project writes the footage file's transcript to transcripts/ in the data folder, not beside the footage", async () => {
+    const dir = tempDir("chroma-tr-fg-unsaved-");
+    const file = writeAudio(dir, "talk.wav", "RIFFthefootage");
+    const { comp, ctx } = scene(file, () => {}, { unsaved: true });
+    const out = await run(tools([]), { comp_id: comp.id, wait_s: 5 }, ctx);
+    expect(out).toMatchObject({ ok: true, state: "done", source: "footage_file", transcript_path: path.join(ctx.dataDir!, "transcripts", "Interview.elevenlabs.json") });
+    expect(fs.readdirSync(dir)).toEqual(["talk.wav"]);
   });
 
   it("a layer trimmed at the in point still uses the file: offset stays the start time and the audible window is in file time", async () => {

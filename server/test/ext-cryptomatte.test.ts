@@ -162,6 +162,12 @@ describe("ae_cryptomatte_list", () => {
     expect(r.files).toHaveLength(3);
     expect(Object.keys(r.layers[0].manifest!)).toEqual(["cube", "late_ball"]);
     expect(r.notes.join(" ")).toContain("first, middle, last");
+    expect(r.notes.join(" ")).toContain("whole name with match: 'exact'");
+    expect(r.sampled).toBe(true);
+    const still = readCryptoLayers(source(path.join(dir, "r_0000.exr")));
+    if ("ok" in still) throw new Error(still.message);
+    expect(still.sampled).toBe(false);
+    expect(still.notes).toEqual([]);
   });
 });
 
@@ -220,6 +226,70 @@ describe("ae_cryptomatte_select", () => {
     expect(out.unmatched[0].term).toBe("shell bottom knob");
     expect(out.unmatched[0].close).toContain("SCENE.DEVICE.Outer Shell.Bottom Button");
     expect(calls.map((c) => c.fn)).toEqual(["cryptomatteSource"]);
+  });
+
+  /** shot_0000..0009.exr: cube and debris_170 / debris_171 in every frame, debris_17 only in frames 2 and 3 (not sampled). */
+  function sequence() {
+    const dir = tempDir();
+    for (let f = 0; f < 10; f++) {
+      const names = ["cube", "debris_170", "debris_171", ...(f === 2 || f === 3 ? ["debris_17"] : [])];
+      writeExr(path.join(dir, `shot_${String(f).padStart(4, "0")}.exr`), [{ key: "aaaaaaa", name: "CryptoObject", names }]);
+    }
+    const first = path.join(dir, "shot_0000.exr");
+    return { dir, src: source(first, { footage: { id: 3, name: "shot_[0000-0009].exr", path: first, still: false, missing: false } }) };
+  }
+  /** A fake AE for one select call that applies, recording the selection text the preset carried. */
+  function applying(src: CryptoSourceInfo, effectName: string) {
+    const seen = { selection: "" };
+    const ae = fakeAe({
+      cryptomatteSource: [src],
+      listLayerEffects: [{ effects: [] }, { effects: [cryptoFx(1, effectName, 4)] }],
+      cryptomatteApply: [
+        (a: any) => {
+          seen.selection = readCryptomatteArb(arbOfFfx(fs.readFileSync(a.ffx_path))!).selection;
+          return { comp_id: 1, layer_id: 7, index: 1, name: a.name, matchName: "Cryptomatte", output: a.output, replaced: null, layers_added: 0 };
+        },
+      ],
+    });
+    return { ...ae, seen };
+  }
+
+  it("on a sequence, a whole name the sampled frames lack goes to the effect as given with match 'exact' (cryptomatte-0)", async () => {
+    const { src } = sequence();
+    const t = applying(src, "Cryptomatte: cube +1");
+    const out = await tool("ae_cryptomatte_select").handler({ ...base, select: ["debris_17", "cube"], match: "exact", expect: { project_path: "<unsaved>" } }, t.ctx);
+    expect(out.applied).toBe(true);
+    expect(out.receipt.matches).toBe(true);
+    expect(out.selected).toEqual(["cube", "debris_17"]);
+    expect(t.seen.selection).toBe('"cube", "debris_17"');
+    expect(out.terms).toEqual([
+      { term: "debris_17", how: "as_given", matched: 1 },
+      { term: "cube", how: "exact", matched: 1 },
+    ]);
+    expect(out.notes.join(" ")).toContain('"debris_17" is not in the manifests of the frames read: passed to the effect as given');
+    // A still has every name in its header: a whole name it lacks is still refused.
+    const dir = tempDir();
+    const exr = path.join(dir, "render.exr");
+    writeExr(exr, [{ key: "aaaaaaa", name: "CryptoObject", names: ["cube"] }]);
+    const still = fakeAe({ cryptomatteSource: [source(exr)] });
+    expect(await tool("ae_cryptomatte_select").handler({ ...base, select: ["debris_17"], match: "exact", expect: { project_path: "<unsaved>" } }, still.ctx)).toMatchObject({
+      ok: false,
+      error: "names_not_found",
+    });
+    expect(still.calls.map((c) => c.fn)).toEqual(["cryptomatteSource"]);
+  });
+
+  it("on a sequence, 'auto' says when a term only matched a piece of the names read, and a term matching nothing points to 'exact' (cryptomatte-0)", async () => {
+    const { src } = sequence();
+    const t = applying(src, "Cryptomatte: debris_170 +1");
+    const out = await tool("ae_cryptomatte_select").handler({ ...base, select: ["debris_17"], expect: { project_path: "<unsaved>" } }, t.ctx);
+    expect(out.selected).toEqual(["debris_170", "debris_171"]);
+    expect(out.notes.join(" ")).toContain("\"debris_17\" matched by a word or a piece of the names in the frames read; for the whole name of an object that appears only in other frames, use match: 'exact'.");
+    const none = fakeAe({ cryptomatteSource: [src] });
+    const refused = await tool("ae_cryptomatte_select").handler({ ...base, select: ["teapot"], expect: { project_path: "<unsaved>" } }, none.ctx);
+    expect(refused).toMatchObject({ ok: false, error: "names_not_found", applied: false });
+    expect(refused.message).toContain("first, middle and last frames only: for an object that appears only in other frames, give its whole name with match: 'exact'.");
+    expect(none.calls.map((c) => c.fn)).toEqual(["cryptomatteSource"]);
   });
 
   it("asks which Cryptomatte layer when the file has several, and takes the one named", async () => {

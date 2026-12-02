@@ -42,7 +42,7 @@ import { AePatchColorMatchSchema, AePatchFinishSchema, AePatchGrainSchema } from
 import { saveTrack, trackFromSeries } from "../src/tools/ext/planar.js";
 import { getSessionTracker, installSessionTracking, resetSessionTracking } from "../src/tools/ext/session.js";
 import { identityH, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
-import { FakeFile, FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, KeyframeInterpolationType, loadHost, PropertyValueType, TrackMatteType, type FakeComp } from "./support/fake-ae.js";
+import { FakeFile, FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, keyChanges, KeyframeInterpolationType, loadHost, PropertyValueType, TrackMatteType, type FakeComp } from "./support/fake-ae.js";
 
 // The track store, the frames folder and the plates live under temp dirs, not the real ones.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-cleanplate-"));
@@ -1522,6 +1522,31 @@ describe("cleanplate.jsx", () => {
     expect(s2.comp.layer(out2.patch_layer.index)!.transform("Position").numKeys).toBe(0);
   });
 
+  it("clone_offset with a track: only mask path keys that are not linear are changed, the same keys as setting every one", () => {
+    const n = 50;
+    const times = Array.from({ length: n }, (_, i) => i * 0.04);
+    const make = (everyKey: boolean) => {
+      const s = scene();
+      const h = loadHost(s.project, ["planar.jsx", "cleanplate.jsx"]);
+      // Without core's linearizeKeys (an older core) every mask key is set, as before.
+      if (everyKey) h.A.linearizeKeys = undefined;
+      const regions = [0, 1].map((r) => ({ shape: region(100 + 60 * r).shape, keys: { times, shapes: times.map((t) => ({ ...region(100 + 60 * r + 5 * t).shape })) } }));
+      keyChanges.count = 0;
+      const out = h.A.cleanplateBuild(
+        buildArgs(s, { source: "clone_offset", clone: { frames: 0, static_shift: null, position: { times, shifts: times.map((t) => [-60 + 5 * t, 0]) } }, regions })
+      );
+      const masks = s.comp.layer(out.patch_layer.index)!.property("ADBE Mask Parade") as any;
+      return { changes: keyChanges.count, keys: [1, 2].map((m) => (masks.property(m).property("ADBE Mask Shape") as FakeProperty).keys) };
+    };
+    const now = make(false);
+    const before = make(true);
+    expect(before.changes).toBe(2 * n);
+    expect(now.changes).toBe(0);
+    expect(now.keys[0].length).toBe(n);
+    expect(now.keys).toEqual(before.keys);
+    for (const k of now.keys.flat()) expect([k.inI, k.outI]).toEqual([KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR]);
+  });
+
   it("still: imports the PNG above the plate and wraps it in the patch comp; holdout becomes an inverted alpha matte", () => {
     const s = scene();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-cp-still-"));
@@ -1548,6 +1573,39 @@ describe("cleanplate.jsx", () => {
     // The read-back carries the patch layer's in/out so a trim can be confirmed.
     expect(back.patch.in_point).toBe(patch.inPoint);
     expect(back.patch.out_point).toBe(patch.outPoint);
+  });
+
+  it("still: the still covers the patch comp from 0 when new layers start at the CTI (jsx-ae-behavior-7)", () => {
+    const s = scene();
+    // "Create Layers at Composition Start Time" off: layers.add starts the layer at the CTI, and moving its start
+    // time slides its in and out points, as in AE.
+    s.comp.time = 2;
+    const add = s.comp.layers.add;
+    s.comp.layers.add = (...a: any[]) => {
+      const l = add(...a) as FakeLayer;
+      let start = l.startTime;
+      Object.defineProperty(l, "startTime", {
+        configurable: true,
+        enumerable: true,
+        get: () => start,
+        set: (v: number) => {
+          l.inPoint += v - start;
+          l.outPoint += v - start;
+          start = v;
+        },
+      });
+      l.startTime = s.comp.time;
+      return l;
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-cp-still-"));
+    tmpDirs.push(dir);
+    const file = path.join(dir, `${W}x${H}_25fps_1f.png`);
+    fs.writeFileSync(file, "png");
+    const { A } = loadHost(s.project, ["planar.jsx", "cleanplate.jsx"]);
+    const out = A.cleanplateBuild(buildArgs(s, { source: "still", still_path: file }));
+    const still = (s.project.itemByID(out.patch_comp.id) as FakeComp).layer(1)!;
+    expect(still.startTime).toBe(0);
+    expect([still.inPoint, still.outPoint]).toEqual([0, s.comp.duration]);
   });
 
   it("refuses bad input before the undo group opens", () => {

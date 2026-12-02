@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkPaths, CORNER_JUMP_PX, CORNER_OFF_PX, type PathSample } from "../src/tools/ext/path-check.js";
-import type { Vec2 } from "../src/tools/ext/planar-math.js";
+import { identityH, solveModel, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { flagPathJumps } from "../src/tools/ext/planar.js";
 
 // A 16:10 screen, 600 px wide, moved by a camera: a slow pan and zoom, a turn, a slowly changing
 // perspective, and (when `shake`) footstep jolts of the whole surface every 20 frames.
@@ -11,12 +12,12 @@ const BASE: Vec2[] = [
   [-300, 187.5],
 ];
 
-function corners(i: number, shake: boolean): Vec2[] {
+function corners(i: number, shake: boolean, joltRoll = 0.004): Vec2[] {
   const jolt = shake ? Math.exp(-(((i % 20) - 3) ** 2) / 2) : 0;
   const tx = 960 + 2.5 * i + 22 * jolt;
   const ty = 540 + 0.8 * i - 15 * jolt;
   const s = 1 + 0.002 * i + 0.01 * jolt;
-  const a = 0.002 * i + 0.004 * jolt;
+  const a = 0.002 * i + joltRoll * jolt;
   const persp = 0.00004 * Math.sin(i / 30);
   return BASE.map(([x, y]) => {
     const w = 1 + persp * x;
@@ -110,5 +111,41 @@ describe("checkPaths", () => {
     const res = checkPaths(run(60, false), { compHeight: 2160 })!;
     expect(res.jump_limit_px).toBeCloseTo(2 * CORNER_JUMP_PX, 5);
     expect(res.off_limit_px).toBeCloseTo(2 * CORNER_OFF_PX, 5);
+  });
+
+  // The jolts with a 1 degree roll each, seen in a comp whose pixels are `par` wide (comp x = x / par).
+  const rolled = (par: number): PathSample[] => Array.from({ length: 120 }, (_, i) => ({ frame: i, points: corners(i, true, (1 * Math.PI) / 180).map(([x, y]) => [x / par, y] as Vec2) }));
+
+  it("works in square pixels in a comp of non-square ones: a camera's roll is not taken for the surface changing shape", () => {
+    expect(checkPaths(rolled(1))!.flags).toEqual([]);
+    // In comp pixels the roll is no similarity: what is left of it read as jumps and frames off their path.
+    expect(checkPaths(rolled(1.5))!.flags.length).toBeGreaterThan(0);
+    expect(checkPaths(rolled(1.5), { pixelAspect: 1.5 })!.flags).toEqual([]);
+    expect(checkPaths(rolled(2), { pixelAspect: 2 })!.flags).toEqual([]);
+    // A corner that does jump is still found there.
+    const bent = rolled(1.5).map((s) => (s.frame === 60 ? { ...s, points: s.points.map((q, k) => (k === 1 ? ([q[0], q[1] - 2] as Vec2) : q)) } : s));
+    expect(checkPaths(bent, { pixelAspect: 1.5 })!.flags.map((f) => f.frame)).toEqual([60]);
+  });
+
+  it("a track made in a comp of non-square pixels keeps its frames through a roll (flagPathJumps reads the track's pixel aspect)", () => {
+    const quad = rolled(1.5)[0].points;
+    const trackOf = (pixelAspect?: number): PlanarTrack => ({
+      version: 1,
+      track_id: "t_par",
+      comp_id: 1,
+      comp_size: [1280, 1080],
+      ...(pixelAspect ? { pixel_aspect: pixelAspect } : {}),
+      fps: 25,
+      ref_time: 0,
+      model: "perspective",
+      ref_points: quad,
+      frames: rolled(1.5).map((s, i) => ({ time: i / 25, ok: true, H: i === 0 ? identityH() : solveModel("perspective", quad, s.points)!.H, points: s.points, confidence: [1, 1, 1, 1], rms_px: 0, inliers: 4 })),
+      source: "test",
+      created: "",
+      tracking: { options: { method: "screen" }, range: { start: 0, end: 119 / 25 }, quad, forward: null as never, backward: null as never, dropped: [] },
+    });
+    // Unwritten before: the frames at each jolt's peak (5 at 1.5).
+    expect(flagPathJumps(trackOf()).length).toBeGreaterThan(0);
+    expect(flagPathJumps(trackOf(1.5))).toEqual([]);
   });
 });

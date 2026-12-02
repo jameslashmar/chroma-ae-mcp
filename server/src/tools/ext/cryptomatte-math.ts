@@ -56,9 +56,16 @@ export function murmur3_32(data: Uint8Array, seed = 0): number {
   return h >>> 0;
 }
 
-/** A name's Cryptomatte id as the manifest writes it (8 hex digits). */
+/**
+ * A name's Cryptomatte id as the manifest writes it and the plug-in hashes a selected name (its HashName), 8 hex
+ * digits: MurmurHash3 of the name, with the lowest exponent bit flipped when the exponent bits are all 0 or all 1,
+ * so the id read as a float is never zero, denormal, infinite or NaN.
+ */
 export function cryptoNameHash(name: string): string {
-  return murmur3_32(Buffer.from(name, "utf8")).toString(16).padStart(8, "0");
+  let h = murmur3_32(Buffer.from(name, "utf8"));
+  const exponent = (h >>> 23) & 255;
+  if (exponent === 0 || exponent === 255) h = (h ^ (1 << 23)) >>> 0;
+  return h.toString(16).padStart(8, "0");
 }
 
 // ---------- EXR header ----------
@@ -319,9 +326,14 @@ export function resolveNames(all: string[], select: string[], exclude: string[] 
   };
 }
 
-/** The plug-in's selection text: every name in double quotes (a quote in a name escaped), joined by ", ". */
+/**
+ * The plug-in's selection text: every name in double quotes (a quote in a name escaped), joined by ", ". A name
+ * that ends in a backslash would escape its own closing quote: the plug-in's tokenizer then throws and the whole
+ * selection comes out empty. Such a name goes in as the plug-in's id literal, <8 hex digits> (what its picker writes
+ * for an object without a name), which selects the same object.
+ */
 export function selectionText(names: string[]): string {
-  return names.map((n) => `"${n.replace(/"/g, '\\"')}"`).join(", ");
+  return names.map((n) => (n.endsWith("\\") ? `<${cryptoNameHash(n)}>` : `"${n.replace(/"/g, '\\"')}"`)).join(", ");
 }
 
 // ---------- The effect's custom data and the preset ----------

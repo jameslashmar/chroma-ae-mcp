@@ -21,6 +21,7 @@
  */
 
 import { z } from "zod";
+import { formatArgIssues } from "./arg-issues.js";
 import { zodToJsonSchema } from "./schema.js";
 import { AGENT_SAFETY_GUIDANCE, type ToolDefinition } from "./tools/common.js";
 import { ALL_TOOLS } from "./tools/registry.js";
@@ -144,7 +145,7 @@ function buildFamily(spec: FamilySpec, byName: Map<string, ToolDefinition<any>>)
       const parsed = member.tool.schema.safeParse(rest);
       if (!parsed.success) {
         throw new Error(
-          `Invalid arguments for ${spec.name} (action ${action}, as ${member.tool.name}): ${parsed.error.issues.map((i: z.ZodIssue) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ")}`
+          `Invalid arguments for ${spec.name} (action ${action}, as ${member.tool.name}): ${formatArgIssues(parsed.error.issues)}`
         );
       }
       return member.tool.handler(parsed.data, ctx);

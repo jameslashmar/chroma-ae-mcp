@@ -8,7 +8,7 @@
  *   meta-tool: each comp goes through the target tool's own handler, so the
  *   guard, automatic checkpoint, undo group and separate-evalScript
  *   read-back all stay the target tool's. This file adds the target list
- *   (frozen in a job record next to the .aep), the per-comp ok / skipped /
+ *   (frozen in a job record in Chroma/MCP/), the per-comp ok / skipped /
  *   failed table, an optional fingerprint hash before and after, and resume.
  *
  * Why the job is not one undo step: an undo group can't span evalScripts, so
@@ -19,7 +19,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { projectStateFile } from "../../project-files.js";
+import { mcpRelative, projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { pathsMatchForGuard } from "../../jsx.js";
@@ -862,10 +862,10 @@ export async function multiCompApply(args: AeMultiCompApplyArgs, ctx: ToolContex
 
 function jobFileNotes(job: JobRecord, store: { file: string | null; error?: string }): Record<string, unknown> {
   if (store.error) {
-    return { job_file_error: store.error, job_file_note: "The job could not be written next to the project; it is kept in this server's memory only." };
+    return { job_file_error: store.error, job_file_note: `The job could not be written to ${jobsPath(job.project_path)}; it is kept in this server's memory only.` };
   }
   if (job.project_path === "<unsaved>") {
-    return { job_file_note: "The project is unsaved, so the job is kept in this server's memory only; save the project to keep it beside the .aep." };
+    return { job_file_note: `The project is unsaved, so the job is kept in this server's memory only; save the project to keep it in ${mcpRelative()}/ in the project's folder.` };
   }
   return {};
 }

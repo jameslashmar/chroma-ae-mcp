@@ -28,9 +28,10 @@ const grow = (q: Vec2[], px: number): Vec2[] => {
 
 /**
  * The screen moved by `to` (a homography of the reference picture), crosses at `marks` (reference px), each smeared
- * over `smear` px along x (the average of the cross at that many offsets), a hand (skin) over the box `hand`.
+ * over `smear` px along x (the average of the cross at that many offsets), in `ink` (dark grey by default), a hand
+ * (skin, `handRgb` or light) over the box `hand`.
  */
-function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; hand?: [number, number, number, number] } = {}): RgbaImage {
+function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; ink?: number[]; hand?: [number, number, number, number]; handRgb?: number[] } = {}): RgbaImage {
   const to = o.to ?? [1, 0, 0, 0, 1, 0, 0, 0, 1];
   const back = solveModel("perspective", SCREEN.map((p) => applyH(to, p)!), SCREEN)!.H as Mat3;
   const q = SCREEN.map((p) => applyH(to, p)!);
@@ -49,9 +50,10 @@ function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; hand?: [number,
           if ((o.marks ?? []).some((m) => (Math.abs(r[0] - m[0]) <= 9 && Math.abs(r[1] - m[1]) <= 2) || (Math.abs(r[1] - m[1]) <= 9 && Math.abs(r[0] - m[0]) <= 2))) dark++;
         }
         const a = dark / steps;
-        rgb = GREEN.map((g) => g * (1 - a) + 20 * a);
+        const ink = o.ink ?? [20, 20, 20];
+        rgb = GREEN.map((g, c) => g * (1 - a) + ink[c] * a);
       }
-      if (o.hand && x >= o.hand[0] && x < o.hand[2] && y >= o.hand[1] && y < o.hand[3]) rgb = [225, 170, 140];
+      if (o.hand && x >= o.hand[0] && x < o.hand[2] && y >= o.hand[1] && y < o.hand[3]) rgb = o.handRgb ?? [225, 170, 140];
       data.set([...rgb.map((v) => Math.round(v)), 255], (y * W + x) * 4);
     }
   }
@@ -101,6 +103,36 @@ describe("measureKeyMarkers", () => {
     expect(why.join(" ")).toMatch(/marker 1: a hand over it/);
     expect(got[0]).not.toBeNull();
     expect(got[2]).not.toBeNull();
+  });
+
+  it("measures markers of a coloured ink too (blue tape), smeared or not", () => {
+    const blue = [40, 60, 200];
+    const own = findKeyMarkers(picture({ marks: MARKS, ink: blue }), KEY, SCREEN, 1);
+    expect(own).toHaveLength(3);
+    for (const smear of [0, 24]) {
+      const got = measureKeyMarkers(picture({ to, marks: MARKS, ink: blue, smear }), KEY, 1, own, SCREEN, est, own.map(() => smear / 2), 40);
+      got.forEach((g, k) => expect(dist(g!.at, applyH(to, own[k].at)!), `marker ${k}, smear ${smear}`).toBeLessThan(0.6));
+    }
+  });
+
+  it("does not take dark or shaded skin beside a marker for its ink", () => {
+    const m = at(1);
+    // A fingertip 8 x 14 px resting 16 px below the middle cross, not over it: darker skin, and lighter hands in shade
+    // (all darker than the key, as the crosses are). Counted as the cross's ink, it pulled the cross 11.7 px down with no
+    // reason given; light skin there is a hand over it.
+    for (const handRgb of [
+      [125, 88, 66],
+      [90, 62, 48],
+      [112, 85, 70],
+      [70, 50, 40],
+    ]) {
+      const why: string[] = [];
+      const got = measureKeyMarkers(picture({ to, marks: MARKS, hand: [m[0] - 4, m[1] + 16, m[0] + 4, m[1] + 30], handRgb }), KEY, 1, ref, SCREEN, est, ref.map(() => 0), 40, why);
+      if (got[1]) expect(dist(got[1].at, m), `skin ${handRgb}`).toBeLessThan(1);
+      else expect(why.join(" "), `skin ${handRgb}`).toMatch(/marker 1: a hand over it/);
+      expect(got[0]).not.toBeNull();
+      expect(got[2]).not.toBeNull();
+    }
   });
 });
 

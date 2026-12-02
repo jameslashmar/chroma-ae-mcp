@@ -702,7 +702,7 @@
     var i;
     if (hasValue) values.push({ v: op.value, what: "value" });
     if (hasKeys) {
-      for (i = 0; i < op.keyframes.length; i++) values.push({ v: op.keyframes[i].value, what: "keyframes[" + i + "].value" });
+      for (i = 0; i < op.keyframes.length; i++) values.push({ v: op.keyframes[i].value, what: "keyframes[" + i + "].value", time: op.keyframes[i].time });
     }
     if (vt === PropertyValueType.MARKER && hasValue && !hasKeys) {
       fail("bad_args", "Op " + n + ": markers are keys; pass keyframes: [{ time, value: { comment, duration, ... } }]");
@@ -724,9 +724,13 @@
           }
         }
         // Enum fields by name (justification and the like): a name setProperty would refuse half way through the
-        // undo group refuses the batch here instead, before anything is written.
+        // undo group refuses the batch here instead, before anything is written. A key is checked against the
+        // document at its own time, the one setProperty builds it on.
         if (v && typeof v === "object" && typeof A.textEnumPlan === "function") {
-          A.textEnumPlan(prop.value, v, "Op " + n + ": " + values[i].what);
+          var textDoc = null;
+          if (typeof values[i].time === "number" && !isNaN(values[i].time)) textDoc = prop.valueAtTime(values[i].time, true);
+          else textDoc = prop.value;
+          A.textEnumPlan(textDoc, v, "Op " + n + ": " + values[i].what);
         }
       }
       if (vt === PropertyValueType.SHAPE) {

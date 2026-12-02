@@ -31,6 +31,11 @@ describe("tool annotations", () => {
     expect(annotationsFor("ae_transcribe").openWorldHint).toBeUndefined(); // reaches ElevenLabs (the default, true)
   });
 
+  it("ae_photoshop_fill is not read-only: it opens Photoshop and writes the filled still over the file", () => {
+    // A client that runs read-only tools without asking must still ask before this one.
+    expect(annotationsFor("ae_photoshop_fill")).toEqual({ openWorldHint: false });
+  });
+
   it("additive tools say so, overwriting ones stay destructive, setters are idempotent", () => {
     expect(annotationsFor("ae_create_layer")).toEqual({ destructiveHint: false, openWorldHint: false });
     expect(annotationsFor("ae_layer_ops")).toEqual({ openWorldHint: false });
