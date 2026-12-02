@@ -920,6 +920,47 @@ describe("ae_collect_report", () => {
     expect(c.checkpoints).toEqual({ dir: now, count: 1, latest: [path.join(now, "Show_20261201-101500_auto-ae_set_property.aep")] });
     expect(renderReportMarkdown(c)).toContain(`1 in \`${now}\`; latest:`);
   });
+
+  it("never writes over another project's report: a checkpoint, backup or sibling .aep open leaves the collect's delivery note alone", async () => {
+    const s = makeScene();
+    const proj = path.dirname(s.aep);
+    const def = path.join(proj, "Chroma", "MCP", "collect");
+    // Show.aep collected into its default folder, with its delivery note.
+    const own = fakeAe(s.handlers);
+    expect(await tool("ae_collect_files").handler({ dry_run: false }, own.ctx)).toMatchObject({ complete: true, dest: def });
+    const md = fs.readFileSync(path.join(def, "collect-report.md"), "utf8");
+    const json = fs.readFileSync(path.join(def, "collect-report.json"), "utf8");
+    expect(md).toContain("# Show.aep - delivery note");
+
+    const openAs = (p: string) =>
+      fakeAe({
+        ...s.handlers,
+        collectState: () => ({ project_path: p, saved: true, dirty: false, num_items: 9, ae: {} }),
+        collectInfo: (a, sc) => ({ ...(s.handlers.collectInfo(a, sc) as object), project_path: p }),
+        collectFootage: (a, sc) => ({ ...(s.handlers.collectFootage(a, sc) as object), project_path: p }),
+      });
+    const checkpoint = path.join(proj, "Chroma", "MCP", "checkpoints", "Show_20261201-101500_auto-ae_set_property.aep");
+    const backup = path.join(proj, "_mcp_backups", "Show_20261130-120000.aep");
+    const sibling = path.join(proj, "Show_v02.aep");
+    for (const p of [checkpoint, backup, sibling]) {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, "aep");
+      const { ctx } = openAs(p);
+      const out: any = await tool("ae_collect_report").handler({ format: "json" }, ctx);
+      expect(out.written).toBeNull();
+      expect(out.write_error).toContain(`holds a collect of ${s.aep}`);
+      // The report is still made, for the open project, without the other project's collect or baseline.
+      expect(out.report.project.path).toBe(p);
+      expect(out.report).toMatchObject({ collect: null, collect_stamp: null, changes_since_last_report: null });
+      expect(fs.readFileSync(path.join(def, "collect-report.md"), "utf8")).toBe(md);
+      expect(fs.readFileSync(path.join(def, "collect-report.json"), "utf8")).toBe(json);
+      // Asked not to write, it does not complain.
+      expect(await tool("ae_collect_report").handler({ write: false }, ctx)).toMatchObject({ written: null, write_error: null });
+    }
+    // The original still reports into its own collect.
+    const again: any = await tool("ae_collect_report").handler({}, own.ctx);
+    expect(again).toMatchObject({ written: path.join(def, "collect-report.md"), write_error: null });
+  });
 });
 
 describe("ae_collect_relink", () => {

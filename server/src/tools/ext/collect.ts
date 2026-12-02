@@ -1568,7 +1568,8 @@ export function diffReports(prev: Partial<VersionReport> | null, cur: VersionRep
 
 async function buildReport(
   ctx: ToolContext,
-  opts: { dest: string; hash_outputs: boolean; manifest?: Manifest | null; deadline?: number },
+  /** baseline false: no "changes since the last report" (the report in dest is another project's). */
+  opts: { dest: string; hash_outputs: boolean; manifest?: Manifest | null; deadline?: number; baseline?: boolean },
   toolName: string
 ): Promise<VersionReport> {
   const info = await read<InfoRead>(ctx, "collectInfo", {}, toolName);
@@ -1689,7 +1690,7 @@ async function buildReport(
   };
   let prev: Partial<VersionReport> | null = null;
   try {
-    prev = JSON.parse(await fs.promises.readFile(path.join(opts.dest, "collect-report.json"), "utf8"));
+    if (opts.baseline !== false) prev = JSON.parse(await fs.promises.readFile(path.join(opts.dest, "collect-report.json"), "utf8"));
   } catch {
     prev = null;
   }
@@ -1758,11 +1759,22 @@ async function reportHandler(args: z.infer<typeof AeCollectReportSchema>, ctx: T
   const state = await read<ProjectState>(ctx, "collectState", {}, tool);
   if (state.project_path === "<unsaved>" && !args.dest) return bad("The project has never been saved: give dest.");
   const dest = destFolder(state.project_path, args.dest);
-  const report = await buildReport(ctx, { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1000 }, tool);
+  // A folder holding another project's collect (a sibling .aep's, or the original's while a checkpoint or backup
+  // of it is open) keeps its own report: this one is not written there, and does not borrow its collect or baseline.
+  const manifest = await readManifest(dest);
+  const owner = manifest?.project.path;
+  const foreign = owner !== undefined && pathKey(owner) !== pathKey(state.project_path);
+  const report = await buildReport(
+    ctx,
+    { dest, hash_outputs: args.hash_outputs !== false, deadline: Date.now() + (args.max_seconds ?? 50) * 1000, manifest: foreign ? null : manifest, ...(foreign ? { baseline: false } : {}) },
+    tool
+  );
   const format = args.format ?? "markdown";
   let written: string | null = null;
   let writeError: string | null = null;
-  if (args.write !== false) {
+  if (args.write !== false && foreign) {
+    writeError = `${dest} holds a collect of ${owner}, not of this project, so the report was not written there (that collect's own report is kept). Give dest to write it somewhere else.`;
+  } else if (args.write !== false) {
     try {
       written = path.join(dest, format === "json" ? "collect-report.json" : "collect-report.md");
       await writeFileAtomic(written, format === "json" ? JSON.stringify(report, null, 2) : renderReportMarkdown(report));
@@ -2185,7 +2197,7 @@ export const collectTools: ToolDefinition<any>[] = [
     name: "ae_collect_report",
     description:
       "The version report, doubling as a delivery note: AE version and build, comps with their specs, footage with sizes and frame counts, fonts, effects, expression count, render-queue outputs " +
-      "(on disk, size, sha1, newer than the saved project), checkpoints (each folder with its own count, the newest as full paths), what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default. Read-only in AE.",
+      "(on disk, size, sha1, newer than the saved project), checkpoints (each folder with its own count, the newest as full paths), what is not collected, and what changed since the last report. Markdown or JSON; written next to the manifest by default, never into a folder that holds another project's collect (write_error says so). Read-only in AE.",
     schema: AeCollectReportSchema,
     handler: (args: z.infer<typeof AeCollectReportSchema>, ctx) => reportHandler(args, ctx),
   },
