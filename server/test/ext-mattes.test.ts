@@ -1163,6 +1163,35 @@ describe("mattesGarbageApply (host)", () => {
     expect((mask.property("ADBE Mask Offset") as FakeProperty).value).toBe(2);
   });
 
+  it("starts a new matte at 0 when new layers start at the CTI, so its targets do not vanish before it (jsx-ae-behavior-7)", () => {
+    const { A, comp } = withTargets();
+    // "Create Layers at Composition Start Time" off: addSolid starts the solid at the CTI, and moving its start
+    // time slides its in and out points, as in AE.
+    comp.time = 1.5;
+    const addSolid = comp.layers.addSolid;
+    comp.layers.addSolid = (...a: any[]) => {
+      const l = addSolid(...a) as FakeLayer;
+      let start = l.startTime;
+      Object.defineProperty(l, "startTime", {
+        configurable: true,
+        enumerable: true,
+        get: () => start,
+        set: (v: number) => {
+          l.inPoint += v - start;
+          l.outPoint += v - start;
+          start = v;
+        },
+      });
+      l.startTime = comp.time;
+      return l;
+    };
+    const out = A.mattesGarbageApply(args(comp));
+    const matte = comp.layer(out.matte.index) as FakeLayer;
+    expect(matte.name).toBe("BG MATTE");
+    expect(matte.startTime).toBe(0);
+    expect([matte.inPoint, matte.outPoint]).toEqual([0, comp.duration]);
+  });
+
   it("feeds several targets with one matte placed above the topmost, keys the mask, and can leave it visible", () => {
     const { A, comp, bg, fg } = withTargets();
     // The stack is FG (1), BG (2): the topmost target is FG.

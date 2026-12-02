@@ -1550,6 +1550,39 @@ describe("cleanplate.jsx", () => {
     expect(back.patch.out_point).toBe(patch.outPoint);
   });
 
+  it("still: the still covers the patch comp from 0 when new layers start at the CTI (jsx-ae-behavior-7)", () => {
+    const s = scene();
+    // "Create Layers at Composition Start Time" off: layers.add starts the layer at the CTI, and moving its start
+    // time slides its in and out points, as in AE.
+    s.comp.time = 2;
+    const add = s.comp.layers.add;
+    s.comp.layers.add = (...a: any[]) => {
+      const l = add(...a) as FakeLayer;
+      let start = l.startTime;
+      Object.defineProperty(l, "startTime", {
+        configurable: true,
+        enumerable: true,
+        get: () => start,
+        set: (v: number) => {
+          l.inPoint += v - start;
+          l.outPoint += v - start;
+          start = v;
+        },
+      });
+      l.startTime = s.comp.time;
+      return l;
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-cp-still-"));
+    tmpDirs.push(dir);
+    const file = path.join(dir, `${W}x${H}_25fps_1f.png`);
+    fs.writeFileSync(file, "png");
+    const { A } = loadHost(s.project, ["planar.jsx", "cleanplate.jsx"]);
+    const out = A.cleanplateBuild(buildArgs(s, { source: "still", still_path: file }));
+    const still = (s.project.itemByID(out.patch_comp.id) as FakeComp).layer(1)!;
+    expect(still.startTime).toBe(0);
+    expect([still.inPoint, still.outPoint]).toEqual([0, s.comp.duration]);
+  });
+
   it("refuses bad input before the undo group opens", () => {
     const cases: Array<[Record<string, unknown>, RegExp, (s: ReturnType<typeof scene>) => void]> = [
       [{}, /locked/, (s) => (s.plate.locked = true)],
