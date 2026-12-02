@@ -137,6 +137,21 @@ describe("segment.jsx", () => {
     expect(s.project.all.filter((it: any) => it.name === "Chroma MCP").length).toBe(1);
   });
 
+  it("a longer run again: the reused layer spans the new sequence, not the earlier run's in and out points", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s, { objects: [{ obj: "hand", first_file: s.first("hand"), frames: 10 }] }));
+    const hand = s.comp.stack[0] as FakeLayer;
+    // replaceSource (and AE) keep the layer's old in and out points: here 0.5 s to 1.5 s
+    hand.inPoint = 0.5;
+    hand.outPoint = 1.5;
+    const r = s.A.segmentApply(applyArgs(s, { start_time: 0, replace_existing: true, objects: [{ obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 }] }));
+    expect(r.layers).toMatchObject([{ obj: "hand", id: hand.id, reused: true }]);
+    const seqDur = (hand.source as any).duration;
+    expect(hand.startTime).toBe(0);
+    expect(hand.inPoint).toBe(0);
+    expect(hand.outPoint).toBeCloseTo(seqDur, 9);
+  });
+
   it("a run again keeps the SEG layer a track matte points at, and never touches a user's layer of the same name", () => {
     const s = scene();
     s.A.segmentApply(applyArgs(s));

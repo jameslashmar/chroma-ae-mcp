@@ -228,6 +228,18 @@
     return seq;
   }
 
+  // A layer's in and out points set to [a, b], in an order After Effects takes (in must stay before out at each step).
+  function setSpan(l, a, b) {
+    if (!isNum(a) || !isNum(b) || b <= a) return;
+    if (a < l.outPoint) {
+      l.inPoint = a;
+      l.outPoint = b;
+    } else {
+      l.outPoint = b;
+      l.inPoint = a;
+    }
+  }
+
   // A time on the comp's frame grid when it is within a hundredth of a frame of it. A layer that starts even a hair
   // after a frame is off on that frame: 0.2917 s for frame 7 at 24 fps (7/24 rounded) showed every matte a frame late.
   function onFrameGrid(comp, t) {
@@ -313,7 +325,7 @@
             }
           }
           if (l) {
-            swapped.push({ layer: l, source: l.source, start: l.startTime });
+            swapped.push({ layer: l, source: l.source, start: l.startTime, inP: l.inPoint, outP: l.outPoint });
             reused[l.id] = true;
             l.replaceSource(seqs[k], false);
           } else {
@@ -322,6 +334,8 @@
             l.name = label;
           }
           l.startTime = startTime;
+          // replaceSource keeps the layer's old in and out points: a longer run would stay trimmed to the earlier one.
+          if (reused[l.id] === true) setSpan(l, startTime, startTime + seqs[k].duration);
           l.enabled = false;
           sequences.unshift({ obj: objs[k].obj, id: seqs[k].id, name: seqs[k].name, file: fileOf(seqs[k]), frames: Math.round(seqs[k].duration * args.fps) });
           layers.unshift({ obj: objs[k].obj, id: l.id, name: l.name, reused: reused[l.id] === true });
@@ -373,6 +387,7 @@
           try {
             swapped[k].layer.replaceSource(swapped[k].source, false);
             swapped[k].layer.startTime = swapped[k].start;
+            setSpan(swapped[k].layer, swapped[k].inP, swapped[k].outP);
           } catch (e2) {}
         }
         for (k = 0; k < imported.length; k++) {
