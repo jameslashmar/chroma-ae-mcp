@@ -1054,7 +1054,6 @@ export async function describeBlockingDialogs(): Promise<object[]> {
 export const AeDialogsSchema = z.object({
   screenshots: z
     .boolean()
-    .default(true)
     .optional()
     .describe(
       "Whether to capture a PNG screenshot of each open dialog into dialogs/ in the data folder (ae_status: state_dir) (default: true). One file per dialog handle, overwritten on each call."
@@ -1088,7 +1087,6 @@ export const AeDialogRespondSchema = z.object({
     ),
   allow_destructive: z
     .boolean()
-    .default(false)
     .optional()
     .describe(
       "Must be true (along with user_instruction) to press destructive buttons matching /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i."

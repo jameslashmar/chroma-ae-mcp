@@ -1134,9 +1134,10 @@ describe("schemas", () => {
   it("describes every argument and ends the mutating descriptions with the safety guidance", () => {
     for (const t of patchcheckTools) {
       expect(t.description).toContain("IMPORTANT: (1) Always re-read project/comp state before writing.");
-      const shape = (t.schema as any)._def.schema?._def?.shape?.() ?? (t.schema as any)._def.shape?.();
+      // Zod 4: a refine stays on its object, so the schema is the object itself.
+      const shape = (t.schema as any).shape;
       for (const [key, field] of Object.entries<any>(shape)) {
-        expect(field.description ?? field._def.innerType?.description ?? field._def.innerType?._def?.innerType?.description, `${t.name}.${key}`).toBeTruthy();
+        expect(field.description ?? field.def.innerType?.description ?? field.def.innerType?.def?.innerType?.description, `${t.name}.${key}`).toBeTruthy();
       }
     }
     expect(patchcheckTools.map((t) => t.name)).toEqual(["ae_patch_check", "ae_region_stats"]);

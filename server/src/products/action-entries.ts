@@ -42,7 +42,7 @@ const TIMEOUT_MAX = 1_800_000;
 
 const AliasSchema = z
   .object({
-    args: z.record(z.unknown()).optional(),
+    args: z.record(z.string(), z.unknown()).optional(),
     expect: ExpectSchema.optional(),
     timeout_ms: z.number().int().min(TIMEOUT_MIN).max(TIMEOUT_MAX).optional(),
     idempotency_key: z.string().min(1).max(128).optional(),
