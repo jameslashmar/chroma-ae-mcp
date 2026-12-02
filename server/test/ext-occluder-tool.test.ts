@@ -92,10 +92,11 @@ function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => n
   return { width: w, height: h, data };
 }
 
-/** The surface's track: 1 px a frame to the right from frame 0 (`refFrame` re-bases it), or standing still. */
-const trackOf = (id: string, o: { still?: boolean; refFrame?: number } = {}) => {
+/** The surface's track: 1 px a frame to the right (`speed` px) from frame 0 (`refFrame` re-bases it), or standing still. */
+const trackOf = (id: string, o: { still?: boolean; refFrame?: number; speed?: number } = {}) => {
   const ref = o.refFrame ?? 0;
-  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(o.still ? 0 : k - ref, 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
+  const speed = o.still ? 0 : (o.speed ?? 1);
+  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(speed * (k - ref), 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
   saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: ref / FPS, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
   return { track_id: id };
 };
@@ -236,6 +237,8 @@ interface FakeOpts {
   failApply?: boolean;
   /** The surface stands still (the figure still crosses it). */
   still?: boolean;
+  /** The surface alone, sliding this many px a frame: nothing in front. */
+  bare?: number;
 }
 
 function fakeAe(projPath: string, opts: FakeOpts = {}) {
@@ -297,6 +300,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     const k = Math.round(time * FPS);
     if (opts.glass) return imageOf(W, H, (x, y, c) => glassPlate(k, x, y, c));
     if (opts.still) return imageOf(W, H, (x, y, c) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x, y, c)));
+    if (opts.bare !== undefined) return imageOf(W, H, (x, y, c) => tex(x - (opts.bare as number) * k, y, c));
     return imageOf(W, H, (x, y, c) => plate(k, x, y, c));
   };
   const host = new PanelHost({
@@ -396,6 +400,22 @@ describe("ae_occluder_matte", () => {
       expect(m.data[(100 * W + d.x) * 4]).toBe(255);
       expect(m.data[(30 * W + 120) * 4]).toBe(0);
     }
+  });
+
+  it("surface out of frame at ref_time that comes into view has no clean look: nothing is matted there", async () => {
+    // The region drawn past the left edge at ref_time 0; the surface slides 4 px a frame to the right, nothing in front.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_pan", { speed: 4 });
+    const ae = fakeAe(proj, { bare: 4 });
+    const out = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_pan" }, region: { kind: "polygon", points: [[-60, 15], [130, 15], [130, 110], [-60, 110]] } }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (let k = 0; k < 10; k++) {
+      const m = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, `New side occluder_0000${k}.png`)));
+      let solid = 0;
+      for (let i = 0; i < W * H; i++) if (m.data[i * 4] > 0) solid++;
+      expect(solid, `frame ${k}`).toBe(0);
+    }
+    expect(out.notes.join(" ")).toMatch(/clean look does not cover/);
   });
 
   it("its own earlier layers are left out of the plate it measures", async () => {

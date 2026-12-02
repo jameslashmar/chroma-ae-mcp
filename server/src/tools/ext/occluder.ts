@@ -183,27 +183,65 @@ const BAND_PX = [7, 4];
 
 /**
  * Masks of the surface in a box: inside, the score's inside (3 px in), the edge band (an occluder reaches it), the
- * border band (a hole open to the outside), and `cut`: the surface along where the frame cuts it off (a truck side
- * running out of frame), its outline there, as wide as each band (occluderMatte's `cut`). The polygon reaches a side
- * of the box only where the comp's edge clipped it (boxOf grows a box 16 px or more past its polygon): there the
- * bands, made by eroding the inside within the box, stop short of the frame's edge, and a hand coming in through it
- * was dropped as print.
+ * border band (a hole open to the outside), and `cut`: the surface along where it runs out of view, its outline there,
+ * as wide as each band (occluderMatte's `cut`).
+ * - The frame cuts it off (a truck side running out of frame): the polygon reaches a side of the box only where the
+ *   comp's edge clipped it (boxOf grows a box 16 px or more past its polygon), and there the bands, made by eroding
+ *   the inside within the box, stop short of the frame's edge: a hand coming in through it was dropped as print.
+ * - With `known` (box px the clean look covers), the surface it does not cover is left out of `region` (`hiddenPx`
+ *   counts it), and the line where it stops is outline too.
  */
-export function surfaceMasks(poly: Pt[], box: Box) {
+export function surfaceMasks(poly: Pt[], box: Box, known: Uint8Array | null = null) {
   const { w, h } = box;
+  const n = w * h;
   const m = polygonMasks(poly, box.x0, box.y0, w, h, BAND_PX);
   const region = m.inside;
+  let hidden: Uint8Array | null = null;
+  let hiddenPx = 0;
+  if (known) {
+    for (let i = 0; i < n; i++) {
+      if (region[i] && !known[i]) {
+        if (!hidden) hidden = new Uint8Array(n);
+        hidden[i] = 1;
+        region[i] = 0;
+        hiddenPx++;
+      }
+    }
+  }
   const [cutEdge, cutBorder] = BAND_PX.map((r) => {
-    const c = new Uint8Array(w * h);
+    const near = hidden ? dilateMask(hidden, w, h, r) : null;
+    const c = new Uint8Array(n);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        if (region[i] && (x < r || y < r || x >= w - r || y >= h - r)) c[i] = 1;
+        if (region[i] && (x < r || y < r || x >= w - r || y >= h - r || (near !== null && near[i] === 1))) c[i] = 1;
       }
     }
     return c;
   });
-  return { region, inner: erodeMask(region, w, h, 3), edge: m.bands[0], border: m.bands[1], cut: { edge: cutEdge, border: cutBorder } };
+  return { region, inner: erodeMask(region, w, h, 3), edge: m.bands[0], border: m.bands[1], cut: { edge: cutEdge, border: cutBorder }, hiddenPx };
+}
+
+/**
+ * The frame-box px the clean look covers: their place at ref_time (Hinv) inside the reference box, on a pixel a
+ * sampled frame showed (`seen`, reference-box px; every one when null). The reference box stops at the comp's edge,
+ * so surface that was out of frame at ref_time and came into view later has no clean look: carried in, the box's
+ * edge pixels were smeared over it and it was matted as something in front (old surface over the new picture).
+ */
+export function lookCoverage(rb: Box, seen: Uint8Array | null, Hinv: Mat3, fb: Box): Uint8Array {
+  const out = new Uint8Array(fb.w * fb.h);
+  for (let y = 0; y < fb.h; y++) {
+    for (let x = 0; x < fb.w; x++) {
+      const p = applyH(Hinv, [fb.x0 + x + 0.5, fb.y0 + y + 0.5]);
+      if (!p) continue;
+      const u = p[0] - rb.x0 - 0.5;
+      const v = p[1] - rb.y0 - 0.5;
+      if (!(u >= -0.5 && v >= -0.5 && u <= rb.w - 0.5 && v <= rb.h - 0.5)) continue;
+      if (seen && !seen[Math.max(0, Math.min(rb.h - 1, Math.round(v))) * rb.w + Math.max(0, Math.min(rb.w - 1, Math.round(u)))]) continue;
+      out[y * fb.w + x] = 1;
+    }
+  }
+  return out;
 }
 
 /** The quantile of a spot's score over the shot that counts as the surface's own level of difference there. */
@@ -249,11 +287,14 @@ export interface FrameScore {
   sharpen: { sigmaA: number; sigmaB: number };
 }
 
-/** A frame against the clean look (reference-box planes) carried into it, less the persistent level when given. */
-export function scoreFrame(fc: FrameCrop, clean: Array<ArrayLike<number>>, persist: Float32Array | null, rb: Box): FrameScore {
+/**
+ * A frame against the clean look (reference-box planes) carried into it, less the persistent level when given. Only
+ * the surface the look covers is scored (lookCoverage; `seen`: the reference-box px a sampled frame showed).
+ */
+export function scoreFrame(fc: FrameCrop, clean: Array<ArrayLike<number>>, persist: Float32Array | null, rb: Box, seen: Uint8Array | null = null): FrameScore {
   let warped = warpRefToFrame(persist ? [...clean, persist] : clean, rb, fc.Hinv, fc.fb);
   const fn = fc.fb.w * fc.fb.h;
-  const m = surfaceMasks(fc.polyT, fc.fb);
+  const m = surfaceMasks(fc.polyT, fc.fb, lookCoverage(rb, seen, fc.Hinv, fc.fb));
   const { w, h } = fc.fb;
   let A = labOf(fc.rgb, w, h);
   let B = labOf(interleave(warped.slice(0, 3), fn), w, h);
@@ -401,6 +442,8 @@ interface FrameStat {
   soft: number;
   /** The surface's fringe peeled off the matte's outline, px. */
   peeled?: number;
+  /** Surface in this frame the clean look does not cover (out of frame at ref_time), px: nothing is looked for there. */
+  unseen_px?: number;
   /** The largest residual shift the clean look took to meet the frame, and the blur that matched their sharpness (+ on the frame, - on the look), px. */
   align_px?: number;
   sharpen_px?: number;
@@ -549,6 +592,9 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         await yieldLoop();
       }
       const invalid = sampled.map((s) => s.valid.map((v) => (v ? 0 : 1)) as Uint8Array);
+      // The reference-box px some sampled frame showed: elsewhere the clean look is a fill, not the surface.
+      const seen = new Uint8Array(n);
+      for (const inv of invalid) for (let i = 0; i < n; i++) if (!inv[i]) seen[i] = 1;
       let clean2: Float32Array[];
       let look: CleanLook | null = null;
       if (args.moving) {
@@ -622,7 +668,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         } else {
           const { fb, rgb: crop } = fc;
           const fn = fb.w * fb.h;
-          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb);
+          const { m, A, B, clean: cl, score: sc, shiftPx, sharpen } = scoreFrame(fc, clean2, look ? persistNear(look, sampledTimes, t) : null, rb, seen);
           let peeled = 0;
           const Cl = linOf(crop, fb.w, fb.h);
           let res: { fg: Uint8Array; dropped: number; filledPx: number } = { fg: new Uint8Array(fn), dropped: 0, filledPx: 0 };
@@ -681,7 +727,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
               }
             }
           }
-          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r2(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}) });
+          stats.push({ time: r4(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r2(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...(m.hiddenPx ? { unseen_px: m.hiddenPx } : {}), ...(reflPng ? { refl_mean: r2(reflMean), refl_peak: Math.round(reflPeak) } : {}) });
           if (!best || px > best.px) {
             // The busiest frame for the preview: the occluder as it will sit, magenta where the new surface shows.
             const prevPng = new PNG({ width: fb.w, height: fb.h });
@@ -766,6 +812,8 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
   const notes: string[] = [];
   const skipped = body.stats.filter((s) => s.skipped).length;
   if (skipped) notes.push(`${skipped} frame(s) have no track: their matte is empty (nothing in front there).`);
+  const unseen = body.stats.filter((s) => s.unseen_px);
+  if (unseen.length) notes.push(`${unseen.length} frame(s) show surface the clean look does not cover (out of frame at ref_time, in view later; up to ${Math.max(...unseen.map((s) => s.unseen_px ?? 0))} px): nothing is looked for there, so whatever passes in front of it goes behind the new picture. A ref_time where all of the surface is in view covers it.`);
   if (args.moving) notes.push("The clean look is built from the shot: where something stands in front of the same spot in nearly every sampled frame, the look there is a guess, and the matte can miss it. Look at the preview and the FG layer over the insert.");
   const lr = body.lut;
   if (lr.error) notes.push(`What AE does to an imported PNG on this project could not be measured (${lr.error}): the sequences were written as they are, and with colour management on the edge can show lighter or darker than the plate.`);
