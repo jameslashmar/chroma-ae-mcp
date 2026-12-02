@@ -952,7 +952,7 @@ export function chooseBuild(input: PlanInput): BuildChoice {
     .sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
   const gpu = ranked[0] ?? null;
   if (input.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
-  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, slower (tiny model by default).", null);
+  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
   const major = driverMajor(gpu.driver);
   if (major === null || major < CUDA12_MIN_DRIVER_MAJOR) {
     return cpu(

@@ -10,14 +10,15 @@ import { SettingsStore } from "../src/settings.js";
 import { annotationsFor } from "../src/tool-annotations.js";
 import { groupOf, SEARCH_HINTS, TOOL_GROUPS } from "../src/toolsets.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { AeSegmentSetupSchema, createSegmentSetupTools, type SegmentSetupOptions, type SetupWorkerLike } from "../src/tools/ext/segment-setup.js";
+import { AeSegmentSetupSchema, createSegmentSetupTools, defaultInstallModels, type SegmentSetupOptions, type SetupWorkerLike } from "../src/tools/ext/segment-setup.js";
 import { ALL_TOOLS } from "../src/tools/registry.js";
 import { isWriteTool } from "../src/write-tools.js";
 import { fakeMachine, waitFor, type MachineOptions } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
 const HOST = process.platform;
-const DEFAULT_MODEL = HOST === "darwin" ? "base-plus" : "large";
+// large on every device, the model ae_segment runs
+const DEFAULT_MODEL = "large";
 
 type Out = Record<string, any>;
 
@@ -106,6 +107,22 @@ describe("ae_segment_setup status", () => {
     expect(out.settings).toMatchObject({ file: path.join(dataDir, "settings.json"), python: null, root: null });
     expect(fs.existsSync(root)).toBe(false);
     expect(s.m.downloads).toEqual([]);
+  });
+
+  it("plans the model ae_segment runs: large on every device, or the segment.model setting's size", async () => {
+    expect(defaultInstallModels(null)).toEqual(["large"]);
+    expect(defaultInstallModels({ model: "tiny" })).toEqual(["tiny"]);
+    // a repo id is not something the install fetches: the default size
+    expect(defaultInstallModels({ model: "someone/sam2-finetune" })).toEqual(["large"]);
+    const cpu = setup({ gpu: null });
+    const plain = (await cpu.call({})).install;
+    expect(plain).toMatchObject({ models: ["large"] });
+    if (HOST !== "darwin") expect(plain).toMatchObject({ device: "cpu" });
+    cpu.settings.updateSegment({ model: "base-plus" });
+    expect((await cpu.call({})).install).toMatchObject({ models: ["base-plus"] });
+    expect((await cpu.call({ action: "install" })).install).toMatchObject({ models: ["base-plus"] });
+    expect((await cpu.call({ action: "install", models: ["small"] })).install).toMatchObject({ models: ["small"] });
+    expect(cpu.m.downloads).toEqual([]);
   });
 
   it("probe: false answers from the files only, without running anything", async () => {

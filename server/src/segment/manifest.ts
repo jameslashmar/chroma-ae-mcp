@@ -304,8 +304,12 @@ export const MODELS: Record<ModelName, ModelSpec> = {
 
 export const MODEL_NAMES = Object.keys(MODELS) as ModelName[];
 
-/** The design's default per device: large on CUDA, base-plus on Apple's MPS, tiny on the CPU. */
-export const DEFAULT_MODEL: Record<Device, ModelName> = { cuda: "large", mps: "base-plus", cpu: "tiny" };
+/**
+ * The weights an install fetches unless asked for others: SAM 2.1 large on every device, the model ae_segment runs
+ * unless a call or the segment.model setting names another (settings.ts DEFAULT_SEGMENT_MODEL). A smaller one only
+ * when the user asks for it: its edges are rougher.
+ */
+export const DEFAULT_MODEL: Record<Device, ModelName> = { cuda: "large", mps: "large", cpu: "large" };
 
 // ---------- limits ----------
 

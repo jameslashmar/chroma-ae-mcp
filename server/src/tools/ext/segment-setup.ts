@@ -46,11 +46,20 @@ import { MAX_JOB_WAIT_S } from "../../segment/jobs.js";
 import type { ModelName } from "../../segment/manifest.js";
 import { locateHelper, resolveRuntime, segRoot, workerLogPath } from "../../segment/paths.js";
 import { onSegmentShutdown, segmentWorkers } from "../../segment/worker.js";
-import type { SegmentSettings } from "../../settings.js";
+import { DEFAULT_SEGMENT_MODEL, type SegmentSettings } from "../../settings.js";
 import { dataDirOf, type ToolContext, type ToolDefinition } from "../common.js";
 
 const TOOL = "ae_segment_setup";
 const SETUP_MODELS = ["tiny", "small", "base-plus", "large"] as const;
+
+/**
+ * The weights an install fetches when the call names none: the model ae_segment runs, so a finished install can run
+ * it (the segment.model setting when it names a SAM 2.1 size, else large on every device).
+ */
+export function defaultInstallModels(seg: Pick<SegmentSettings, "model"> | null): ModelName[] {
+  const m = seg?.model ?? DEFAULT_SEGMENT_MODEL;
+  return [(SETUP_MODELS as readonly string[]).includes(m) ? (m as ModelName) : DEFAULT_SEGMENT_MODEL];
+}
 
 export const AeSegmentSetupSchema = z.object({
   action: z
@@ -70,7 +79,7 @@ export const AeSegmentSetupSchema = z.object({
     .min(1)
     .max(4)
     .optional()
-    .describe("install: the SAM 2.1 weights to fetch. Default: the one for this machine (NVIDIA GPU large, Apple silicon base-plus, CPU tiny). On a finished install only the missing ones are fetched."),
+    .describe("install: the SAM 2.1 weights to fetch. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched."),
   device: z.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
   reinstall: z.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
   job_id: z.string().min(1).max(100).optional().describe("install: wait for that install (from an earlier call) and report it."),
@@ -302,7 +311,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
   async function status(args: AeSegmentSetupArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const w = where(ctx);
     const helper = helperPath();
-    const st: InstallStatus = await api.installStatus(w.root, helper, { ...installOpts(), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
+    const st: InstallStatus = await api.installStatus(w.root, helper, { ...installOpts(), models: defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
     const rt = resolveRuntime({ settings: w.seg, settingsPath: w.settingsPath ?? undefined, settingsError: w.settingsError, dataDir: dataDirOf(ctx), helper });
     const plan = st.plan;
     const models: Record<string, { present: boolean; mb: number }> = {};
@@ -377,7 +386,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       }
       return { ok: true, tool: TOOL, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running), message: "An install into this folder is already running." };
     }
-    const models = args.models as ModelName[] | undefined;
+    const models = (args.models as ModelName[] | undefined) ?? defaultInstallModels(w.seg);
     if (args.user_confirmed !== true) {
       // The plan's figures, for the question to the user; a plan that would be refused needs no question.
       const plan = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device });

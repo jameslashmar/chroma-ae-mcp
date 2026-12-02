@@ -65,7 +65,7 @@ describe("segmentation manifest", () => {
       expect(weights?.sha256).toMatch(/^[0-9a-f]{64}$/);
       for (const f of m.files.filter((f) => f.path.endsWith(".json"))) expect(f.git_oid).toMatch(/^[0-9a-f]{40}$/);
     }
-    expect(DEFAULT_MODEL).toEqual({ cuda: "large", mps: "base-plus", cpu: "tiny" });
+    expect(DEFAULT_MODEL).toEqual({ cuda: "large", mps: "large", cpu: "large" });
   });
 
   it("knows which platforms it cannot serve, and why", () => {

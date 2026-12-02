@@ -396,7 +396,7 @@ describe("install (fake programs, real folders)", () => {
     const progress: InstallProgress[] = [];
     const out = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts, onProgress: (p) => progress.push(p) });
     expect(out.error).toBeUndefined();
-    expect(out).toMatchObject({ ok: true, status: "complete", lock: hostLock.file, models: [HOST === "darwin" ? "base-plus" : "large"] });
+    expect(out).toMatchObject({ ok: true, status: "complete", lock: hostLock.file, models: ["large"] });
 
     const steps = m.sys.calls.map((c) => (c.base === "uv" || c.base === "python" ? `${c.base} ${c.base === "python" ? c.args[3] : c.args[0]}` : c.base));
     const expected = ["tar", "uv --version", "uv python", "uv venv", "uv pip", "python fetch", "python selftest", "uv cache"];
@@ -557,12 +557,12 @@ describe("install (fake programs, real folders)", () => {
     const m = fakeMachine(home, { platform: HOST });
     await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });
     const first = m.sys.calls.length;
-    const out = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts, models: [HOST === "darwin" ? "base-plus" : "large", "tiny"] });
+    const out = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts, models: ["large", "tiny"] });
     expect(out).toMatchObject({ ok: true, status: "complete" });
     const later = m.sys.calls.slice(first);
     expect(later.filter((c) => c.base === "uv" || c.base === "tar")).toEqual([]);
     expect(later.filter((c) => c.base === "python").map((c) => c.args[3] + " " + c.args[5])).toEqual(["fetch tiny"]);
-    expect(Object.keys(readStateFile().models).sort()).toEqual([HOST === "darwin" ? "base-plus" : "large", "tiny"].sort());
+    expect(Object.keys(readStateFile().models).sort()).toEqual(["large", "tiny"].sort());
 
     const n = m.sys.calls.length;
     const same = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, models: ["tiny"] });
