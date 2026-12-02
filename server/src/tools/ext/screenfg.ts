@@ -281,6 +281,21 @@ async function renderImage(ctx: ToolContext, opId: string, compId: number, time:
   }
 }
 
+/** `<parent>/<name>`, else `<name> 2`, `<name> 3`, ...: the first that does not exist yet, made here, empty. */
+export function newFolder(parent: string, name: string): string {
+  fs.mkdirSync(parent, { recursive: true });
+  for (let n = 1; n <= 10000; n++) {
+    const d = path.join(parent, n === 1 ? name : `${name} ${n}`);
+    try {
+      fs.mkdirSync(d);
+      return d;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+  throw new Error(`No free folder name for "${name}" in ${parent}.`);
+}
+
 function isAeBlocked(err: unknown): boolean {
   return err instanceof BridgeError && (err.kind === "timeout" || err.kind === "queued");
 }
@@ -498,52 +513,77 @@ async function plainMarkerPass(p: {
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but the project is not saved, so their hold-out has no folder to go in: they stay in the key. Save the project and call again.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut0, frames: 0 }, notes };
   }
-  const dir = path.join(plates, `${base} markers`);
-  fs.mkdirSync(dir, { recursive: true });
-  for (const f of fs.readdirSync(dir)) if (/.png$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
-  const budget = createRenderBudget({ maxRenders: 3000, maxSeconds: p.args.markers_max_seconds });
+  // A folder of its own for each call, made empty here; nothing in an earlier one is written over or deleted. Undo, a
+  // checkpoint or a saved copy of the project from before a re-tune keeps the earlier MARKERS footage, which reads its
+  // own frames (a re-tune used to delete them and write its own under the same names), and two screens' parts of the
+  // same name no longer share a folder. The sequence is imported from its first file, so the folder holds only this
+  // call's frames.
+  const dir = newFolder(plates, `${base} markers`);
   const files: string[] = [];
+  // This call's own frames come off again when nothing imported them (and its folder, when nothing else is in it).
+  const dropOwn = () => {
+    for (const f of files) fs.rmSync(f, { force: true });
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      // not empty, or gone: left as it is
+    }
+  };
+  const budget = createRenderBudget({ maxRenders: 3000, maxSeconds: p.args.markers_max_seconds });
   let px = 0;
   let kept = 0;
   let sizeOff: string | null = null;
-  await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
-    for (let i = 0; i < p.span.length; i++) {
-      if (budget.exhausted()) break;
-      const t = p.span[i].t;
-      const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2000 + i, p.framesDir);
-      budget.spend();
-      if (img.width !== p.comp.width || img.height !== p.comp.height) {
-        sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
-        break;
+  try {
+    await queued(p.ctx, `${p.label} markers`, p.opId, async () => {
+      for (let i = 0; i < p.span.length; i++) {
+        if (budget.exhausted()) break;
+        const t = p.span[i].t;
+        const img = await renderImage(p.ctx, `${p.opId}_mk`, p.parts.comps.key, t, 2000 + i, p.framesDir);
+        budget.spend();
+        if (img.width !== p.comp.width || img.height !== p.comp.height) {
+          sizeOff = `the KEY comp renders at ${img.width}x${img.height}, not the comp's ${p.comp.width}x${p.comp.height}`;
+          break;
+        }
+        const H = p.toFrameAt(t, img);
+        const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
+        const png = new PNG({ width: img.width, height: img.height });
+        if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
+        const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+        files.push(file);
+        fs.writeFileSync(file, encodePng(png));
+        if (ho) {
+          px += ho.px;
+          kept += ho.kept;
+        }
       }
-      const H = p.toFrameAt(t, img);
-      const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
-      const png = new PNG({ width: img.width, height: img.height });
-      if (ho) png.data.set(plainMarkerPaint(img, ho.alpha, p.key));
-      const file = path.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
-      fs.writeFileSync(file, encodePng(png));
-      files.push(file);
-      if (ho) {
-        px += ho.px;
-        kept += ho.kept;
-      }
-    }
-  });
+    });
+  } catch (err) {
+    dropOwn();
+    throw err;
+  }
   const markersOut = markersOut0;
   if (sizeOff || files.length === 0) {
+    dropOwn();
     notes.push(`${p.plain.length} plain (black-and-white) marker(s) were found on the screen, but their hold-out was not made: ${sizeOff ?? "no frame could be rendered within markers_max_seconds"}. They stay in the key.`);
     return { receipt: null, out: { found: p.plain.length, markers: markersOut, frames: 0 }, notes };
   }
   const start = p.span[0].t;
-  const res = await runGuardedWrite(p.ctx, {
-    toolName: TOOL,
-    label: `${p.label} markers`,
-    expect: p.expect,
-    compId: p.args.comp_id,
-    read: (phase) => (phase === "before" ? null : p.readFor()),
-    write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
-    check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
-  });
+  let res: unknown;
+  try {
+    res = await runGuardedWrite(p.ctx, {
+      toolName: TOOL,
+      label: `${p.label} markers`,
+      expect: p.expect,
+      compId: p.args.comp_id,
+      read: (phase) => (phase === "before" ? null : p.readFor()),
+      write: { host: "screenfgApply", args: { comp_id: p.args.comp_id, mode: "markers", name: p.name, parts: p.parts, plain_markers: { first_file: files[0], fps: p.comp.fps, start, pixel_aspect: p.comp.pixel_aspect } }, timeoutMs: SLOW_TIMEOUT_MS },
+      check: (_b, after, written) => plainMarkerMismatches(after as FgRead, files.length, start, (written as { mode?: string })?.mode === "paint" ? "paint" : "cut"),
+    });
+  } catch (err) {
+    // Never sent to AE: nothing imported the frames. Sent and failed, they may be in the project: they stay.
+    if ((err as { outcome?: string }).outcome === "not_applied") dropOwn();
+    throw err;
+  }
   const mode = ((res as { result?: { mode?: string } }).result?.mode ?? (res as { mode?: string }).mode) === "paint" ? "paint" : "cut";
   notes.push(
     mode === "paint"

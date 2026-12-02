@@ -120,6 +120,8 @@ interface FakeOpts {
   breakRead?: (read: any) => void;
   /** Part comps the host's remove kept because other comps still use them. */
   kept?: Array<{ name: string; used_in: string[] }>;
+  /** The plain markers' pass renders the KEY comp at half size (its frames are 2000 and up). */
+  smallMarkersRenders?: boolean;
 }
 
 const IDS = { key: 50, area: 51, wrap: 52, wrap_in: 61, wrap_out: 62, wrapL: 63, keyL: 64, areaL: 65, insert: 66 };
@@ -272,7 +274,8 @@ function fakeAe(opts: FakeOpts = {}) {
         if (opts.failRenders) throw new Error("render failed");
         const t = args.time;
         let pic: PNG;
-        if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
+        if (opts.smallMarkersRenders && /_f2\d\d\d_/.test(args.output_path)) pic = new PNG({ width: W / 2, height: H / 2 });
+        else if (args.comp_id === IDS.area) pic = png((x, y) => [255, 255, 255, inArea(x, y) ? 1 : 0]);
         else if (args.comp_id === IDS.key) {
           const ho = holdoutAt(t);
           pic = png((x, y) => {
@@ -388,6 +391,37 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     expect(g).toBeGreaterThan(b + 40);
     expect(px(64, 60)[3]).toBe(0);
     expect(out.notes.join(" ")).toContain("painted out with the screen round them");
+  });
+
+  it("writes each call's hold-out to a folder of its own, never over files already there, and a re-tune leaves the last call's", async () => {
+    const proj = path.join(dataDir, "fresh", "proj.aep");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "proj plates");
+    // Someone's own files in the folder the first call would have used.
+    const theirs = path.join(plates, "Phone markers");
+    fs.mkdirSync(theirs, { recursive: true });
+    fs.writeFileSync(path.join(theirs, "approved_0001.png"), "theirs");
+    const look = (dir: string) => fs.readdirSync(dir).map((n) => [n, fs.readFileSync(path.join(dir, n)).toString("base64")]);
+    const first = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(first.out.ok).toBe(true);
+    const f1 = first.out.key.plain_markers.folder;
+    expect(f1).toBe(path.join(plates, "Phone markers 2"));
+    expect(look(theirs)).toEqual([["approved_0001.png", Buffer.from("theirs").toString("base64")]]);
+    const frames1 = look(f1);
+    expect(frames1).toHaveLength(10);
+    // A re-tune writes to a new folder: the first call's frames, which undo or a checkpoint from before it still reads, stay.
+    const again = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, existing: "all", insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(again.out.mode).toBe("retuned");
+    expect(again.out.key.plain_markers.folder).toBe(path.join(plates, "Phone markers 3"));
+    expect(look(f1)).toEqual(frames1);
+  });
+
+  it("takes its own frames and folder off again when the hold-out is not made", async () => {
+    const proj = path.join(dataDir, "dropped", "proj.aep");
+    const { out } = await run({ expect: { project_path: proj } }, fakeAe({ plain: true, smallMarkersRenders: true, insert: { anchor: [80, 60], scale: [100, 100] }, projectPath: proj }));
+    expect(out.ok).toBe(true);
+    expect(out.key.plain_markers.frames).toBe(0);
+    expect(out.notes.join(" ")).toMatch(/hold-out was not made: the KEY comp renders at 80x60/);
+    expect(fs.existsSync(path.join(path.dirname(proj), "Chroma", "MCP", "proj plates", "Phone markers"))).toBe(false);
   });
 
   it("keeps the markers' folder one folder inside the plates folder whatever the name holds (a backslash separates on Windows)", async () => {
