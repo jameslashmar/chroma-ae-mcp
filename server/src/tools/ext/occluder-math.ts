@@ -1071,6 +1071,19 @@ export interface EdgeOptions {
    */
   strong?: Uint8Array;
   /**
+   * Whether the last px of the detected matte outside `strong` are feathered (default true: a weak detection's
+   * outline is ragged, see EDGE_WEAK_FEATHER_PX). A segmentation's outline is not: feathered, its last px read as a
+   * see-through line inside a hand's edge on HCW's Laptop plate.
+   */
+  featherWeak?: boolean;
+  /**
+   * Outside the detected matte, a pixel with no colour evidence (no colour of the occluder explains it over the
+   * plate's noise) is clear instead of snapped solid (default false). With a segmentation the matte is the authority
+   * on what is in front: a band pixel outside it that colour cannot place is the surface (snapped solid, the band
+   * round a fingertip with no colours sampled near it came out as a solid ring of the old screen).
+   */
+  clearUnexplained?: boolean;
+  /**
    * Where the occluder's colours may be sampled (within the core): deep inside it, where the mixed fringe along its
    * outline (blonde strands over a red panel) cannot become one of its colours.
    */
@@ -1594,11 +1607,12 @@ export function edgeMatte(C: LinRgb, B: LinRgb, M: Uint8Array, soft: Uint8Array,
     // Under the plate's noise the answer is solid or clear: 1.3% of white behind a dark sweater is no evidence of
     // see-through, and taking it out darkened the sweater along the edge into a seam with the core.
     const e = cf[i] * fe[i];
-    if ((1 - a) * e < EDGE_SNAP) a = 1;
+    if (o.clearUnexplained && !M[i] && e < EDGE_SNAP) a = 0;
+    else if ((1 - a) * e < EDGE_SNAP) a = 1;
     else if (a * e < EDGE_SNAP && !M[i]) a = 0;
     // Where the detection is weak, its outline is ragged (light flyaway hair over a light boat picture stood as hard
     // blocks): there the last px of the detected matte are feathered. A sure edge (a sweater over white) stays sharp.
-    if (o.strong && M[i] && !o.strong[i] && depth[i] <= EDGE_WEAK_FEATHER_PX) {
+    if (o.strong && o.featherWeak !== false && M[i] && !o.strong[i] && depth[i] <= EDGE_WEAK_FEATHER_PX) {
       const t = depth[i] / (EDGE_WEAK_FEATHER_PX + 1);
       a *= t * t * (3 - 2 * t);
     }

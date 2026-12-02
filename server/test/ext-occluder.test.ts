@@ -380,6 +380,37 @@ describe("the soft edge", () => {
     expect(noSoft.r[25 * w + 80]).toBeCloseTo(C.r[25 * w + 80], 6);
     expect(noSoft.alpha[10 * w + 80]).toBe(0);
   });
+
+  // A dark block on white, the matte exactly its outline (as a segmentation gives it), the strong core 3 px in.
+  const blockC = lin(w, h, (x, y) => (x >= 40 && x < 80 && y >= 30 && y < 70 ? NAVY : WHITE));
+  const blockB = lin(w, h, () => WHITE);
+  const blockM = new Uint8Array(w * h);
+  for (let y = 30; y < 70; y++) for (let x = 40; x < 80; x++) blockM[y * w + x] = 1;
+  const all = new Uint8Array(w * h).fill(1);
+
+  it("a weak outline is feathered outside the strong core; with featherWeak off a sure one stays solid", () => {
+    const strong = erodeMask(blockM, w, h, 3);
+    const weak = edgeMatte(blockC, blockB, blockM, all, { inPx: 3, outPx: 4, strong });
+    const sure = edgeMatte(blockC, blockB, blockM, all, { inPx: 3, outPx: 4, strong, featherWeak: false });
+    // the block's outermost column: feathered towards clear, or as the edge reads it (its hard step smoothed by a px)
+    expect(weak.alpha[50 * w + 40]).toBeLessThan(0.2);
+    expect(sure.alpha[50 * w + 40]).toBeGreaterThan(0.5);
+    expect(sure.alpha[50 * w + 41]).toBeGreaterThan(weak.alpha[50 * w + 41] + 0.3);
+    expect(sure.alpha[50 * w + 36]).toBeLessThan(0.05);
+  });
+
+  it("a band pixel outside the matte that no colour explains snaps solid, or with clearUnexplained is clear", () => {
+    // no colour of the occluder sampled anywhere (a part too thin to have a deep inside)
+    const none = new Uint8Array(w * h);
+    const snapped = edgeMatte(blockC, blockB, blockM, all, { inPx: 3, outPx: 4, sampleFrom: none });
+    const cleared = edgeMatte(blockC, blockB, blockM, all, { inPx: 3, outPx: 4, sampleFrom: none, clearUnexplained: true });
+    for (const x of [37, 38, 81, 82]) {
+      expect(snapped.alpha[50 * w + x]).toBe(1);
+      expect(cleared.alpha[50 * w + x]).toBe(0);
+    }
+    // inside the matte it holds either way
+    expect(cleared.alpha[50 * w + 41]).toBe(1);
+  });
 });
 
 // ---------- the U-Haul failures: a solid inside, the fringe peeled, the track's and the look's leftovers ----------
