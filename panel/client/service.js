@@ -1135,7 +1135,9 @@
         : [];
       // Each ext file loads in its own try/catch inside the boot script, so one file that
       // fails to parse does not stop the files after it (see common.buildBootScript).
-      var bootScript = common.buildBootScript(coreJsxPath, extDirJsx, extFiles);
+      // ExtendScript keeps __chromaAe across a reload of this page; the stamp makes the boot
+      // load core.jsx again when the file on disk is not the copy that was loaded.
+      var bootScript = common.buildBootScript(coreJsxPath, extDirJsx, extFiles, common.coreJsxStamp(coreJsxPath));
 
       host.evalScript(bootScript, function (raw) {
         var str = String(raw || "");

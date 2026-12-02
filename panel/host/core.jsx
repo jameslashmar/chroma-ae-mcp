@@ -1,4 +1,7 @@
-// core.jsx: the __chromaAe host library, loaded once per AE session by panel/client/main.js.
+// core.jsx: the __chromaAe host library, loaded by the service's boot script
+// (panel/client/common.js buildBootScript). ExtendScript keeps __chromaAe across a
+// reload of the service page; the boot evaluates this file again when it changed on
+// disk, clearing __chromaAe first so the guard below does not skip the new copy.
 //
 // Rules (see SPEC.md and reference/engine-room/docs/fragile-areas-ae.md):
 // - ES3 only. No chained ternaries: ExtendScript parses them left-associatively.

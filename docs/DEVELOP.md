@@ -8,7 +8,7 @@ node qa/smoke-mcp.mjs --dir <a fresh /_work/qa/ folder>           # live: most t
 ```
 
 - Read `CLAUDE.md` and `docs/BUILDERS.md` before writing code: they hold the ExtendScript rules and the AE 26 traps we have measured.
-- Restart AE after any manifest change. For code changes, reload the service page at `http://localhost:8097` (the panel is on `8096`); no AE restart is needed. After a `core.jsx` change, clear `$.global.__chromaAe` first.
+- Restart AE after any manifest change. For code changes, reload the service page at `http://localhost:8097` (the panel is on `8096`); no AE restart is needed. That covers `core.jsx` too: ExtendScript keeps `__chromaAe` across the reload, but the boot evaluates `core.jsx` again when its size or modified time differs from the copy it loaded (`buildBootScript` in `panel/client/common.js`); the `host/ext/*.jsx` files load on every boot.
 - Commit the output of `npm run bundle`: CI checks that the bundle is up to date.
 - Host code can be tested without AE: `server/test/support/fake-ae.ts` is a small simulated AE DOM, and `host-jsx*.test.ts` run `panel/host/*.jsx` against it under `node:vm`. It follows AE where the host code depends on it, but only a live run in AE proves the code.
 - **Never install the ZXP on a machine that has the dev junction.** An installer could delete through it into the repo. Run `install-dev.ps1 -Uninstall` first.

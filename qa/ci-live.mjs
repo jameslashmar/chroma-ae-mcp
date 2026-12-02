@@ -98,8 +98,8 @@ async function waitForListening(offset, seconds) {
 
 // When the service cannot be reloaded through its debug port (no port: a copy without the .debug
 // file was loaded, or PlayerDebugMode is off; or a Node without the global WebSocket), restart
-// AE on macOS instead, which also loads core.jsx changes a reload would not. Only with a clean
-// project: quitting over unsaved changes would open AE's save prompt.
+// AE on macOS instead. Only with a clean project: quitting over unsaved changes would open AE's
+// save prompt.
 async function restartAeMac() {
   const client = createClient();
   const dirty = await client.eval("app.project ? app.project.dirty : false", { label: "ci-live: dirty check" });
