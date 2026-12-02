@@ -1,5 +1,44 @@
 # Handover: 0.4 waves 4 and 5, 2026-11-03 to 2026-11-05
 
+## ML segmentation: SAM 2.1 run on this machine, 2026-12-02 (`feat/segmentation`, PR #40)
+
+- **Why.** Emre's decision: what passes in front of a tracked surface must get a clean matte from the MCP itself, from a SAM-class model.
+  - `ae_occluder_matte`'s colour difference misses someone who stands over the same spot in most frames (it needed `clean_frames`), and an occluder of the surface's own colour.
+  - Over a screen showing a picture, a hand still needed the user's roto (2026-11-28).
+  - After Effects' Object Matte (AE 2026 and 2027) is Roto Brush renamed, and scripts cannot drive it.
+- **What it reverses.** The ground rule "No outside tools such as SAM, OpenCV or Python" (the AE control handover, 2026-10-29, below) and "ML segmentation is out of scope" (`screenrep.ts:35`).
+  - The helper is a consent-gated exception, like Photoshop (`ae_photoshop_fill`) and ElevenLabs (`ae_transcribe`): installed only after the user's yes in the chat, run on this machine, nothing uploaded.
+  - `docs/BUILDERS.md` (the rule after Media Encoder's) and `docs/SAFETY.md` (Outside programs) say so now. The user's guide is `docs/SEGMENTATION.md`.
+- **The model.** SAM 2.1 through Hugging Face transformers 5.25 (`Sam2VideoModel`). Weights `facebook/sam2.1-hiera-tiny`, `-base-plus` and `-large`, Apache-2.0, ungated. SAM 3 and 3.1 are gated on Hugging Face under Meta's SAM License: not in this release. Their text prompts may come later, with the user's own token.
+- **The spike** (Windows, RTX 3080 Ti, i7-8700K; a scratch helper and venv, not committed).
+  - **Accuracy.** HCW's Laptop plate, 148 frames of a hand over the screen, against an independent green-screen key. Edge error mean, edge error p95 (the median over frames), frames with a local error over 8 px: large 0.73 px, 2.0 px, 4; base-plus 0.91 px, 2.2 px, 13; tiny 0.86 px, 2.2 px, 26. The large model's edge sat 0.6 px inside the key's when cut at p > 0.5. Cut at p > 0.2 it sat 0.14 px inside: that came from a tuning clip, to be checked on held-out ones (the matte's alpha is now a smoothstep from p = 0.05 to 0.35, centred on 0.2).
+  - **Over time.** No dropouts, no leaks onto the background. Entries and exits on the exact frame: the U-Haul woman's sleeve from frame 4, the Laptop arm gone from frame 185. Two objects at once.
+  - **Limits.** The edge sits 2-2.5 px inside a motion-blurred edge. Background gaps under about 4 px are filled. The soft band (0.05 < p < 0.95) is 2-4 px wide whatever the blur: confidence, not coverage. Touching objects leave a 2-5 px band between them.
+  - **Speed** at 1280 x 1080, bf16, end to end, one object on the Laptop and U-Haul plates: large 8.7-9.5 frames a second with 0.85 GB of GPU memory at most; base-plus 11.4-12.1 (0.58 GB); tiny 14.6-14.8 (0.50 GB). Two objects with large: 7.3 (0.99 GB). Large in fp32: 3.8 (1.56 GB). About 2.1 GB of RAM. On the CPU (fp32, 20 frames): tiny 3.4 s a frame, large 8.9 s.
+  - **Found on the way, kept in the helper.**
+    - `init_video_session(video=...)` preprocesses the whole clip on the GPU (6.28 GB peak), so frames come from a lazy store read ahead on a thread pool.
+    - The 1024 x 1024 `high_res_masks` kept per frame are dropped once the frame is out (1.72 to 0.95 GB with two objects).
+    - The model must run on each prompted frame right after its inputs are added: adding the next object's first silently dropped the earlier ones.
+    - Propagation goes forward from the earliest prompted frame to the end, then backward from it to frame 0.
+  - **Install, on Windows with CUDA.** torch is a 2.6 GB download (52 s), the venv 4.46 GiB (hard-linked with uv's cache), the large weights 898 MB (10 s); about 5.9 GB in all with the three models. The first CUDA start took 31 s cold.
+- **The design.** SAM decides which pixels are the object: identity, holes, occlusion, entry and exit. `ae_occluder_matte`'s `edgeMatte` makes the soft edge and unmixes the colour against the surface's clean look, as before. Elsewhere a SEG layer is a holdout or a garbage matte.
+  - **Helper,** `panel/tools/segment/chroma_segment.py` (`probe`, `fetch`, `selftest`, `serve`, `run`): a resident worker on JSON lines, one job at a time, the last model kept loaded, offline.
+  - **Server,** `server/src/segment/` (`paths.ts`, `worker.ts`, `jobs.ts`): the Python from `segment.python`, else the managed venv, never PATH; `python -I`; a ping within 120 s on start; one restart after a crash; stderr to `logs/worker.log`, rotated at 5 MB.
+  - **`ae_segment`** (`tools/ext/segment.ts`, `panel/host/ext/segment.jsx`): the range rendered inside one queue lease from a temporary copy (`compPlateRun` in patchfit.ts), the helper run outside it as a background job, and the SEG layers written in one guarded write by the call that finds the job done.
+  - **`ae_occluder_matte` `seg_layer`** (`occluder-seg.ts`): the sequence's alpha read from its PNGs, no render; the inside taken from it, no peel, the clean look without it, and a self-check against the colour difference. `edgeMatte` takes options for a sure outline (`featherWeak: false`, `clearUnexplained`). `edge_out_px` is new.
+  - **`ae_segment_setup`:** status, install (consent-gated: uv 0.13.12 by SHA-256, CPython 3.12 with `--no-registry --no-bin`, per-platform lock files with `--require-hashes`, weights at a pinned revision, a self-test), cancel, remove.
+  - **`from_occluders`:** the prompts from the occluder's own detection on sampled frames.
+- **Measured for the docs** (2026-12-02, on the spike's install).
+  - The private python.exe (python-build-standalone 3.12.16) is not signed. Neither are 25 of the 37 DLLs in `torch\lib`, `c10.dll` and cuBLAS among them. uv.exe 0.13.12 is signed (OpenAI OpCo, LLC).
+  - The longest path is 119 characters below `site-packages` (torch 2.11.0+cu128's headers), and 150 below uv's cache folder (`uv/archive-v0/<hash>/...`). The design's long-path check counts about 162 below `site-packages`. TODO(lead): check its numbers.
+  - This PC has Smart App Control off and long paths on, so neither refusal was seen.
+- **Checked.** TODO(lead): unit tests, the smoke step (a synthetic comp: Fractal Noise and a moving ellipse, the SEG alpha at IoU 0.9 or more on 5 frames), live evidence.
+- **Open.**
+  - **The held-out evaluation.** Tune `edge_out_px` (expected 6-8 px with a segmentation) and the cut on U-Haul and Laptop. Then measure once on clips never used for tuning (mmtest_close, picture_frame, embassy, glasses, any modern plate with an occluder): worst frame, flicker, holes, halo width, 4x crops at fingers, hair and motion blur, against today's detection. TODO(lead).
+  - **Messages.** Where the tools tell users to bring their own roto, point them at `ae_segment` (screenrep.ts, screenfg.ts, mattes.ts, cleanplate.ts, planar.ts, region-track.ts). Their own roto layer stays accepted.
+  - **Not tried.** macOS on the Apple GPU, the CPU path beyond 20 frames, Smart App Control on, long paths off, a proxy, an NVIDIA card older than the RTX 20xx.
+  - **Later, not in #40.** SAM 3 with the user's own token (text prompts); refining an unknown background (ViTMatte, BiRefNet, PyMatting's foreground); an ONNX path without PyTorch.
+
 ## Everything the MCP writes for a project in Chroma/MCP, 2026-12-02 (`feat/chroma-folder`)
 
 - **Why.** Jay: "shift the MCP folders into Chroma sub-folder ... so you don't get a million spam folders next to your ae file". VoxMark and Gulp already keep theirs in a `Chroma` folder beside the .aep. A live smoke run left nine MCP entries beside `Smoke.aep`:
@@ -835,7 +874,7 @@ Each line is a guess the code makes or works around. Where the code can work eit
 | Cannot be done by script | What is used instead |
 |---|---|
 | Content-Aware Fill (the panel: method, lighting correction, range, Generate) | `ae_inpaint_plate` makes a clean plate in Node (temporal median over tracked frames, diffusion or patch fill). `ae_caf_prep` sets up what a script can (a tracked Subtract mask, expansion, work area), gives the exact panel steps for the one click only the user can make, and `find_fill` finds the layer CAF generated |
-| Roto Brush and Track Mask (strokes, propagation, Freeze) | `ae_mask_follow` and `ae_garbage_matte` follow planar motion only. A moving person or hand needs the user's own roto layer, used as `matte_layer` or a holdout. Screens are keyed with `ae_key_greenscreen` |
+| Roto Brush and Track Mask (strokes, propagation, Freeze); Roto Brush is Object Matte in AE 2026 and 2027 | `ae_segment` (SAM 2.1 run on this machine, installed only with the user's OK) makes the matte of a moving person or hand, used as `ae_occluder_matte` `seg_layer`, an `ae_track_multi` holdout or a track matte. The user's own roto layer still works as `matte_layer` or a holdout. `ae_mask_follow` and `ae_garbage_matte` follow planar motion only. Screens are keyed with `ae_key_greenscreen` |
 | Mocha AE (running it, reading its project data) | The user tracks in Mocha and uses Create Track Data; `ae_track_read` reads the Corner Pin or CC Power Pin keys that leaves. `ae_track_multi` tracks planes inside the MCP |
 | Warp Stabilizer VFX (starting, waiting for or reading the analysis) | `ae_stabilize` from a track made by `ae_track_multi` or read by `ae_track_read` |
 | The 3D Camera Tracker solve | Nothing reads it: the Camera Tracker makes 3D nulls and a 3D camera, and `ae_track_read` refuses 3D layers |
@@ -871,7 +910,7 @@ These calls exist in ExtendScript. `server/src/jsx-safety-lint.ts` refuses them 
 - **Smoke steps for waves 4 and 5:** see the check list above.
 - **`ae_comp_diff` and the guide format:** `ae_comp_fingerprint` now stores guides as words (`horizontal` / `vertical`, `pixel` / `percentage`). A diff against a fingerprint taken before the change shows one `comp.guides` difference that is only the format. Take a fresh "before". A note in the `ae_comp_diff` output was suggested and not added.
 - **`ae_keyframes_transform` in `ae_multi_comp_apply`:** not added. `keys: "selected"` resolves against the active comp only.
-- **A moving person or hand as a holdout, and a deforming mask:** needs the user's own roto (see above).
+- **A moving person or hand as a holdout, and a deforming mask:** needs the user's own roto (see above). Since 2026-12-02, `ae_segment` makes it (the first section).
 - **Calibration:** every threshold and first estimate in the measuring tools (Blurriness per sigma, grain noise per intensity, seam and slip thresholds, budgets) waits for real footage.
 - **Optional `fake-ae.ts` additions** the builders listed (selection, fonts, enums, guides, effect factories). The tests patch the fake locally, so nothing is missing; moving the patches into the shared fake would let the next group reuse them.
 - **Deadline submission and the Premiere round trip:** unchanged, out of scope.
