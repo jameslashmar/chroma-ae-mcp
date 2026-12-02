@@ -34,6 +34,7 @@ import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, ty
 import { captureCompFrame } from "./frames.js";
 import { compPlateRun, planFrameTimes, type CompHostInfo } from "./patchfit.js";
 import { PlanarError, platesFolderFor } from "./planar.js";
+import { AUTO_NAME, autoLayerObjects, autoResult, FromOccludersSchema, newAutoRun, prepareAuto, startAuto, UNION_OBJ, type AutoPrep, type AutoRun } from "./segment-auto.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 const TOOL = "ae_segment";
@@ -83,7 +84,8 @@ const PromptSchema = z.object({
 export const AeSegmentSchema = z
   .object({
     comp_id: z.number().int().optional().describe("The comp to segment. Needed for a new run."),
-    prompts: z.array(PromptSchema).min(1).max(8).optional().describe("1 to 8 objects, each with a box or at least one object point on one frame. Needed for a new run."),
+    prompts: z.array(PromptSchema).min(1).max(8).optional().describe("1 to 8 objects, each with a box or at least one object point on one frame. A new run needs this or from_occluders."),
+    from_occluders: FromOccludersSchema.optional(),
     start: z.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
     end: z.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
     hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
@@ -100,13 +102,17 @@ export const AeSegmentSchema = z
     const issue = (message: string, p: Array<string | number> = []) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: p, message });
     if (v.cancel && v.job_id === undefined) issue("cancel goes with job_id.", ["cancel"]);
     if (v.job_id !== undefined) return;
-    if (v.comp_id === undefined || v.prompts === undefined) {
-      issue("A new run needs comp_id and prompts; a run already started is continued with job_id.");
+    if (v.comp_id === undefined || (v.prompts === undefined && v.from_occluders === undefined)) {
+      issue("A new run needs comp_id and prompts (or from_occluders); a run already started is continued with job_id.");
+      return;
+    }
+    if (v.prompts !== undefined && v.from_occluders !== undefined) {
+      issue("Give prompts or from_occluders, not both: from_occluders finds and prompts the objects itself.", ["from_occluders"]);
       return;
     }
     if (v.start !== undefined && v.end !== undefined && v.end < v.start) issue("end is before start.", ["end"]);
     const seen = new Set<string>();
-    v.prompts.forEach((p, k) => {
+    (v.prompts ?? []).forEach((p, k) => {
       const key = fileSafe(p.name).toLowerCase();
       if (seen.has(key)) issue(`Two objects are named "${p.name}" (or the same once made safe for a file name).`, ["prompts", k, "name"]);
       seen.add(key);
@@ -345,6 +351,8 @@ interface RunData {
   cancelRequested: boolean;
   writing: Promise<Record<string, unknown>> | null;
   final: Record<string, unknown> | null;
+  /** from_occluders (segment-auto.ts): the detection, the prompts it made, the coverage check; null with prompts. */
+  auto: AutoRun | null;
 }
 
 type RunJob = SegJob<RunData, WorkerMessage>;
@@ -393,6 +401,7 @@ interface Prep {
   width: number;
   height: number;
   hidden: string[];
+  auto: AutoPrep | null;
 }
 
 interface Body {
@@ -480,7 +489,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     const d = job.data;
     const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string };
     const helperObjs = Array.isArray(r.objects) ? r.objects : [];
-    const objects = d.objects.map((o) => {
+    const layerObjs = [...d.objects, ...autoLayerObjects(d.auto)];
+    const objects = layerObjs.map((o) => {
       const h = helperObjs.find((x) => x.id === o.id) ?? {};
       const out = (Array.isArray(h.outputs) ? h.outputs : []).find((x: any) => x.kind === "matte_rgba");
       const dir = out?.dir ?? path.join(d.segDir, o.name);
@@ -514,7 +524,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
           },
           timeoutMs: SLOW_TIMEOUT_MS,
         },
-        check: (_b, after) => segmentMismatches(after as SegmentRead, { objects: d.objects.map((o) => o.display), frames: d.frames, start: r4(d.f0 / d.fps), fps: d.fps, folder: d.segDir }),
+        check: (_b, after) => segmentMismatches(after as SegmentRead, { objects: layerObjs.map((o) => o.display), frames: d.frames, start: r4(d.f0 / d.fps), fps: d.fps, folder: d.segDir }),
       });
     } catch (err) {
       const kind = err instanceof BridgeError ? err.kind : "write_failed";
@@ -559,7 +569,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         folder: x.dir,
       };
     });
-    const layerNames = outObjects.map((o) => `'${o.layer}'`).join(", ");
+    const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present), jump (the area changes by over 35% while it hardly moves), pop_spike (a flicker of over a pixel along the outline), faint (barely seen). at_frame_edge lists where it touches the frame's edge (not a fault).",
@@ -582,9 +592,10 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       ...(removedFolders.length ? { removed_folders: removedFolders } : {}),
       timing: { render: d.render, helper: r.timing ?? null },
       write: written,
+      ...(d.auto ? { auto: autoResult(d) } : {}),
       next: [
         `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
-        `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}. As a holdout for tracking: ae_track_multi holdout_layers.`,
+        `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
         flaggedAny
           ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time."
           : "Nothing was flagged; still check the review sheet at the object's fastest motion.",
@@ -633,7 +644,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
 
   async function newRun(args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const compId = args.comp_id as number;
-    const prompts = args.prompts as PromptArgs[];
+    const prompts = args.prompts ?? null;
     const rt = runtimeOf(ctx);
     if (!rt.ok) return { ok: false, error: rt.error, message: rt.message, missing: rt.missing };
     const worker = workerFor(rt.runtime, ctx);
@@ -655,7 +666,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     const jobId = newSegJobId();
     const dir = jobDir(rt.runtime.root, jobId);
     const framesDir = path.join(dir, "frames");
-    const name = args.name ?? prompts[0].name;
+    const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label = `${TOOL}(${compId})`;
     const run = await compPlateRun<Prep, Body>(ctx, {
       toolName: TOOL,
@@ -681,7 +692,9 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
           });
           const fps = info.comp.fps;
           const f0 = Math.round(plan.times[0] * fps);
-          const objects = helperObjects(prompts, { fps, f0, n: plan.times.length, width: info.comp.width, height: info.comp.height });
+          const objects = prompts ? helperObjects(prompts, { fps, f0, n: plan.times.length, width: info.comp.width, height: info.comp.height }) : [];
+          // from_occluders: the track, the region and the frames its detection reads, refused here as ae_occluder_matte refuses them.
+          const auto = args.from_occluders ? await prepareAuto(ctx, opId, info, args.from_occluders, plan.times) : null;
           const plates = platesFolderFor(args.expect.project_path);
           const read = await readHost<SegmentRead>(ctx, opId, "read", "segmentRead", { comp_id: compId, name, folder_name: SEG_FOLDER_NAME });
           if (read.layers.length && !args.replace_existing) {
@@ -689,7 +702,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
           }
           const hide = [...read.seg_layers, ...read.occluder_layers].filter((l) => l.enabled);
           return {
-            prep: { name, fileBase: fileSafe(name), fps, f0, times: plan.times, objects, plates, pixelAspect: Number(info.comp.pixel_aspect) || 1, width: info.comp.width, height: info.comp.height, hidden: hide.map((l) => l.name) },
+            prep: { name, fileBase: fileSafe(name), fps, f0, times: plan.times, objects, plates, pixelAspect: Number(info.comp.pixel_aspect) || 1, width: info.comp.width, height: info.comp.height, hidden: hide.map((l) => l.name), auto },
             hideIds: hide.map((l) => l.id),
           };
         } catch (err) {
@@ -788,10 +801,12 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         cancelRequested: false,
         writing: null,
         final: null,
+        auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null,
       },
       jobId
     );
-    launch(job, payload);
+    if (prep.auto) startAuto(job, payload, { jobs, discard: () => discard(job) });
+    else launch(job, payload);
     await jobs.wait(job.id, args.wait_s);
     return respond(job, args, ctx, { render: renderInfo, ...tail });
   }
@@ -801,6 +816,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       name: TOOL,
       description:
         "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
+        "No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. " +
         "The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. " +
         "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +
         "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time. " +
