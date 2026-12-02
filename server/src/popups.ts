@@ -40,7 +40,7 @@ export interface PopupButton {
   default?: boolean;
   /** Loses or replaces something (Don't Save, Replace, Delete...; or OK on a popup that talks about it). */
   destructive: boolean;
-  /** Claude can press it (a real button, or on a painted popup its default OK-like button or Cancel/No/Close). */
+  /** Claude can press it (a real button; on a painted popup Cancel/No/Close, its default OK-like button, or any button read on its pill, which is clicked). */
   pressable: boolean;
 }
 

@@ -301,7 +301,11 @@
     for (k = prop.numKeys; k >= 1; k--) prop.removeKey(k);
     prop.setValuesAtTimes(times, shaped(prop, values, width));
     var lin = KeyframeInterpolationType.LINEAR;
-    for (k = 1; k <= prop.numKeys; k++) prop.setInterpolationTypeAtKey(k, lin, lin);
+    // All keys are new, from one setValuesAtTimes: when AE made them linear, nothing to change (core.jsx
+    // A.keysLinearAt; core loads once an AE session, so a panel reloaded on an older core goes the long way).
+    if (!(typeof A.keysLinearAt === "function" && A.keysLinearAt(prop, 1, prop.numKeys))) {
+      for (k = 1; k <= prop.numKeys; k++) prop.setInterpolationTypeAtKey(k, lin, lin);
+    }
     return prop.numKeys;
   }
 

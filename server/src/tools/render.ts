@@ -40,7 +40,6 @@ export const AeSnapshotFrameSchema = z.object({
     .number()
     .gt(0)
     .max(1)
-    .default(0.5)
     .optional()
     .describe(
       "Size of the returned PNG as a fraction of the comp (default 0.5). AE always renders at full resolution (changing the comp's resolution would put steps on the user's undo stack); the server shrinks the PNG afterwards and keeps the full-size file as `full_path`."

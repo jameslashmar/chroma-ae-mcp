@@ -33,6 +33,7 @@ import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { QuarantineBlockedError } from "../../quarantine.js";
 import { QueueWaitError } from "../../queue.js";
+import { schemaUnderPipes } from "../../schema.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 
 /** The delivery tools guard on the project only: a comp_id in expect would be accepted and never checked, so it is refused. */
@@ -801,9 +802,8 @@ export function renderReport(run: Run): string {
 
 /** Whether a tool's schema takes a key (an unknown schema shape counts as yes). */
 export function schemaAcceptsKey(schema: z.ZodTypeAny, key: string): boolean {
-  let s: any = schema;
-  for (let i = 0; i < 10 && s && s._def && s._def.typeName === "ZodEffects"; i++) s = s._def.schema;
-  if (s && s._def && s._def.typeName === "ZodObject" && typeof s.shape === "object") return key in s.shape;
+  const s = schemaUnderPipes(schema);
+  if (s instanceof z.ZodObject) return key in s.shape;
   return true;
 }
 

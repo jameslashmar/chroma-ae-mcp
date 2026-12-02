@@ -185,7 +185,7 @@ export const AeCreateLayerSchema = z
     light_options: LightOptionsSchema.optional(),
     mesh_type: z.enum(MESH_TYPES).optional().describe("Mesh layers (AE 26.3): the primitive. Required for type 'mesh'."),
     mesh_options: z
-      .record(z.union([z.number(), z.boolean()]))
+      .record(z.string(), z.union([z.number(), z.boolean()]))
       .optional()
       .describe(
         "Mesh layers: the primitive's fields, exactly the Guide's names. cube: width, height, depth, smoothingAngle. sphere: radius, sides, sliceCaps, sliceStart, sliceEnd, smoothingAngle. plane: width, length, cornerRadius, cornerSides. " +
@@ -193,7 +193,7 @@ export const AeCreateLayerSchema = z
           "cylinder: radius, height, sides, topCap, bottomCap, sliceCaps, sliceStart, sliceEnd, smoothingAngle. Units and ranges are not documented; the read-back shows what AE took."
       ),
     bevel_options: z
-      .record(z.union([z.number(), z.boolean()]))
+      .record(z.string(), z.union([z.number(), z.boolean()]))
       .optional()
       .describe("Mesh layers: bevel fields. cube: radius, sides. cone: topRadius, topSides, bottomRadius, bottomSides. cylinder: radius, sides. Sphere, plane and torus have no bevel and are refused."),
     orientation: z.enum(["horizontal", "vertical"]).optional().describe("Text layers: 'vertical' makes vertical text (AE 24.2+; with box_size, vertical box text). Default horizontal."),

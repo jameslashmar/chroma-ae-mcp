@@ -33,7 +33,7 @@ export const AePlanSchema = z.object({
   comp_id: z.number().int().optional().describe("Default: the active comp, else the only one."),
   layers: z.array(z.string().min(1).max(200)).max(20).optional().describe("Layer names the request mentions."),
   answers: z
-    .record(z.union([z.string(), z.number(), z.boolean()]))
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
     .optional()
     .describe("Answers to an earlier call's questions: {question id: option value or text}."),
 });

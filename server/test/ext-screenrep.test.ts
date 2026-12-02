@@ -24,12 +24,19 @@ import {
   nearestCommonRatio,
   pickSheetFrames,
   planLevels,
+  whiteShare, isKeyHue,
+  WHITE_SHARE_MIN,
   planSampleTimes,
   quadEdgeSigma,
+  quadSideEdges,
+  sideEdgeBand,
   quadMetrics,
   replaceMismatches,
   scaleQuad,
+  expandQuad,
   scanSide,
+  shapeMaskOf,
+  extrapolateExits,
   screenrepTools,
   snapQuad,
   sobel,
@@ -37,6 +44,10 @@ import {
   type ReplacePlan,
 } from "../src/tools/ext/screenrep.js";
 import { toGray } from "../src/tools/ext/track.js";
+import { aspectAtFocal, rectVectors } from "../src/tools/ext/perspective-math.js";
+import { AeTrackEdgesSchema, correctQuad, holdToMeasured, shiftOntoSide, shownShare, smoothCorrections, trackEdgesTools } from "../src/tools/ext/track-edges.js";
+import { loadTrack } from "../src/tools/ext/planar.js";
+import { quadLines } from "../src/tools/ext/vanish.js";
 import { polygonArea } from "../src/tools/ext/region-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
@@ -61,7 +72,7 @@ afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-const tool = (name: string) => screenrepTools.find((t) => t.name === name)!;
+const tool = (name: string) => [...screenrepTools, ...trackEdgesTools].find((t) => t.name === name)!;
 const expectArg = { project_path: "<unsaved>" };
 type Out = Record<string, any>;
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -260,6 +271,160 @@ describe("edge scan, line fit and snapping", () => {
   });
 });
 
+// ---------- pure: a surface's own straight edges ----------
+
+describe("a surface's own straight edges (quadSideEdges)", () => {
+  // A plate or a lit screen half again as large as SCREEN, in a 480 x 300 frame.
+  const W2 = 480;
+  const H2 = 300;
+  const BIG = SCREEN.map((p) => [p[0] * 1.5, p[1] * 1.5] as Vec2);
+  const img = (q: Vec2[]) => q.map((p) => [p[0] - 0.5, p[1] - 0.5] as Vec2);
+  const check = (png: PNG, pins: Vec2[]) => {
+    const q = img(pins);
+    return quadSideEdges(toGray(png), q, sideEdgeBand(q));
+  };
+  /** The quad whose sides are each moved `by` px inward (a frame's inner edge). */
+  const inset = (q: Vec2[], by: number): Vec2[] => {
+    const cx = q.reduce((a, p) => a + p[0], 0) / 4;
+    const cy = q.reduce((a, p) => a + p[1], 0) / 4;
+    const lines = q.map((a, i) => {
+      const b = q[(i + 1) % 4];
+      const len = dist(a, b);
+      let n: Vec2 = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
+      if (((a[0] + b[0]) / 2 - cx) * n[0] + ((a[1] + b[1]) / 2 - cy) * n[1] > 0) n = [-n[0], -n[1]];
+      return { c: [(a[0] + b[0]) / 2 + n[0] * by, (a[1] + b[1]) / 2 + n[1] * by] as Vec2, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] as Vec2, inliers: 0, total: 0, rms: 0 };
+    });
+    return q.map((_, k) => intersectLines(lines[(k + 3) % 4], lines[k])!);
+  };
+
+  it("finds the pins on the surface's edges, and measures a corner off them and where it should be", () => {
+    const plate = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 });
+    const on = check(plate, BIG);
+    expect(on.judged).toBe(true);
+    expect(on.sides.every((s) => s.status === "on_edge")).toBe(true);
+    on.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1));
+    // UR pulled 8 px in along both axes (as an eyeballed corner can be): the top and right sides miss their edges.
+    const off = BIG.map((p, k) => (k === 1 ? ([p[0] - 6, p[1] + 5] as Vec2) : p));
+    const r = check(plate, off);
+    expect(r.judged).toBe(true);
+    expect(r.sides[0].status).toBe("off");
+    expect(r.sides[1].status).toBe("off");
+    expect(Math.abs(r.corners[1].off_px! - Math.hypot(6, 5))).toBeLessThan(1);
+    // Where the plate's own top and right edges meet: its true corner.
+    expect(dist(r.corners[1].at!, img(BIG)[1])).toBeLessThan(1);
+    [0, 2, 3].forEach((k) => expect(r.corners[k].off_px!).toBeLessThan(1.5));
+  });
+
+  it("takes either edge of a frame the pins lie on, and judges nothing between two", () => {
+    // A picture in a frame: the frame's outer edge and the picture's 7 px inside it, as clear as each other.
+    const framed = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 120, inner: { inset: 7, value: 210 } });
+    for (const pins of [BIG, inset(BIG, 7)]) {
+      const r = check(framed, pins);
+      expect(r.sides.every((s) => s.status === "on_edge")).toBe(true);
+      r.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1.5));
+    }
+    // Halfway between them: which edge was meant cannot be told.
+    const mid = check(framed, inset(BIG, 3.5));
+    expect(mid.sides.every((s) => s.status === "none" && s.reason === "rival")).toBe(true);
+    expect(mid.judged).toBe(false);
+  });
+
+  it("judges nothing on a region drawn on a wall or a facade, and minds no hand over a third of a side", () => {
+    // A plain wall, a little noise: no edge of its own.
+    let seed = 7;
+    const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 6;
+    const wall = scene(W2, H2, BIG, { outside: 120, inside: () => 120 + noise() });
+    for (let i = 0; i < wall.data.length; i += 4) wall.data[i] = wall.data[i + 1] = wall.data[i + 2] = 118 + Math.round(noise());
+    const w = check(wall, BIG);
+    expect(w.judged).toBe(false);
+    expect(w.sides.every((s) => s.status === "none")).toBe(true);
+    // A facade: rows of windows every 14 px (dark 6 px bands), columns every 20 px; the pins fall between the rows.
+    const facade = new PNG({ width: W2, height: H2 });
+    for (let y = 0; y < H2; y++) {
+      for (let x = 0; x < W2; x++) {
+        const v = y % 14 < 6 && x % 20 < 14 ? 60 : 170;
+        facade.data.set([v, v, v, 255], (y * W2 + x) * 4);
+      }
+    }
+    const fq: Vec2[] = [[120, 73], [360, 73], [360, 213], [120, 213]];
+    const fr = check(facade, fq);
+    expect(fr.judged).toBe(false);
+    // A hand over a third of the plate's top side: the side still lies on its edge.
+    const plate = scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 });
+    for (let y = 40; y < 110; y++) for (let x = 140; x < 205; x++) plate.data.set([95, 70, 60, 255], (y * W2 + x) * 4);
+    const hand = check(plate, BIG);
+    expect(hand.sides[0].status).toBe("on_edge");
+    expect(hand.judged).toBe(true);
+    hand.corners.forEach((c) => expect(c.off_px!).toBeLessThan(1.5));
+    // A side mostly out of the frame is not judged.
+    const out = check(scene(W2, H2, BIG, { sigma: 0.8, outside: 40, inside: () => 190 }), BIG.map((p) => [p[0], p[1] - 100] as Vec2));
+    expect(out.sides[0].status).toBe("none");
+    expect(out.sides[0].reason).toBe("outside");
+  });
+});
+
+// ---------- pure: a surface's own lines ----------
+
+/** A facade seen from above: rows of windows every 28 px and columns every 40 px on the plane, the columns leaning in toward the bottom. */
+const FACADE_H: Mat3 = [1, 0.0, 0, 0, 1, 0, 0, 0.0016, 1];
+function facade(w: number, h: number, Hm: Mat3 = FACADE_H): PNG {
+  const inv = (() => {
+    const [a, b, c, d, e, f, g, i, j] = Hm;
+    const A = e * j - f * i;
+    const B = -(d * j - f * g);
+    const C = d * i - e * g;
+    const det = a * A + b * B + c * C;
+    return [A / det, -(b * j - c * i) / det, (b * f - c * e) / det, B / det, (a * j - c * g) / det, -(a * f - c * d) / det, C / det, -(a * i - b * g) / det, (a * e - b * d) / det];
+  })();
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (const [sx, sy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+        // Plane coordinates about the image's centre, so the columns lean in toward the bottom on both sides.
+        const X = x + sx - w / 2;
+        const Y = y + sy;
+        const ww = inv[6] * X + inv[7] * Y + inv[8];
+        const u = (inv[0] * X + inv[1] * Y + inv[2]) / ww + 1000;
+        const vv = (inv[3] * X + inv[4] * Y + inv[5]) / ww;
+        v += (((u % 40) + 40) % 40 < 26 && ((vv % 28) + 28) % 28 < 22 ? 60 : 175) / 4;
+      }
+      png.data.set([v, v, v, 255], (y * w + x) * 4);
+    }
+  }
+  return png;
+}
+
+describe("a surface's own lines (quadLines)", () => {
+  it("turns a quad drawn square on the screen to the facade's columns and floors", () => {
+    const W3 = 480;
+    const H3 = 300;
+    const img = facade(W3, H3);
+    // A rectangle on the screen, right of the middle: the columns there lean left toward the bottom.
+    const quad: Vec2[] = [[260, 80], [420, 80], [420, 220], [260, 220]];
+    const r = quadLines(toGray(img), quad);
+    expect(r.across).not.toBeNull();
+    expect(r.down).not.toBeNull();
+    // The columns meet at (240, 625): x = u / (1 + 0.0016 v) and y = v / (1 + 0.0016 v) go to 0 and 625 as v grows.
+    // The right side, kept through its middle (420, 150), should run toward it.
+    const al = r.aligned!;
+    const want = (Math.atan2(240 - 420, 625 - 150) * 180) / Math.PI;
+    const got = (Math.atan2(al[2][0] - al[1][0], al[2][1] - al[1][1]) * 180) / Math.PI;
+    // Within 0.75 degrees (0.5 measured): 1 px at the ends of this 140 px side.
+    expect(Math.abs(got - want)).toBeLessThan(0.75);
+    expect(Math.abs(want)).toBeGreaterThan(5);
+    // The floors are level on the screen (the camera tilted only): the top and bottom stay.
+    expect(r.turn_deg![0]).toBeLessThan(0.5);
+    expect(r.turn_deg![2]).toBeLessThan(0.5);
+    // Already aligned: nothing turns.
+    const again = quadLines(toGray(img), al);
+    again.turn_deg!.forEach((d) => expect(d).toBeLessThan(0.5));
+    // A plain wall has no lines to read.
+    const wall = scene(W3, H3, quad, { outside: 120, inside: () => 120 });
+    expect(quadLines(toGray(wall), quad).aligned).toBeNull();
+  });
+});
+
 // ---------- pure: aspect ratio ----------
 
 describe("estimateAspect", () => {
@@ -392,6 +557,29 @@ describe("measurements", () => {
     expect(lumaQuantiles(img, new Float32Array(100), [0.5]).values[0]).toBe(0);
   });
 
+  it("tells lit print with a white of its own from a picture on a screen", () => {
+    const img = (w: number, h: number, f: (x: number, y: number) => [number, number, number]) => {
+      const data = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const [r, g, b] = f(x, y);
+          data.set([r, g, b, 255], (y * w + x) * 4);
+        }
+      }
+      return { width: w, height: h, data };
+    };
+    const all = new Float32Array(80 * 40).fill(1);
+    // A licence plate: a warm-lit white ground (201 / 197 / 188), dark letters on a fifth of it.
+    const plate = img(80, 40, (x, y) => (x % 16 < 3 && y > 8 && y < 32 ? [30, 30, 34] : [201, 197, 188]));
+    expect(whiteShare(plate, all, 0.78)).toBeGreaterThan(0.7);
+    // A picture on a screen: mostly mid and dark colours, a few highlights.
+    const pic = img(80, 40, (x, y) => (x === 40 && y < 4 ? [250, 250, 250] : [40 + x, 60, 120 - y]));
+    expect(whiteShare(pic, all, 0.98)).toBeLessThan(WHITE_SHARE_MIN);
+    // A saturated colour as bright as the white is not white.
+    const red = img(80, 40, () => [240, 60, 60]);
+    expect(whiteShare(red, all, 0.4)).toBe(0);
+  });
+
   it("plans Levels from the measurements", () => {
     const p = planLevels({ plateBlack: 0.06, plateWhite: 0.7, insertBlack: 0.02, insertWhite: 0.98, whiteMode: "keep", linear: false });
     expect(p.skip).toBe(false);
@@ -439,6 +627,25 @@ describe("measurements", () => {
     // A flat screen has nothing to track but its own corners.
     const flat = suggestPoints(toGray(scene(W, H, SCREEN)), SCREEN, { scale: 1, count: 6, patchSize: 21 });
     expect(flat.every((p) => SCREEN.some((c) => dist([p.x, p.y], c) < 6))).toBe(true);
+  });
+
+  it("pushes a perspective quad's edges out along its own perspective (the corners stay on its diagonals)", () => {
+    const q: Vec2[] = [[100, 80], [420, 110], [400, 330], [130, 300]];
+    const g = expandQuad(q, 4);
+    const cross = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    // UL and LR on the UL-LR diagonal, UR and LL on the other, and outside the quad.
+    expect(Math.abs(cross(q[0], q[2], g[0])) / dist(q[0], q[2])).toBeLessThan(1e-6);
+    expect(Math.abs(cross(q[0], q[2], g[2])) / dist(q[0], q[2])).toBeLessThan(1e-6);
+    expect(Math.abs(cross(q[1], q[3], g[1])) / dist(q[1], q[3])).toBeLessThan(1e-6);
+    expect(Math.abs(cross(q[1], q[3], g[3])) / dist(q[1], q[3])).toBeLessThan(1e-6);
+    for (let i = 0; i < 4; i++) expect(dist(g[i], [252, 205])).toBeGreaterThan(dist(q[i], [252, 205]));
+    // A rectangle: each edge out by 4% of the width or height.
+    const r = expandQuad([[0, 0], [200, 0], [200, 100], [0, 100]], 4);
+    expect(r[0][0]).toBeCloseTo(-8, 6);
+    expect(r[0][1]).toBeCloseTo(-4, 6);
+    expect(r[2][0]).toBeCloseTo(208, 6);
+    expect(r[2][1]).toBeCloseTo(104, 6);
+    expect(expandQuad(q, 0)).toEqual(q);
   });
 
   it("describes a quad", () => {
@@ -507,10 +714,46 @@ describe("buildInsertKeys", () => {
     expect(keys.max_fit_px).toBe(0);
   });
 
-  it("pushes the corners out from the quad's centre by the expansion", () => {
-    const keys = buildInsertKeys({ frames: frames([identityH()]), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 10, transform: false });
+  it("in a comp of 1.5-wide pixels, pins the square-pixel insert as After Effects draws it there (narrower by 1.5)", async () => {
+    const { insertLayerMatrix, parOf, toDisplay } = await import("../src/tools/ext/screenrep.js");
+    const hs = [identityH(), rotH(2, 1.01, 5, -3), persH];
+    const keys = buildInsertKeys({ frames: frames(hs), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 0, transform: false, compPar: 1.5 });
+    const M = insertLayerMatrix(INSERT, COMP, 1.5);
+    const roles = ["ul", "ur", "lr", "ll"] as const;
+    hs.forEach((Hm, t) => {
+      RECT.forEach((c, k) => {
+        const back = applyH(M, keys.exact[roles[k]][t]) as Vec2;
+        expect(dist(back, applyH(Hm, c) as Vec2)).toBeLessThan(0.01);
+      });
+    });
+    // The layer's own 160 px across take 160 / 1.5 comp px: the pins sit 1.5 times as far from the anchor in x as in comp px.
+    expect(keys.exact.ul[0][0]).toBeCloseTo(80 + (80 - 160) * 1.5, 3);
+    expect(keys.exact.ul[0][1]).toBeCloseTo(45 + (50 - 100), 3);
+    // Square pixels: the same as before.
+    const sq = buildInsertKeys({ frames: frames(hs), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 0, transform: false, compPar: 1 });
+    expect(sq.exact).toEqual(buildInsertKeys({ frames: frames(hs), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 0, transform: false }).exact);
+    // A similarity on the layer transform is square pixels only.
+    expect(() => buildInsertKeys({ frames: frames(hs), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 0, transform: true, compPar: 1.5 })).toThrow(/square pixels/);
+    expect(parOf(1.5)).toBe(1.5);
+    expect(parOf(1.0000001)).toBe(1);
+    expect(parOf(undefined)).toBe(1);
+    // As the screen shows: a 100 x 100 comp-px square of 1.5-wide pixels is 150 x 100.
+    expect(toDisplay([[0, 0], [100, 100]], 1.5)).toEqual([[0, 0], [150, 100]]);
+  });
+
+  it("estimates a screen's aspect as it shows: the same corners in a 1.5 comp read 1.5 times wider", () => {
+    // A 16:10 screen seen square on, drawn in a comp of 1.5-wide pixels: 240 x 225 comp px.
+    const corners: Vec2[] = [[100, 100], [340, 100], [340, 325], [100, 325]];
+    const sq = estimateAspect(corners, [220, 212.5]);
+    const shown = estimateAspect(corners.map((p) => [p[0] * 1.5, p[1]] as Vec2), [330, 212.5]);
+    expect(sq.aspect).toBeCloseTo(240 / 225, 2);
+    expect(shown.aspect).toBeCloseTo(1.6, 2);
+  });
+
+  it("pushes each edge out by the expansion, a percent of the screen's width or height, as CC Power Pin does", () => {
+    const keys = buildInsertKeys({ frames: frames([identityH()]), refCorners: RECT, compSize: COMP, insertSize: INSERT, expansionPct: 5, transform: false });
     // Screen 160 x 90 centred at (160, 95); the layer sits 80 px left of and 55 px above the comp's origin.
-    // 10% is 8 px and 4.5 px per side.
+    // 5% per edge is 8 px left and right, 4.5 px top and bottom.
     expect(keys.expanded.ul[0][0]).toBeCloseTo(-8, 3);
     expect(keys.expanded.ul[0][1]).toBeCloseTo(-9.5, 3);
     expect(keys.expanded.lr[0][0]).toBeCloseTo(168, 3);
@@ -624,7 +867,7 @@ describe("schemas", () => {
   const corners = SCREEN;
   it("ae_screen_corners takes a quad and needs expect only to isolate", () => {
     const a = AeScreenCornersSchema.parse({ comp_id: 1, corners });
-    expect(a).toMatchObject({ search_px: 24, edge: "outer", point_count: 6, pattern_size: 31, preview: true });
+    expect(a).toMatchObject({ search_px: 24, edge: "auto", point_count: 6, pattern_size: 31, preview: true });
     expect(AeScreenCornersSchema.safeParse({ comp_id: 1, corners: corners.slice(0, 3) }).success).toBe(false);
     expect(AeScreenCornersSchema.safeParse({ comp_id: 1, corners, search_px: 1 }).success).toBe(false);
     expect(AeScreenCornersSchema.safeParse({ comp_id: 1, corners, point_count: 9 }).success).toBe(false);
@@ -638,7 +881,7 @@ describe("schemas", () => {
   it("ae_screen_replace has its defaults, one insert, a plate for reflections, and an expect", () => {
     const base = { comp_id: 1, corners, track: { track_id: "t" }, insert: { item_id: 5 }, expect: expectArg };
     const a = AeScreenReplaceSchema.parse(base);
-    expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 2, motion_blur: "none", match_look: true, white_mode: "keep", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
+    expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 1, motion_blur: "none", match_look: true, white_mode: "auto", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: {} }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { item_id: 5, layer: { index: 1 } } }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { layer: { name: "Clip" } } }).success).toBe(true);
@@ -653,7 +896,7 @@ describe("schemas", () => {
   });
 
   it("describes every field and ends the writer's description with the safety guidance", () => {
-    const shape = (AeScreenReplaceSchema as any)._def.schema._def.schema.shape ?? (AeScreenReplaceSchema as any)._def.schema.shape;
+    const shape = (AeScreenReplaceSchema as any).shape;
     expect(Object.keys(shape)).toContain("expansion_pct");
     expect(tool("ae_screen_replace").description).toMatch(/The user may be editing live/);
     expect(tool("ae_screen_corners").description).not.toMatch(/The user may be editing live/);
@@ -669,7 +912,8 @@ const P2 = (name: string, matchName: string, v: number[]) => new FakeProperty(na
 interface FxOpts {
   /** Levels' full-white value: 1 for 0..1, 255 for 8-bit. */
   unit?: number;
-  expansion?: boolean;
+  /** true: AE 27.0's Expansion (%) header and its Top, Left, Right, Bottom values; "single": one Expansion value. */
+  expansion?: boolean | "single";
   levelsParams?: boolean;
   blurParams?: boolean;
   /** Output Black cannot go below this. */
@@ -691,7 +935,12 @@ function makeEffect(matchName: string, o: FxOpts): FakeGroup {
   if (matchName === "CC Power Pin") {
     if (o.noPowerPin) throw new Error("Can not add property CC Power Pin");
     const props = [P2("Top Left", "x1", [0, 0]), P2("Top Right", "x2", [100, 0]), P2("Bottom Left", "x3", [0, 100]), P2("Bottom Right", "x4", [100, 100])];
-    if (o.expansion) props.push(P1("Expansion", "x5", 0));
+    if (o.expansion === "single") props.push(P1("Expansion", "x5", 0));
+    else if (o.expansion) {
+      props.push(P1("Perspective", "CC Power Pin-0006", 1), P1("Unstretch", "CC Power Pin-0007", 0));
+      props.push(new FakeProperty("Expansion (%)", "CC Power Pin-0008", PropertyValueType.NO_VALUE, null as unknown as number));
+      props.push(P1("Top", "CC Power Pin-0009", 0), P1("Left", "CC Power Pin-0010", 0), P1("Right", "CC Power Pin-0011", 0), P1("Bottom", "CC Power Pin-0012", 0));
+    }
     return new FakeGroup("Power Pin", matchName, props);
   }
   if (matchName === "ADBE Pro Levels2" || matchName === "ADBE Easy Levels2") {
@@ -701,6 +950,9 @@ function makeEffect(matchName: string, o: FxOpts): FakeGroup {
     (props[3] as any).hasMin = true;
     (props[3] as any).minValue = o.levelsMin ?? 0;
     return new FakeGroup("Levels", matchName, props);
+  }
+  if (matchName === "CC Force Motion Blur") {
+    return new FakeGroup("CC Force Motion Blur", matchName, [P1("Motion Blur Samples", "CC Force Motion Blur-0001", 8), P1("Override Shutter Settings", "CC Force Motion Blur-0002", 1), P1("Shutter Angle", "CC Force Motion Blur-0003", 180), P1("Shutter Phase", "CC Force Motion Blur-0005", 0)]);
   }
   if (matchName === "ADBE Gaussian Blur 2") {
     if (o.blurParams === false) return new FakeGroup("Gaussian Blur", matchName, []);
@@ -865,15 +1117,30 @@ describe("screenrep.jsx", () => {
     expect(fxNames(s.plate)).toEqual([]);
   });
 
-  it("uses CC Power Pin's Expansion parameter when it exists, and keeps the corners exact", () => {
+  it("sets CC Power Pin's Expansion (%) Top, Left, Right and Bottom (AE 27.0's layout), and keeps the corners exact", () => {
     const s = hostScene({ expansion: true });
     const { A } = s.hostLoad();
     const r = A.screenrepApply(applyArgs(s));
     expect(r.pin).toMatchObject({ values_used: "exact", expansion: { mode: "param", value: 2 } });
+    expect(r.pin.expansion.params.map((p: any) => [p.side, p.matchName, p.value])).toEqual([
+      ["top", "CC Power Pin-0009", 2],
+      ["left", "CC Power Pin-0010", 2],
+      ["right", "CC Power Pin-0011", 2],
+      ["bottom", "CC Power Pin-0012", 2],
+    ]);
     expect(r.look_skipped).toEqual([]);
     const pin = fxByMatch(s.comp.layer(r.insert_layer.index)!, "CC Power Pin");
-    expect(paramOf(pin, "Expansion").value).toBe(2);
+    for (const side of ["Top", "Left", "Right", "Bottom"]) expect(paramOf(pin, side).value).toBe(2);
     expect((paramOf(pin, "Top Left").keyValue(1) as number[]).slice(0, 2)).toEqual(applyArgs(s).exact.ul[0]);
+  });
+
+  it("uses a single Expansion value where a CC Power Pin has one", () => {
+    const s = hostScene({ expansion: "single" });
+    const { A } = s.hostLoad();
+    const r = A.screenrepApply(applyArgs(s));
+    expect(r.pin).toMatchObject({ values_used: "exact", expansion: { mode: "param", value: 2 } });
+    expect(r.pin.expansion.params).toHaveLength(1);
+    expect(paramOf(fxByMatch(s.comp.layer(r.insert_layer.index)!, "CC Power Pin"), "Expansion").value).toBe(2);
   });
 
   it("falls back to a Corner Pin when CC Power Pin cannot be used, in the same undo group", () => {
@@ -917,6 +1184,11 @@ describe("screenrep.jsx", () => {
       const r = A.screenrepApply(applyArgs(s, { look: { levels: { in_black: 0.02, in_white: 0.96, out_black: 0.05, out_white: 1 }, blurriness: 3 }, motion_blur: "force" }));
       const ins = s.comp.layer(r.insert_layer.index)!;
       expect(fxNames(ins)).toEqual(["ADBE Pro Levels2", "ADBE Gaussian Blur 2", "CC Power Pin", "CC Force Motion Blur"]);
+      // CC Force Motion Blur is centred on the frame (its default phase 0 puts the blur ahead of the track).
+      const fb = fxByMatch(ins, "CC Force Motion Blur");
+      expect(paramOf(fb, "Shutter Phase").value).toBe(-90);
+      expect(paramOf(fb, "Shutter Angle").value).toBe(180);
+      expect(r.motion_blur.shutter).toEqual({ angle: 180, phase: -90 });
       const lv = fxByMatch(ins, "ADBE Pro Levels2");
       expect(paramOf(lv, "Output Black").value).toBeCloseTo(0.05 * unit, 9);
       expect(paramOf(lv, "Input Black").value).toBeCloseTo(0.02 * unit, 9);
@@ -1113,6 +1385,50 @@ describe("screenrep.jsx", () => {
     expect(r0.insert_comp.duration).toBeCloseTo(plain.comp.duration, 6);
   });
 
+  it("puts the screen's outline on the insert layer as a mask and reads it back", () => {
+    const s = hostScene();
+    const { A } = s.hostLoad();
+    const shape = { vertices: [[10, 10], [150, 12], [140, 80], [12, 85]], expansion: 3.5, feather: 3.5 };
+    const r = A.screenrepApply(applyArgs(s, { shape }));
+    expect(r.shape).toMatchObject({ vertices: 4, expansion: 3.5, feather: 3.5 });
+    const l = s.comp.layer(r.insert_layer.index)!;
+    const mask = (l.property("ADBE Mask Parade") as any).property(1);
+    expect(mask.name).toBe("Screen shape");
+    expect(mask.property("ADBE Mask Shape").value.vertices).toEqual(shape.vertices);
+    expect(mask.property("ADBE Mask Shape").value.closed).toBe(true);
+    expect(mask.property("ADBE Mask Offset").value).toBe(3.5);
+    expect(mask.property("ADBE Mask Feather").value).toEqual([3.5, 3.5]);
+    const read = A.screenrepRead({ comp_id: s.comp.id, layer_ids: [l.id] });
+    expect(read.details[0].masks).toEqual([{ name: "Screen shape", vertices: 4, feather: [3.5, 3.5], expansion: 3.5 }]);
+    // Bad shapes are refused before anything is made.
+    const t = hostScene();
+    const h = t.hostLoad();
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2]], expansion: 1, feather: 1 } }))).toThrow(/3 or more points/);
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2], [3, 4], ["x", 5]], expansion: 1, feather: 1 } }))).toThrow(/is not \[x, y\]/);
+    expect(() => h.A.screenrepApply(applyArgs(t, { shape: { vertices: [[1, 2], [3, 4], [5, 6]], expansion: -1, feather: 1 } }))).toThrow(/>= 0/);
+    expect(h.undo.begun).toBe(0);
+  });
+
+  it("starts a still insert one frame early and ends it one late under motion blur, and keeps a moving one's timing", () => {
+    // The blur samples half a shutter either side of a frame: on the comp's first frame half of it fell before the layer (half see-through).
+    const s = hostScene();
+    (s.clip as any).mainSource.isStill = true;
+    const r = s.hostLoad().A.screenrepApply(applyArgs(s, { motion_blur: "force" }));
+    expect(s.comp.layer(r.insert_layer.index)!.startTime).toBeCloseTo(-0.1, 6);
+    expect(r.insert_comp.duration).toBeCloseTo(s.comp.duration + 0.2, 6);
+    expect(r.pad_frames).toBe(1);
+    // A moving insert keeps its own timing; a still without blur needs nothing.
+    const m = hostScene();
+    const rm = m.hostLoad().A.screenrepApply(applyArgs(m, { motion_blur: "force" }));
+    expect(m.comp.layer(rm.insert_layer.index)!.startTime).toBe(0);
+    expect(rm.pad_frames).toBe(0);
+    const n = hostScene();
+    (n.clip as any).mainSource.isStill = true;
+    const rn = n.hostLoad().A.screenrepApply(applyArgs(n));
+    expect(n.comp.layer(rn.insert_layer.index)!.startTime).toBe(0);
+    expect(rn.pad_frames).toBe(0);
+  });
+
   it("cuts the insert layer to its keys for a range write", () => {
     const s = hostScene();
     const { A } = s.hostLoad();
@@ -1124,6 +1440,29 @@ describe("screenrep.jsx", () => {
     const whole = hostScene();
     const r2 = whole.hostLoad().A.screenrepApply(applyArgs(whole));
     expect(whole.comp.layer(r2.insert_layer.index)!.outPoint).toBe(whole.comp.duration);
+    // Under motion blur, a still insert's cut layer reaches half a frame past its first and last key.
+    const blur = hostScene();
+    (blur.clip as any).mainSource.isStill = true;
+    // As in AE, the insert layer's in and out points move with its start time.
+    const add = blur.comp.layers.add;
+    blur.comp.layers.add = (...a: any[]) => {
+      const l = add(...a);
+      let st = l.startTime;
+      Object.defineProperty(l, "startTime", {
+        get: () => st,
+        set: (v: number) => {
+          l.inPoint += v - st;
+          l.outPoint += v - st;
+          st = v;
+        },
+      });
+      return l;
+    };
+    const r3 = blur.hostLoad().A.screenrepApply(applyArgs(blur, { trim_to_keys: true, times: [0, 0.1, 0.2], motion_blur: "force" }) as any);
+    const lb = blur.comp.layer(r3.insert_layer.index)!;
+    expect(lb.startTime).toBeCloseTo(-0.1, 6);
+    expect(lb.inPoint).toBeCloseTo(-0.05, 6);
+    expect(lb.outPoint).toBeCloseTo(0.25, 6);
   });
 
   it("refuses bad input before opening an undo group or making anything", () => {
@@ -1180,13 +1519,14 @@ describe("screenrep.jsx", () => {
     expect(undo.begun).toBe(0);
   });
 
-  it("refuses a comp with non-square pixels", () => {
+  it("a comp with non-square pixels: writes the pins it is given, and refuses only transform_pin", () => {
     const s = hostScene();
     s.comp.pixelAspect = 1.5;
     const { A, undo } = s.hostLoad();
-    expect(() => A.screenrepApply(applyArgs(s))).toThrow(/pixel aspect/);
-    expect(() => A.screenrepInfo({ comp_id: s.comp.id })).not.toThrow();
+    expect(() => A.screenrepApply({ ...applyArgs(s), motion_blur: "transform_pin", transform: { position: [[0, 0]], rotation: [0], scale: [[100, 100]] } })).toThrow(/pixel aspect/);
     expect(undo.begun).toBe(0);
+    expect(() => A.screenrepInfo({ comp_id: s.comp.id })).not.toThrow();
+    expect(() => A.screenrepApply(applyArgs(s))).not.toThrow();
   });
 
   it("removes everything it made if the core fails midway, and closes the undo group", () => {
@@ -1271,8 +1611,8 @@ describe("screenrep.jsx", () => {
     expect(paths).toEqual(expect.arrayContaining(["levels.out_black", "insert_comp.size", "keys.ul.numKeys"]));
     // CC Power Pin's Expansion that did not stick is caught.
     const exp = JSON.parse(JSON.stringify(after));
-    exp.details[0].effects.find((e: any) => e.matchName === "CC Power Pin").params.find((p: any) => /Expansion/.test(p.name)).value = 77;
-    expect(replaceMismatches(plan, before, exp, w).map((m) => m.path)).toContain("pin.expansion");
+    exp.details[0].effects.find((e: any) => e.matchName === "CC Power Pin").params.find((p: any) => p.name === "Top").value = 77;
+    expect(replaceMismatches(plan, before, exp, w).map((m) => m.path)).toContain("pin.expansion.top");
     const gone = JSON.parse(JSON.stringify(after));
     gone.details = [];
     expect(replaceMismatches(plan, before, gone, w)[0].path).toBe("insert_layer");
@@ -1291,8 +1631,8 @@ interface Call {
 const COPY_ID = 900;
 
 interface AeOpts {
-  /** The plate's picture. */
-  picture?: () => PNG;
+  /** The plate's picture (at the render's time, in seconds). */
+  picture?: (time: number) => PNG;
   failRenders?: boolean;
   failRenderOn?: (n: number) => boolean;
   info?: Record<string, unknown>;
@@ -1308,7 +1648,7 @@ function fakeAe(opts: AeOpts = {}) {
   tmpDirs.push(dir);
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(path.join(dir, "quarantine.json"));
-  const picture = opts.picture ?? (() => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: (x, y) => 14 + (y - 50) * 1.2 + 8 * Math.sin(x * 0.2) }));
+  const picture = opts.picture ?? (() => scene(W, H, SCREEN, { sigma: 0.7, outside: 10, inside: (x, y) => 14 + (y - 50) * 1.2 + 8 * Math.sin(x * 0.2) }));
   let renders = 0;
   let wrote: any = null;
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
@@ -1340,7 +1680,7 @@ function fakeAe(opts: AeOpts = {}) {
         renders++;
         if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error("render failed");
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture()));
+        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture(Number(args.time))));
         return ok({ path: args.output_path, time: args.time });
       }
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
@@ -1393,7 +1733,8 @@ function fakeAe(opts: AeOpts = {}) {
         const lookFx: any[] = [];
         if (a.look?.levels) lookFx.push(lv(Object.fromEntries(Object.entries(a.look.levels).map(([r, v]) => [{ in_black: "Input Black", in_white: "Input White", out_black: "Output Black", out_white: "Output White" }[r as string], v]))));
         if (a.look?.blurriness) lookFx.push({ index: lookFx.length + 1, name: "Gaussian Blur", matchName: "ADBE Gaussian Blur 2", params: [{ index: 1, name: "Blurriness", matchName: "g1", type: "param", value: a.look.blurriness }] });
-        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx }];
+        const masks = a.shape ? [{ name: "Screen shape", vertices: a.shape.vertices.length, feather: [a.shape.feather, a.shape.feather], expansion: a.shape.expansion }] : [];
+        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx, masks }];
         if (reflect) details.push({ index: 2, id: 778, name: `${a.name} reflections`, enabled: true, start_time: 0, motion_blur: false, blending_mode: 5220, track_matte_type: 5013, matte_layer_id: 777, opacity: a.reflections.opacity, effects: [lv({ "Input Black": a.reflections.threshold })] });
         const used = a.expansion_pct > 0 ? a.expanded : a.exact;
         const pick = (i: number) => used;
@@ -1553,6 +1894,47 @@ describe("ae_screen_corners", () => {
   });
 });
 
+describe("following a screen out of the frame (exit_frames)", () => {
+  const Q: Vec2[] = [[300, 200], [420, 200], [420, 280], [300, 280]];
+  const fr = (k: number, ok: boolean, dx: number): PlanarFrame => ({ time: k / 24, ok, H: ok ? [1, 0, dx, 0, 1, 0, 0, 0, 1] : null, points: [], confidence: [], rms_px: 0, inliers: 4 });
+  it("carries a screen whipped out of the frame on at its last speed until it is out, and no further", () => {
+    // Moving left 50 px a frame from frame 0; solved to frame 6 (its left edge at 0), not after.
+    const frames = Array.from({ length: 14 }, (_, k) => fr(k, k <= 6, -50 * k));
+    const r = extrapolateExits(frames, Q, [640, 480], 24, 6);
+    // At frame 6 the quad spans 0..120; it is out once its right edge passes 0: frames 7-9 (120 -> 70, 20, -30).
+    expect(r.trail).toBe(3);
+    expect(r.lead).toBe(0);
+    [7, 8, 9].forEach((k) => {
+      expect(r.frames[k].ok).toBe(true);
+      expect(r.frames[k].H![2]).toBeCloseTo(-50 * k, 6);
+      expect(r.frames[k].note).toMatch(/followed out of frame/);
+    });
+    expect(r.frames[10].ok).toBe(false);
+    // The input is not changed.
+    expect(frames[7].ok).toBe(false);
+    // At most maxFrames; 0 is off.
+    expect(extrapolateExits(frames, Q, [640, 480], 24, 2).trail).toBe(2);
+    expect(extrapolateExits(frames, Q, [640, 480], 24, 0).trail).toBe(0);
+  });
+
+  it("does not guess where a surface was lost in the middle of the frame, or across a gap", () => {
+    const mid = Array.from({ length: 10 }, (_, k) => fr(k, k <= 4, -5 * k));
+    expect(extrapolateExits(mid, Q, [640, 480], 24, 6).trail).toBe(0);
+    // The last two solved frames are not neighbours: no speed to carry on.
+    const gap = Array.from({ length: 10 }, (_, k) => fr(k, k <= 3 || k === 6, -50 * k));
+    expect(extrapolateExits(gap, Q, [640, 480], 24, 6).trail).toBe(0);
+  });
+
+  it("follows a screen entering the frame back before the track's first frame", () => {
+    // Entering from the right at 50 px a frame, solved from frame 4 on.
+    const frames = Array.from({ length: 10 }, (_, k) => fr(k, k >= 4, 300 - 50 * (k - 4)));
+    const r = extrapolateExits(frames, Q, [640, 480], 24, 6);
+    expect(r.lead).toBeGreaterThan(0);
+    expect(r.frames[3].ok).toBe(true);
+    expect(r.frames[3].H![2]).toBeCloseTo(350, 6);
+  });
+});
+
 describe("ae_screen_replace", () => {
   const storeTrack = (id: string, extra: Partial<PlanarTrack> = {}) => {
     const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: id, ...extra });
@@ -1561,6 +1943,166 @@ describe("ae_screen_replace", () => {
   };
   const base = (id: string, extra: Record<string, unknown> = {}) => ({ comp_id: 1, track: { track_id: id }, corners: SCREEN, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, max_samples: 4, ...extra });
   const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+
+  it("masks the insert to the screen's own outline: an outline track's, carried to ref_time, or a polygon", async () => {
+    // An outline track stores the outline it traced (comp px at its reference frame, 0 s); the replace is made at 0.2 s.
+    const outline: Vec2[] = [[100, 60], [220, 60], [230, 100], [220, 140], [100, 140], [90, 100]];
+    const t = storeTrack("trk_sr_shape", { tracking: { options: { method: "outline", outline_ref: outline }, range: { start: 0, end: 0.5 }, quad: SCREEN, forward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, backward: { done: true, next_time: null, stop: null, last_points: [], last_H: identityH() }, dropped: [] } as any });
+    const at2 = t.frames.find((f) => Math.abs(f.time - 0.2) < 1e-9)!.H!;
+    const cornersAt2 = SCREEN.map((p) => applyH(at2, p) as Vec2);
+    // (The fake renders the screen where it is at 0 s on every frame, so at 0.2 s the corners are off its edges: the
+    // corner check would refuse them, and is not what this test is about.)
+    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true }));
+    expect(out.ok).toBe(true);
+    const wrote = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
+    expect(wrote.shape.vertices).toHaveLength(outline.length);
+    // Carried back through the pin, the outline's points land where the insert's own pixels show them.
+    const want = shapeMaskOf(outline.map((p) => applyH(at2, p) as Vec2), wrote.insert_size, cornersAt2, 1, 4);
+    wrote.shape.vertices.forEach((v: Vec2, i: number) => {
+      expect(v[0]).toBeCloseTo(want!.vertices[i][0], 1);
+      expect(v[1]).toBeCloseTo(want!.vertices[i][1], 1);
+    });
+    expect(wrote.shape.expansion).toBeGreaterThan(0);
+    expect(out.receipt.matches).toBe(true);
+    expect(out.shape).toEqual({ vertices: outline.length, expansion: wrote.shape.expansion, feather: wrote.shape.feather });
+    expect(out.notes.join(" ")).toMatch(/masked to the screen's own outline/);
+    // A track with no outline: refused before anything is written.
+    storeTrack("trk_sr_noshape");
+    const none = await run(base("trk_sr_noshape", { shape: "track" }));
+    expect(none.out.ok).toBe(false);
+    expect(none.out.message).toMatch(/needs an outline track/);
+    expect(none.ae.fns()).not.toContain("screenrepApply");
+    // A polygon is taken as it is.
+    const poly = await run(base("trk_sr_noshape", { shape: { polygon: outline } }));
+    expect(poly.out.ok).toBe(true);
+    expect(poly.ae.calls.find((c) => c.fn === "screenrepApply")!.args.shape.vertices).toHaveLength(outline.length);
+  });
+
+  it("adds no Levels on a green or blue key screen: its brightness is the key colour's, not a display's black", async () => {
+    storeTrack("trk_sr_key");
+    // The same scene with the screen a bright green key colour.
+    const green = () => {
+      const p = scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 180 });
+      for (let i = 0; i < p.data.length; i += 4) {
+        if (p.data[i] > 100) {
+          p.data[i] = 60;
+          p.data[i + 1] = 210;
+          p.data[i + 2] = 55;
+        }
+      }
+      return p;
+    };
+    const { out, ae } = await run(base("trk_sr_key"), fakeAe({ picture: green }));
+    expect(out.ok).toBe(true);
+    const wrote = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
+    expect(wrote.look.levels).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/key colour on the measured frames/);
+  });
+
+  it("refuses corners a key screen's own outline puts elsewhere (the insert would sit at the wrong angle), and names the right ones", async () => {
+    storeTrack("trk_sr_off");
+    const green = () => {
+      const p = scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 180 });
+      for (let i = 0; i < p.data.length; i += 4) {
+        if (p.data[i] > 100) {
+          p.data[i] = 60;
+          p.data[i + 1] = 210;
+          p.data[i + 2] = 55;
+        }
+      }
+      return p;
+    };
+    // The top two corners 12 px out to the sides, as the HD tablet's were.
+    const off = SCREEN.map((p, k) => (k === 0 ? [p[0] - 12, p[1]] : k === 1 ? [p[0] + 12, p[1]] : p)) as Vec2[];
+    const bad = await run(base("trk_sr_off", { corners: off }), fakeAe({ picture: green }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/key screen's own corners/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    // The message names the screen's own corners at ref_time: within a pixel of the scene's.
+    const named = JSON.parse(/are (\[\[.*?\]\]);/.exec(bad.out.message)![1]) as Vec2[];
+    named.forEach((p, k) => expect(Math.hypot(p[0] - SCREEN[k][0], p[1] - SCREEN[k][1])).toBeLessThan(1.5));
+    // Asked for, it pins to the corners as given.
+    const forced = await run(base("trk_sr_off", { corners: off, allow_corner_offset: true }), fakeAe({ picture: green }));
+    expect(forced.out.ok).toBe(true);
+    // The right corners pass, and the result says how close they are.
+    const good = await run(base("trk_sr_off"), fakeAe({ picture: green }));
+    expect(good.out.ok).toBe(true);
+    // (The fake renders one still picture while the track turns the screen: only the reference frame is the screen.)
+    expect(good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0).max_px).toBeLessThan(1.5);
+  });
+
+  it("refuses corners off a plain surface's own straight edges, and judges nothing where the pins follow none", async () => {
+    storeTrack("trk_sr_edges");
+    // A lit screen showing a picture (no key colour) in a dark bezel.
+    const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    // UR 7 px in: the top and right sides miss the screen's edges.
+    const off = SCREEN.map((p, k) => (k === 1 ? ([p[0] - 5, p[1] + 5] as Vec2) : p));
+    const bad = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: lit }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/off the surface's own straight edges/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    // It names where the screen's top and right edges meet: its true corner.
+    const ur = /UR \[([-\d.]+), ([-\d.]+)\]/.exec(bad.out.message)!;
+    expect(dist([Number(ur[1]), Number(ur[2])], SCREEN[1])).toBeLessThan(1.5);
+    const forced = await run(base("trk_sr_edges", { corners: off, allow_corner_offset: true }), fakeAe({ picture: lit }));
+    expect(forced.out.ok).toBe(true);
+    const good = await run(base("trk_sr_edges"), fakeAe({ picture: lit }));
+    expect(good.out.ok).toBe(true);
+    const at0 = good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0);
+    expect(at0.source).toBe("edges");
+    expect(at0.max_px).toBeLessThan(1.5);
+    // The fake shows the screen still while the track turns it: away from the reference the corners leave its edges,
+    // and the result says so (as on HD plate 08, whose top edge the track left at the shot's start).
+    expect(good.out.notes.join(" ")).toMatch(/checked frames the pinned corners are more than 4 px off the surface's own edges/);
+    // A region on a plain wall: nothing to check it against, and nothing refused.
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const region = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: wall }));
+    expect(region.out.ok).toBe(true);
+    expect(region.out.measured.corner_check.frames).toBe(0);
+    expect(region.out.measured.corner_check.frames_without_edges).toBeGreaterThan(0);
+  });
+
+  it("refuses a region drawn square on the screen over a facade whose columns lean, and names corners that run with them", async () => {
+    storeTrack("trk_sr_facade");
+    const fac = () => facade(W, H, [1, 0, 0, 0, 1, 0, 0, 0.0025, 1]);
+    // A billboard's place drawn by eye, right of the middle, a rectangle on the screen.
+    const region: Vec2[] = [[180, 40], [300, 40], [300, 140], [180, 140]];
+    const bad = await run(base("trk_sr_facade", { corners: region }), fakeAe({ picture: fac }));
+    expect(bad.out.ok).toBe(false);
+    expect(bad.out.message).toMatch(/lean against the surface/);
+    expect(bad.ae.fns()).not.toContain("screenrepApply");
+    const named = JSON.parse(/at ref_time 0 s: (\[\[.*?\]\])/.exec(bad.out.message)![1]) as Vec2[];
+    // The right side leans in toward the bottom: its bottom end comes left.
+    expect(named[2][0]).toBeLessThan(named[1][0] - 8);
+    // Pinned to those, it passes; asked for, the square one too.
+    const good = await run(base("trk_sr_facade", { corners: named }), fakeAe({ picture: fac }));
+    expect(good.out.ok).toBe(true);
+    expect((await run(base("trk_sr_facade", { corners: region, allow_corner_offset: true }), fakeAe({ picture: fac }))).out.ok).toBe(true);
+    // ae_screen_corners with edge "lines" gives the same corners.
+    const sc = (await tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, corners: region, ref_time: 0, edge: "lines", preview: false }), fakeAe({ picture: fac }).ctx)) as Out;
+    expect(sc.ok).toBe(true);
+    sc.corners_snapped.forEach((p: Vec2, k: number) => expect(dist(p, named[k])).toBeLessThan(1.5));
+    expect(sc.lines.turn_deg[1]).toBeGreaterThan(3);
+    // With the insert's aspect, a track and the lens: the region is made that shape on the facade, its top kept.
+    const corners = (extra: Record<string, unknown>) =>
+      tool("ae_screen_corners")
+        .handler(AeScreenCornersSchema.parse({ comp_id: 1, corners: region, ref_time: 0, edge: "lines", preview: false, insert_aspect: 1.6, track: { track_id: "trk_sr_facade" }, ...extra }), fakeAe({ picture: fac }).ctx)
+        .then((o) => o as Out);
+    const fitted = await corners({ focal_mm: 24 });
+    expect(fitted.ok).toBe(true);
+    expect(fitted.aspect_on_surface.on_surface_now).toBe(1.6);
+    expect(Math.abs(fitted.aspect_on_surface.on_surface_was - 1.6)).toBeGreaterThan(0.05);
+    const f24 = (24 / 36) * W;
+    expect(aspectAtFocal(rectVectors(fitted.corners_snapped as Vec2[])!, [W / 2, H / 2], f24)).toBeCloseTo(1.6, 2);
+    for (const k of [0, 1]) expect(dist(fitted.corners_snapped[k], sc.corners_snapped[k])).toBeLessThan(1e-6);
+    expect(fitted.notes.join(" ")).toMatch(/its bottom edge was moved along its sides/);
+    // Without the lens (the frames here do not tell it): left as drawn, with its shape on the facade for common lenses.
+    const open = await corners({});
+    open.corners_snapped.forEach((p: Vec2, k: number) => expect(dist(p, sc.corners_snapped[k])).toBeLessThan(1e-6));
+    expect(open.aspect_on_surface.focal_px).toBeNull();
+    expect(Object.keys(open.aspect_on_surface.on_surface)).toEqual(["16mm", "24mm", "35mm", "50mm"]);
+    expect(open.notes.join(" ")).toMatch(/Give focal_mm/);
+  });
 
   it("measures the plate, writes in one guarded call, reads back separately, and writes the before / after sheet", async () => {
     storeTrack("trk_sr_1");
@@ -1581,7 +2123,7 @@ describe("ae_screen_replace", () => {
     expect(fns.slice(iWrite + 2).length).toBeGreaterThanOrEqual(2);
     const w = ae.calls[iWrite];
     expect(w.script).toContain('"expect"');
-    expect(w.args).toMatchObject({ comp_id: 1, name: "Clip.mov", pin: "power_pin", expansion_pct: 2, motion_blur: "none" });
+    expect(w.args).toMatchObject({ comp_id: 1, name: "Clip.mov", pin: "power_pin", expansion_pct: 1, motion_blur: "none" });
     expect(w.args.insert).toEqual({ item_id: 55 });
     expect(w.args.plate).toEqual({ index: 2, id: 100 });
     // The source is 1920 x 1080 and filled: the comp has the screen's aspect and one side of the source.
@@ -1782,8 +2324,22 @@ describe("ae_screen_replace", () => {
     await refuses(base("trk_sr_10", { reflections: true, plate: { name: "Plate" } }), fakeAe({ info: { can_set_track_matte: false } }), /23 or later/, "refused");
     await refuses(base("trk_sr_10", { reflections: true, plate: { name: "Plate" } }), fakeAe({ info: { plate: { index: 2, id: 100, name: "Plate", locked: true, enabled: true, three_d: false } } }), /is locked/, "refused");
     await refuses(base("trk_sr_10", { insert: { layer: { name: "Clip" } } }), fakeAe({ info: { insert: { kind: "footage", item_id: 55, name: "Clip.mov", width: 1920, height: 1080, duration: 10, has_video: true, missing: false, pixel_aspect: 1, from_layer: { index: 1, id: 101, name: "Clip", locked: true, enabled: true, three_d: false } } } }), /is locked/, "refused");
-    await refuses(base("trk_sr_10"), fakeAe({ info: { comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 2, fps: 10, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, num_layers: 2, motion_blur: false } } }), /pixel aspect/, "refused");
+    // Non-square pixels are refused only for transform_pin (a similarity on the layer transform).
+    await refuses(base("trk_sr_10", { motion_blur: "transform_pin" }), fakeAe({ info: { comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 2, fps: 10, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, num_layers: 2, motion_blur: false } } }), /pixel aspect 2/, "refused");
     await refuses(base("trk_sr_10", { range: { start: 9, end: 10 } }), fakeAe(), /No frame of the track is ok/, "bad_args");
+  });
+
+  it("cuts the insert to its keys when the track did not solve the last frames (a plate whipping out of frame)", async () => {
+    // Frames 0.4 and 0.5 not solved: the layer would hold the 0.3 key over a surface that is gone.
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_sr_trim" });
+    t.frames = t.frames.map((f) => (f.time > 0.35 ? { ...f, ok: false, H: null } : f));
+    saveTrack(t);
+    const { out, ae } = await run(base("trk_sr_trim", { match_look: false, contact_sheet: false }));
+    expect(out.ok).toBe(true);
+    const wr = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
+    expect(wr.times).toEqual([0, 0.1, 0.2, 0.3]);
+    expect(wr.trim_to_keys).toBe(true);
+    expect(out.notes.join(" ")).toMatch(/after 0\.3 s \(2 frames\).*cut to its keys/);
   });
 
   it("writes only the track frames in the range", async () => {
@@ -1805,7 +2361,7 @@ describe("ae_screen_replace", () => {
     const { ae } = await run(base("trk_sr_12", { ref_time: 0.3, match_look: false, contact_sheet: false }));
     const w = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
     const i = w.times.findIndex((t: number) => Math.abs(t - 0.3) < 1e-9);
-    const identity = buildInsertKeys({ frames: [{ time: 0, ok: true, H: identityH(), points: [], confidence: [], rms_px: 0, inliers: 4 }], refCorners: SCREEN, compSize: [W, H], insertSize: w.insert_size, expansionPct: 2, transform: false });
+    const identity = buildInsertKeys({ frames: [{ time: 0, ok: true, H: identityH(), points: [], confidence: [], rms_px: 0, inliers: 4 }], refCorners: SCREEN, compSize: [W, H], insertSize: w.insert_size, expansionPct: 1, transform: false });
     expect(w.expanded.ul[i][0]).toBeCloseTo(identity.expanded.ul[0][0], 2);
     expect(w.expanded.ul[i][1]).toBeCloseTo(identity.expanded.ul[0][1], 2);
   });
@@ -1817,5 +2373,175 @@ describe("ae_screen_replace", () => {
     expect(w.exact).toEqual(w.expanded);
     expect(out.pin).toMatchObject({ kind: "corner_pin", values_used: "exact" });
     expect(out.receipt.mismatches).toEqual([]);
+  });
+});
+
+describe("ae_track_edges", () => {
+  const lineThrough = (a: Vec2, b: Vec2) => {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Vec2, dir: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] as Vec2, inliers: 10, total: 10, rms: 0 };
+  };
+  const sides = (q: Vec2[]) => q.map((p, i) => lineThrough(p, q[(i + 1) % 4]));
+
+  it("puts a predicted quad on the sides measured: two meet at a corner, one moves it across, none keeps it", () => {
+    const pred = SCREEN.map((p) => [p[0] + 3, p[1] - 2] as Vec2);
+    const all = correctQuad(pred, sides(SCREEN), 12);
+    all.corners.forEach((p, k) => expect(dist(p, SCREEN[k])).toBeLessThan(1e-6));
+    expect(all.from).toEqual([2, 2, 2, 2]);
+    // Only the top measured: UL and UR move onto it, LR and LL stay.
+    const top = correctQuad(pred, [sides(SCREEN)[0], null, null, null], 12);
+    expect(top.from).toEqual([1, 1, 0, 0]);
+    expect(dist(top.corners[2], pred[2])).toBe(0);
+    expect(Math.abs(top.corners[0][1] - (SCREEN[0][1] + (top.corners[0][0] - SCREEN[0][0]) * ((SCREEN[1][1] - SCREEN[0][1]) / (SCREEN[1][0] - SCREEN[0][0]))))).toBeLessThan(1e-6);
+    // A side measured further than the gate is not taken.
+    const far = correctQuad(pred, sides(SCREEN.map((p) => [160 + (p[0] - 160) * 1.6, 100 + (p[1] - 100) * 1.6] as Vec2)), 12);
+    expect(far.used).toEqual([false, false, false, false]);
+    // One side: the whole quad shifted onto it, its shape kept.
+    const moved = shiftOntoSide(pred, 0, sides(SCREEN));
+    expect(dist(moved[2], [pred[2][0] + moved[0][0] - pred[0][0], pred[2][1] + moved[0][1] - pred[0][1]])).toBeLessThan(1e-9);
+    expect(shownShare(SCREEN, W, H)).toBe(1);
+    expect(shownShare(SCREEN.map((p) => [p[0] + 400, p[1]] as Vec2), W, H)).toBe(0);
+  });
+
+  it("smooths the corrections without lag: a steady drift is followed to the shot's ends, a frame's noise is not", () => {
+    // A drift of 0.2 px a frame (08's was 0.1), with every fifth frame measured 2 px off.
+    const rows = Array.from({ length: 40 }, (_, i) => {
+      const pred = SCREEN.map((p) => [p[0], p[1]] as Vec2);
+      const err = i % 5 === 2 ? 2 : 0;
+      return { pred, got: pred.map((p) => [p[0] + 0.2 * i + err, p[1]] as Vec2), from: [2, 2, 2, 2] };
+    });
+    const sm = smoothCorrections(rows, 5);
+    sm.forEach((q, i) => expect(Math.abs(q[0][0] - (SCREEN[0][0] + 0.2 * i)), `frame ${i}`).toBeLessThan(0.25));
+    expect(smoothCorrections(rows, 0)[2][0][0]).toBe(rows[2].got[0][0]);
+  });
+
+  const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_track_edges").handler(AeTrackEdgesSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+
+  it("puts a track's corners back on the surface's own sides, and follows the surface past the track's end", async () => {
+    // The track says the screen drifts (1.2 px right and 0.4 px down a frame); the frames show it still. The edges win.
+    // Its frame at 0.3 s is not solved: it is measured too, not left to AE to interpolate across.
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: k === 3 ? null : rotH(0, 1, k * 1.2, k * 0.4) })), { track_id: "trk_te_1" });
+    saveTrack(t);
+    for (const picture of [() => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content }), () => scene(W, H, SCREEN, { sigma: 0.7, outside: 60, inside: () => 200 })]) {
+      const { out, ae } = await run({ comp_id: 1, track: { track_id: "trk_te_1" }, corners: SCREEN, ref_time: 0, start: 0, end: 0.8, isolate_layers: [{ index: 2 }], expect: expectArg }, fakeAe({ picture }));
+      expect(out.ok).toBe(true);
+      expect(out.kind).toBe("edges");
+      // Rendered on a temporary copy, removed again.
+      expect(ae.fns()).toContain("planarIsolateBegin");
+      expect(ae.fns()).toContain("planarIsolateEnd");
+      expect(out.frames_followed).toBe(3);
+      const made = loadTrack(out.track_id)!;
+      expect(made.frames.filter((f) => f.ok)).toHaveLength(9);
+      // The corners to pin with it: the given ones put on the sides at the reference, where the track is the identity.
+      const pinned = out.corners as Vec2[];
+      pinned.forEach((p, k) => expect(dist(p, SCREEN[k])).toBeLessThan(1));
+      const atRef = made.frames.find((x) => x.time === 0)!;
+      pinned.forEach((p) => expect(dist(applyH(atRef.H!, p)!, p)).toBeLessThan(1e-6));
+      // Tracked frames within a pixel; followed ones (each frame's own measure, nothing to smooth with) within 1.5.
+      for (const f of made.frames.filter((x) => x.ok)) {
+        const q = pinned.map((c) => applyH(f.H!, c)!);
+        q.forEach((p, k) => expect(dist(p, SCREEN[k]), `${f.time} s corner ${k}`).toBeLessThan(f.time > 0.55 ? 1.5 : 1));
+      }
+      // The track left the outline by up to 6.3 px (frame 0.5 s): the result says so.
+      expect(out.moved.worst.max_px).toBeGreaterThan(5.5);
+      expect(out.notes.join(" ")).toMatch(/moved more than 1 px onto the surface's own sides/);
+      // The source track is left as it was.
+      expect(loadTrack("trk_te_1")!.frames).toHaveLength(6);
+    }
+  });
+
+  it("keeps a smoothed corner within 2 px of where its two measured sides meet", () => {
+    const got = SCREEN.map((p) => [p[0], p[1]] as Vec2);
+    const sm = [SCREEN.map((p) => [p[0] + 5, p[1]] as Vec2)];
+    const held = holdToMeasured(sm, [{ got, from: [2, 2, 1, 0] }])[0];
+    expect(dist(held[0], got[0])).toBeCloseTo(2, 9);
+    expect(dist(held[1], got[1])).toBeCloseTo(2, 9);
+    // A corner with one side measured, or none, keeps the smoothing.
+    expect(dist(held[2], sm[0][2])).toBe(0);
+    expect(dist(held[3], sm[0][3])).toBe(0);
+  });
+
+  it("follows a green screen whose top leaves the frame by its sides and its markers", async () => {
+    // The screen rises faster and faster: its track stops at 0.3 s, its top leaves the frame at 0.4 s. Followed on
+    // its other three sides alone, its top is guessed from the frames before and lags the rise, so the insert's upper
+    // part slides; its two crosses put it back.
+    const rise = (t: number) => {
+      const k = Math.round(t * 10);
+      return -5 * k - 2.2 * k * k;
+    };
+    const MARKS: Vec2[] = [
+      [118, 122],
+      [204, 124],
+    ];
+    const picture = (crosses: boolean) => (time: number) => {
+      const dy = rise(time);
+      const q = SCREEN.map((p) => [p[0], p[1] + dy] as Vec2);
+      const png = new PNG({ width: W, height: H });
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const a = phi(quadDistance(q, x + 0.5, y + 0.5) / 0.7);
+          let rgb = [100 + (60 - 100) * a, 100 + (210 - 100) * a, 100 + (55 - 100) * a];
+          const onCross = crosses && MARKS.some((m) => {
+            const u = x + 0.5 - m[0];
+            const v = y + 0.5 - dy - m[1];
+            return (Math.abs(u) <= 8 && Math.abs(v) <= 1.5) || (Math.abs(v) <= 8 && Math.abs(u) <= 1.5);
+          });
+          if (onCross && a > 0.5) rgb = [20, 22, 20];
+          png.data.set([...rgb.map((c) => Math.round(c)), 255], (y * W + x) * 4);
+        }
+      }
+      return png;
+    };
+    saveTrack(trackOf([0, 1, 2, 3].map((k) => ({ t: k / 10, H: rotH(0, 1, 0, rise(k / 10)) })), { track_id: "trk_te_mk" }));
+    const go = (crosses: boolean) => run({ comp_id: 1, track: { track_id: "trk_te_mk" }, corners: SCREEN, ref_time: 0, end: 0.5, smooth_frames: 0 }, fakeAe({ picture: picture(crosses) }));
+    // Where the track puts a point near the screen's top, against where it is.
+    const upperOff = (out: Out, t: number) => {
+      const f = loadTrack(out.track_id)!.frames.find((x) => Math.abs(x.time - t) < 1e-6)!;
+      const m = applyH(f.H!, [160, 60])!;
+      return dist(m, [160, 60 + rise(t)]);
+    };
+    const marked = (await go(true)).out;
+    expect(marked.ok).toBe(true);
+    expect(marked.markers_found).toBe(2);
+    expect(marked.frames_followed).toBe(2);
+    expect(marked.notes.join(" ")).toMatch(/2 on the sides measured and the screen's markers/);
+    for (const t of [0.4, 0.5]) expect(upperOff(marked, t), `${t} s with markers`).toBeLessThan(2);
+    const plain = (await go(false)).out;
+    expect(plain.markers_found).toBe(0);
+    expect(upperOff(plain, 0.5)).toBeGreaterThan(6);
+  });
+
+  it("follows a green screen by its outline, and keeps the track where no side can be measured", async () => {
+    const t = trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 2, 0) })), { track_id: "trk_te_2" });
+    saveTrack(t);
+    const green = () => {
+      const p = scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 180 });
+      for (let i = 0; i < p.data.length; i += 4) if (p.data[i] > 100) p.data.set([60, 210, 55], i);
+      return p;
+    };
+    const { out } = await run({ comp_id: 1, track: { track_id: "trk_te_2" }, corners: SCREEN, ref_time: 0, end: 0.5 }, fakeAe({ picture: green }));
+    expect(out.ok).toBe(true);
+    expect(out.kind).toBe("outline");
+    const made = loadTrack(out.track_id)!;
+    const last = made.frames.find((f) => Math.abs(f.time - 0.5) < 1e-6)!;
+    (out.corners as Vec2[]).forEach((c, k) => expect(dist(applyH(last.H!, c)!, SCREEN[k])).toBeLessThan(1));
+    // A plain wall: no side to measure, so the track is kept as it was and nothing is followed.
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const flat = await run({ comp_id: 1, track: { track_id: "trk_te_2" }, corners: SCREEN, ref_time: 0, end: 0.7 }, fakeAe({ picture: wall }));
+    expect(flat.out.ok).toBe(true);
+    expect(flat.out.frames_followed).toBe(0);
+    expect(flat.out.notes.join(" ")).toMatch(/no side of the surface clear enough to measure/);
+    const kept = loadTrack(flat.out.track_id)!.frames.find((f) => Math.abs(f.time - 0.5) < 1e-6)!;
+    expect(dist(applyH(kept.H!, SCREEN[0])!, [SCREEN[0][0] + 10, SCREEN[0][1]])).toBeLessThan(0.01);
+  });
+});
+
+describe("isKeyHue", () => {
+  it("takes green and blue screens, not a red or pink surface", () => {
+    expect(isKeyHue([138, 254, 111])).toBe(true);
+    expect(isKeyHue([40, 90, 230])).toBe(true);
+    expect(isKeyHue([230, 150, 140])).toBe(false);
+    expect(isKeyHue([200, 60, 50])).toBe(false);
+    expect(isKeyHue([120, 120, 125])).toBe(false);
   });
 });
