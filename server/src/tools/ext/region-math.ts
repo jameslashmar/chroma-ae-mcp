@@ -791,3 +791,125 @@ export function offsetPolygon(poly: Pt[], d: number): Pt[] {
   }
   return out;
 }
+
+/** Edge spread: how far either side of an edge its profile is read (px), and what counts as an edge to read. */
+const SPREAD_REACH = 7;
+/** The least step (gray levels) and gradient (levels per px) an edge needs, and how flat its two sides must be (a share of the step). */
+const SPREAD_MIN_STEP = 24;
+const SPREAD_MIN_GRAD = 10;
+const SPREAD_FLAT = 0.18;
+/** The fewest edges that make a measurement, and the most read. */
+const SPREAD_MIN_EDGES = 12;
+const SPREAD_MAX_EDGES = 600;
+
+/**
+ * The blur of a region as a Gaussian sigma (px), from its edges, not its texture: at each clean step edge under the
+ * mask (a gradient maximum across the edge, a step of SPREAD_MIN_STEP or more, both sides flat), the profile across it
+ * from one flat side to the other, and the distance between its 10% and 90% points over 2.563 (a step blurred by a
+ * Gaussian). The median over the edges; null with fewer than SPREAD_MIN_EDGES. Texture energy compared two different
+ * surfaces: a licence plate's sharp print against the glossy body round it read as a plate 7 px too sharp.
+ */
+export function edgeSpread(gray: GrayImage, mask: ArrayLike<number>): { sigma: number | null; edges: number } {
+  const { width: w, height: h, data } = gray;
+  const gx = new Float32Array(w * h);
+  const gy = new Float32Array(w * h);
+  const mag = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const k = y * w + x;
+      const a = data[k - w - 1];
+      const b = data[k - w];
+      const c = data[k - w + 1];
+      const d = data[k - 1];
+      const f = data[k + 1];
+      const g = data[k + w - 1];
+      const hh = data[k + w];
+      const i = data[k + w + 1];
+      gx[k] = (c + 2 * f + i - a - 2 * d - g) / 8;
+      gy[k] = (g + 2 * hh + i - a - 2 * b - c) / 8;
+      mag[k] = Math.hypot(gx[k], gy[k]);
+    }
+  }
+  const sample = (u: number, v: number): number => {
+    const uc = Math.min(Math.max(u, 0), w - 1.001);
+    const vc = Math.min(Math.max(v, 0), h - 1.001);
+    const x0 = Math.floor(uc);
+    const y0 = Math.floor(vc);
+    const fx = uc - x0;
+    const fy = vc - y0;
+    const k = y0 * w + x0;
+    return (data[k] * (1 - fx) + data[k + 1] * fx) * (1 - fy) + (data[k + w] * (1 - fx) + data[k + w + 1] * fx) * fy;
+  };
+  const R = SPREAD_REACH;
+  const cand: number[] = [];
+  for (let y = R + 1; y < h - R - 1; y++) {
+    for (let x = R + 1; x < w - R - 1; x++) {
+      const k = y * w + x;
+      if (!(mask[k] >= 0.5) || mag[k] < SPREAD_MIN_GRAD) continue;
+      // A maximum of the gradient across the edge (its centre), not its flank.
+      const nx = gx[k] / mag[k];
+      const ny = gy[k] / mag[k];
+      const m1 = mag[Math.round(y + ny) * w + Math.round(x + nx)];
+      const m2 = mag[Math.round(y - ny) * w + Math.round(x - nx)];
+      if (mag[k] < m1 || mag[k] < m2) continue;
+      cand.push(k);
+    }
+  }
+  // The strongest first, spread over the region by a stride when there are many.
+  cand.sort((p, q) => mag[q] - mag[p]);
+  const pick = cand.length > SPREAD_MAX_EDGES * 3 ? cand.filter((_, j) => j % Math.ceil(cand.length / (SPREAD_MAX_EDGES * 3)) === 0) : cand;
+  const sigmas: number[] = [];
+  const steps = 4 * R + 1;
+  const prof = new Float32Array(steps);
+  for (const k of pick) {
+    if (sigmas.length >= SPREAD_MAX_EDGES) break;
+    const x = k % w;
+    const y = (k - x) / w;
+    const nx = gx[k] / mag[k];
+    const ny = gy[k] / mag[k];
+    for (let s = 0; s < steps; s++) {
+      const t = (s - 2 * R) / 2;
+      prof[s] = sample(x + t * nx, y + t * ny);
+    }
+    // The two flat sides: the outer 2 px each way.
+    const side = 4;
+    let lo = 0;
+    let hi = 0;
+    for (let s = 0; s < side; s++) {
+      lo += prof[s];
+      hi += prof[steps - 1 - s];
+    }
+    lo /= side;
+    hi /= side;
+    const step = hi - lo;
+    if (step < SPREAD_MIN_STEP) continue;
+    let vLo = 0;
+    let vHi = 0;
+    for (let s = 0; s < side; s++) {
+      vLo = Math.max(vLo, Math.abs(prof[s] - lo));
+      vHi = Math.max(vHi, Math.abs(prof[steps - 1 - s] - hi));
+    }
+    if (vLo > SPREAD_FLAT * step || vHi > SPREAD_FLAT * step) continue;
+    // The 10% and 90% points, each the last crossing before the profile stays past it; a profile that leaves the step's range is texture.
+    let t10 = -1;
+    let t90 = -1;
+    let bad = false;
+    for (let s = 0; s < steps; s++) {
+      const q = (prof[s] - lo) / step;
+      if (q < -0.2 || q > 1.2) {
+        bad = true;
+        break;
+      }
+      if (s > 0) {
+        const p = (prof[s - 1] - lo) / step;
+        if (p < 0.1 && q >= 0.1) t10 = s - 1 + (0.1 - p) / (q - p);
+        if (p < 0.9 && q >= 0.9) t90 = s - 1 + (0.9 - p) / (q - p);
+      }
+    }
+    if (bad || t10 < 0 || t90 < 0 || t90 <= t10) continue;
+    sigmas.push((t90 - t10) / 2 / 2.563);
+  }
+  if (sigmas.length < SPREAD_MIN_EDGES) return { sigma: null, edges: sigmas.length };
+  sigmas.sort((p, q) => p - q);
+  return { sigma: sigmas[sigmas.length >> 1], edges: sigmas.length };
+}

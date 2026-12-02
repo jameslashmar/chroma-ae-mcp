@@ -1,4 +1,7 @@
-// core.jsx: the __chromaAe host library, loaded once per AE session by panel/client/main.js.
+// core.jsx: the __chromaAe host library, loaded by the service's boot script
+// (panel/client/common.js buildBootScript). ExtendScript keeps __chromaAe across a
+// reload of the service page; the boot evaluates this file again when it changed on
+// disk, clearing __chromaAe first so the guard below does not skip the new copy.
 //
 // Rules (see SPEC.md and reference/engine-room/docs/fragile-areas-ae.md):
 // - ES3 only. No chained ternaries: ExtendScript parses them left-associatively.
@@ -183,6 +186,36 @@
     } finally {
       undoDepth = 0;
       app.endUndoGroup();
+    }
+  };
+
+  // ---------- linear keys ----------
+
+  // Keys set by script take the default interpolation, linear in time (measured on AE 26.2.1). Setting it again on
+  // every key costs a change a key, and in a heavy project After Effects stalled on thousands of changes in one
+  // script, its CPU idle (the HD plates, 2026-12-01), so writers leave keys alone that are linear already.
+
+  function keyLinear(prop, k) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    try {
+      return prop.keyInInterpolationType(k) === lin && prop.keyOutInterpolationType(k) === lin;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // True when keys first..last are linear in and out, judged by the first, middle and last: the keys one
+  // setValuesAtTimes made share their interpolation.
+  A.keysLinearAt = function (prop, first, last) {
+    if (!(last >= first)) return true;
+    return keyLinear(prop, first) && keyLinear(prop, Math.floor((first + last) / 2)) && keyLinear(prop, last);
+  };
+
+  // Makes keys first..last linear in and out, reading each and changing only those that are not.
+  A.linearizeKeys = function (prop, first, last) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    for (var k = first; k <= last; k++) {
+      if (!keyLinear(prop, k)) prop.setInterpolationTypeAtKey(k, lin, lin);
     }
   };
 

@@ -79,7 +79,7 @@ export const AeSkillSaveSchema = z
       .boolean()
       .optional()
       .describe("False for a skill that only reads. Default: true, or for from_op_ids, true if any of the calls wrote."),
-    args_example: z.record(z.unknown()).optional().describe("Example arguments, saved so the next caller sees the shape."),
+    args_example: z.record(z.string(), z.unknown()).optional().describe("Example arguments, saved so the next caller sees the shape."),
     scope: z.enum(["project", "global"]).describe("project: next to the open .aep (ae-skills/); global: every project on this machine."),
     overwrite: z.boolean().optional().describe("Replace a skill with the same name in that scope."),
     expect: z
@@ -97,7 +97,7 @@ export const AeSkillSaveSchema = z
 export const AeSkillRunSchema = z.object({
   name: SkillNameSchema,
   scope: z.enum(["project", "global"]).optional().describe("Where to look. Default: the project's skills first, then global."),
-  args: z.record(z.unknown()).optional().describe("Arguments the steps read as `args`; see the skill's instructions and args_example."),
+  args: z.record(z.string(), z.unknown()).optional().describe("Arguments the steps read as `args`; see the skill's instructions and args_example."),
   expect: ExpectSchema.optional().describe("Required for skills that write. comp_id also picks the comp for the receipt."),
 });
 

@@ -264,7 +264,6 @@ export const AeOpenPanelSchema = z
       ),
     allow_toggle: z
       .boolean()
-      .default(false)
       .optional()
       .describe(
         "Must be set to true to execute native Window menu panel commands. Because Window menu commands toggle (they close the panel if it is already open) and scripting cannot detect panel state, you must first take a screenshot with ae_ui_screenshot to verify the panel is closed before passing allow_toggle: true."

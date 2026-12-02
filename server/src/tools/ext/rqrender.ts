@@ -943,12 +943,11 @@ export const AeRenderQueueRenderSchema = z.object({
 
 export const AeRenderQueueRenderStatusSchema = z.object({
   job_id: z.string().min(1).max(100).optional().describe("A job id from ae_render_queue_render. Default: the running job, else the newest."),
-  include_dialogs: z.boolean().default(true).optional().describe("Also list popups blocking After Effects (read from outside AE; screenshots are not taken). Default true."),
+  include_dialogs: z.boolean().optional().describe("Also list popups blocking After Effects (read from outside AE; screenshots are not taken). Default true."),
   wait_seconds: z
     .number()
     .min(0)
     .max(30)
-    .default(0)
     .optional()
     .describe("Wait up to this many seconds (0-30, default 0) for the job's state (or restore state) to change, then answer. An output file appearing ends the wait only for a Media Encoder job, whose state never changes; the reply says waited_ms. Never touches After Effects."),
 });
