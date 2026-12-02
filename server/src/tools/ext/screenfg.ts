@@ -142,6 +142,35 @@ export type AeScreenForegroundArgs = z.infer<typeof AeScreenForegroundSchema>;
 
 // ---------- host shapes ----------
 
+/** The insert at one frame: its pin's corners (layer px), Position, and Anchor Point, Scale (%) and Rotation when they change. */
+export interface PinFrame {
+  t: number;
+  c: number[][];
+  p: number[];
+  a?: number[];
+  s?: number[];
+  r?: number;
+}
+
+/**
+ * The insert's pin corners in comp px at a frame, as AE draws a 2D layer: Position + R(Rotation) . S(Scale) . (corner -
+ * Anchor Point), turned in square px (x times the source's pixel aspect, then over the comp's). A frame without its own
+ * Anchor Point, Scale or Rotation takes the layer's (`still`). ae_screen_replace's motion_blur "transform_pin" keys the
+ * track's turn and size on the layer itself: left out, a 12 degree turn put the quad up to 140 px off the screen.
+ */
+export function pinQuad(fr: PinFrame, still: { anchor?: number[] | null; scale?: number[] | null; rotation?: number | null }, srcPar: number, par: number): Vec2[] {
+  const a = fr.a ?? still.anchor ?? [0, 0];
+  const sc = fr.s ?? still.scale ?? [100, 100];
+  const th = ((fr.r ?? still.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(th);
+  const sin = Math.sin(th);
+  return fr.c.map((c) => {
+    const x = (c[0] - a[0]) * (sc[0] / 100) * srcPar;
+    const y = (c[1] - a[1]) * (sc[1] / 100);
+    return [fr.p[0] + (cos * x - sin * y) / par, fr.p[1] + sin * x + cos * y] as Vec2;
+  });
+}
+
 interface PartRef {
   index: number;
   id: number;
@@ -172,10 +201,11 @@ interface FgInfo {
     force_mb: { enabled: boolean; override: number | null; angle: number | null; phase: number | null } | null;
     /** The insert is masked to the screen's own outline (ae_screen_replace shape). */
     shape_mask?: boolean;
-    /** The layer's Anchor Point and Scale (%) at its first frame. */
+    /** The layer's Anchor Point, Scale (%) and Rotation (degrees) at its first frame. */
     anchor?: number[] | null;
     scale?: number[] | null;
-    frames: Array<{ t: number; c: number[][]; p: number[] }>;
+    rotation?: number | null;
+    frames: PinFrame[];
     frames_truncated: boolean;
   };
   plate: { index: number; id: number; name: string; locked: boolean; enabled: boolean; source_kind: string } | null;
@@ -654,8 +684,10 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
   const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
   if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r2(info.insert.in_point)}-${r2(info.insert.out_point)} s).`);
   const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
+  // The pin's corners in comp px on a frame: carried by the layer's Position, Anchor Point, Scale and Rotation.
+  const quadAt = (fr: PinFrame): Vec2[] => pinQuad(fr, info.insert, srcPar, par);
   const speed = cornerSpeed(
-    info.insert.frames.map((f) => ({ time: f.t, corners: f.c.map((c) => [(c[0] * srcPar) / par + f.p[0], c[1] + f.p[1]] as Vec2) })),
+    info.insert.frames.map((f) => ({ time: f.t, corners: quadAt(f) })),
     par
   );
   const mb = planInsertMb(args.insert_motion_blur, info, speed);
@@ -818,11 +850,9 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
     }
 
     // ----- plain (black-and-white) markers: found by shape, cut out of the key on every frame -----
-    // The insert's pin quad at a time, in a render's pixels: the layer's corners carried by its anchor, scale and Position.
-    const anchor = info.insert.anchor ?? [0, 0];
-    const lscale = info.insert.scale ?? [100, 100];
+    // The insert's pin quad at a time, in a render's pixels.
     const pinFrames = info.insert.frames;
-    const quadOf = (fr: (typeof pinFrames)[number], s: number): Vec2[] => fr.c.map((c) => [(fr.p[0] + ((c[0] - anchor[0]) * (lscale[0] / 100) * srcPar) / par) * s, (fr.p[1] + (c[1] - anchor[1]) * (lscale[1] / 100)) * s] as Vec2);
+    const quadOf = (fr: PinFrame, s: number): Vec2[] => quadAt(fr).map((q) => [q[0] * s, q[1] * s] as Vec2);
     const nearestPin = (t: number): number => {
       let bi = 0;
       for (let k = 1; k < pinFrames.length; k++) if (Math.abs(pinFrames[k].t - t) < Math.abs(pinFrames[bi].t - t)) bi = k;

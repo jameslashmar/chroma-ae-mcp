@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   AeScreenForegroundSchema,
   maskBox,
+  pinQuad,
   planInsertMb,
   planTimes,
   setMismatches,
@@ -41,7 +42,7 @@ import {
   wrapMapOf,
   type KeyColour,
 } from "../src/tools/ext/screenfg-math.js";
-import { invertH } from "../src/tools/ext/planar-math.js";
+import { applyH, invertH, layerMatrix } from "../src/tools/ext/planar-math.js";
 import type { RgbaImage } from "../src/tools/ext/png-utils.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
 
@@ -719,6 +720,22 @@ describe("ae_screen_foreground planning", () => {
     expect(planTimes(undefined, { start: 0.95, end: 2.05 }, 10, 2)).toEqual([1.3, 1.8]);
   });
 
+  it("carries the pin's corners into the comp with the layer's Position, Anchor Point, Scale and Rotation", () => {
+    const c = [[20, 15], [140, 15], [20, 105], [140, 105]];
+    // A transform_pin insert: the pin as it is, the layer turned 12 degrees and grown 6% about its anchor.
+    const q = pinQuad({ t: 0, c, p: [500, 300], a: [80, 60], s: [106, 106], r: 12 }, {}, 1, 1);
+    const M = layerMatrix({ anchor: [80, 60], position: [500, 300], scale_pct: [106, 106], rotation_deg: 12 });
+    c.forEach((p, i) => {
+      const e = applyH(M, p as [number, number])!;
+      expect(q[i][0]).toBeCloseTo(e[0], 6);
+      expect(q[i][1]).toBeCloseTo(e[1], 6);
+    });
+    // A frame without its own values takes the layer's; unturned, a non-square source in a non-square comp as before.
+    const still = pinQuad({ t: 0, c, p: [80, 60] }, { anchor: [80, 60], scale: [50, 100], rotation: 0 }, 2, 1.5);
+    expect(still[0][0]).toBeCloseTo(80 + ((20 - 80) * 0.5 * 2) / 1.5, 9);
+    expect(still[0][1]).toBeCloseTo(60 + (15 - 60), 9);
+  });
+
   const comp = { id: 1, name: "c", width: 100, height: 100, pixel_aspect: 1, fps: 24, duration: 4, motion_blur: false, shutter_angle: 180, shutter_phase: 0 };
   const insert = (o: Record<string, unknown>) => ({ index: 1, id: 2, name: "x INSERT", locked: false, enabled: true, in_point: 0, out_point: 4, source_kind: "comp", source_pixel_aspect: 1, motion_blur: false, opacity_keyed: false, effects: [], pin: "CC Power Pin", force_mb: null, frames: [], frames_truncated: false, ...o }) as any;
 
@@ -944,6 +961,22 @@ describe("screenfg.jsx", () => {
     expect([ts[0], ts[10]].map(Math.round)).toEqual([10, 20]);
     // The pin as it is on frame 10 (its key at 1 s), not half way to the frame before.
     expect(info.insert.frames[0].c[0]).toEqual([16, 18]);
+  });
+
+  it("reads the insert's Rotation, Scale and Anchor Point on every frame they change on (transform_pin keys them)", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const rot = s.ins.transform("ADBE Rotate Z");
+    rot.setValueAtTime(0, 0);
+    rot.setValueAtTime(1, 10);
+    s.ins.transform("ADBE Scale").setValue([90, 90, 100]);
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    expect(info.insert.frames[5].r).toBeCloseTo(5, 9);
+    expect(info.insert.frames[10].r).toBe(10);
+    // A Scale that stays is read once, for every frame.
+    expect(info.insert.frames[5].s).toBeUndefined();
+    expect(info.insert.scale).toEqual([90, 90]);
+    expect(info.insert.rotation).toBe(0);
   });
 
   it("takes as its own parts only another screen's comps that no comp uses, never a second screen's of the same name", () => {

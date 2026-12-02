@@ -396,6 +396,18 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     // Ten runs of the tool: about 9 s alone, more on a busy machine.
   }, 90_000);
 
+  it("reads the insert's speed with its keyed Rotation (motion_blur transform_pin keys the turn on the layer), not from the pin alone", async () => {
+    // The pin stays put in the layer's own pixels; the layer turns 2 degrees a frame about its anchor, as
+    // ae_screen_replace's transform_pin writes a turning screen.
+    const c = [[20, 15], [140, 15], [20, 105], [140, 105]];
+    const frames = Array.from({ length: 10 }, (_, f) => ({ t: f / 10, c, p: [80, 60], r: 2 * f }));
+    const { out } = await run({}, fakeAe({ insert: { anchor: [80, 60], scale: [100, 100], rotation: 0, frames } }));
+    expect(out.ok).toBe(true);
+    // Its corners, 75 px from the anchor, move 2.6 px a frame (the pin alone reads 0): CC Force Motion Blur is added.
+    expect(out.insert_motion_blur.speed_px_per_frame.max).toBeCloseTo(2.62, 1);
+    expect(out.insert_motion_blur.set).toEqual({ angle: 180, phase: -90 });
+  });
+
   it("finds blue tracking markers on the screen, changes them to the key colour before Keylight, and checks they are gone", async () => {
     const { out, ae } = await run({}, fakeAe({ markers: true }));
     expect(out.ok).toBe(true);

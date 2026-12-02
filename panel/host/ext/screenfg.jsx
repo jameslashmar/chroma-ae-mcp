@@ -488,6 +488,24 @@
     }
   }
 
+  function layerNum(l, match, t) {
+    try {
+      var v = Number(l.property("ADBE Transform Group").property(match).valueAtTime(t, false));
+      return isNum(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Whether a property can change over time (keys or an expression): read on every frame, else once.
+  function moves(p) {
+    try {
+      return p.numKeys > 0 || (p.expressionEnabled === true && String(p.expression) !== "");
+    } catch (e) {
+      return true;
+    }
+  }
+
   // args: { comp_id, insert: selector, plate?: selector, name? }
   A.screenfgInfo = function (args) {
     var comp = requireComp(args.comp_id);
@@ -505,15 +523,24 @@
     var pin = pinOf(ins);
     var frames = [];
     var truncated = false;
-    var t0Info = Math.max(0, ins.inPoint);
+    // The comp's frames the layer shows, on the frame grid: from the first at or after its in point to the last before
+    // its out point. ae_screen_replace cuts an insert under motion blur half a frame before its first key; sampled from
+    // there, every pin, every hold-out render and the MARKERS layer's start fell between frames, where the plate shows
+    // the frame before, and the hold-out landed a frame late.
+    var f0 = Math.ceil(Math.max(0, ins.inPoint) * fps - 1e-6);
+    var t0Info = f0 / fps;
     if (pin) {
       var props = pinCornerProps(pin.effect);
-      var pos = ins.property("ADBE Transform Group").property("ADBE Position");
-      // The comp's frames the layer shows, on the frame grid: from the first at or after its in point to the last before
-      // its out point. ae_screen_replace cuts an insert under motion blur half a frame before its first key; sampled
-      // from there, every pin, every hold-out render and the MARKERS layer's start fell between frames, where the plate
-      // shows the frame before, and the hold-out landed a frame late.
-      var f0 = Math.ceil(Math.max(0, ins.inPoint) * fps - 1e-6);
+      var tgI = ins.property("ADBE Transform Group");
+      var pos = tgI.property("ADBE Position");
+      // Anchor Point, Scale and Rotation too, on every frame when they change: ae_screen_replace's motion_blur
+      // "transform_pin" keys the track's turn and size on the layer itself and leaves the pin only the rest.
+      var anc = tgI.property("ADBE Anchor Point");
+      var scl = tgI.property("ADBE Scale");
+      var rot = tgI.property("ADBE Rotate Z");
+      var ancMoves = moves(anc);
+      var sclMoves = moves(scl);
+      var rotMoves = moves(rot);
       var n = Math.ceil(Math.min(comp.duration, ins.outPoint) * fps - 1e-6) - f0;
       if (n > MAX_FRAMES) {
         n = MAX_FRAMES;
@@ -527,7 +554,17 @@
           cs.push([Number(v[0]), Number(v[1])]);
         }
         var pv = pos.valueAtTime(t, false);
-        frames.push({ t: t, c: cs, p: [Number(pv[0]), Number(pv[1])] });
+        var fr = { t: t, c: cs, p: [Number(pv[0]), Number(pv[1])] };
+        if (ancMoves) {
+          var av = anc.valueAtTime(t, false);
+          fr.a = [Number(av[0]), Number(av[1])];
+        }
+        if (sclMoves) {
+          var sv = scl.valueAtTime(t, false);
+          fr.s = [Number(sv[0]), Number(sv[1])];
+        }
+        if (rotMoves) fr.r = Number(rot.valueAtTime(t, false));
+        frames.push(fr);
       }
     }
     var keylightOnPlate = plate ? effectsOf(plate, KEYLIGHT).length > 0 : false;
@@ -576,10 +613,12 @@
         pin: pin ? pin.kind : null,
         force_mb: forceMbFacts(ins),
         shape_mask: hasShapeMask(ins),
-        // The layer's anchor and scale (at its first frame): with the Position per frame they carry the pin's corners
-        // from the layer's own pixels into the comp's.
+        // The layer's anchor, scale and rotation at its first frame, for the frames that do not carry their own (they
+        // do when it changes): with the Position per frame they carry the pin's corners from the layer's own pixels
+        // into the comp's.
         anchor: layerVec(ins, "ADBE Anchor Point", t0Info),
         scale: layerVec(ins, "ADBE Scale", t0Info),
+        rotation: layerNum(ins, "ADBE Rotate Z", t0Info),
         frames: frames,
         frames_truncated: truncated
       },
