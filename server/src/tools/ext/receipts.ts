@@ -12,6 +12,7 @@ import {
   type ToolDefinition,
 } from "../common.js";
 import { checkpointDirFor, formatBackupTimestamp, verifyTargetGuard } from "../mutate.js";
+import { legacySubfolder, mcpRelative, readableSubfolders } from "../../project-files.js";
 import { readAfterWrite } from "../read-back.js";
 
 export interface FingerprintKeyframe {
@@ -722,7 +723,7 @@ export const receiptsTools: ToolDefinition<any>[] = [
   {
     name: "ae_checkpoint_create",
     description:
-      "Create an `.aep` checkpoint of the currently saved project by copying the file on disk with Node fs to `<projectdir>/_mcp_checkpoints/<name>_<yyyyMMdd-HHmmss>_<label>.aep`. " +
+      `Create an \`.aep\` checkpoint of the currently saved project by copying the file on disk with Node fs to \`<projectdir>/${mcpRelative("checkpoints")}/<name>_<yyyyMMdd-HHmmss>_<label>.aep\`. ` +
       "Never uses After Effects Save As so the active project path is never retargeted. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeCheckpointCreateSchema,
@@ -816,7 +817,7 @@ export const receiptsTools: ToolDefinition<any>[] = [
   {
     name: "ae_checkpoint_list",
     description:
-      "List `.aep` checkpoint files in `<projectdir>/_mcp_checkpoints`, guarded by `expect`. " +
+      `List \`.aep\` checkpoint files in \`<projectdir>/${mcpRelative("checkpoints")}\` (and in \`_mcp_checkpoints\` beside the .aep, where earlier versions put them), guarded by \`expect\`. ` +
       AGENT_SAFETY_GUIDANCE,
     schema: AeCheckpointListSchema,
     handler: async (args, ctx) => {
@@ -837,8 +838,12 @@ export const receiptsTools: ToolDefinition<any>[] = [
       }
 
       const checkpointDir = checkpointDirFor(actualProjectPath);
+      // Earlier versions kept checkpoints in _mcp_checkpoints beside the .aep: those are listed too.
+      const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs.existsSync(d));
+      const older = legacySubfolder(actualProjectPath, "checkpoints");
+      const olderField = dirs.includes(older) ? { older_checkpoint_dir: older } : {};
 
-      if (!fs.existsSync(checkpointDir)) {
+      if (dirs.length === 0) {
         return {
           project_path: actualProjectPath,
           checkpoint_dir: checkpointDir,
@@ -847,13 +852,16 @@ export const receiptsTools: ToolDefinition<any>[] = [
         };
       }
 
-      const entries = fs
-        .readdirSync(checkpointDir, { withFileTypes: true })
-        .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
+      const entries = dirs.flatMap((dir) =>
+        fs
+          .readdirSync(dir, { withFileTypes: true })
+          .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"))
+          .map((e) => ({ dir, name: e.name }))
+      );
 
       const items = entries
         .map((e) => {
-          const fullPath = path.join(checkpointDir, e.name);
+          const fullPath = path.join(e.dir, e.name);
           const stat = fs.statSync(fullPath);
           return {
             name: e.name,
@@ -874,6 +882,7 @@ export const receiptsTools: ToolDefinition<any>[] = [
       return {
         project_path: actualProjectPath,
         checkpoint_dir: checkpointDir,
+        ...olderField,
         checkpoints: bounded,
         truncated,
       };
@@ -882,7 +891,7 @@ export const receiptsTools: ToolDefinition<any>[] = [
   {
     name: "ae_auto_checkpoint",
     description:
-      `Read or change automatic checkpoints. Before every write (${AUTO_CHECKPOINT_TOOLS.join(", ")}; ae_run_jsx only with mutates: true), the server copies the saved .aep to \`<projectdir>/_mcp_checkpoints/<name>_<stamp>_auto-<tool>.aep\` and reports it as \`checkpoint\` in the write's result. ` +
+      `Read or change automatic checkpoints. Before every write (${AUTO_CHECKPOINT_TOOLS.join(", ")}; ae_run_jsx only with mutates: true), the server copies the saved .aep to \`<projectdir>/${mcpRelative("checkpoints")}/<name>_<stamp>_auto-<tool>.aep\` and reports it as \`checkpoint\` in the write's result. ` +
       "ae_checkpoint_list shows them (`auto: true`) and ae_checkpoint_revert opens one. " +
       "AE can't write its unsaved state to another file without retargeting the project, so the copy is the LAST SAVE: when AE has unsaved changes, `checkpoint.unsaved_changes_not_included` is true. Writes between two saves share one copy. Unsaved projects and projects over `max_mb` are skipped, and a failed copy never blocks the write. " +
       "Call with no arguments to read the settings. Change them only when the user asks (for example, to turn checkpoints off for a very large project); they persist across restarts. " +

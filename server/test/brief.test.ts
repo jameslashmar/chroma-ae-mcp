@@ -54,7 +54,7 @@ describe("ae_brief", () => {
   });
 
   it("keeps the brief next to the .aep", () => {
-    expect(briefPath(path.join("C:", "jobs", "Shot 010.aep"))).toBe(path.join("C:", "jobs", "Shot 010.brief.json"));
+    expect(briefPath(path.join("C:", "jobs", "Shot 010.aep"))).toBe(path.join("C:", "jobs", "Chroma", "MCP", "Shot 010.brief.json"));
   });
 
   it("starts empty, with a question for every missing field", async () => {

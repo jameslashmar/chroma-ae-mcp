@@ -69,14 +69,14 @@ describe("planVersion and the log", () => {
     expect(planVersion(file, false, 9).target).toBeNull();
   });
 
-  it("appends to <project>.versions.json next to the .aep", () => {
+  it("appends to <project>.versions.json in Chroma/MCP beside the .aep", () => {
     const root = tree([]);
     const aep = path.join(root, "Job.aep");
     const entry = { at: "t", item_id: 1, name: "a", from: "a_v1.mov", to: "a_v2.mov", from_version: 1, to_version: 2 };
     appendVersionLog(aep, [entry]);
     const file = appendVersionLog(aep, [{ ...entry, to_version: 3 }]);
     expect(file).toBe(versionLogPath(aep));
-    expect(path.basename(file)).toBe("Job.versions.json");
+    expect(file).toBe(path.join(root, "Chroma", "MCP", "Job.versions.json"));
     expect(JSON.parse(fs.readFileSync(file, "utf8")).entries.map((e: { to_version: number }) => e.to_version)).toEqual([2, 3]);
   });
 });

@@ -157,17 +157,22 @@ describe("pure logic", () => {
     fs.mkdirSync(path.join(base, "Adobe After Effects 2026 Auto-Save"));
     fs.mkdirSync(path.join(base, "Other"));
     const dirs = recoveryDirs(path.join(base, "show.aep"));
-    expect(dirs.map((d) => [d.source, path.basename(d.dir)])).toEqual([
+    expect(dirs.map((d) => [d.source, path.relative(base, d.dir)])).toEqual([
       ["auto_save", "Adobe After Effects 2026 Auto-Save"],
+      ["backup", path.join("Chroma", "MCP", "backups")],
       ["backup", "_mcp_backups"],
+      ["checkpoint", path.join("Chroma", "MCP", "checkpoints")],
       ["checkpoint", "_mcp_checkpoints"],
     ]);
-    const fromCheckpoint = recoveryDirs(path.join(base, "_mcp_checkpoints", "show_x.aep"));
-    expect(fromCheckpoint.find((d) => d.source === "backup")?.dir).toBe(path.join(base, "_mcp_backups"));
+    // From inside a checkpoint folder, new or old, the project's own folder is searched.
+    for (const inside of [path.join(base, "_mcp_checkpoints"), path.join(base, "Chroma", "MCP", "checkpoints"), path.join(base, "Chroma", "MCP", "backups")]) {
+      const from = recoveryDirs(path.join(inside, "show_x.aep"));
+      expect(from.filter((d) => d.source === "backup").map((d) => d.dir)).toEqual([path.join(base, "Chroma", "MCP", "backups"), path.join(base, "_mcp_backups")]);
+    }
     expect(recoveryDirs("<unsaved>")).toEqual([]);
     const custom = recoveryDirs("<unsaved>", undefined, "D:/saves");
     expect(custom).toEqual([{ source: "auto_save", dir: "D:/saves" }]);
-    expect(recoveryDirs("<unsaved>", base).map((d) => d.source)).toEqual(["auto_save", "backup", "checkpoint"]);
+    expect(recoveryDirs("<unsaved>", base).map((d) => d.source)).toEqual(["auto_save", "backup", "backup", "checkpoint", "checkpoint"]);
   });
 
   it("scanRecoveryFiles lists project files newest first and flags files newer than the project", () => {
@@ -379,7 +384,8 @@ describe("guarded flow with a fake bridge", () => {
     const listed = fakeAe({ projectsessionRead: [state({ project_path: projectFile, dirty: false })] }, projectFile);
     const res: any = await tool.handler(parse({ action: "recover" }).data!, listed.ctx);
     expect(res.files.map((f: any) => f.path)).toEqual([backup]);
-    expect(res.searched.find((s: any) => s.source === "backup").exists).toBe(true);
+    // A backup in the old _mcp_backups beside the .aep is still found.
+    expect(res.searched.filter((s: any) => s.source === "backup").map((s: any) => s.exists)).toEqual([false, true]);
     expect(res.truncated).toBe(false);
 
     const stranger = path.join(base, "other.aep");
@@ -586,7 +592,7 @@ describe("timed save policy", () => {
 });
 
 describe("if_dirty save", () => {
-  it("copies the project to _mcp_backups before the host closes it with a save", async () => {
+  it("copies the project to Chroma/MCP/backups before the host closes it with a save", async () => {
     const base = tmp();
     const projectFile = path.join(base, "show.aep");
     fs.writeFileSync(projectFile, "work");
@@ -601,7 +607,7 @@ describe("if_dirty save", () => {
     );
     const res: any = await tool.handler(parse({ action: "open", path: target, expect: { project_path: projectFile }, if_dirty: "save" }).data!, ctx);
     expect(fns(calls)).toContain("projectsessionOpen");
-    expect(res.backup_path).toContain("_mcp_backups");
+    expect(res.backup_path).toContain(path.join("Chroma", "MCP", "backups"));
     expect(path.basename(res.backup_path)).toMatch(/^show_\d{8}-\d{6}\.aep$/);
     expect(fs.readFileSync(res.backup_path, "utf8")).toBe("work");
   });
@@ -610,7 +616,7 @@ describe("if_dirty save", () => {
     const base = tmp();
     const projectFile = path.join(base, "show.aep");
     fs.writeFileSync(projectFile, "work");
-    fs.writeFileSync(path.join(base, "_mcp_backups"), "a file where the folder should be");
+    fs.writeFileSync(path.join(base, "Chroma"), "a file where the folder should be");
     const target = path.join(base, "next.aep");
     fs.writeFileSync(target, "x");
     const { ctx, calls } = fakeAe({ projectsessionRead: [state({ project_path: projectFile, dirty: true })] }, projectFile);
@@ -740,7 +746,7 @@ describe("projectsession.jsx", () => {
     const nobackup = hostScene({ file: "C:/p/a.aep", dirty: true });
     const out = nobackup.A.projectsessionOpen({ path: target, if_dirty: "save", backup_taken: false });
     expect(out).toMatchObject({ applied: false, needs_user: true, no_op: true });
-    expect(out.reason).toContain("_mcp_backups");
+    expect(out.reason).toContain("copied to the backups");
     expect(nobackup.closes).toEqual([]);
     const ok = hostScene({ file: "C:/p/a.aep", dirty: false });
     expect(ok.A.projectsessionOpen({ path: target }).no_undo_step).toBe(true);
@@ -1146,6 +1152,7 @@ describe("review fixes (server)", () => {
     const { ctx, calls } = fakeAe({ projectsessionRead: [state({ project_path: other, dirty: true })] }, other);
     await expect(tool.handler(parse({ action: "close", expect: { project_path: P }, if_dirty: "save" }).data!, ctx)).rejects.toMatchObject({ kind: "guard" });
     expect(fns(calls)).toEqual(["projectsessionRead"]);
+    expect(fs.existsSync(path.join(base, "Chroma"))).toBe(false);
     expect(fs.existsSync(path.join(base, "_mcp_backups"))).toBe(false);
   });
 
@@ -1161,7 +1168,7 @@ describe("review fixes (server)", () => {
       projectFile
     );
     const res: any = await tool.handler(parse({ action: "close", expect: { project_path: projectFile }, if_dirty: "save" }).data!, ctx);
-    expect(res.backup_path).toContain("_mcp_backups");
+    expect(res.backup_path).toContain(path.join("Chroma", "MCP", "backups"));
     expect(fs.readFileSync(res.backup_path, "utf8")).toBe("work");
     expect(calls.find((c) => c.fn === "projectsessionClose")!.script).toContain('"backup_taken":true');
   });

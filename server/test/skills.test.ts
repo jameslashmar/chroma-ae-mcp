@@ -188,7 +188,7 @@ describe("skill tools", () => {
     );
     expect(saved.ok).toBe(true);
     expect(saved.mutates).toBe(false);
-    expect(fs.readFileSync(path.join(path.dirname(project), "ae-skills", "seven", "1.jsx"), "utf8")).toBe("return 7;\n");
+    expect(fs.readFileSync(path.join(path.dirname(project), "Chroma", "MCP", "skills", "seven", "1.jsx"), "utf8")).toBe("return 7;\n");
 
     const unknown: any = await tool("ae_skill_save").handler(
       AeSkillSaveSchema.parse({ name: "nope", description: "x", from_op_ids: ["op_missing"], scope: "global" }),

@@ -80,7 +80,7 @@ export const AeSkillSaveSchema = z
       .optional()
       .describe("False for a skill that only reads. Default: true, or for from_op_ids, true if any of the calls wrote."),
     args_example: z.record(z.string(), z.unknown()).optional().describe("Example arguments, saved so the next caller sees the shape."),
-    scope: z.enum(["project", "global"]).describe("project: next to the open .aep (ae-skills/); global: every project on this machine."),
+    scope: z.enum(["project", "global"]).describe("project: in the open .aep's folder (Chroma/MCP/skills/); global: every project on this machine."),
     overwrite: z.boolean().optional().describe("Replace a skill with the same name in that scope."),
     expect: z
       .object({ project_path: z.string().min(1) })
@@ -164,7 +164,7 @@ export const skillsTools: ToolDefinition<any>[] = [
     name: "ae_skill_list",
     description:
       "List AE skills: reusable recipes (house rigs, lower thirds, kinetic type, cleanup passes) kept as SKILL.md plus numbered ExtendScript steps. " +
-      "Project skills live next to the open .aep in ae-skills/ and travel with it; global skills are kept for every project on this machine. A project skill hides a global one with the same name. " +
+      "Project skills live in the open .aep's folder, in Chroma/MCP/skills/ (or the ae-skills/ beside it from earlier versions), and travel with it; global skills are kept for every project on this machine. A project skill hides a global one with the same name. " +
       "Check here before building something by hand: the user may already have a skill for it. Give `name` to read one in full. Read-only.",
     schema: AeSkillListSchema,
     handler: async (args: z.infer<typeof AeSkillListSchema>, ctx) => {

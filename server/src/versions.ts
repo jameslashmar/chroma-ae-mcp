@@ -13,6 +13,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { projectStateFile } from "./project-files.js";
 
 export interface VersionToken {
   /** Text before the digits, including the v. */
@@ -143,10 +144,9 @@ export interface VersionLogEntry {
   to_version: number;
 }
 
-/** `<project>.versions.json` next to the .aep: every swap, newest last. */
+/** `<project folder>/Chroma/MCP/<project>.versions.json` (or the old one beside the .aep while only that exists): every swap, newest last. */
 export function versionLogPath(projectPath: string): string {
-  const ext = path.extname(projectPath);
-  return path.join(path.dirname(projectPath), `${path.basename(projectPath, ext)}.versions.json`);
+  return projectStateFile(projectPath, ".versions.json");
 }
 
 /**
@@ -181,6 +181,7 @@ export function appendVersionLog(projectPath: string, entries: VersionLogEntry[]
   log.entries.push(...entries);
   // Write beside it and rename into place, so a crash can't leave half a log.
   const tmp = `${file}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(log, null, 2));
   fs.renameSync(tmp, file);
   return file;

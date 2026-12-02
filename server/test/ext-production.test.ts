@@ -165,7 +165,7 @@ describe("ae_version_footage", () => {
     const out = await tool("ae_version_footage").handler(AeVersionFootageSchema.parse({ update: true, expect: expectArg }), ctx);
     expect(calls.map((c) => c.fn)).toEqual(["footageFiles", "checkGuard", "footageFiles", "versionFootage", "footageFiles"]);
     expect(out.receipt.matches).toBe(true);
-    expect(out.log_path).toBe(path.join(dir, "Job.versions.json"));
+    expect(out.log_path).toBe(path.join(dir, "Chroma", "MCP", "Job.versions.json"));
     expect(JSON.parse(fs.readFileSync(out.log_path, "utf8")).entries[0]).toMatchObject({ from_version: 1, to_version: 2 });
   });
 

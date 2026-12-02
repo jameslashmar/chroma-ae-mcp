@@ -754,7 +754,7 @@ describe("ae_collect_files: wave 3 fixes", () => {
   it("collects into the default folder after ae_collect_report wrote its report there", async () => {
     const s = makeScene();
     const { ctx } = fakeAe(s.handlers);
-    const def = path.join(path.dirname(s.aep), "_collect");
+    const def = path.join(path.dirname(s.aep), "Chroma", "MCP", "collect");
     const rep: any = await tool("ae_collect_report").handler({}, ctx);
     expect(rep.written).toBe(path.join(def, "collect-report.md"));
     const out: any = await tool("ae_collect_files").handler({ dry_run: false, report: "none" }, ctx);

@@ -595,7 +595,7 @@ async function main() {
     args_example: { comp_id: 1, name: "Rig" },
     expect: { project_path: AEP },
   });
-  check("ae_skill_save", r.ok && fs.existsSync(path.join(ROOT, "ae-skills", "smoke-null", "2.jsx")), (r.files ?? []).join(", "));
+  check("ae_skill_save", r.ok && fs.existsSync(path.join(ROOT, "Chroma", "MCP", "skills", "smoke-null", "2.jsx")), (r.files ?? []).join(", "));
   r = await call("ae_skill_list");
   check("ae_skill_list", r.ok && (r.skills ?? []).some((x) => x.name === "smoke-null" && x.scope === "project"), `${r.count} skill(s)`);
   r = await call("ae_skill_run", { name: "smoke-null", args: { comp_id: SKILL_COMP, name: "Rig" }, expect: { ...expect, comp_id: SKILL_COMP } });
@@ -615,7 +615,7 @@ async function main() {
   check("ae_reframe", r.applied && r.receipt?.matches === true && vertical?.width === 360 && vertical?.height === 640, `${vertical?.name}, ${(vertical?.outside_safe ?? []).length} outside the safe area`);
 
   // A still dropped in the asset folder goes into the _Assets bin, once.
-  const staged = path.join(ROOT, "_assets", "stills", "red.png");
+  const staged = path.join(ROOT, "Chroma", "MCP", "assets", "stills", "red.png");
   fs.mkdirSync(path.dirname(staged), { recursive: true });
   fs.writeFileSync(staged, Buffer.from(RED_PNG, "base64"));
   // The importer judges a file "still being written" by the newest of mtime, ctime and birthtime with a 2 s settle.
@@ -1723,7 +1723,7 @@ async function main() {
     const IP = WS.inpaint;
     const inp = await call("ae_inpaint_plate", { comp_id: IP, plate_layer: { name: "Plate" }, regions: [{ rect: [160, 90, 60, 60] }], method: "spatial", spatial: "diffuse", grow_px: 4, expect });
     check("ae_inpaint_plate (spatial: applied, clean receipt, still imported)", inp.applied === true && inp.receipt?.matches === true && typeof inp.item?.id === "number", `${why(inp)}; ${inp.message ?? ""}`);
-    check("ae_inpaint_plate (spatial: the whole hole is spatial, png in the plates folder, plate copy removed)", (inp.fill?.filled?.spatial_share ?? 0) >= 0.99 && /chroma plates/.test(String(inp.fill?.png_path)) && inp.fill?.plate_copy?.removed === true, `spatial ${inp.fill?.filled?.spatial_share}; ${String(inp.fill?.png_path).slice(-40)}`);
+    check("ae_inpaint_plate (spatial: the whole hole is spatial, png in the plates folder, plate copy removed)", (inp.fill?.filled?.spatial_share ?? 0) >= 0.99 && /Chroma[\\/]MCP[\\/][^\\/]+ plates[\\/]/.test(String(inp.fill?.png_path)) && inp.fill?.plate_copy?.removed === true, `spatial ${inp.fill?.filled?.spatial_share}; ${String(inp.fill?.png_path).slice(-40)}`);
     const inp2 = await call("ae_inpaint_plate", { comp_id: IP, plate_layer: { name: "Plate" }, regions: [{ rect: [160, 90, 60, 60] }], method: "auto", object_moves: true, ref_time: 0.1, start: 0, end: 0.2, max_frames: 6, place_in_comp: { comp_id: WS.inp_out, mode: "masked" }, expect });
     check("ae_inpaint_plate (temporal, placed masked in another comp)", inp2.applied === true && inp2.receipt?.matches === true && Boolean(inp2.layer), `${why(inp2)}; ${inp2.message ?? ""}`);
     check("ae_inpaint_plate (a second still does not overwrite the first)", Boolean(inp2.fill?.png_path) && inp2.fill?.png_path !== inp.fill?.png_path, String(inp2.fill?.png_path).slice(-40));
@@ -3104,9 +3104,9 @@ async function main() {
     await call("ae_set_property", { comp_id: COMP, layer: dot, path: opacity, value: 85, expect });
     r = await call("ae_project_session", { action: "close", expect });
     check("ae_project_session (close on a dirty project asks)", r.needs_user === true && r.applied === false, `options ${JSON.stringify(r.options)}`);
-    // Open the same project again, saving the change first (a backup goes to _mcp_backups).
+    // Open the same project again, saving the change first (a backup goes to Chroma/MCP/backups).
     r = await call("ae_project_session", { action: "open", path: AEP, if_dirty: "save", expect });
-    check("ae_project_session (open, if_dirty save)", okWrite(r) && r.opened === true && /_mcp_backups/.test(String(r.backup_path)) && typeof r.missing_footage?.count === "number", `missing footage ${r.missing_footage?.count}; backup ${path.basename(String(r.backup_path))}; ${why(r)}`);
+    check("ae_project_session (open, if_dirty save)", okWrite(r) && r.opened === true && /Chroma[\\/]MCP[\\/]backups[\\/]/.test(String(r.backup_path)) && typeof r.missing_footage?.count === "number", `missing footage ${r.missing_footage?.count}; backup ${path.basename(String(r.backup_path))}; ${why(r)}`);
     // app.project.dirty is undocumented and can read null; AE then asks (needs_user) and the scratch project is discarded on purpose.
     r = await call("ae_project_session", { action: "new", expect });
     if (r.needs_user === true && r.dirty === null) {
@@ -3142,6 +3142,16 @@ async function main() {
       r = await call("ae_project_session", { action: "close", expect: { project_path: openAt }, if_dirty: "discard", user_confirmed: true });
     }
     check("ae_project_session (close leaves an empty untitled project)", okWrite(r) && r.closed === true, why(r));
+  }
+
+  // Everything the MCP wrote for Smoke.aep is in Chroma/MCP beside it: none of the old folders and files.
+  {
+    const stem = path.basename(AEP, path.extname(AEP));
+    const old = ["_mcp_backups", "_mcp_checkpoints", "_assets", "ae-skills", "_collect", `${stem} chroma plates`, `${stem} chroma captions`, ...[".brief.json", ".deliver.json", ".jobs.json", ".versions.json"].map((s) => stem + s)];
+    const left = old.filter((n) => fs.existsSync(path.join(ROOT, n)));
+    const mcp = path.join(ROOT, "Chroma", "MCP");
+    const inside = fs.existsSync(mcp) ? fs.readdirSync(mcp).sort() : [];
+    check("project folder (the MCP's files in Chroma/MCP, none of its own beside the .aep)", left.length === 0 && ["backups", "checkpoints"].every((n) => inside.includes(n)), left.length ? `left beside the .aep: ${left.join(", ")}` : `Chroma/MCP: ${inside.join(", ")}`);
   }
 }
 

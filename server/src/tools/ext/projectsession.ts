@@ -7,14 +7,14 @@
  * - open / new / close: the host reads project.dirty first. A project with
  *   unsaved changes returns `needs_user` (save, discard or cancel) and nothing
  *   is touched; AE's save prompt is never suppressed. `if_dirty: "save"` copies
- *   the .aep to _mcp_backups in Node first, then closes with SAVE_CHANGES;
+ *   the .aep to Chroma/MCP/backups in Node first, then closes with SAVE_CHANGES;
  *   `"discard"` closes with DO_NOT_SAVE_CHANGES. A separate
  *   evalScript then reads the open project back (path, dirty, item count,
  *   missing footage). They are guarded writes, so the session tracker (ext/
  *   session.ts) takes the new project as its baseline.
  * - recover: lists the newest .aep/.aepx files by modified time in AE's
- *   Auto-Save folder next to the project, `_mcp_backups` and
- *   `_mcp_checkpoints`; with `path` it opens one of them (same unsaved-work
+ *   Auto-Save folder next to the project and the MCP's backups and checkpoints
+ *   (Chroma/MCP, and the old _mcp_ folders); with `path` it opens one of them (same unsaved-work
  *   rules as open).
  * - autosave: reads AE's Auto-Save preferences (the key names are not
  *   documented, so the host probes likely ones and reports what it found),
@@ -40,6 +40,7 @@ import {
   type ToolDefinition,
 } from "../common.js";
 import { formatBackupTimestamp, mutateTools, registerProjectRetargetHook } from "../mutate.js";
+import { CHROMA_FOLDER, MCP_FOLDER, MCP_SUBFOLDERS, mcpRelative, mcpSubfolder, projectHome } from "../../project-files.js";
 import { listBlockingDialogs } from "./dialogs.js";
 import { getSessionTracker, type AgentWrite, type UndoStep } from "./session.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
@@ -127,7 +128,7 @@ const PolicySchema = z
   .object({
     enabled: z.boolean().describe("Turn the server's timed save on or off."),
     after_writes: z.number().int().min(1).max(200).optional().describe("Save once this many agent writes are unsaved (1-200: the write log holds only the latest 200 writes per project)."),
-    after_minutes: z.number().min(MIN_POLICY_MINUTES).max(240).optional().describe("Save once this many minutes have passed since the last save. At least 5: every timed save also copies the whole .aep to _mcp_backups."),
+    after_minutes: z.number().min(MIN_POLICY_MINUTES).max(240).optional().describe(`Save once this many minutes have passed since the last save. At least 5: every timed save also copies the whole .aep to ${mcpRelative("backups")}.`),
   })
   .refine((p) => !p.enabled || p.after_writes !== undefined || p.after_minutes !== undefined, {
     message: "Turning the policy on needs after_writes, after_minutes or both.",
@@ -263,10 +264,9 @@ export function recoveryDirs(
   if (projectDir) {
     base = projectDir;
   } else if (projectPath !== "<unsaved>") {
-    // A project opened from a backup or checkpoint folder belongs to the folder above it.
-    let dir = path.dirname(projectPath);
-    const leaf = path.basename(dir);
-    if (leaf === "_mcp_checkpoints" || leaf === "_mcp_backups" || AUTO_SAVE_FOLDER.test(leaf)) dir = path.dirname(dir);
+    // A project opened from a backup, a checkpoint or AE's Auto-Save folder belongs to the folder those are kept for.
+    let dir = projectHome(projectPath);
+    if (dir === path.dirname(projectPath) && AUTO_SAVE_FOLDER.test(path.basename(dir))) dir = path.dirname(dir);
     base = dir;
   }
   if (autoSaveDir) out.push({ source: "auto_save", dir: autoSaveDir });
@@ -278,8 +278,12 @@ export function recoveryDirs(
     } catch {
       // An unreadable folder just has no auto-save folder to list.
     }
-    out.push({ source: "backup", dir: path.join(base, "_mcp_backups") });
-    out.push({ source: "checkpoint", dir: path.join(base, "_mcp_checkpoints") });
+    // Chroma/MCP first, then the old folders beside the .aep from earlier versions.
+    for (const kind of ["backups", "checkpoints"] as const) {
+      const source = kind === "backups" ? "backup" : "checkpoint";
+      out.push({ source, dir: path.join(base, CHROMA_FOLDER, MCP_FOLDER, MCP_SUBFOLDERS[kind].name) });
+      out.push({ source, dir: path.join(base, MCP_SUBFOLDERS[kind].legacy) });
+    }
   }
   return out;
 }
@@ -683,7 +687,7 @@ function policyStatus(deps: TickDeps = {}) {
     last_save_matched: policyState.last_save_matched,
     backups_kept: policyState.own_backups.length,
     max_backups: MAX_POLICY_BACKUPS,
-    backup_note: `Each timed save copies the whole .aep into _mcp_backups; the policy deletes its own oldest copies beyond ${MAX_POLICY_BACKUPS}.`,
+    backup_note: `Each timed save copies the whole .aep into ${mcpRelative("backups")}; the policy deletes its own oldest copies beyond ${MAX_POLICY_BACKUPS}.`,
     persists_across_restart: false,
   };
 }
@@ -731,7 +735,7 @@ async function leaveAndRun(ctx: ToolContext, args: AeProjectSessionArgs, kind: "
 
   const hostName = kind === "open" ? "projectsessionOpen" : kind === "new" ? "projectsessionNew" : "projectsessionClose";
 
-  // if_dirty "save" overwrites the user's file: copy it to _mcp_backups first,
+  // if_dirty "save" overwrites the user's file: copy it to the backups first,
   // like ae_save does, whatever the dirty flag said a moment ago (the user may
   // edit before the write runs, and the host then saves). A copy that fails
   // stops the call before anything changes.
@@ -793,13 +797,13 @@ function markReopened(): void {
   }
 }
 
-/** Copies the project file to <project dir>/_mcp_backups, named like ae_save's backups. Throws if it can't (nothing has changed yet). */
+/** Copies the project file to <project dir>/Chroma/MCP/backups, named like ae_save's backups. Throws if it can't (nothing has changed yet). */
 function backupProjectFile(projectPath: string): string | null {
   if (projectPath === "<unsaved>" || !fs.existsSync(projectPath)) return null;
   try {
     const ext = path.extname(projectPath) || ".aep";
     const base = path.basename(projectPath, ext);
-    const dir = path.join(path.dirname(projectPath), "_mcp_backups");
+    const dir = mcpSubfolder(projectPath, "backups");
     fs.mkdirSync(dir, { recursive: true });
     const stem = `${base}_${formatBackupTimestamp(new Date())}`;
     let target = path.join(dir, `${stem}${ext}`);
@@ -829,7 +833,7 @@ async function recover(ctx: ToolContext, args: AeProjectSessionArgs) {
   }
   const scan: ScanInfo = { capped_dirs: [] };
   const files = scanRecoveryFiles(dirs, projectMtime, Date.now(), scan);
-  // The Auto-Save folder and _mcp_backups can hold other projects' files: mark this project's, and list them first.
+  // The Auto-Save folder and the backups can hold other projects' files: mark this project's, and list them first.
   const base = state.project_path === "<unsaved>" ? null : path.basename(state.project_path, path.extname(state.project_path)).toLowerCase();
   for (const f of files) f.same_project = base === null ? null : f.name.toLowerCase().startsWith(base);
   if (base !== null) {
@@ -949,9 +953,9 @@ export const projectsessionTools: ToolDefinition<any>[] = [
     description:
       "Open, create, close and recover After Effects projects without losing work, and manage AE's Auto-Save. " +
       "open / new / close read the unsaved-changes flag first. With unsaved changes the result is `needs_user` (save, discard or cancel) and nothing is touched: ask the user (ae_ask_user), then repeat with `if_dirty: 'save'` or `'discard'`. The save prompt is never suppressed; if AE raises a dialog (missing footage or fonts, a file converted from an older version), it blocks until answered, so read it with ae_dialogs and answer through the user or ae_dialog_respond. " +
-      "After open, a separate read-back reports the open path, dirty flag, item count and missing footage (`missing_footage.count`, with paths), and the session tracker takes the project as its new baseline. Opening, creating or closing a project ends the undo history of the old one (Ctrl+Z cannot reach earlier steps), and these calls add no undo step. A file that fails to open leaves an untitled project; the host then re-opens the previous file when it was clean or just saved (`restored_previous`). `if_dirty: 'save'` first copies the .aep to `_mcp_backups` (`backup_path`) and then closes with a save (the host refuses to save without that copy). `if_dirty: 'discard'` also needs `user_confirmed: true`, set only after the user said yes. open and recover `path` and recover `project_dir` / `auto_save_dir` must be absolute; open and recover `path` must end in .aep or .aepx. The write may take up to 10 minutes (a very large project, or a dialog the user answers slowly) before it times out. " +
-      "recover lists the newest .aep/.aepx files (by modified time) in AE's Auto-Save folder next to the project, `_mcp_backups` and `_mcp_checkpoints`; repeat with `path` to open one. A custom Auto-Save folder is passed as `auto_save_dir`. " +
-      "autosave with no `set` or `policy` reads AE's Auto-Save preferences (the key names are undocumented: the host probes likely ones and says which it found; add `probe` to look up others) and `saveProjectOnCrash`. `set` changes found keys only after the user said yes (`user_confirmed: true`), and AE may apply them at its next launch. `policy` is an opt-in server timer (needs `expect.project_path`, the open saved project, which it is tied to; M is at least 5 minutes) that saves after N unsaved writes or M minutes (ae_save, backup first), only when that project is still open, has been saved before, is dirty, nothing is queued or running and no dialog is open. It overwrites the user's .aep while they edit and writes a full copy to `_mcp_backups` each time (it deletes its own oldest copies beyond 10, only those made since it was last enabled in this server session), so enable it only on request. It turns itself off when this tool opens, creates or closes a project (including re-opening the same one), stays in server memory, and reports `unsaved_writes` (the agent's writes since the last save, from the session write log when session tracking is on, else null) and `last_save_matched`; a timed save whose receipt does not match is not counted. " +
+      "After open, a separate read-back reports the open path, dirty flag, item count and missing footage (`missing_footage.count`, with paths), and the session tracker takes the project as its new baseline. Opening, creating or closing a project ends the undo history of the old one (Ctrl+Z cannot reach earlier steps), and these calls add no undo step. A file that fails to open leaves an untitled project; the host then re-opens the previous file when it was clean or just saved (`restored_previous`). `if_dirty: 'save'` first copies the .aep to the backups in Chroma/MCP/backups (`backup_path`) and then closes with a save (the host refuses to save without that copy). `if_dirty: 'discard'` also needs `user_confirmed: true`, set only after the user said yes. open and recover `path` and recover `project_dir` / `auto_save_dir` must be absolute; open and recover `path` must end in .aep or .aepx. The write may take up to 10 minutes (a very large project, or a dialog the user answers slowly) before it times out. " +
+      `recover lists the newest .aep/.aepx files (by modified time) in AE's Auto-Save folder next to the project, the backups and checkpoints in ${mcpRelative()} and the old \`_mcp_backups\` and \`_mcp_checkpoints\` beside the .aep; repeat with \`path\` to open one. A custom Auto-Save folder is passed as \`auto_save_dir\`. ` +
+      "autosave with no `set` or `policy` reads AE's Auto-Save preferences (the key names are undocumented: the host probes likely ones and says which it found; add `probe` to look up others) and `saveProjectOnCrash`. `set` changes found keys only after the user said yes (`user_confirmed: true`), and AE may apply them at its next launch. `policy` is an opt-in server timer (needs `expect.project_path`, the open saved project, which it is tied to; M is at least 5 minutes) that saves after N unsaved writes or M minutes (ae_save, backup first), only when that project is still open, has been saved before, is dirty, nothing is queued or running and no dialog is open. It overwrites the user's .aep while they edit and writes a full copy to Chroma/MCP/backups each time (it deletes its own oldest copies beyond 10, only those made since it was last enabled in this server session), so enable it only on request. It turns itself off when this tool opens, creates or closes a project (including re-opening the same one), stays in server memory, and reports `unsaved_writes` (the agent's writes since the last save, from the session write log when session tracking is on, else null) and `last_save_matched`; a timed save whose receipt does not match is not counted. " +
       "A project made with `new` has no file yet: name and save it with ae_save and save_as: { path } (a plain ae_save cannot save it). " +
       "Mutating actions take `expect`. " +
       AGENT_SAFETY_GUIDANCE,

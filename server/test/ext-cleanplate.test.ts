@@ -978,7 +978,7 @@ describe("ae_cleanplate_setup (build)", () => {
     const iso = calls.find((c) => c.fn === "planarIsolateBegin")!.args;
     expect(iso.show_layers).toEqual([{ index: 1, id: 100 }]);
     const snap = calls.filter((c) => c.fn === "snapshotFrame").find((c) => c.args.comp_id === COPY_ID)!.args;
-    const plates = path.join(path.dirname(proj), "Shot chroma plates");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "Shot plates");
     // Rendered into the scratch frames folder, then copied: a stale first attempt can never be left among the stills.
     expect(path.dirname(snap.output_path)).not.toBe(plates);
     expect(fs.existsSync(snap.output_path)).toBe(false);

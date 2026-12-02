@@ -61,7 +61,7 @@ const ExportBase = {
   transcript: CaptionTranscriptSchema.optional().describe("Plan the captions from this transcript exactly as ae_captions_plan would (every other planner field applies). Give this or from_layers."),
   from_layers: FromLayersSchema.optional(),
   format: z.enum(["srt", "vtt", "ttml"]).describe("srt, vtt (WebVTT) or ttml (TTML, IMSC 1.1 text profile)."),
-  path: z.string().min(1).optional().describe("Absolute path; the extension must match the format (.srt, .vtt, .ttml or .xml). Default: '<project folder>/<project name> chroma captions/<comp name or captions>.<ext>', numbered ' 2', ' 3' if taken."),
+  path: z.string().min(1).optional().describe("Absolute path; the extension must match the format (.srt, .vtt, .ttml or .xml). Default: '<project folder>/Chroma/MCP/<project name> captions/<comp name or captions>.<ext>', numbered ' 2', ' 3' if taken."),
   overwrite: z.boolean().optional().describe("Replace a file that exists. Default false: an explicit path that exists is refused, and a default name that is taken gets a number."),
   position: PositionSchema.optional(),
   speaker_voice: z.boolean().optional().describe("VTT: wrap a caption's text in <v Name> when it has a speaker. Default true."),
@@ -246,7 +246,7 @@ export const captionsioTools: ToolDefinition<any>[] = [
     description:
       "Write a caption sidecar file: SRT (UTF-8, CRLF, <i> for italics), WebVTT (cue settings line/position/align, <v Name> speakers, italics) or TTML (IMSC 1.1 text profile: regions in percent, <br/>, italic spans). " +
       "The captions come from a transcript, planned exactly as ae_captions_plan does (every planner field applies), or from the caption layers already in a comp (from_layers, read-only; positions and alignment are taken from the layers). " +
-      "Default path is next to the project in '<project> chroma captions/'; a taken name gets ' 2', ' 3'. An explicit path that exists is refused unless overwrite is true. " +
+      "Default path is in the project's folder, in 'Chroma/MCP/<project> captions/'; a taken name gets ' 2', ' 3'. An explicit path that exists is refused unless overwrite is true. " +
       "After writing it reads the file back and compares the cue count; a mismatch sets ok false with a warning. Writes a file only: nothing in the After Effects project changes. " +
       "SRT carries no placement or speakers; <i> in SRT is widely supported but not standard.",
     schema: AeCaptionsExportSchema,

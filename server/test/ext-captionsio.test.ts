@@ -181,11 +181,11 @@ describe("ae_captions_export", () => {
     const first = await exportTool({ format: "srt", from_layers: { comp_id: 1 } }, a.ctx);
     expect(first.ok).toBe(true);
     expect(first.source).toBe("layers");
-    expect(first.path).toBe(path.join(dir, "Spot chroma captions", "Main_ v2.srt"));
+    expect(first.path).toBe(path.join(dir, "Chroma", "MCP", "Spot captions", "Main_ v2.srt"));
     expect(a.calls).toEqual(["captionsRead", "status"]);
     const b = fakeAe({ status, captionsRead: layers });
     const second = await exportTool({ format: "srt", from_layers: { comp_id: 1 } }, b.ctx);
-    expect(second.path).toBe(path.join(dir, "Spot chroma captions", "Main_ v2 2.srt"));
+    expect(second.path).toBe(path.join(dir, "Chroma", "MCP", "Spot captions", "Main_ v2 2.srt"));
     const c = fakeAe({ status, captionsRead: layers });
     const third = await exportTool({ format: "srt", from_layers: { comp_id: 1 } }, c.ctx);
     expect(third.path).toMatch(/Main_ v2 3\.srt$/);
@@ -209,7 +209,7 @@ describe("ae_captions_export", () => {
     const dir = mkTmp();
     const { ctx } = fakeAe({ status: { project_path: path.join(dir, "P.aep"), active_comp: null } });
     const r = await exportTool({ format: "srt", transcript: { text: SRT } }, ctx);
-    expect(r.path).toBe(path.join(dir, "P chroma captions", "captions.srt"));
+    expect(r.path).toBe(path.join(dir, "Chroma", "MCP", "P captions", "captions.srt"));
   });
 
   it("fails cleanly with no path and no After Effects", async () => {

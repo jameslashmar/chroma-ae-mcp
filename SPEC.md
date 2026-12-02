@@ -102,7 +102,7 @@ README.md, CLAUDE.md, ATTRIBUTION.md, .gitignore (node_modules, dist, reference/
 | `ae_snapshot_frame` | read | `{comp_id, time, scale?=0.5}` | a PNG path in `%LOCALAPPDATA%\chroma-ae-mcp\frames\`. The name is unique per call. Verify the file's mtime is newer than the request and its size > 0; if not, retry once with a different time nudge, then report `stale_frame` |
 | `ae_render_queue_add` | mutate | `{comp_id, output_path, output_module_template?, render_settings_template?, expect}` | the RQ item index, with a receipt |
 | `ae_render_queue_status` | read | none | items: comp, status, output paths |
-| `ae_save` | mutate | `{expect, backup?:bool=true}` | `app.project.save()`. If `backup`, the **server** (not AE) first copies the existing .aep with Node fs to `<project dir>/_mcp_backups/<name>_<yyyyMMdd-HHmmss>.aep`, and returns both paths and sizes. Never use save-as for backups: it retargets the open project. |
+| `ae_save` | mutate | `{expect, backup?:bool=true}` | `app.project.save()`. If `backup`, the **server** (not AE) first copies the existing .aep with Node fs to `<project dir>/Chroma/MCP/backups/<name>_<yyyyMMdd-HHmmss>.aep`, and returns both paths and sizes. Never use save-as for backups: it retargets the open project. |
 | `ae_quarantine_status` | read | none | the list |
 | `ae_acknowledge` | control | `{op_id, note}` | removes it from quarantine |
 
