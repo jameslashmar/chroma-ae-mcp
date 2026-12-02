@@ -178,10 +178,32 @@ const planesOf = (rgb: Uint8Array, n: number): Uint8Array[] => [0, 1, 2].map((c)
   return p;
 });
 
-/** Masks of the surface in a box: inside, the score's inside (3 px in), the edge band (an occluder reaches it), the border band (a hole open to the outside). */
+/** The edge band's and the border band's half-widths, px. */
+const BAND_PX = [7, 4];
+
+/**
+ * Masks of the surface in a box: inside, the score's inside (3 px in), the edge band (an occluder reaches it), the
+ * border band (a hole open to the outside), and `cut`: the surface along where the frame cuts it off (a truck side
+ * running out of frame), its outline there, as wide as each band (occluderMatte's `cut`). The polygon reaches a side
+ * of the box only where the comp's edge clipped it (boxOf grows a box 16 px or more past its polygon): there the
+ * bands, made by eroding the inside within the box, stop short of the frame's edge, and a hand coming in through it
+ * was dropped as print.
+ */
 export function surfaceMasks(poly: Pt[], box: Box) {
-  const m = polygonMasks(poly, box.x0, box.y0, box.w, box.h, [7, 4]);
-  return { region: m.inside, inner: erodeMask(m.inside, box.w, box.h, 3), edge: m.bands[0], border: m.bands[1] };
+  const { w, h } = box;
+  const m = polygonMasks(poly, box.x0, box.y0, w, h, BAND_PX);
+  const region = m.inside;
+  const [cutEdge, cutBorder] = BAND_PX.map((r) => {
+    const c = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (region[i] && (x < r || y < r || x >= w - r || y >= h - r)) c[i] = 1;
+      }
+    }
+    return c;
+  });
+  return { region, inner: erodeMask(region, w, h, 3), edge: m.bands[0], border: m.bands[1], cut: { edge: cutEdge, border: cutBorder } };
 }
 
 /** The quantile of a spot's score over the shot that counts as the surface's own level of difference there. */
@@ -327,7 +349,7 @@ export async function cleanLook(samples: Sample[], polyRef: Pt[], rb: Box, tick:
   const covers: Uint8Array[] = [];
   for (let k = 0; k < samples.length; k++) {
     const sc = occluderScore(labOf(interleave(samples[k].planes, n), rb.w, rb.h), lab1, ref.inner, null);
-    const fg = occluderMatte(sc, rb.w, rb.h, ref.region, ref.edge, ref.border).fg;
+    const fg = occluderMatte(sc, rb.w, rb.h, ref.region, ref.edge, ref.border, { cut: ref.cut }).fg;
     const cov = dilateMask(fg, rb.w, rb.h, 7);
     for (let i = 0; i < n; i++) if (invalid[k][i]) cov[i] = 1;
     covers.push(cov);
@@ -413,7 +435,7 @@ export function movingMatte(fs: Pick<FrameScore, "m" | "A" | "B" | "clean" | "sc
   const { m, A, B, clean: cl, score: sc } = fs;
   const { w, h } = A;
   const n = w * h;
-  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border);
+  const res = occluderMatte(sc, w, h, m.region, m.edge, m.border, { cut: m.cut });
   if (o.closePx > 0) {
     const closed = erodeMask(dilateMask(res.fg, w, h, o.closePx), w, h, o.closePx);
     for (let i = 0; i < n; i++) if (closed[i] && m.region[i]) res.fg[i] = 1;

@@ -92,9 +92,11 @@ function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => n
   return { width: w, height: h, data };
 }
 
-const trackOf = (id: string) => {
-  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(k, 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
-  saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
+/** The surface's track: 1 px a frame to the right from frame 0 (`refFrame` re-bases it), or standing still. */
+const trackOf = (id: string, o: { still?: boolean; refFrame?: number } = {}) => {
+  const ref = o.refFrame ?? 0;
+  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(o.still ? 0 : k - ref, 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
+  saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: ref / FPS, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
   return { track_id: id };
 };
 
@@ -232,6 +234,8 @@ interface FakeOpts {
   glass?: boolean;
   failProbe?: boolean;
   failApply?: boolean;
+  /** The surface stands still (the figure still crosses it). */
+  still?: boolean;
 }
 
 function fakeAe(projPath: string, opts: FakeOpts = {}) {
@@ -292,6 +296,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
     }
     const k = Math.round(time * FPS);
     if (opts.glass) return imageOf(W, H, (x, y, c) => glassPlate(k, x, y, c));
+    if (opts.still) return imageOf(W, H, (x, y, c) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x, y, c)));
     return imageOf(W, H, (x, y, c) => plate(k, x, y, c));
   };
   const host = new PanelHost({
@@ -375,6 +380,22 @@ describe("ae_occluder_matte", () => {
     }
     expect(checked).toBeGreaterThan(5);
     expect(fs.existsSync(out.preview_path)).toBe(true);
+  });
+
+  it("a surface running out of frame: the figure coming in through the frame's edge is kept", async () => {
+    // The region drawn past the left and bottom edges: the figure only ever crosses the frame's edges.
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_still", { still: true });
+    const ae = fakeAe(proj, { still: true });
+    const out = (await tool.handler(argsFor(proj, { track: { track_id: "trk_occ_still" }, region: { kind: "polygon", points: [[-20, 15], [150, 15], [150, 140], [-20, 140]] } }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (const k of [1, 3, 5]) {
+      const m = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, `New side occluder_0000${k}.png`)));
+      const d = disc(k);
+      expect(m.data[(d.y * W + d.x) * 4]).toBe(255);
+      expect(m.data[(100 * W + d.x) * 4]).toBe(255);
+      expect(m.data[(30 * W + 120) * 4]).toBe(0);
+    }
   });
 
   it("its own earlier layers are left out of the plate it measures", async () => {
