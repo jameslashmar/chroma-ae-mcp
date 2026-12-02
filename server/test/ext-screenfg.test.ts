@@ -1227,6 +1227,26 @@ describe("screenfg.jsx", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps a part comp another comp still uses (a copy of this one) and removes only this comp's parts", () => {
+    const s = fgScene();
+    const { A } = s.hostLoad();
+    const r = A.screenfgApply(buildArgs(s));
+    // Ctrl+D or ae_variants: a copy of the comp whose layers use the same KEY, AREA and WRAP comps.
+    const copy = s.project.addComp("Main 2", 320, 200, 4);
+    for (const l of [...s.comp.stack].reverse()) (copy.layers.add(l.source) as FakeLayer).name = l.name;
+    const info = A.screenfgInfo({ comp_id: s.comp.id, insert: { name: "Phone INSERT" } });
+    const parts = { layers: info.existing.layers, comps: { key: info.existing.comps.key.id, area: info.existing.comps.area.id, wrap: info.existing.comps.wrap.id } };
+    const gone = A.screenfgApply({ comp_id: s.comp.id, mode: "remove", name: "Phone", parts, expect: GUARD });
+    expect(gone.removed.layers).toHaveLength(5);
+    expect(gone.removed.comps).toEqual([]);
+    expect(gone.kept.map((k: any) => k.name).sort()).toEqual(["Phone AREA", "Phone KEY", "Phone WRAP"]);
+    for (const k of gone.kept) expect(k.used_in).toContain("Main 2");
+    expect(names(s.comp)).toEqual(["Phone INSERT", "Plate"]);
+    // The copy keeps its KEY, AREA and WRAP layers, and the comps they show.
+    for (const id of [r.comps.key.id, r.comps.area.id, r.comps.wrap.id]) expect(s.project.itemByID(id)).not.toBeNull();
+    expect(names(copy)).toContain("Phone KEY");
+  });
+
   it("removes the parts by id and leaves the insert", () => {
     const s = fgScene();
     const { A } = s.hostLoad();

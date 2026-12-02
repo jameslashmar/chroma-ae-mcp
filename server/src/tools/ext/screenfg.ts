@@ -665,8 +665,12 @@ async function screenForeground(ctx: ToolContext, args: AeScreenForegroundArgs):
       layers: Object.fromEntries(Object.entries(ex.layers).filter(([, v]) => v).map(([k, v]) => [k, { index: v!.index, id: v!.id }])),
     };
     const res = await runGuardedWrite(ctx, { toolName: TOOL, label: `${label} remove`, expect, compId: args.comp_id, write: { host: "screenfgApply", args: { comp_id: args.comp_id, mode: "remove", name, parts: removeParts } } });
-    const w = res as unknown as { removed?: unknown; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
-    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, notes: ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."], checkpoint: w.checkpoint, receipt: w.receipt };
+    const w = res as unknown as { removed?: unknown; kept?: Array<{ name: string; used_in: string[] }>; no_op?: boolean; op_id: string; checkpoint: unknown; receipt: unknown };
+    const kept = w.kept ?? [];
+    const removeNotes = ["The insert layer was left as it is, including any CC Force Motion Blur this tool added to it."];
+    // A part comp another comp still uses stays: removing it would take that comp's layers with it.
+    if (kept.length) removeNotes.push(`${kept.map((k) => `'${k.name}'`).join(", ")} stayed in the project: other comps still use ${kept.length > 1 ? "them" : "it"} (${[...new Set(kept.flatMap((k) => k.used_in))].join(", ")}), and removing a comp takes their layers with it. A new build here needs another \`name\`.`);
+    return { ok: true, applied: w.no_op !== true, removed_parts: true, name, removed: w.removed ?? null, kept_comps: kept, notes: removeNotes, checkpoint: w.checkpoint, receipt: w.receipt };
   }
 
   if (!info.plate) throw new PlanarError("bad_args", "No plate layer was found below the insert (an enabled footage or comp layer): name it as `plate`.");

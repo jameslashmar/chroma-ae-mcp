@@ -117,6 +117,8 @@ interface FakeOpts {
   insert?: Record<string, any>;
   failRenders?: boolean;
   breakRead?: (read: any) => void;
+  /** Part comps the host's remove kept because other comps still use them. */
+  kept?: Array<{ name: string; used_in: string[] }>;
 }
 
 const IDS = { key: 50, area: 51, wrap: 52, wrap_in: 61, wrap_out: 62, wrapL: 63, keyL: 64, areaL: 65, insert: 66 };
@@ -256,7 +258,7 @@ function fakeAe(opts: FakeOpts = {}) {
           holdout = { first: args.plain_markers.first_file, start: args.plain_markers.start };
           return ok({ mode: opts.paint ? "paint" : "cut", replaced: false, layer: { index: 1, id: 80, name: "Phone MARKERS" }, sequence: { id: 81 } });
         }
-        if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: ["K", "A", "W"] } });
+        if (args.mode === "remove") return ok({ removed: { layers: ["a", "b", "c", "d", "e"], comps: opts.kept ? [] : ["K", "A", "W"] }, kept: opts.kept ?? [] });
       }
       if (fn === "screenfgRead") {
         const r = read();
@@ -488,6 +490,11 @@ describe("ae_screen_foreground (the tool, against a fake bridge)", () => {
     const none = await run({ remove: true });
     expect(none.out).toMatchObject({ ok: true, applied: false, no_op: true });
     expect(none.ae.fns()).not.toContain("screenfgApply");
+    // Part comps a copy of the comp still uses stay, and the result says which and why.
+    const kept = [{ name: "Phone KEY", used_in: ["Main 2"] }, { name: "Phone AREA", used_in: ["Main 2"] }];
+    const some = await run({ remove: true }, fakeAe({ existing: "all", kept }));
+    expect(some.out.kept_comps).toEqual(kept);
+    expect(some.out.notes.join(" ")).toMatch(/'Phone KEY', 'Phone AREA' stayed in the project: other comps still use them \(Main 2\)/);
   });
 
   it("refuses before writing: no plate, a locked insert, a plate with Keylight, half an earlier build, a keyframed opacity", async () => {

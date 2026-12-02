@@ -1031,6 +1031,36 @@
     });
   }
 
+  // The comps (and layers of `comp`) that use `item` other than the layers and comps going with it.
+  function othersUsing(item, comp, layers, comps) {
+    var out = [];
+    var users = item.usedIn;
+    for (var u = 0; u < users.length; u++) {
+      var user = users[u];
+      var going = false;
+      for (var j = 0; !going && j < comps.length; j++) if (comps[j].id === user.id) going = true;
+      if (going) continue;
+      if (user.id !== comp.id) {
+        out.push(user.name);
+        continue;
+      }
+      for (var i = 1; i <= comp.numLayers; i++) {
+        var l = comp.layer(i);
+        var src = null;
+        try {
+          src = l.source;
+        } catch (eS) {
+          src = null;
+        }
+        if (!src || src.id !== item.id) continue;
+        var gone = false;
+        for (var g = 0; !gone && g < layers.length; g++) if (layers[g].id === l.id) gone = true;
+        if (!gone) out.push(comp.name + " (layer \"" + l.name + "\")");
+      }
+    }
+    return out;
+  }
+
   // Removes the parts by id (layers, then the three comps); only what carries this tool's names.
   function removeParts(comp, a) {
     var name = String(a.name);
@@ -1060,7 +1090,22 @@
       }
       if (it && it instanceof CompItem && it.name === n[cks[c]]) comps.push(it);
     }
-    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] } };
+    // A part comp goes only when nothing but the parts going with it uses it: a copy of this comp (Ctrl+D,
+    // ae_variants' comp.duplicate()) holds layers of the same three comps, and AE removes those layers with the comp,
+    // silently, in every comp. Read until nothing changes: a kept WRAP keeps the KEY it holds.
+    var kept = [];
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var ci = comps.length - 1; ci >= 0; ci--) {
+        var others = othersUsing(comps[ci], comp, layers, comps);
+        if (others.length === 0) continue;
+        kept.push({ name: comps[ci].name, id: comps[ci].id, used_in: others });
+        comps.splice(ci, 1);
+        changed = true;
+      }
+    }
+    if (layers.length === 0 && comps.length === 0) return { no_op: true, removed: { layers: [], comps: [] }, kept: kept };
     return A.withUndo("ae_screen_foreground: remove", function () {
       var gone = { layers: [], comps: [] };
       for (var r = 0; r < layers.length; r++) {
@@ -1074,7 +1119,7 @@
         gone.comps.push(comps[q].name);
         comps[q].remove();
       }
-      return { removed: gone };
+      return { removed: gone, kept: kept };
     });
   }
 
