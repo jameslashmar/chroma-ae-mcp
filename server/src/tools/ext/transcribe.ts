@@ -22,7 +22,7 @@ import {
   type TranscribeEngine,
   type TranscriptSummary,
 } from "../../transcribe.js";
-import { AGENT_SAFETY_GUIDANCE, type ToolContext, type ToolDefinition } from "../common.js";
+import { AGENT_SAFETY_GUIDANCE, dataDirOf, type ToolContext, type ToolDefinition } from "../common.js";
 import { aerenderTools, getDefaultAerenderRegistry, type AerenderJobRecord } from "./aerender.js";
 import { DEFAULT_AUDIO_TEMPLATE, findRenderedAudio, sanitize, stamp, type CompAudioInfo } from "./audio.js";
 
@@ -45,7 +45,13 @@ export const AeTranscribeSchema = z
     diarize: z.boolean().optional().describe("Label who speaks. Default true."),
     num_speakers: z.number().int().min(1).max(32).optional().describe("Number of speakers if known."),
     tag_audio_events: z.boolean().optional().describe("Mark laughter, applause and similar as audio events. Default true."),
-    out_path: z.string().min(1).optional().describe("Absolute .json path for the raw response. Default: the project's captions folder (Chroma/MCP/<project> captions), '<comp or file name>.elevenlabs.json'. An existing file is never overwritten: ' 2', ' 3' is added."),
+    out_path: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Absolute .json path for the raw response. Default: the project's captions folder (Chroma/MCP/<project> captions), '<comp or file name>.elevenlabs.json'; with no saved project, or when After Effects does not say which one is open, transcripts/ in the MCP's data folder (never beside the source file). An existing file is never overwritten: ' 2', ' 3' is added."
+      ),
     wait_s: z.number().min(0).max(120).optional().describe("Seconds this call waits for the render and upload before returning the job_id. Default 20."),
   })
   .refine((v) => [v.comp_id, v.path, v.job_id].filter((x) => x !== undefined).length === 1, {
@@ -93,6 +99,9 @@ interface Job {
 
 const fail = (error: string, message: string, extra: Record<string, unknown> = {}) => ({ ok: false, error, message, ...extra });
 
+/** Where a transcript goes with no out_path and no saved project (or no answer from AE): transcripts/ in the data dir. */
+const transcriptsDir = (ctx: ToolContext) => path.join(dataDirOf(ctx), "transcripts");
+
 function fileStem(name: string): string {
   return name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "transcript";
 }
@@ -137,7 +146,9 @@ async function footageShortcut(
   args: Args,
   info: CompAudioInfo,
   base: { engine: string; model: string },
-  maxBytes: number
+  maxBytes: number,
+  /** The default folder when the project is unsaved: never the footage file's own folder. */
+  noProjectDir: string
 ): Promise<{ job?: { init: Omit<Job, "id" | "state" | "done">; file: string }; reasons: string[] }> {
   let s: AudioSource;
   try {
@@ -168,7 +179,7 @@ async function footageShortcut(
   try {
     defaultDir = args.out_path ? path.dirname(args.out_path) : captionsFolderFor(info.project_path);
   } catch {
-    defaultDir = path.dirname(file);
+    defaultDir = noProjectDir;
   }
   return {
     reasons: [],
@@ -332,9 +343,10 @@ export function createTranscribeTools(options: TranscribeToolsOptions = {}): Too
           }
           if (!SOURCE_EXTENSIONS.includes(ext)) return fail("bad_path", `${ext || "(no extension)"} is not supported. Use one of: ${SOURCE_EXTENSIONS.join(" ")}`);
           if (size > maxBytes) return fail("too_large", `${file} is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(maxBytes / 1048576)} MB`);
+          // No saved project (or no answer from AE): the data folder, never beside the source media.
           const folder = args.out_path ? undefined : await projectFolderFor(ctx);
           const job = newJob(
-            { ...base, offset: 0, stem: fileStem(path.basename(file, path.extname(file))), defaultDir: folder ?? path.dirname(file), outPath: args.out_path, source: "file" },
+            { ...base, offset: 0, stem: fileStem(path.basename(file, path.extname(file))), defaultDir: folder ?? transcriptsDir(ctx), outPath: args.out_path, source: "file" },
             (j) => upload(j, file, args)
           );
           return respond(job, wait);
@@ -347,7 +359,7 @@ export function createTranscribeTools(options: TranscribeToolsOptions = {}): Too
         if (!info.audio_layers.length) return fail("no_audio", `"${info.name}" has no layer with audio switched on.`);
         let skipped: string[] | undefined;
         if (args.footage_shortcut !== false) {
-          const shortcut = await footageShortcut(ctx, args, info, base, maxBytes);
+          const shortcut = await footageShortcut(ctx, args, info, base, maxBytes, transcriptsDir(ctx));
           if (shortcut.job) {
             const sj = shortcut.job;
             const j = newJob(sj.init, (jj) => upload(jj, sj.file, args));
