@@ -599,8 +599,9 @@ describe("ae_occluder_matte", () => {
   it("out of time, the answer says how far it got, what the range needs at that pace and how much of it fits", () => {
     const m = outOfTime({ maxSeconds: 540, seconds: 540, renders: 160, samples: 60, samplesDone: 60, frames: 240, framesDone: 100 });
     expect(m).toMatch(/after the 60 sampled frames and 100 of the 240 frames of the range \(160 renders, 540 s\): nothing was written/);
-    expect(m).toMatch(/needs about 1013 s; about 127 of its 240 frames fit in one call\. Narrow start \/ end/);
-    expect(outOfTime({ maxSeconds: 120, seconds: 121, renders: 9, samples: 20, samplesDone: 9, frames: 80, framesDone: 0 })).toMatch(/after 9 of the 20 sampled frames .* Raise max_seconds \(at most 540\), or narrow/);
+    expect(m).toMatch(/needs about 1013 s; about 127 of its 240 frames fit in one call\. Raise max_seconds \(at most 3600\), or narrow start \/ end/);
+    expect(outOfTime({ maxSeconds: 3600, seconds: 3600, renders: 900, samples: 60, samplesDone: 60, frames: 2000, framesDone: 400 })).toMatch(/fit in one call\. Narrow start \/ end/);
+    expect(outOfTime({ maxSeconds: 120, seconds: 121, renders: 9, samples: 20, samplesDone: 9, frames: 80, framesDone: 0 })).toMatch(/after 9 of the 20 sampled frames .* Raise max_seconds \(at most 3600\), or narrow/);
   });
 
   it("max_renders is checked before anything is rendered", async () => {

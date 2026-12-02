@@ -50,6 +50,9 @@ const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const yieldLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 type Pt = [number, number];
 
+/** The most max_seconds may be: a long range at 1080 lines needs 10-30 min (measured on HCW U-Haul, 189 frames). */
+export const MAX_SECONDS_CAP = 3600;
+
 export const AeOccluderMatteSchema = z.object({
   comp_id: z.number().int(),
   insert: LayerSelectorSchema.describe("The layer whatever passes in front must stay in front of (the new screen, sign or truck side): switched off in the plate copy the frames are measured on; the foreground goes directly above it."),
@@ -77,7 +80,7 @@ export const AeOccluderMatteSchema = z.object({
   name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
   replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp. Without it, a comp that has one is refused before anything is rendered. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
   max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders: each sampled frame once, then every frame of the range once. A range that needs more is refused before anything is rendered. Default 800."),
-  max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 540."),
+  max_seconds: z.number().min(10).max(MAX_SECONDS_CAP).default(1800).describe(`The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time: tell the user After Effects is busy for a long range). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 1800 (a 1080-line shot of about 200 frames takes 10-30 min), at most ${MAX_SECONDS_CAP}.`),
   expect: ExpectSchema,
 });
 
@@ -544,7 +547,7 @@ export function outOfTime(o: { maxSeconds: number; seconds: number; renders: num
   const need = Math.ceil((o.seconds * (o.samples + o.frames)) / done);
   const fit = Math.max(1, Math.floor((o.frames * o.maxSeconds) / Math.max(1, need)));
   const where = o.framesDone > 0 ? `the ${o.samples} sampled frames and ${o.framesDone} of the ${o.frames} frames of the range` : `${o.samplesDone} of the ${o.samples} sampled frames`;
-  const raise = o.maxSeconds < 540 ? "Raise max_seconds (at most 540), or narrow" : "Narrow";
+  const raise = o.maxSeconds < MAX_SECONDS_CAP ? `Raise max_seconds (at most ${MAX_SECONDS_CAP}), or narrow` : "Narrow";
   return `max_seconds (${o.maxSeconds} s) ran out after ${where} (${o.renders} renders, ${o.seconds} s): nothing was written. At this pace the range needs about ${need} s; about ${fit} of its ${o.frames} frames fit in one call. ${raise} start / end and do the range in parts, each with its own name (its own FG, MATTE and EDGE), or raise sample_every.`;
 }
 
