@@ -56,8 +56,9 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 
 ## Install and consent
 
-- **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three). Then it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag the call is refused. Nothing is ever asked in After Effects or in the panel.
-- **What install does**, as a background job with steps and percentages (`status` follows it):
+- **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three, as `install.summary`). Then it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag nothing is installed: the answer is `user_confirmation_required`, with the same summary to ask you with. Nothing is ever asked in After Effects or in the panel.
+- **Refused before anything is downloaded** when the machine is not supported, the drive has too little free space, or (on Windows) the folder's path is too long ([below](#troubleshooting)). `status` says so in advance (`install.can_install: false` and `install.refusal`).
+- **What install does**, as a background job with steps and percentages. A call waits up to `wait_s` (45 s by default, at most 60) and otherwise answers `state: "running"` with a `job_id`; the agent calls `install` again with that `job_id` to wait and see the step, and `status` shows it too. Calling `install` while one runs returns that one.
   1. Checks the platform, 8 GB of free space on the drive, on Windows the length of the folder's path ([below](#troubleshooting)), and the GPU (through `nvidia-smi`: name, memory, compute capability, driver).
   2. Downloads uv 0.13.12 (a Python package manager; MIT or Apache-2.0) and checks its SHA-256.
   3. Installs a private CPython 3.12 (a python-build-standalone build) with `--no-registry --no-bin`. Nothing is registered system-wide: no PATH entry, no registry key, no entry for the `py` launcher.
@@ -65,7 +66,9 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
   5. Downloads the default model's weights from Hugging Face, at a pinned revision.
   6. Runs a self-test on a synthetic 8-frame clip, which must come back with an IoU of 0.9 or more.
   7. Prunes uv's cache and records what it installed (`state.json`).
-- **Cancel.** `action: "cancel"` stops the install. What was left is marked partial, and the next install starts clean.
+
+  When it is done, a helper that was already running starts again on the next `ae_segment` run, so that it sees the new weights. On a finished install, `install` with `models` (for example `["tiny"]`) only fetches the weights it lacks.
+- **Cancel.** `action: "cancel"` stops the install: the program it was running is killed with everything it started. What was left is marked partial, and the next install starts clean (keeping the packages in uv's cache and the weights, which are checked again by hash). Closing After Effects or the panel during an install stops it the same way.
 - **Measured** on Windows with an RTX 3080 Ti on a fast line: torch downloaded in 52 s and the weights in 10 s. The first start of CUDA afterwards took 31 s.
 
 ## What it needs
@@ -73,8 +76,9 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 | This machine | torch | Default model | Speed (1280 x 1080) | On disk |
 |---|---|---|---|---|
 | Windows with an NVIDIA RTX 20xx or newer | 2.11.0, CUDA 12.8 build | `large` | about 9 frames a second, 0.85 GB of GPU memory (RTX 3080 Ti, one object) | about 5.9 GB, measured with all three models (torch alone is a 2.6 GB download) |
-| Windows without an NVIDIA GPU, or with an older one | 2.11.0, CPU build | `tiny` | about 3.4 s a frame (an i7-8700K, 20 frames) | less; TODO(lead): measured size |
-| Mac with Apple silicon | 2.11.0 from PyPI, on the Apple GPU (MPS) | `base-plus` | TODO(lead) | less; TODO(lead): measured size |
+| Windows with an NVIDIA GTX 9xx or 10xx, or a Volta card | 2.11.0, CUDA 12.6 build (CUDA 12.8 has no kernels for them) | `large` | not measured | about 5.4 GB with `large` (computed from the lock's wheels) |
+| Windows without an NVIDIA GPU, or with an older one | 2.11.0, CPU build | `tiny` | about 3.4 s a frame (an i7-8700K, 20 frames) | about 0.9 GB with `tiny`, a 0.4 GB download (computed from the lock's wheels) |
+| Mac with Apple silicon | 2.11.0 from PyPI, on the Apple GPU (MPS) | `base-plus` | TODO(lead) | about 1 GB with `base-plus`, a 0.5 GB download (computed from the lock's wheels) |
 | Mac with an Intel processor | not supported | | | |
 
 - **The weights:** `large` 898 MB, `base-plus` 323 MB, `tiny` 156 MB. A run uses one. `status` lists those present.
@@ -85,24 +89,24 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 
 - **SAM runs on this machine.** Frames, mattes and project data are never uploaded. A run cannot reach the network: the helper runs with Hugging Face's offline mode and its telemetry off (`HF_HUB_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`).
 - **The network is used only to install:** uv and Python from GitHub, the packages from download.pytorch.org and PyPI, the weights from huggingface.co. The requests ask for those files and carry nothing of your work. The SAM 2.1 weights are Apache-2.0 and ungated: no Hugging Face account or token is needed.
-- **Frames.** A run's frames go to `seg/jobs/<job id>/frames/` in the data folder. They are deleted as soon as the helper is done with them, whether the run worked, failed or was cancelled. A run cut short by closing After Effects can leave its frames there until later runs prune the job folders (the newest 5 are kept).
+- **Frames.** A run's frames go to `seg/jobs/<job id>/frames/` in the data folder. They are deleted as soon as the helper is done with them, whether the run worked, failed or was cancelled. Frames that a run cut short left behind (After Effects closed or crashed during the run) are deleted once they are an hour old, the next time the helper starts or a run is written.
 - **What stays in the data folder.** For each of the last 5 runs, `stats.json` (numbers per frame) and `review.png`, which shows crops of your frames. `logs/worker.log` (rotated at 5 MB) and `logs/install.log` hold the helper's and the install's messages, with file paths that name your projects. Removing the helper deletes all of it.
 - **What goes into your project.** The matte sequences in `Chroma/MCP/<project> plates/<name> seg/`, and the SEG layers. They are the project's files, and they stay when the helper is removed.
 
 ## Removal
 
-- **`ae_segment_setup` with `action: "remove"`** stops the helper and deletes its folder: the Python, the packages, the weights, the run files and the logs. With your own Python set (`segment.python`), it deletes only what the install put there. TODO(lead): which parts that is (the weights in `hf/` too?).
+- **`ae_segment_setup` with `action: "remove"`** and `user_confirmed: true`, only when you ask for it, stops the helper and deletes its folder: the Python, the packages, the weights, the run files and the logs. It is refused while a run uses the helper or an install runs (cancel that first). With your own Python set (`segment.python`), it deletes only the managed Python, the packages and uv's cache: the weights in `hf/`, the run files and the logs stay, because your Python uses the same model cache. It deletes only in a folder the install made (marked by a `.chroma-seg` file), only the entries it knows, and never follows a link out of the folder.
 - **By hand:** quit After Effects and delete the folder: `%LOCALAPPDATA%\chroma-ae-mcp\seg` on Windows, `~/Library/Application Support/chroma-ae-mcp/seg` on macOS (or the `segment.root` folder). Nothing else was installed: no PATH entry, no registry key, no Python for other programs, no service.
 - **Mattes already written into projects stay.** Delete them like any footage. `ae_segment` itself deletes only the sequence folders it made, and only once no footage item reads from them (a run again, `replace_existing`).
 
 ## Settings
 
-In `settings.json` in the data folder, under `segment`. Null is the default for each. After a hand edit, `ae_segment` reads the file again on its next call.
+In `settings.json` in the data folder, under `segment`. Null is the default for each. After a hand edit, `ae_segment` and `ae_segment_setup` read the file again on their next call. A file that does not parse (a Windows path written with single backslashes, which JSON does not allow) changes nothing: the settings from before the edit stay, the file is not written over, and both tools say what is wrong with it. Write `/` or `\\` in paths.
 
 | Setting | What it does |
 |---|---|
 | `segment.python` | The absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow: a studio's own environment, or a venv you made. It is used instead of the managed one. |
-| `segment.root` | The folder for the weights, the run files and the logs (and the managed Python), instead of `<data dir>/seg`: a drive with more room, or a short path on Windows. |
+| `segment.root` | The folder for the weights, the run files and the logs (and the managed Python), instead of `<data dir>/seg`: a drive with more room, or a short path on Windows. `ae_segment_setup` installs there and touches nothing outside it. It refuses a folder that already holds files it did not make, a drive's top folder, a network share and the home folder. |
 | `segment.model` | `tiny`, `small`, `base-plus`, `large`, or a Hugging Face repo id. The default goes by the device: `large` with an NVIDIA GPU, `base-plus` on Apple silicon, `tiny` on the CPU. A call's `model` wins. |
 
 ```json
@@ -141,15 +145,15 @@ For a studio that manages its own Python, or for development:
 
 - **`segment_runtime_missing`.** The helper is not installed, or `segment.python` points at a file that is not there, or that Python lacks a package. The message says which. Install the helper with `ae_segment_setup` (after you agree), or fix the setting.
 - **`segment_worker_failed`, or the helper will not start.** The message names `logs/worker.log` in the helper's folder; its last lines say why.
-- **`model_missing`.** That model's weights are not in the helper's cache; the message lists the models that are. TODO(lead): how `ae_segment_setup` fetches another model. With your own Python, fetch them as [above](#use-your-own-python).
+- **`model_missing`.** That model's weights are not in the helper's cache; the message lists the models that are. With the managed runtime, `ae_segment_setup` with `action: "install"`, `models: ["<model>"]` and `user_confirmed: true` (after you agree to its size) fetches only that model. With your own Python, fetch them as [above](#use-your-own-python). The helper sees new weights on its next run; After Effects need not restart.
 - **No NVIDIA GPU.** SAM runs on the CPU with `tiny`: about 3.4 s a frame at 1280 x 1080 on an i7-8700K, so 300 frames take about 17 minutes. That is fine for a short shot; do a long one in parts with `start` and `end`. The install's GPU build is CUDA, for NVIDIA cards only: AMD and Intel GPUs are not used.
-- **An older NVIDIA card** (GTX 10xx or older). The CUDA 12.8 build of torch does not run on it, so the install uses the CPU build. TODO(lead): the design had `status` answer `supported: false` for these cards; which is it?
+- **An older NVIDIA card.** The CUDA 12.8 build of torch has no kernels for cards before the RTX 20xx (compute capability 7.5), so the install takes the CUDA 12.6 build of the same torch 2.11.0 for GTX 9xx and 10xx and Volta cards (5.0 to 7.0). Older cards, and an NVIDIA driver older than 525, get the CPU build; `status` says which in `install.notes`. Such a machine is still supported: `supported: false` is only for an Intel Mac and Windows on ARM.
 - **A Mac with an Intel processor.** Not supported: PyTorch stopped publishing builds for Intel Macs after 2.2, and the helper needs a newer one. Use a Windows PC or a Mac with Apple silicon, or a roto layer of your own as before (`matte_layer`, `holdout_layers`).
-- **Windows: the path is too long.** torch has files about 120 characters below the environment's `site-packages` folder, and about 150 below uv's cache folder. With a long user name or a deep `segment.root`, the full path can pass Windows' 260-character limit, so the install refuses before it downloads anything unless long paths are on. Either an administrator turns long paths on (`LongPathsEnabled` set to 1 under `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, or the group policy "Enable Win32 long paths"), or you set `segment.root` to a short folder such as `C:\seg`. TODO(lead): the check's numbers (see HANDOVER.md, 2026-12-02).
+- **Windows: the path is too long.** torch's deepest file is 119 characters below the environment's `site-packages` folder, and 148 below uv's cache folder (`cache\archive-v0\<id>\`). With a long user name or a deep `segment.root`, the full path can pass Windows' 260-character limit, so the install refuses before it downloads anything unless long paths are on. Either an administrator turns long paths on (`LongPathsEnabled` set to 1 under `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, or the group policy "Enable Win32 long paths"), or you set `segment.root` to a short folder such as `C:\seg`. The install works out the deepest path it would write (the longer of the two) and refuses above 259 characters while long paths are off; `status` shows it as `install.long_paths`.
 - **Windows: Smart App Control or an antivirus blocks python.exe.** The private python.exe is not signed, and neither are most of torch's libraries (25 of the 37 DLLs in `torch\lib`, among them `c10.dll` and NVIDIA's cuBLAS); uv.exe is signed. Smart App Control and some antivirus programs block or quarantine unsigned programs they do not know. The install then stops at the self-test, or the helper will not start, and `logs/install.log` or `logs/worker.log` names what was refused. TODO(lead): not seen yet; the error as it appears.
   - An antivirus: ask IT for an exclusion for the helper's folder.
   - Smart App Control has no exception for one program. Turning it off is your decision, not the agent's: Windows may not let you turn it back on without a reset. A Python your IT trusts, set as `segment.python`, is the other way, but torch's own DLLs are unsigned there too.
-- **Behind a proxy.** The install downloads over HTTPS. Set `HTTPS_PROXY` (and `NO_PROXY` for local addresses) in your user environment before starting After Effects; uv and Hugging Face's downloader read them. A proxy that inspects TLS also needs its root certificate trusted. TODO(lead): whether the install sets `UV_NATIVE_TLS` (uv then uses the system's certificates), and how the download of uv itself goes through a proxy (Node's `https` reads no proxy variable). If it still fails, install by hand and set `segment.python` ([above](#use-your-own-python)).
+- **Behind a proxy.** The install downloads over HTTPS. Set `HTTPS_PROXY` (and `NO_PROXY` for local addresses) in your user environment before starting After Effects; uv and Hugging Face's downloader read them. A proxy that inspects TLS also needs its root certificate trusted. The install passes `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `UV_NATIVE_TLS` on to uv and to the weights' download, but sets none of them itself: for a proxy that inspects TLS, set `UV_NATIVE_TLS=1` (uv then uses the system's certificates). uv itself is downloaded by the MCP's own code, which does not go through a proxy: where only the proxy reaches the internet, that first download fails (`download_failed`). Then install by hand and set `segment.python` ([above](#use-your-own-python)).
 - **Out of GPU memory.** Other programs on the GPU (Cinema 4D with Redshift, Blender, a game) can leave SAM too little. `ae_status` with `detail: true` shows the GPU's memory under `resources`. Close them, or segment fewer objects or a shorter range at once. TODO(lead): the error a run gives.
 - **The wrong object, or a leak onto a neighbour.** Add a click labelled `background` on what is not the object, or a `more` prompt at the frame where it goes wrong.
 - **A flagged stretch that looks right.** A flag says where to look, not that something is wrong: check the review sheet. `at_frame_edge` is never a fault.
