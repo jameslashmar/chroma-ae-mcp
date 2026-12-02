@@ -1164,6 +1164,18 @@ describe("ae_track_multi", () => {
     expect(await tool("ae_track_multi").handler(multi({ quad: [[50, 30], [190, 30], [190, 130], [50, 130]] }), rightOrder.ctx)).toMatchObject({ ok: true });
   });
 
+  it("says why a points direction stopped as lost on one frame, not that two seconds of frames missed", async () => {
+    // Two points (similarity); the first is covered on frame 7 only.
+    const at7 = applyH(motion(7), POINTS[0]) as Vec2;
+    const { ctx } = fakeAe({ frame: (k) => (k === 7 ? frameAtK(7, { cover: { x: at7[0], y: at7[1], size: 40 } }) : frameAtK(k)) });
+    const out = (await tool("ae_track_multi").handler(multi({ points: [POINTS[0], POINTS[1]] }), ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.directions.forward.stop).toMatchObject({ time: 0.7, reason: "lost" });
+    const note = out.notes.find((n: string) => n.startsWith("A direction stopped"));
+    expect(note).toMatch(/at 0\.7 s: only 1 of 2 point\(s\) were found on that frame and the similarity model needs 2/);
+    expect(note).not.toMatch(/frames in a row/);
+  });
+
   it("says when a points track's frames cannot be checked against the surface: 1-2 points or points on one line, without quad", async () => {
     const unchecked = /Frames are not checked against the surface: 1-2 points/;
     const notesOf = async (extra: Record<string, unknown>) => ((await tool("ae_track_multi").handler(multi(extra), fakeAe().ctx)) as Out).notes.join(" ");

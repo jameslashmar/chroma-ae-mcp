@@ -844,6 +844,8 @@ export interface StepResult {
   stop: "lost" | "cut" | null;
   lost: number[];
   reacquired: number[];
+  /** Why the direction stopped, when it is not the misses in a row the other trackers stop on. */
+  why?: string;
 }
 
 /**
@@ -963,7 +965,11 @@ export class MultiTracker {
     const freshLost = lost.filter((i) => this.prevFound[i]);
     if (wasFound.length >= 2 && freshLost.length >= Math.ceil(wasFound.length * 0.75)) return { frame: null, stop: "cut", lost, reacquired: [] };
     const survivors = alive.filter((i) => pos[i] !== null);
-    if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) return { frame: null, stop: "lost", lost, reacquired: [] };
+    if (survivors.length < MODEL_MIN_POINTS[this.opts.model]) {
+      // One frame is enough here (no misses are counted): say so, not the two seconds the other trackers wait.
+      const why = `only ${survivors.length} of ${alive.length} point(s) were found on that frame and the ${this.opts.model} model needs ${MODEL_MIN_POINTS[this.opts.model]} (more points on the surface carry a direction past a frame where some are lost)`;
+      return { frame: null, stop: "lost", lost, reacquired: [], why };
+    }
 
     let sol = this.solve(survivors, pos);
     if (!sol) {
@@ -2940,7 +2946,7 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
           await yieldLoop();
           if (res.stop) {
             ds.done = true;
-            ds.stop = { time: times[i], reason: res.stop };
+            ds.stop = { time: times[i], reason: res.stop, ...(res.why ? { why: res.why } : {}) };
             ds.next_time = null;
             return;
           }
@@ -3151,7 +3157,10 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
   else if (method === "region") notes.push("The area must be one flat surface: whatever in it is at another depth (a frame's edge standing out, a shelf) moves differently and is pushed out of the fit, but a large part of it off the plane pulls the solve.");
   else notes.push("Points must lie on one plane: a point on a different depth slides against the others and the fit gets worse (see rms_px).");
   const lostDir = [st.forward, st.backward].find((d) => d.stop?.reason === "lost");
-  if (lostDir && lostDir.stop) notes.push(`A direction stopped at ${r2(lostDir.stop.time)} s: ${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame). Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  if (lostDir && lostDir.stop) {
+    const why = lostDir.stop.why ?? `${maxMissesFor(ran.fps)} frames in a row did not line up with the surface (gone, covered, or out of frame)`;
+    notes.push(`A direction stopped at ${r2(lostDir.stop.time)} s: ${why}. Frames past it are not in the track; track that part again from a reference frame inside it.`);
+  }
   if (ran.temp) notes.push(ran.temp.copies && ran.temp.copies > 1 ? `The plate and the holdout mattes were rendered from ${ran.temp.copies} temporary copies of the comp, each removed again: two undo entries for each.` : "isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (ran.blocked) notes.push("AE stopped responding during a render (often a modal dialog); check ae_dialogs and continue the track.");
   const baseMismatches: ReceiptMismatch[] = [];

@@ -53,7 +53,8 @@ export interface TrackingDirection {
   done: boolean;
   /** The next frame time to process, or null when the direction is finished. */
   next_time: number | null;
-  stop: { time: number; reason: "end" | "lost" | "cut" | "degenerate" } | null;
+  /** `why`: the cause, when it is not the misses in a row (a points track that lost too many points on one frame). */
+  stop: { time: number; reason: "end" | "lost" | "cut" | "degenerate"; why?: string } | null;
   /** Last good comp-pixel position per point, to rebuild the tracker after a restart. */
   last_points: Array<Vec2 | null>;
   last_H: Mat3;
