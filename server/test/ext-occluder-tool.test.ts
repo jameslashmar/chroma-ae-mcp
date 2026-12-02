@@ -18,6 +18,7 @@ import {
   occluderFolderName,
   occluderMismatches,
   occluderTools,
+  outOfTime,
   sampleOf,
   scoreFrame,
   warpFrameToRef,
@@ -259,6 +260,8 @@ interface FakeOpts {
   /** The plate layer is locked; the earlier set's EDGE is locked. */
   lockedPlate?: boolean;
   lockedEarlier?: boolean;
+  /** Called on every render (a test's clock). */
+  onRender?: () => void;
   /** The surface stands still (the figure still crosses it). */
   still?: boolean;
   /** The surface alone, sliding this many px a frame: nothing in front. */
@@ -345,8 +348,11 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       }
       if (fn === "occluderProbeEnd") return ok({ removed: [PROBE_COMP, 951] });
       if (fn === "snapshotFrame") {
+        opts.onRender?.();
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
         fs.writeFileSync(args.output_path, PNG.sync.write(Object.assign(new PNG({ width: 1, height: 1 }), render(args.comp_id, args.time))));
+        // Written now by the test's clock too (the stale-frame check compares it with the request).
+        if (opts.onRender) fs.utimesSync(args.output_path, Date.now() / 1000, Date.now() / 1000);
         return ok({ path: args.output_path, time: args.time });
       }
       if (fn === "occluderApply") {
@@ -586,6 +592,54 @@ describe("ae_occluder_matte", () => {
       expect(out.message).toMatch(what);
       for (const fn of ["planarIsolateBegin", "snapshotFrame", "occluderApply"]) expect(ae.fns()).not.toContain(fn);
       expect(ae.calls.find((c) => c.fn === "occluderRead")!.args.plate).toEqual({ id: 101 });
+    }
+  });
+
+  it("out of time, the answer says how far it got, what the range needs at that pace and how much of it fits", () => {
+    const m = outOfTime({ maxSeconds: 540, seconds: 540, renders: 160, samples: 60, samplesDone: 60, frames: 240, framesDone: 100 });
+    expect(m).toMatch(/after the 60 sampled frames and 100 of the 240 frames of the range \(160 renders, 540 s\): nothing was written/);
+    expect(m).toMatch(/needs about 1013 s; about 127 of its 240 frames fit in one call\. Narrow start \/ end/);
+    expect(outOfTime({ maxSeconds: 120, seconds: 121, renders: 9, samples: 20, samplesDone: 9, frames: 80, framesDone: 0 })).toMatch(/after 9 of the 20 sampled frames .* Raise max_seconds \(at most 540\), or narrow/);
+  });
+
+  it("max_renders is checked before anything is rendered", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    // 5 sampled frames (every 2nd of 10), then the 10 frames of the range.
+    const ae = fakeAe(proj);
+    const out = (await tool.handler(argsFor(proj, { max_renders: 14 }), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, error: "bad_args" });
+    expect(out.message).toMatch(/needs 15 renders \(5 sampled frames, then its 10 frames\); max_renders is 14/);
+    for (const fn of ["planarIsolateBegin", "snapshotFrame"]) expect(ae.fns()).not.toContain(fn);
+    expect(((await tool.handler(argsFor(proj, { max_renders: 15 }), fakeAe(proj).ctx)) as Out).ok).toBe(true);
+  });
+
+  it("max_seconds is checked before every render: out of time the call stops, writes nothing and takes back its files", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    // Each render takes 3 s on this clock.
+    const real = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    try {
+      // Out in the sampled frames: 4 renders take 12 s of 10.
+      const a = fakeAe(proj, { onRender: () => (skew += 3000) });
+      const outA = (await tool.handler(argsFor(proj, { max_seconds: 10 }), a.ctx)) as Out;
+      expect(outA).toMatchObject({ ok: false, error: "budget_exhausted" });
+      expect(outA.message).toMatch(/max_seconds \(10 s\) ran out after 4 of the 5 sampled frames .*nothing was written/);
+      expect(a.fns().filter((f) => f === "snapshotFrame").length).toBe(4);
+      expect(outA.temp_comp).toMatchObject({ copy_removed: true });
+      // Out in the frames of the range: the frames it wrote go again.
+      const b = fakeAe(proj, { onRender: () => (skew += 3000) });
+      const outB = (await tool.handler(argsFor(proj, { max_seconds: 30 }), b.ctx)) as Out;
+      expect(outB).toMatchObject({ ok: false, error: "budget_exhausted" });
+      expect(outB.message).toMatch(/ran out after the 5 sampled frames and [1-9] of the 10 frames of the range/);
+      expect(outB.message).toMatch(/about \d+ of its 10 frames fit in one call/);
+      expect(b.fns()).not.toContain("occluderApply");
+      expect(fs.readdirSync(plates)).toEqual([]);
+    } finally {
+      clock.mockRestore();
     }
   });
 

@@ -76,8 +76,8 @@ export const AeOccluderMatteSchema = z.object({
     .describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
   name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
   replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp. Without it, a comp that has one is refused before anything is rendered. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
-  max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders (each sampled frame once, then every frame of the range once). Default 800."),
-  max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds of rendering. Default 540."),
+  max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders: each sampled frame once, then every frame of the range once. A range that needs more is refused before anything is rendered. Default 800."),
+  max_seconds: z.number().min(10).max(540).default(540).describe("The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 540."),
   expect: ExpectSchema,
 });
 
@@ -530,6 +530,24 @@ interface Body {
   envelope: boolean;
 }
 
+/** A body that stopped before the write: max_seconds ran out. */
+interface Stopped {
+  stopped: string;
+}
+
+/**
+ * The answer when max_seconds runs out after `samplesDone` sampled frames and `framesDone` frames of the range: how
+ * far it got, what the range needs at that pace, and about how many of its frames fit in one call.
+ */
+export function outOfTime(o: { maxSeconds: number; seconds: number; renders: number; samples: number; samplesDone: number; frames: number; framesDone: number }): string {
+  const done = Math.max(1, o.samplesDone + o.framesDone);
+  const need = Math.ceil((o.seconds * (o.samples + o.frames)) / done);
+  const fit = Math.max(1, Math.floor((o.frames * o.maxSeconds) / Math.max(1, need)));
+  const where = o.framesDone > 0 ? `the ${o.samples} sampled frames and ${o.framesDone} of the ${o.frames} frames of the range` : `${o.samplesDone} of the ${o.samples} sampled frames`;
+  const raise = o.maxSeconds < 540 ? "Raise max_seconds (at most 540), or narrow" : "Narrow";
+  return `max_seconds (${o.maxSeconds} s) ran out after ${where} (${o.renders} renders, ${o.seconds} s): nothing was written. At this pace the range needs about ${need} s; about ${fit} of its ${o.frames} frames fit in one call. ${raise} start / end and do the range in parts, each with its own name (its own FG, MATTE and EDGE), or raise sample_every.`;
+}
+
 /**
  * The moving occluder in one frame: the matte from its score, closed over gaps up to `closePx` wide (the light,
  * thin hair at the top of a head over a white panel came and went in notches); the surface's fringe peeled off its
@@ -602,7 +620,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     }
     own.files.push(file);
   };
-  const run = await plateRun<Prep, Body>(ctx, {
+  const run = await plateRun<Prep, Body | Stopped>(ctx, {
     toolName: TOOL,
     label,
     compId: args.comp_id,
@@ -646,6 +664,11 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         const cleanSet = cf ? samples.map((t) => t >= Math.min(cf[0], cf[1]) - 1e-6 && t <= Math.max(cf[0], cf[1]) + 1e-6) : null;
         if (cleanSet && cleanSet.filter(Boolean).length < 3) throw new PlanarError("bad_args", `clean_frames takes in ${cleanSet.filter(Boolean).length} sampled frame(s); the clean look needs 3 or more. Widen it or lower sample_every.`);
         if (samples.length < 5) throw new PlanarError("bad_args", `Only ${samples.length} sampled frames have the surface tracked; the clean look needs 5 or more. Lower sample_every or widen start / end.`);
+        // Every sampled frame is rendered once, then every frame of the range: the count is known now.
+        const renders = samples.length + times.length;
+        if (renders > args.max_renders) {
+          throw new PlanarError("bad_args", `The range needs ${renders} renders (${samples.length} sampled frames, then its ${times.length} frames); max_renders is ${args.max_renders}. Raise max_renders (at most 3000) or sample_every, or narrow start / end.`);
+        }
         const earlier = await readHost<OccluderRead>(ctx, opId, "earlier", "occluderRead", { comp_id: args.comp_id, name, insert_id: info.layer.id, plate: args.plate });
         // What the write would refuse is known now, before minutes of rendering (the write refuses it too): a plate
         // that is not there or is locked (its copy could not be renamed, moved or matted), and an earlier set that is
@@ -673,6 +696,12 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       const comp = env.info.comp;
       const rb = prep.refBox;
       const n = rb.w * rb.h;
+      // max_seconds is checked before every render: the call holds AE's queue all along. Out of time it stops, and
+      // what it wrote is taken back (nothing is written before the last frame is done).
+      const stop = (samplesDone: number, framesDone: number): Stopped => {
+        const u = env.budget.used;
+        return { stopped: outOfTime({ maxSeconds: args.max_seconds, seconds: u.seconds, renders: u.renders, samples: prep.samples.length, samplesDone, frames: prep.times.length, framesDone }) };
+      };
       // Pass A: the sampled frames, carried into the reference box and cropped as they are; the clean look.
       const sampled: Sample[] = [];
       const sampledClean: boolean[] = [];
@@ -681,6 +710,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
         const t = prep.samples[si];
         const H = hAt(prep.track, t);
         if (!H) continue;
+        if (env.budget.exhausted()) return stop(si, 0);
         const smp = sampleOf(await env.snap("plate", t), H, rb, prep.polyRef, comp.width, comp.height);
         if (smp) {
           sampled.push(smp);
@@ -751,6 +781,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       let best: { px: number; img: PNG } | null = null;
       for (let fi = 0; fi < prep.times.length; fi++) {
         const t = prep.times[fi];
+        if (hAt(prep.track, t) && env.budget.exhausted()) return stop(prep.samples.length, fi);
         const png = new PNG({ width: cw, height: ch });
         const out = png.data;
         out.fill(0);
@@ -870,12 +901,14 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
   });
   if (run.refused) return run.refused;
   const tail = plateTail(run);
-  const body = run.value;
-  if (!body) {
+  const value = run.value;
+  if (!value || "stopped" in value) {
     // Stopped part-way: what it wrote is no use to anyone (nothing imported it), and only that goes.
     const cleared = own.dir ? removeOwnRun(own.dir, own.files) : true;
-    return { ok: false, error: "measure_failed", message: run.bodyError ?? "the matte was not made", ...(own.dir && !cleared ? { partial_folder: own.dir } : {}), ...tail };
+    const why = value ? { error: "budget_exhausted", message: value.stopped } : { error: "measure_failed", message: run.bodyError ?? "the matte was not made" };
+    return { ok: false, ...why, ...(own.dir && !cleared ? { partial_folder: own.dir } : {}), ...tail };
   }
+  const body = value;
   const prep = run.prep;
   const info = run.info;
   const nFrames = body.files.length;
@@ -1053,7 +1086,8 @@ export const occluderTools: ToolDefinition<any>[] = [
       "The edge (16 px in and 4 out at 1080 lines) is a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). " +
       "On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. " +
       "A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. " +
-      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) are left out of the plate it measures; without `replace_existing` a comp that has them is refused before anything is rendered. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once (max_renders, max_seconds).  " +
+      "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert`, '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS) are left out of the plate it measures; without `replace_existing` a comp that has them is refused before anything is rendered. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
+      "Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeOccluderMatteSchema,
     handler: async (args: AeOccluderMatteArgs, ctx: ToolContext) => {
