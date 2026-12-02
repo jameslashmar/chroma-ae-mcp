@@ -1619,6 +1619,20 @@ describe("patchfit.jsx: patchfitGrainApply", () => {
     expect(out.adjustment.name).toBe("Patch GRAIN");
   });
 
+  it("makes the grain layer with the comp's pixel shape, so it covers the whole comp on a non-square one", () => {
+    // A square-pixel solid in a comp of 1.5-wide pixels is drawn 1/1.5 as wide: a patch near the left edge got no grain.
+    const s = scene();
+    (s.comp as any).pixelAspect = 1.5;
+    const made: number[] = [];
+    const addSolid = (s.comp.layers as any).addSolid;
+    (s.comp.layers as any).addSolid = (...a: any[]) => {
+      made.push(a[4]);
+      return addSolid(...a);
+    };
+    apply(s);
+    expect(made).toEqual([1.5]);
+  });
+
   it("degrains the patch first (Median radius 1, or Remove Grain at Final Output)", () => {
     const s = scene();
     apply(s, { degrain: "median" });
