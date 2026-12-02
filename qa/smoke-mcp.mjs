@@ -2,13 +2,17 @@
 // qa/smoke-mcp.mjs — live smoke test of every chroma-ae-mcp tool, through the
 // panel's MCP endpoint (POST /mcp), against the After Effects on this machine.
 //
-//   node qa/smoke-mcp.mjs [--dir <work dir>]
+//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment]
 //
 // It follows the harness's isolation rules: it refuses to start unless AE has
 // an unsaved empty project, a QA-owned one, or one under /_work/qa open, and
 // it builds its own project. The work dir defaults to
 // <tmp>/_work/qa/mcp-smoke/<stamp>, so the project it leaves open passes the
 // guard on the next run. Writes qa/out/smoke.json and exits 1 on any failure.
+// --only <step> runs one step by itself in a project of its own (ONLY_STEPS:
+// segment), for working on that step: its results go to qa/out/smoke-only.json,
+// it exits 1 when that step was skipped as well, and the evidence a pull request
+// needs still takes the whole run.
 // Plain Node 20, no dependencies.
 
 import { spawnSync } from "node:child_process";
@@ -23,6 +27,9 @@ import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dirArg = process.argv.indexOf("--dir");
+const onlyArg = process.argv.indexOf("--only");
+/** The one step to run (a key of ONLY_STEPS), or null for the whole test. */
+const ONLY = onlyArg > 0 ? String(process.argv[onlyArg + 1] ?? "") : null;
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
 const ROOT = path.resolve(
   dirArg > 0 ? process.argv[dirArg + 1] : path.join(os.tmpdir(), "_work", "qa", "mcp-smoke", stamp)
@@ -829,7 +836,11 @@ async function segmentStep(expect) {
   }
 }
 
+/** Steps that can run by themselves (--only <name>), each given the expect guard of the project named for it. */
+const ONLY_STEPS = { segment: segmentStep };
+
 async function main() {
+  if (ONLY !== null && !Object.hasOwn(ONLY_STEPS, ONLY)) throw new Error(`--only takes one of: ${Object.keys(ONLY_STEPS).join(", ")} (got "${ONLY}"). Nothing was run.`);
   const client = createClient();
   await assertSafeInitialProject(client);
   await resetQaProject(client);
@@ -841,6 +852,14 @@ async function main() {
   });
 
   fs.mkdirSync(MEDIA, { recursive: true });
+  // --only <step>: that step alone. Its tool needs a saved project, so the empty one is named first (the whole run names
+  // its project after the scene, below); the font warm-up and the other scenes are left out.
+  if (ONLY !== null) {
+    const named = await call("ae_save", { expect: { project_path: "<unsaved>" }, save_as: { path: AEP, overwrite: true } });
+    if (named.applied !== true) throw new Error(`Could not name the project for --only ${ONLY} with ae_save save_as: ${why(named) || brief(named)}`);
+    await ONLY_STEPS[ONLY]({ project_path: AEP });
+    return;
+  }
   fs.writeFileSync(path.join(MEDIA, "a.png"), Buffer.from(RED_PNG, "base64"));
   fs.writeFileSync(path.join(MEDIA, "b.png"), Buffer.from(BLUE_PNG, "base64"));
   fs.writeFileSync(CLICKS_WAV, clickWav(120, 4));
@@ -2312,7 +2331,7 @@ async function main() {
   }
 
   // ---------- wave 8: a matte of an object from SAM 2.1, run on this machine (ae_segment) ----------
-  // In a comp of its own; logged as SKIP when this machine has no segmentation runtime.
+  // In a comp of its own; logged as SKIP when this machine has no segmentation runtime. Also runs alone: --only segment.
   await segmentStep(expect);
 
   // ---------- wave 6: tool families, 3D projection, camera solve check, element colour match, slip along a track ----------
@@ -3616,8 +3635,13 @@ const passed = results.filter((x) => x.ok).length;
 console.log(`\n${passed}/${results.length} passed${fatal ? " (stopped early)" : ""}${skipped.length ? `, ${skipped.length} skipped` : ""}. Project: ${AEP}`);
 const outDir = path.join(__dirname, "out");
 fs.mkdirSync(outDir, { recursive: true });
+// One step's results never replace the whole run's: qa/live-evidence.mjs reads smoke.json.
+const outName = ONLY === null ? "smoke.json" : "smoke-only.json";
+// --only: a step that was skipped checked nothing, which is no pass either, so it exits 1 like a failure.
+const onlyChecked = ONLY === null || results.length > 0;
+if (ONLY !== null) console.log(`Only "${ONLY}" ran${onlyChecked ? "" : ", and checked nothing (skipped)"}: results in qa/out/${outName} (qa/out/smoke.json, the whole run's, is left as it was).`);
 fs.writeFileSync(
-  path.join(outDir, "smoke.json"),
-  JSON.stringify({ project: AEP, passed, total: results.length, fatal, skipped, results }, null, 2)
+  path.join(outDir, outName),
+  JSON.stringify({ project: AEP, ...(ONLY !== null ? { only: ONLY } : {}), passed, total: results.length, fatal, skipped, results }, null, 2)
 );
-process.exitCode = fatal || passed !== results.length ? 1 : 0;
+process.exitCode = fatal || passed !== results.length || !onlyChecked ? 1 : 0;
