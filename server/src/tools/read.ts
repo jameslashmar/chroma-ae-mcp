@@ -74,7 +74,6 @@ export const AeGetLayerPropsSchema = z.object({
     .int()
     .min(1)
     .max(10)
-    .default(2)
     .optional()
     .describe("Depth of property tree traversal (default: 2)."),
   meta: z

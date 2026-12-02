@@ -58,7 +58,7 @@ const SchemaArgs = z
 const InvokeArgs = z
   .object({
     name: ToolName,
-    arguments: z.record(z.unknown()).optional(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 

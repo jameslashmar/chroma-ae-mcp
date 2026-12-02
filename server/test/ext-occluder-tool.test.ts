@@ -1,0 +1,578 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { PNG } from "pngjs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PanelHost } from "../src/panel-host.js";
+import { QuarantineStore } from "../src/quarantine.js";
+import { SingleWriterQueue } from "../src/queue.js";
+import type { ToolContext } from "../src/tools/common.js";
+import { clearImportLutCache, measureImportLut } from "../src/tools/ext/import-lut.js";
+import { labOf } from "../src/tools/ext/occluder-math.js";
+import {
+  AeOccluderMatteSchema,
+  boxOf,
+  cleanLook,
+  cropFrame,
+  frameToRef,
+  occluderMismatches,
+  occluderTools,
+  sampleOf,
+  scoreFrame,
+  warpFrameToRef,
+  warpRefToFrame,
+  type Sample,
+} from "../src/tools/ext/occluder.js";
+import { saveTrack } from "../src/tools/ext/planar.js";
+import type { Mat3, PlanarTrack } from "../src/tools/ext/planar-math.js";
+import { FakeLayer, FakeProject, loadHost, type FakeComp } from "./support/fake-ae.js";
+
+// The track store and the frame folder live under the data dir: keep them out of the real one.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-occluder-tool-"));
+const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME };
+beforeAll(() => {
+  process.env.LOCALAPPDATA = dataDir;
+  process.env.HOME = dataDir;
+  process.env.XDG_DATA_HOME = dataDir;
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+beforeEach(() => clearImportLutCache());
+vi.setConfig({ testTimeout: 90000 });
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+const tmp = (tag: string) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), `chroma-occ-${tag}-`));
+  tmpDirs.push(d);
+  return d;
+};
+
+type Out = Record<string, any>;
+type Pt = [number, number];
+const translate = (tx: number, ty: number): Mat3 => [1, 0, tx, 0, 1, ty, 0, 0, 1];
+const tex = (x: number, y: number, c: number) => 140 + 30 * Math.sin(0.31 * x + c) * Math.cos(0.27 * y) + 20 * Math.sin(0.11 * x + 0.17 * y + c);
+
+// A surface sliding 1 px a frame to the right; a dark figure (a head on a body that runs off the bottom of the
+// frame) crossing it from the left, 15 px a frame.
+const W = 160;
+const H = 120;
+const FPS = 10;
+const disc = (k: number) => ({ x: 10 + 15 * k, y: 60, r: 16 });
+const inFigure = (k: number, x: number, y: number) => {
+  const d = disc(k);
+  return (x - d.x) ** 2 + (y - d.y) ** 2 < d.r * d.r || (y >= d.y && Math.abs(x - d.x) < 14);
+};
+const plate = (k: number, x: number, y: number, c: number) => (inFigure(k, x, y) ? 25 + 5 * c : tex(x - k, y, c));
+const REGION: Pt[] = [[30, 15], [150, 15], [150, 110], [30, 110]];
+// Behind glass: a plain brown backing sliding with the surface (1 px a frame), a reflection (a soft bright band) that
+// slides 8 px a frame over it, and a striped letter fixed to the surface in front of the glass (no reflection on it).
+const inGlassLetter = (k: number, x: number, y: number) => x - k >= 70 && x - k < 86 && y >= 40 && y < 56;
+const bandAt = (k: number) => 20 + 8 * k;
+const glassPlate = (k: number, x: number, y: number, c: number) => {
+  if (inGlassLetter(k, x, y)) return Math.floor((x - k) / 3) % 2 ? 210 : 60;
+  return [110, 80, 50][c] + 60 * Math.exp(-((x - bandAt(k)) ** 2) / 72);
+};
+
+function imageOf(w: number, h: number, f: (x: number, y: number, c: number) => number) {
+  const data = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      for (let c = 0; c < 3; c++) data[(y * w + x) * 4 + c] = Math.max(0, Math.min(255, Math.round(f(x, y, c))));
+      data[(y * w + x) * 4 + 3] = 255;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+const trackOf = (id: string) => {
+  const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(k, 0), points: [], confidence: [], rms_px: 0, inliers: 1 }));
+  saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack);
+  return { track_id: id };
+};
+
+// ---------- the pipeline's pieces ----------
+
+describe("the pipeline's pieces", () => {
+  it("boxes round a polygon are clipped to the comp", () => {
+    expect(boxOf([[10, 10], [30, 20]], 5, 100, 100)).toEqual({ x0: 5, y0: 5, w: 30, h: 20 });
+    expect(boxOf([[-10, 90], [30, 120]], 0, 100, 100)).toEqual({ x0: 0, y0: 90, w: 30, h: 10 });
+  });
+
+  it("a frame carried into the reference box and back comes out as it was", () => {
+    const img = imageOf(W, H, (x, y, c) => tex(x - 3, y, c));
+    const rb = boxOf(REGION, 4, W, H);
+    const into = warpFrameToRef(img, translate(3, 0), rb, 1);
+    // the reference box now holds the unshifted texture
+    const i = (40 - rb.y0) * rb.w + (60 - rb.x0);
+    expect(Math.abs(into.rgb[i * 3] - Math.round(tex(60.5 - 0.5, 40, 0)))).toBeLessThanOrEqual(1);
+    expect(into.valid[i]).toBe(1);
+    const planes = [0, 1, 2].map((c) => Float32Array.from({ length: rb.w * rb.h }, (_, j) => into.rgb[j * 3 + c]));
+    const fb = boxOf(REGION.map(([x, y]) => [x + 3, y] as Pt), 4, W, H);
+    const back = warpRefToFrame(planes, rb, [1, 0, -3, 0, 1, 0, 0, 0, 1], fb);
+    const j = (40 - fb.y0) * fb.w + (63 - fb.x0);
+    expect(Math.abs(back[0][j] - img.data[(40 * W + 63) * 4])).toBeLessThanOrEqual(1);
+  });
+
+  it("a crop and its map carried back to the reference", () => {
+    const img = imageOf(W, H, (x, y, c) => tex(x - 2, y, c));
+    const fc = cropFrame(img, translate(2, 0), REGION, W, H)!;
+    expect(fc.polyT[0]).toEqual([32, 15]);
+    const f = new Float32Array(fc.fb.w * fc.fb.h).map((_, i) => i % fc.fb.w);
+    const rb = boxOf(REGION, 4, W, H);
+    const back = frameToRef(f, fc, rb);
+    // the reference pixel at comp x lands on frame-box column x + 2 - fb.x0
+    const i = (50 - rb.y0) * rb.w + (70 - rb.x0);
+    expect(back.valid[i]).toBe(1);
+    expect(back.v[i]).toBeCloseTo(70 + 2 - fc.fb.x0, 4);
+    expect(cropFrame(img, [0, 0, 0, 0, 0, 0, 0, 0, 0] as Mat3, REGION, W, H)).toBeNull();
+  });
+
+  it("frames said to be clean come first where someone stands over the same spot in most of the shot", async () => {
+    const rb = boxOf(REGION, 24, W, H);
+    // A dark block over x 90-120 from frame 3 on (7 of 10 frames); frames 0-2 show the surface clean.
+    const still = (k: number, x: number, y: number, c: number) => (k >= 3 && x >= 90 && x < 120 && y >= 60 ? 25 + 5 * c : tex(x - k, y, c));
+    const samples: Sample[] = [];
+    for (let k = 0; k < 10; k++) samples.push(sampleOf(imageOf(W, H, (x, y, c) => still(k, x, y, c)), translate(k, 0), rb, REGION, W, H)!);
+    const at = (clean: Float32Array[], x: number, y: number) => clean[0][(y - rb.y0) * rb.w + (x - rb.x0)];
+    const median = await cleanLook(samples, REGION, rb);
+    // Without them, the block is the look there (in the reference box, frame 0's place: x 90-120 at y 80).
+    expect(Math.abs(at(median.clean, 100, 80) - 25)).toBeLessThan(10);
+    const first = await cleanLook(samples, REGION, rb, async () => {}, samples.map((_, k) => k < 3));
+    expect(Math.abs(at(first.clean, 100, 80) - tex(100, 80, 0))).toBeLessThan(4);
+  });
+
+  it("the clean look leaves out what passed in front, and the persistent level stays low on the surface", async () => {
+    const rb = boxOf(REGION, 24, W, H);
+    const samples: Sample[] = [];
+    for (let k = 0; k < 10; k += 2) samples.push(sampleOf(imageOf(W, H, (x, y, c) => plate(k, x, y, c)), translate(k, 0), rb, REGION, W, H)!);
+    const { clean, persist } = await cleanLook(samples, REGION, rb);
+    let err = 0;
+    let n = 0;
+    let pmax = 0;
+    for (let y = 30; y < 95; y += 3) {
+      for (let x = 45; x < 140; x += 3) {
+        const i = (y - rb.y0) * rb.w + (x - rb.x0);
+        err += Math.abs(clean[0][i] - tex(x, y, 0));
+        n++;
+        pmax = Math.max(pmax, persist[i]);
+      }
+    }
+    expect(err / n).toBeLessThan(3);
+    expect(pmax).toBeLessThan(0.6);
+    // scored against it, the frame with the disc in the middle has it, and nothing else
+    const fc = cropFrame(imageOf(W, H, (x, y, c) => plate(5, x, y, c)), translate(5, 0), REGION, W, H)!;
+    const { score, m } = scoreFrame(fc, clean, persist, rb);
+    const d = disc(5);
+    expect(score[(d.y - fc.fb.y0) * fc.fb.w + (d.x - fc.fb.x0)]).toBeGreaterThan(1.6);
+    expect(score[(90 - fc.fb.y0) * fc.fb.w + (130 - fc.fb.x0)]).toBeLessThan(0.7);
+    expect(m.region[(60 - fc.fb.y0) * fc.fb.w + (100 - fc.fb.x0)]).toBe(1);
+    expect(labOf(fc.rgb, fc.fb.w, fc.fb.h).L.length).toBe(fc.fb.w * fc.fb.h);
+  });
+});
+
+// ---------- the receipt ----------
+
+describe("occluderMismatches", () => {
+  const good = {
+    fg: { index: 3, id: 30, name: "W FG", enabled: true, track_matte_type: 5015, matte_layer_id: 20 },
+    matte: { index: 2, id: 20, name: "W MATTE", enabled: false },
+    edge: { index: 1, id: 10, name: "W EDGE", enabled: true, frames: 10 },
+    sequence: { id: 5, frames: 10 },
+    insert_index: 4,
+  };
+  const w = { fg: { index: 3, id: 30, name: "W FG" }, matte: { index: 2, id: 20, name: "W MATTE" }, edge: { index: 1, id: 10, name: "W EDGE" }, luma_type: 5015 };
+
+  it("a right pair passes", () => {
+    expect(occluderMismatches(good, w, 10)).toEqual([]);
+    expect(occluderMismatches(null, w, 10)).toEqual([]);
+  });
+
+  it("each wrong thing is named", () => {
+    const paths = (o: any) => occluderMismatches(o, w, 10).map((m) => m.path);
+    expect(paths({ ...good, fg: null, matte: null, edge: null })).toEqual(["fg", "matte", "edge"]);
+    expect(paths({ ...good, fg: { ...good.fg, matte_layer_id: 99 } })).toContain("fg.matte_layer");
+    expect(paths({ ...good, fg: { ...good.fg, track_matte_type: 5013 } })).toContain("fg.track_matte_type");
+    expect(paths({ ...good, fg: { ...good.fg, enabled: false } })).toContain("fg.enabled");
+    expect(paths({ ...good, insert_index: 7 })).toContain("fg.index");
+    expect(paths({ ...good, sequence: { id: 5, frames: 9 } })).toContain("sequence.frames");
+    expect(paths({ ...good, edge: { ...good.edge, index: 3 } })).toContain("edge.index");
+    expect(paths({ ...good, edge: { ...good.edge, enabled: false, frames: 8 } })).toEqual(["edge.enabled", "edge.frames"]);
+  });
+
+  it("with reflections, the REFLECTIONS layer sits in Add mode between the insert and the FG", () => {
+    const gr = { ...good, fg: { ...good.fg, index: 3 }, reflections: { index: 4, id: 40, name: "W REFLECTIONS", enabled: true, blending: 5220, frames: 10 }, insert_index: 5 };
+    const wr = { ...w, reflections: { index: 4, id: 40, name: "W REFLECTIONS", blending: 5220 } };
+    expect(occluderMismatches(gr, wr, 10)).toEqual([]);
+    const paths = (o: any) => occluderMismatches(o, wr, 10).map((m) => m.path);
+    expect(paths({ ...gr, reflections: null })).toEqual(["reflections"]);
+    expect(paths({ ...gr, reflections: { ...gr.reflections, blending: 5212, enabled: false } })).toEqual(["reflections.enabled", "reflections.blending"]);
+    expect(paths({ ...gr, reflections: { ...gr.reflections, index: 2, frames: 9 } })).toEqual(["fg.index", "reflections.index", "reflections.frames"]);
+    expect(occluderMismatches({ ...gr, fg: { ...gr.fg, index: 2 } }, wr, 10).find((m) => m.path === "fg.index")?.message).toMatch(/REFLECTIONS/);
+  });
+});
+
+// ---------- the tool against a fake AE ----------
+
+const COPY_ID = 900;
+const PROBE_COMP = 950;
+/** What the fake AE does to an imported PNG: a curve (as colour management does). */
+const curve = (v: number) => Math.round(255 * Math.pow(v / 255, 0.9));
+
+interface FakeOpts {
+  earlier?: boolean;
+  /** A plain backing behind glass: a reflection sliding over it, a striped letter fixed in front. */
+  glass?: boolean;
+  failProbe?: boolean;
+  failApply?: boolean;
+}
+
+function fakeAe(projPath: string, opts: FakeOpts = {}) {
+  const calls: Array<{ fn: string; args: any }> = [];
+  const dir = tmp("q");
+  const queue = new SingleWriterQueue();
+  const quarantine = new QuarantineStore(path.join(dir, "quarantine.json"));
+  const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
+  const state: { applied: any | null } = { applied: null };
+  const earlierIds = opts.earlier ? { fg: 300, matte: 301, edge: 302 } : null;
+  const info = () => ({
+    comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: FPS, frame_duration: 1 / FPS, duration: 1, time: 0, work_area_start: 0, work_area_duration: 1, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: "Rec.709 Gamma 2.4", linearize_working_space: false },
+    layer: { index: earlierIds ? 4 : 1, id: 100, name: "New side INSERT", locked: false, enabled: true, has_video: true, three_d: false, in_point: 0, out_point: 1, motion_blur: false, sampling_bicubic: false, frame_blend_none: false, quality_best: false, effects: [], masks: [], pinned: false },
+    hidden: [],
+    show: earlierIds ? [{ index: 1, id: earlierIds.edge }, { index: 3, id: earlierIds.fg }, { index: 5, id: 101 }] : [{ index: 2, id: 101 }],
+    total_layers: earlierIds ? 5 : 2,
+  });
+  const read = () => {
+    if (state.applied && opts.glass) {
+      return {
+        fg: { index: 3, id: 30, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: 20 },
+        matte: { index: 2, id: 20, name: "New side occluder MATTE", enabled: false },
+        edge: { index: 1, id: 10, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", enabled: true, blending: 5220, frames: 10 },
+        sequence: { id: 5, frames: 10 },
+        num_layers: 6,
+        insert_index: 5,
+      };
+    }
+    if (state.applied) {
+      return {
+        fg: { index: 3, id: 30, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: 20 },
+        matte: { index: 2, id: 20, name: "New side occluder MATTE", enabled: false },
+        edge: { index: 1, id: 10, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        sequence: { id: 5, frames: 10 },
+        num_layers: 5,
+        insert_index: 4,
+      };
+    }
+    if (earlierIds) {
+      return {
+        fg: { index: 3, id: earlierIds.fg, name: "New side occluder FG", enabled: true, track_matte_type: 5015, matte_layer_id: earlierIds.matte },
+        matte: { index: 2, id: earlierIds.matte, name: "New side occluder MATTE", enabled: false },
+        edge: { index: 1, id: earlierIds.edge, name: "New side occluder EDGE", enabled: true, frames: 10 },
+        sequence: { id: 6, frames: 10 },
+        num_layers: 5,
+        insert_index: 4,
+      };
+    }
+    return { fg: null, matte: null, edge: null, sequence: null, num_layers: 2, insert_index: 1 };
+  };
+  const render = (compId: number, time: number) => {
+    if (compId === PROBE_COMP) {
+      return imageOf(256, 4, (x, y, c) => {
+        const v = y === 0 || y === c + 1 ? x : 0;
+        return curve(v);
+      });
+    }
+    const k = Math.round(time * FPS);
+    if (opts.glass) return imageOf(W, H, (x, y, c) => glassPlate(k, x, y, c));
+    return imageOf(W, H, (x, y, c) => plate(k, x, y, c));
+  };
+  const host = new PanelHost({
+    evalScript: async (script) => {
+      const fn = script.slice("__chromaAe.".length, script.indexOf("("));
+      const args = JSON.parse(script.slice(script.indexOf("(") + 1, script.lastIndexOf(")")));
+      calls.push({ fn, args });
+      if (fn === "checkGuard") return ok({ ok: true, project_path: projPath, comp_id: 1, comp_is_valid: true });
+      if (fn === "patchfitInfo") return ok(info());
+      if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
+      if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
+      if (fn === "occluderRead") return ok(read());
+      if (fn === "occluderProbeBegin") {
+        if (opts.failProbe) throw new Error("import refused");
+        return ok({ comp_id: PROBE_COMP, item_id: 951 });
+      }
+      if (fn === "occluderProbeEnd") return ok({ removed: [PROBE_COMP, 951] });
+      if (fn === "snapshotFrame") {
+        fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
+        fs.writeFileSync(args.output_path, PNG.sync.write(Object.assign(new PNG({ width: 1, height: 1 }), render(args.comp_id, args.time))));
+        return ok({ path: args.output_path, time: args.time });
+      }
+      if (fn === "occluderApply") {
+        if (opts.failApply) throw new Error("The plate layer is locked.");
+        state.applied = args;
+        return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, ...(args.reflections_first_file ? { reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", blending: 5220 } } : {}), sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
+      }
+      throw new Error(`Unexpected script: ${script}`);
+    },
+    queue,
+    quarantine,
+  });
+  const ctx: ToolContext = { bridge: host, queue, quarantine };
+  return { ctx, calls, state, fns: () => calls.map((c) => c.fn) };
+}
+
+const tool = occluderTools[0];
+const argsFor = (projPath: string, extra: Record<string, unknown> = {}) =>
+  AeOccluderMatteSchema.parse({ comp_id: 1, insert: { id: 100 }, plate: { id: 101 }, track: { track_id: "trk_occ_test" }, region: { kind: "polygon", points: REGION }, sample_every: 2, expect: { project_path: projPath }, ...extra });
+
+describe("ae_occluder_matte", () => {
+  it("writes the solid inside and the soft edge, imports both, the edge written through AE's import curve", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj);
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.frames).toBe(10);
+    expect(out.clean_look_from).toBe(5);
+    expect(out.clean_frames_samples).toBeUndefined();
+    expect(out.occluder.frames_with_it).toBeGreaterThanOrEqual(6);
+    expect(out.import_colour).toMatchObject({ measured: true, round_trip_unchanged: false });
+    expect(out.write.receipt?.matches ?? out.write.applied).toBeTruthy();
+    expect(out.notes.join(" ")).toMatch(/measured inverse/);
+    // the plate copy measured with the insert off; the probe comp made and removed
+    const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
+    expect(iso.args.show_layers).toEqual([{ index: 2, id: 101 }]);
+    expect(ae.fns()).toContain("occluderProbeEnd");
+    // the sequences: ten frames each, the disc solid in the matte where it is on the surface
+    const apply = ae.state.applied;
+    expect(path.basename(apply.first_file)).toBe("New side occluder_00000.png");
+    expect(apply.edge_first_file).toContain(`${path.sep}edge${path.sep}`);
+    expect(apply).toMatchObject({ fps: FPS, start_time: 0, frames: 10, plate: { id: 101 }, insert: { id: 100 } });
+    const files = fs.readdirSync(out.sequence_folder).filter((f: string) => f.endsWith(".png"));
+    expect(files.length).toBe(10);
+    expect(fs.readdirSync(out.edge_folder).length).toBe(10);
+    const m6 = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, "New side occluder_00006.png")));
+    const d = disc(6);
+    expect(m6.data[(d.y * W + d.x) * 4]).toBe(255);
+    expect(m6.data[(95 * W + 135) * 4]).toBe(0);
+    // an edge pixel at full alpha is the plate's colour, written so that the curve brings it back
+    const e6 = PNG.sync.read(fs.readFileSync(path.join(out.edge_folder, "New side occluder_edge_00006.png")));
+    let checked = 0;
+    for (let y = d.y - 20; y <= d.y + 20; y++) {
+      for (let x = d.x - 20; x <= d.x + 20; x++) {
+        const o = (y * W + x) * 4;
+        if (e6.data[o + 3] !== 255) continue;
+        expect(Math.abs(curve(e6.data[o]) - Math.round(plate(6, x, y, 0)))).toBeLessThanOrEqual(3);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
+    expect(fs.existsSync(out.preview_path)).toBe(true);
+  });
+
+  it("its own earlier layers are left out of the plate it measures", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { earlier: true });
+    const out = (await tool.handler(argsFor(proj, { replace_existing: true }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    const iso = ae.calls.find((c) => c.fn === "planarIsolateBegin")!;
+    expect(iso.args.show_layers).toEqual([{ index: 5, id: 101 }]);
+  });
+
+  it("a probe that fails writes the sequences as they are and says so", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { failProbe: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.import_colour).toMatchObject({ measured: false, round_trip_unchanged: true });
+    expect(out.notes.join(" ")).toMatch(/could not be measured/);
+  });
+
+  it("a failed write is reported with the sequence folder", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { failApply: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.sequence_folder).toBeTruthy();
+  });
+
+  it("behind glass: the fixed letter stays in front and the sliding reflection goes over the insert in Add mode", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const ae = fakeAe(proj, { glass: true });
+    const out = (await tool.handler(argsFor(proj, { moving: false, fixed: true, reflections: true, sample_every: 1 }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.write.receipt?.matches ?? out.write.applied).toBeTruthy();
+    expect(out.fixed.px_at_ref).toBeGreaterThan(150);
+    expect(out.fixed.share_of_surface).toBeLessThan(0.05);
+    expect(out.reflections.peak_level).toBeGreaterThan(40);
+    expect(out.notes.join(" ")).toMatch(/REFLECTIONS.*Add mode/);
+    const apply = ae.state.applied;
+    expect(apply.reflections_first_file).toContain(path.sep + "reflections" + path.sep);
+    expect(fs.readdirSync(out.reflections.folder).length).toBe(10);
+    // frame 6: the letter (now at x 76-91) solid in the matte; the backing clear
+    const m6 = PNG.sync.read(fs.readFileSync(path.join(out.sequence_folder, "New side occluder_00006.png")));
+    expect(m6.data[(47 * W + 83) * 4]).toBe(255);
+    expect(m6.data[(80 * W + 120) * 4]).toBe(0);
+    // the reflection where the band is, nothing where it is not, nothing on the letter; through the import curve
+    const r6 = PNG.sync.read(fs.readFileSync(path.join(out.reflections.folder, "New side occluder_refl_00006.png")));
+    const at = (x: number, y: number) => curve(r6.data[(y * W + x) * 4]);
+    expect(at(bandAt(6), 90)).toBeGreaterThan(45);
+    expect(at(130, 90)).toBeLessThanOrEqual(3);
+    expect(at(83, 47)).toBe(0);
+    expect(r6.data[(5 * W + 5) * 4 + 3]).toBe(0);
+  });
+
+  it("refuses when moving, fixed and reflections are all off", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const out = (await tool.handler(argsFor(proj, { moving: false }), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/Nothing to look for/);
+  });
+
+  it("refuses an unsaved project, too few tracked samples, and a missing track", async () => {
+    trackOf("trk_occ_test");
+    const unsaved = (await tool.handler(argsFor("<unsaved>"), fakeAe("<unsaved>").ctx)) as Out;
+    expect(unsaved.ok).toBe(false);
+    expect(unsaved.message).toMatch(/not been saved/);
+    const proj = path.join(tmp("proj"), "show.aep");
+    const few = (await tool.handler(argsFor(proj, { sample_every: 4 }), fakeAe(proj).ctx)) as Out;
+    expect(few.ok).toBe(false);
+    expect(few.message).toMatch(/5 or more/);
+    const none = (await tool.handler(argsFor(proj, { track: { track_id: "trk_missing" } }), fakeAe(proj).ctx)) as Out;
+    expect(none.ok).toBe(false);
+    const fewClean = (await tool.handler(argsFor(proj, { clean_frames: [0, 0.1] }), fakeAe(proj).ctx)) as Out;
+    expect(fewClean.ok).toBe(false);
+    expect(fewClean.message).toMatch(/clean_frames takes in 1 sampled frame/);
+  });
+});
+
+describe("measureImportLut", () => {
+  it("measures once per project settings, then reuses the curves", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    const ae = fakeAe(proj);
+    const env = { ctx: ae.ctx, opId: "op_t1", toolName: "t", framesDir: tmp("frames"), expect: { project_path: proj, comp_id: 1 }, note: { opId: "op_t1", toolName: "t", label: "t", expect: { project_path: proj, comp_id: 1 }, checkpoint: null }, key: "k1" };
+    const a = await measureImportLut(env);
+    expect(a.measured).toBe(true);
+    expect(a.lut.identity).toBe(false);
+    const before = ae.calls.length;
+    const b = await measureImportLut(env);
+    expect(b.lut).toBe(a.lut);
+    expect(ae.calls.length).toBe(before);
+  });
+});
+
+// ---------- the host ----------
+
+describe("occluder.jsx", () => {
+  function scene() {
+    const project = new FakeProject();
+    const comp = project.addComp("Main", W, H, 1) as FakeComp;
+    const plateItem = project.addFootage("plate.mov", W, H);
+    const insertItem = project.addFootage("insert.png", W, H);
+    const insert = comp.layers.add(insertItem) as FakeLayer;
+    insert.name = "New side INSERT";
+    const plateLayer = comp.layers.add(plateItem) as FakeLayer;
+    plateLayer.name = "Plate";
+    plateLayer.moveAfter(insert);
+    (plateLayer as any).duplicate = () => {
+      const c = new FakeLayer(comp, plateLayer.name);
+      c.source = plateLayer.source;
+      comp.stack.splice(comp.stack.indexOf(plateLayer), 0, c);
+      return c;
+    };
+    const h = loadHost(project, ["occluder.jsx"]);
+    h.G.BlendingMode = { NORMAL: 5212, ADD: 5220 };
+    const A = h.A;
+    const seqDir = tmp("seq");
+    fs.mkdirSync(path.join(seqDir, "edge"));
+    const first = path.join(seqDir, "W_00000.png");
+    const edgeFirst = path.join(seqDir, "edge", "W_edge_00000.png");
+    fs.mkdirSync(path.join(seqDir, "reflections"));
+    const reflFirst = path.join(seqDir, "reflections", "W_refl_00000.png");
+    fs.writeFileSync(first, "x");
+    fs.writeFileSync(edgeFirst, "x");
+    fs.writeFileSync(reflFirst, "x");
+    return { project, comp, A, insert, plateLayer, first, edgeFirst, reflFirst };
+  }
+  const applyArgs = (s: ReturnType<typeof scene>, extra: Record<string, unknown> = {}) => ({ comp_id: s.comp.id, name: "W", plate: { name: "Plate" }, insert: { id: s.insert.id }, first_file: s.first, edge_first_file: s.edgeFirst, fps: FPS, start_time: 0, pixel_aspect: 1, frames: 10, replace_existing: false, expect: { project_path: "<unsaved>" }, ...extra });
+
+  it("puts EDGE, MATTE and the plate copy FG (luma-matted) directly above the insert", () => {
+    const s = scene();
+    const r = s.A.occluderApply(applyArgs(s));
+    const names = s.comp.stack.map((l: FakeLayer) => l.name);
+    expect(names).toEqual(["W EDGE", "W MATTE", "W FG", "New side INSERT", "Plate"]);
+    const fg = s.comp.stack[2];
+    expect(fg.trackMatteLayer).toBe(s.comp.stack[1]);
+    expect(fg.trackMatteType).toBe(5015);
+    expect(s.comp.stack[1].enabled).toBe(false);
+    expect(r.edge.name).toBe("W EDGE");
+    const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id });
+    expect(d.fg.matte_layer_id).toBe(d.matte.id);
+    expect(d.edge.index).toBe(1);
+    expect(d.insert_index).toBe(4);
+  });
+
+  it("with reflections: REFLECTIONS in Add mode directly above the insert, the FG on it", () => {
+    const s = scene();
+    const r = s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst }));
+    const names = s.comp.stack.map((l: FakeLayer) => l.name);
+    expect(names).toEqual(["W EDGE", "W MATTE", "W FG", "W REFLECTIONS", "New side INSERT", "Plate"]);
+    expect((s.comp.stack[3] as any).blendingMode).toBe(5220);
+    expect(r.reflections).toMatchObject({ name: "W REFLECTIONS", blending: 5220, index: 4 });
+    const d = s.A.occluderRead({ comp_id: s.comp.id, name: "W", insert_id: s.insert.id });
+    expect(d.reflections).toMatchObject({ index: 4, blending: 5220, enabled: true });
+    expect(d.fg.index).toBe(3);
+    // replaced with the rest; a missing reflections frame is refused before anything changes
+    const again = s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst, replace_existing: true }));
+    expect(again.replaced).toBe(true);
+    expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(1);
+    expect(() => s.A.occluderApply(applyArgs(s, { reflections_first_file: s.reflFirst + "x", replace_existing: true }))).toThrow(/reflections frame/);
+    s.A.occluderApply(applyArgs(s, { replace_existing: true }));
+    expect(s.comp.stack.filter((l: FakeLayer) => / REFLECTIONS$/.test(l.name)).length).toBe(0);
+  });
+
+  it("refuses a second pair without replace_existing, and replaces the earlier one with it", () => {
+    const s = scene();
+    s.A.occluderApply(applyArgs(s));
+    expect(() => s.A.occluderApply(applyArgs(s))).toThrow(/replace_existing/);
+    const r = s.A.occluderApply(applyArgs(s, { replace_existing: true }));
+    expect(r.replaced).toBe(true);
+    expect(s.comp.stack.filter((l: FakeLayer) => /^W (EDGE|MATTE|FG)$/.test(l.name)).length).toBe(3);
+    expect(r.removed_items.length).toBe(2);
+  });
+
+  it("refuses a missing frame, a missing insert and a bad fps before touching anything", () => {
+    const s = scene();
+    expect(() => s.A.occluderApply(applyArgs(s, { first_file: s.first + "x" }))).toThrow(/not on disk/);
+    expect(() => s.A.occluderApply(applyArgs(s, { edge_first_file: s.edgeFirst + "x" }))).toThrow(/edge frame/);
+    expect(() => s.A.occluderApply(applyArgs(s, { insert: { id: 9999 } }))).toThrow(/insert layer/);
+    expect(() => s.A.occluderApply(applyArgs(s, { fps: 0 }))).toThrow(/fps/);
+    expect(s.comp.stack.length).toBe(2);
+  });
+
+  it("the import probe makes a comp of the image's size and removes only its own items", () => {
+    const s = scene();
+    const ramp = path.join(tmp("probe"), "ramp.png");
+    fs.writeFileSync(ramp, "x");
+    const made = s.A.occluderProbeBegin({ file: ramp, expect: { project_path: "<unsaved>" } });
+    const comp = s.project.itemByID(made.comp_id) as FakeComp;
+    expect(comp.name).toMatch(/^_chroma_import_probe_/);
+    expect(comp.stack.length).toBe(1);
+    const gone = s.A.occluderProbeEnd({ comp_id: made.comp_id, item_id: made.item_id, expect: { project_path: "<unsaved>" } });
+    expect(gone.removed).toEqual([made.comp_id, made.item_id]);
+    expect(s.A.occluderProbeEnd({ comp_id: s.comp.id, item_id: 0, expect: { project_path: "<unsaved>" } }).removed).toEqual([]);
+    expect(() => s.A.occluderProbeBegin({ file: ramp + "x", expect: { project_path: "<unsaved>" } })).toThrow(/not on disk/);
+  });
+});

@@ -2431,7 +2431,6 @@ export const AeAerenderStatusSchema = z.object({
     .number()
     .min(0)
     .max(30)
-    .default(0)
     .optional()
     .describe("Wait up to this many seconds (0-30, default 0) for the job's state or phase to change (an output file appearing does not end the wait: it exists long before the render is over), then answer; the reply says waited_ms. Never touches After Effects."),
 });

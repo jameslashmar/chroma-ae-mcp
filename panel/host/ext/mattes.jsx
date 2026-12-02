@@ -560,18 +560,30 @@
     if (hasExpression(prop)) fail("bad_args", what + " has an expression, which would override the value; remove the expression first");
   }
 
-  function linearKeys(prop) {
+  // Only the keys that are not linear already are changed (core.jsx A.linearizeKeys): a key the write kept may not
+  // be. Core loads once an AE session, so a panel reloaded on an older core sets every key.
+  function linearizeRun(prop, first, last) {
+    if (typeof A.linearizeKeys === "function") return A.linearizeKeys(prop, first, last);
     var lin = KeyframeInterpolationType.LINEAR;
-    for (var k = 1; k <= prop.numKeys; k++) prop.setInterpolationTypeAtKey(k, lin, lin);
+    for (var k = first; k <= last; k++) prop.setInterpolationTypeAtKey(k, lin, lin);
+  }
+
+  function linearKeys(prop) {
+    linearizeRun(prop, 1, prop.numKeys);
   }
 
   // Linear interpolation only on the keys inside the range: the others keep theirs.
   function linearKeysInRange(prop, r) {
-    var lin = KeyframeInterpolationType.LINEAR;
+    var first = 0;
+    var last = -1;
     for (var k = 1; k <= prop.numKeys; k++) {
       var t = prop.keyTime(k);
-      if (t >= r.start - 1e-9 && t <= r.end + 1e-9) prop.setInterpolationTypeAtKey(k, lin, lin);
+      if (t >= r.start - 1e-9 && t <= r.end + 1e-9) {
+        if (first === 0) first = k;
+        last = k;
+      }
     }
+    if (first > 0) linearizeRun(prop, first, last);
   }
 
   function pairArg(v, what) {

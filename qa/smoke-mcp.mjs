@@ -1392,6 +1392,24 @@ async function main() {
       "sp.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
       "sp.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
       'var ins = mk("W4 Insert", 640, 360, 2); ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); ids.insert = ins.id;',
+      // ae_screen_foreground: a plate comp with a green screen that pans and a skin-coloured "hand" over its left part,
+      // placed in a comp with a null that moves like the screen (the track).
+      'var gsp = mk("W6 GS Plate", 480, 270, 2); gsp.layers.addSolid([0.08, 0.08, 0.1], "BG", 480, 270, 1);',
+      'var gss = gsp.layers.addSolid([0.38, 0.71, 0.22], "Green", 160, 90, 1); var gsq = gss.property("ADBE Transform Group").property("ADBE Position");',
+      "gsq.setValueAtTime(0, [240, 135]); gsq.setValueAtTime(0.4, [256, 141]);",
+      'var gsh = gsp.layers.addSolid([0.72, 0.55, 0.45], "Hand", 40, 120, 1); gsh.property("ADBE Transform Group").property("ADBE Position").setValue([200, 150]);',
+      'var gs = mk("W6 GS", 480, 270, 2); var gpl = gs.layers.add(gsp); gpl.name = "GS Plate"; ids.gs = gs.id;',
+      'var gref = gs.layers.addNull(2); gref.name = "GS Ref"; var grp = gref.property("ADBE Transform Group").property("ADBE Position");',
+      "grp.setValueAtTime(0, [240, 135]); grp.setValueAtTime(0.4, [256, 141]);",
+      // ae_occluder_matte: a wall with a stripe, a dark walker crossing it left to right, an insert over the middle
+      // (to keep the walker in front of), and a still null as the wall's track.
+      'var ocp = mk("W7 Occ Plate", 320, 180, 2); ocp.layers.addSolid([0.75, 0.72, 0.65], "Wall", 320, 180, 1);',
+      'var ocs = ocp.layers.addSolid([0.3, 0.35, 0.6], "Stripe", 320, 12, 1); ocs.property("ADBE Transform Group").property("ADBE Position").setValue([160, 70]);',
+      'var ocw = ocp.layers.addSolid([0.12, 0.1, 0.1], "Walker", 28, 180, 1); var ocwp = ocw.property("ADBE Transform Group").property("ADBE Position");',
+      "ocwp.setValueAtTime(0, [40, 90]); ocwp.setValueAtTime(0.8, [280, 90]);",
+      'var oc = mk("W7 Occ", 320, 180, 2); var ocl = oc.layers.add(ocp); ocl.name = "Occ Plate"; ids.occ = oc.id;',
+      'var oci = oc.layers.addSolid([0.9, 0.2, 0.6], "Occ INSERT", 200, 100, 1); oci.moveBefore(ocl);',
+      'var ocr = oc.layers.addNull(2); ocr.name = "Occ Ref";',
       // Wave 5 fixtures.
       'var ops = mk("W5 Ops", 640, 360, 4); ids.ops = ops.id;',
       'var on = ["OpA", "OpB", "OpC", "OpD", "OpE", "OpM"];',
@@ -1420,6 +1438,30 @@ async function main() {
       `${r.frames_ok}/${r.frames} frames, ${r.points?.length} points, rms ${JSON.stringify(r.rms_px)}; ${r.message ?? ""}`
     );
     const planarTrack = r.track_id;
+    // ae_track_join: the same plate tracked from a later reference frame, joined onto the first (3 or more shared frames).
+    {
+      const later = await call("ae_track_multi", { comp_id: PL, auto_points: { region: wholePlate, count: 4 }, ref_time: 0.2, start: 0.08, end: 0.32, model: "similarity", preview: false });
+      const j = later.ok === true && typeof planarTrack === "string" ? await call("ae_track_join", { comp_id: PL, base: { track_id: planarTrack }, add: { track_id: later.track_id } }) : later;
+      check(
+        "ae_track_join (a track from a later reference joined onto the first)",
+        j.ok === true && typeof j.track_id === "string" && j.first_time === 0 && j.last_time >= 0.3 && j.frames_ok >= j.frames - 1 && j.join?.shared_frames >= 3,
+        `${j.frames_ok}/${j.frames} frames ${j.first_time}-${j.last_time} s; shared ${j.join?.shared_frames}; disagreement ${js(j.join?.disagreement_px, 80)}; ${why(j)}`
+      );
+    }
+    // ae_track_edges: the track's corners put on the plate's own sides frame by frame (a short range), saved as a new track.
+    {
+      const te = typeof planarTrack === "string" ? await call("ae_track_edges", { comp_id: PL, track: { track_id: planarTrack }, corners: [[120, 70], [360, 70], [360, 200], [120, 200]], ref_time: 0, start: 0, end: 0.12, follow: false }) : { ok: false, message: "no track" };
+      check(
+        "ae_track_edges (a track's corners measured on the plate's own sides)",
+        te.ok === true && typeof te.track_id === "string" && te.frames_measured >= 3 && Array.isArray(te.corners) && te.corners.length === 4,
+        `${te.frames_measured} frames measured (${te.kind}), moved ${js(te.moved, 80)}; ${why(te)}`
+      );
+    }
+    // ae_photoshop_fill: a still that is not there is refused before Photoshop is started.
+    {
+      const pf = await call("ae_photoshop_fill", { file: path.join(os.tmpdir(), "chroma-smoke-no-such-still.png"), polygons: [[[0, 0], [10, 0], [10, 10]]], user_confirmed: true });
+      check("ae_photoshop_fill (a missing still refused, Photoshop not started)", pf.ok === false && pf.error === "not_found", why(pf));
+    }
     // A small budget stops with a continue id; the continue finishes the track.
     r = await call("ae_track_multi", { comp_id: PL, auto_points: { region: wholePlate, count: 4 }, ref_time: 0, start: 0, end: 0.2, max_frames: 3, preview: false });
     if (r.ok && r.complete === false && r.continue_track_id) {
@@ -1489,7 +1531,8 @@ async function main() {
     await call("ae_create_comp", { mode: "new", name: "W4 Anamorphic", width: 160, height: 90, pixel_aspect: 2, fps: 25, duration: 1, expect });
     const ana = await compIdByName("W4 Anamorphic");
     r = await call("ae_track_multi", { comp_id: ana, auto_points: { region: { rect: [0, 0, 160, 90] }, count: 4 }, ref_time: 0, start: 0, end: 0.2, preview: false });
-    check("ae_track_multi (a comp with non-square pixels is refused)", refused(r) && /not 1\. Planar tracking works on square pixels only/.test(why(r)), why(r).slice(0, 120));
+    // Non-square pixels are tracked in comp pixels (#24): an empty comp may still be refused, for its blank frame, not for its pixels.
+    check("ae_track_multi (a comp with non-square pixels is not refused for its pixels)", (r.ok === true || refused(r)) && !/square pixels only/.test(why(r)), r.ok === true ? "tracked" : why(r).slice(0, 120));
     await call("ae_run_jsx", {
       mutates: true,
       label: "qa smoke: remove planar layers",
@@ -1692,6 +1735,58 @@ async function main() {
       check("ae_screen_replace (an insert that is the target comp is refused)", refused(r), why(r).slice(0, 120));
     } else {
       skip("ae_screen_replace", "ae_screen_corners or ae_track_read gave no corners or track to use");
+    }
+  }
+
+  // ---------- wave 7: keeping what crosses a green screen in front of the insert (ae_screen_foreground) ----------
+  {
+    const GS = WS.gs;
+    const trG = await call("ae_track_read", { comp_id: GS, source: { transform: { layer: { name: "GS Ref" } } }, preview: false });
+    check("ae_track_read (transform, for the green screen)", trG.ok === true && trG.frames >= 5, `${trG.frames} frames`);
+    const gsCorners = [[160, 90], [320, 90], [320, 180], [160, 180]];
+    r = typeof trG.track_id === "string" ? await call("ae_screen_replace", { comp_id: GS, track: { track_id: trG.track_id }, corners: gsCorners, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "GS Plate" }, name: "GS", insert_aspect: 16 / 9, match_look: false, contact_sheet: false, expect }) : { ok: false, message: "no track" };
+    check("ae_screen_replace (green screen, for the foreground)", r.applied === true && r.receipt?.matches === true, why(r));
+    if (r.applied === true) {
+      r = await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, plate: { name: "GS Plate" }, max_samples: 3, expect });
+      const recOk = Array.isArray(r.receipts) && r.receipts.length === 3 && r.receipts.every((x) => x?.matches === true);
+      check(
+        "ae_screen_foreground (key, clips, wrap and sheet, measured)",
+        r.ok === true && r.applied === true && r.mode === "built" && r.key?.screen === "green" && r.key.clip_white > r.key.clip_black && recOk && (r.check?.quality?.fg_see_through_pct ?? 100) < 2 && fs.existsSync(String(r.sheet_path)),
+        `colour ${js(r.key?.screen_colour_8bit, 30)}; clips ${r.key?.clip_black}/${r.key?.clip_white}; wrap ${r.wrap?.strength} r${r.wrap?.map_radius_px}; quality ${js(r.check?.quality, 160)}; ${why(r)}`
+      );
+      // LIVE-ONLY facts to read off the result: key.measured (raw matte percentiles), wrap.fit.per_radius, check.edge.
+      r = await call("ae_screen", { action: "foreground", comp_id: GS, insert: { name: "GS INSERT" }, plate: { name: "GS Plate" }, max_samples: 2, contact_sheet: false, expect });
+      check("ae_screen (family: action foreground re-tunes the same parts)", r.ok === true && r.mode === "retuned", `${r.mode}; ${why(r)}`);
+      r = await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, remove: true, expect });
+      check("ae_screen_foreground (remove: the parts taken out)", r.ok === true && r.applied === true && r.removed?.layers?.length === 5 && r.removed?.comps?.length === 3, `${js(r.removed, 160)}; ${why(r)}`);
+    } else {
+      skip("ae_screen_foreground", "ae_screen_replace made no insert on the green screen");
+    }
+  }
+
+  // ---------- wave 7b: keeping what passes in front of a replaced surface (ae_occluder_matte) ----------
+  {
+    const OC = WS.occ;
+    // A still null has no keys: its span is given (without it the read refused and the occluder steps never ran).
+    const trO = await call("ae_track_read", { comp_id: OC, source: { transform: { layer: { name: "Occ Ref" } }, start: 0, end: 0.8 }, preview: false });
+    const occArgs = { comp_id: OC, insert: { name: "Occ INSERT" }, plate: { name: "Occ Plate" }, track: { track_id: trO.track_id }, region: { kind: "polygon", points: [[60, 40], [260, 40], [260, 140], [60, 140]] }, ref_time: 0, start: 0, end: 0.8, sample_every: 4, name: "Walker" };
+    r = typeof trO.track_id === "string" ? await call("ae_occluder_matte", { ...occArgs, expect }) : trO;
+    check(
+      "ae_occluder_matte (the walker kept in front: solid inside, soft edge, both sequences imported)",
+      r.ok === true && r.frames >= 20 && r.occluder?.frames_with_it >= 10 && r.write?.receipt?.matches === true && fs.existsSync(String(r.edge_folder)) && r.import_colour?.measured === true,
+      `${r.frames} frames; ${js(r.occluder, 160)}; import ${js(r.import_colour, 120)}; ${why(r)}`
+    );
+    // LIVE-ONLY facts to read off the result: import_colour (what this project's colour management does to a PNG).
+    if (r.ok === true) {
+      r = await call("ae_occluder_matte", { ...occArgs, replace_existing: true, expect });
+      check("ae_occluder_matte (replace_existing: its own layers left out of the plate, then replaced)", r.ok === true && r.write?.replaced === true && r.write?.receipt?.matches === true, `${js(r.occluder, 120)}; ${why(r)}`);
+      // Behind glass: the parts rigid with the track kept in front, the reflections as a layer in Add mode, nothing searched for in passing.
+      r = await call("ae_occluder_matte", { ...occArgs, name: "Glass", moving: false, fixed: true, reflections: true, expect });
+      check(
+        "ae_occluder_matte (behind glass: fixed parts, a REFLECTIONS layer in Add mode, moving off)",
+        r.ok === true && r.write?.receipt?.matches === true && typeof r.fixed?.px_at_ref === "number" && fs.existsSync(String(r.reflections?.folder)),
+        `${js(r.fixed, 80)}; ${js(r.reflections, 160)}; ${why(r)}`
+      );
     }
   }
 

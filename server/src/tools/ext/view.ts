@@ -168,7 +168,7 @@ const ViewStateSchema = z
       .passthrough()
       .nullable()
       .optional(),
-    view_options: z.record(z.union([z.number(), z.boolean(), z.string(), z.null()])).nullable().optional(),
+    view_options: z.record(z.string(), z.union([z.number(), z.boolean(), z.string(), z.null()])).nullable().optional(),
   })
   .passthrough();
 
