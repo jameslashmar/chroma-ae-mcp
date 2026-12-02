@@ -63,7 +63,7 @@ Several items come from [premiere-pro-mcp](https://github.com/leancoderkavy/prem
 - [ ] VoxMark through `ae_product_call` (transcribe, import and export SRT), to the same contract as Gulp.
 - [ ] Tool groups by name: `CHROMA_AE_MCP_TOOLSET=core,render,captions` and an explicit tool list, refusing unknown names at startup.
 - [ ] A render started inside AE that can be stopped, and a guard against long H.264 renders in AE (both seen in the 0.7.0 live check).
-- [ ] zod 4 (a high-severity zod 3 advisory), and the rest of the 0.7.0 live checklist.
+- [ ] The rest of the 0.7.0 live checklist.
 
 **0.10.0: delivery checks**
 - [ ] `ae_verify_render` compares sampled frames of the render with the comp (black or stale frames, lost alpha, gamma shifts, wrong output module).

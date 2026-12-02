@@ -1,6 +1,23 @@
 import { z } from "zod";
 
 /**
+ * The schema a value is checked against once its wrappers are taken off. Zod 4 has no ZodEffects: a refine stays on
+ * its schema, a transform is a pipe from the schema into a ZodTransform, and a preprocess is a pipe from a
+ * ZodTransform into the schema. The side that is a schema is the one a client fills in.
+ */
+function pipeSide(p: z.ZodPipe): z.ZodTypeAny {
+  const inner = p.def.in as z.ZodTypeAny;
+  return (inner instanceof z.ZodTransform ? p.def.out : inner) as z.ZodTypeAny;
+}
+
+/** The schema under any transforms and preprocesses (pipes); refinements need no unwrapping in Zod 4. */
+export function schemaUnderPipes(schema: z.ZodTypeAny): z.ZodTypeAny {
+  let s = schema;
+  for (let i = 0; i < 10 && s instanceof z.ZodPipe; i++) s = pipeSide(s);
+  return s;
+}
+
+/**
  * Converts a Zod schema into a JSON Schema object suitable for MCP `ListTools`.
  */
 export function zodToJsonSchema(schema: z.ZodTypeAny): {
@@ -9,17 +26,11 @@ export function zodToJsonSchema(schema: z.ZodTypeAny): {
   required?: string[];
 } {
   let current: z.ZodTypeAny = schema;
-  while (
-    current instanceof z.ZodEffects ||
-    current instanceof z.ZodDefault ||
-    current instanceof z.ZodOptional
-  ) {
-    if (current instanceof z.ZodEffects) {
-      current = current._def.schema;
-    } else if (current instanceof z.ZodDefault) {
-      current = current._def.innerType;
-    } else if (current instanceof z.ZodOptional) {
-      current = current._def.innerType;
+  while (current instanceof z.ZodPipe || current instanceof z.ZodDefault || current instanceof z.ZodOptional) {
+    if (current instanceof z.ZodPipe) {
+      current = pipeSide(current);
+    } else {
+      current = current.def.innerType as z.ZodTypeAny;
     }
   }
 
@@ -61,19 +72,15 @@ export function convertFieldSchema(schema: z.ZodTypeAny): {
   let current: z.ZodTypeAny = schema;
   let description: string | undefined = current.description;
 
-  while (
-    current instanceof z.ZodOptional ||
-    current instanceof z.ZodDefault ||
-    current instanceof z.ZodEffects
-  ) {
+  while (current instanceof z.ZodOptional || current instanceof z.ZodDefault || current instanceof z.ZodPipe) {
     if (!description && current.description) {
       description = current.description;
     }
     if (current instanceof z.ZodOptional || current instanceof z.ZodDefault) {
       isOptional = true;
-      current = current._def.innerType;
-    } else if (current instanceof z.ZodEffects) {
-      current = current._def.schema;
+      current = current.def.innerType as z.ZodTypeAny;
+    } else {
+      current = pipeSide(current);
     }
   }
 
@@ -90,9 +97,9 @@ export function convertFieldSchema(schema: z.ZodTypeAny): {
   } else if (current instanceof z.ZodBoolean) {
     propSchema = { type: "boolean" };
   } else if (current instanceof z.ZodEnum) {
-    propSchema = { type: "string", enum: current._def.values };
+    propSchema = { type: "string", enum: [...current.options] };
   } else if (current instanceof z.ZodArray) {
-    const elem = convertFieldSchema(current._def.type);
+    const elem = convertFieldSchema(current.element as z.ZodTypeAny);
     propSchema = { type: "array", items: elem.propSchema };
   } else if (current instanceof z.ZodObject) {
     propSchema = zodToJsonSchema(current);
