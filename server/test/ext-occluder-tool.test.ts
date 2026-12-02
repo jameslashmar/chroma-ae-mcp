@@ -26,6 +26,7 @@ import {
   type Sample,
 } from "../src/tools/ext/occluder.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
+import { AUTO_CHECKPOINT_TOOLS } from "../src/tools/ext/receipts.js";
 import type { Mat3, PlanarTrack } from "../src/tools/ext/planar-math.js";
 import { FakeLayer, FakeProject, loadHost, type FakeComp } from "./support/fake-ae.js";
 
@@ -668,6 +669,17 @@ describe("ae_occluder_matte", () => {
     expect(at(130, 90)).toBeLessThanOrEqual(3);
     expect(at(83, 47)).toBe(0);
     expect(r6.data[(5 * W + 5) * 4 + 3]).toBe(0);
+  });
+
+  it("copies the saved project before it writes, and ae_auto_checkpoint lists it", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    fs.writeFileSync(proj, "aep");
+    trackOf("trk_occ_test");
+    const out = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.checkpoint).toMatchObject({ status: "created" });
+    expect(path.basename(out.checkpoint.path)).toMatch(/_auto-ae_occluder_matte\.aep$/);
+    expect(AUTO_CHECKPOINT_TOOLS).toContain("ae_occluder_matte");
   });
 
   it("refuses when moving, fixed and reflections are all off", async () => {
