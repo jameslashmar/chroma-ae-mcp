@@ -225,7 +225,20 @@ async function photoshopFill(_ctx: ToolContext, args: AePhotoshopFillArgs): Prom
       const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
       ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
     } else {
-      ran = await run("osascript", ["-e", `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`], timeoutMs);
+      // AppleScript gives up on an app's reply after 2 minutes unless told otherwise (error -1712; Photoshop goes on
+      // filling): it waits as long as the call does, as the COM call on Windows does.
+      ran = await run(
+        "osascript",
+        [
+          "-e",
+          `with timeout of ${Math.ceil(args.timeout_seconds)} seconds`,
+          "-e",
+          `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`,
+          "-e",
+          "end timeout",
+        ],
+        timeoutMs
+      );
     }
     const seconds = r2((Date.now() - t0) / 1000);
     let done: { ok: boolean; error?: string; open_in_photoshop?: boolean; width?: number; height?: number; version?: string } | null = null;

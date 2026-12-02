@@ -331,4 +331,22 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
     // Throws (exit 1) on non-ASCII, ES5+ syntax, chained ternaries or reserved words.
     execFileSync(process.execPath, [path.resolve(__dirname, "../../scripts/lint-jsx.mjs"), jsx], { encoding: "utf8" });
   });
+
+  it("macOS: osascript waits as long as timeout_seconds, not AppleScript's own 2 minutes", async () => {
+    const dir = tempDir("chroma-ps-mac-");
+    const file = still(dir);
+    Object.defineProperty(process, "platform", { ...realPlatform, value: "darwin" });
+    const seen = drive(fakePhotoshop());
+    const res = await fill(file, { timeout_seconds: 300 });
+    expect(res.ok).toBe(true);
+    const osa = seen.find((c) => c[0] === "osascript") as string[];
+    expect(osa.slice(1)).toEqual([
+      "-e",
+      "with timeout of 300 seconds",
+      "-e",
+      expect.stringMatching(/^tell application id "com\.adobe\.Photoshop" to do javascript \(file \(POSIX file ".*fill\.jsx"\)\)$/),
+      "-e",
+      "end timeout",
+    ]);
+  });
 });
