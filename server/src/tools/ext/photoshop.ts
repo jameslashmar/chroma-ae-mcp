@@ -111,7 +111,18 @@ export function fillScript(job: { still: string; input: string; mask: string; ou
     JSON.stringify(s.split(path.sep).join("/")).replace(/[\u007f-￿]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return `#target photoshop
 (function () {
-  function str(s) { return '"' + String(s).split("\\\\").join("\\\\\\\\").split('"').join('\\\\"').split("\\n").join(" ") + '"'; }
+  // A JSON string. A control character (a CR or a TAB in an error text) becomes a space: raw, it breaks the JSON.
+  function str(s) {
+    s = String(s);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === "\\\\" || c === '"') out += "\\\\" + c;
+      else if (s.charCodeAt(i) < 32) out += " ";
+      else out += c;
+    }
+    return '"' + out + '"';
+  }
   var res = { ok: false, error: "", open: false };
   var prev = app.displayDialogs;
   app.displayDialogs = DialogModes.NO;

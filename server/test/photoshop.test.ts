@@ -291,6 +291,16 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
 
+  it("says why Photoshop failed even when its message holds a CR or a TAB", async () => {
+    const dir = tempDir("chroma-ps-cr-");
+    const file = still(dir);
+    drive(fakePhotoshop({ failFill: "General Photoshop error occurred.\r- The command \u201cFill\u201d is not currently available.\t" }));
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: false, error: "photoshop_failed" });
+    expect(res.message).toContain("The command \u201cFill\u201d is not currently available");
+    expect(firstByte(file)).toBe(60);
+  });
+
   it("paths outside ASCII (the still's folder, the temp folder) reach Photoshop intact, whatever code page it reads the script in", async () => {
     const tmp = tempDir("chroma-ps-\u0130\u015fler K\u0131\u015f-");
     const dir = tempDir("chroma-ps-\u00c7a\u011fr\u0131-");
