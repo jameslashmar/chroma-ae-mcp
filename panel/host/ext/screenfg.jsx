@@ -786,6 +786,11 @@
         madeLayers.push(wrapLayer);
         wrapLayer.name = n.wrap;
         wrapLayer.enabled = false;
+        // With "Create Layers at Composition Start Time" off, layers.add starts the layer at the CTI: the matte would
+        // be the KEY of seconds before, and none before the CTI. On the comp's own time, as KEY and AREA are.
+        wrapLayer.startTime = 0;
+        wrapLayer.inPoint = 0;
+        wrapLayer.outPoint = comp.duration;
 
         // The two wrap layers: copies of the insert (its pin and keys), blurred, through the WRAP matte.
         ins = layerById(comp, a.insert.id);

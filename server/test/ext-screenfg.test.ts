@@ -1090,6 +1090,22 @@ describe("screenfg.jsx", () => {
     expect(undo.begun).toBe(1);
   });
 
+  it("puts the WRAP layer on the comp's own time when layers are made at the current time (the preference off)", () => {
+    const s = fgScene();
+    const orig = s.comp.layers.add;
+    // "Create Layers at Composition Start Time" off, the CTI at 3 s: layers.add starts the layer there.
+    s.comp.layers.add = (...a: any[]) => {
+      const l = orig(...a);
+      l.startTime = 3;
+      l.inPoint = 3;
+      return l;
+    };
+    const { A } = s.hostLoad();
+    A.screenfgApply(buildArgs(s));
+    const wrap = s.comp.layer("Phone WRAP")!;
+    expect([wrap.startTime, wrap.inPoint, wrap.outPoint]).toEqual([0, 0, s.comp.duration]);
+  });
+
   it("refuses a parented or 3D plate or insert before writing: its copy in the KEY or AREA precomp would sit off it", () => {
     const s = fgScene();
     const { A, undo } = s.hostLoad();
