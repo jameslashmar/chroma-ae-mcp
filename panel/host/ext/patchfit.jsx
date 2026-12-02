@@ -631,14 +631,18 @@
     return out;
   }
 
-  // args: { comp_id, layer: selector, hide_layers?: [selector] }. Changes nothing.
+  // args: { comp_id, layer?: selector, hide_layers?: [selector] }. Changes nothing. Without a layer (a run over the
+  // comp itself, ae_segment) every layer that is on makes the plate except hide_layers, and layer is null.
   A.patchfitInfo = function (args) {
     var comp = requireComp(args.comp_id);
-    var layer = findLayer(comp, args.layer);
+    var layer = null;
     var hidden = {};
     var hideList = [];
     var i;
-    hidden[layer.index] = true;
+    if (args.layer !== undefined && args.layer !== null) {
+      layer = findLayer(comp, args.layer);
+      hidden[layer.index] = true;
+    }
     if (isArr(args.hide_layers)) {
       for (i = 0; i < args.hide_layers.length && i < MAX_LIST; i++) {
         var h = findLayer(comp, args.hide_layers[i]);
@@ -659,7 +663,9 @@
         show.push({ index: i, id: l.id });
       }
     }
-    return { comp: compBrief(comp), layer: layerDetail(layer), hidden: hideList, show: show, show_truncated: showTruncated, total_layers: comp.numLayers };
+    var detail = null;
+    if (layer !== null) detail = layerDetail(layer);
+    return { comp: compBrief(comp), layer: detail, hidden: hideList, show: show, show_truncated: showTruncated, total_layers: comp.numLayers };
   };
 
   // ---------- reading an effect ----------
