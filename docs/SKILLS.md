@@ -1,6 +1,6 @@
 # Skills over MCP
 
-The MCP serves six Agent Skills as MCP skills, plus any installed Chroma product's own skills (see Product skills below), using the official Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client that supports the extension lists them, loads them and reads their files. Claude Code does this (in public beta, on the setups listed below), so each skill shows up as a slash command.
+The MCP serves seven Agent Skills as MCP skills, plus any installed Chroma product's own skills (see Product skills below), using the official Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client that supports the extension lists them, loads them and reads their files. Claude Code does this (in public beta, on the setups listed below), so each skill shows up as a slash command.
 
 This needs MCP revision 2026-07-28 or later. Clients on the older revisions do not see the skills (see below).
 
@@ -14,6 +14,7 @@ This needs MCP revision 2026-07-28 or later. Clients on the older revisions do n
 | `ae-live-session` | `server/guidance/ae-live-session/` | Working in After Effects beside a person editing live: inspect first, checkpoints, idempotency keys, busy and Stop, popups, renders, saving |
 | `ae-fonts` | `server/guidance/ae-fonts/` | The `ae_fonts` tool, missing-font substitution, and the "Unknown BIB Error. cannot access font" and "ATM Parse Error" warnings |
 | `ae-segmentation` | `server/guidance/ae-segmentation/` | Keeping a hand or a person in front of a replaced surface without asking for roto: `ae_segment` (SAM 2.1 on this machine), the one-time runtime install, prompts, the review sheet and corrective prompts, the SEG layer as a track holdout and for `ae_occluder_matte`, and the limits of a raw SEG matte |
+| `ae-rig-effects` | `server/guidance/ae-rig-effects/` | Custom effects (pseudo effects) for rigs: building one, converting loose Expression Controls into one, layout, ranges, saving, and the `ae_rig_effect` tool |
 
 The skill text is compiled into the server (`server/src/guidance/content.generated.ts`). Nothing is read from disk at run time, so a new panel version brings new skill text with no change on the client.
 
@@ -23,7 +24,7 @@ The first two skills were already served as MCP prompts and resources. The four 
 
 - Claude Code 2.1.331 or later is needed. Skills over MCP are in public beta.
 - The server must be on revision 2026-07-28 or later, over HTTP or stdio.
-- With the server registered as `chroma-ae` (the panel's **Copy setup command** does that), the skills appear as `/chroma-ae:chroma-motion-director`, `/chroma-ae:captions`, `/chroma-ae:ae-extendscript`, `/chroma-ae:ae-live-session`, `/chroma-ae:ae-fonts` and `/chroma-ae:ae-segmentation`.
+- With the server registered as `chroma-ae` (the panel's **Copy setup command** does that), the skills appear as `/chroma-ae:chroma-motion-director`, `/chroma-ae:captions`, `/chroma-ae:ae-extendscript`, `/chroma-ae:ae-live-session`, `/chroma-ae:ae-fonts`, `/chroma-ae:ae-segmentation` and `/chroma-ae:ae-rig-effects`.
 - Type `/` or run `/skills` to see them. Claude can also load a skill on its own when the task matches the skill's description.
 - In auto mode Claude Code loads skills without a prompt. In manual mode it asks. "Allow this version" lasts until the skill's files change.
 - A server can offer at most 100 skills.
@@ -73,13 +74,13 @@ There are no sessions. The toolset still comes from the `X-Chroma-Toolset` heade
 
 ## Product skills
 
-An installed Chroma product (Gulp, then VoxMark) can ship its own skills. They are served next to the six above, under the same rule: MCP revision 2026-07-28 only, so older revisions do not get them.
+An installed Chroma product (Gulp, then VoxMark) can ship its own skills. They are served next to the seven above, under the same rule: MCP revision 2026-07-28 only, so older revisions do not get them.
 
 - A product's skills are `mcp/skills/<folder>/SKILL.md` in its extension folder. The folder name does not matter; the skill is served under its frontmatter name.
 - Each name starts with the product's skill prefix, the product name with `_` turned into `-`. Gulp's `gulp-import-shot` is shown in Claude Code as `/chroma-ae:gulp-import-shot`.
 - The frontmatter rules are the same as above. Only `.md` files are served: `SKILL.md` and anything under its folder, such as `references/*.md`.
 - Digests and sizes are computed when the files are read. They are read again when the product's manifest or skill files change, or with `ae_products { rescan: true }`.
-- Limits: 2 MiB per file, 512 files and 16 MiB per skill, and 100 skills per server including these six.
+- Limits: 2 MiB per file, 512 files and 16 MiB per skill, and 100 skills per server including these seven.
 - Answers that include product skills carry a shorter `ttlMs` (10000), because a product can change while After Effects runs.
 
 The full contract, including the manifest, is in [PRODUCT-AUTOMATION.md](PRODUCT-AUTOMATION.md).
