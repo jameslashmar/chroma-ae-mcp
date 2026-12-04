@@ -7,7 +7,7 @@ import { ALL_TOOLS } from "../src/tools/registry.js";
 // missing from the automatic checkpoints.
 const READS = [
   "ae_annotate_frame", "ae_get_comp_settings", "ae_preflight", "ae_session_changes",
-  "ae_captions_plan", "ae_captions_read", "ae_transcribe", "ae_captions_export", "ae_captions_qa", "ae_rig_list", "ae_expr_recipes", "ae_measure_text", "ae_get_time_remap",
+  "ae_captions_plan", "ae_captions_read", "ae_transcribe", "ae_captions_export", "ae_captions_qa", "ae_rig_list", "ae_rig_effect_read", "ae_expr_recipes", "ae_measure_text", "ae_get_time_remap",
   "ae_scene_3d_report", "ae_explain_layer", "ae_describe_comp", "ae_get_footage_interpretation", "ae_path_read",
   "ae_memory_status",
   "ae_render_queue_inspect",
@@ -33,6 +33,7 @@ const WRITES_WITH_CHECKPOINT = [
   "ae_layer_ops", "ae_comp_settings",
   "ae_captions",
   "ae_rig_add_controls",
+  "ae_rig_effect_build", "ae_rig_effect_convert",
   "ae_rig_link",
   "ae_rig_unlink",
   "ae_rig_rename",

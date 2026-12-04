@@ -97,9 +97,10 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     ],
   },
   rig_paths: {
-    blurb: "Rigs and controls, shape and mask paths, expression recipes, Essential Graphics, .mogrt.",
+    blurb: "Rigs, custom effects, shape and mask paths, expression recipes, Essential Graphics, .mogrt.",
     tools: [
-      "ae_rig_add_controls", "ae_rig_link", "ae_rig_unlink", "ae_rig_rename", "ae_rig_list", "ae_path_read",
+      "ae_rig_add_controls", "ae_rig_link", "ae_rig_unlink", "ae_rig_rename", "ae_rig_list",
+      "ae_rig_effect_build", "ae_rig_effect_convert", "ae_rig_effect_read", "ae_path_read",
       "ae_path_write", "ae_path_operator", "ae_path_link", "ae_path_connector", "ae_get_essential_graphics",
       "ae_set_essential_graphics", "ae_export_mogrt", "ae_expr_recipes", "ae_expr_recipe",
     ],
@@ -187,6 +188,9 @@ export function groupOf(toolName: string): string | undefined {
 export const SEARCH_HINTS: Record<string, string> = {
   ae_cryptomatte_list: "cryptomatte crypto matte id mask object material asset exr render pass aov names manifest redshift arnold vray octane cinema 4d blender",
   ae_cryptomatte_select: "cryptomatte crypto matte id mask select isolate object material asset exr render pass aov matte only holdout cut out redshift arnold vray octane",
+  ae_rig_effect_build: "custom effect pseudo effect build effect controls groups sections folding organise organize controls one effect sliders checkbox dropdown popup ffx preset rig controller null",
+  ae_rig_effect_convert: "custom effect pseudo effect convert loose expression controls organise organize controls into one effect groups sections tidy effect controls panel rewrite expressions",
+  ae_rig_effect_read: "custom effect pseudo effect read ffx preset saved effects list",
   ae_matte_check: "matte alpha key roto check holes garbage specks veil edge width chatter flicker clean key quality",
   ae_color_match_element: "colour color match element cg render keyed person to plate levels black white gamma shadow highlight integrate comp",
   ae_camera_solve_check: "3d camera tracker solve check reprojection error sliding nulls stick matchmove camera track quality mocha synthEyes",

@@ -70,8 +70,10 @@ export class Shape {
 /** ExtendScript's File, looking at the real disk. */
 export class FakeFile {
   constructor(public fsName: string) {}
+  /** Paths that count as existing without touching the disk (tests of presets). */
+  static virtual = new Set<string>();
   get exists() {
-    return fs.existsSync(this.fsName);
+    return FakeFile.virtual.has(this.fsName) || fs.existsSync(this.fsName);
   }
 }
 
@@ -107,6 +109,9 @@ interface Key {
   spatialContinuous?: boolean;
   inTangent?: number[];
   outTangent?: number[];
+  /** Temporal Continuous and Auto Bezier, per key. */
+  tc?: boolean;
+  tab?: boolean;
 }
 
 /**
@@ -290,11 +295,17 @@ export class FakeProperty {
     this.k(i).inTangent = local(inT) as number[];
     this.k(i).outTangent = local(outT ?? inT) as number[];
   }
-  keyTemporalContinuous() {
-    return false;
+  keyTemporalContinuous(i?: number) {
+    return (i ? this.k(i).tc : undefined) ?? false;
   }
-  keyTemporalAutoBezier() {
-    return false;
+  keyTemporalAutoBezier(i?: number) {
+    return (i ? this.k(i).tab : undefined) ?? false;
+  }
+  setTemporalContinuousAtKey(i: number, on: boolean) {
+    this.k(i).tc = on;
+  }
+  setTemporalAutoBezierAtKey(i: number, on: boolean) {
+    this.k(i).tab = on;
   }
   keyInSpatialTangent(i?: number) {
     return i === undefined ? [0, 0, 0] : (this.k(i).inTangent ?? [0, 0, 0]);
@@ -477,6 +488,13 @@ export class FakeLayer {
   hasAudio = false;
   audioEnabled = true;
   locked = false;
+  /** Layer.selected: applyPreset acts on the selected layers. Kept in _sel, the field ext-view.test's prototype patch uses too. */
+  get selected(): boolean {
+    return (this as unknown as { _sel?: boolean })._sel === true;
+  }
+  set selected(v: boolean) {
+    (this as unknown as { _sel?: boolean })._sel = v;
+  }
   label = 0;
   source: unknown = null;
   lightType: number | undefined;
@@ -522,6 +540,20 @@ export class FakeLayer {
     };
     clockAll(this.group);
     this.bindMattes();
+  }
+  /**
+   * Layer.applyPreset: acts on the comp's selected layers, or on a new solid when none is selected,
+   * as AE does. What it adds comes from `project.presets[file.fsName]` (see PresetDef).
+   */
+  applyPreset(file: FakeFile) {
+    const def = this.comp.project.presets[file.fsName];
+    if (!def) throw new Error("Unable to apply the preset");
+    let targets = this.comp.stack.filter((l) => l.selected);
+    if (!targets.length) {
+      const solid = this.comp.layers.addSolid([0.5, 0.5, 0.5], "Pale Gray Solid 1", this.comp.width, this.comp.height, 1) as FakeLayer;
+      targets = [solid];
+    }
+    for (const t of targets) addPresetEffect(t, def);
   }
   private bindMattes() {
     if (this.comp.modernMattes) {
@@ -657,6 +689,54 @@ export class FakeLayer {
   remove() {
     this.comp.stack = this.comp.stack.filter((l) => l !== this);
   }
+}
+
+/** What a fake preset adds to a layer: one effect with these parameters, in order (index 1...). */
+export interface PresetDef {
+  match_name: string;
+  /** The instance name AE gives it (default: name). */
+  instance_name?: string;
+  name?: string;
+  /** Added to every parameter's property index, to simulate a listing that disagrees with the plan. */
+  index_offset?: number;
+  /** Add this many extra effects too. */
+  extra_effects?: number;
+  /** Put the effect at this 1-based position instead of last. */
+  insert_at?: number;
+  params: Array<{ name: string; match_name: string; type: number; value: unknown; spatial?: boolean; can_vary?: boolean }>;
+}
+
+function addPresetEffect(layer: FakeLayer, def: PresetDef) {
+  const par = layer.group.property("ADBE Effect Parade") as FakeGroup;
+  const make = (mn: string, name: string, params: PresetDef["params"], offset: number) => {
+    const kids: Array<FakeProperty | FakeGroup> = params.map((q) => {
+      const p = new FakeProperty(q.name, q.match_name, q.type, q.value, q.spatial === true);
+      if (q.can_vary === false) p.canVaryOverTime = false;
+      p.clock = () => layer.comp.time;
+      return p;
+    });
+    kids.push(new FakeGroup("Compositing Options", "ADBE Effect Built In Params", []));
+    const g = new FakeGroup(name, mn, kids);
+    kids.forEach((k, i) => {
+      if (k instanceof FakeProperty) Object.defineProperty(k, "propertyIndex", { configurable: true, get: () => i + 1 + offset });
+    });
+    Object.defineProperty(g, "propertyIndex", { configurable: true, get: () => par.props.indexOf(g) + 1 });
+    // PropertyBase.moveTo, on this effect only: other tests rely on the plain fake having none.
+    Object.assign(g, {
+      moveTo(index: number) {
+        if (index < 1 || index > par.props.length) throw new Error("moveTo: bad index");
+        par.props = par.props.filter((x) => x !== g);
+        par.props.splice(index - 1, 0, g);
+      },
+    });
+    g.parentProperty = par;
+    if (at !== undefined) par.props.splice(at - 1, 0, g);
+    else par.props.push(g);
+  };
+  let at: number | undefined = def.insert_at;
+  make(def.match_name, def.instance_name ?? def.name ?? "Custom", def.params, def.index_offset ?? 0);
+  at = undefined;
+  for (let i = 0; i < (def.extra_effects ?? 0); i++) make(`Extra/${i}`, `Extra ${i}`, [], 0);
 }
 
 export class FakeComp extends CompItem {
@@ -855,6 +935,8 @@ export class FakeProject {
   /** Layers precomposed away and properties held across a sibling's removal throw "Object is invalid", as AE's do. Off by default. */
   strictRefs = false;
   renderQueue = makeRenderQueue();
+  /** Presets Layer.applyPreset knows, by file path (also add the path to FakeFile.virtual). */
+  presets: Record<string, PresetDef> = {};
   /** app.project.items: only addComp (name, w, h, pixel aspect, duration, frame rate). */
   items = {
     addComp: (name: string, w: number, h: number, _pa: number, dur: number, fps: number) => {

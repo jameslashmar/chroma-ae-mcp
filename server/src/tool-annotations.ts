@@ -65,6 +65,7 @@ const ADDITIVE = new Set([
   "ae_build_from_data",
   "ae_reframe",
   "ae_rig_add_controls",
+  "ae_rig_effect_build",
   "ae_camera_rig",
   "ae_text_backdrop",
   "ae_text_animator",
