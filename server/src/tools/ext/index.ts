@@ -3,6 +3,7 @@ import { captionsTools } from "./captions.js";
 import { transcribeTools } from "./transcribe.js";
 import { captionsioTools } from "./captionsio.js";
 import { rigTools } from "./rig.js";
+import { rigEffectTools } from "./rigeffect.js";
 import { fittextTools } from "./fittext.js";
 import { staggerTools } from "./stagger.js";
 import { timeremapTools } from "./timeremap.js";
@@ -128,6 +129,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...transcribeTools,
   ...captionsioTools,
   ...rigTools,
+  ...rigEffectTools,
   ...fittextTools,
   ...staggerTools,
   ...timeremapTools,

@@ -17,6 +17,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { chunk, oneEffectPreset, utf8Text } from "./ffx-writer.js";
 
 // ---------- MurmurHash3 (x86, 32 bit) ----------
 
@@ -474,27 +475,10 @@ export function writeRiff(nodes: RiffNode[]): Buffer {
   return Buffer.concat(parts);
 }
 
-const chunk = (id: string, data: Buffer): RiffNode => ({ id, data });
-const list = (type: string, children: RiffNode[]): RiffNode => ({ id: "LIST", type, children });
-const u32 = (v: number) => {
-  const b = Buffer.alloc(4);
-  b.writeUInt32BE(v >>> 0, 0);
-  return b;
-};
-const matchNameBytes = (s: string) => {
-  const b = Buffer.alloc(40);
-  b.write(s, 0, "latin1");
-  return b;
-};
-const utf8Chunk = (s: string) => {
-  const d = Buffer.from(s, "utf8");
-  return Buffer.concat([Buffer.from("Utf8", "latin1"), u32(d.length), d]);
-};
-
-// The preset container's head and beso blocks, as AE writes them in its own presets (After Effects 2026,
-// Presets/Image - Utilities/Magnify & Preserve Alpha.ffx): format version 0x5f, strings in Utf8 chunks.
+// The preset's head block, as AE writes it in its own presets (After Effects 2026,
+// Presets/Image - Utilities/Magnify & Preserve Alpha.ffx): format version 0x5f. The rest of the
+// container is ffx-writer.ts's.
 const FFX_HEAD = Buffer.from("000000030000005f0000000500000000", "hex");
-const FFX_BESO = Buffer.from("00000001000000010000000000005da8001df8520000000007800438078004383ff00000000000003ff000000000000000000000ffffffff", "hex");
 
 // The Cryptomatte effect's parameter block (LIST sspc) as After Effects 26.2 saves it on a layer, with the
 // plug-in's empty custom data in it. Measured, not documented: a project saved with the effect applied.
@@ -539,16 +523,7 @@ export function cryptomatteFfx(arb: Buffer): Buffer {
   if (!("children" in sspc) || sspc.type !== "sspc") throw new Error("Cryptomatte template is not an sspc block");
   visit([sspc], false);
   if (replaced !== 1) throw new Error(`Cryptomatte template has ${replaced} custom data values, expected 1`);
-  const FF = Buffer.from("ffffffff", "hex");
-  const besc = list("besc", [
-    chunk("beso", FFX_BESO),
-    list("tdsp", [chunk("tdot", FF), chunk("tdpl", u32(2)), list("tdsi", [chunk("tdix", FF), chunk("tdmn", matchNameBytes("ADBE Effect Parade"))]), list("tdsi", [chunk("tdix", u32(0)), chunk("tdmn", matchNameBytes(CRYPTOMATTE_MATCH_NAME))])]),
-    chunk("tdsn", utf8Chunk("Cryptomatte")),
-    list("tdsp", [chunk("tdot", FF), chunk("tdpl", u32(1)), list("tdsi", [chunk("tdix", FF), chunk("tdmn", matchNameBytes("ADBE End of path sentinel"))])]),
-    sspc,
-  ]);
-  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), writeRiff([chunk("head", FFX_HEAD), besc])]);
-  return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
+  return oneEffectPreset({ head: FFX_HEAD, matchName: CRYPTOMATTE_MATCH_NAME, tdsn: chunk("tdsn", utf8Text("Cryptomatte")), sspc: writeRiff([sspc]) });
 }
 
 /** The custom data inside a preset made by cryptomatteFfx (for checks). */

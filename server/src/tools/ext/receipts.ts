@@ -560,6 +560,8 @@ export const AUTO_CHECKPOINT_TOOLS = [
   "ae_comp_settings",
   "ae_captions",
   "ae_rig_add_controls",
+  "ae_rig_effect_build",
+  "ae_rig_effect_convert",
   "ae_rig_link",
   "ae_rig_unlink",
   "ae_rig_rename",
