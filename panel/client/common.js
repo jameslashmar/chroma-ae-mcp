@@ -688,7 +688,18 @@
   // try/catch so one file that fails to parse cannot stop the files after it. The result
   // is "<aeVersion>|ok" and, when ext files failed, "<aeVersion>|ok|<records>" where each
   // record is "file<TAB>line<TAB>message" and records are joined with a newline.
-  function buildBootScript(coreJsxPath, extDirJsx, extFiles) {
+  //
+  // ExtendScript's globals outlive a reload of the service page, so __chromaAe from an
+  // earlier boot can still be there. The ext files are evaluated on every boot; core.jsx is
+  // evaluated again when coreStamp (see coreJsxStamp) differs from the stamp of the copy that
+  // was loaded, so a panel reload or update picks up a changed core.jsx. The boot clears
+  // __chromaAe first, because core.jsx returns early when a loaded copy is there; the ext
+  // files that follow attach to the new object. If the new core.jsx throws, the old object is
+  // put back and the error is rethrown (the boot fails, as a broken core.jsx always did). With
+  // no stamp (null), core.jsx is evaluated only when __chromaAe is missing.
+  function buildBootScript(coreJsxPath, extDirJsx, extFiles, coreStamp) {
+    var stamp = null;
+    if (typeof coreStamp === "string" && coreStamp) stamp = coreStamp;
     var loads = (extFiles || []).map(function (n) {
       return (
         "try{$.evalFile(" + JSON.stringify(path.join(extDirJsx, n)) + ");}catch(e){" +
@@ -699,8 +710,13 @@
     return (
       "(function(){" +
       "var __f=[];" +
-      "if(typeof __chromaAe==='undefined'||!__chromaAe){" +
-      "$.evalFile(" + JSON.stringify(coreJsxPath) + ");" +
+      "var __s=" + JSON.stringify(stamp) + ";" +
+      "var __o=null;" +
+      "if(typeof __chromaAe==='undefined'||!__chromaAe||(__s!==null&&__chromaAe.__coreStamp!==__s)){" +
+      "if(typeof __chromaAe!=='undefined'&&__chromaAe){__o=__chromaAe;$.global.__chromaAe=null;}" +
+      "try{$.evalFile(" + JSON.stringify(coreJsxPath) + ");}" +
+      "catch(e){if(__o){$.global.__chromaAe=__o;}throw e;}" +
+      "if(__s!==null&&typeof __chromaAe==='object'&&__chromaAe){__chromaAe.__coreStamp=__s;}" +
       "}" +
       loads +
       "if(typeof __chromaAe==='object'&&__chromaAe){" +
@@ -709,6 +725,22 @@
       "return 'missing';" +
       "})()"
     );
+  }
+
+  // The stamp of core.jsx on disk for buildBootScript: "<size>:<mtime in ms>". Null when the
+  // file cannot be stat'ed; the boot then loads core.jsx only when __chromaAe is missing.
+  function coreJsxStamp(coreJsxPath, fsImpl) {
+    try {
+      var st = (fsImpl || fs).statSync(coreJsxPath);
+      var ms = st.mtimeMs;
+      if (typeof ms !== "number" && st.mtime && typeof st.mtime.getTime === "function") {
+        ms = st.mtime.getTime();
+      }
+      if (typeof ms !== "number" || !isFinite(ms) || typeof st.size !== "number") return null;
+      return String(st.size) + ":" + String(Math.floor(ms));
+    } catch (e) {
+      return null;
+    }
   }
 
   // Parses the boot script result. Returns null when core did not load, otherwise
@@ -939,6 +971,7 @@
     aeLabelFromVersion: aeLabelFromVersion,
     buildInstanceInfo: buildInstanceInfo,
     buildBootScript: buildBootScript,
+    coreJsxStamp: coreJsxStamp,
     parseBootResult: parseBootResult
   };
 
