@@ -12,7 +12,8 @@
  *   files that arrive, through the same guarded, checkpointed write
  *
  * Files still being written (changed in the last 2 s; sequences 10 s) wait for the next look.
- * Footage colour profiles are not scriptable, so there is no colour setting.
+ * Footage colour profiles are not scriptable, so there is no colour setting; an import that
+ * includes EXR/HDR files carries `colour` warnings from a read-only look at the project.
  */
 
 import * as fs from "node:fs";
@@ -43,7 +44,9 @@ import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, type ToolContext, type ToolDefinition } from "../common.js";
 import { autoCheckpoint, verifyTargetGuard } from "../mutate.js";
 import { readAfterWrite } from "../read-back.js";
+import { colourState, colourWarnings, isSceneLinearFile, loadOcioRules } from "./colour-state.js";
 import { InterpretSettingsSchema, interpretMismatches, type InterpretRead } from "./interpret.js";
+import type { ProjectSettingsInfo } from "./projectsettings.js";
 
 export const SETTLE_MS = 2000;
 /** The settle time the tool and the watcher use. Production keeps SETTLE_MS; a test that must age files past it sets a short one. */
@@ -160,6 +163,36 @@ async function readFootagePaths(ctx: ToolContext, label: string, toolName: strin
     toolName,
   });
   return res.result;
+}
+
+/**
+ * Read-only colour check for an import that includes EXR/HDR files: one extra evalScript, and
+ * nothing when no file is scene-linear. A failed read is reported, never thrown.
+ */
+async function colourFor(ctx: ToolContext, files: string[]): Promise<{ colour: Record<string, unknown> } | null> {
+  if (!files.some(isSceneLinearFile)) return null;
+  try {
+    const res = await ctx.bridge.evalRaw<ProjectSettingsInfo>({
+      id: `${ctx.bridge.newOpId()}_colour`,
+      script: buildJsxCall("projectsettingsRead", {}),
+      label: "ae_import_assets (colour state)",
+      mutates: false,
+      toolName: "ae_import_assets",
+    });
+    const state = colourState(res.result);
+    const warnings = colourWarnings(state, loadOcioRules(state.ocio_config_path), files);
+    return {
+      colour: {
+        engine: state.engine,
+        ...(state.ocio_config ? { ocio_config: state.ocio_config } : {}),
+        working_space: state.working_space,
+        bits_per_channel: state.bits_per_channel,
+        warnings,
+      },
+    };
+  } catch (err) {
+    return { colour: { error: `The colour state could not be read: ${err instanceof Error ? err.message : String(err)}` } };
+  }
 }
 
 function plan(c: AssetCandidate) {
@@ -434,7 +467,7 @@ export const assetsTools: ToolDefinition<any>[] = [
     description:
       `Import staged assets: files in the asset folder (${DEFAULT_ASSET_FOLDER}/ in the open .aep's folder unless \`folder\` says otherwise), or exactly the files in \`paths\`, that are not in the project yet go into the ${DEFAULT_ASSET_BIN} bin (\`bin\`, or an existing project folder by \`target_folder_id\`), with subfolders mirrored and numbered stills (shot_0001.png ...; at least 3 frames, 3-7 digits, not v002-style versions) as one sequence, which waits until 10 s after its newest frame so a render in progress is not imported half-done. ` +
       "Save generated or delivered files (images, renders, voice-overs) there, then call this; files already in the project are skipped, and files still being written wait. " +
-      "`interpret` (alpha, field separation, pulldown, conform_frame_rate, loop, pixel_aspect) and `rules` (by name pattern, extension, sequence or subfolder) set each file's interpretation in the same undo step: a setting a file can't take (alpha on a file without alpha, a frame rate on a still) is skipped and listed on its row, and a failed interpretation never fails the import. Footage colour profiles are not scriptable; the project's working space is in ae_project_settings. " +
+      "`interpret` (alpha, field separation, pulldown, conform_frame_rate, loop, pixel_aspect) and `rules` (by name pattern, extension, sequence or subfolder) set each file's interpretation in the same undo step: a setting a file can't take (alpha on a file without alpha, a frame rate on a still) is skipped and listed on its row, and a failed interpretation never fails the import. Footage colour profiles are not scriptable; the project's working space is in ae_project_settings, and an import with EXR/HDR files carries `colour` warnings. " +
       "More than 200 new files (frames of a sequence count as one) are refused with a report: use a subfolder as `folder`, or `paths`. A tree with more than 100000 importable files is cut by the scan; the folders it cut are left out and listed under incomplete_folders. `max_seconds` (default 45) is checked between files: a long batch stops there, may be two undo steps, and lists the rest under not_attempted_paths; call again to continue (imported files are skipped). A file that throws is listed under failed with its stage (import or interpret) and the files before it stay imported in the same undo step. The lists are capped at 100 rows with totals. A sequence with frames missing between its first and last frame is left out and listed under missing_frames with the ranges, because After Effects would stop the import with a modal warning (missing_frames: \"import\" imports it anyway). After Effects dialogs are never suppressed: read them with ae_dialogs. " +
       `\`watch: true\` turns on auto-import: files that arrive in ${DEFAULT_ASSET_FOLDER}/ in the folder of whichever project is open are imported within seconds, until \`watch: false\` (turn it on only when the user wants it; it imports without interpretation). ` +
       "The import is one undo group guarded by `expect`, with an auto checkpoint, and the bin and each applied setting are read back in separate evalScripts. " +
@@ -564,6 +597,7 @@ export const assetsTools: ToolDefinition<any>[] = [
           ? { missing_frames_note: `${importedGapped.length} sequence(s) with missing frames are imported: After Effects shows an "is missing N frames" warning for each, and the import waits until it is answered. Read it with ae_dialogs.` }
           : {}),
       };
+      const colourOut = await colourFor(ctx, fresh.map((c) => c.path));
       if (args.dry_run || fresh.length === 0) {
         const empty = shapeImportResult({ requested: fresh.length + scanFailed.length, imported: [], failed: scanFailed, skipped_existing: already.length, still_writing: settling.length });
         return {
@@ -576,6 +610,7 @@ export const assetsTools: ToolDefinition<any>[] = [
           ...(fresh.length > MAX_IMPORT ? { over_limit: `${fresh.length} new files; a real import takes up to ${MAX_IMPORT} a call.` } : {}),
           imported: [],
           failed: scanFailed,
+          ...(colourOut ?? {}),
         };
       }
       if (fresh.length > MAX_IMPORT) {
@@ -611,6 +646,7 @@ export const assetsTools: ToolDefinition<any>[] = [
           : {}),
         checkpoint: res.checkpoint,
         receipt: res.receipt,
+        ...(colourOut ?? {}),
       };
     },
   },

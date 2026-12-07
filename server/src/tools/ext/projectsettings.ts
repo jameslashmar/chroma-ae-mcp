@@ -20,6 +20,7 @@
 import { z } from "zod";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { colourState, loadOcioRules } from "./colour-state.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 // ---------- read shape ----------
@@ -45,6 +46,8 @@ export interface ProjectSettingsInfo {
   list_color_profiles_truncated?: boolean;
   available_gpu_types: string[];
   probed: { found: Record<string, unknown>; not_found: string[] };
+  /** The active OCIO config file, when the host could resolve it (read only; absent otherwise). */
+  ocio_config_path?: string;
   /** Members this AE build did not let the host read (older AE, or a member that does not exist). */
   unreadable: string[];
   ae_version?: string;
@@ -288,7 +291,14 @@ async function readSettings(ctx: ToolContext) {
     {},
     { label: "ae_project_settings (read)", mutates: false, toolName: "ae_project_settings" }
   );
-  return { ok: true, ...res.result };
+  // Read only: the colour management state, and the OCIO config's file rules when the config is a small file Node can read.
+  const rules = loadOcioRules(res.result?.ocio_config_path);
+  return {
+    ok: true,
+    ...res.result,
+    colour: colourState(res.result),
+    ...(rules ? { ocio_file_rules: rules } : {}),
+  };
 }
 
 async function writeSettings(args: Args, ctx: ToolContext) {
@@ -381,7 +391,7 @@ export const projectsettingsTools: ToolDefinition<any>[] = [
     description:
       "Read or change the project's own settings (Project Settings dialog). Without `set` it only reads: bit depth, working colour space plus every profile string AE offers (list_color_profiles), working gamma (2.2 or 2.4, ignored once a working space is set), linear blending, " +
       "linearize working space and compensate for scene-referred profiles (AE 16.0+), expression engine, time display type, frame counting (start_0 / start_1 / timecode_conversion), display start frame, feet+frames, footage timecode start, transparency grid thumbnails, " +
-      "and GPU acceleration with the types this machine offers (available_gpu_types). `probed` lists colour-management members (OCIO, ACES, display colour space, LUT interpolation) found or not found on this build; they are not documented, so none is assumed to exist. " +
+      "and GPU acceleration with the types this machine offers (available_gpu_types). `probed` lists colour-management members (OCIO, ACES, display colour space, LUT interpolation) found or not found on this build; they are not documented, so none is assumed to exist. The read also returns `colour` (engine ocio/adobe/off/unknown, never guessed) and, for an OCIO config it can read, `ocio_file_rules`; the colour space of footage is not scriptable. " +
       "With `set` ({ bits_per_channel, working_space, expression_engine, ... }) it changes them in one undo group, checkpointing first because some settings may not be undoable. " +
       "Every value is checked before After Effects is touched: working_space must match a listed profile exactly, working_gamma only 2.2 or 2.4 and only with working_space '', gpu_accel_type must be available here, and a member this AE version lacks is reported instead of guessed. " +
       "frames_count_type 'timecode_conversion' resets display_start_frame (reported). After an expression_engine switch the result lists NEW expression errors in the project's comps. The read-back (a separate evalScript) checks each setting and lists side effects. " +

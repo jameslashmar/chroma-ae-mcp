@@ -290,7 +290,7 @@ export const CORE_DESCRIPTION_OVERRIDES: Record<string, string> = {
   ae_import_footage:
     "Import footage files or an image sequence (PSD/AI as a comp, or a whole project, via import_as) into the project and an optional folder, guarded by `expect`; returns the new item_ids. Many files go through ae_import_assets. Importing may raise dialogs: they are never suppressed, read them with ae_dialogs.",
   ae_import_assets:
-    "Batch import: scan a folder or pass `paths`, set interpretation with a shared `interpret` and per-pattern `rules`, all in one undo step, dry run first. Sequences count as one item; files already in the project are skipped; `max_seconds` stops a long batch and lists the rest. Guarded by `expect`. Without this tool a model imports one file at a time with ae_import_footage.",
+    "Batch import: scan a folder or pass `paths`, set interpretation with a shared `interpret` and per-pattern `rules`, all in one undo step, dry run first. Sequences count as one item; files already in the project are skipped; `max_seconds` stops a long batch and lists the rest. EXR/HDR files add `colour` warnings. Guarded by `expect`. Without this tool a model imports one file at a time with ae_import_footage.",
   ae_snapshot_frame:
     "Render one frame of a comp to a PNG under the data dir's frames folder and return its path (`scale` or `max_size` to shrink). The file is checked fresh; `stale_frame` means After Effects returned an old frame. `save_to` with `frames` or `times` keeps full-size frames in a folder.",
   ae_render_queue_edit:

@@ -5,7 +5,8 @@
 //   profiles AE offers), gamma, linear blending, expression engine, time display,
 //   frame counting, display start frame, feet+frames, footage timecode start,
 //   transparency grid thumbnails, GPU acceleration (and the types this machine
-//   offers), plus a probe for colour-management members the Guide does not list
+//   offers), plus a probe for colour-management members the Guide does not list,
+//   and ocio_config_path (the active OCIO config's file, when it can be found; read only)
 // - projectsettingsApply (guarded write): sets any of them in one undo group
 //
 // Rules:
@@ -318,6 +319,112 @@
     return { values: cur, unreadable: unreadable };
   }
 
+  // ---------- OCIO config path (read only) ----------
+
+  function decodeName(s) {
+    try {
+      return decodeURI(String(s));
+    } catch (e) {
+      return String(s);
+    }
+  }
+
+  function isFolderObj(o) {
+    try {
+      return typeof Folder !== "undefined" && o instanceof Folder;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function fsNameOf(o) {
+    var n = "";
+    try {
+      n = String(o.fsName);
+    } catch (e) {
+      n = "";
+    }
+    return n;
+  }
+
+  function parentPath(p) {
+    var i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+    if (i <= 0) return "";
+    return p.substring(0, i);
+  }
+
+  // The first *.ocio file in a folder, by name; "" when there is none.
+  function firstOcioIn(dir) {
+    var files = null;
+    try {
+      var fo = new Folder(dir);
+      if (!fo.exists) return "";
+      files = fo.getFiles(function (f) {
+        return !isFolderObj(f) && /\.ocio$/i.test(decodeName(f.name));
+      });
+    } catch (e) {
+      return "";
+    }
+    if (!files || typeof files.length !== "number" || files.length === 0) return "";
+    var names = [];
+    for (var i = 0; i < files.length; i++) {
+      var n = fsNameOf(files[i]);
+      if (n !== "") names.push(n);
+    }
+    names.sort();
+    if (names.length === 0) return "";
+    return names[0];
+  }
+
+  // The resolved path of the active OCIO config, or "". app.project.ocioConfigurationFile is
+  // not documented: it may hold a file path (custom config) or the name of a config that ships
+  // with AE (looked up under OpenColorIO-Configs beside the install). Never throws, never writes.
+  function ocioConfigPath() {
+    try {
+      var v = app.project.ocioConfigurationFile;
+      if (typeof v !== "string" || v === "") return "";
+      if (/[\/\\]/.test(v)) {
+        var f = new File(v);
+        if (f.exists && !isFolderObj(f)) return fsNameOf(f);
+        return "";
+      }
+      var name = decodeName(v);
+      if (name.indexOf("..") !== -1) return "";
+      var roots = [];
+      try {
+        if (typeof Folder !== "undefined" && Folder.startup) roots.push(fsNameOf(Folder.startup).replace(/\\/g, "/"));
+      } catch (e1) {}
+      try {
+        if (typeof Folder !== "undefined" && Folder.appPackage) roots.push(fsNameOf(Folder.appPackage).replace(/\\/g, "/"));
+      } catch (e2) {}
+      var bases = [];
+      var seen = {};
+      for (var r = 0; r < roots.length; r++) {
+        var root = roots[r];
+        if (root === "") continue;
+        var par = parentPath(root);
+        var cands = [
+          root + "/OpenColorIO-Configs",
+          root + "/Support Files/OpenColorIO-Configs",
+          root + "/Resources/OpenColorIO-Configs",
+          root + "/Contents/Resources/OpenColorIO-Configs"
+        ];
+        if (par !== "") cands.push(par + "/Resources/OpenColorIO-Configs");
+        for (var c = 0; c < cands.length; c++) {
+          if (!seen[cands[c]]) {
+            seen[cands[c]] = true;
+            bases.push(cands[c]);
+          }
+        }
+      }
+      for (var b = 0; b < bases.length; b++) {
+        var hit = firstOcioIn(bases[b] + "/" + name);
+        if (hit !== "") return hit;
+      }
+    } catch (e3) {}
+    return "";
+  }
+
   // ---------- read ----------
 
   A.projectsettingsRead = function (args) {
@@ -342,6 +449,13 @@
       out.project_path = "";
     }
     out.probed = probeMembers();
+    var ocioPath = "";
+    try {
+      ocioPath = ocioConfigPath();
+    } catch (eO) {
+      ocioPath = "";
+    }
+    if (ocioPath !== "") out.ocio_config_path = ocioPath;
     out.unreadable = cv.unreadable;
     try {
       out.ae_version = String(app.version);
