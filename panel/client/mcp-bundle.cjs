@@ -16226,8 +16226,8 @@ var init_to_json_schema = __esm({
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list4 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list4)
+  const list3 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list3)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -20721,13 +20721,13 @@ async function checkSequences(inputs, io, opts = {}) {
       continue;
     }
     const dir = path2.dirname(inp.file);
-    const list4 = byDir.get(dir);
-    if (list4) list4.push(inp);
+    const list3 = byDir.get(dir);
+    if (list3) list3.push(inp);
     else byDir.set(dir, [inp]);
   }
-  async function doDir(dir, list4) {
+  async function doDir(dir, list3) {
     const skipAll = () => {
-      for (const i of list4) skip(i.name ?? i.file);
+      for (const i of list3) skip(i.name ?? i.file);
     };
     if (remaining() <= 0) return skipAll();
     let names;
@@ -20736,19 +20736,19 @@ async function checkSequences(inputs, io, opts = {}) {
       if (!listed.done) return skipAll();
       if (listed.value.truncated) {
         const reason = `too many entries (more than ${maxEntries})`;
-        rows.push(...rowsForInputs(list4, (inp) => emptyRow({ pattern: path2.basename(inp.file), dir, state: "unreadable", reason })));
+        rows.push(...rowsForInputs(list3, (inp) => emptyRow({ pattern: path2.basename(inp.file), dir, state: "unreadable", reason })));
         return;
       }
       names = listed.value.names;
     } catch (err) {
       const code = err?.code;
       const reason = code === "ENOENT" || code === "ENOTDIR" ? "folder not found" : `cannot list the folder (${err instanceof Error ? err.message : String(err)})`.slice(0, 300);
-      rows.push(...rowsForInputs(list4, (inp) => emptyRow({ pattern: path2.basename(inp.file), dir, state: "unreadable", reason })));
+      rows.push(...rowsForInputs(list3, (inp) => emptyRow({ pattern: path2.basename(inp.file), dir, state: "unreadable", reason })));
       return;
     }
     const groups = groupFrames(names, { caseInsensitive: ci, maxRanges });
     const accs = /* @__PURE__ */ new Map();
-    for (const inp of list4) {
+    for (const inp of list3) {
       const g = findGroup(groups, path2.basename(inp.file), { caseInsensitive: ci });
       const key = g ? g.key : `?${path2.basename(inp.file)}`;
       let a = accs.get(key);
@@ -20896,9 +20896,9 @@ async function checkSequences(inputs, io, opts = {}) {
     elapsed_ms: io.now() - started
   };
 }
-function rowsForInputs(list4, make) {
+function rowsForInputs(list3, make) {
   const byName2 = /* @__PURE__ */ new Map();
-  for (const inp of list4) {
+  for (const inp of list3) {
     const key = path2.basename(inp.file);
     let r = byName2.get(key);
     if (!r) byName2.set(key, r = make(inp));
@@ -21046,8 +21046,8 @@ function scanAssets(root, opts = {}) {
       const m = sequences ? SEQ_RE.exec(f.name) : null;
       if (m && SEQUENCE_EXT.has(m[3].toLowerCase()) && m[2].length >= MIN_DIGITS && m[2].length <= MAX_DIGITS2 && !/[vV]$/.test(m[1])) {
         const key = `${m[1]}\0${m[2].length}\0${m[3].toLowerCase()}`;
-        const list4 = groups.get(key);
-        if (list4) list4.push(f);
+        const list3 = groups.get(key);
+        if (list3) list3.push(f);
         else groups.set(key, [f]);
       } else singles.push(f);
     }
@@ -22189,8 +22189,8 @@ var init_quarantine = __esm({
           }
           const raw = fs4.readFileSync(this.filePath, "utf8");
           const parsed = JSON.parse(raw);
-          const list4 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.entries) ? parsed.entries : [];
-          for (const item of list4) {
+          const list3 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.entries) ? parsed.entries : [];
+          for (const item of list3) {
             if (item && typeof item === "object" && typeof item.op_id === "string") {
               const e = item;
               this.entries.set(e.op_id, {
@@ -23333,12 +23333,12 @@ var init_render_formats = __esm({
 });
 
 // src/tools/ext/preflight.ts
-function sortFindings(list4) {
-  return list4.map((f, i) => ({ f, i })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity] || a.i - b.i).map((x) => x.f);
+function sortFindings(list3) {
+  return list3.map((f, i) => ({ f, i })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity] || a.i - b.i).map((x) => x.f);
 }
-function countSeverities(list4) {
+function countSeverities(list3) {
   const c = { blocker: 0, warning: 0, note: 0 };
-  for (const f of list4) c[f.severity]++;
+  for (const f of list3) c[f.severity]++;
   return c;
 }
 function isDefaultName(name) {
@@ -23649,9 +23649,9 @@ async function runScan(s, call2, limits) {
   }
   return { complete: s.phase === "done", slices };
 }
-function cap(out, list4, limit, overflow) {
-  out.push(...list4.slice(0, limit));
-  if (list4.length > limit) out.push(overflow(list4.length - limit));
+function cap(out, list3, limit, overflow) {
+  out.push(...list3.slice(0, limit));
+  if (list3.length > limit) out.push(overflow(list3.length - limit));
 }
 function projectFindings(s) {
   const p = s.project;
@@ -23980,32 +23980,32 @@ function layerIssueFindings(s) {
       truncated.push(i);
     }
   }
-  for (const [font, list4] of fontLayers) {
-    const where = { comp_id: list4[0].comp_id, comp: list4[0].comp };
+  for (const [font, list3] of fontLayers) {
+    const where = { comp_id: list3[0].comp_id, comp: list3[0].comp };
     out.push({
       severity: "blocker",
       code: "font_missing",
-      message: `Font "${font}" is missing or substituted on ${list4.length} layer${list4.length === 1 ? "" : "s"}: ${list4.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list4.length > 5 ? ", ..." : ""}.`,
+      message: `Font "${font}" is missing or substituted on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list3.length > 5 ? ", ..." : ""}.`,
       where,
-      count: list4.length,
+      count: list3.length,
       fix: { tool: "ae_fonts", hint: "List the fonts in use, install the missing one, or change the text layers' font." }
     });
   }
-  for (const [font, list4] of glyphLayers) {
+  for (const [font, list3] of glyphLayers) {
     const chars = [];
     const suggested = [];
-    for (const l of list4) {
+    for (const l of list3) {
       for (const c of l.missing ?? []) if (!chars.includes(c) && chars.length < 20) chars.push(c);
       for (const g of l.suggested ?? []) if (!suggested.includes(g) && suggested.length < 3) suggested.push(g);
     }
-    const where = list4.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ") + (list4.length > 5 ? ", ..." : "");
+    const where = list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ") + (list3.length > 5 ? ", ..." : "");
     const alt = suggested.length ? `; AE's default font for that script is ${suggested.join(", ")}` : "";
     out.push({
       severity: "warning",
       code: "glyphs_missing",
-      message: `Font "${font}" has no glyph for ${chars.join(" ") || "some characters"} used on ${list4.length} layer${list4.length === 1 ? "" : "s"}: ${where}. They render as empty boxes or fallback glyphs${alt}.`,
-      where: { comp_id: list4[0].comp_id, comp: list4[0].comp, layer_index: list4[0].index, layer_id: list4[0].layer_id, layer: list4[0].layer },
-      count: list4.length,
+      message: `Font "${font}" has no glyph for ${chars.join(" ") || "some characters"} used on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${where}. They render as empty boxes or fallback glyphs${alt}.`,
+      where: { comp_id: list3[0].comp_id, comp: list3[0].comp, layer_index: list3[0].index, layer_id: list3[0].layer_id, layer: list3[0].layer },
+      count: list3.length,
       fix: {
         tool: "ae_fonts",
         hint: "Check the real text with ae_fonts action check and text, then switch the layers to a font that has the glyphs (ae_set_text with style.font).",
@@ -24019,14 +24019,14 @@ function layerIssueFindings(s) {
       out.push({ severity: "note", code: "font_missing_elsewhere", message: `AE reports the font "${f}" as missing; none of the layers checked use it.`, fix: { tool: "ae_fonts", hint: "Find where it is used." } });
     }
   }
-  for (const [match, list4] of effectLayers) {
+  for (const [match, list3] of effectLayers) {
     const builtIn = match.indexOf("ADBE ") === 0;
     out.push({
       severity: builtIn ? "note" : "warning",
       code: "effect_unavailable",
-      message: `Effect "${list4[0].effect ?? match}" (${match}) is not in the installed effects list; used on ${list4.length} layer${list4.length === 1 ? "" : "s"}: ${list4.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list4.length > 5 ? ", ..." : ""}.`,
-      where: { comp_id: list4[0].comp_id, comp: list4[0].comp, layer_index: list4[0].index, layer: list4[0].layer },
-      count: list4.length,
+      message: `Effect "${list3[0].effect ?? match}" (${match}) is not in the installed effects list; used on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list3.length > 5 ? ", ..." : ""}.`,
+      where: { comp_id: list3[0].comp_id, comp: list3[0].comp, layer_index: list3[0].index, layer: list3[0].layer },
+      count: list3.length,
       confidence: "low",
       fix: { tool: "ae_list_effects", hint: "Confirm in AE (an unavailable plug-in shows as missing); install the plug-in or remove the effect." }
     });
@@ -24106,10 +24106,10 @@ function namingFindings(s) {
     }
   }
   if (appliesTo(s, "layers")) {
-    const list4 = [...s.layer_names.entries()];
+    const list3 = [...s.layer_names.entries()];
     cap(
       out,
-      list4.map(([id, np]) => ({
+      list3.map(([id, np]) => ({
         severity: "note",
         code,
         message: `${np.count} layer${np.count === 1 ? "" : "s"} in "${s.comps.get(id)?.name ?? id}" break the naming rules (e.g. ${np.examples.map((e) => `"${e}"`).join(", ")}).`,
@@ -24123,16 +24123,16 @@ function namingFindings(s) {
   }
   const byName2 = /* @__PURE__ */ new Map();
   for (const c of s.comps.values()) byName2.set(c.name, [...byName2.get(c.name) ?? [], c]);
-  for (const [name, list4] of byName2) {
-    if (list4.length < 2) continue;
+  for (const [name, list3] of byName2) {
+    if (list3.length < 2) continue;
     if (s.duplicate_roots.includes(name)) continue;
-    const involvesFinal = list4.some((c) => s.finals.has(c.id));
+    const involvesFinal = list3.some((c) => s.finals.has(c.id));
     if (!involvesFinal && s.opts.scope === "delivery") continue;
     out.push({
       severity: involvesFinal ? "warning" : "note",
       code: "duplicate_comp_name",
-      message: `${list4.length} comps are named "${name}" (ids ${list4.map((c) => c.id).join(", ")}). Anything that picks a comp by name, aerender included, takes the first.`,
-      count: list4.length,
+      message: `${list3.length} comps are named "${name}" (ids ${list3.map((c) => c.id).join(", ")}). Anything that picks a comp by name, aerender included, takes the first.`,
+      count: list3.length,
       fix: rename("comps")
     });
   }
@@ -25521,7 +25521,7 @@ async function listEnginesAsync(run2 = execFileText, platform = process.platform
     if (!/"AfterFX\.com"/i.test(quick)) return [];
     const script = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "Name='AfterFX.com'" | ForEach-Object { $_.ProcessId.ToString() + [char]9 + $_.ParentProcessId.ToString() + [char]9 + ([uint64]$_.KernelModeTime + [uint64]$_.UserModeTime).ToString() + [char]9 + $_.CommandLine }; Get-CimInstance Win32_Process -Filter "Name='CEPHtmlEngine.exe'" | ForEach-Object { 'CEP' + [char]9 + $_.ParentProcessId.ToString() }`;
     const out = await run2(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", script], 15e3);
-    const list4 = [];
+    const list3 = [];
     const cepByParent = /* @__PURE__ */ new Map();
     for (const line of out.split(String.fromCharCode(10))) {
       const parts = line.replace(/\r$/, "").split(String.fromCharCode(9));
@@ -25534,13 +25534,13 @@ async function listEnginesAsync(run2 = execFileText, platform = process.platform
       const ppid = parseInt(parts[1] ?? "", 10);
       if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
       const ticks = Number(parts[2] ?? "");
-      list4.push({ pid, ppid, cpu_ms: Number.isFinite(ticks) && (parts[2] ?? "") !== "" ? ticks / 1e4 : null, command: parts.slice(3).join(String.fromCharCode(9)) });
+      list3.push({ pid, ppid, cpu_ms: Number.isFinite(ticks) && (parts[2] ?? "") !== "" ? ticks / 1e4 : null, command: parts.slice(3).join(String.fromCharCode(9)) });
     }
-    for (const e of list4) {
+    for (const e of list3) {
       const n = cepByParent.get(e.pid);
       if (n !== void 0 && n > 0) e.cep_children = n;
     }
-    return list4;
+    return list3;
   } catch {
     return null;
   }
@@ -25616,8 +25616,8 @@ function cepAutostartCached() {
 function resetCepAutostartCache(value = null) {
   cepAutostartCache = value;
 }
-function cepEngineExitMessage(afterS, cepChildren, attempts, list4) {
-  const others = list4.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
+function cepEngineExitMessage(afterS, cepChildren, attempts, list3) {
+  const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   let named = "";
   if (others.length > 0) {
     const shown = others.slice(0, 10).map((e) => e.id).join(", ");
@@ -25625,16 +25625,16 @@ function cepEngineExitMessage(afterS, cepChildren, attempts, list4) {
   }
   return `aerender's render engine (AfterFX.com) exited about ${afterS} s after starting, while CEP extensions were starting in it (${cepChildren} CEPHtmlEngine.exe processes), on each of ${attempts} attempts; aerender then waited for it for ever, so each attempt was stopped. On the machine where this was measured (After Effects 26.2.1), aerender rendered when 5 or fewer auto-starting CEP extensions started in its engine and failed with 6 or more; no single extension and no pair caused it, so it is the number of them together. Meanwhile, do not ask the user to press Render: render in After Effects with ae_render_queue_render (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true (After Effects stays free; Media Encoder renders the SAVED project). To use aerender, turn off the auto-starting CEP extensions you do not need until it renders.${named}`;
 }
-function cepAutostartRefusal(toolName, allow, list4 = cepAutostartCached()) {
-  if (allow === true || list4.length < CEP_AUTOSTART_LIMIT) return null;
-  const others = list4.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
+function cepAutostartRefusal(toolName, allow, list3 = cepAutostartCached()) {
+  if (allow === true || list3.length < CEP_AUTOSTART_LIMIT) return null;
+  const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   const shown = others.slice(0, 10).map((e) => e.id).join(", ");
   return {
     ok: false,
     error: "too_many_cep_extensions",
     applied: false,
-    message: `${toolName} did not start aerender: ${list4.length} CEP extensions start by themselves in After Effects on this machine. On the machine where this was measured (After Effects 26.2.1), aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
-    cep_autostart: list4
+    message: `${toolName} did not start aerender: ${list3.length} CEP extensions start by themselves in After Effects on this machine. On the machine where this was measured (After Effects 26.2.1), aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
+    cep_autostart: list3
   };
 }
 function defaultGateOptions() {
@@ -26262,8 +26262,8 @@ var init_aerender = __esm({
           }
           const raw = fs11.readFileSync(this.filePath, "utf8");
           const parsed = JSON.parse(raw);
-          const list4 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.jobs) ? parsed.jobs : [];
-          for (const item of list4) {
+          const list3 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.jobs) ? parsed.jobs : [];
+          for (const item of list3) {
             if (item && typeof item === "object" && typeof item.job_id === "string") {
               const rec = item;
               if (rec.state === "running" && rec.phase === "queued") {
@@ -26355,9 +26355,9 @@ var init_aerender = __esm({
         if (this.queryBusy || this.sampleWaiters.length === 0) return;
         this.queryBusy = true;
         const startedMs = this.opts.now();
-        const done = (list4) => {
+        const done = (list3) => {
           this.queryBusy = false;
-          const sample = { list: list4, startedMs, atMs: this.opts.now() };
+          const sample = { list: list3, startedMs, atMs: this.opts.now() };
           this.latest = sample;
           const ready = this.sampleWaiters.filter((w) => w.since <= startedMs);
           this.sampleWaiters = this.sampleWaiters.filter((w) => w.since > startedMs);
@@ -26377,7 +26377,7 @@ var init_aerender = __esm({
         }
         if (result !== null && !Array.isArray(result) && typeof result.then === "function") {
           result.then(
-            (list4) => done(Array.isArray(list4) ? list4 : null),
+            (list3) => done(Array.isArray(list3) ? list3 : null),
             () => done(null)
           );
         } else {
@@ -26508,17 +26508,17 @@ ${text}
         ctl.attemptStartMs = this.opts.now();
         const logPath = ctl.logPath;
         if (child.stdout) {
-          child.stdout.on("data", (chunk3) => {
+          child.stdout.on("data", (chunk2) => {
             try {
-              fs11.appendFileSync(logPath, chunk3);
+              fs11.appendFileSync(logPath, chunk2);
             } catch {
             }
           });
         }
         if (child.stderr) {
-          child.stderr.on("data", (chunk3) => {
+          child.stderr.on("data", (chunk2) => {
             try {
-              fs11.appendFileSync(logPath, chunk3);
+              fs11.appendFileSync(logPath, chunk2);
             } catch {
             }
           });
@@ -27697,10 +27697,10 @@ var init_session = __esm({
       /** Logs an agent write to a project: guarded writes from noteAfterWrite, the rest from the bridge hook. */
       noteAgentWrite(projectPath, w) {
         const key = keyOf2(projectPath);
-        const list4 = this.state.agent_writes[key] ?? [];
-        list4.push({ at: this.now().toISOString(), ...w });
+        const list3 = this.state.agent_writes[key] ?? [];
+        list3.push({ at: this.now().toISOString(), ...w });
         delete this.state.agent_writes[key];
-        this.state.agent_writes[key] = list4.slice(-MAX_AGENT_WRITES);
+        this.state.agent_writes[key] = list3.slice(-MAX_AGENT_WRITES);
         const keys = Object.keys(this.state.agent_writes);
         for (const old of keys.slice(0, Math.max(0, keys.length - MAX_SNAPSHOTS))) delete this.state.agent_writes[old];
         this.save();
@@ -27711,9 +27711,9 @@ var init_session = __esm({
        * undo steps (imports, effects, text, keyframe ease, ...).
        */
       agentWritesSince(projectPath, since) {
-        const list4 = this.state.agent_writes[keyOf2(projectPath)] ?? [];
+        const list3 = this.state.agent_writes[keyOf2(projectPath)] ?? [];
         const ms = since ? Date.parse(since) : NaN;
-        return Number.isFinite(ms) ? list4.filter((w) => Date.parse(w.at) > ms) : list4.slice();
+        return Number.isFinite(ms) ? list3.filter((w) => Date.parse(w.at) > ms) : list3.slice();
       }
       save() {
         writeJson(this.statePath, this.state);
@@ -30544,9 +30544,9 @@ function matchesType(t, v) {
       return true;
   }
 }
-function describeEnum(list4) {
-  const shown = list4.slice(0, 20).map((e) => typeof e === "string" ? JSON.stringify(safeText(e, 40)) : String(e));
-  return shown.join(", ") + (list4.length > 20 ? ", ..." : "");
+function describeEnum(list3) {
+  const shown = list3.slice(0, 20).map((e) => typeof e === "string" ? JSON.stringify(safeText(e, 40)) : String(e));
+  return shown.join(", ") + (list3.length > 20 ? ", ..." : "");
 }
 function validateNode(schema, v, p, depth, st) {
   if (st.full) return;
@@ -31014,17 +31014,17 @@ async function baseOf(ext2) {
   }
 }
 async function resolveBases(cep, notes) {
-  let list4;
+  let list3;
   try {
     const got = await cep.listExtensions();
-    list4 = Array.isArray(got) ? got : [];
+    list3 = Array.isArray(got) ? got : [];
   } catch (e) {
     notes.push(`Could not list the installed extensions: ${msgOf(e)}`);
     return { bases: [], failed: true };
   }
   const map2 = /* @__PURE__ */ new Map();
   let skipped = 0;
-  for (const ext2 of list4) {
+  for (const ext2 of list3) {
     if (!ext2 || typeof ext2.id !== "string" || !ext2.id) continue;
     let real = null;
     try {
@@ -31423,14 +31423,14 @@ async function discoverProducts(cep, opts = {}) {
     }
     const byProduct = /* @__PURE__ */ new Map();
     for (const c of candidates) {
-      const list4 = byProduct.get(c.manifest.product) ?? [];
-      list4.push(c);
-      byProduct.set(c.manifest.product, list4);
+      const list3 = byProduct.get(c.manifest.product) ?? [];
+      list3.push(c);
+      byProduct.set(c.manifest.product, list3);
     }
     const winners = [];
-    for (const [product, list4] of byProduct) {
-      list4.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version) || (a.base.key < b.base.key ? -1 : a.base.key > b.base.key ? 1 : 0));
-      const [win, ...rest] = list4;
+    for (const [product, list3] of byProduct) {
+      list3.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version) || (a.base.key < b.base.key ? -1 : a.base.key > b.base.key ? 1 : 0));
+      const [win, ...rest] = list3;
       const shadowed = rest.map((r) => ({ version: r.manifest.version, base_path: r.base.real, extension_ids: r.base.ids }));
       for (const r of rest) {
         notes.push(
@@ -31561,9 +31561,9 @@ function isUndoSteps(v) {
 function warningsOf(d) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
-  const take = (list4) => {
-    if (!Array.isArray(list4)) return;
-    for (const w of list4) {
+  const take = (list3) => {
+    if (!Array.isArray(list3)) return;
+    for (const w of list3) {
       if (out.length >= MAX_WARNINGS2) return;
       if (typeof w !== "string" || w.length === 0) continue;
       const line = w.slice(0, WARNING_MAX_CHARS);
@@ -33492,15 +33492,15 @@ var require_parser_async = __commonJS({
           });
           this._filter.on("complete", this._complete.bind(this));
           let filterWrite = this._filter.write.bind(this._filter);
-          this._inflate.on("data", function(chunk3) {
+          this._inflate.on("data", function(chunk2) {
             if (!leftToInflate) {
               return;
             }
-            if (chunk3.length > leftToInflate) {
-              chunk3 = chunk3.slice(0, leftToInflate);
+            if (chunk2.length > leftToInflate) {
+              chunk2 = chunk2.slice(0, leftToInflate);
             }
-            leftToInflate -= chunk3.length;
-            filterWrite(chunk3);
+            leftToInflate -= chunk2.length;
+            filterWrite(chunk2);
           });
           this._inflate.on("end", this._filter.end.bind(this._filter));
         }
@@ -34025,12 +34025,12 @@ var require_sync_inflate = __commonJS({
       engine._handle.close();
       engine._handle = null;
     }
-    Inflate.prototype._processChunk = function(chunk3, flushFlag, asyncCb) {
+    Inflate.prototype._processChunk = function(chunk2, flushFlag, asyncCb) {
       if (typeof asyncCb === "function") {
-        return zlib2.Inflate._processChunk.call(this, chunk3, flushFlag, asyncCb);
+        return zlib2.Inflate._processChunk.call(this, chunk2, flushFlag, asyncCb);
       }
       let self = this;
-      let availInBefore = chunk3 && chunk3.length;
+      let availInBefore = chunk2 && chunk2.length;
       let availOutBefore = this._chunkSize - this._offset;
       let leftToInflate = this._maxLength;
       let inOff = 0;
@@ -34076,7 +34076,7 @@ var require_sync_inflate = __commonJS({
       do {
         res = this._handle.writeSync(
           flushFlag,
-          chunk3,
+          chunk2,
           // in
           inOff,
           // in_off
@@ -35357,8 +35357,8 @@ function startDialogWatch(onChange, log) {
     child = c;
     let buf = "";
     c.stdout?.setEncoding("utf8");
-    c.stdout?.on("data", (chunk3) => {
-      buf += chunk3;
+    c.stdout?.on("data", (chunk2) => {
+      buf += chunk2;
       let nl;
       while ((nl = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, nl).trim();
@@ -36485,9 +36485,9 @@ function layoutChanged(before, after) {
   return null;
 }
 function resolvedRanges(result) {
-  const list4 = result?.ranges;
-  if (!Array.isArray(list4)) return [];
-  return list4.filter((r) => !!r && typeof r.start === "number" && typeof r.end === "number" && !!r.style && typeof r.style === "object");
+  const list3 = result?.ranges;
+  if (!Array.isArray(list3)) return [];
+  return list3.filter((r) => !!r && typeof r.start === "number" && typeof r.end === "number" && !!r.style && typeof r.style === "object");
 }
 function coveredByFirstRange(key, ranges) {
   let group = [key];
@@ -36504,16 +36504,16 @@ function rangeExpectations(ranges) {
 }
 function rangeActuals(ranges, afterRanges) {
   const out = {};
-  const list4 = Array.isArray(afterRanges) ? afterRanges : [];
+  const list3 = Array.isArray(afterRanges) ? afterRanges : [];
   ranges.forEach((r, i) => {
-    for (const k of RANGE_STYLE_KEYS) if (r.style[k] !== void 0) out[`ranges[${i}].${k}`] = list4[i]?.style?.[k];
+    for (const k of RANGE_STYLE_KEYS) if (r.style[k] !== void 0) out[`ranges[${i}].${k}`] = list3[i]?.style?.[k];
   });
   return out;
 }
 function reloadChanges(beforeItems, afterItems, ids) {
-  const list4 = (v) => Array.isArray(v) ? v : [];
-  const before = new Map(list4(beforeItems).map((i) => [i.item_id, i]));
-  const after = new Map(list4(afterItems).map((i) => [i.item_id, i]));
+  const list3 = (v) => Array.isArray(v) ? v : [];
+  const before = new Map(list3(beforeItems).map((i) => [i.item_id, i]));
+  const after = new Map(list3(afterItems).map((i) => [i.item_id, i]));
   const changed = [];
   for (const id of ids) {
     const b = before.get(id);
@@ -38560,9 +38560,9 @@ function parseCueBlocks(text, isVtt) {
 function num2(v) {
   return typeof v === "number" && Number.isFinite(v) ? v : void 0;
 }
-function wordsFrom(list4) {
+function wordsFrom(list3) {
   const words = [];
-  for (const w of list4) {
+  for (const w of list3) {
     if (!w || typeof w !== "object") continue;
     const o = w;
     if (o.type !== void 0 && o.type !== "word") continue;
@@ -38575,9 +38575,9 @@ function wordsFrom(list4) {
   }
   return words;
 }
-function eventsFrom(list4) {
+function eventsFrom(list3) {
   const events = [];
-  for (const w of list4) {
+  for (const w of list3) {
     if (!w || typeof w !== "object") continue;
     const o = w;
     if (o.type !== "audio_event") continue;
@@ -38694,8 +38694,8 @@ function parseCaptionTranscript(text, format) {
     } catch {
       throw err;
     }
-    const list4 = Array.isArray(data) ? data : Array.isArray(data?.words) ? data.words : [];
-    const events = eventsFrom(list4).sort((a, b) => a.start - b.start);
+    const list3 = Array.isArray(data) ? data : Array.isArray(data?.words) ? data.words : [];
+    const events = eventsFrom(list3).sort((a, b) => a.start - b.start);
     if (!events.length) throw err;
     return [{ text: "", start: events[0].start, end: Math.max(...events.map((e) => e.end)), sound_events: events }];
   }
@@ -40813,8 +40813,8 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
           req.write(tail);
           req.end();
         });
-        stream.on("data", (chunk3) => {
-          if (!req.write(chunk3)) {
+        stream.on("data", (chunk2) => {
+          if (!req.write(chunk2)) {
             stream.pause();
             req.once("drain", () => stream.resume());
           }
@@ -41425,7 +41425,7 @@ async function analyzeFile(file2, offset, opts, maxSeconds = MAX_ANALYSIS_SECOND
   if (stat.size > MAX_AUDIO_BYTES) throw new AudioDecodeError(`Audio file is over ${MAX_AUDIO_BYTES / 1048576} MB`);
   const decoded = decodeAudio(await fs21.promises.readFile(file2), { maxSeconds });
   const analysis = offsetAnalysis(await analyzeAudio(decoded.mono, decoded.sampleRate, opts), offset);
-  const boundList = (list4) => ({ list: list4.slice(0, MAX_LIST), truncated: list4.length > MAX_LIST });
+  const boundList = (list3) => ({ list: list3.slice(0, MAX_LIST), truncated: list3.length > MAX_LIST });
   const beats = boundList(analysis.beats);
   const onsets = boundList(analysis.onsets);
   return {
@@ -41988,14 +41988,14 @@ var init_transcribe2 = __esm({
 });
 
 // src/caption-formats.ts
-function formatTime(seconds, sep9) {
+function formatTime(seconds, sep10) {
   const total2 = toMs(seconds);
   const ms = total2 % 1e3;
   const s = Math.floor(total2 / 1e3) % 60;
   const m = Math.floor(total2 / 6e4) % 60;
   const h = Math.floor(total2 / 36e5);
   const p = (n, w) => String(n).padStart(w, "0");
-  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep9}${p(ms, 3)}`;
+  return `${p(h, 2)}:${p(m, 2)}:${p(s, 2)}${sep10}${p(ms, 3)}`;
 }
 function timesOf(c) {
   const a = toMs(c.start);
@@ -43212,11 +43212,11 @@ var init_rig = __esm({
         description: "List the expression recipes ae_expr_recipe can apply: wiggle, overshoot, bounce, loop, follow_delay, auto_fade, count_up, master_scale, tint_color, ease_between, follow_text, follow_text_position. For each: what it does, the property types it fits (1d, 2d, 3d, color, text), the controls it creates with their default values, and its parameters. Does not talk to After Effects.",
         schema: external_exports.object({ recipe: external_exports.enum(RECIPE_NAMES).optional().describe("Only this recipe.") }),
         handler: async (args) => {
-          const list4 = RECIPES.filter((r) => !args.recipe || r.name === args.recipe).map((r) => ({
+          const list3 = RECIPES.filter((r) => !args.recipe || r.name === args.recipe).map((r) => ({
             ...r,
             control_names: r.controls.map((c) => ({ key: c.key, name: recipeControlName(r.label, c.label) }))
           }));
-          return { recipes: list4, note: "Control names use the recipe's label as the prefix unless name_prefix is given." };
+          return { recipes: list3, note: "Control names use the recipe's label as the prefix unless name_prefix is given." };
         }
       },
       {
@@ -43275,6 +43275,62 @@ var init_rig = __esm({
   }
 });
 
+// src/tools/ext/ffx-writer.ts
+function u32(n) {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(n >>> 0, 0);
+  return b;
+}
+function chunk(tag, data) {
+  const pad2 = data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0);
+  return Buffer.concat([Buffer.from(tag, "latin1"), u32(data.length), data, pad2]);
+}
+function list(type, children) {
+  const body = Buffer.concat([Buffer.from(type, "latin1"), ...children]);
+  return Buffer.concat([Buffer.from("LIST", "latin1"), u32(body.length), body]);
+}
+function utf8Text(text) {
+  const bytes = Buffer.from(text, "utf8");
+  return Buffer.concat([Buffer.from("Utf8", "latin1"), u32(bytes.length), bytes]);
+}
+function tdmn(name) {
+  const bytes = Buffer.from(name, "latin1");
+  if (bytes.length >= TDMN_SIZE) throw new Error(`ffx-writer: match name "${name}" is ${bytes.length} bytes; the field holds ${TDMN_SIZE - 1}.`);
+  const b = Buffer.alloc(TDMN_SIZE);
+  bytes.copy(b, 0);
+  return chunk("tdmn", b);
+}
+function effectPath(matchName) {
+  return list("tdsp", [
+    chunk("tdot", u32(NO_INDEX)),
+    chunk("tdpl", u32(2)),
+    list("tdsi", [chunk("tdix", u32(NO_INDEX)), tdmn(PARADE_MATCH)]),
+    list("tdsi", [chunk("tdix", u32(0)), tdmn(matchName)])
+  ]);
+}
+function pathSentinel() {
+  return list("tdsp", [chunk("tdot", u32(NO_INDEX)), chunk("tdpl", u32(1)), list("tdsi", [chunk("tdix", u32(NO_INDEX)), tdmn(SENTINEL_MATCH)])]);
+}
+function oneEffectPreset(parts) {
+  const besc = list("besc", [chunk("beso", BESO), effectPath(parts.matchName), parts.tdsn, pathSentinel(), parts.sspc]);
+  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), chunk("head", parts.head), besc]);
+  return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
+}
+var TDMN_SIZE, PARADE_MATCH, SENTINEL_MATCH, BESO, NO_INDEX;
+var init_ffx_writer = __esm({
+  "src/tools/ext/ffx-writer.ts"() {
+    "use strict";
+    TDMN_SIZE = 40;
+    PARADE_MATCH = "ADBE Effect Parade";
+    SENTINEL_MATCH = "ADBE End of path sentinel";
+    BESO = Buffer.from(
+      "00000001 00000001 00000000 00005da8 001df852 00000000 07800438 07800438 3ff00000 00000000 3ff00000 00000000 00000000 ffffffff".replace(/ /g, ""),
+      "hex"
+    );
+    NO_INDEX = 4294967295;
+  }
+});
+
 // src/tools/ext/rigeffect-spec.ts
 function parseColor(v) {
   if (typeof v === "string") {
@@ -43290,9 +43346,9 @@ function normaliseRigEffect(spec, opts = {}) {
   const problems = [];
   const names = /* @__PURE__ */ new Map();
   let params = 0;
-  const walk = (list4, depth, where) => {
+  const walk = (list3, depth, where) => {
     const out = [];
-    list4.forEach((c, i) => {
+    list3.forEach((c, i) => {
       const at = `${where}[${i}] "${c.name}"`;
       const one = control(c, depth, at);
       if (one) out.push(one);
@@ -43429,8 +43485,8 @@ function paramMatchName(effectMatchName, index2) {
 }
 function planParams(effect) {
   const out = [];
-  const walk = (list4, path79) => {
-    for (const c of list4) {
+  const walk = (list3, path79) => {
+    for (const c of list3) {
       if (c.type === "group" || c.type === "label") {
         out.push({ index: out.length + 1, role: "group_start", control: c, path: path79 });
         if (c.type === "group") walk(c.controls, [...path79, c.name]);
@@ -43522,30 +43578,9 @@ var init_rigeffect_spec = __esm({
 });
 
 // src/tools/ext/rigeffect-ffx.ts
-function u32(n) {
-  const b = Buffer.alloc(4);
-  b.writeUInt32BE(n >>> 0, 0);
-  return b;
-}
-function chunk(tag, data) {
-  const pad2 = data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0);
-  return Buffer.concat([Buffer.from(tag, "latin1"), u32(data.length), data, pad2]);
-}
-function list(type, children) {
-  const body = Buffer.concat([Buffer.from(type, "latin1"), ...children]);
-  return Buffer.concat([Buffer.from("LIST", "latin1"), u32(body.length), body]);
-}
 function utf8Chunk(tag, text) {
-  const bytes = Buffer.from(text, "utf8");
-  const pad2 = bytes.length & 1 ? 1 : 0;
-  return chunk(tag, Buffer.concat([Buffer.from("Utf8", "latin1"), u32(bytes.length), bytes, Buffer.alloc(pad2)]));
-}
-function tdmn(name) {
-  const bytes = Buffer.from(name, "latin1");
-  if (bytes.length >= TDMN_SIZE) throw new Error(`rigeffect-ffx: match name "${name}" is ${bytes.length} bytes; the field holds ${TDMN_SIZE - 1}.`);
-  const b = Buffer.alloc(TDMN_SIZE);
-  bytes.copy(b, 0);
-  return chunk("tdmn", b);
+  const pad2 = Buffer.byteLength(text, "utf8") & 1 ? 1 : 0;
+  return chunk(tag, Buffer.concat([utf8Text(text), Buffer.alloc(pad2)]));
 }
 function pard(init) {
   const b = Buffer.alloc(PARD_SIZE);
@@ -43805,17 +43840,8 @@ function encodeRigEffectFfx(effect, matchName) {
   );
   plan2.forEach((p, i) => valKids.push(tdmn(paramMatchName(matchName, p.index)), encoded[i].value));
   valKids.push(tdmn(BUILTIN_MATCH), builtinValueGroup(), tdmn(GROUP_END_MATCH));
-  const tdsp = list("tdsp", [
-    chunk("tdot", u32(4294967295)),
-    chunk("tdpl", u32(2)),
-    list("tdsi", [chunk("tdix", u32(4294967295)), tdmn(PARADE_MATCH)]),
-    list("tdsi", [chunk("tdix", u32(0)), tdmn(matchName)])
-  ]);
-  const sentinel = list("tdsp", [chunk("tdot", u32(4294967295)), chunk("tdpl", u32(1)), list("tdsi", [chunk("tdix", u32(4294967295)), tdmn(SENTINEL_MATCH)])]);
   const sspc = list("sspc", [utf8Chunk("fnam", effect.name), list("parT", parKids), list("tdgp", valKids), chunk("pgui", Buffer.alloc(16))]);
-  const besc = list("besc", [chunk("beso", BESO), tdsp, utf8Chunk("tdsn", instanceName), sentinel, sspc]);
-  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), chunk("head", HEAD), besc]);
-  return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
+  return oneEffectPreset({ head: HEAD, matchName, tdsn: utf8Chunk("tdsn", instanceName), sspc });
 }
 function readChunks(buf, start, end, warnings, where) {
   const out = [];
@@ -44156,10 +44182,11 @@ function decodeFfx(buf) {
   }
   return out;
 }
-var PARAM_TYPE, KIND_OF_TYPE, BUILTIN_MATCH, PARADE_MATCH, SENTINEL_MATCH, GROUP_END_MATCH, TIME_SCALE, SELF_LAYER_ID, TDMN_SIZE, PARD_SIZE, TDB4_SIZE, CDAT_SIZE, FLAG_CANNOT_TIME_VARY, FLAG_HOLD, FLAG_MEANING, UI_GROUP_END, DISPLAY_PERCENT, DISPLAY_PIXEL, LAYER_DEFAULT_NONE, FIXED_LIMIT, f32, BESO, HEAD;
+var PARAM_TYPE, KIND_OF_TYPE, BUILTIN_MATCH, GROUP_END_MATCH, TIME_SCALE, SELF_LAYER_ID, PARD_SIZE, TDB4_SIZE, CDAT_SIZE, FLAG_CANNOT_TIME_VARY, FLAG_HOLD, FLAG_MEANING, UI_GROUP_END, DISPLAY_PERCENT, DISPLAY_PIXEL, LAYER_DEFAULT_NONE, FIXED_LIMIT, f32, HEAD;
 var init_rigeffect_ffx = __esm({
   "src/tools/ext/rigeffect-ffx.ts"() {
     "use strict";
+    init_ffx_writer();
     init_rigeffect_spec();
     PARAM_TYPE = {
       layer: 0,
@@ -44198,12 +44225,9 @@ var init_rigeffect_ffx = __esm({
       18: "point3d"
     };
     BUILTIN_MATCH = "ADBE Effect Built In Params";
-    PARADE_MATCH = "ADBE Effect Parade";
-    SENTINEL_MATCH = "ADBE End of path sentinel";
     GROUP_END_MATCH = "ADBE Group End";
     TIME_SCALE = 23976;
     SELF_LAYER_ID = 17;
-    TDMN_SIZE = 40;
     PARD_SIZE = 148;
     TDB4_SIZE = 124;
     CDAT_SIZE = 40;
@@ -44216,11 +44240,6 @@ var init_rigeffect_ffx = __esm({
     LAYER_DEFAULT_NONE = 4294967295;
     FIXED_LIMIT = 32767;
     f32 = Math.fround;
-    BESO = Buffer.from(
-      // one layer, 23.976 fps time scale, a 1920x1080 comp and layer, pixel aspect 1: what the Adobe Express presets carry
-      "00000001 00000001 00000000 00005da8 001df852 00000000 07800438 07800438 3ff00000 00000000 3ff00000 00000000 00000000 ffffffff".replace(/ /g, ""),
-      "hex"
-    );
     HEAD = Buffer.from("00000003 0000005f 00000001 01020000".replace(/ /g, ""), "hex");
   }
 });
@@ -44362,8 +44381,8 @@ function listSaved(projectPath, dataDir, max = 50) {
 }
 function countValueControls(effect) {
   let n = 0;
-  const walk = (list4) => {
-    for (const c of list4) {
+  const walk = (list3) => {
+    for (const c of list3) {
       if (c.type === "group") walk(c.controls);
       else if (c.type !== "label") n++;
     }
@@ -44416,15 +44435,15 @@ var init_rigeffect_store = __esm({
 });
 
 // src/tools/ext/rigeffect.ts
-function putList(out, key, list4, detail) {
-  if (!list4 || list4.length === 0) return;
-  out[key] = detail ? list4 : list4.slice(0, LIST_CAP);
-  if (!detail && list4.length > LIST_CAP) out[`${key}_total`] = list4.length;
+function putList(out, key, list3, detail) {
+  if (!list3 || list3.length === 0) return;
+  out[key] = detail ? list3 : list3.slice(0, LIST_CAP);
+  if (!detail && list3.length > LIST_CAP) out[`${key}_total`] = list3.length;
 }
 function sectionsOf(effect, withNames = false) {
   const out = [];
-  const names = (list4, acc) => {
-    for (const c of list4) {
+  const names = (list3, acc) => {
+    for (const c of list3) {
       if (c.type === "group") names(c.controls ?? [], acc);
       else if (c.type !== "label") acc.push(c.name);
     }
@@ -44499,8 +44518,8 @@ function layoutByPath(params) {
   }
   return { controls: root, count, unbalanced: false };
 }
-function firstInLayout(list4) {
-  for (const c of list4) {
+function firstInLayout(list3) {
+  for (const c of list3) {
     if (c.type === "group") {
       const inner = firstInLayout(c.controls ?? []);
       if (inner) return inner;
@@ -44634,8 +44653,8 @@ function effectMismatches(m, effect, matchName, params, after, values, layersBef
 }
 function controlsByMatch(effect, params) {
   const flat = [];
-  const walk = (list4) => {
-    for (const c of list4) {
+  const walk = (list3) => {
+    for (const c of list3) {
       if (c.type === "group") walk(c.controls);
       else if (c.type !== "label") flat.push(c);
     }
@@ -44745,7 +44764,7 @@ function sectionsToSpec(name, sections, overrides = []) {
   const used = /* @__PURE__ */ new Set();
   const controls = [];
   sections.forEach((s, si) => {
-    const list4 = s.controls.map((old) => {
+    const list3 = s.controls.map((old) => {
       if (seen.has(old)) problems.push(`sections[${si}]: "${old}" is listed twice.`);
       seen.add(old);
       const o = byControl.get(old);
@@ -44757,8 +44776,8 @@ function sectionsToSpec(name, sections, overrides = []) {
       }
       return { name: newName, from: old, ...fields };
     });
-    if (s.name !== void 0) controls.push({ type: "group", name: s.name, controls: list4 });
-    else controls.push(...list4);
+    if (s.name !== void 0) controls.push({ type: "group", name: s.name, controls: list3 });
+    else controls.push(...list3);
   });
   for (const o of overrides) if (!used.has(o.control)) problems.push(`overrides: "${o.control}" is not in any section.`);
   if (problems.length > 0) return { ok: false, problems };
@@ -44881,8 +44900,8 @@ function savedSources(saved, inspect) {
   const problems = [];
   const sources = [];
   const flat = [];
-  const walk = (list4) => {
-    for (const c of list4) {
+  const walk = (list3) => {
+    for (const c of list3) {
       if (c.type === "group") walk(c.controls);
       else if (c.type !== "label") flat.push(c);
     }
@@ -47381,8 +47400,8 @@ function isSequencePath(p) {
   return /\[#+\]/.test(path28.basename(p.replace(/\\/g, "/")));
 }
 function joinOutput(dir, name) {
-  const sep9 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
-  return dir.replace(/[\\/]+$/, "") + sep9 + name;
+  const sep10 = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.replace(/[\\/]+$/, "") + sep10 + name;
 }
 function dateStamp(now) {
   const d = new Date(now);
@@ -50802,9 +50821,9 @@ var init_rqrender = __esm({
         try {
           if (!fs29.existsSync(this.filePath)) return;
           const parsed = JSON.parse(fs29.readFileSync(this.filePath, "utf8"));
-          const list4 = Array.isArray(parsed.jobs) ? parsed.jobs : [];
+          const list3 = Array.isArray(parsed.jobs) ? parsed.jobs : [];
           let changed = false;
-          for (const raw of list4) {
+          for (const raw of list3) {
             if (!raw || typeof raw !== "object" || typeof raw.job_id !== "string") continue;
             const rec = { ...raw };
             if (rec.state === "running" && rec.engine === "media_encoder") {
@@ -50945,8 +50964,8 @@ var init_rqrender = __esm({
     });
     stripHeld = (h) => ({ index: h.index, comp_id: h.comp_id, files: h.files });
     RESTORE_HOW = "Items in restore.held that are not in restore.restored were unchecked by this tool and may still be UNQUEUED. Once After Effects is idle and answers, call ae_render_queue_inspect, and for each such item whose index, comp_id and output file still match and that reads UNQUEUED, call ae_render_queue_edit with item_index, comp_id and queued: true. Leave any item that no longer matches: someone changed it.";
-    pendingRestoresOut = (list4) => list4.length > 0 ? {
-      pending_restores: list4.map((w) => ({ job_id: w.job_id, job_state: w.job_state, restore_state: w.restore_state, items: w.left })),
+    pendingRestoresOut = (list3) => list3.length > 0 ? {
+      pending_restores: list3.map((w) => ({ job_id: w.job_id, job_state: w.job_state, restore_state: w.restore_state, items: w.left })),
       restore_how: RESTORE_HOW
     } : {};
     AME_CALL_TIMEOUT_MS = 12e4;
@@ -51910,8 +51929,8 @@ function planFrames(input2, fps, duration3) {
   const seen = /* @__PURE__ */ new Set();
   const picks = [];
   const bad4 = [];
-  const list4 = input2.frames ?? input2.times ?? [];
-  for (const v of list4) {
+  const list3 = input2.frames ?? input2.times ?? [];
+  for (const v of list3) {
     const frame = input2.frames ? v : Math.round(v * fps);
     if (!Number.isInteger(frame) || frame < 0 || frame >= total2) {
       bad4.push(input2.frames ? `frame ${v}` : `time ${v}s`);
@@ -53651,8 +53670,8 @@ var init_camera = __esm({
 
 // src/tools/ext/explain.ts
 function rankExplanation(raw) {
-  const list4 = Array.isArray(raw.findings) ? raw.findings : [];
-  const findings = list4.map((f) => ({ ...f, fix: FIX_HINTS[f.id] })).sort((a, b) => (SEVERITY_RANK2[a.severity] ?? 9) - (SEVERITY_RANK2[b.severity] ?? 9) || a.order - b.order);
+  const list3 = Array.isArray(raw.findings) ? raw.findings : [];
+  const findings = list3.map((f) => ({ ...f, fix: FIX_HINTS[f.id] })).sort((a, b) => (SEVERITY_RANK2[a.severity] ?? 9) - (SEVERITY_RANK2[b.severity] ?? 9) || a.order - b.order);
   const counts = { blocks: 0, likely: 0, possible: 0, info: 0 };
   for (const f of findings) if (f.severity in counts) counts[f.severity]++;
   let verdict2;
@@ -54438,8 +54457,8 @@ function keyedOvershoots(s) {
   }
   return out;
 }
-function influence(list4) {
-  return list4 && list4.length ? list4[0].influence : null;
+function influence(list3) {
+  return list3 && list3.length ? list3[0].influence : null;
 }
 function passesThrough(a, b, keyAt) {
   if (a.to_key !== b.from_key) return false;
@@ -55334,7 +55353,7 @@ function reviewProperty(s, analysis, speeds, path79, target, taste, choreo) {
   const fps = s.comp.fps > 0 ? s.comp.fps : 25;
   const offGrid = s.keys.filter((k) => !k.roving).map((k) => ({ index: k.index, time: k.time, frame: k.time * fps })).filter((k) => Math.abs(k.frame - Math.round(k.frame)) > 0.01);
   if (offGrid.length > 0) {
-    const list4 = (items) => items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+    const list3 = (items) => items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
     const many = offGrid.length > 1;
     findings.push({
       ...base,
@@ -55342,7 +55361,7 @@ function reviewProperty(s, analysis, speeds, path79, target, taste, choreo) {
       kind: "subframe_key",
       keys: offGrid.map((k) => k.index),
       time: r34(offGrid[0].time),
-      message: `${many ? "Keys" : "Key"} ${list4(offGrid.map((k) => String(k.index)))} of ${s.property.name} ${many ? "sit" : "sits"} between frames (frame ${list4(offGrid.map((k) => formatNumber(k.frame)))}), so no rendered frame lands on ${many ? "them" : "it"}. Move ${many ? "them" : "it"} to frame ${list4(offGrid.map((k) => String(Math.round(k.frame))))}.`
+      message: `${many ? "Keys" : "Key"} ${list3(offGrid.map((k) => String(k.index)))} of ${s.property.name} ${many ? "sit" : "sits"} between frames (frame ${list3(offGrid.map((k) => formatNumber(k.frame)))}), so no rendered frame lands on ${many ? "them" : "it"}. Move ${many ? "them" : "it"} to frame ${list3(offGrid.map((k) => String(Math.round(k.frame))))}.`
     });
   }
   return findings;
@@ -55757,11 +55776,11 @@ var init_motion = __esm({
               mutates: false,
               toolName: "ae_motion_review"
             });
-            const list4 = listResp.result;
-            const workAreaEnd = Number(list4.comp.workAreaStart) + Number(list4.comp.workAreaDuration);
+            const list3 = listResp.result;
+            const workAreaEnd = Number(list3.comp.workAreaStart) + Number(list3.comp.workAreaDuration);
             const sampled = [];
-            for (let i = 0; i < list4.properties.length; i++) {
-              const p = list4.properties[i];
+            for (let i = 0; i < list3.properties.length; i++) {
+              const p = list3.properties[i];
               const end = p.expression && workAreaEnd > p.last_key_time + 1e-6 ? workAreaEnd : void 0;
               const resp = await ctx.bridge.evalRaw({
                 id: `${opId}_p${i}`,
@@ -55779,13 +55798,13 @@ var init_motion = __esm({
               for (const s of sampled) byLayer.set(s.samples.layer.id, [...byLayer.get(s.samples.layer.id) ?? [], s]);
               for (const [layerId, props] of byLayer) {
                 if (props.every((s) => s.ancestorOnly)) continue;
-                if (list4.ancestors_truncated && props[0].parents.some((id) => !byLayer.has(id))) {
+                if (list3.ancestors_truncated && props[0].parents.some((id) => !byLayer.has(id))) {
                   const l = props[0].samples.layer;
                   bounds.push({ layer: { index: l.index, id: l.id, name: l.name }, kind: "av", checkable: false, reason: "a parent's motion was not fully scanned (listing cut short)", samples: [] });
                   continue;
                 }
                 const ancestors = props[0].parents.flatMap((id) => byLayer.get(id) ?? []);
-                const times = restTimes(props, Number(list4.comp.fps), ancestors);
+                const times = restTimes(props, Number(list3.comp.fps), ancestors);
                 if (!times.length) continue;
                 const resp = await ctx.bridge.evalRaw({
                   id: `${opId}_b${layerId}`,
@@ -55797,7 +55816,7 @@ var init_motion = __esm({
                 bounds.push(resp.result);
               }
             }
-            return { list: list4, sampled, bounds };
+            return { list: list3, sampled, bounds };
           });
           const target = { comp_id: args.comp_id, project_path: scanned.list.project_path };
           const taste = ctx.settings?.get().taste;
@@ -56258,9 +56277,9 @@ function drawGantt(raw) {
   }
   const segByLayer = /* @__PURE__ */ new Map();
   for (const s of raw.segments) {
-    const list4 = segByLayer.get(s.layer) ?? [];
-    list4.push(s.start, s.end);
-    segByLayer.set(s.layer, list4);
+    const list3 = segByLayer.get(s.layer) ?? [];
+    list3.push(s.start, s.end);
+    segByLayer.set(s.layer, list3);
   }
   layers.forEach((l, i) => {
     const y = headerH + i * rowH;
@@ -57302,12 +57321,12 @@ async function scrubFile(args, ctx) {
       sequenceInfo = null;
     }
     if (sequenceInfo && sequenceInfo.missing.length > 0) {
-      const list4 = describeRanges(sequenceInfo.missing);
+      const list3 = describeRanges(sequenceInfo.missing);
       extra2.push({
         kind: "sequence_gap",
         severity: "fail",
         value: sequenceInfo.missing.length,
-        message: `${sequenceInfo.missing.length}${sequenceInfo.truncated ? "+" : ""} frame number${sequenceInfo.missing.length === 1 ? " is" : "s are"} missing from ${sequenceInfo.pattern} between ${sequenceInfo.first} and ${sequenceInfo.last}: ${list4}.`
+        message: `${sequenceInfo.missing.length}${sequenceInfo.truncated ? "+" : ""} frame number${sequenceInfo.missing.length === 1 ? " is" : "s are"} missing from ${sequenceInfo.pattern} between ${sequenceInfo.first} and ${sequenceInfo.last}: ${list3}.`
       });
     }
   }
@@ -57691,8 +57710,8 @@ function mirrorPath(p, opts) {
 }
 function pathChecksum(p) {
   let sum = 0;
-  for (const list4 of [p.vertices, p.inTangents, p.outTangents]) {
-    list4.forEach((v, i) => {
+  for (const list3 of [p.vertices, p.inTangents, p.outTangents]) {
+    list3.forEach((v, i) => {
       sum += v[0] * (1 + i % 7) + v[1] * (2 + i % 5);
     });
   }
@@ -57756,8 +57775,8 @@ function repeaterChild(item, field) {
     start_opacity: ["start opacity", "opacity 1"],
     end_opacity: ["end opacity", "opacity 2"]
   };
-  const list4 = item.transform ?? [];
-  const hit = list4.find((c) => wanted[field].some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
+  const list3 = item.transform ?? [];
+  const hit = list3.find((c) => wanted[field].some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
   return hit?.value;
 }
 function genericMismatches(args, item, at, m) {
@@ -57771,11 +57790,11 @@ function genericMismatches(args, item, at, m) {
   }
   const transform2 = spec.transform ?? void 0;
   if (transform2) {
-    const list4 = item.transform ?? [];
+    const list3 = item.transform ?? [];
     for (const [key, want] of Object.entries(transform2)) {
       if (want === void 0) continue;
       const names = WIGGLER_CHILD[key] ?? [key];
-      const hit = list4.find((c) => names.some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
+      const hit = list3.find((c) => names.some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
       if (hit === void 0) {
         m.push({ path: `${at}.transform.${key}`, expected: want, actual: void 0, message: `The Wiggle Transform's Transform group lists no ${key} in the read-back` });
       } else {
@@ -58865,16 +58884,16 @@ async function writeZip(zipPath, inputs, opts = {}) {
       let usize = 0;
       let csize = 0;
       const counter = new import_node_stream.Transform({
-        transform(chunk3, _enc, cb) {
-          crc.update(chunk3);
-          usize += chunk3.length;
-          cb(null, chunk3);
+        transform(chunk2, _enc, cb) {
+          crc.update(chunk2);
+          usize += chunk2.length;
+          cb(null, chunk2);
         }
       });
       const sink = new import_node_stream.Writable({
-        write(chunk3, _enc, cb) {
-          csize += chunk3.length;
-          out.write(chunk3).then(() => cb(), cb);
+        write(chunk2, _enc, cb) {
+          csize += chunk2.length;
+          out.write(chunk2).then(() => cb(), cb);
         }
       });
       const source = input2.data ? import_node_stream.Readable.from([input2.data]) : fs41.createReadStream(input2.file);
@@ -59064,10 +59083,10 @@ async function verifyZip(zipPath, expected) {
             continue;
           }
           if (e.method === 8) raw.on("error", (err) => stream.destroy(err));
-          for await (const chunk3 of stream) {
-            crc.update(chunk3);
-            sha.update(chunk3);
-            n += chunk3.length;
+          for await (const chunk2 of stream) {
+            crc.update(chunk2);
+            sha.update(chunk2);
+            n += chunk2.length;
           }
         }
       } catch (err) {
@@ -59095,8 +59114,8 @@ async function sha1File(p) {
   await (0, import_promises.pipeline)(
     fs41.createReadStream(p),
     new import_node_stream.Writable({
-      write(chunk3, _enc, cb) {
-        h.update(chunk3);
+      write(chunk2, _enc, cb) {
+        h.update(chunk2);
         cb();
       }
     })
@@ -59109,10 +59128,10 @@ async function copyHashed(src, dest, mtimeMs) {
   const hash2 = crypto13.createHash("sha1");
   let bytes = 0;
   const tap = new import_node_stream.Transform({
-    transform(chunk3, _enc, cb) {
-      hash2.update(chunk3);
-      bytes += chunk3.length;
-      cb(null, chunk3);
+    transform(chunk2, _enc, cb) {
+      hash2.update(chunk2);
+      bytes += chunk2.length;
+      cb(null, chunk2);
     }
   });
   try {
@@ -59189,10 +59208,10 @@ async function resolveAll(entries2, opts) {
     if (!e.proxy_only) todo.set(sourceKey(e.file, e.sequence), { file: e.file, sequence: e.sequence });
     if (e.proxy && opts.include_proxies !== false) todo.set(sourceKey(e.proxy.file, e.proxy.sequence), { file: e.proxy.file, sequence: e.proxy.sequence });
   }
-  const list4 = [...todo.entries()];
+  const list3 = [...todo.entries()];
   const out = /* @__PURE__ */ new Map();
-  for (let i = 0; i < list4.length; i += 8) {
-    const batch = list4.slice(i, i + 8);
+  for (let i = 0; i < list3.length; i += 8) {
+    const batch = list3.slice(i, i + 8);
     const res = await Promise.all(batch.map(([, v]) => resolveSource(v.file, v.sequence)));
     batch.forEach(([k], j) => out.set(k, res[j]));
   }
@@ -60314,9 +60333,9 @@ function findingsOf(res) {
   const planErrors = Array.isArray(res.errors) ? res.errors.map(
     (e) => e && typeof e === "object" ? { severity: "blocker", message: e.message ?? e.code, where: typeof e.comp === "string" ? e.comp : e.item !== void 0 ? `item ${String(e.item)}` : void 0 } : e
   ) : [];
-  const list4 = [...Array.isArray(res.findings) ? res.findings : [], ...planErrors];
+  const list3 = [...Array.isArray(res.findings) ? res.findings : [], ...planErrors];
   const out = [];
-  for (const f of list4) {
+  for (const f of list3) {
     if (out.length >= MAX_FINDINGS2) break;
     if (f === null || typeof f !== "object") continue;
     const o = f;
@@ -61844,10 +61863,10 @@ async function channelPeak(x, poly, integerFormat = true) {
   let best = sample;
   if (poly.factor > 1) {
     const { half, phases } = poly;
-    const chunk3 = 512;
+    const chunk2 = 512;
     let worked = 0;
-    for (let a = 0; a < x.length; a += chunk3) {
-      const b = Math.min(x.length, a + chunk3);
+    for (let a = 0; a < x.length; a += chunk2) {
+      const b = Math.min(x.length, a + chunk2);
       let m = 0;
       for (let i = Math.max(0, a - half); i < Math.min(x.length, b + half); i++) {
         const v = Math.abs(x[i]);
@@ -63641,9 +63660,9 @@ var init_legibility = __esm({
     r35 = (v) => Math.round(v * 1e3) / 1e3;
     boxArea = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
     MAX_OVERLAPS = 200;
-    inAny = (list4, x, y) => {
-      if (!list4) return false;
-      for (const r of list4) if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return true;
+    inAny = (list3, x, y) => {
+      if (!list3) return false;
+      for (const r of list3) if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return true;
       return false;
     };
     MIN_PIXELS = 6;
@@ -63727,11 +63746,11 @@ var init_legibility = __esm({
 function finding2(fps, f) {
   return { ...f, start_s: r36(f.start_s), end_s: r36(f.end_s), start_frame: Math.round(f.start_s * fps), end_frame: Math.round(f.end_s * fps) };
 }
-function sortFindings3(list4) {
-  return [...list4].sort((a, b) => SEVERITY_RANK3[a.severity] - SEVERITY_RANK3[b.severity] || a.start_s - b.start_s || a.check.localeCompare(b.check));
+function sortFindings3(list3) {
+  return [...list3].sort((a, b) => SEVERITY_RANK3[a.severity] - SEVERITY_RANK3[b.severity] || a.start_s - b.start_s || a.check.localeCompare(b.check));
 }
-function mergeIntervals(list4, gap = EPS3) {
-  const s = list4.filter((i) => i[1] >= i[0]).map((i) => [i[0], i[1]]).sort((a, b) => a[0] - b[0]);
+function mergeIntervals(list3, gap = EPS3) {
+  const s = list3.filter((i) => i[1] >= i[0]).map((i) => [i[0], i[1]]).sort((a, b) => a[0] - b[0]);
   const out = [];
   for (const i of s) {
     const last = out[out.length - 1];
@@ -64314,7 +64333,7 @@ var init_timing = __esm({
     SEVERITY_RANK3 = { P0: 0, P1: 1, P2: 2 };
     r36 = (v) => Math.round(v * 1e3) / 1e3;
     ref2 = (l) => ({ id: l.id, index: l.index, name: l.name });
-    total = (list4) => list4.reduce((n, i) => n + (i[1] - i[0]), 0);
+    total = (list3) => list3.reduce((n, i) => n + (i[1] - i[0]), 0);
     CONTROLLERS = /* @__PURE__ */ new Set(["null", "camera", "light"]);
     normText = (s) => String(s).replace(/\s+/g, " ").trim();
     NUM_RE = /([£$€])?(\d[\d,]*(?:\.\d+)?)(%|bn|m|k)?/gi;
@@ -64700,13 +64719,13 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
     const opId = ctx.bridge.newOpId();
     await ctx.queue.run(`ae_variants(${original.comp_id}) frames`, async () => {
       for (const c of copies) {
-        const list4 = [];
-        shots.set(c.variant_id, list4);
+        const list3 = [];
+        shots.set(c.variant_id, list3);
         for (let i = 0; i < times.length; i++) {
           const time3 = clampRenderTime(times[i], c.duration, original.fps);
           try {
             const snap = await captureCompFrame({ ctx, opId: `${opId}_${c.variant_id}`, compId: c.comp_id, time: time3, frameIndex: i, framesDir, toolName: "ae_variants" });
-            list4.push({ time: snap.time, path: snap.path });
+            list3.push({ time: snap.time, path: snap.path });
           } catch (err) {
             out.errors.push(`${c.variant_id} @ ${time3}s: ${err instanceof Error ? err.message : String(err)}`);
           }
@@ -64720,12 +64739,12 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
     const allTiles = [];
     let columns = 1;
     for (const c of copies) {
-      const list4 = shots.get(c.variant_id) ?? [];
+      const list3 = shots.get(c.variant_id) ?? [];
       const rendered = { variant_id: c.variant_id, frames: [] };
       out.variants.push(rendered);
-      if (!list4.length) continue;
-      const layout = sheetLayout(list4.length, original.width, original.height, tileSize, list4.length, true);
-      const tiles = list4.map((shot, index2) => {
+      if (!list3.length) continue;
+      const layout = sheetLayout(list3.length, original.width, original.height, tileSize, list3.length, true);
+      const tiles = list3.map((shot, index2) => {
         const full = decodePngFile(shot.path);
         const analysis = analyzeDecodedFrame(full, { index: index2, path: shot.path, time: shot.time });
         rendered.frames.push({ time: shot.time, path: shot.path, flags: analysis.flags });
@@ -64735,7 +64754,7 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
       fs46.writeFileSync(strip2, encodePng(buildContactSheet(tiles, layout)));
       rendered.strip_path = strip2;
       allTiles.push(...tiles);
-      columns = Math.max(columns, list4.length);
+      columns = Math.max(columns, list3.length);
     }
     if (allTiles.length) {
       const layout = sheetLayout(copies.length * columns, original.width, original.height, tileSize, columns, true);
@@ -65401,8 +65420,8 @@ function shareWithin(values, target, tol) {
   if (values.length === 0) return 0;
   return values.filter((v) => Math.abs(v - target) <= tol).length / values.length;
 }
-function agentUsed(list4) {
-  const was = list4.map((p) => p[0]).filter((v) => typeof v === "number");
+function agentUsed(list3) {
+  const was = list3.map((p) => p[0]).filter((v) => typeof v === "number");
   if (was.length === 0) return "the agent used linear keys";
   return `the agent used about ${Math.round(median3(was))}%`;
 }
@@ -65541,8 +65560,8 @@ function loadLedger(file2) {
     if (Array.isArray(parsed.baselines)) base.baselines = parsed.baselines.filter((b) => b && typeof b.id === "string" && b.snapshot && Array.isArray(b.snapshot.layers)).slice(-MAX_BASELINES);
     if (parsed.evidence && typeof parsed.evidence === "object") {
       for (const name of SERIES) {
-        const list4 = parsed.evidence[name];
-        if (Array.isArray(list4)) base.evidence[name] = list4.filter((e) => e && typeof e.review_id === "string" && Array.isArray(e.values)).slice(-MAX_ENTRIES_PER_SERIES);
+        const list3 = parsed.evidence[name];
+        if (Array.isArray(list3)) base.evidence[name] = list3.filter((e) => e && typeof e.review_id === "string" && Array.isArray(e.values)).slice(-MAX_ENTRIES_PER_SERIES);
       }
     }
     if (parsed.proposals && typeof parsed.proposals === "object") base.proposals = parsed.proposals;
@@ -65931,9 +65950,9 @@ var init_learntaste = __esm({
     MAX_SAMPLES_PER_SERIES = 200;
     pct = (x) => Math.round(x * 100);
     clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-    pairs = (list4) => (list4 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && s.every((v) => typeof v === "number"));
-    easePairs = (list4) => (list4 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && typeof s[1] === "number" && (s[0] === null || typeof s[0] === "number"));
-    numbers = (list4) => (list4 ?? []).filter((s) => typeof s === "number");
+    pairs = (list3) => (list3 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && s.every((v) => typeof v === "number"));
+    easePairs = (list3) => (list3 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && typeof s[1] === "number" && (s[0] === null || typeof s[0] === "number"));
+    numbers = (list3) => (list3 ?? []).filter((s) => typeof s === "number");
     MAX_BASELINES = 20;
     MAX_ENTRIES_PER_SERIES = 60;
     AeTasteBaselineSchema = external_exports.object({
@@ -66129,7 +66148,7 @@ function prefsMismatches(written, after) {
   const out = [];
   if (written.applied === false) return out;
   const prefs = after && typeof after === "object" ? after : null;
-  const list4 = Array.isArray(written.written) ? written.written : [];
+  const list3 = Array.isArray(written.written) ? written.written : [];
   const failed = Array.isArray(written.failed) ? written.failed : [];
   for (const f of failed) {
     out.push({ path: `failed.${f.field}`, expected: "written", actual: "refused", message: `After Effects refused the ${f.field} preference${f.error ? `: ${f.error}` : "."}` });
@@ -66138,7 +66157,7 @@ function prefsMismatches(written, after) {
     out.push({ path: "saved_to_disk", expected: true, actual: false, message: `saveToDisk failed${written.error ? `: ${String(written.error)}` : "."}` });
   }
   if (!prefs) return out;
-  for (const w of list4) {
+  for (const w of list3) {
     const hit = prefs.fields[w.field];
     const want = hit?.type === "long" && typeof w.value === "boolean" ? w.value ? 1 : 0 : w.value;
     expectThat(out, !!hit && hit.value === want, `fields.${w.field}`, want, hit?.value, `The ${w.field} preference does not read back the value written.`);
@@ -72058,7 +72077,7 @@ async function trackMulti(ctx, args) {
     }
     let rebuildRenders = 0;
     let mustAdvance = false;
-    const chunk3 = async (renderCompId, matteCompId = null) => {
+    const chunk2 = async (renderCompId, matteCompId = null) => {
       const snapFrom = async (compId, time3, index2, charge = true) => {
         const s = await captureCompFrame({ ctx, opId, compId, time: time3, frameIndex: index2, framesDir, toolName });
         if (charge) budget.spend();
@@ -72423,9 +72442,9 @@ async function trackMulti(ctx, args) {
       }
     };
     const plateRun2 = async (matteId) => {
-      if (!(showLayers && expect)) return chunk3(args.comp_id, matteId);
+      if (!(showLayers && expect)) return chunk2(args.comp_id, matteId);
       try {
-        const w = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, (id) => chunk3(id, matteId));
+        const w = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, (id) => chunk2(id, matteId));
         if (w.temp) temps.push(w.temp);
         return w.value;
       } catch (err) {
@@ -72433,11 +72452,11 @@ async function trackMulti(ctx, args) {
         throw err;
       }
     };
-    const merge2 = (list4) => {
-      if (!list4.length) return null;
-      const bad4 = list4.find((t) => !t.removed);
-      const errs = list4.map((t) => t.error).filter(Boolean);
-      return { copy_id: (bad4 ?? list4[0]).copy_id, removed: !bad4, ...errs.length ? { error: errs.join("; ") } : {}, ...list4.length > 1 ? { copies: list4.length } : {} };
+    const merge2 = (list3) => {
+      if (!list3.length) return null;
+      const bad4 = list3.find((t) => !t.removed);
+      const errs = list3.map((t) => t.error).filter(Boolean);
+      return { copy_id: (bad4 ?? list3[0]).copy_id, removed: !bad4, ...errs.length ? { error: errs.join("; ") } : {}, ...list3.length > 1 ? { copies: list3.length } : {} };
     };
     try {
       if (matteLayers && expect) {
@@ -73832,12 +73851,12 @@ function fitGainOffset(ref3, img, mask, opts) {
   let sqErr = 0;
   let used = 0;
   for (let c = 0; c < 3; c++) {
-    const fit = (list4) => {
+    const fit = (list3) => {
       let sx = 0;
       let sy = 0;
       let sxx = 0;
       let sxy = 0;
-      for (const k of list4) {
+      for (const k of list3) {
         const x = img.data[k * 4 + c] / 255;
         const y = ref3.data[k * 4 + c] / 255;
         sx += x;
@@ -73845,7 +73864,7 @@ function fitGainOffset(ref3, img, mask, opts) {
         sxx += x * x;
         sxy += x * y;
       }
-      const m = list4.length;
+      const m = list3.length;
       const varX = sxx - sx * sx / m;
       if (varX < 1e-9 * m) return { g: 1, o: (sy - sx) / m };
       const g = (sxy - sx * sy / m) / varX;
@@ -74604,9 +74623,9 @@ function slipAlongTrack(frames, patch, ring, result, scale, patchSize) {
   const f0 = frames[0];
   let maxSlip = 0;
   let measured = 0;
-  const residual = (list4, img, refImg, fr) => {
+  const residual = (list3, img, refImg, fr) => {
     const out = [];
-    for (const f of list4) {
+    for (const f of list3) {
       if (f.lost) continue;
       const pred = applyH(fr.motion, [f.x0, f.y0]);
       if (!pred) continue;
@@ -74674,7 +74693,7 @@ function measureSlip(frames, poly0, o) {
   }
   if (ring.length < 3) return { ...result, reason: "the ring around the patch has no texture to follow, so slip can't be measured" };
   if (frames.every((f) => f.motion)) return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize);
-  const liveOf = (list4) => list4.filter((f) => !f.lost && f.dx !== null && f.dy !== null);
+  const liveOf = (list3) => list3.filter((f) => !f.lost && f.dx !== null && f.dy !== null);
   const modelFrames = { similarity: 0, translate: 0 };
   const ringPredictor = (rl) => {
     const mdx = medianOf(rl.map((f) => f.dx));
@@ -76473,7 +76492,7 @@ function analyseMatte(alpha, w, h) {
     }
     if (!isSubject[k] && a > 0.02 && a < 0.5 && dist2[k] > 8) veil++;
   }
-  const top = (list4) => list4.slice().sort((a, b) => b.px - a.px).slice(0, 5).map((p) => ({ px: p.px, at: [Math.round(p.cx), Math.round(p.cy)] }));
+  const top = (list3) => list3.slice().sort((a, b) => b.px - a.px).slice(0, 5).map((p) => ({ px: p.px, at: [Math.round(p.cx), Math.round(p.cy)] }));
   return {
     subject_px: subject.px,
     holes: { count: holeList.length, px: holeList.reduce((s, p) => s + p.px, 0), largest: top(holeList) },
@@ -76581,7 +76600,7 @@ var init_mattecheck = __esm({
             });
             const rows = run2.value;
             const minPx = args.min_hole_px;
-            const keep = (list4) => list4.filter((p) => p.px >= minPx);
+            const keep = (list3) => list3.filter((p) => p.px >= minPx);
             const frames = rows.map((r) => ({
               time: r39(r.time),
               subject_px: r.frame.subject_px,
@@ -77370,7 +77389,7 @@ async function stabilize(ctx, args) {
       if (args.sheets) {
         try {
           const comp = track.comp_size;
-          const tiles = (list4, mark, prefix) => list4.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, marks: mark(s.time).filter((p) => p !== null) }));
+          const tiles = (list3, mark, prefix) => list3.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, marks: mark(s.time).filter((p) => p !== null) }));
           if (prep.before.length > 0) {
             const raw = (t) => {
               const tf = trackFrameAt(t);
@@ -77724,7 +77743,7 @@ async function roundtripBuild(ctx, args) {
         const out = f ? outline.map((c) => applyH(f.H, c)) : null;
         return out && out.every((c) => c !== null) ? out : null;
       };
-      const tiles = (list4, prefix) => list4.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, outline: moved(s.time) }));
+      const tiles = (list3, prefix) => list3.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, outline: moved(s.time) }));
       beforeSheet = writeSheet2(framesDir, `${opId}_rig_before`, drawStabSheet(tiles(prep.before, "before"), track.comp_size));
       if (shots.length > 0) afterSheet = writeSheet2(framesDir, `${opId}_rig_after`, drawStabSheet(tiles(shots, "after"), track.comp_size));
       pictureDiff = shots.map((s) => {
@@ -78256,10 +78275,10 @@ function findSpatialSources(gray, scale, poly, o) {
   }
   found.sort((p, q) => p.nssd - q.nssd);
   const out = [];
-  const sep9 = Math.max(bw, bh) / scale / 2;
+  const sep10 = Math.max(bw, bh) / scale / 2;
   for (const f of found) {
     if (out.length >= (o.count ?? 3)) break;
-    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep9)) continue;
+    if (out.some((s) => Math.hypot(s.dx - f.dx, s.dy - f.dy) < sep10)) continue;
     out.push(f);
   }
   return out;
@@ -80903,7 +80922,7 @@ function toPatchRegion(region) {
 }
 function shapeVector(s, extra2 = []) {
   const v = [];
-  for (const list4 of [s.vertices, s.inTangents, s.outTangents]) for (const p of list4) v.push(p[0], p[1]);
+  for (const list3 of [s.vertices, s.inTangents, s.outTangents]) for (const p of list3) v.push(p[0], p[1]);
   return [...v, ...extra2];
 }
 function followShapes(a) {
@@ -81836,7 +81855,7 @@ var init_mattes = __esm({
       outTangents: s.outTangents.map((p) => [r310(p[0]), r310(p[1])]),
       closed: s.closed
     });
-    pick4 = (list4, idx2) => idx2.map((i) => list4[i]);
+    pick4 = (list3, idx2) => idx2.map((i) => list3[i]);
     near6 = (a, b, tol) => Math.abs(a - b) <= tol;
     toPair = (f) => f === void 0 ? void 0 : Array.isArray(f) ? [f[0], f[1]] : [f, f];
     mattesTools = [
@@ -87886,14 +87905,14 @@ function plainMarkerPaint(img, alpha, key) {
   const unknown2 = new Uint8Array(bw * bh);
   const good = new Uint8Array(bw * bh);
   const cur = new Float32Array(bw * bh * 3);
-  const list4 = [];
+  const list3 = [];
   for (let y = 0; y < bh; y++) {
     for (let x = 0; x < bw; x++) {
       const i = (y + y0) * w + x + x0;
       const j = y * bw + x;
       if (near11[i]) {
         unknown2[j] = 1;
-        list4.push(j);
+        list3.push(j);
         for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
       } else {
         const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
@@ -87905,7 +87924,7 @@ function plainMarkerPaint(img, alpha, key) {
   const OMEGA = 1.85;
   for (let it = 0; it < PAINT_ITERATIONS; it++) {
     let moved = 0;
-    for (const j of list4) {
+    for (const j of list3) {
       const x = j % bw;
       const y = (j - x) / bw;
       let n = 0;
@@ -90265,9 +90284,9 @@ async function trackEdges(ctx, args) {
         if (!r) continue;
         if (key && !marks && lastImage && (refInRange ? Math.abs(t - refTime) < 0.5 / fps : r.from.every((v) => v === 2))) {
           const img = lastImage;
-          const list4 = findKeyMarkers(img.image, key, r.got, img.scale);
-          if (list4.length) marks = { list: list4, quad: r.got.map((p) => [p[0], p[1]]) };
-          markersFound = list4.length;
+          const list3 = findKeyMarkers(img.image, key, r.got, img.scale);
+          if (list3.length) marks = { list: list3, quad: r.got.map((p) => [p[0], p[1]]) };
+          markersFound = list3.length;
         }
         if (isGap) {
           r.gap = true;
@@ -90279,11 +90298,11 @@ async function trackEdges(ctx, args) {
         prevGot = r.got;
         rows2.push(r);
       }
-      const follow = async (list4, dir) => {
-        if (!list4.length) return;
+      const follow = async (list3, dir) => {
+        if (!list3.length) return;
         const onTrack2 = rows2.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
         if (onTrack2.length < 2) {
-          stops.push(`not followed from ${r216(dir > 0 ? list4[0] : list4[0])} s: fewer than two tracked frames were measured`);
+          stops.push(`not followed from ${r216(dir > 0 ? list3[0] : list3[0])} s: fewer than two tracked frames were measured`);
           return;
         }
         const sm = smoothCorrections(onTrack2, args.smooth_frames);
@@ -90291,7 +90310,7 @@ async function trackEdges(ctx, args) {
         let a = { t: onTrack2[ia].time, q: sm[ia] };
         let b = { t: onTrack2[ib].time, q: sm[ib] };
         let blind = 0;
-        for (const t of list4) {
+        for (const t of list3) {
           if (blocked) break;
           if (budget.exhausted()) {
             budgetHit = true;
@@ -92179,7 +92198,7 @@ var init_occluder_math = __esm({
 });
 
 // src/tools/ext/occluder-seg.ts
-function sequenceFiles(first, list4 = (d) => fs64.readdirSync(d)) {
+function sequenceFiles(first, list3 = (d) => fs64.readdirSync(d)) {
   const dir = path58.dirname(first);
   const base = path58.basename(first);
   const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(base);
@@ -92191,7 +92210,7 @@ function sequenceFiles(first, list4 = (d) => fs64.readdirSync(d)) {
   const [, head3, digits, ext2] = m;
   const start = Number(digits);
   const re = new RegExp(`^${esc2(head3)}(\\d+)${esc2(ext2)}$`, "i");
-  for (const name of list4(dir)) {
+  for (const name of list3(dir)) {
     const hit = re.exec(name);
     if (!hit) continue;
     const i = Number(hit[1]) - start;
@@ -92200,7 +92219,7 @@ function sequenceFiles(first, list4 = (d) => fs64.readdirSync(d)) {
   if (!out.has(0)) out.set(0, first);
   return out;
 }
-function resolveSeg(read4, comp, list4) {
+function resolveSeg(read4, comp, list3) {
   const out = [];
   for (const l of read4.layers) {
     const src = l.source;
@@ -92211,7 +92230,7 @@ function resolveSeg(read4, comp, list4) {
     if (src.width !== comp.width || src.height !== comp.height) throw new PlanarError("bad_args", `${what} is ${src.width}x${src.height} and the comp ${comp.width}x${comp.height}: its matte is read pixel for pixel in comp pixels.`);
     if (Math.abs(l.stretch - 100) > 1e-6 || l.time_remap) throw new PlanarError("bad_args", `${what} is ${l.time_remap ? "time-remapped" : "time-stretched"}: its files are read one per comp frame from its start time. Take that off (ae_segment adds it without).`);
     if (l.three_d || l.parented || l.transform_default === false) throw new PlanarError("bad_args", `${what} is ${l.three_d ? "a 3D layer" : l.parented ? "parented" : "moved, scaled or rotated"}: its files are read in comp pixels as they are, so its transform must stay as added (ae_segment adds it so).`);
-    const files = sequenceFiles(src.file, list4);
+    const files = sequenceFiles(src.file, list3);
     if (!fs64.existsSync(files.get(0))) throw new PlanarError("not_found", `${what}: its first file is not on disk (${src.file}).`);
     const head3 = readPng(files.get(0));
     if (head3.width !== comp.width || head3.height !== comp.height) throw new PlanarError("bad_args", `${what}: its files are ${head3.width}x${head3.height}, the comp ${comp.width}x${comp.height}.`);
@@ -93771,9 +93790,9 @@ var init_worker = __esm({
         });
         spawnError.catch(() => void 0);
         child.stdout?.setEncoding("utf8");
-        child.stdout?.on("data", (chunk3) => this.onStdout(chunk3));
+        child.stdout?.on("data", (chunk2) => this.onStdout(chunk2));
         child.stderr?.setEncoding("utf8");
-        child.stderr?.on("data", (chunk3) => this.onStderr(chunk3));
+        child.stderr?.on("data", (chunk2) => this.onStderr(chunk2));
         child.stdin?.on("error", () => void 0);
         child.once("exit", (code, signal) => this.onExit(child, code, signal));
         this.o.log?.("info", `segment helper started (pid ${child.pid ?? "?"}, ${this.python})`);
@@ -93828,8 +93847,8 @@ var init_worker = __esm({
         } catch {
         }
       }
-      onStdout(chunk3) {
-        this.buf += chunk3;
+      onStdout(chunk2) {
+        this.buf += chunk2;
         let nl;
         while ((nl = this.buf.indexOf("\n")) >= 0) {
           const raw = this.buf.slice(0, nl).replace(/\r$/, "").trim();
@@ -93873,9 +93892,9 @@ var init_worker = __esm({
           }
         }
       }
-      onStderr(chunk3) {
-        this.stderrTail = (this.stderrTail + chunk3).slice(-STDERR_TAIL);
-        this.writeLog(chunk3);
+      onStderr(chunk2) {
+        this.stderrTail = (this.stderrTail + chunk2).slice(-STDERR_TAIL);
+        this.writeLog(chunk2);
       }
       /** A child that never ran: its requests fail at once. */
       onDead(child) {
@@ -94201,7 +94220,7 @@ function deepPoints(mask, w, h, max = 3) {
     }
   }
   const pts = [{ x: at % w, y: Math.floor(at / w), depth: top }];
-  const sep9 = Math.max(POS_SEP_PX, POS_SEP_DEPTHS * top);
+  const sep10 = Math.max(POS_SEP_PX, POS_SEP_DEPTHS * top);
   const near11 = new Float64Array(ridge.length).fill(Infinity);
   while (pts.length < max) {
     const p = pts[pts.length - 1];
@@ -94216,7 +94235,7 @@ function deepPoints(mask, w, h, max = 3) {
         far = i;
       }
     }
-    if (far < 0 || farD < sep9) break;
+    if (far < 0 || farD < sep10) break;
     pts.push({ x: far % w, y: Math.floor(far / w), depth: dt[far] });
   }
   return pts;
@@ -96130,17 +96149,17 @@ function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGrac
     let settled = false;
     let exited = null;
     const pushLine = (stream, line) => {
-      const list4 = out[stream];
-      list4.push(line);
-      if (list4.length > keep) list4.shift();
+      const list3 = out[stream];
+      list3.push(line);
+      if (list3.length > keep) list3.shift();
       try {
         opts.onLine?.(line, stream);
       } catch {
       }
     };
     const decoders = { stdout: new import_node_string_decoder.StringDecoder("utf8"), stderr: new import_node_string_decoder.StringDecoder("utf8") };
-    const onData = (stream) => (chunk3) => {
-      const text = partial2[stream] + (Buffer.isBuffer(chunk3) ? decoders[stream].write(chunk3) : chunk3);
+    const onData = (stream) => (chunk2) => {
+      const text = partial2[stream] + (Buffer.isBuffer(chunk2) ? decoders[stream].write(chunk2) : chunk2);
       const lines = text.split(/\r\n|\n|\r/);
       partial2[stream] = lines.pop() ?? "";
       for (const l of lines) if (l.length > 0) pushLine(stream, l);
@@ -96281,12 +96300,12 @@ function httpsDownload(req, deps = {}) {
         sink = fsx.createWriteStream(part2);
         sink.on("error", (e) => fail7(new InstallError("download_failed", `Cannot write ${part2}: ${e.message}`)));
         armIdle(r);
-        res.on("data", (chunk3) => {
+        res.on("data", (chunk2) => {
           if (settled) return;
           armIdle(r);
-          hash2.update(chunk3);
-          done += chunk3.length;
-          if (sink && !sink.write(chunk3)) {
+          hash2.update(chunk2);
+          done += chunk2.length;
+          if (sink && !sink.write(chunk2)) {
             res.pause();
             sink.once("drain", () => res.resume());
           }
@@ -98291,10 +98310,10 @@ function idsOfOps(ops) {
   }
   return [...new Set(ids)].slice(0, 500);
 }
-function lastPerId(list4) {
+function lastPerId(list3) {
   const last = /* @__PURE__ */ new Map();
-  list4.forEach((x, i) => last.set(x.id, i));
-  return list4.map((x, i) => ({ x, i })).filter((e) => last.get(e.x.id) === e.i);
+  list3.forEach((x, i) => last.set(x.id, i));
+  return list3.map((x, i) => ({ x, i })).filter((e) => last.get(e.x.id) === e.i);
 }
 function projectItemsMismatches(beforeRaw, afterRaw, w, ops) {
   const m = [];
@@ -98438,10 +98457,10 @@ async function projectItems(args, ctx) {
     check: (before, after2, w) => projectItemsMismatches(before, after2, w, ops),
     present: (_before, after2, w) => {
       const read4 = itemsOf(after2);
-      const total2 = (name, list4) => w[`${name}_total`] ?? list4?.length ?? 0;
+      const total2 = (name, list3) => w[`${name}_total`] ?? list3?.length ?? 0;
       const totals = {};
-      for (const [name, list4] of [["created_folders", w.created_folders], ["moved", w.moved], ["renamed", w.renamed], ["labelled", w.labelled], ["commented", w.commented], ["deleted", w.deleted], ["failed", w.failed]]) {
-        if (list4 && total2(name, list4) > list4.length) totals[`${name}_total`] = total2(name, list4);
+      for (const [name, list3] of [["created_folders", w.created_folders], ["moved", w.moved], ["renamed", w.renamed], ["labelled", w.labelled], ["commented", w.commented], ["deleted", w.deleted], ["failed", w.failed]]) {
+        if (list3 && total2(name, list3) > list3.length) totals[`${name}_total`] = total2(name, list3);
       }
       return {
         ...totals,
@@ -100932,11 +100951,11 @@ function compareToBrief(info, match) {
   return out;
 }
 function runGuideSteps(before, applied) {
-  const list4 = before.map((g) => ({ ...g }));
-  const touched = list4.map(() => false);
+  const list3 = before.map((g) => ({ ...g }));
+  const touched = list3.map(() => false);
   for (const step3 of applied) {
     if (step3.action === "add") {
-      list4.push({
+      list3.push({
         orientation_type: step3.orientation_type,
         orientation: step3.orientation,
         position: step3.position,
@@ -100946,19 +100965,19 @@ function runGuideSteps(before, applied) {
         added: true
       });
       touched.push(true);
-    } else if (step3.action === "set" && step3.index !== void 0 && list4[step3.index]) {
-      const g = list4[step3.index];
+    } else if (step3.action === "set" && step3.index !== void 0 && list3[step3.index]) {
+      const g = list3[step3.index];
       g.position = step3.position;
       touched[step3.index] = true;
       if (step3.position_kind !== void 0) g.position_kind = step3.position_kind;
       if (step3.color !== void 0) g.color = step3.color;
       if (step3.pinned !== void 0) g.pinned = step3.pinned;
     } else if (step3.action === "remove" && step3.index !== void 0) {
-      list4.splice(step3.index, 1);
+      list3.splice(step3.index, 1);
       touched.splice(step3.index, 1);
     }
   }
-  return { list: list4, touched };
+  return { list: list3, touched };
 }
 function checkDialogEdits(m, s, before, after, written, missing) {
   const frameTol = (after.frame_duration || 0.05) * 1.01 + 1e-6;
@@ -101279,7 +101298,7 @@ var init_compsettings = __esm({
     INT_KEYS = ["shutter_angle", "shutter_phase", "motion_blur_samples", "motion_blur_adaptive_limit"];
     FRAME_KEYS = ["display_start_time", "display_start_frame"];
     sameList2 = (a, b, tol = 0) => Array.isArray(a) && a.length === b.length && b.every((v, i) => Math.abs(a[i] - v) <= tol);
-    layerMap2 = (list4) => new Map((list4 ?? []).map((l) => [l.id, l]));
+    layerMap2 = (list3) => new Map((list3 ?? []).map((l) => [l.id, l]));
     rounded = (n) => Math.round(n * 1e6) / 1e6;
     needsLayerState = (args) => {
       const st = args.settings;
@@ -102328,10 +102347,10 @@ function readSidecar(file2, dir, cap2 = MAX_SIDECAR_BYTES) {
     const chunks = [];
     let got = 0;
     while (got <= cap2) {
-      const chunk3 = Buffer.alloc(Math.min(1024 * 1024, cap2 + 1 - got));
-      const n = fs73.readSync(fd, chunk3, 0, chunk3.length, null);
+      const chunk2 = Buffer.alloc(Math.min(1024 * 1024, cap2 + 1 - got));
+      const n = fs73.readSync(fd, chunk2, 0, chunk2.length, null);
       if (n === 0) break;
-      chunks.push(n === chunk3.length ? chunk3 : chunk3.subarray(0, n));
+      chunks.push(n === chunk2.length ? chunk2 : chunk2.subarray(0, n));
       got += n;
     }
     if (got > cap2) throw new Error(sidecarTooLarge(cap2));
@@ -102402,7 +102421,7 @@ function cryptomatteLayers(header, exrPath, readFile) {
   }
   return out;
 }
-function sequenceSamples(file2, isStill, list4 = (d) => fs73.readdirSync(d)) {
+function sequenceSamples(file2, isStill, list3 = (d) => fs73.readdirSync(d)) {
   if (isStill) return [file2];
   const dir = path68.dirname(file2);
   const base = path68.basename(file2);
@@ -102412,7 +102431,7 @@ function sequenceSamples(file2, isStill, list4 = (d) => fs73.readdirSync(d)) {
   const re = new RegExp(`^${head3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\d{${digits.length},})${ext2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
   let names;
   try {
-    names = list4(dir).filter((n) => re.test(n));
+    names = list3(dir).filter((n) => re.test(n));
   } catch {
     return [file2];
   }
@@ -102515,23 +102534,15 @@ function cryptomatteFfx(arb) {
   if (!("children" in sspc) || sspc.type !== "sspc") throw new Error("Cryptomatte template is not an sspc block");
   visit2([sspc], false);
   if (replaced !== 1) throw new Error(`Cryptomatte template has ${replaced} custom data values, expected 1`);
-  const FF = Buffer.from("ffffffff", "hex");
-  const besc = list3("besc", [
-    chunk2("beso", FFX_BESO),
-    list3("tdsp", [chunk2("tdot", FF), chunk2("tdpl", u322(2)), list3("tdsi", [chunk2("tdix", FF), chunk2("tdmn", matchNameBytes("ADBE Effect Parade"))]), list3("tdsi", [chunk2("tdix", u322(0)), chunk2("tdmn", matchNameBytes(CRYPTOMATTE_MATCH_NAME))])]),
-    chunk2("tdsn", utf8Chunk2("Cryptomatte")),
-    list3("tdsp", [chunk2("tdot", FF), chunk2("tdpl", u322(1)), list3("tdsi", [chunk2("tdix", FF), chunk2("tdmn", matchNameBytes("ADBE End of path sentinel"))])]),
-    sspc
-  ]);
-  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), writeRiff([chunk2("head", FFX_HEAD), besc])]);
-  return Buffer.concat([Buffer.from("RIFX", "latin1"), u322(body.length), body]);
+  return oneEffectPreset({ head: FFX_HEAD, matchName: CRYPTOMATTE_MATCH_NAME, tdsn: chunk("tdsn", utf8Text("Cryptomatte")), sspc: writeRiff([sspc]) });
 }
-var fs73, path68, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, chunk2, list3, u322, matchNameBytes, utf8Chunk2, FFX_HEAD, FFX_BESO, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
+var fs73, path68, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, FFX_HEAD, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
 var init_cryptomatte_math = __esm({
   "src/tools/ext/cryptomatte-math.ts"() {
     "use strict";
     fs73 = __toESM(require("node:fs"), 1);
     path68 = __toESM(require("node:path"), 1);
+    init_ffx_writer();
     ExrHeaderTruncated = class extends Error {
     };
     EXR_MAGIC = 20000630;
@@ -102539,24 +102550,7 @@ var init_cryptomatte_math = __esm({
     sidecarTooLarge = (cap2) => cap2 % (1024 * 1024) === 0 ? `the sidecar manifest is larger than ${cap2 / (1024 * 1024)} MB` : `the sidecar manifest is larger than ${cap2} bytes`;
     MAX_CRYPTO_LAYER_NAME = 63;
     CRYPTO_OUTPUT = { colors: 1, matted_colors: 2, matted_rgba: 3, matte_only: 4 };
-    chunk2 = (id, data) => ({ id, data });
-    list3 = (type, children) => ({ id: "LIST", type, children });
-    u322 = (v) => {
-      const b = Buffer.alloc(4);
-      b.writeUInt32BE(v >>> 0, 0);
-      return b;
-    };
-    matchNameBytes = (s) => {
-      const b = Buffer.alloc(40);
-      b.write(s, 0, "latin1");
-      return b;
-    };
-    utf8Chunk2 = (s) => {
-      const d = Buffer.from(s, "utf8");
-      return Buffer.concat([Buffer.from("Utf8", "latin1"), u322(d.length), d]);
-    };
     FFX_HEAD = Buffer.from("000000030000005f0000000500000000", "hex");
-    FFX_BESO = Buffer.from("00000001000000010000000000005da8001df8520000000007800438078004383ff00000000000003ff000000000000000000000ffffffff", "hex");
     SSPC_TEMPLATE_B64 = "TElTVAAACMhzc3BjZm5hbQAAABRVdGY4AAAAC0NyeXB0b21hdHRlAExJU1QAAATacGFyVHBhcm4AAAAEAAAABXRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBhcmQAAACUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAHRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBhcmQAAACUAAAAAAAAAAIAAABGAAAAC1NldHRpbmdzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGFSYnAAAAB0Y3J5MesBAACgfleu6wEAAKB+V67rAQAAoH5XrusBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAALcoTlEBAAAAtyhOUQAAAAB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwYXJkAAAAlAAAAAAAAAAAAAAAAAAAAAdPdXRwdXQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAEAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwZG5tAAAANFV0ZjgAAAArQ29sb3JzfE1hdHRlZCBDb2xvcnN8TWF0dGVkIFJHQkF8TWF0dGUgT25seQB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwYXJkAAAAlAAAAAAAAAIAAAAAAAAAAARTZWxlY3Rpb24gTW9kZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwZG5tAAAADlV0ZjgAAAAGZm5vcmQhdGRtbgAAAChBREJFIEVmZmVjdCBCdWlsdCBJbiBQYXJhbXMAAAAAAAAAAAAAAAAAcGFyZAAAAJQAAAAAAAAAAAAAAAAAAAAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATElTVAAAA450ZGdwdGRzYgAAAAQAAAABdGRzbgAAAA5VdGY4AAAABi1fMF8vLXRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAExJU1QAAADsdGRic3Rkc2IAAAAEAAAAA3Rkc24AAAAIVXRmOAAAAAB0ZGI0AAAAfNuZAAEAAQAAAAEAAAAAZAA/Gjbi6xxDLT/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAAABAQAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjZGF0AAAAKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0ZHBpAAAABAAAAB10ZHBzAAAABAAAAAB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABMSVNUAAAAuHRkYnN0ZHNiAAAABAAAAAF0ZHNuAAAAEFV0ZjgAAAAIU2V0dGluZ3N0ZGI0AAAAfNuZAAEABwABAAYABwAAZAA/Gjbi6xxDLT/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAEACAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjZGF0AAAABAAAAABMSVNUAAAAgGFSYnNhUmJwAAAAdGNyeTHrAQAAoH5XrusBAACgfleu6wEAAKB+V67rAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAC3KE5RAQAAALcoTlEAAAAAdGRtbgAAAChBREJFIEVmZmVjdCBCdWlsdCBJbiBQYXJhbXMAAAAAAAAAAAAAAAAATElTVAAAAGR0ZGdwdGRzYgAAAAQAAAABdGRzbgAAABxVdGY4AAAAE0NvbXBvc2l0aW5nIE9wdGlvbnMAdGRtbgAAAChBREJFIEdyb3VwIEVuZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdGRtbgAAAChBREJFIEdyb3VwIEVuZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc2RhdAAAABAAAAAAAAAAAAABAAAAAAAAcGd1aQAAABAAAAAAAAAAAAAAAAAAAAAA";
     CRYPTOMATTE_MATCH_NAME = "Cryptomatte";
   }
@@ -103472,8 +103466,8 @@ var init_inventory = __esm({
               { label: "ae_fonts(check)", mutates: false, toolName: "ae_fonts" }
             );
             const r5 = res2.result;
-            const list4 = r5.checked ?? [];
-            const problems = list4.filter((c) => c.exists === false || c.is_substitute === true || c.glyphs?.supported === false).length;
+            const list3 = r5.checked ?? [];
+            const problems = list3.filter((c) => c.exists === false || c.is_substitute === true || c.glyphs?.supported === false).length;
             return { ...r5, problems };
           }
           if (action === "replace") return replaceFonts(args, ctx);
@@ -104765,7 +104759,7 @@ function removeEmptyDirs(dir, top) {
   }
 }
 function cleanBriefStyle(brief) {
-  const list4 = (v) => {
+  const list3 = (v) => {
     if (Array.isArray(v)) return v;
     if (v === void 0 || v === null) return [];
     return [v];
@@ -104773,11 +104767,11 @@ function cleanBriefStyle(brief) {
   const colors = [];
   const fonts = [];
   const ignored = [];
-  for (const c of list4(brief?.brand_colors)) {
+  for (const c of list3(brief?.brand_colors)) {
     if (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c.trim())) colors.push(c.trim());
     else ignored.push(`brand colour ${JSON.stringify(c)}`);
   }
-  for (const f of list4(brief?.fonts)) {
+  for (const f of list3(brief?.fonts)) {
     if (typeof f === "string" && f.trim() !== "") fonts.push(f.trim());
     else ignored.push(`font ${JSON.stringify(f)}`);
   }
@@ -105364,10 +105358,10 @@ function unmatchedIndexes(indexes, numMarkers) {
   if (numMarkers === void 0) return [];
   return (indexes ?? []).filter((i) => i > numMarkers);
 }
-function selectForRemoval(list4, args) {
+function selectForRemoval(list3, args) {
   const needle = args.comment_contains?.toLowerCase();
   const inRange = (t) => (args.start === void 0 || t >= args.start - 5e-4) && (args.end === void 0 || t <= args.end + 5e-4);
-  return list4.filter((x) => {
+  return list3.filter((x) => {
     if (args.all) return true;
     if (args.indexes?.includes(x.index)) return true;
     if (needle !== void 0) return inRange(x.time) && x.comment.toLowerCase().includes(needle);
@@ -106356,11 +106350,11 @@ async function multiCompApply(args, ctx) {
     const nameChunks = [];
     for (let i = 0; i < scan.names.length; i += PROBE_NAME_LIMIT) nameChunks.push(scan.names.slice(i, i + PROBE_NAME_LIMIT));
     if (nameChunks.length === 0) nameChunks.push([]);
-    for (const chunk3 of nameChunks) {
+    for (const chunk2 of nameChunks) {
       const probed = await call(
         ctx,
         "multicompProbe",
-        { comp_ids: todo.map((c) => c.comp_id), layer_names: chunk3, expect: { project_path: args.expect.project_path } },
+        { comp_ids: todo.map((c) => c.comp_id), layer_names: chunk2, expect: { project_path: args.expect.project_path } },
         "ae_multi_comp_apply (probe layers)"
       );
       if (probed.guard_failed) throw guardChanged(opId, args.expect, probed.project_path);
@@ -106660,7 +106654,7 @@ var init_multicomp = __esm({
       message: "name_pattern has a quantified group that holds a quantifier (like (a+)+), which can freeze After Effects. Simplify it."
     });
     LAYER_KEYS = /* @__PURE__ */ new Set(["layer", "layers", "parent", "matte", "above", "below", "target", "targets", "relative_to"]);
-    shortMismatches = (list4) => (Array.isArray(list4) ? list4 : []).slice(0, 5).map((m) => ({ path: String(m?.path ?? ""), message: String(m?.message ?? "").slice(0, 300) }));
+    shortMismatches = (list3) => (Array.isArray(list3) ? list3 : []).slice(0, 5).map((m) => ({ path: String(m?.path ?? ""), message: String(m?.message ?? "").slice(0, 300) }));
     memoryJobs = /* @__PURE__ */ new Map();
     activeJobs = /* @__PURE__ */ new Set();
     registryLookup2 = async (name) => {
@@ -107766,10 +107760,10 @@ var init_versions2 = __esm({
 });
 
 // src/tools/ext/production.ts
-function findOverrideLike(list4, name) {
-  const direct = (list4 ?? []).find((x) => x.name === name && x.kind !== "group");
+function findOverrideLike(list3, name) {
+  const direct = (list3 ?? []).find((x) => x.name === name && x.kind !== "group");
   if (direct) return direct;
-  for (const g of list4 ?? []) {
+  for (const g of list3 ?? []) {
     if (g.kind !== "group" || !g.children) continue;
     const hit = findOverrideLike(g.children, name);
     if (hit) return hit;
@@ -108605,8 +108599,8 @@ function recordRecentOp(op) {
   if (recent.length > RECENT_OPS_MAX) recent.splice(0, recent.length - RECENT_OPS_MAX);
 }
 function recentOps(opts = {}) {
-  const list4 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
-  return list4.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
+  const list3 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
+  return list3.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
 }
 var crypto24, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
 var init_idempotency = __esm({
@@ -108690,15 +108684,15 @@ async function productsHandler(args, ctx) {
   const pongs = /* @__PURE__ */ new Map();
   const warnings = /* @__PURE__ */ new Map();
   const warn = (product, text) => {
-    const list4 = warnings.get(product) ?? [];
-    list4.push(text);
-    warnings.set(product, list4);
+    const list3 = warnings.get(product) ?? [];
+    list3.push(text);
+    warnings.set(product, list3);
   };
   const pinged = args.ping !== false && transport !== null;
   if (pinged && transport) {
     const wanted = installedNow().map((p) => p.product);
-    const list4 = await transport.ping(wanted.length ? { products: wanted } : filter ? { products: [filter] } : {});
-    for (const pong of list4) if (!pongs.has(pong.product)) pongs.set(pong.product, pong);
+    const list3 = await transport.ping(wanted.length ? { products: wanted } : filter ? { products: [filter] } : {});
+    for (const pong of list3) if (!pongs.has(pong.product)) pongs.set(pong.product, pong);
     const before = new Map(disc.products.map((p) => [p.product, p.version]));
     let changed = false;
     for (const [name, pong] of pongs) if (rt.noteProductVersion(name, pong.version)) changed = true;
@@ -111949,14 +111943,14 @@ function registryKey() {
 function families() {
   if (built && built.key === registryKey()) return built;
   const byName2 = new Map(ALL_TOOLS.map((t) => [t.name, t]));
-  const list4 = FAMILIES.map((f) => buildFamily(f, byName2)).filter((f) => !!f);
+  const list3 = FAMILIES.map((f) => buildFamily(f, byName2)).filter((f) => !!f);
   const members2 = /* @__PURE__ */ new Set();
   const memberOf = /* @__PURE__ */ new Map();
-  for (const f of list4) for (const m of f.members) {
+  for (const f of list3) for (const m of f.members) {
     members2.add(m.tool.name);
     memberOf.set(m.tool.name, f);
   }
-  built = { key: registryKey(), families: list4, members: members2, byName: new Map(list4.map((f) => [f.name, f])), memberOf };
+  built = { key: registryKey(), families: list3, members: members2, byName: new Map(list3.map((f) => [f.name, f])), memberOf };
   return built;
 }
 function familyTools() {
@@ -114474,9 +114468,9 @@ function readRequestBody(req) {
       return;
     }
     const chunks = [];
-    req.on("data", (chunk3) => {
+    req.on("data", (chunk2) => {
       chunks.push(
-        typeof chunk3 === "string" ? Buffer.from(chunk3, "utf8") : chunk3
+        typeof chunk2 === "string" ? Buffer.from(chunk2, "utf8") : chunk2
       );
     });
     req.on("end", () => {
