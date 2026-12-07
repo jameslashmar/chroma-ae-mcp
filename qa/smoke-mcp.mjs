@@ -22,6 +22,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPng } from "./bench/png.mjs";
+import { writePsd } from "./psd-writer.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
@@ -2302,6 +2303,91 @@ async function main() {
       check("ae_screen (family: action foreground re-tunes the same parts)", r.ok === true && r.mode === "retuned", `${r.mode}; ${why(r)}`);
       r = await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, remove: true, expect });
       check("ae_screen_foreground (remove: the parts taken out)", r.ok === true && r.applied === true && r.removed?.layers?.length === 5 && r.removed?.comps?.length === 3, `${js(r.removed, 160)}; ${why(r)}`);
+      // The markers re-tune in paint mode when the old MARKERS layer carries the user's own comment: the old layer and its
+      // paint stay, and it is the NEW paint effect that goes before Keylight. Built again (the parts were just removed), driven
+      // through the host's own markers mode with a two-frame hold-out of 8x8 PNGs (the tool's markers search needs a real
+      // plate with black-and-white markers; the host call is what carries the fix), and cleaned up with the parts.
+      {
+        const fgMk = path.join(MEDIA, "fgmk");
+        fs.mkdirSync(fgMk, { recursive: true });
+        for (const k of [0, 1]) fs.writeFileSync(path.join(fgMk, `GSmk_${String(k).padStart(5, "0")}.png`), Buffer.from(RED_PNG, "base64"));
+        const firstMk = path.join(fgMk, "GSmk_00000.png");
+        const built = await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, plate: { name: "GS Plate" }, max_samples: 2, contact_sheet: false, expect });
+        const mkRun = (start) =>
+          call("ae_run_jsx", {
+            mutates: true,
+            label: "qa smoke: markers paint re-tune",
+            expect,
+            code: `var a = ${JSON.stringify({ comp_id: GS, mode: "markers", name: built.name, parts: built.parts, plain_markers: { first_file: firstMk, fps: 24, start, pixel_aspect: 1 }, expect })}; var r = __chromaAe.screenfgApply(a); return { mode: r.mode, replaced: r.replaced };`,
+          });
+        // The KEY comp's plate (the layer with Keylight), its effects in order with each Calculations paint's Second Layer, and the MARKERS layers.
+        const readKey = async (label) =>
+          (
+            await call("ae_run_jsx", {
+              mutates: false,
+              label,
+              code: [
+                `var kc = app.project.itemByID(${built.parts?.comps?.key ?? 0}); var out = { markers: [], fx: [] };`,
+                "for (var i = 1; i <= kc.numLayers; i++) {",
+                "  var l = kc.layer(i);",
+                '  if (/ MARKERS$/.test(l.name)) out.markers.push({ name: l.name, comment: String(l.comment), index: l.index });',
+                '  var fx = l.property("ADBE Effect Parade"); var hasKl = false; var rows = [];',
+                "  for (var j = 1; j <= fx.numProperties; j++) {",
+                "    var e = fx.property(j);",
+                '    if (e.matchName === "Keylight 906") hasKl = true;',
+                '    var sec = null; if (e.matchName === "ADBE Calculations") { try { sec = e.property("ADBE Calculations-0006").value; } catch (eS) {} }',
+                "    rows.push({ match: e.matchName, name: e.name, second: sec });",
+                "  }",
+                "  if (hasKl) out.fx = rows;",
+                "}",
+                "return out;",
+              ].join("\n"),
+            })
+          ).result ?? null;
+        if (built.ok === true && built.parts) {
+          const first = await mkRun(0);
+          const mode1 = first.result?.mode;
+          if (mode1 !== "paint") {
+            skip("ae_screen_foreground markers re-tune with a user-commented MARKERS layer", `the first markers run was ${mode1 ?? "not made"}, not paint: the plate is not laid 1:1 in the KEY comp here (${why(first)})`);
+          } else {
+            const before = await readKey("qa smoke: key comp before the re-tune");
+            const paintAt = (before?.fx ?? []).findIndex((e) => e.match === "ADBE Calculations");
+            // The user's comment on the MARKERS layer.
+            const cm = await call("ae_run_jsx", {
+              mutates: true,
+              label: "qa smoke: comment on the MARKERS layer",
+              expect,
+              code: `var kc = app.project.itemByID(${built.parts.comps.key}); for (var i = 1; i <= kc.numLayers; i++) { if (/ MARKERS$/.test(kc.layer(i).name)) kc.layer(i).comment = "the user's hold-out"; } return true;`,
+            });
+            const again = await mkRun(0.5);
+            const after = await readKey("qa smoke: key comp after the re-tune");
+            const fx = after?.fx ?? [];
+            const paints = fx.map((e, i) => ({ ...e, i })).filter((e) => e.match === "ADBE Calculations");
+            const kl = fx.findIndex((e) => e.match === "Keylight 906");
+            const mk = after?.markers ?? [];
+            check(
+              "ae_screen_foreground markers re-tune with a user-commented MARKERS layer (the new paint goes before Keylight, the old stays)",
+              cm.ok !== false &&
+                again.result?.mode === "paint" &&
+                again.result?.replaced === false &&
+                mk.length === 2 &&
+                mk.some((x) => x.comment === "the user's hold-out") &&
+                paints.length === 2 &&
+                paints[0].i === paintAt &&
+                kl === paints[1].i + 1 &&
+                // the new paint reads the new layer (index 1), the old one the user's, pushed down
+                paints[1].second === 1 &&
+                paints[0].second !== 1,
+              `first ${mode1}; markers ${js(mk, 200)}; fx ${js(fx.map((e) => `${e.match}:${e.second ?? ""}`), 240)}; ${why(again)}`
+            );
+            // Clear the comment so the removal below takes both layers as the tool's own.
+            await call("ae_run_jsx", { mutates: true, label: "qa smoke: clear the MARKERS comment", expect, code: `var kc = app.project.itemByID(${built.parts.comps.key}); for (var i = 1; i <= kc.numLayers; i++) { if (/ MARKERS$/.test(kc.layer(i).name)) kc.layer(i).comment = ""; } return true;` });
+          }
+          await call("ae_screen_foreground", { comp_id: GS, insert: { name: "GS INSERT" }, remove: true, expect });
+        } else {
+          skip("ae_screen_foreground markers re-tune with a user-commented MARKERS layer", `the parts were not built again: ${why(built)}`);
+        }
+      }
     } else {
       skip("ae_screen_foreground", "ae_screen_replace made no insert on the green screen");
     }
@@ -2887,7 +2973,48 @@ async function main() {
     check("ae_purge_unused (reduce the project to one comp: a dry run)", r.mode === "reduce" && r.keep_comps?.[0]?.id === WS.fx, `${r.remove_count} item(s) would go`);
     r = await call("ae_get_essential_graphics", { comp_id: WS.fx });
     check("ae_get_essential_graphics (a comp with no controllers)", Array.isArray(r.controllers), `${r.controllers?.length} controllers`);
-    skip("ae_set_essential_graphics (set_media, and add of a media slot)", "needs a template comp with a footage layer, a parent comp and AE 22 media replacement; the scratch project has no such pair");
+    // A media-replacement slot: a template comp with a footage layer (a.png), a parent comp that uses it, and b.png as the
+    // replacement. Gated on this AE's media replacement (the tool says so in its refusal when canAdd is false).
+    {
+      const MEDIA_GATE = /canAdd|can't add|cannot add|media replacement|isMediaReplacementCompatible|setAlternateSource|AE 18|does not support|not available/i;
+      const ia = await call("ae_import_footage", { paths: [path.join(MEDIA, "a.png")], expect });
+      const egA = ia.item_ids?.[0];
+      const egB = (await call("ae_import_footage", { paths: [path.join(MEDIA, "b.png")], expect })).item_ids?.[0];
+      const egScene = await call("ae_run_jsx", {
+        mutates: true,
+        label: "qa smoke: media slot scene",
+        expect,
+        code: [
+          `var fa = app.project.itemByID(${egA ?? 0}); var fb = app.project.itemByID(${egB ?? 0});`,
+          'var tpl = app.project.items.addComp("W9 Media Template", 320, 180, 1, 2, 24); var tl = tpl.layers.add(fa); tl.name = "Media Slot Layer";',
+          'var par = app.project.items.addComp("W9 Media Parent", 320, 180, 1, 2, 24); var pl = par.layers.add(tpl); pl.name = "Media Template Use";',
+          "return { tpl: tpl.id, par: par.id };",
+        ].join("\n"),
+      });
+      const EG = egScene.result ?? {};
+      if (typeof EG.tpl !== "number" || typeof egA !== "number" || typeof egB !== "number") {
+        skip("ae_set_essential_graphics (set_media, and add of a media slot)", `the template and parent comps could not be built: ${brief(egScene)}`);
+      } else {
+        r = await call("ae_set_essential_graphics", { comp_id: EG.tpl, action: "add", layer: { name: "Media Slot Layer" }, name: "Smoke Media", expect });
+        if (refused(r) && MEDIA_GATE.test(JSON.stringify(r))) {
+          skip("ae_set_essential_graphics (set_media, and add of a media slot)", `this AE refuses a media slot: ${why(r).slice(0, 140)}`);
+        } else {
+          check("ae_set_essential_graphics (add: the layer's media slot, a controller named Smoke Media)", r.applied === true && r.receipt?.matches === true, `${why(r)}; ${brief(r).slice(0, 120)}`);
+          r = await call("ae_set_essential_graphics", { comp_id: EG.par, action: "set_media", layer: { name: "Media Template Use" }, name: "Smoke Media", item_id: egB, expect });
+          if (refused(r) && MEDIA_GATE.test(JSON.stringify(r))) {
+            skip("ae_set_essential_graphics set_media", `this AE refuses the replacement: ${why(r).slice(0, 140)}`);
+          } else {
+            check("ae_set_essential_graphics (set_media: b.png behind the slot, the receipt agrees)", r.applied === true && r.receipt?.matches === true, `item ${egB} (a.png ${egA}), template ${EG.tpl}, parent ${EG.par}; mismatches ${JSON.stringify(r.receipt?.mismatches)}; slot after ${JSON.stringify(r.receipt?.after?.overrides)}; ${why(r)}`);
+            // Read back in its own call: the parent layer's overrides name b.png's item as the slot's alternate source.
+            const back = await call("ae_get_essential_graphics", { comp_id: EG.par, layer: { name: "Media Template Use" } });
+            const flat = (list) => (list ?? []).flatMap((o) => [o, ...flat(o.children)]);
+            const slot = flat(back.overrides).find((o) => o.name === "Smoke Media");
+            // AE puts footage set as a slot's media inside a new one-layer precomp: the slot reports that precomp, and the item set is behind it.
+            check("ae_get_essential_graphics (the slot's media is the item set, itself or inside AE's one-layer precomp)", slot?.alternate_source_id === egB || slot?.alternate_source_inner_id === egB, `item ${egB}; slot ${JSON.stringify(slot)}`);
+          }
+        }
+      }
+    }
     r = await call("ae_batch_set", { comp_id: OPS, ops: [{ layer: { name: "OpE" }, path: OPAC, expression: "wiggle(1, 5)" }], expect });
     check("ae_batch_set (an expression that evaluates clean)", r.ok === true && r.matches === true, (r.mismatches ?? []).slice(0, 2).map((m) => m.message).join("; "));
     r = await call("ae_batch_set", { comp_id: OPS, ops: [{ layer: { name: "OpE" }, path: OPAC, expression: "wigle(1, 5)" }], expect });
@@ -2943,7 +3070,59 @@ async function main() {
     }
     r = await call("ae_import_footage", { paths: [path.join(MEDIA, "a.png")], import_as: "comp", expect });
     check("ae_import_footage (import_as comp on a PNG is refused, nothing is imported)", refused(r) || /can't be imported as|canImportAs/.test(JSON.stringify(r)), brief(r).slice(0, 160));
-    skip("ae_import_footage (import_as comp from a PSD or AI file, and a whole project)", "the scratch project has no layered file, and a script cannot write a PSD");
+    // A layered file the smoke writes itself (qa/psd-writer.mjs: three flat-colour raster layers), imported as a comp; and a whole
+    // project (a checkpoint copy the run already made). What each import created is removed again, so later steps see the same project.
+    {
+      const psd = path.join(MEDIA, "smoke_layers.psd");
+      fs.writeFileSync(psd, writePsd({ width: 16, height: 9, layers: [{ name: "Smoke Base", rgb: [200, 30, 30] }, { name: "Smoke Middle", rgb: [30, 200, 30] }, { name: "Smoke Top", rgb: [30, 30, 200] }] }));
+      const dropCreated = async (x, label) => {
+        const ids = [...(x.new_comp_ids ?? []), ...(x.new_folder_ids ?? []), ...(typeof x.created_folder_id === "number" ? [x.created_folder_id] : [])];
+        if (!ids.length) return;
+        await call("ae_run_jsx", { mutates: true, label, expect, code: `var ids = ${JSON.stringify([...new Set(ids)])}; for (var i = 0; i < ids.length; i++) { try { app.project.itemByID(ids[i]).remove(); } catch (e) {} } return true;` });
+      };
+      r = await call("ae_import_footage", { paths: [psd], import_as: "comp", expect });
+      const compId = r.main_comp_id ?? r.new_comp_ids?.[0];
+      if (refused(r) && /can't be imported as|canImportAs/.test(JSON.stringify(r))) {
+        skip("ae_import_footage (import_as comp from a PSD)", `this AE does not import the smoke's PSD as a comp: ${why(r).slice(0, 160)}`);
+      } else {
+        const lay = typeof compId === "number" ? await call("ae_run_jsx", { mutates: false, label: "qa smoke: layers of the PSD comp", code: `var c = app.project.itemByID(${compId}); var out = []; for (var i = 1; i <= c.numLayers; i++) out.push(c.layer(i).name); return out;` }) : {};
+        const names = Array.isArray(lay.result) ? lay.result : [];
+        check(
+          "ae_import_footage (import_as comp from a PSD the smoke wrote: a comp with its three layers)",
+          r.applied === true && typeof compId === "number" && ["Smoke Base", "Smoke Middle", "Smoke Top"].every((n) => names.includes(n)),
+          `comp ${compId}; layers ${JSON.stringify(names)}; ${why(r)}`
+        );
+        await dropCreated(r, "qa smoke: remove the PSD comp");
+      }
+      const aeps = [];
+      const walk = (d) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          const f = path.join(d, e.name);
+          if (e.isDirectory()) walk(f);
+          else if (/\.aep$/i.test(e.name) && path.resolve(f) !== path.resolve(AEP)) aeps.push(f);
+        }
+      };
+      try {
+        walk(ROOT);
+      } catch {
+        // nothing saved yet
+      }
+      if (!aeps.length) {
+        skip("ae_import_footage (import_as project)", "no other .aep was saved under the run's folder to import (no checkpoint yet)");
+      } else {
+        r = await call("ae_import_footage", { paths: [aeps[0]], import_as: "project", expect });
+        if (refused(r) && /can't be imported as|canImportAs/.test(JSON.stringify(r))) {
+          skip("ae_import_footage (import_as project)", `this AE does not import a project this way: ${why(r).slice(0, 160)}`);
+        } else {
+          check(
+            "ae_import_footage (import_as project: a saved .aep of the run comes in as a folder with its items)",
+            r.applied === true && (typeof r.created_folder_id === "number" || (r.new_folder_ids ?? []).length > 0 || (r.new_comp_ids ?? []).length > 0),
+            `${path.basename(aeps[0])}; folder ${r.created_folder_id}, ${(r.new_comp_ids ?? []).length} comp(s); ${why(r)}`
+          );
+          await dropCreated(r, "qa smoke: remove the imported project");
+        }
+      }
+    }
 
     // Brief swatches: a generated .ase, preview only (nothing is saved without confirm).
     const ase = path.join(MEDIA, "swatches.ase");
@@ -3459,7 +3638,71 @@ async function main() {
     check("ae_render_batch_resume (a finished batch keeps its output)", r.ok === true && r.reset === 0 && r.kept === 1, `${r.state}, kept ${r.kept}, reset ${r.reset}`);
     r = await call("ae_render_batch_cancel", { batch_id: batchId });
     check("ae_render_batch_cancel (a finished batch is a no-op)", r.ok === true && r.already_finished === true, String(r.state));
-    skip("ae_render_batch_cancel (a running batch)", "the batch is too short to cancel mid-render; the kill path needs a long render by hand");
+    // A long render to cancel: 960 frames of a 1920x1080 noise-and-blur solid (minutes of work for aerender), PNG sequence into its own
+    // folder. Started, cancelled once its item runs and has written a frame, then checked: state, the process, and the partial output.
+    {
+      const longScene = await call("ae_run_jsx", {
+        mutates: true,
+        label: "qa smoke: a long comp for the batch cancel",
+        expect,
+        code: [
+          'var lc = app.project.items.addComp("W9 Long Render", 1920, 1080, 1, 40, 24);',
+          'var ls = lc.layers.addSolid([0.4, 0.5, 0.6], "Long Solid", 1920, 1080, 1);',
+          'var fx = ls.property("ADBE Effect Parade");',
+          'try { var fn = fx.addProperty("ADBE Fractal Noise"); fn.property("ADBE Fractal Noise-0013").setValue(10); fn.property("ADBE Fractal Noise-0016").expression = "time * 40"; } catch (eN) {}',
+          'try { var gb = fx.addProperty("ADBE Gaussian Blur 2"); gb.property("ADBE Gaussian Blur 2-0001").setValue(300); } catch (eB) {}',
+          "return { id: lc.id, frames: Math.round(lc.duration * lc.frameRate) };",
+        ].join("\n"),
+      });
+      if (typeof longScene.result?.id !== "number") {
+        check("ae_render_batch_cancel (a long comp for the running batch)", false, brief(longScene));
+      } else {
+        await call("ae_save", { expect });
+        const longOut = path.join(ROOT, "batch_long");
+        r = await call("ae_render_batch", { expect, comps: ["W9 Long Render"], specs: [batchSpec], output_dir: longOut, preflight: true, max_cpu_percent: 50 });
+        const longId = r.batch_id;
+        check("ae_render_batch (a long batch to cancel)", r.ok === true && r.applied === true && typeof longId === "string", `${longId}; ${r.error ?? ""} ${r.message ?? ""}`.slice(0, 200));
+        if (typeof longId === "string") {
+          // Wait for the item to run and for aerender to have written a frame.
+          let st = r;
+          let jobId = null;
+          let written = 0;
+          for (let i = 0; i < 90; i++) {
+            st = await call("ae_render_batch_status", { batch_id: longId });
+            jobId = st.items?.[0]?.job_id ?? jobId;
+            written = fs.existsSync(longOut) ? fs.readdirSync(longOut, { recursive: true }).filter((f) => /\.(png|tif)$/i.test(String(f))).length : 0;
+            if (st.items?.[0]?.state === "running" && written >= 1) break;
+            if (st.state && st.state !== "running") break;
+            await sleep(2000);
+          }
+          const mid = st.items?.[0]?.state;
+          const jobBefore = jobId ? await call("ae_aerender_status", { job_id: jobId }) : {};
+          const pid = jobBefore.pid;
+          r = await call("ae_render_batch_cancel", { batch_id: longId });
+          check("ae_render_batch_cancel (a running batch: cancelled, its aerender stopped)", r.ok === true && r.state === "cancelled" && mid === "running", `was ${mid}, ${written} frame(s) written; now ${r.state}; ${why(r)}`);
+          await sleep(3000);
+          st = await call("ae_render_batch_status", { batch_id: longId });
+          const jobAfter = jobId ? await call("ae_aerender_status", { job_id: jobId }) : {};
+          let alive = null;
+          if (typeof pid === "number") {
+            try {
+              process.kill(pid, 0);
+              alive = true;
+            } catch {
+              alive = false;
+            }
+          }
+          const after = fs.existsSync(longOut) ? fs.readdirSync(longOut, { recursive: true }).filter((f) => /\.(png|tif)$/i.test(String(f))).length : 0;
+          check(
+            "ae_render_batch_status (after the cancel: the batch and its item are cancelled, the aerender process is gone)",
+            st.state === "cancelled" && st.items?.[0]?.state === "cancelled" && !/running/i.test(String(jobAfter.state)) && alive !== true,
+            `${st.state}/${st.items?.[0]?.state}; job ${jobAfter.state}; pid ${pid} alive ${alive}`
+          );
+          // The tool keeps what was finished: the frames written so far stay, and the render did not run to its end.
+          check("ae_render_batch_cancel (the frames written before the cancel are kept, the render was cut short)", after >= written && after < longScene.result.frames, `${written} before, ${after} after, of ${longScene.result.frames}`);
+        }
+      }
+    }
   } else {
     skip("ae_render_batch_plan / ae_render_batch / _status / _resume / _cancel", "no PNG or Lossless output module template to render with, or no Smoke Key comp");
   }
@@ -3560,7 +3803,15 @@ async function main() {
     }
     r = await call("ae_memory_purge", { target: "undo", confirm_undo_purge: true, expect });
     check("ae_memory_purge (undo, confirmed)", r.applied === true && r.purged === true && r.undo_history_cleared === true, why(r));
-    skip("ae_memory_purge (all)", "it also wipes the disk cache, which is the machine's own, not the scratch project's");
+    // Opt-in: the purge also wipes the machine's own disk cache (hours to rebuild), not only the scratch project's.
+    if (process.env.CHROMA_SMOKE_PURGE_ALL !== "1") {
+      skip("ae_memory_purge (all)", "opt-in: set CHROMA_SMOKE_PURGE_ALL=1 (it also wipes the machine's disk cache, which can take hours to rebuild)");
+    } else {
+      r = await call("ae_memory_purge", { target: "all", confirm_undo_purge: true, confirm_disk_cache_wipe: true, expect });
+      check("ae_memory_purge (all, confirmed, opt-in)", r.applied === true && r.purged === true, `${why(r)}; ${(r.warnings ?? []).length} warning(s)`);
+      r = await call("ae_memory_purge", { target: "all", confirm_undo_purge: true, expect });
+      check("ae_memory_purge (all without confirm_disk_cache_wipe is refused)", refused(r), why(r).slice(0, 100));
+    }
   }
 
   // ---------- wave 3: project session (open, new, close change the open project: this is the last block) ----------

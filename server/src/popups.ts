@@ -129,7 +129,7 @@ export function popupButtons(d: EnrichedDialog): PopupButton[] {
       isDestructiveButton(name) ||
       (many && OK_LIKE.test(plain(name)) && DESTRUCTIVE_BODY_PATTERN.test(d.text)) ||
       // A save / changes question: every answer but Cancel and Close saves over a file or discards work.
-      (many && isSaveQuestionAnswer(d.text, name));
+      (many && isSaveQuestionAnswer(`${d.title ?? ""} ${d.text}`, name));
     return {
       name,
       ...(b.default ? { default: true } : {}),
@@ -454,7 +454,9 @@ export class PopupCenter {
     }
     const next: string[] = ["Tell the user in a line what each After Effects popup said and what was pressed."];
     if (out.open) {
-      const ours = out.open.filter((o) => (o as { caused_by_us?: boolean }).caused_by_us);
+      const oursAll = out.open.filter((o) => (o as { caused_by_us?: boolean }).caused_by_us);
+      // An unreadable popup of ours gets the unreadable advice below only: there is no button to ask about yet.
+      const ours = oursAll.filter((o) => !(o as { unreadable?: boolean }).unreadable);
       if (ours.length) {
         next.push(
           ours.some((o) => (o as { asked_in?: string[] }).asked_in)
@@ -462,7 +464,7 @@ export class PopupCenter {
             : "For an open popup ask the user in the chat which button, as a question block (your question tool, such as AskUserQuestion, with its buttons as the options; never in the Chroma panel), then press their pick with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button)."
         );
       }
-      if (ours.length < out.open.length) {
+      if (oursAll.length < out.open.length) {
         next.push("A popup with caused_by_us false did not come from a Chroma call (the user's own work, or another script or plug-in): leave it to the user and do not ask about it; if it holds up your work, say in a line that After Effects is waiting on it.");
       }
       if (out.open.some((o) => (o as { unreadable?: boolean }).unreadable)) {

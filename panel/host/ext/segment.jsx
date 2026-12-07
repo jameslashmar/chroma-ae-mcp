@@ -434,7 +434,12 @@
               removedItems.push(item);
             }
           } catch (eI) {
-            notRemoved.push(String(s.name));
+            // An invalid item cannot say its name: the guard keeps this from reaching the rollback.
+            var itemName = "(an item)";
+            try {
+              itemName = String(s.name);
+            } catch (eN) {}
+            notRemoved.push(itemName);
           }
         }
         try {

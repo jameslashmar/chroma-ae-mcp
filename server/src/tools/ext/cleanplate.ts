@@ -1672,7 +1672,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
           throw new PlanarError("refused", `The rendered still is ${png.width}x${png.height} and the comp is ${c.width}x${c.height}: the comp's resolution is not Full. Nothing was imported.`);
         }
         // A copy as rendered, so the reload can tell paint from a shift, a resize or a colour-profile change.
-        keepOriginalCopy(stillPath);
+        if (!keepOriginalCopy(stillPath)) local.push("The still's copy as rendered could not be made fresh (an older hidden copy is held open): the reload will not compare the painted file with it.");
       } catch (err) {
         const temp = (err as { plateTemp?: { copy_id: number; removed: boolean; error?: string } }).plateTemp ?? isolate;
         // No copy was made: nothing was written to the project, so the error goes up as it is.
@@ -1891,23 +1891,38 @@ export function originalCopyPath(stillPath: string): string {
   return path.join(path.dirname(stillPath), `.chroma-original-${path.basename(stillPath)}`);
 }
 
+/** Beside the copy: says it is a stale one that could not be replaced, so no check may compare against it. */
+export function staleCopyMarker(stillPath: string): string {
+  return `${originalCopyPath(stillPath)}.stale`;
+}
+
 /**
  * The still's copy as rendered, beside it. The still is a new file (uniqueStillPath), so a '.chroma-original-<name>' already
  * there is a stale one from a still of that name the user deleted: it is removed first, then the copy is made with
- * COPYFILE_EXCL, so the later painted-still check can only ever compare the still with a copy of its own render. When the
- * copy cannot be made no stale one is left either: the reload then skips that check, as it does without a copy.
+ * COPYFILE_EXCL, so the later painted-still check can only ever compare the still with a copy of its own render.
+ * Returns true when that fresh copy was made. When it was not and a stale copy could not be removed (held open on
+ * Windows), a '.stale' marker is written beside it: the reload then skips the check and says so.
  */
-export function keepOriginalCopy(stillPath: string): void {
+export function keepOriginalCopy(stillPath: string): boolean {
   const copy = originalCopyPath(stillPath);
+  const marker = staleCopyMarker(stillPath);
   try {
+    fs.rmSync(marker, { force: true });
     fs.rmSync(copy, { force: true });
     fs.copyFileSync(stillPath, copy, fs.constants.COPYFILE_EXCL);
+    return true;
   } catch {
     try {
       fs.rmSync(copy, { force: true });
     } catch {
-      // held open: the check may compare against it
+      // held open: the stale copy stays, and the marker tells the reload not to trust it
+      try {
+        fs.writeFileSync(marker, "stale");
+      } catch {
+        // nothing more can be done here
+      }
     }
+    return false;
   }
 }
 
@@ -2073,7 +2088,9 @@ async function setupReload(ctx: ToolContext, args: AeCleanplateSetupArgs): Promi
   // The painted still against the still as rendered.
   let painted: PaintedCheck = { verdict: "not_checked", findings: [] };
   const stillFile = (w.footage as { path?: string } | undefined)?.path;
-  if (stillFile && fs.existsSync(originalCopyPath(stillFile)) && fs.existsSync(stillFile)) {
+  if (stillFile && fs.existsSync(staleCopyMarker(stillFile))) {
+    painted.findings.push("The copy of the still as rendered is an older one that could not be replaced (it was held open), so the painted file was not compared.");
+  } else if (stillFile && fs.existsSync(originalCopyPath(stillFile)) && fs.existsSync(stillFile)) {
     try {
       painted = checkPaintedStill(decodePngFile(originalCopyPath(stillFile)), decodePngFile(stillFile));
     } catch (e) {

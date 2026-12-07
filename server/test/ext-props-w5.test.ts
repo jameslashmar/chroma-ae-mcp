@@ -991,6 +991,20 @@ describe("production.jsx: Essential Graphics media replacement", () => {
     return { A, undo, G, project, main, tpl, layer, g, logo, logoA, logoB, set: (v: any) => (current = v) };
   }
 
+  it("egpRead reports the item behind a one-layer precomp that AE put around the slot's footage, and the receipt accepts it", () => {
+    const { A, main, logoB, project, set } = templated();
+    // AE 26.2.1: setAlternateSource(footage) leaves the slot holding a new precomp "<slot>_<name>" with the footage as its only layer.
+    const wrapper = project.addComp("Logo_logoB", 10, 10, 2);
+    (wrapper as any).layers.add(logoB);
+    set(wrapper);
+    const o = A.egpRead({ comp_id: main.id, layer: { index: 1 } }).overrides.find((x: any) => x.name === "Logo");
+    expect(o).toMatchObject({ alternate_source_id: wrapper.id, alternate_source_inner_id: logoB.id });
+    const args = AeSetEssentialGraphicsSchema.parse({ comp_id: 1, action: "set_media", layer: { index: 1 }, name: "Logo", item_id: logoB.id, expect: expectArg });
+    expect(egpMismatches(args, { template_name: null, controllers: [] }, { template_name: null, controllers: [], overrides: [o] })).toEqual([]);
+    // a slot that holds something else is still a mismatch
+    expect(egpMismatches(args, { template_name: null, controllers: [] }, { template_name: null, controllers: [], overrides: [{ ...o, alternate_source_inner_id: 999 }] }).map((m) => m.path)).toEqual(["overrides.Logo.alternate_source_id"]);
+  });
+
   it("egpRead describes where each override comes from and its media, groups included", () => {
     const { A, main, layer, g, logo, logoA } = templated();
     const prop = new FakeProperty("Opacity", "ADBE Opacity", PropertyValueType.OneD, 100) as any;

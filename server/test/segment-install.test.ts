@@ -90,7 +90,10 @@ interface FakeResponse {
 
 function fakeHttps(respond: (url: URL, n: number) => FakeResponse) {
   const urls: string[] = [];
-  const request = ((url: URL, _opts: unknown, cb: (res: unknown) => void) => {
+  const firstArgs: unknown[] = [];
+  const request = ((address: string | URL, _opts: unknown, cb: (res: unknown) => void) => {
+    firstArgs.push(address);
+    const url = new URL(String(address));
     urls.push(url.toString());
     const n = urls.length;
     const req = new EventEmitter() as EventEmitter & { end: () => unknown; destroy: (e?: Error) => unknown };
@@ -118,7 +121,7 @@ function fakeHttps(respond: (url: URL, n: number) => FakeResponse) {
     };
     return req;
   }) as unknown as typeof https.request;
-  return { request, urls };
+  return { request, urls, firstArgs };
 }
 
 const sha = (s: string | Buffer) => crypto.createHash("sha256").update(s).digest("hex");
@@ -133,6 +136,8 @@ describe("httpsDownload", () => {
     const seen: number[] = [];
     const r = await httpsDownload({ url: "https://github.com/astral-sh/uv/releases/download/x/uv.zip", dest, sha256: sha(body), bytes: body.length, onProgress: (d) => seen.push(d) }, { request: net.request });
     expect(net.urls).toEqual(["https://github.com/astral-sh/uv/releases/download/x/uv.zip", "https://release-assets.example/uv.zip?sig=1"]);
+    // Every request, the redirect too, gets its address as a string: CEP's Node does not know the page's URL class.
+    expect(net.firstArgs.map((a) => typeof a)).toEqual(["string", "string"]);
     expect(r).toEqual({ bytes: body.length, sha256: sha(body), url: "https://release-assets.example/uv.zip?sig=1" });
     expect(fs.readFileSync(dest, "utf8")).toBe(body);
     expect(fs.existsSync(`${dest}.part`)).toBe(false);

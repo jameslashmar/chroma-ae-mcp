@@ -259,7 +259,7 @@ interface FakeOpts {
   /** The write throws as a broken bridge would: whether it ran is not known. */
   failApply?: boolean;
   /** The host refuses the write before its undo group (nothing changed). */
-  refuseApply?: boolean;
+  refuseApply?: boolean; hostRefused?: boolean;
   /** The plate layer is locked; the earlier set's EDGE is locked. */
   lockedPlate?: boolean;
   lockedEarlier?: boolean;
@@ -372,6 +372,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       }
       if (fn === "occluderApply") {
         if (opts.failApply) throw new Error("The plate layer is locked.");
+        if (opts.hostRefused) return { ok: false, error: { message: "The plate layer is locked: unlock it first.", kind: "refused", refused: true } };
         if (opts.refuseApply) return { ok: false, error: { message: "A 'New side occluder FG' ... layer is already in the comp: pass replace_existing, or another name.", kind: "bad_args", touched: false } };
         state.applied = args;
         return ok({ fg: { index: 3, id: 30, name: "New side occluder FG" }, matte: { index: 2, id: 20, name: "New side occluder MATTE" }, edge: { index: 1, id: 10, name: "New side occluder EDGE" }, ...(args.reflections_first_file ? { reflections: { index: 4, id: 40, name: "New side occluder REFLECTIONS", blending: 5220 } } : {}), sequence: { id: 5, name: "New side occluder matte", frames: 10 }, removed_items: [], replaced: !!earlierIds, luma_type: 5015 });
@@ -540,6 +541,21 @@ describe("ae_occluder_matte", () => {
     const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
     expect(out).toMatchObject({ ok: false, outcome: "not_applied", sequences_removed: true });
     expect(fs.readdirSync(plates)).toEqual(["Plate_f0012.png"]);
+  });
+
+  it("the host answering refused removes the run's own folder (and nothing that was there before)", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    const plates = path.join(path.dirname(proj), "Chroma", "MCP", "show plates");
+    fs.mkdirSync(path.join(plates, "Earlier set"), { recursive: true });
+    fs.writeFileSync(path.join(plates, "Earlier set", "Earlier_00000.png"), "painted");
+    const ae = fakeAe(proj, { hostRefused: true });
+    const out = (await tool.handler(argsFor(proj), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, outcome: "not_applied", sequences_removed: true });
+    expect(out.sequence_folder).toBeUndefined();
+    expect(ae.fns()).toContain("occluderApply");
+    expect(fs.readdirSync(plates)).toEqual(["Earlier set"]);
+    expect(fs.readdirSync(path.join(plates, "Earlier set"))).toEqual(["Earlier_00000.png"]);
   });
 
   it("each call writes a folder of its own: another comp's set with the same name keeps its frames", async () => {

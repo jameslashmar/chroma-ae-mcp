@@ -385,6 +385,39 @@ describe("popups: save questions and unreadable popups", () => {
     expect(r.center.open()).toHaveLength(1);
   });
 
+  it("other English wording of a save question ('Close without saving?', 'modified ... anyway?') marks Yes and No destructive; 'Project was saved.' marks nothing", () => {
+    const yn = (text: string) =>
+      dlg({
+        text,
+        buttons: [
+          { name: "Yes", automationId: "6", enabled: true },
+          { name: "No", automationId: "7", enabled: true },
+          { name: "Cancel", automationId: "2", enabled: true },
+        ],
+        kind: "question",
+        caused_by_op: "op_9",
+      });
+    for (const text of ["Close without saving?", "The project has been modified. Close anyway?"]) {
+      expect(popupButtons(yn(text)).map((b) => [b.name, b.destructive]), text).toEqual([["Yes", true], ["No", true], ["Cancel", false]]);
+    }
+    expect(popupButtons(yn("Project was saved.")).map((b) => b.destructive)).toEqual([false, false, false]);
+  });
+
+  it("a save question that is only in the title marks Yes and No destructive; a CJK Cancel with a mnemonic is not", () => {
+    const q = dlg({
+      title: "Save changes?",
+      text: "Close the project?",
+      buttons: [
+        { name: "Yes", automationId: "6", enabled: true },
+        { name: "No", automationId: "7", enabled: true },
+        { name: "取消(C)", automationId: "2", enabled: true },
+      ],
+      kind: "question",
+      caused_by_op: "op_9",
+    });
+    expect(popupButtons(q).map((b) => b.destructive)).toEqual([true, true, false]);
+  });
+
   it("a popup with no readable button raised during an operation is reported as unreadable, nothing is pressed, and it is not stuck once it reads", async () => {
     let t = 1_000_000;
     const r = rig({ now: () => t });
@@ -400,6 +433,9 @@ describe("popups: save questions and unreadable popups", () => {
     expect(rep.open[0]).toMatchObject({ unreadable: true, buttons: [], caused_by_us: true });
     expect(rep.open[0].said).toContain("Something went wrong");
     expect(rep.next).toContain("ae_dialogs");
+    // only the unreadable advice: no "ask the user which button ... ae_dialog_respond" for a popup with no button
+    expect(rep.next).not.toContain("ae_dialog_respond");
+    expect(rep.next).not.toContain("question block");
     // Its buttons read on the next refresh: the record is replaced by a normal popup, not reported as closed.
     r.set([dlg({ buttons: [{ name: "OK", automationId: "2", enabled: true }, { name: "Cancel", automationId: "3", enabled: true }], text: "Something went wrong while saving.", caused_by_op: "op_5", kind: "question" })]);
     await r.refresh();

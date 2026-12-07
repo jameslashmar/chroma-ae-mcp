@@ -105,6 +105,8 @@ interface Pending {
   /** The request's own deadline (RequestOptions.timeoutMs); armed when sent, again when sent after a restart. */
   timeoutMs?: number;
   deadline?: ReturnType<typeof setTimeout>;
+  /** The helper reported it waiting behind another job: its deadline is off until its first later event. */
+  waiting?: boolean;
   /** The start's ping: never sent again, and an exit before its answer means the runtime cannot run. */
   ping?: boolean;
   /** A segment request's frames_dir: the frames sweep spares its job folder. */
@@ -523,6 +525,17 @@ export class SegmentWorker {
       const p = this.pending.get(String(m.id));
       if (!p) continue;
       if (typeof m.event === "string") {
+        // A request waiting behind another job (position > 0) is not hung: its deadline stops until the helper
+        // reports it again (the first event after it starts). The running job keeps its own deadline, and an exit
+        // of the helper reaches every pending request through onExit.
+        if (m.event === "queued" && Number(m.position) > 0) {
+          if (p.deadline) clearTimeout(p.deadline);
+          p.deadline = undefined;
+          p.waiting = true;
+        } else if (p.waiting) {
+          p.waiting = false;
+          this.armDeadline(p);
+        }
         try {
           p.onEvent?.(m);
         } catch {
@@ -604,6 +617,7 @@ export class SegmentWorker {
           else if (this.stopping) p.reject(new SegmentWorkerError("stopped", "The segmentation helper was stopped."));
           else {
             this.pending.set(p.id, p);
+            p.waiting = false;
             this.send(p.line);
             this.armDeadline(p);
           }

@@ -75,6 +75,8 @@ export interface EgpOverride {
   source?: { kind: "property" | "layer"; layer_id?: number; layer_name?: string; name?: string; match_name?: string; path?: Array<string | number> } | null;
   can_set_alternate_source?: boolean;
   alternate_source_id?: number;
+  /** When AE wrapped the media in a one-layer precomp (it does for footage): the item behind that layer, the one that was set. */
+  alternate_source_inner_id?: number;
   children?: EgpOverride[];
 }
 
@@ -127,7 +129,10 @@ export function egpMismatches(args: z.infer<typeof AeSetEssentialGraphicsSchema>
   } else if (args.action === "set_media") {
     const o = findOverrideLike(after.overrides, args.name ?? "");
     if (!o) m.push({ path: `overrides.${args.name}`, expected: args.item_id, actual: undefined, message: "Essential Property not in the read-back" });
-    else expectThat(m, o.alternate_source_id === args.item_id, `overrides.${args.name}.alternate_source_id`, args.item_id, o.alternate_source_id, "The slot's media is not the item that was set");
+    else {
+      const same = o.alternate_source_id === args.item_id || o.alternate_source_inner_id === args.item_id;
+      expectThat(m, same, `overrides.${args.name}.alternate_source_id`, args.item_id, o.alternate_source_inner_id !== undefined ? { slot: o.alternate_source_id, inside: o.alternate_source_inner_id } : o.alternate_source_id, "The slot's media is not the item that was set");
+    }
   } else {
     const o = findOverrideLike(after.overrides, args.name ?? "");
     const actual = typeof args.value === "string" && o?.value && typeof o.value === "object" ? (o.value as { text?: string }).text : o?.value;
@@ -430,7 +435,7 @@ export const productionTools: ToolDefinition<any>[] = [
     name: "ae_get_essential_graphics",
     description:
       "Read a comp's Essential Graphics template: its name and controllers (index and name). With a precomp layer, also that layer's overrides (Essential Properties) and their values, groups included (as children), " +
-      "each with where it comes from (source: the property or layer it drives, Property.essentialPropertySource, AE 22+, described never raw) and, for a media-replacement slot, can_set_alternate_source and alternate_source_id. Read-only.",
+      "each with where it comes from (source: the property or layer it drives, Property.essentialPropertySource, AE 22+, described never raw) and, for a media-replacement slot, can_set_alternate_source and alternate_source_id (and, when After Effects wrapped footage in a precomp for the slot, as it does, alternate_source_inner_id: the footage item). Read-only.",
     schema: AeGetEssentialGraphicsSchema,
     handler: async (args: z.infer<typeof AeGetEssentialGraphicsSchema>, ctx) =>
       (await ctx.bridge.callHost("egpRead", { comp_id: args.comp_id, layer: args.layer }, { label: "ae_get_essential_graphics", mutates: false, toolName: "ae_get_essential_graphics" })).result,

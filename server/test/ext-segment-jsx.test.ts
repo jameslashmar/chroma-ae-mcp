@@ -323,4 +323,26 @@ describe("segment.jsx", () => {
     expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["Walk SEG hand", "Plate"]);
     expect(s.A.segmentFootageIn).toBeUndefined();
   });
+  it("a sequence that cannot say its name once its removal failed is still reported, without reaching the rollback", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s));
+    const arm = s.comp.stack.find((l: FakeLayer) => l.name === "Walk SEG arm") as FakeLayer;
+    const src = arm.source as any;
+    const name = src.name;
+    let dead = false;
+    Object.defineProperty(src, "name", {
+      get() {
+        if (dead) throw new Error("invalid object");
+        return name;
+      },
+      configurable: true,
+    });
+    src.remove = () => {
+      dead = true;
+      throw new Error("busy");
+    };
+    const r = s.A.segmentApply(applyArgs(s, { replace_existing: true, objects: [{ obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 }] }));
+    expect(r.removed_layers).toEqual(["Walk SEG arm"]);
+    expect(r.not_removed).toEqual(["(an item)"]);
+  });
 });

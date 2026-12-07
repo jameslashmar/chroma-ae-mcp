@@ -515,13 +515,24 @@ describe("autoResult lists", () => {
     const r = autoResult({ name: "x", f0: 0, fps: 10, auto }) as Record<string, any>;
     expect(r.dropped).toHaveLength(8);
     expect(r.dropped_total).toBe(10);
+    expect(r.dropped_truncated).toBe(true);
     expect(r.coverage.uncovered).toHaveLength(8);
     expect(r.coverage).toMatchObject({ uncovered_total: 10, uncovered_truncated: true });
     expect(r.as_prompts[0].more).toHaveLength(8);
     expect(r.as_prompts[0]).toMatchObject({ more_total: 11, truncated: true });
+    // a prompt's points are cut at ten and say so; a shorter row says nothing
+    const pts = (n: number) => Array.from({ length: n }, (_, k) => [k, k] as [number, number]);
+    const withPoints = autoResult({ name: "x", f0: 0, fps: 10, auto: { ...auto, finalPrompts: { objects: [{ id: 1, name: "o", prompts: [{ ...prompt(0), points: pts(13), labels: pts(13).map(() => 1) }, { ...prompt(1), points: pts(3), labels: [1, 1, 1] }] }] } } as unknown as AutoRun }) as Record<string, any>;
+    expect(withPoints.as_prompts[0].points).toHaveLength(10);
+    expect(withPoints.as_prompts[0]).toMatchObject({ points_total: 13, points_truncated: true });
+    expect(withPoints.as_prompts[0].more[0].points).toHaveLength(3);
+    expect(withPoints.as_prompts[0].more[0].points_truncated).toBeUndefined();
     // short lists carry no marker
     const short = autoResult({ name: "x", f0: 0, fps: 10, auto: { ...auto, plan: { objects: [], dropped: [], notes: [] }, finalPrompts: { objects: [{ id: 1, name: "o", prompts: [prompt(0)] }] }, coverage: { ...auto.coverage!, uncovered: [] } } as unknown as AutoRun }) as Record<string, any>;
     expect(short.dropped_total).toBeUndefined();
+    expect(short.dropped_truncated).toBeUndefined();
+    expect(short.as_prompts[0].points_truncated).toBeUndefined();
+    expect(short.as_prompts[0].points_total).toBeUndefined();
     expect(short.coverage.uncovered_truncated).toBeUndefined();
     expect(short.as_prompts[0].truncated).toBeUndefined();
   });

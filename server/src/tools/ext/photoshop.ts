@@ -32,7 +32,7 @@ const r2 = (v: number): number => Math.round(v * 100) / 100;
 const Point = z.array(z.number().finite()).length(2);
 
 export const AePhotoshopFillSchema = z.object({
-  file: z.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png'."),
+  file: z.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken)."),
   polygons: z
     .array(z.array(Point).min(3))
     .min(1)
@@ -273,6 +273,12 @@ async function photoshopThere(): Promise<boolean> {
   return false;
 }
 
+/** An fs error's code only (its message carries paths). */
+function fsCode(e: unknown): string {
+  const c = (e as NodeJS.ErrnoException | null)?.code;
+  return typeof c === "string" ? c : "an error";
+}
+
 async function photoshopFill(_ctx: ToolContext, args: AePhotoshopFillArgs): Promise<Record<string, unknown>> {
   const file = path.resolve(args.file);
   if (!fs.existsSync(file)) return { ok: false, error: "not_found", message: `No file at ${file}.` };
@@ -335,8 +341,37 @@ async function photoshopFill(_ctx: ToolContext, args: AePhotoshopFillArgs): Prom
       return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
     }
     // The still's current bytes kept beside it (never over an existing backup), then the filled one over it.
-    const backup = backUpStill(file);
-    fs.copyFileSync(outPath, file);
+    // Photoshop has finished by now; its output is in the work folder, which is removed below whatever happens here.
+    let backup: string;
+    try {
+      backup = backUpStill(file);
+    } catch (e) {
+      return {
+        ok: false,
+        error: "backup_failed",
+        message: `Photoshop filled the copy, but the original could not be kept beside the still (${fsCode(e)}), so the still was NOT replaced: it is as it was, and no backup was made. Photoshop's result was removed with its work folder. Call again once the still's folder is writable.`,
+        seconds,
+      };
+    }
+    // Written beside the still, then renamed over it: a copy that fails half way never leaves a partial still.
+    const incoming = `${file}.chroma-fill-tmp`;
+    try {
+      fs.copyFileSync(outPath, incoming);
+      fs.renameSync(incoming, file);
+    } catch (e) {
+      try {
+        fs.rmSync(incoming, { force: true });
+      } catch {
+        // left behind: named in the message
+      }
+      return {
+        ok: false,
+        error: "write_failed",
+        message: `Photoshop filled the copy, but the filled still could not be put in place (${fsCode(e)}), so the still was NOT replaced: it is as it was. Its original is also kept at ${backup}. Photoshop's result was removed with its work folder. Call again.`,
+        backup,
+        seconds,
+      };
+    }
     return {
       ok: true,
       file,
@@ -362,7 +397,7 @@ export const photoshopTools: ToolDefinition<any>[] = [
     name: "ae_photoshop_fill",
     description:
       "Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. " +
-      "The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png'; then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. " +
+      "The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. " +
       "Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
     schema: AePhotoshopFillSchema,
     handler: async (args: AePhotoshopFillArgs, ctx: ToolContext) => photoshopFill(ctx, args),

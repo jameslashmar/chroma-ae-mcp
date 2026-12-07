@@ -712,7 +712,10 @@ export function httpsDownload(req: DownloadRequest, deps: Partial<HttpsDownloadD
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1000)} s`)), t.idleMs);
       };
-      const r = request(parsed, { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
+      // The address goes in as a string, not as the URL object: in the panel (CEP's mixed context) `URL` is the page's
+      // class, which Node's https.request does not know, so it took the URL for the options and the options for the
+      // listener ("The listener argument must be of type function") and no install could download anything there.
+      const r = request(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
         clearTimers();
         const status = res.statusCode ?? 0;
         if (REDIRECTS.has(status)) {

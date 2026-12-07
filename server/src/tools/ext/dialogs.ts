@@ -58,14 +58,21 @@ const DESTRUCTIVE_SKELETONS = DESTRUCTIVE_STEMS.map(skeleton);
 
 /**
  * A body that asks about saving, or about changes ("Do you want to save changes before closing?"), in the languages
- * of DESTRUCTIVE_STEMS. English is matched on words (so "Project was saved." is not a question); the other languages
- * on stems inside the body's skeleton. A stem can match a statement there too: that only asks for the flags.
+ * of DESTRUCTIVE_STEMS. English is matched on words (so "Project was saved." is not a question). Stems of alphabetic
+ * scripts (Latin, Cyrillic) are matched inside the skeleton of each word on its own, so a stem cannot match across two
+ * words ("Sind Sie sicher, nicht" is not "sichern"); stems of CJK scripts, which do not separate words, are matched in
+ * the skeleton of the whole text. A stem can match a statement too: that only asks for the flags.
  */
-const SAVE_QUESTION_ENGLISH = /\b(save|unsaved|changes)\b/i;
+const SAVE_QUESTION_ENGLISH = /\b(save|saving|unsaved|modified|change|changes)\b/i;
 const SAVE_QUESTION_STEMS = [
   "speicher", "sichern", "anderungen", "enregistr", "modifications", "guardar", "cambios", "salva", "modifiche", "salvar", "alteracoes", "mudancas",
-  "сохран", "изменени", "保存", "変更", "저장", "변경", "儲存", "更改", "变更", "變更",
-].map(skeleton);
+  // "modifi" covers modificado / modificato / modifié, "geandert" geändert, "alterad" alterado, "изменен" изменён
+  "modifi", "geandert", "guardad", "cambio", "salvat", "alterad", "изменен", "保存", "変更", "저장", "변경", "儲存", "更改", "变更", "變更",
+]
+  .map(skeleton)
+  .filter((w) => w !== "");
+const SAVE_QUESTION_WORD_STEMS = SAVE_QUESTION_STEMS.filter((w) => /^[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(w));
+const SAVE_QUESTION_CJK_STEMS = SAVE_QUESTION_STEMS.filter((w) => !SAVE_QUESTION_WORD_STEMS.includes(w));
 
 /** Cancel and Close as After Effects' UI languages write them (by labelKey): the only answers that keep both the file and the work. */
 const CANCEL_OR_CLOSE_LABELS = new Set(
@@ -77,10 +84,15 @@ const CANCEL_OR_CLOSE_LABELS = new Set(
 
 /** True when the dialog text asks about saving or changes. */
 export function isSaveQuestion(text: string): boolean {
-  const t = text ?? "";
+  // NFKC first, so full-width letters ("ｓａｖｅ") are the plain ones the pattern knows.
+  const t = (text ?? "").normalize("NFKC");
   if (SAVE_QUESTION_ENGLISH.test(t)) return true;
   const s = skeleton(t);
-  return s !== "" && SAVE_QUESTION_STEMS.some((w) => s.includes(w));
+  if (s !== "" && SAVE_QUESTION_CJK_STEMS.some((w) => s.includes(w))) return true;
+  return t
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .map(skeleton)
+    .some((tok) => tok !== "" && SAVE_QUESTION_WORD_STEMS.some((w) => tok.includes(w)));
 }
 
 /**
@@ -89,6 +101,9 @@ export function isSaveQuestion(text: string): boolean {
  */
 export function isSaveQuestionAnswer(text: string, buttonName: string): boolean {
   if (CANCEL_OR_CLOSE_LABELS.has(labelKey(buttonName))) return false;
+  // CJK labels carry the mnemonic in brackets: 取消(C), キャンセル(C), 취소（C）. NFKC makes the full-width brackets plain.
+  const bare = (buttonName ?? "").normalize("NFKC").replace(/\s*\([A-Za-z0-9]\)\s*$/, "");
+  if (bare !== (buttonName ?? "").normalize("NFKC") && CANCEL_OR_CLOSE_LABELS.has(labelKey(bare))) return false;
   return isSaveQuestion(text);
 }
 
@@ -1320,12 +1335,12 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
     await listDialogsInternal({ screenshots: false });
     meta = seenDialogs.get(args.handle);
   }
-  // Windows: a handle that is not an open AE dialog is never answered (not even through UI Automation).
-  if (!meta && currentPlatform() !== "darwin") {
+  // A handle that is not an open AE dialog is never answered (not even through UI Automation), on Windows and macOS:
+  // with no record of the dialog its text and buttons are unknown, so no save or destructive check could run.
+  if (!meta) {
     return { ok: false, error: "dialog_gone", message: `"${args.button}" was NOT pressed: no open After Effects dialog has this handle.`, handle: args.handle, button: args.button };
   }
-
-  const causedByOp = meta ? meta.caused_by_op : getCurrentInFlightOp();
+  const causedByOp = meta.caused_by_op;
   const policy = evaluateRespondPolicy({
     button: args.button,
     caused_by_op: causedByOp,
@@ -1369,7 +1384,7 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
     if (many && OK_LIKE.test(wantKey) && DESTRUCTIVE_BODY_PATTERN.test(meta?.text ?? "") && !flagged) {
       return refuseDialog("the text of this dialog talks about replacing, overwriting, deleting, discarding, removing, erasing or losing something, so OK or Yes on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
     }
-    if (many && candidates.some((n) => isSaveQuestionAnswer(meta?.text ?? "", n)) && !flagged) {
+    if (many && candidates.some((n) => isSaveQuestionAnswer(`${meta?.title ?? ""} ${meta?.text ?? ""}`, n)) && !flagged) {
       return refuseDialog("the text of this dialog asks about saving or about changes, so every answer except Cancel and Close saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
     }
     if (many && !KNOWN_ANSWER.test(wantKey) && (args.user_instruction ?? "").trim().length === 0) {
@@ -1446,7 +1461,7 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
                 );
               } else if (
                 (d.buttons.length > 1 || d.other_pill_unread === true) &&
-                [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(d.text, n)) &&
+                [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(`${d.title} ${d.text}`, n)) &&
                 !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
               ) {
                 refuse(

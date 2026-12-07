@@ -1344,6 +1344,42 @@ describe("screenfg.jsx", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("a paint re-tune whose old MARKERS layer carries the user's comment moves the new paint before Keylight, not the old one", () => {
+    const s = fgScene();
+    const { A, G } = s.hostLoad() as any;
+    G.BlendingMode.SILHOUETE_ALPHA = 5226;
+    G.AlphaMode = { STRAIGHT: 1 };
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyComp = s.project.itemByID(r.comps.key.id) as FakeComp;
+    keyComp.layer(1)!.transform("ADBE Anchor Point").setValue([160, 100, 0]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fg-pk-"));
+    const first = path.join(dir, "Phone_markers_00000.png");
+    fs.writeFileSync(first, "x");
+    const pm = { first_file: first, fps: 10, start: 0, pixel_aspect: 1 };
+    const call = () => A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD });
+    expect(call().mode).toBe("paint");
+    const plateOf = () => {
+      for (let i = 1; i <= keyComp.numLayers; i++) if (fxList(keyComp.layer(i)!).includes("ADBE Calculations")) return keyComp.layer(i)!;
+      throw new Error("no plate with a paint");
+    };
+    const fx = () => (plateOf().property("ADBE Effect Parade") as any).props as any[];
+    const oldPaint = fx().find((g) => g.matchName === "ADBE Calculations");
+    // The old MARKERS layer is the user's now (their comment): it and its paint stay.
+    (keyComp.layer(1) as any).comment = "the user's hold-out";
+    const again = call();
+    expect(again).toMatchObject({ mode: "paint", replaced: false });
+    const list = fx();
+    const paints = list.filter((g) => g.matchName === "ADBE Calculations");
+    expect(paints).toHaveLength(2);
+    const newPaint = paints.find((g) => g !== oldPaint);
+    // The old paint stays where it was; the new one sits right before Keylight.
+    expect(list.indexOf(oldPaint)).toBe(0);
+    expect(list.indexOf(newPaint)).toBe(list.length - 2);
+    expect(list[list.length - 1].matchName).toBe("Keylight 906");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("takes no comp of the user's with a part's name for a part, and remove leaves it", () => {
     const s = fgScene();
     const { A } = s.hostLoad();

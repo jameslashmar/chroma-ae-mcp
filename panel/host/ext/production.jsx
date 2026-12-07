@@ -209,7 +209,15 @@
           }
         } catch (eC) {}
         try {
-          if (p.alternateSource) entry.alternate_source_id = p.alternateSource.id;
+          if (p.alternateSource) {
+            entry.alternate_source_id = p.alternateSource.id;
+            // AE puts footage set as a slot's media inside a new one-layer precomp ("<slot>_<name>", measured on AE 26.2.1): the
+            // slot then reports that precomp, and the item that was set is the source of its layer.
+            try {
+              var alt = p.alternateSource;
+              if (alt instanceof CompItem && alt.numLayers === 1 && alt.layer(1).source) entry.alternate_source_inner_id = alt.layer(1).source.id;
+            } catch (eW) {}
+          }
         } catch (eA) {}
       } else {
         entry.kind = "group";
