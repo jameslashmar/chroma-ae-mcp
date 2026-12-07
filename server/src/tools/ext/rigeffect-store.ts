@@ -7,9 +7,11 @@
  *   the spec beside it (spec.json), one folder per match name. applyPreset needs a file, and a
  *   read of an applied effect can give back the spec it was built from.
  * - The saved effects, by name: `save_as` copies a preset and its spec into
- *   '<project folder>/<project name> chroma effects/' (scope project, the default) or
+ *   '<project folder>/Chroma/MCP/<project name> effects/' (scope project, the default) or
  *   <data dir>/rig-effects/saved/ (scope global), and `saved: "<name>"` applies it again without a
  *   spec. A saved preset keeps its match name, so every layer it goes on carries the same effect.
+ *   Effects saved by earlier versions, in '<project name> chroma effects/' beside the .aep, are
+ *   still listed, read and applied, and never written to.
  *
  * Nothing here is ever overwritten: a taken name is refused.
  */
@@ -17,6 +19,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
+import { projectOutputFolder } from "../../project-files.js";
 import { dataDirOf, type ToolContext } from "../common.js";
 import { normaliseRigEffect, PSEUDO_MATCH_RE, type RigEffect } from "./rigeffect-spec.js";
 
@@ -88,7 +91,10 @@ export function unstore(stored: Stored | null): void {
 
 // ---------- saved effects ----------
 
-export const SAVED_FOLDER_SUFFIX = "chroma effects";
+/** The project's saved effects: 'Chroma/MCP/<project name> effects', named like the captions and plates folders there. */
+export const SAVED_FOLDER_SUFFIX = "effects";
+/** Where earlier versions saved them: '<project name> chroma effects' beside the .aep. Read, never written. */
+export const LEGACY_SAVED_FOLDER_SUFFIX = "chroma effects";
 
 /** 1-60 characters: letters, digits, space, dot, dash, underscore; starts with a letter or digit, ends without a space or dot. Used as the file name as it is. */
 const SAVE_NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,58}[A-Za-z0-9_-])?$/;
@@ -100,11 +106,19 @@ export const SaveNameSchema = z
 
 export type SaveScope = "project" | "global";
 
-/** '<project folder>/<project name> chroma effects', or null for an unsaved project. */
+const unsaved = (projectPath: string | undefined): projectPath is undefined => !projectPath || projectPath === "<unsaved>";
+
+/** '<project folder>/Chroma/MCP/<project name> effects', or null for an unsaved project. */
 export function projectSavedDir(projectPath: string | undefined): string | null {
-  if (!projectPath || projectPath === "<unsaved>") return null;
+  if (unsaved(projectPath)) return null;
+  return projectOutputFolder(projectPath, SAVED_FOLDER_SUFFIX).slice(0, -path.sep.length);
+}
+
+/** '<project folder>/<project name> chroma effects', where earlier versions saved; null for an unsaved project. */
+export function legacyProjectSavedDir(projectPath: string | undefined): string | null {
+  if (unsaved(projectPath)) return null;
   const name = path.basename(projectPath, path.extname(projectPath));
-  return path.join(path.dirname(projectPath), `${name} ${SAVED_FOLDER_SUFFIX}`);
+  return path.join(path.dirname(projectPath), `${name} ${LEGACY_SAVED_FOLDER_SUFFIX}`);
 }
 
 export function globalSavedDir(dataDir: string): string {
@@ -128,6 +142,8 @@ export interface SavedEntry {
   ffx_path: string;
   json_path: string;
   file: SavedEffectFile;
+  /** Saved by an earlier version, in the old folder beside the .aep. */
+  old_folder?: true;
 }
 
 /** The entry of `name` in a folder (case-insensitive, as on Windows), or null. */
@@ -142,10 +158,13 @@ function fileIn(dir: string, wanted: string): string | null {
   return hit ? path.join(dir, hit) : null;
 }
 
-function rootsFor(projectPath: string | undefined, dataDir: string): Array<{ scope: SaveScope; dir: string }> {
-  const out: Array<{ scope: SaveScope; dir: string }> = [];
+/** Where saved effects are looked for, in order: the project's folder, its old one, the global one. */
+function rootsFor(projectPath: string | undefined, dataDir: string): Array<{ scope: SaveScope; dir: string; old_folder?: true }> {
+  const out: Array<{ scope: SaveScope; dir: string; old_folder?: true }> = [];
   const p = projectSavedDir(projectPath);
   if (p) out.push({ scope: "project", dir: p });
+  const old = legacyProjectSavedDir(projectPath);
+  if (old) out.push({ scope: "project", dir: old, old_folder: true });
   out.push({ scope: "global", dir: globalSavedDir(dataDir) });
   return out;
 }
@@ -185,15 +204,17 @@ export function findSaved(projectPath: string | undefined, dataDir: string, name
     const hit = readSaved(r.dir, name, r.scope);
     if (!hit) continue;
     if ("error" in hit) return { error: hit.error };
-    return hit;
+    return r.old_folder ? { ...hit, old_folder: true } : hit;
   }
-  const where = projectSavedDir(projectPath) ? "beside the project or in the global folder" : "in the global folder (the project is unsaved, so there is no project folder)";
+  const where = projectSavedDir(projectPath)
+    ? "in the project's Chroma/MCP folder, the older folder beside the .aep, or the global folder"
+    : "in the global folder (the project is unsaved, so there is no project folder)";
   return { error: `No saved effect named "${name}" ${where}. List them with ae_rig_effect_read { list_saved: true }.` };
 }
 
 /** Every saved effect, the project's first; at most `max`. */
 export function listSaved(projectPath: string | undefined, dataDir: string, max = 50) {
-  const out: Array<{ name: string; scope: SaveScope; controls?: number; converted?: boolean; created?: string; error?: string }> = [];
+  const out: Array<{ name: string; scope: SaveScope; controls?: number; converted?: boolean; created?: string; error?: string; old_folder?: true }> = [];
   let total = 0;
   for (const r of rootsFor(projectPath, dataDir)) {
     let names: string[];
@@ -207,8 +228,9 @@ export function listSaved(projectPath: string | undefined, dataDir: string, max 
       if (!hit) continue;
       total++;
       if (out.length >= max) continue;
-      if ("error" in hit) out.push({ name: hit.name, scope: r.scope, error: hit.error });
-      else out.push({ name: hit.name, scope: r.scope, controls: countValueControls(hit.file.effect), converted: !!hit.file.sources, created: hit.file.created });
+      const old = r.old_folder ? { old_folder: true as const } : {};
+      if ("error" in hit) out.push({ name: hit.name, scope: r.scope, error: hit.error, ...old });
+      else out.push({ name: hit.name, scope: r.scope, controls: countValueControls(hit.file.effect), converted: !!hit.file.sources, created: hit.file.created, ...old });
     }
   }
   return { saved: out, total };
@@ -234,12 +256,19 @@ export interface SaveTarget {
   json: string;
 }
 
-/** Where `save_as` writes, or why it can't: an unsaved project for scope project, or a name already saved there. */
+/**
+ * Where `save_as` writes, or why it can't: an unsaved project for scope project, or a name already
+ * saved there. At project scope a name taken in the old folder beside the .aep is taken too, so a
+ * project never has two saved effects of one name.
+ */
 export function saveTarget(projectPath: string | undefined, dataDir: string, name: string, scope: SaveScope): SaveTarget | { problem: string } {
   const dir = scope === "project" ? projectSavedDir(projectPath) : globalSavedDir(dataDir);
-  if (!dir) return { problem: "The project has not been saved, so there is no folder beside it to save the effect in. Save the project, or use save_scope: 'global'." };
-  if (fileIn(dir, `${name}.ffx`) || fileIn(dir, `${name}.json`)) {
-    return { problem: `A saved effect named "${name}" already exists in ${dir}. Pick another name (saved effects are never overwritten).` };
+  if (!dir) return { problem: "The project has not been saved, so it has no Chroma/MCP folder to save the effect in. Save the project, or use save_scope: 'global'." };
+  const old = scope === "project" ? legacyProjectSavedDir(projectPath) : null;
+  for (const d of old ? [dir, old] : [dir]) {
+    if (fileIn(d, `${name}.ffx`) || fileIn(d, `${name}.json`)) {
+      return { problem: `A saved effect named "${name}" already exists in ${d}. Pick another name (saved effects are never overwritten).` };
+    }
   }
   return { name, scope, dir, ffx: path.join(dir, `${name}.ffx`), json: path.join(dir, `${name}.json`) };
 }

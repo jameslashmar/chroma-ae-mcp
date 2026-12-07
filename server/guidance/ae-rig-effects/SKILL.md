@@ -193,11 +193,15 @@ when a short result does not explain a failure. Do not use it by default.
 ## Saving and reusing
 
 - `save_as: "Hex Rig"` on a build or a (non-dry) convert saves the effect. `save_scope: "project"`
-  (default) saves beside the project: for `D:/Jobs/Show.aep` the folder is `D:/Jobs/Show chroma effects/`. `"global"`
-  saves for every project, in the data folder. An unsaved project cannot save with project scope.
+  (default) saves in the project's Chroma folder: for `D:/Jobs/Show.aep` the folder is
+  `D:/Jobs/Chroma/MCP/Show effects/`. `"global"` saves for every project, in the data folder. An
+  unsaved project cannot save with project scope.
+- Effects saved by earlier versions, in `D:/Jobs/Show chroma effects/` beside the .aep, are still
+  listed, read and applied, with `old_folder: true`. Nothing is written there, and their names stay
+  taken for the project.
 - **Names are never overwritten.** A taken name is refused: choose another.
 - `build { saved: "Hex Rig" }` applies a saved effect to another layer. The project's saved effect is
-  found first, then the global one.
+  found first (its Chroma folder, then the old folder), then the global one.
 - `convert { saved: "Hex Rig" }` applies the same grouping to another layer that has loose controls
   with the same names. It refuses if values do not fit the saved ranges, or a name is missing.
   Give `saved` alone, with no `name`, `sections` or `overrides`.

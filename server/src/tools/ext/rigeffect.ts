@@ -57,6 +57,7 @@ import {
   unstore,
   writeSaved,
   type SavedEntry,
+  type SaveScope,
   type SaveTarget,
   type Stored,
 } from "./rigeffect-store.js";
@@ -363,7 +364,7 @@ const tolFor = (type: string) => (type === "color" ? 0.003 : 1e-3);
 
 const DetailSchema = z.boolean().optional().describe("Return everything: each control, every reference, the full read-back.");
 const SaveAsSchema = SaveNameSchema.optional().describe("Also save the effect under this name, to re-apply later with `saved`.");
-const SaveScopeSchema = z.enum(["project", "global"]).optional().describe("Where save_as saves: beside the project (default) or for every project.");
+const SaveScopeSchema = z.enum(["project", "global"]).optional().describe("Where save_as saves: the project's Chroma/MCP folder (default) or for every project.");
 const SavedSchema = SaveNameSchema.optional().describe("Use a saved effect by name (the project's first, then global).");
 
 function badArgs(message: string, problems?: string[]) {
@@ -406,6 +407,11 @@ const FFX_READ_MAX = 32 * 1024 * 1024;
 function neverSent(err: unknown): boolean {
   if (err instanceof QuarantineBlockedError) return true;
   return (err instanceof BridgeError || err instanceof CancelledError) && err.outcome === "not_applied";
+}
+
+/** What a result says about the saved effect it applied; an effect from the old folder beside the .aep says so. */
+function fromSaved(saved: SavedEntry): { name: string; scope: SaveScope; old_folder?: true } {
+  return { name: saved.name, scope: saved.scope, ...(saved.old_folder ? { old_folder: true as const } : {}) };
 }
 
 /** A saved effect for `saved`, with its preset checked to hold that one effect and nothing else. */
@@ -584,7 +590,7 @@ async function build(args: BuildArgs, ctx: ToolContext) {
         if (w.layers_added) out.layers_added = w.layers_added;
         if (w.moved_last) out.moved_last = true;
         if (w.name_set) out.name_set = true;
-        if (saved) out.from_saved = { name: saved.name, scope: saved.scope };
+        if (saved) out.from_saved = fromSaved(saved);
         putList(out, "param_mismatches", w.param_mismatches, detail);
         if (detail) {
           out.controls_list = usage(effect, params);
@@ -1083,7 +1089,7 @@ async function convert(args: ConvertArgs, ctx: ToolContext) {
       expressions_to_rewrite: plan.references_count ?? 0,
       read_with: readWith(effect.name, firstInLayout(effect.controls)),
     };
-    if (saved) out.from_saved = { name: saved.name, scope: saved.scope };
+    if (saved) out.from_saved = fromSaved(saved);
     putList(out, "refusals", (plan.refusals ?? []).map((r) => r.message), detail);
     putList(out, "unresolved", detail ? plan.unresolved : (plan.unresolved ?? []).map(shortUnresolved), detail);
     putList(out, "index_refs", detail ? plan.index_refs : indexRefsToCheck(plan.index_refs).map(shortIndexRef), detail);
@@ -1153,7 +1159,7 @@ async function convert(args: ConvertArgs, ctx: ToolContext) {
           selection_restored: w.selection_restored,
         };
         if (w.moved_last) out.moved_last = true;
-        if (saved) out.from_saved = { name: saved.name, scope: saved.scope };
+        if (saved) out.from_saved = fromSaved(saved);
         const failures: unknown[] = [
           ...(w.rewrite_failures ?? []).map((f) => ({ path: f.path, reason: f.reason })),
           ...conv.filter((c) => (c.keys_dropped ?? 0) > 0).map((c) => ({ control: c.from, reason: `${c.keys_dropped} keys dropped (the new control can't be keyframed)` })),
@@ -1282,7 +1288,15 @@ async function read(args: ReadArgs, ctx: ToolContext) {
     const hit = findSaved(pp.path, dataDirOf(ctx), args.saved!);
     if ("error" in hit) return { ok: false, error: "not_found", message: hit.error };
     const out: Record<string, unknown> = {
-      saved: { name: hit.name, scope: hit.scope, ffx_path: hit.ffx_path, match_name: hit.file.match_name, created: hit.file.created, converted: !!hit.file.sources },
+      saved: {
+        name: hit.name,
+        scope: hit.scope,
+        ffx_path: hit.ffx_path,
+        match_name: hit.file.match_name,
+        created: hit.file.created,
+        converted: !!hit.file.sources,
+        ...(hit.old_folder ? { old_folder: true } : {}),
+      },
       effect: hit.file.effect.name,
       controls: countValueControls(hit.file.effect),
       sections: sectionsOf(hit.file.effect, detail),

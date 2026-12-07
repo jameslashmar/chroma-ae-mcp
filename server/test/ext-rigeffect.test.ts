@@ -15,6 +15,7 @@ import { hostParams, normaliseRigEffect, planParams, type RigEffect } from "../s
 import {
   findSaved,
   globalSavedDir,
+  legacyProjectSavedDir,
   listSaved,
   presetFileName,
   projectSavedDir,
@@ -353,12 +354,16 @@ describe("rig effect store", () => {
     expect(() => storeEffect(ctx, fx, "Pseudo/nope", Buffer.alloc(1), "test")).toThrow(/match name/);
   });
 
-  it("saves beside the project or globally, never over a taken name, and finds the project's first", () => {
+  it("saves in the project's Chroma/MCP folder or globally, never over a taken name, and finds the project's first", () => {
     const root = tmp();
     const dataDir = tmp();
     const proj = path.join(root, "Show_v003.aep");
-    expect(projectSavedDir(proj)).toBe(path.join(root, "Show_v003 chroma effects"));
+    expect(projectSavedDir(proj)).toBe(path.join(root, "Chroma", "MCP", "Show_v003 effects"));
+    expect(legacyProjectSavedDir(proj)).toBe(path.join(root, "Show_v003 chroma effects"));
     expect(projectSavedDir("<unsaved>")).toBeNull();
+    expect(legacyProjectSavedDir("<unsaved>")).toBeNull();
+    // A copy opened from the MCP's own backups saves in the project's own Chroma/MCP folder (projectHome).
+    expect(projectSavedDir(path.join(root, "Chroma", "MCP", "backups", "Show_v003.aep"))).toBe(projectSavedDir(proj));
     expect(saveTarget("<unsaved>", dataDir, "Rig", "project")).toMatchObject({ problem: expect.stringMatching(/not been saved/) });
     const fx = effectOf(SPEC.controls);
     const ffx = encodeRigEffectFfx(fx, MN);
@@ -383,6 +388,49 @@ describe("rig effect store", () => {
       ],
       total: 2,
     });
+  });
+
+  it("still finds effects saved beside the .aep by earlier versions, and never writes there", async () => {
+    const root = tmp();
+    const dataDir = tmp();
+    const proj = path.join(root, "SH140-002.aep");
+    const old = legacyProjectSavedDir(proj)!;
+    expect(old).toBe(path.join(root, "SH140-002 chroma effects"));
+    const fx = effectOf(SPEC.controls, "HEX Rig");
+    const oldTarget: SaveTarget = { name: "HEX Rig", scope: "project", dir: old, ffx: path.join(old, "HEX Rig.ffx"), json: path.join(old, "HEX Rig.json") };
+    writeSaved(oldTarget, encodeRigEffectFfx(fx, MN), { version: 1, name: "HEX Rig", match_name: MN, created: "then", tool: "test", effect: fx });
+    const before = fs.readdirSync(old).sort();
+    // Listed, found and read from the old folder, which says so.
+    expect(listSaved(proj, dataDir)).toEqual({ saved: [{ name: "HEX Rig", scope: "project", controls: 4, converted: false, created: "then", old_folder: true }], total: 1 });
+    expect(findSaved(proj, dataDir, "hex rig")).toMatchObject({ scope: "project", old_folder: true, ffx_path: oldTarget.ffx, file: { match_name: MN } });
+    // Its name is taken for the project: a new save of that name is refused, another name goes to Chroma/MCP.
+    expect(saveTarget(proj, dataDir, "HEX Rig", "project")).toMatchObject({ problem: expect.stringContaining(old) });
+    expect(saveTarget(proj, dataDir, "Other Rig", "project")).toMatchObject({ dir: projectSavedDir(proj) });
+    expect(saveTarget(proj, dataDir, "HEX Rig", "global")).toMatchObject({ dir: globalSavedDir(dataDir) });
+    // Through the tool: refused before anything is sent to After Effects.
+    const taken = fakeAe({}, { dataDir });
+    const refused: any = await tool("ae_rig_effect_build").handler({ comp_id: 1, layer: { index: 1 }, effect: SPEC, save_as: "HEX Rig", expect: { project_path: proj } }, taken.ctx);
+    expect(refused).toMatchObject({ ok: false, error: "bad_args", message: expect.stringContaining("SH140-002 chroma effects") });
+    expect(taken.calls).toEqual([]);
+    // Build and read by name apply the old preset as it is.
+    const host = buildHost(() => fx);
+    const b = fakeAe({ ...host.results, status: [{ project_path: proj }] }, { dataDir });
+    const re: any = await tool("ae_rig_effect_build").handler({ comp_id: 1, layer: { index: 2 }, saved: "HEX Rig", expect: { project_path: proj } }, b.ctx);
+    expect(re.receipt.mismatches).toEqual([]);
+    expect(re.from_saved).toEqual({ name: "HEX Rig", scope: "project", old_folder: true });
+    expect(host.box.mn).toBe(MN);
+    expect(b.calls.find((c) => c.fn === "rigEffectApply")!.args.ffx_path).toBe(oldTarget.ffx.replace(/\\/g, "/"));
+    const one: any = await tool("ae_rig_effect_read").handler({ saved: "HEX Rig" }, b.ctx);
+    expect(one.saved).toMatchObject({ name: "HEX Rig", scope: "project", ffx_path: oldTarget.ffx, old_folder: true });
+    // Nothing was written beside the .aep, and no Chroma/MCP folder was made.
+    expect(fs.readdirSync(old).sort()).toEqual(before);
+    expect(fs.readdirSync(root).sort()).toEqual(["SH140-002 chroma effects"]);
+    // One of the same name in Chroma/MCP (copied there by hand) wins; both are listed.
+    const now = projectSavedDir(proj)!;
+    writeSaved({ name: "HEX Rig", scope: "project", dir: now, ffx: path.join(now, "HEX Rig.ffx"), json: path.join(now, "HEX Rig.json") }, encodeRigEffectFfx(fx, MN2), { version: 1, name: "HEX Rig", match_name: MN2, created: "now", tool: "test", effect: fx });
+    expect(findSaved(proj, dataDir, "HEX Rig")).toMatchObject({ file: { match_name: MN2 } });
+    expect((findSaved(proj, dataDir, "HEX Rig") as any).old_folder).toBeUndefined();
+    expect(listSaved(proj, dataDir).saved.map((e) => [e.name, e.old_folder ?? false])).toEqual([["HEX Rig", false], ["HEX Rig", true]]);
   });
 
   it("reports a broken saved effect instead of using it", () => {
@@ -571,7 +619,8 @@ describe("ae_rig_effect_build", () => {
     const first = buildHost(() => effect);
     const a = fakeAe(first.results);
     const out: any = await tool("ae_rig_effect_build").handler({ comp_id: 1, layer: { index: 1 }, effect: SPEC, save_as: "Hex Rig", expect: proj }, a.ctx);
-    expect(out.saved).toEqual({ name: "Hex Rig", scope: "project", ffx_path: path.join(root, "Show chroma effects", "Hex Rig.ffx") });
+    expect(out.saved).toEqual({ name: "Hex Rig", scope: "project", ffx_path: path.join(root, "Chroma", "MCP", "Show effects", "Hex Rig.ffx") });
+    expect(fs.existsSync(path.join(root, "Show chroma effects"))).toBe(false);
     // A taken name is refused before anything is sent.
     const again = fakeAe({}, { dataDir: a.dir });
     const refused: any = await tool("ae_rig_effect_build").handler({ comp_id: 1, layer: { index: 1 }, effect: SPEC, save_as: "Hex Rig", expect: proj }, again.ctx);
