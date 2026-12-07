@@ -22,6 +22,7 @@
  * Pure: no AE, no file system. Plain Buffer only (the panel runs this on Node 17).
  */
 
+import { chunk, list, oneEffectPreset, PARADE_MATCH, TDMN_SIZE, tdmn, u32, utf8Text } from "./ffx-writer.js";
 import {
   EFFECT_NAME_MAX,
   MAX_PARAMS,
@@ -76,14 +77,11 @@ const KIND_OF_TYPE: Record<number, string> = {
 // ---------- constants taken from AE 26's own presets ----------
 
 const BUILTIN_MATCH = "ADBE Effect Built In Params";
-const PARADE_MATCH = "ADBE Effect Parade";
-const SENTINEL_MATCH = "ADBE End of path sentinel";
 const GROUP_END_MATCH = "ADBE Group End";
 /** 23.976 fps' time scale, as in the presets that carry pseudo effects (beso and every tdb4 word 3). */
 const TIME_SCALE = 0x5da8;
 /** The hidden input-layer parameter's layer id: the id of the layer the preset was captured from. Any value works; this is Grow In's. */
 const SELF_LAYER_ID = 0x11;
-const TDMN_SIZE = 40;
 const PARD_SIZE = 148;
 const TDB4_SIZE = 124;
 const CDAT_SIZE = 40;
@@ -102,43 +100,15 @@ const LAYER_DEFAULT_NONE = 0xffffffff;
 /** 16.16 fixed point holds up to +-32767.99; angle defaults and point percents are stored that way. */
 export const FIXED_LIMIT = 32767;
 
-// ---------- byte helpers ----------
-
-function u32(n: number): Buffer {
-  const b = Buffer.alloc(4);
-  b.writeUInt32BE(n >>> 0, 0);
-  return b;
-}
-
-/** One chunk: tag, size, data, and a pad byte when the size is odd (the size field excludes it, as in RIFF). */
-function chunk(tag: string, data: Buffer): Buffer {
-  const pad = data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0);
-  return Buffer.concat([Buffer.from(tag, "latin1"), u32(data.length), data, pad]);
-}
-
-/** A LIST: its size counts the 4-byte list type and every child, padding included. */
-function list(type: string, children: Buffer[]): Buffer {
-  const body = Buffer.concat([Buffer.from(type, "latin1"), ...children]);
-  return Buffer.concat([Buffer.from("LIST", "latin1"), u32(body.length), body]);
-}
+// ---------- byte helpers (the container's own are in ffx-writer.ts) ----------
 
 /**
  * A text chunk (fnam, tdsn, pdnm): 'Utf8', the byte count, the bytes, then a pad byte to an even
- * length. Unlike plain RIFF the chunk's own size field includes that pad byte.
+ * length. Unlike plain RIFF the chunk's own size field includes that pad byte, as in AE's presets.
  */
 function utf8Chunk(tag: string, text: string): Buffer {
-  const bytes = Buffer.from(text, "utf8");
-  const pad = bytes.length & 1 ? 1 : 0;
-  return chunk(tag, Buffer.concat([Buffer.from("Utf8", "latin1"), u32(bytes.length), bytes, Buffer.alloc(pad)]));
-}
-
-/** A match name in its 40-byte, NUL-padded field. */
-function tdmn(name: string): Buffer {
-  const bytes = Buffer.from(name, "latin1");
-  if (bytes.length >= TDMN_SIZE) throw new Error(`rigeffect-ffx: match name "${name}" is ${bytes.length} bytes; the field holds ${TDMN_SIZE - 1}.`);
-  const b = Buffer.alloc(TDMN_SIZE);
-  bytes.copy(b, 0);
-  return chunk("tdmn", b);
+  const pad = Buffer.byteLength(text, "utf8") & 1 ? 1 : 0;
+  return chunk(tag, Buffer.concat([utf8Text(text), Buffer.alloc(pad)]));
 }
 
 const f32 = Math.fround;
@@ -427,12 +397,6 @@ function checkMatchName(matchName: string): void {
   if (matchName.length + 5 > TDMN_SIZE - 1) fail("match name", `"${matchName}" is ${matchName.length} characters; with "-0000" it must fit ${TDMN_SIZE - 1}.`);
 }
 
-const BESO = Buffer.from(
-  // one layer, 23.976 fps time scale, a 1920x1080 comp and layer, pixel aspect 1: what the Adobe Express presets carry
-  "00000001 00000001 00000000 00005da8 001df852 00000000 07800438 07800438 3ff00000 00000000 3ff00000 00000000 00000000 ffffffff".replace(/ /g, ""),
-  "hex"
-);
-
 /** head: format 3, AE 26 (0x5f), "effects only, no keyframes". */
 const HEAD = Buffer.from("00000003 0000005f 00000001 01020000".replace(/ /g, ""), "hex");
 
@@ -479,18 +443,8 @@ export function encodeRigEffectFfx(effect: RigEffect, matchName: string): Buffer
   plan.forEach((p, i) => valKids.push(tdmn(paramMatchName(matchName, p.index)), encoded[i].value));
   valKids.push(tdmn(BUILTIN_MATCH), builtinValueGroup(), tdmn(GROUP_END_MATCH));
 
-  const tdsp = list("tdsp", [
-    chunk("tdot", u32(0xffffffff)),
-    chunk("tdpl", u32(2)),
-    list("tdsi", [chunk("tdix", u32(0xffffffff)), tdmn(PARADE_MATCH)]),
-    list("tdsi", [chunk("tdix", u32(0)), tdmn(matchName)]),
-  ]);
-  const sentinel = list("tdsp", [chunk("tdot", u32(0xffffffff)), chunk("tdpl", u32(1)), list("tdsi", [chunk("tdix", u32(0xffffffff)), tdmn(SENTINEL_MATCH)])]);
   const sspc = list("sspc", [utf8Chunk("fnam", effect.name), list("parT", parKids), list("tdgp", valKids), chunk("pgui", Buffer.alloc(16))]);
-
-  const besc = list("besc", [chunk("beso", BESO), tdsp, utf8Chunk("tdsn", instanceName), sentinel, sspc]);
-  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), chunk("head", HEAD), besc]);
-  return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
+  return oneEffectPreset({ head: HEAD, matchName, tdsn: utf8Chunk("tdsn", instanceName), sspc });
 }
 
 // ---------- the decoder ----------
