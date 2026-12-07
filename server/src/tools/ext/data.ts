@@ -192,7 +192,7 @@ export const DataMappingSchema = z
 export const AeBuildFromDataSchema = z
   .object({
     template_comp_id: z.number().int().describe("The comp to copy for each row."),
-    rows: z.array(z.record(z.union([z.string(), z.number(), z.boolean(), z.null()]))).max(200).optional().describe("The data, one object per row."),
+    rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))).max(200).optional().describe("The data, one object per row."),
     data_path: z.string().min(1).optional().describe("Or an absolute path to a .csv (header row first) or .json (array of objects) file."),
     mapping: z.array(DataMappingSchema).min(1).max(50),
     name: z

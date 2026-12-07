@@ -8,7 +8,7 @@ The panel serves MCP itself at `http://127.0.0.1:7790/mcp`.
 - `@modelcontextprotocol/sdk` 1.32 requires Node ≥ 18. Its Streamable HTTP transport crashes on 17.7.2 (`@hono/node-server` needs a global `Headers`).
   **So the panel uses no SDK at runtime.** We implement the small MCP subset ourselves.
 - Node 17 has no global `fetch`. The panel calls `evalScript` directly, so it doesn't need it.
-- Only pure-JS dependencies (no native modules). zod 3 is fine.
+- Only pure-JS dependencies (no native modules). zod 4 (4.6.7+) runs on CEP's Node 17.7.2.
 - Every child process spawned from the panel must use `windowsHide: true` (AE is a GUI app; see the Sequence Archiver bug).
 
 ## Architecture

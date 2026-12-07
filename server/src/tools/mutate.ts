@@ -174,9 +174,10 @@ export function saveAsPathProblem(p: string): string | null {
 export const AeSaveSchema = z
   .object({
     expect: ExpectSchema,
+    // No .default(true): Zod 4 fills a default in under .optional() too, so a plain call would no longer parse to what
+    // it was. The handler reads a missing backup as true.
     backup: z
       .boolean()
-      .default(true)
       .optional()
       .describe(
         "If true (default), the server copies the existing .aep file to <project dir>/_mcp_backups/<name>_<yyyyMMdd-HHmmss>.aep before calling app.project.save(). With save_as, the same copy is made of a file that save_as overwrites."

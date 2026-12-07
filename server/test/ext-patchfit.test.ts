@@ -2484,8 +2484,8 @@ describe("wave 4 review fixes: patchfit", () => {
     } finally {
       spy.mockRestore();
     }
-    expect((AePatchColorMatchSchema as any)._def.schema.shape.max_renders.description).toMatch(/continue_id/);
-    expect((AePatchGrainSchema as any)._def.schema.shape.max_renders.description).not.toMatch(/continue_id/);
+    expect((AePatchColorMatchSchema as any).shape.max_renders.description).toMatch(/continue_id/);
+    expect((AePatchGrainSchema as any).shape.max_renders.description).not.toMatch(/continue_id/);
   });
 
   it("keeps the blur cap in comp pixels on a scaled layer", async () => {
@@ -2604,8 +2604,8 @@ describe("wave 4 review fixes: patchfit", () => {
   });
 
   it("says the grain tuning rounds render on top of max_renders", () => {
-    const d = (AePatchGrainSchema as any)._def.schema.shape.max_renders.description as string;
+    const d = (AePatchGrainSchema as any).shape.max_renders.description as string;
     expect(d).toMatch(/tuning rounds render on top/);
-    expect((AePatchColorMatchSchema as any)._def.schema.shape.max_renders.description).not.toMatch(/tuning rounds/);
+    expect((AePatchColorMatchSchema as any).shape.max_renders.description).not.toMatch(/tuning rounds/);
   });
 });

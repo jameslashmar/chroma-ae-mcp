@@ -190,7 +190,7 @@ const TemplateSchema = z
   .object({
     comp_id: z.number().int().describe("The template comp (a comp with Essential Graphics controllers)."),
     fields: z
-      .record(z.enum(["line1", "line2", "line3", "text", "speaker"]))
+      .record(z.string(), z.enum(["line1", "line2", "line3", "text", "speaker"]))
       .describe("{ \"<Essential Property name>\": \"line1\" | \"line2\" | \"line3\" | \"text\" | \"speaker\" }: which part of the caption goes into which text Essential Property. line1..3 are the caption's lines (empty when it has fewer), text all lines, speaker the speaker's name or id."),
   })
   .describe(
