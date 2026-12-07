@@ -25,10 +25,14 @@ import {
   fillGaps,
   finishMismatches,
   fitFrame,
+  fitInside,
   grainIntensityFor,
   grainSizeFor,
   grainMismatches,
   levelsFromGainOffset,
+  insideKeyOf,
+  insideRatio,
+  makeInsideSet,
   makeRingSet,
   nextGrainIntensity,
   ownEffectIndex,
@@ -288,6 +292,47 @@ describe("the ring fit", () => {
     const halfRing = makeRingSet(W / 2, H / 2, POLY.map((p) => [p[0] / 2, p[1] / 2] as Pt), 1, 7);
     const fit = fitFrame(halfRef, half, halfRing, translate(0, 0), 0.5, { minVisible: 0.4 });
     near(fit.gain[1], 1.2, 0.02);
+  });
+
+  it("measure inside: reads a green board's key and follows its own light, one gain for the three channels", () => {
+    const inB = (x: number, y: number) => x >= 100 && x < 140 && y >= 60 && y < 100;
+    const KEY = [60, 190, 50];
+    const board = (x: number, y: number, c: number, g = 1) => (inB(x, y) ? KEY[c] * (1 + 0.05 * Math.sin(x * 0.2)) * g : 0.6 * tex(x, y, c));
+    const bref = image(W, H, (x, y, c) => board(x, y, c));
+    const set = makeInsideSet(W, H, POLY, 2);
+    const key = insideKeyOf(bref, set)!;
+    expect(key.dom).toBe(1);
+    expect(key.excess).toBeGreaterThan(100);
+    for (const g of [0.7, 1.25]) {
+      const fit = fitInside(bref, image(W, H, (x, y, c) => board(x, y, c, g)), set, translate(0, 0), 1, key, { minVisible: 0.4 });
+      expect(fit.ok).toBe(true);
+      near(fit.gain[1], g, 0.02);
+      expect(fit.gain[0]).toBe(fit.gain[1]);
+      expect(fit.offset).toEqual([0, 0, 0]);
+    }
+    // Moved 5 px by the track, darker, with a hand over 40% of it: the hand is left out.
+    const handed = image(W, H, (x, y, c) => (x >= 105 && x < 122 && y >= 60 && y < 100 ? [200, 150, 120][c] : board(x - 5, y, c, 0.8)));
+    const fit = fitInside(bref, handed, set, translate(5, 0), 1, key, { minVisible: 0.4 });
+    near(fit.gain[1], 0.8, 0.02);
+    expect(fit.pixels).toBeLessThan(0.75 * set.idx.length);
+    // Not a key colour: a bright surface is read by its own brightest part (a white plate), a dark one not at all.
+    const faceKey = insideKeyOf(image(W, H, (x, y, c) => tex(x, y, c)), set)!;
+    expect(faceKey.dom).toBe(0);
+    expect(faceKey.level).toBeGreaterThan(40);
+    expect(insideKeyOf(image(W, H, () => 20), set)).toBeNull();
+    // A white plate whose light drops to 0.8, read on its face, with dark letters on it that stay out of the count.
+    const plate = (x: number, y: number, c: number, g = 1) => (Math.abs((x % 12) - 6) < 2 ? 40 : 230) * g + 0 * y + 0 * c;
+    const pref = image(W, H, (x, y, c) => plate(x, y, c));
+    const pk = insideKeyOf(pref, set)!;
+    expect(pk.dom).toBe(0);
+    near(fitInside(pref, image(W, H, (x, y, c) => plate(x, y, c, 0.8)), set, translate(0, 0), 1, pk, { minVisible: 0.4 }).gain[0], 0.8, 0.02);
+    // Covered; lost.
+    const covered = image(W, H, (x, y, c) => (x >= 95 && x < 145 && y >= 55 && y < 105 ? [200, 150, 120][c] : board(x, y, c)));
+    expect(fitInside(bref, covered, set, translate(0, 0), 1, key, { minVisible: 0.4 }).reason).toMatch(/key colour in both frames/);
+    expect(fitInside(bref, bref, set, null, 1, key, { minVisible: 0.4 }).reason).toMatch(/lost/);
+    // The check: a composite inside the region at 0.8 of its reference light reads 0.8.
+    const comp = (g: number) => image(W, H, (x, y, c) => (inB(x, y) ? g * (0.8 * tex(x, y, c) + 20) : 0.6 * tex(x, y, c)));
+    near(insideRatio(comp(1), comp(0.8), set, translate(0, 0), 1)!, 0.8, 0.01);
   });
 
   it("shrugs off a person walking through the ring (trimmed fit)", () => {
@@ -809,6 +854,41 @@ describe("ae_patch_color_match", () => {
     expect(out.project).toMatchObject({ bits_per_channel: 8, linear_blending: false });
   });
 
+  it("measure inside: follows the light on a key-coloured board itself, where the ring round it does not move, and the composite follows it", async () => {
+    const LIGHT = [1, 0.92, 0.84, 0.78, 0.82, 0.95, 1.08, 1.18, 1.22, 1.12];
+    const inB = (x: number, y: number) => x >= 100 && x < 140 && y >= 60 && y < 100;
+    const KEY = [60, 190, 50];
+    const scene: Scene = {
+      plate: (k, x, y, c) => (inB(x, y) ? KEY[c] * LIGHT[k] : tex(x, y, c)),
+      patch: (_k, x, y, c) => 0.7 * tex(x, y, c) + 25,
+    };
+    // The ring round it sees no drift at all: nothing to follow.
+    const ring = (await tool("ae_patch_color_match").handler(colorArgs({ dry_run: true }), fakeAe({ scene }).ctx)) as Out;
+    expect(ring.drift.no_drift).toBe(true);
+    const ae = fakeAe({ scene });
+    const out = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside" }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    for (const row of out.curves.samples) {
+      const k = Math.round(row.time * FPS);
+      near(row.gain[1], LIGHT[k], 0.02);
+      expect(row.gain[0]).toBe(row.gain[1]);
+      expect(row.gain[2]).toBe(row.gain[1]);
+      expect(row.offset).toEqual([0, 0, 0]);
+    }
+    expect(out.write.receipt.matches).toBe(true);
+    // The check renders the composite: before the write the insert stays put, after it follows the board's light.
+    expect(out.verify.light_error_before).toBeGreaterThan(0.08);
+    expect(out.verify.light_error_after).toBeLessThan(0.03);
+    expect(out.verify.improved).toBe(true);
+    expect(out.verify.after.every((r: any) => typeof r.ratio === "number" && typeof r.expected === "number")).toBe(true);
+    // A surface with no key colour is read by its own bright face; a dark one is refused.
+    const grey = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: driftScene() }).ctx)) as Out;
+    expect(grey.ok).toBe(true);
+    const dark = (await tool("ae_patch_color_match").handler(colorArgs({ measure: "inside", dry_run: true }), fakeAe({ scene: { plate: () => 20, patch: () => 20 } }).ctx)) as Out;
+    expect(dark.ok).toBe(false);
+    expect(dark.message).toMatch(/neither a green or blue key colour nor a bright face/);
+  });
+
   it("follows a moving shot through the track", async () => {
     const frames = Array.from({ length: 10 }, (_, k) => ({ time: k / FPS, ok: true, H: translate(2 * k, k), points: [], confidence: [], rms_px: 0, inliers: 1 }));
     const track: PlanarTrack = { version: 1, track_id: "trk_pf_move", comp_id: 1, comp_size: [W, H], fps: FPS, ref_time: 0, model: "translate", ref_points: [[0, 0]], frames, source: "test", created: "" } as PlanarTrack;
@@ -925,8 +1005,14 @@ describe("ae_patch_color_match", () => {
     // dry_run does not care about either.
     const dry = (await h(colorArgs({ dry_run: true }), own.ctx)) as Out;
     expect(dry.ok).toBe(true);
+    // Comp pixels of any shape (DVCPRO HD's 1.5): a colour fit counts them as they are, and grain and blur are
+    // measured and set in them (the plate's own grain is in them too); the result says so.
     const pa = fakeAe({ scene: driftScene(), pixelAspect: 1.5 });
-    expect(((await h(colorArgs(), pa.ctx)) as Out).message).toMatch(/pixel aspect/);
+    const paOut = (await h(colorArgs({ dry_run: true }), pa.ctx)) as Out;
+    expect(paOut.ok).toBe(true);
+    expect(paOut.pixel_aspect_note).toMatch(/1.5 times as wide/);
+    const grainPa = (await tool("ae_patch_grain").handler(AePatchGrainSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg }), fakeAe({ scene: driftScene(), pixelAspect: 1.5 }).ctx)) as Out;
+    expect(String(grainPa.message ?? "")).not.toMatch(/pixel aspect/);
     const part = (await h(colorArgs({ max_renders: 4 }), fakeAe({ scene: driftScene() }).ctx)) as Out;
     const wrongComp = (await h(AePatchColorMatchSchema.parse({ comp_id: 2, continue_id: part.continue_id, expect: expectArg }), ae.ctx)) as Out;
     expect(wrongComp.error).toBe("bad_args");
@@ -1080,10 +1166,12 @@ describe("ae_patch_grain", () => {
 
 // ---------- ae_patch_finish ----------
 
+/** Bars of print 24 px apart whose edges rise over about 3.4 px (soft) or 0.4 px (sharp): blur read from edges, as the finish reads it. */
+const bars = (x: number, steep: number) => 40 + 170 * (0.5 + 0.5 * Math.tanh(steep * Math.sin((2 * Math.PI * x) / 24)));
 const finishScene = (): Scene => ({
-  plate: (k, x, y, c) => tex(x - 2 * k, y, c) + 8 * Math.sin(0.4 * x + 0.5 * y + c),
-  // Sharper than the plate (extra fine detail) and brighter: a visible edge.
-  patch: (k, x, y, c) => tex(x - 2 * k, y, c) + 8 * Math.sin(0.4 * x + 0.5 * y + c) + 25 * Math.sin(1.7 * x + 1.3 * y) + 35,
+  plate: (k, x) => bars(x - 2 * k, 2.5),
+  // Sharper than the plate (its edges rise in under a pixel) and brighter: a visible edge.
+  patch: (k, x) => bars(x - 2 * k, 20) + 35,
 });
 const finishArgs = (extra: Record<string, unknown> = {}) => AePatchFinishSchema.parse({ comp_id: 1, layer: { id: 100 }, region: REGION, expect: expectArg, ...extra });
 const movingTrack = (id: string, dx: number) => {
@@ -1133,12 +1221,43 @@ describe("ae_patch_finish", () => {
     expect(out.crops_path).toMatch(/patchfit_finish/);
   });
 
+  it("a sharp plate on a smooth, glossy body gets no blur: the body has no edge to read its blur from", async () => {
+    // The HD licence plate: crisp print inside, a car body round it that is all slow gradients and a soft highlight.
+    const gloss: Scene = {
+      plate: (_k, x, y) => 90 + 40 * Math.sin(x / 30) + 60 * Math.exp(-((x - 40) ** 2 + (y - 30) ** 2) / 900),
+      patch: (k, x) => bars(x - 2 * k, 20),
+    };
+    const ae = fakeAe({ scene: gloss });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false }), ae.ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.measured.sharpness.method).toBe("edge_spread");
+    expect(out.measured.sharpness.patch_edge_sigma_px).not.toBeNull();
+    expect(out.measured.sharpness.ring_edge_sigma_px.every((r: Out) => r.sigma === null)).toBe(true);
+    expect(out.plan.blur).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/No sharpness blur was added: the plate round the patch has no clean edge/);
+  });
+
+  it("a patch already as soft as the plate gets no more blur (the insert's own blur counts)", async () => {
+    const soft: Scene = { plate: (k, x) => bars(x - 2 * k, 2.5), patch: (k, x) => bars(x - 2 * k, 2.5) + 35 };
+    const ae = fakeAe({ scene: soft });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, edge: false }), ae.ctx)) as Out;
+    expect(out.measured.sharpness.patch_edge_sigma_px).toBeGreaterThan(1);
+    expect(out.plan.blur).toBeUndefined();
+  });
+
   it("adds CC Force Motion Blur for a pinned patch and leaves layer motion blur alone", async () => {
     const ae = fakeAe({ scene: finishScene(), info: { layer: { pinned: true } } });
     const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, track: movingTrack("trk_pf_fin3", 4), sharpness: false, edge: false }), ae.ctx)) as Out;
     expect(out.measured.motion_blur.mover).toBe("pin effect");
     expect(out.plan.force_motion_blur).toMatchObject({ shutter_angle: 180 });
     expect(out.plan.layer_switches?.motion_blur).toBeUndefined();
+  });
+
+  it("adds no second CC Force Motion Blur where the pin already has one (ae_screen_replace's)", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { pinned: true, effects: [{ index: 1, name: "CC Power Pin", matchName: "CC Power Pin" }, { index: 2, name: "CC Force Motion Blur", matchName: "CC Force Motion Blur" }] } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, track: movingTrack("trk_pf_fin3b", 4), sharpness: false, edge: false }), ae.ctx)) as Out;
+    expect(out.plan.force_motion_blur).toBeUndefined();
+    expect(out.notes.join(" ")).toMatch(/already has CC Force Motion Blur/);
   });
 
   it("does not match motion blur without a track, or for a slow shot, and reports a layer with no masks", async () => {
@@ -1293,6 +1412,35 @@ describe("patchfit.jsx: patchfitInfo", () => {
     (s.plate.property("ADBE Transform Group") as any).property("ADBE Scale").setValueAtTime(0, [80, 80, 100]);
     (s.plate.property("ADBE Transform Group") as any).property("ADBE Scale").setValueAtTime(1, [90, 90, 100]);
     expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.keyed).toBe(true);
+  });
+
+  it("counts a pin's own scale (its quad's area) and the source's pixel shape against the comp's", () => {
+    const s = scene();
+    const w = Number((s.patch.source as any).width);
+    const h = Number((s.patch.source as any).height);
+    const fx = s.patch.property("ADBE Effect Parade") as any;
+    const pt = (n: string, v: number[]) => new FakeProperty(n, "CC Power Pin-" + n, PropertyValueType.TwoD_SPATIAL, v, true);
+    // A quad of half the layer's width and height: a quarter of its area, scale 0.5.
+    const pin = new FakeGroup("CC Power Pin", "CC Power Pin", [pt("Top Left", [0, 0]), pt("Top Right", [w / 2, 0]), pt("Bottom Left", [0, h / 2]), pt("Bottom Right", [w / 2, h / 2]), new FakeProperty("Perspective", "CC Power Pin-0005", PropertyValueType.OneD, 1)]) as any;
+    pin.parentProperty = fx;
+    fx.props.push(pin);
+    let cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.pinned).toBe(true);
+    expect(cs.pin_scale).toBeCloseTo(0.5, 6);
+    expect(cs.x).toBeCloseTo(0.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // A square-pixel source in a comp of 1.5-wide pixels is 1/1.5 as wide in comp pixels.
+    (s.comp as any).pixelAspect = 1.5;
+    (s.patch.source as any).pixelAspect = 1;
+    cs = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale;
+    expect(cs.x).toBeCloseTo(0.5 / 1.5, 6);
+    expect(cs.y).toBeCloseTo(0.5, 6);
+    // Animated points are flagged; a switched-off pin is not counted.
+    (pin.props[0] as FakeProperty).setValueAtTime(0, [0, 0]);
+    (pin.props[0] as FakeProperty).setValueAtTime(1, [5, 5]);
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_keyed).toBe(true);
+    pin.enabled = false;
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id } }).layer.comp_scale.pin_scale).toBeUndefined();
   });
 
   it("switches more layers off with hide_layers", () => {
@@ -2356,6 +2504,14 @@ describe("wave 4 review fixes: patchfit", () => {
     expect(big.measured.sharpness.sigma_px[0].sigma).toBeCloseTo(one.measured.sharpness.sigma_px[0].sigma, 3);
   });
 
+  it("divides by a pin's own scale when the host read it, and says so", async () => {
+    const ae = fakeAe({ scene: finishScene(), info: { layer: { masks: [MASK], comp_scale: { x: 0.4, y: 0.4, keyed: false, pinned: true, pin_scale: 0.4, pin_keyed: true } } } });
+    const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, sharpness: false, edge: true, track: movingTrack("trk_pf_pinscale", 2) }), ae.ctx)) as Out;
+    expect(out.notes.join(" ")).toMatch(/pin's own scale \(0\.4: its quad's area/);
+    expect(out.notes.join(" ")).toMatch(/points are animated/);
+    expect(out.measured.edge.layer_scale).toBe(0.4);
+  });
+
   it("still reports the scale notes when only the edge is matched", async () => {
     const ae = fakeAe({ scene: finishScene(), info: { layer: { masks: [MASK], comp_scale: { x: 0.5, y: 0.5, keyed: false, pinned: true } } } });
     const out = (await tool("ae_patch_finish").handler(finishArgs({ dry_run: true, sharpness: false, edge: true, track: movingTrack("trk_pf_edgeonly", 2) }), ae.ctx)) as Out;
@@ -2399,7 +2555,7 @@ describe("wave 4 review fixes: patchfit", () => {
     expect(done.rebased_track.track_id).toMatch(/^trk_/);
     expect(done.rebased_track.track_id).not.toBe("trk_pf_rep1");
     expect(done.notes.join(" ")).not.toMatch(/delete copies/);
-    expect(done.notes.join(" ")).toMatch(/newest 200/);
+    expect(done.notes.join(" ")).toMatch(/500 stored tracks kept/);
 
     // A chunked run: the copy is reported on the unfinished return too, and on the call that finishes.
     saveTrack(trackAt("trk_pf_rep2", 2));

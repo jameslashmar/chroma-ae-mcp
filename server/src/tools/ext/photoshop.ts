@@ -1,0 +1,227 @@
+/**
+ * server/src/tools/ext/photoshop.ts
+ *
+ * ae_photoshop_fill: Photoshop's Content-Aware Fill on a still, driven by script, for the clean plates and patches
+ * After Effects cannot paint itself. AE's own Content-Aware Fill has no scripting API (ae_caf_prep leaves its one click
+ * to the user), and ae_inpaint_plate fills in Node, by diffusion or patches: on the HD neon sign plate a flat board
+ * over the old letters looked pasted on. Photoshop's fill is the one artists use for a still clean plate, and Edit >
+ * Fill > Content-Aware runs from ExtendScript.
+ *
+ * The still is a PNG on disk (ae_cleanplate_setup with source 'still' renders one and reloads it after). The
+ * selection is the polygons given, or the pixels of one colour inside them (a neon's lit tubes), grown by grow_px:
+ * computed here, written as a grey mask PNG, loaded in Photoshop as the selection. The original is kept beside it.
+ * Photoshop opens on the user's screen (or the running one is used), so the call needs user_confirmed: ask first.
+ * Windows drives it through its COM object, macOS through AppleScript's "do javascript".
+ */
+
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { PNG } from "pngjs";
+import { z } from "zod";
+import { powershellExe } from "../../win-exe.js";
+import type { ToolContext, ToolDefinition } from "../common.js";
+import { rasterizePolygon } from "./region-math.js";
+import { hueSat } from "./screenfg-math.js";
+
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+
+const Point = z.array(z.number().finite()).length(2);
+
+export const AePhotoshopFillSchema = z.object({
+  file: z.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png'."),
+  polygons: z
+    .array(z.array(Point).min(3))
+    .min(1)
+    .max(20)
+    .describe("Where to fill, in the still's own px (a comp-sized still: comp px at its frame). Their union is the selection, unless colour narrows it."),
+  colour: z
+    .object({
+      rgb: z.array(z.number().min(0).max(255)).length(3).describe("The colour to take out, 0-255 (a neon's lit tube, a logo)."),
+      hue_deg: z.number().min(1).max(90).default(25).describe("How far in hue a pixel may be and still be that colour. Default 25."),
+      min_saturation: z.number().min(0).max(1).default(0.25).describe("The least saturation (HSV) such a pixel has. Default 0.25."),
+    })
+    .optional()
+    .describe("Only the pixels of this colour inside the polygons are filled (grown by grow_px to take their glow and edge), so the surface round them is kept for Photoshop to sample from."),
+  grow_px: z.number().min(0).max(60).default(4).describe("How far the selection grows, px: a lit tube's glow on the board round it, an antialiased edge. Default 4."),
+  user_confirmed: z.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
+  timeout_seconds: z.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240."),
+});
+
+export type AePhotoshopFillArgs = z.infer<typeof AePhotoshopFillSchema>;
+
+/** The selection as a 0/255 mask: the polygons, narrowed to one colour when given, grown by `grow` px. */
+export function fillMask(img: { width: number; height: number; data: Uint8Array | Buffer }, a: Pick<AePhotoshopFillArgs, "polygons" | "colour" | "grow_px">): { mask: Uint8Array; px: number } {
+  const { width: w, height: h } = img;
+  const inside = new Uint8Array(w * h);
+  for (const poly of a.polygons) {
+    const m = rasterizePolygon(w, h, poly as Array<[number, number]>, 0);
+    for (let i = 0; i < w * h; i++) if (m[i] >= 0.5) inside[i] = 1;
+  }
+  let sel = inside;
+  if (a.colour) {
+    const want = hueSat(a.colour.rgb[0] / 255, a.colour.rgb[1] / 255, a.colour.rgb[2] / 255).hue;
+    sel = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const hs = hueSat(img.data[i * 4] / 255, img.data[i * 4 + 1] / 255, img.data[i * 4 + 2] / 255);
+      let dh = Math.abs(hs.hue - want) % 360;
+      if (dh > 180) dh = 360 - dh;
+      if (hs.sat >= a.colour.min_saturation && dh <= a.colour.hue_deg) sel[i] = 1;
+    }
+  }
+  // Grown by a disc of grow_px (a distance pass would do; a box then a disc test is plenty at these sizes).
+  const g = Math.round(a.grow_px);
+  const mask = new Uint8Array(w * h);
+  let px = 0;
+  if (g === 0) {
+    for (let i = 0; i < w * h; i++) if (sel[i]) mask[i] = 255;
+  } else {
+    const offs: Array<[number, number]> = [];
+    for (let dy = -g; dy <= g; dy++) for (let dx = -g; dx <= g; dx++) if (dx * dx + dy * dy <= g * g) offs.push([dx, dy]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!sel[y * w + x]) continue;
+        for (const [dx, dy] of offs) {
+          const X = x + dx;
+          const Y = y + dy;
+          if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < w * h; i++) if (mask[i]) px++;
+  return { mask, px };
+}
+
+/** The ExtendScript Photoshop runs: open, load the mask as the selection, Content-Aware Fill, save over, report. */
+export function fillScript(job: { input: string; mask: string; output: string; done: string }): string {
+  const q = (s: string) => JSON.stringify(s.split(path.sep).join("/"));
+  return `#target photoshop
+(function () {
+  function str(s) { return '"' + String(s).split("\\\\").join("\\\\\\\\").split('"').join('\\\\"').split("\\n").join(" ") + '"'; }
+  var res = { ok: false, error: "" };
+  var prev = app.displayDialogs;
+  app.displayDialogs = DialogModes.NO;
+  var doc = null, mdoc = null;
+  try {
+    mdoc = app.open(new File(${q(job.mask)}));
+    if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
+    doc = app.open(new File(${q(job.input)}));
+    if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
+    app.activeDocument = doc;
+    doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
+    var d = new ActionDescriptor();
+    d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
+    d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
+    d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
+    d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
+    executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
+    doc.selection.deselect();
+    // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
+    try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
+    var opts = new PNGSaveOptions();
+    opts.compression = 1;
+    doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
+    res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
+  } catch (e) {
+    res = { ok: false, error: String(e) + " (line " + e.line + ")" };
+  }
+  try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+  try { if (mdoc) mdoc.close(SaveOptions.DONOTSAVECHANGES); } catch (e3) {}
+  app.displayDialogs = prev;
+  var f = new File(${q(job.done)});
+  f.encoding = "UTF-8";
+  f.open("w");
+  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"error":' + str(res.error) + "}");
+  f.close();
+})();
+`;
+}
+
+function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+      resolve({ code: error ? ((error as NodeJS.ErrnoException & { code?: number }).code as unknown as number) ?? 1 : 0, out: String(stdout), err: String(stderr || (error ? error.message : "")) });
+    });
+  });
+}
+
+/** Whether Photoshop can be driven here: its COM class on Windows, its app on macOS. */
+async function photoshopThere(): Promise<boolean> {
+  if (process.platform === "win32") {
+    const r = await run("reg", ["query", "HKCR\\Photoshop.Application"], 15_000);
+    return r.code === 0;
+  }
+  if (process.platform === "darwin") {
+    const r = await run("mdfind", ["kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'"], 15_000);
+    return r.out.trim().length > 0;
+  }
+  return false;
+}
+
+async function photoshopFill(_ctx: ToolContext, args: AePhotoshopFillArgs): Promise<Record<string, unknown>> {
+  const file = path.resolve(args.file);
+  if (!fs.existsSync(file)) return { ok: false, error: "not_found", message: `No file at ${file}.` };
+  if (path.extname(file).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
+  if (!(await photoshopThere())) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
+  const png = PNG.sync.read(fs.readFileSync(file));
+  const { mask, px } = fillMask(png, args);
+  if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-psfill-"));
+  const maskPath = path.join(work, "mask.png");
+  const mpng = new PNG({ width: png.width, height: png.height });
+  for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
+  fs.writeFileSync(maskPath, PNG.sync.write(mpng));
+  const outPath = path.join(work, "filled.png");
+  const donePath = path.join(work, "done.json");
+  const jsxPath = path.join(work, "fill.jsx");
+  fs.writeFileSync(jsxPath, fillScript({ input: file, mask: maskPath, output: outPath, done: donePath }), "utf8");
+  const t0 = Date.now();
+  const timeoutMs = args.timeout_seconds * 1000;
+  let ran: { code: number | null; out: string; err: string };
+  if (process.platform === "win32") {
+    const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
+    ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
+  } else {
+    ran = await run("osascript", ["-e", `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`], timeoutMs);
+  }
+  const seconds = r2((Date.now() - t0) / 1000);
+  let done: { ok: boolean; error?: string; width?: number; height?: number; version?: string } | null = null;
+  try {
+    done = JSON.parse(fs.readFileSync(donePath, "utf8"));
+  } catch {
+    done = null;
+  }
+  if (!done || !done.ok || !fs.existsSync(outPath)) {
+    return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
+  }
+  // The original kept beside it (once: a second fill keeps the first original), then the filled one over it.
+  const backup = file.replace(/\.png$/i, ".before_fill.png");
+  if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
+  fs.copyFileSync(outPath, file);
+  fs.rmSync(work, { recursive: true, force: true });
+  return {
+    ok: true,
+    file,
+    backup,
+    filled_px: px,
+    selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
+    photoshop: done.version ?? null,
+    seconds,
+    next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet.",
+  };
+}
+
+export const photoshopTools: ToolDefinition<any>[] = [
+  {
+    name: "ae_photoshop_fill",
+    description:
+      "Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. " +
+      "The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png'; then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. " +
+      "Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+    schema: AePhotoshopFillSchema,
+    handler: async (args: AePhotoshopFillArgs, ctx: ToolContext) => photoshopFill(ctx, args),
+  },
+];
