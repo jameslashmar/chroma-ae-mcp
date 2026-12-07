@@ -42,7 +42,7 @@ describe("service: the panel's Ask first button", () => {
     fs.writeFileSync(path.join(extDir, "host", "core.jsx"), "// fake");
     fs.writeFileSync(
       path.join(extDir, "client", "mcp-bundle.cjs"),
-      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; } }; } };"
+      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; var seg = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; }, segmentSettings: function () { return { allow_install: seg }; }, setAllowSegmentInstall: function (on) { seg = on; return { allow_install: seg }; } }; } };"
     );
     for (const k of envKeys) savedEnv[k] = process.env[k];
     process.env.LOCALAPPDATA = root;
@@ -156,6 +156,20 @@ describe("service: the panel's Ask first button", () => {
     const bad = await request(port, "POST", "/admin/plan", { ask_first: "yes" });
     expect(bad.status).toBe(400);
     expect(bad.body.error.message).toContain("ask_first");
+  });
+
+  it("the segmentation install switch (GET / POST /admin/segment) is off by default and refuses a bad body", async () => {
+    const port = 47953;
+    await startService(port);
+    expect((await request(port, "GET", "/admin/segment")).body).toEqual({ ok: true, allow_install: false });
+    const on = await request(port, "POST", "/admin/segment", { allow_install: true });
+    expect(on).toEqual({ status: 200, body: { ok: true, allow_install: true } });
+    expect((await request(port, "GET", "/admin/segment")).body.allow_install).toBe(true);
+    expect(readLog()).toContain("Segmentation install allowed");
+    expect((await request(port, "POST", "/admin/segment", { allow_install: false })).body.allow_install).toBe(false);
+    const bad = await request(port, "POST", "/admin/segment", { allow_install: "yes" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.message).toContain("allow_install");
   });
 
   it("answers 503 with a bundle that has no Ask first (an older panel bundle)", async () => {

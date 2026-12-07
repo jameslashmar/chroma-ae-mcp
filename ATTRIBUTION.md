@@ -111,3 +111,34 @@ The MIT licence text is in section 1; the copyright notices are in each source r
 it draws on, including **heygen-com/hyperframes** (Apache-2.0, https://github.com/heygen-com/hyperframes)
 and **clueso-ai/skills** (Apache-2.0) for caption workflow ideas. Both skills are written in Chroma's own
 words; nothing is quoted at length.
+
+## 5. Segmentation runtime (downloaded at install time, not shipped in this repo)
+
+`ae_segment_setup` downloads these onto the user's machine, after the user allows it (see
+`docs/SEGMENTATION.md`). None of them is part of this repository or of the panel bundle. Versions
+are pinned in `server/src/segment/manifest.ts` and the lock files `panel/tools/segment/req-*.txt`;
+every file is checked against a SHA-256 before use. Licences below are the upstream projects' own,
+as generally published; only the SAM 2.1 weights' licence is recorded in this repo (`manifest.ts`),
+and the rest were not re-verified against each release.
+
+| Component | Version | Licence |
+|---|---|---|
+| SAM 2.1 weights (`facebook/sam2.1-hiera-*`, Hugging Face) | pinned revisions in `manifest.ts` | Apache-2.0 (per `manifest.ts`) |
+| uv (Astral) | 0.13.12 | Apache-2.0 or MIT, at the user's option |
+| CPython, as built by python-build-standalone | 3.12.16 (build 20261201) | Python Software Foundation License. The build also bundles third-party libraries (OpenSSL, SQLite, zlib and others) under their own licences; see the notices inside the downloaded distribution. |
+| PyTorch | 2.11.0 | BSD-3-Clause |
+| torchvision | 0.26.0 | BSD-3-Clause |
+| transformers | 5.25.0 | Apache-2.0 |
+| accelerate | 1.16.0 | Apache-2.0 |
+| huggingface-hub | 2.5.0 | Apache-2.0 |
+| safetensors | 0.8.0 | Apache-2.0 |
+| numpy | 2.5.5 | BSD-3-Clause |
+| Pillow | 13.0.0 | MIT-CMU (HPND) |
+| NVIDIA CUDA runtime wheels (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`, `nvidia-cufft-cu12`, `nvidia-nccl-cu12`, `cuda-toolkit` and the other `nvidia-*` and `cuda-*` packages in `req-linux-cu126.txt` and `req-linux-cu128.txt`) | 12.6 / 12.8 builds | NVIDIA's proprietary software licence terms, which come with each wheel; not open source. On Windows, PyTorch's own CUDA wheel carries the CUDA libraries instead (the Windows locks list no `nvidia-*` packages). Not downloaded on a Mac or on a CPU install. |
+| triton (CUDA locks on Linux) | 3.6.0 | MIT |
+
+The locks also pull in these packages' dependencies (filelock, fsspec, jinja2, networkx, sympy,
+pydantic, pyyaml, regex, tokenizers, tqdm and others; the exact list and versions are in each lock
+file). Each is distributed under its own open-source licence, mostly MIT, BSD or Apache-2.0; their
+licence files are inside the installed packages in the `seg/venv` folder. Removing the runtime
+(`ae_segment_setup` with `action: "remove"`) deletes all of it.

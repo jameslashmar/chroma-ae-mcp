@@ -216,6 +216,7 @@
     if (!$settingsMenu || !$settingsBtn) return;
     setSettingsStatus("");
     refreshCodeMode();
+    refreshSegmentInstall();
     $settingsMenu.hidden = false;
     $settingsBtn.setAttribute("aria-expanded", "true");
     var items = settingsItems();
@@ -991,6 +992,59 @@
         setSettingsStatus(msg, true);
         logUi("err", "Code Mode not changed: " + msg);
       }
+    });
+  }
+
+  // ---------- Allow segmentation install (gear menu, off by default) ----------
+  // Whether ae_segment_setup may download the segmentation runtime. The service keeps it (GET / POST /admin/segment);
+  // only this click changes it, no MCP tool can. Read each time the menu opens, so a hand edit of settings.json shows.
+  var $segmentInstallBtn = el("segment-install-btn");
+  var segmentInstall = null;
+  var segmentInstallBusy = false;
+
+  function renderSegmentInstall() {
+    if (!$segmentInstallBtn) return;
+    if (segmentInstall === null) {
+      $segmentInstallBtn.hidden = true;
+      return;
+    }
+    $segmentInstallBtn.hidden = false;
+    $segmentInstallBtn.disabled = segmentInstallBusy;
+    $segmentInstallBtn.setAttribute("aria-checked", segmentInstall ? "true" : "false");
+  }
+
+  function refreshSegmentInstall() {
+    if (!$segmentInstallBtn) return;
+    requestService("GET", "/admin/segment", function (err, statusCode, body) {
+      segmentInstall = !err && statusCode === 200 && body && body.ok === true ? body.allow_install === true : null;
+      renderSegmentInstall();
+    });
+  }
+
+  function bindSegmentInstall() {
+    if (!$segmentInstallBtn) return;
+    $segmentInstallBtn.addEventListener("click", function () {
+      if (segmentInstallBusy || segmentInstall === null) return;
+      var want = !segmentInstall;
+      segmentInstallBusy = true;
+      renderSegmentInstall();
+      requestService("POST", "/admin/segment", { allow_install: want }, function (err, statusCode, body) {
+        segmentInstallBusy = false;
+        if (err || statusCode !== 200 || !body || body.ok !== true) {
+          var why = err ? err.message : (body && body.error && body.error.message) || "HTTP " + statusCode;
+          setSettingsStatus("Segmentation install not changed: " + why, true);
+          logUi("err", "Segmentation install not changed: " + why);
+          renderSegmentInstall();
+          return;
+        }
+        segmentInstall = body.allow_install === true;
+        renderSegmentInstall();
+        var msg = segmentInstall
+          ? "Segmentation install allowed: the agent can ask you in the chat to download the runtime (up to about 5 GB)."
+          : "Segmentation install off: the agent cannot download the runtime.";
+        setSettingsStatus(msg);
+        logUi("ok", msg);
+      });
     });
   }
 
@@ -1917,6 +1971,7 @@
     bindRegisterToggle();
     renderRegister();
     bindCodeMode();
+    bindSegmentInstall();
     refreshCodeMode();
     relayout();
 

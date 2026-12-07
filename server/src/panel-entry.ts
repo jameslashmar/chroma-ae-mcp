@@ -128,6 +128,9 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   /** The panel's "Ask first" button (GET / POST /admin/plan): whether ae_plan asks the user before a task. */
   planSettings: () => { ask_first: boolean };
   setAskFirst: (on: boolean) => { ask_first: boolean };
+  /** The panel's "Allow segmentation install" menu item (GET / POST /admin/segment): whether ae_segment_setup may install. Only the panel sets it; no tool can. */
+  segmentSettings: () => { allow_install: boolean };
+  setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
   const queue = new SingleWriterQueue();
@@ -414,5 +417,11 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     clearRenderLock: () => renderGate.clear(),
     planSettings: () => ({ ask_first: (ctx.settings as SettingsStore).get().plan.ask_first }),
     setAskFirst: (on: boolean) => ({ ask_first: (ctx.settings as SettingsStore).updatePlan({ ask_first: on }).plan.ask_first }),
+    segmentSettings: () => {
+      const store = ctx.settings as SettingsStore;
+      store.refreshIfChanged();
+      return { allow_install: store.get().segment.allow_install };
+    },
+    setAllowSegmentInstall: (on: boolean) => ({ allow_install: (ctx.settings as SettingsStore).setSegmentAllowInstall(on).segment.allow_install }),
   };
 }

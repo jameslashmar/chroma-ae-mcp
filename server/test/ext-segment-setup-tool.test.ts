@@ -58,7 +58,7 @@ class FakeHelper implements SetupWorkerLike {
   }
 }
 
-function setup(o: MachineOptions & { tool?: Partial<SegmentSetupOptions>; helpers?: FakeHelper[] } = {}) {
+function setup(o: MachineOptions & { tool?: Partial<SegmentSetupOptions>; helpers?: FakeHelper[]; allow?: boolean } = {}) {
   const m = fakeMachine(home, o);
   const hooks: Array<() => void> = [];
   const helpers = o.helpers ?? [];
@@ -75,6 +75,8 @@ function setup(o: MachineOptions & { tool?: Partial<SegmentSetupOptions>; helper
     ...(o.tool ?? {}),
   });
   const settings = new SettingsStore(path.join(dataDir, "settings.json"));
+  // The person's switch (the panel's "Allow segmentation install"): on here, so the tests reach the install itself.
+  if (o.allow !== false) settings.setSegmentAllowInstall(true);
   const ctx = { dataDir, settings, bridge: {}, queue: {}, quarantine: {} } as unknown as ToolContext;
   const call = async (args: Record<string, unknown>): Promise<Out> => (await tool.handler(AeSegmentSetupSchema.parse(args), ctx)) as Out;
   return { m, tool, ctx, settings, call, hooks, helpers };
@@ -154,6 +156,52 @@ describe("ae_segment_setup status", () => {
 });
 
 describe("ae_segment_setup install", () => {
+  it("refuses while segment.allow_install is off, confirmed or not, with how to turn it on and what it would download", async () => {
+    const s = setup({ allow: false });
+    for (const args of [{ action: "install" }, { action: "install", user_confirmed: true }, { action: "install", user_confirmed: true, reinstall: true }]) {
+      const out = await s.call(args);
+      expect(out).toMatchObject({ ok: false, action: "install", state: "refused", error: "install_not_allowed", folder: root });
+      expect(out.message).toMatch(/^Nothing was installed\. Installing is switched off/);
+      expect(out.message).toContain("Allow segmentation install");
+      expect(out.message).toContain(path.join(dataDir, "settings.json"));
+      expect(out.message).toContain('"segment": { "allow_install": true }');
+      expect(out.message).toMatch(/Downloads about \d+\.\d GB/);
+    }
+    expect(s.m.downloads).toEqual([]);
+    expect(s.m.sys.calls.filter((c) => c.base === "uv" || c.base === "tar" || c.base === "python")).toEqual([]);
+    expect(fs.existsSync(root)).toBe(false);
+    // status keeps working and says it is off
+    const st = await s.call({});
+    expect(st.settings.allow_install).toBe(false);
+    expect(st.install.can_install).toBe(true);
+    expect(st.next[0]).toMatch(/switched off/);
+    // a hand edit of the file turns it on: the next call reads it
+    fs.writeFileSync(path.join(dataDir, "settings.json"), JSON.stringify({ segment: { allow_install: true } }));
+    const again = await s.call({ action: "install" });
+    expect(again.error).toBe("user_confirmation_required");
+  });
+
+  it("remove and the plan do not need the setting", async () => {
+    const s = setup({ allow: false });
+    expect((await s.call({ action: "remove" })).error).toBe("user_confirmation_required");
+    expect((await s.call({ action: "remove", user_confirmed: true })).ok).toBe(true);
+  });
+
+  it("no tool can switch it on: the schema has no such argument, and no tool source writes the segment settings", () => {
+    expect(Object.keys(AeSegmentSetupSchema.shape)).not.toContain("allow_install");
+    const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "tools");
+    const hits: string[] = [];
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (/\.ts$/.test(e.name) && /updateSegment|setSegmentAllowInstall/.test(fs.readFileSync(f, "utf8"))) hits.push(f);
+      }
+    };
+    walk(dir);
+    expect(hits).toEqual([]);
+  });
+
   it("installs nothing without user_confirmed and gives the summary to ask with", async () => {
     const s = setup();
     const out = await s.call({ action: "install" });
@@ -354,7 +402,9 @@ describe("ae_segment_setup at the panel's shutdown", () => {
   it("is wired to the worker's shutdown (shutdownSegment, which the panel's stop and the process exit run)", async () => {
     const m = fakeMachine(home, { pip: { hang: true } });
     const [tool] = createSegmentSetupTools({ installDeps: m.deps, helper, lockDir: LOCK_DIR, timeouts: { killGraceMs: 50 }, workers: () => [] });
-    const ctx = { dataDir, settings: new SettingsStore(path.join(dataDir, "settings.json")) } as unknown as ToolContext;
+    const settings = new SettingsStore(path.join(dataDir, "settings.json"));
+    settings.setSegmentAllowInstall(true);
+    const ctx = { dataDir, settings } as unknown as ToolContext;
     const first = (await tool.handler(AeSegmentSetupSchema.parse({ action: "install", user_confirmed: true, wait_s: 0 }), ctx)) as Out;
     await waitFor(() => m.sys.calls.some((c) => c.base === "uv" && c.args[0] === "pip"));
     shutdownSegment();
