@@ -59,8 +59,9 @@ anything. Then:
 
 0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,
    shown as `settings.allow_install` in `status`. While it is off, `install` refuses
-   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and you
-   cannot change it. If the user agrees to the install, tell them to tick "Allow segmentation
+   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and no MCP
+   tool can change it (the panel's route for it sits behind the same Bearer token as the MCP, so a shell
+   could reach it; the chat confirmation, `user_confirmed`, is the guard for that). If the user agrees to the install, tell them to tick "Allow segmentation
    install" in the settings (gear) menu of the Chroma AE MCP panel (or set
    `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then
    call install. Never edit `settings.json` yourself.

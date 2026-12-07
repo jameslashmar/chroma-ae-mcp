@@ -16,6 +16,7 @@ import {
   parseExrHeader,
   parseRiff,
   readCryptomatteArb,
+  readSidecar,
   readExrHeader,
   resolveNames,
   selectionText,
@@ -303,6 +304,66 @@ describe("sidecar manifest confinement", () => {
     expect(bad.manifest_error).toBeTruthy();
     expect(bad.manifest_error).not.toContain("SECRET");
     expect(cryptomatteLayers(withSidecar("adir"), exr)[0].manifest_error).toMatch(/not a regular file/);
+  });
+  it("refuses a sidecar that is a symlink pointing outside the EXR's folder (a file link, and a folder link on Windows)", () => {
+    const dir = mkdir();
+    const outside = mkdir();
+    fs.writeFileSync(path.join(outside, "real.json"), JSON.stringify({ steel: "1" }));
+    const exr = path.join(dir, "a.exr");
+    let made = 0;
+    try {
+      fs.symlinkSync(path.join(outside, "real.json"), path.join(dir, "link.json"));
+      made++;
+      const l = cryptomatteLayers(withSidecar("link.json"), exr)[0];
+      expect(l.manifest).toBeNull();
+      expect(l.manifest_error).toMatch(/resolves outside the EXR's folder/);
+    } catch (e) {
+      // Windows without the right to make file symlinks (EPERM): the folder link below still covers the check.
+      if ((e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+    }
+    // a folder inside the EXR's folder that is a link (a junction on Windows) to somewhere else
+    fs.symlinkSync(outside, path.join(dir, "sub"), "junction");
+    made++;
+    const viaDir = cryptomatteLayers(withSidecar("sub/real.json"), exr)[0];
+    expect(viaDir.manifest).toBeNull();
+    expect(viaDir.manifest_error).toMatch(/resolves outside the EXR's folder/);
+    expect(made).toBeGreaterThan(0);
+  });
+  it("refuses a sidecar over 64 MB by its size, before reading it (a file extended to that size, never written out)", () => {
+    const dir = mkdir();
+    const big = path.join(dir, "big.json");
+    fs.writeFileSync(big, "{}");
+    fs.truncateSync(big, 64 * 1024 * 1024 + 1);
+    const l = cryptomatteLayers(withSidecar("big.json"), path.join(dir, "a.exr"))[0];
+    expect(l.manifest).toBeNull();
+    // the size message, not a parse error: a read of those zero bytes would have said the manifest is not JSON
+    expect(l.manifest_error).toMatch(/larger than 64 MB/);
+  });
+  it("reads a sidecar whose name starts with two dots, and an fs error names its code, never the path", () => {
+    const dir = mkdir();
+    fs.writeFileSync(path.join(dir, "..manifest.json"), JSON.stringify({ steel: "1" }));
+    const exr = path.join(dir, "a.exr");
+    expect(cryptomatteLayers(withSidecar("..manifest.json"), exr)[0].manifest).toEqual({ steel: "1" });
+    const gone = cryptomatteLayers(withSidecar("missing.json"), exr)[0];
+    expect(gone.manifest).toBeNull();
+    expect(gone.manifest_error).toMatch(/\(ENOENT\)/);
+    expect(gone.manifest_error).not.toContain(dir);
+    expect(gone.manifest_error).not.toContain("missing.json");
+  });
+  it("reads at most the limit: a file under it and one exactly at it are read, one byte over is refused", () => {
+    const dir = mkdir();
+    const at = (n: number, name: string) => {
+      const f = path.join(dir, name);
+      fs.writeFileSync(f, `{"a":"${"x".repeat(n - 8)}"}`);
+      return f;
+    };
+    expect(readSidecar(at(40, "under.json"), dir, 64)).toHaveLength(40);
+    expect(readSidecar(at(64, "exact.json"), dir, 64)).toHaveLength(64);
+    expect(() => readSidecar(at(65, "over.json"), dir, 64)).toThrow(/larger than 64 bytes/);
+    // more than one read chunk (1 MB each): read whole when it fits
+    const big = at(3 * 1024 * 1024 + 5, "chunks.json");
+    expect(readSidecar(big, dir, 4 * 1024 * 1024)).toHaveLength(3 * 1024 * 1024 + 5);
+    expect(() => readSidecar(big, dir, 3 * 1024 * 1024)).toThrow(/larger than 3 MB/);
   });
   it("a manifest in the header that is not JSON does not quote itself either", () => {
     const h = parseExrHeader(exrHeader([{ layers: [{ key: "ccccccc", name: "CryptoAsset", manifest: "TOPSECRET{" }] }]));

@@ -209,19 +209,50 @@ export const MAX_SIDECAR_BYTES = 64 * 1024 * 1024;
  * Reads a sidecar manifest: a regular file (not a device or a FIFO, which could hang the read) no larger than
  * MAX_SIDECAR_BYTES, and, after symlinks, still inside `dir`. The errors never quote the file.
  */
-function readSidecar(file: string, dir: string): string {
-  const real = fs.realpathSync(file);
-  if (!isInside(fs.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
-  const st = fs.statSync(real);
-  if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
-  if (st.size > MAX_SIDECAR_BYTES) throw new Error(`the sidecar manifest is larger than ${MAX_SIDECAR_BYTES / (1024 * 1024)} MB`);
-  return fs.readFileSync(real, "utf8");
+/** `cap` is for tests (the tool always uses MAX_SIDECAR_BYTES). */
+export function readSidecar(file: string, dir: string, cap: number = MAX_SIDECAR_BYTES): string {
+  let fd: number | null = null;
+  try {
+    const real = fs.realpathSync(file);
+    if (!isInside(fs.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
+    fd = fs.openSync(real, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
+    if (st.size > cap) throw new Error(sidecarTooLarge(cap));
+    // Read at most one byte past the cap: a file that grew since the size check is refused, never read whole.
+    const chunks: Buffer[] = [];
+    let got = 0;
+    while (got <= cap) {
+      const chunk = Buffer.alloc(Math.min(1024 * 1024, cap + 1 - got));
+      const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (n === 0) break;
+      chunks.push(n === chunk.length ? chunk : chunk.subarray(0, n));
+      got += n;
+    }
+    if (got > cap) throw new Error(sidecarTooLarge(cap));
+    return Buffer.concat(chunks).toString("utf8");
+  } catch (e) {
+    // An fs error carries the resolved path in its message: only its code is passed on.
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (typeof code === "string" && /^[A-Z0-9_]+$/.test(code)) throw new Error(`the sidecar manifest could not be read (${code})`);
+    throw e;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // already closed
+      }
+    }
+  }
 }
+
+const sidecarTooLarge = (cap: number): string => (cap % (1024 * 1024) === 0 ? `the sidecar manifest is larger than ${cap / (1024 * 1024)} MB` : `the sidecar manifest is larger than ${cap} bytes`);
 
 /** Whether `p` is `dir` itself or below it (both absolute). */
 function isInside(dir: string, p: string): boolean {
   const rel = path.relative(dir, p);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
 /**

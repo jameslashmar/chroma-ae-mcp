@@ -24,6 +24,7 @@ import {
   patchTrackKeys,
   patchTrackMode,
   keepOriginalCopy,
+  staleCopyMarker,
   originalCopyPath,
   planPickFrames,
   planSetup,
@@ -1741,8 +1742,22 @@ describe("keepOriginalCopy", () => {
     const still = path.join(dir, "Plate still f4.png");
     fs.writeFileSync(originalCopyPath(still), "stale original of a deleted still");
     fs.writeFileSync(still, "fresh render");
-    keepOriginalCopy(still);
+    expect(keepOriginalCopy(still)).toBe(true);
     expect(fs.readFileSync(originalCopyPath(still), "utf8")).toBe("fresh render");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it("a stale original that cannot be removed is reported and marked, and the marker goes when a fresh copy is made", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-orig-"));
+    const still = path.join(dir, "held.png");
+    fs.writeFileSync(still, "fresh render");
+    // A directory of that name cannot be removed by rmSync without recursive, as a file held open cannot: the same refusal.
+    fs.mkdirSync(originalCopyPath(still));
+    fs.writeFileSync(path.join(originalCopyPath(still), "x"), "x");
+    expect(keepOriginalCopy(still)).toBe(false);
+    expect(fs.existsSync(staleCopyMarker(still))).toBe(true);
+    fs.rmSync(originalCopyPath(still), { recursive: true });
+    expect(keepOriginalCopy(still)).toBe(true);
+    expect(fs.existsSync(staleCopyMarker(still))).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
   it("leaves no stale original behind when the copy cannot be made", () => {

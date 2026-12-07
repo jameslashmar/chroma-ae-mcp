@@ -1,6 +1,6 @@
 // A stand-in for panel/tools/segment/chroma_segment.py `serve`, run with process.execPath in the worker tests: the
 // same JSON-lines protocol, no Python and no model. Behaviour is set by environment variables:
-//   FAKE_SEG_FRAME_MS     time per frame of a segment job (default 5)
+//   FAKE_SEG_FRAME_MS     time per frame of a segment job (default 5); a request's own frame_ms overrides it
 //   FAKE_SEG_PING_MS      delay before answering a ping (default 0)
 //   FAKE_SEG_RESTART_PING_MS  the same, only for a helper started after FAKE_SEG_CRASH_FILE ran out (a restart)
 //   FAKE_SEG_PROBE_BAD    "1": the ping answers ok:false (torch missing)
@@ -63,13 +63,15 @@ function main() {
     const n = Number(req.frames ?? 10);
     const objects = Array.isArray(req.objects) ? req.objects : [];
     const crash = crashNow();
+    // Like the real helper, a job that starts says so at once (its load phase), before its first frame.
+    send({ id: job.id, event: "progress", phase: "load", done: 0, total: n });
     for (let i = 0; i < n; i++) {
       if (job.cancelled) return { id: job.id, ok: false, error: "cancelled", message: "cancelled" };
       if (crash && i === Math.floor(n / 2)) {
         log("crashing on purpose");
         process.exit(3);
       }
-      await new Promise((r) => setTimeout(r, frameMs));
+      await new Promise((r) => setTimeout(r, Number(req.frame_ms ?? frameMs)));
       for (const out of req.outputs ?? []) {
         for (const o of objects) {
           const dir = String(out.dir).replace("{obj}", o.name).replace("{id}", String(o.id));

@@ -479,6 +479,7 @@ export function autoResult(d: Pick<AutoJobData, "name" | "f0" | "fps" | "auto">)
       time: t(q.frame),
       ...(q.box ? { box: { left: q.box[0], top: q.box[1], right: q.box[2], bottom: q.box[3] } } : {}),
       points: q.points.slice(0, 10).map((pt, k) => ({ x: pt[0], y: pt[1], label: q.labels[k] === 1 ? "object" : "background" })),
+      ...(q.points.length > 10 ? { points_total: q.points.length, points_truncated: true } : {}),
     });
     const [head, ...rest] = ob.prompts;
     return { name: ob.name, ...one(head), ...(rest.length ? { more: rest.slice(0, MAX_LISTED).map(one) } : {}), ...(rest.length > MAX_LISTED ? { more_total: rest.length, truncated: true } : {}) };
@@ -518,7 +519,7 @@ export function autoResult(d: Pick<AutoJobData, "name" | "f0" | "fps" | "auto">)
           ...(a.coverage.after ? { after_second_pass: a.coverage.after } : {}),
         }
       : null,
-    ...((a.plan?.dropped.length ?? 0) > MAX_LISTED ? { dropped_total: a.plan?.dropped.length } : {}),
+    ...((a.plan?.dropped.length ?? 0) > MAX_LISTED ? { dropped_total: a.plan?.dropped.length, dropped_truncated: true } : {}),
     union_layer: a.union ? `${d.name} SEG ${UNION_OBJ}` : null,
     as_prompts: final.filter((ob) => ob.prompts.length).map(asPrompt),
     notes,

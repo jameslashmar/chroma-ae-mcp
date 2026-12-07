@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { CancelledError } from "../src/call-context.js";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
@@ -573,6 +574,34 @@ describe("ae_segment review fixes", () => {
     expect(ae.fns().filter((f) => f === "segmentApply").length).toBe(1);
   });
 
+  it("a retry after a cancel that came once the write was sent checks whether it was written, and does not write twice", async () => {
+    const p = project();
+    const { tool } = setup();
+    const ae = fakeAe(p.aep);
+    // The write goes through in After Effects, then the call is cancelled while it still waits on the answer
+    // (runGuardedWrite marks that CancelledError outcome "unknown").
+    const bridge = new Proxy(ae.ctx.bridge as object, {
+      get(target, key) {
+        const v = (target as any)[key];
+        if (key === "evalRaw") {
+          return async (params: { script: string }) => {
+            const res = await (target as any).evalRaw(params);
+            if (params.script.includes("segmentApply")) throw new CancelledError("its turn in the write queue");
+            return res;
+          };
+        }
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const out = (await tool.handler(argsFor(p.aep), { ...ae.ctx, bridge } as ToolContext)) as Out;
+    expect(out).toMatchObject({ ok: false, state: "done" });
+    expect(ae.state.applied).not.toBeNull();
+    const again = (await tool.handler(cont(p.aep, out.job_id), ae.ctx)) as Out;
+    expect(again).toMatchObject({ ok: true, state: "written" });
+    expect(again.write).toMatchObject({ already_applied: true });
+    expect(ae.fns().filter((f) => f === "segmentApply").length).toBe(1);
+  });
+
   it("a second waiter on a job never writes after a cancel that arrived as the helper finished", async () => {
     const p = project();
     const { worker, tool } = setup();
@@ -630,6 +659,10 @@ describe("ae_segment review fixes", () => {
     // a floor, a ceiling, and the CPU's measured time a frame
     expect(requestTimeoutMs(10, 0, false, "cuda")).toBe(15 * 60_000);
     expect(requestTimeoutMs(3000, 0, true, "cuda")).toBe(6 * 3600_000);
+    // on a CPU the ceiling is 24 h: 3,000 frames of the large model are about 7.4 h, and are not cut at 6 h
+    expect(requestTimeoutMs(3000, 0, false, "cpu")).toBe(Math.round(3000 * 8.9 * 3 * 1000) + 300_000);
+    expect(requestTimeoutMs(3000, 0, false, "cpu")).toBeGreaterThan(6 * 3600_000);
+    expect(requestTimeoutMs(20000, 0, true, "cpu")).toBe(24 * 3600_000);
     expect(requestTimeoutMs(100, 0, false, "cpu")).toBe(Math.round(100 * 8.9 * 3 * 1000) + 300_000);
   });
 

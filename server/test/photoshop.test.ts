@@ -243,6 +243,39 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
     tool.handler(AePhotoshopFillSchema.parse({ file, polygons: box, user_confirmed: true, ...extra }), {} as any) as Promise<any>;
   const firstByte = (file: string) => PNG.sync.read(fs.readFileSync(file)).data[0];
 
+  it("a backup that cannot be made after Photoshop succeeded is a structured result: the still is untouched and no partial file is left", async () => {
+    const dir = tempDir("chroma-ps-bkfail-");
+    // A name so long that '<name>.before_fill.png' is over the file system's limit for one name: the backup cannot be made.
+    const file = still(dir, `${"x".repeat(240)}.png`);
+    const before = fs.readFileSync(file);
+    drive(fakePhotoshop({ open: [] }));
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: false, error: "backup_failed" });
+    expect(res.message).toMatch(/NOT replaced/);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(fs.readdirSync(dir)).toEqual([path.basename(file)]);
+  });
+
+  it("putting the filled still in place failing after the backup is a structured write_failed: the still is untouched, the backup holds the original", async () => {
+    const dir = tempDir("chroma-ps-wfail-");
+    const file = still(dir);
+    const before = fs.readFileSync(file);
+    // Where the filled copy is written beside the still, a folder that is not empty: the copy cannot be made there (any OS).
+    const incoming = `${file}.chroma-fill-tmp`;
+    fs.mkdirSync(incoming);
+    fs.writeFileSync(path.join(incoming, "keep.txt"), "not ours");
+    drive(fakePhotoshop({ open: [] }));
+    const res = await fill(file);
+    expect(res).toMatchObject({ ok: false, error: "write_failed" });
+    expect(res.message).toMatch(/NOT replaced/);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(res.backup).toBe(file.replace(/\.png$/, ".before_fill.png"));
+    expect(fs.readFileSync(res.backup).equals(before)).toBe(true);
+    // nothing of ours in the folder but the still, its backup and the folder the test made
+    expect(fs.readdirSync(dir).sort()).toEqual([path.basename(file), path.basename(res.backup), path.basename(incoming)].sort());
+    expect(fs.readdirSync(incoming)).toEqual(["keep.txt"]);
+  });
+
   it("fills a private copy and closes only the two documents it opened; another open document is left alone", async () => {
     const dir = tempDir("chroma-ps-run-");
     const file = still(dir);
@@ -381,6 +414,23 @@ describe("growSelection (exact distance transform)", () => {
       for (let i = 0; i < w * h; i++) sel[i] = rnd() < density ? 1 : 0;
       const g = 1 + Math.floor(rnd() * 12);
       expect(Array.from(growSelection(sel, w, h, g))).toEqual(Array.from(stamp(sel, w, h, g)));
+    }
+  });
+  it("matches the disc-offset result on larger fixed masks, non-square ones and selections on the borders", () => {
+    let seed = 777;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    const cases: Array<[number, number, number, number]> = [
+      [160, 120, 25, 0.004],
+      [160, 120, 40, 0.002],
+      [200, 37, 30, 0.01],
+      [31, 150, 40, 0.01],
+    ];
+    for (const [w, h, g, density] of cases) {
+      const sel = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) sel[i] = rnd() < density ? 1 : 0;
+      // pixels on every border and corner
+      for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [Math.floor(w / 2), 0], [Math.floor(w / 2), h - 1], [0, Math.floor(h / 2)], [w - 1, Math.floor(h / 2)]]) sel[y * w + x] = 1;
+      expect(Array.from(growSelection(sel, w, h, g)), `${w}x${h} r${g}`).toEqual(Array.from(stamp(sel, w, h, g)));
     }
   });
   it("an empty selection stays empty, and a large grow on a large mask is fast", () => {

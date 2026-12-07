@@ -50,7 +50,7 @@ describe("SegmentWorker", () => {
     expect(res).toMatchObject({ ok: true, frames: 6 });
     expect(res.id).toBe(sent);
     expect(events[0]).toMatchObject({ event: "queued", position: 0 });
-    const progress = events.filter((e) => e.event === "progress");
+    const progress = events.filter((e) => e.event === "progress" && e.phase === "forward");
     expect(progress.length).toBe(6);
     expect(progress[5]).toMatchObject({ done: 6, total: 6 });
     // a second start reuses the process
@@ -164,6 +164,45 @@ describe("SegmentWorker", () => {
     expect(res).toMatchObject({ ok: true, frames: 4 });
     await new Promise((r) => setTimeout(r, 100));
     expect(w.running).toBe(true);
+  });
+
+  describe("a request queued behind another job", () => {
+    it("does not time out while it waits, and is answered once the first job is done", async () => {
+      const { w } = worker();
+      await w.start();
+      // the first job runs ~1.2 s with no deadline; the second has 300 ms and waits behind it
+      const first = w.segment({ frames: 12, frame_ms: 100, objects: [] });
+      let queuedAt = -1;
+      const second = w.segment({ frames: 1, frame_ms: 10, objects: [] }, (e) => {
+        if (e.event === "queued") queuedAt = Number(e.position);
+      }, undefined, { timeoutMs: 300 });
+      expect(await first).toMatchObject({ ok: true, frames: 12 });
+      expect(await second).toMatchObject({ ok: true, frames: 1 });
+      expect(queuedAt).toBe(1);
+      expect(w.starts).toBe(1);
+    });
+
+    it("times out once it has started and hangs, and then kills the helper", async () => {
+      const { w } = worker();
+      await w.start();
+      const first = w.segment({ frames: 3, frame_ms: 100, objects: [] });
+      const hung = w.segment({ frames: 3, frame_ms: 5000, objects: [] }, undefined, undefined, { timeoutMs: 400 }).catch((e: unknown) => e);
+      expect(await first).toMatchObject({ ok: true });
+      const err = await hung;
+      expect((err as SegmentWorkerError).code).toBe("worker_timeout");
+      await waitFor(() => !w.running);
+    });
+
+    it("the running job's own deadline still kills the helper while another request waits", async () => {
+      const { w } = worker();
+      await w.start();
+      const running = w.segment({ frames: 3, frame_ms: 5000, objects: [] }, undefined, undefined, { timeoutMs: 300 }).catch((e: unknown) => e);
+      const waiting = w.segment({ frames: 1, objects: [] }, undefined, undefined, { timeoutMs: 300 }).catch((e: unknown) => e);
+      expect(((await running) as SegmentWorkerError).code).toBe("worker_timeout");
+      // the waiting request is not lost: the exit sent it again to a new helper
+      expect(await waiting).toMatchObject({ ok: true });
+      expect(w.starts).toBe(2);
+    });
   });
 
   it("allows the first start of a session longer than later ones", async () => {

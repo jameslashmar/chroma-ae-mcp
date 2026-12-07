@@ -35,7 +35,7 @@ Everything above happens in After Effects and the MCP's own Node code. A few too
 
 - **Adobe Media Encoder** (`ae_render_queue_render` with `engine: "media_encoder"`), per render. Media Encoder renders the queued items from the saved project, so After Effects stays free. Nothing is downloaded, uploaded or installed.
 - **Photoshop** (`ae_photoshop_fill`), per call. Photoshop opens on the user's screen (or the open one is used) and fills one still with Content-Aware Fill, driven through its COM object on Windows and AppleScript on macOS.
-  - The mask, the script and Photoshop's result go to a folder in the system's temp folder, deleted after a fill that worked. The still is filled in place; the original is kept as `<name>.before_fill.png`.
+  - The mask, the script and Photoshop's result go to a folder in the system's temp folder, deleted after a fill that worked. The still is filled in place; the original is kept as `<name>.before_fill.png` (`-2`, `-3` ... when that name is taken).
   - The MCP downloads and uploads nothing.
 - **ElevenLabs** (`ae_transcribe`), per call, with `confirm_upload: true`. This is the one tool that sends project material off the machine.
   - The comp's audio (rendered by aerender, or the footage file itself when it is the comp's only sound) goes to ElevenLabs Scribe, a third-party service in the US, with the user's own API key (`ELEVENLABS_API_KEY`, never shown). What ElevenLabs keeps is under its own terms.

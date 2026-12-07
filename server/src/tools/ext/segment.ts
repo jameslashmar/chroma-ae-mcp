@@ -26,7 +26,7 @@ import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
-import { SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
+import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
 import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type RequestOptions, type WorkerMessage } from "../../segment/worker.js";
 import { DEFAULT_SEGMENT_MODEL, isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
@@ -55,8 +55,10 @@ const CPU_S_PER_FRAME: Readonly<Record<string, number>> = { large: 8.9, tiny: 3.
 const GPU_DEADLINE_S_PER_FRAME = 3;
 /** The helper's deadline for one request is never below this (a model load, a slow first frame) ... */
 const MIN_REQUEST_MS = 15 * 60_000;
-/** ... nor above this. */
+/** ... nor above this on a GPU ... */
 const MAX_REQUEST_MS = 6 * 3600_000;
+/** ... nor above this on a CPU: the large model's 8.9 s a frame passes 6 h at about 2,400 frames, so it gets the ceiling held jobs have. */
+const MAX_CPU_REQUEST_MS = HOLD_MAX_MS;
 const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 const yieldLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -187,13 +189,13 @@ export function cpuEstimate(
 /**
  * How long the helper may take on one request before it is taken for hung (a stuck CUDA call never answers, and
  * cancel is cooperative): the run's size at the measured CPU time a frame (a GPU: a generous 3 s), three times over
- * and 5 min for the model load, between 15 min and 6 h. `again`: correctionPassFrames; `auto`: from_occluders, whose
+ * and 5 min for the model load, between 15 min and 6 h (24 h on a CPU). `again`: correctionPassFrames; `auto`: from_occluders, whose
  * helper pass may run twice (each pass gets the whole allowance).
  */
 export function requestTimeoutMs(frames: number, again: number, auto: boolean, device: string | undefined): number {
   const perFrame = device === "cpu" ? CPU_S_PER_FRAME.large : GPU_DEADLINE_S_PER_FRAME;
   const seconds = (frames * (auto ? 2 : 1) + again) * perFrame;
-  return Math.min(MAX_REQUEST_MS, Math.max(MIN_REQUEST_MS, Math.round(seconds * 3 * 1000) + 300_000));
+  return Math.min(device === "cpu" ? MAX_CPU_REQUEST_MS : MAX_REQUEST_MS, Math.max(MIN_REQUEST_MS, Math.round(seconds * 3 * 1000) + 300_000));
 }
 
 /**
@@ -675,7 +677,10 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       });
     } catch (err) {
       const kind = err instanceof BridgeError ? err.kind : "write_failed";
-      if (err instanceof BridgeError && err.outcome !== "not_applied") d.writeMaybeApplied = true;
+      // A BridgeError without an outcome may have been applied; so may a CancelledError that runGuardedWrite marked
+      // "unknown" (cancelled after the write was sent). An error with no outcome at all came before anything was sent.
+      const outcome = (err as { outcome?: unknown } | null)?.outcome;
+      if ((err instanceof BridgeError || outcome !== undefined) && outcome !== "not_applied") d.writeMaybeApplied = true;
       return { ok: false, state: "done", job_id: job.id, error: kind, message: `The segmentation finished but its layers were not written: ${errMessage(err)} Call again with this job_id to write them.`, sequence_folder: d.segDir };
     }
     d.writeMaybeApplied = false;

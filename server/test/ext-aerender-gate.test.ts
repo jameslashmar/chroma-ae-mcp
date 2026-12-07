@@ -994,7 +994,7 @@ describe("CEP auto-start manifest scan", () => {
   it("finds AEFT extensions that start on ApplicationActivate, ApplicationInitialized or AppOnline, in any spelling", () => {
     expect(autostartExtensionIdsFromManifest(manifest("a.one", "AEFT", ["com.adobe.csxs.events.ApplicationActivate"]))).toEqual(["a.one"]);
     expect(autostartExtensionIdsFromManifest(manifest("a.two", "AEFT", ["applicationInitialized", "x"]))).toEqual(["a.two"]);
-    // Monogram's extension starts on AppOnline, and runs in every After Effects process (seen on PRISM, 2026-12-07).
+    // An extension that starts on AppOnline runs in every After Effects process.
     expect(autostartExtensionIdsFromManifest(manifest("a.five", "AEFT", ["com.adobe.csxs.events.AppOnline"]))).toEqual(["a.five"]);
     expect(autostartExtensionIdsFromManifest(manifest("a.six", "AEFT", ["com.adobe.csxs.events.AppOnlineish"]))).toEqual([]);
     expect(autostartExtensionIdsFromManifest(manifest("a.three", "PPRO", ["com.adobe.csxs.events.ApplicationActivate"]))).toEqual([]);

@@ -1390,7 +1390,9 @@
         param(e, CALC_OPACITY, "Calculations").setValue(1);
         // Just before Keylight: the plate's own effects (and Change To Color) first, as the paint was rendered.
         var kl = lastEffect(inner, KEYLIGHT);
-        if (kl) markersPaintOf(inner, name).moveTo(kl.propertyIndex);
+        // The new effect itself, not the one named like it: an old paint that was kept (the old layer carried the
+        // user's comment) has the same name and comes first.
+        if (kl) e.moveTo(kl.propertyIndex);
         how = "paint";
       }
       return { mode: how, replaced: replaced, layer: { index: l.index, id: l.id, name: l.name }, sequence: { id: seq.id, name: seq.name, duration: seq.duration, frame_rate: seq.frameRate } };

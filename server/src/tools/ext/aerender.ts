@@ -1050,8 +1050,9 @@ const CEP_LIST_MAX = 30;
 /**
  * Ids of the extensions in one CEP manifest that run in After Effects (host AEFT) and start
  * by themselves (a StartOn event of ApplicationActivate, ApplicationInitialized or AppOnline,
- * whatever the spelling or event namespace). AppOnline: Monogram's extension starts on it, and was
- * seen running in every After Effects process on PRISM (2026-12-07), Dynamic Link's included.
+ * whatever the spelling or event namespace). AppOnline counts too: extensions that start on it run in every
+ * After Effects process, Dynamic Link's included, and a count measured without them let aerender start into the
+ * known failure.
  */
 export function autostartExtensionIdsFromManifest(xml: string): string[] {
   const text = xml.replace(/<!--[\s\S]*?-->/g, "");
