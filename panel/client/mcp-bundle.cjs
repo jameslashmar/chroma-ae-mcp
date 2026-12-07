@@ -94101,7 +94101,7 @@ function httpsDownload(req, deps = {}) {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => r5.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1e3)} s`)), t.idleMs);
       };
-      const r = request3(parsed, { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
+      const r = request3(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
         clearTimers();
         const status = res.statusCode ?? 0;
         if (REDIRECTS.has(status)) {
