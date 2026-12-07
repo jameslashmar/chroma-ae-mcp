@@ -142,6 +142,55 @@ describe("SegmentWorker", () => {
     expect(none.running).toBe(false);
   });
 
+  it("fails a request that outlives its deadline as worker_timeout, kills the helper, and does not send it again", async () => {
+    // a helper that hangs: 5 s a frame
+    const { w } = worker({ FAKE_SEG_FRAME_MS: "5000" });
+    const err = await w.segment({ frames: 3, objects: [] }, undefined, undefined, { timeoutMs: 300 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SegmentWorkerError);
+    expect((err as SegmentWorkerError).code).toBe("worker_timeout");
+    await waitFor(() => !w.running);
+    await new Promise((r) => setTimeout(r, 300));
+    // not restarted for the timed-out job, nothing left in flight
+    expect(w.starts).toBe(1);
+    expect(w.busy).toBe(false);
+    // a later request starts a new helper
+    expect((await w.request("ping")).ok).toBe(true);
+    expect(w.starts).toBe(2);
+  });
+
+  it("a request that finishes within its deadline is not cut short", async () => {
+    const { w } = worker();
+    const res = await w.segment({ frames: 4, objects: [] }, undefined, undefined, { timeoutMs: 5000 });
+    expect(res).toMatchObject({ ok: true, frames: 4 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(w.running).toBe(true);
+  });
+
+  it("allows the first start of a session longer than later ones", async () => {
+    // the helper answers its ping after 600 ms: past startTimeoutMs, within the first start's allowance
+    const { w } = worker({ FAKE_SEG_PING_MS: "600" }, { startTimeoutMs: 200, firstStartTimeoutMs: 5000 });
+    expect((await w.start()).ok).toBe(true);
+    await w.stop();
+    const again = await w.start().catch((e: unknown) => e);
+    expect((again as SegmentWorkerError).code).toBe("start_timeout");
+    // the first start after an install is cold again
+    const { w: w2 } = worker({ FAKE_SEG_PING_MS: "600" }, { startTimeoutMs: 200, firstStartTimeoutMs: 5000 });
+    await w2.start();
+    w2.invalidate();
+    expect((await w2.start()).ok).toBe(true);
+  });
+
+  it("rejects a request it cannot send instead of leaving it waiting", async () => {
+    const { w } = worker();
+    await w.start();
+    // the helper's input is gone, its exit not seen yet
+    (w as any).child.stdin.destroy();
+    const err = await Promise.race([w.request("ping").catch((e: unknown) => e), new Promise((r) => setTimeout(() => r("hung"), 3000))]);
+    expect(err).toBeInstanceOf(SegmentWorkerError);
+    expect((err as SegmentWorkerError).code).toBe("worker_crashed");
+    expect(w.busy).toBe(false);
+  });
+
   it("knows which runtime it serves", () => {
     const { w, root } = worker();
     expect(w.matches({ python: process.execPath, helper: FAKE, root })).toBe(true);

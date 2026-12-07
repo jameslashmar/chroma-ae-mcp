@@ -33,12 +33,16 @@ export interface SegJob<D = unknown, R = unknown> {
   updated: number;
   /** What the tool keeps with the job to finish it (the write's inputs, the folders). */
   data: D;
+  /** A finished job whose result is not used up yet (done, not written): kept, not evicted, until released or HOLD_MAX_MS. */
+  hold?: boolean;
 }
 
 /** The longest one call waits for a job. */
 export const MAX_JOB_WAIT_S = 60;
-/** Finished jobs kept (the newest); running ones are always kept. */
+/** Finished jobs kept (the newest); running ones, and held ones (see `hold`), are always kept. */
 const KEEP_FINISHED = 20;
+/** The longest a finished job is held for a call to write it: its sequences and folders are as old as that. */
+export const HOLD_MAX_MS = 24 * 3600_000;
 
 export function newSegJobId(): string {
   return `seg_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
@@ -76,17 +80,34 @@ export class SegmentJobs {
     this.notify();
   }
 
-  /** Ends a running job (the first end wins: a late result after a cancel is dropped). */
-  finish<R>(id: string, state: Exclude<SegJobState, "running">, out: { result?: R; error?: SegJobError } = {}): boolean {
+  /**
+   * Ends a running job (the first end wins: a late result after a cancel is dropped). `hold`: a done job that is not
+   * written yet stays in memory (and its folder on disk, see isHeld) until `release` or HOLD_MAX_MS, however many
+   * other jobs finish: dropping it would leave an unknown_job and an orphan sequence folder.
+   */
+  finish<R>(id: string, state: Exclude<SegJobState, "running">, out: { result?: R; error?: SegJobError; hold?: boolean } = {}): boolean {
     const job = this.jobs.get(id);
     if (!job || job.state !== "running") return false;
     job.state = state;
+    if (out.hold) job.hold = true;
     job.result = out.result ?? null;
     job.error = out.error ?? null;
     job.updated = this.now();
     this.prune();
     this.notify();
     return true;
+  }
+
+  /** The job's result is used up (written, cancelled): it is kept or dropped like any finished job from now on. */
+  release(id: string): void {
+    const job = this.jobs.get(id);
+    if (job) job.hold = false;
+  }
+
+  /** A finished job still held for its write (and younger than HOLD_MAX_MS). */
+  isHeld(id: string): boolean {
+    const job = this.jobs.get(id);
+    return !!job && job.state !== "running" && job.hold === true && this.now() - job.updated < HOLD_MAX_MS;
   }
 
   /** Calls `wake` after every update; returns the function that stops it. */
@@ -121,7 +142,7 @@ export class SegmentJobs {
   }
 
   private prune(): void {
-    const done = [...this.jobs.values()].filter((j) => j.state !== "running").sort((a, b) => b.updated - a.updated);
+    const done = [...this.jobs.values()].filter((j) => j.state !== "running" && !this.isHeld(j.id)).sort((a, b) => b.updated - a.updated);
     for (const j of done.slice(this.keepFinished)) this.jobs.delete(j.id);
   }
 }

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeLayer, FakeProject, ImportOptions, loadHost, type FakeComp } from "./support/fake-ae.js";
+import { FakeFile, FakeLayer, FakeProject, ImportOptions, loadHost, type FakeComp } from "./support/fake-ae.js";
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -47,7 +47,7 @@ function scene() {
     fs.writeFileSync(f, "x");
     return f;
   };
-  return { project, comp, plate, A: h.A, undo: h.undo, made, seq, first };
+  return { project, comp, plate, A: h.A, G: h.G, undo: h.undo, made, seq, first };
 }
 
 const applyArgs = (s: ReturnType<typeof scene>, extra: Record<string, unknown> = {}) => ({
@@ -238,12 +238,89 @@ describe("segment.jsx", () => {
     expect(d.occluder_layers.map((l: any) => l.name).sort()).toEqual(["Side EDGE", "Side FG", "Side MATTE"]);
   });
 
-  it("counts the footage items reading files inside each folder", () => {
+  it("lists only layers of ours as SEG layers, so a user's plate with ' SEG ' in its name is never switched off for the render", () => {
     const s = scene();
     s.A.segmentApply(applyArgs(s));
-    const inside = path.join(s.seq, "Walk seg");
-    const r = s.A.segmentFootageIn({ folders: [inside, inside.toUpperCase(), path.join(s.seq, "Walk seg 2"), path.join(s.seq, "Walk")] });
-    expect(r.counts).toEqual([2, 2, 0, 0]);
-    expect(() => s.A.segmentFootageIn({ folders: [] })).toThrow(/folders is empty/);
+    const userDir = tmp("user");
+    const footage = s.project.addFootage("Cam SEG 01.mov", 64, 36) as any;
+    footage.file = { fsName: path.join(userDir, "Cam SEG 01.mov") };
+    const cam = s.comp.layers.add(footage) as FakeLayer;
+    cam.name = "Cam SEG 01";
+    const d = s.A.segmentRead({ comp_id: s.comp.id });
+    expect(d.seg_layers.map((l: any) => l.name)).toEqual(["Walk SEG hand", "Walk SEG arm"]);
+  });
+
+  it("a run is its own layers exactly: run 'a SEG b' with object 'c' is not run 'a' with object 'b SEG c'", () => {
+    const s = scene();
+    // the marker names its run, as the tool writes it (the fake File reads the disk)
+    s.G.File = class extends FakeFile {
+      encoding = "";
+      open() {
+        return true;
+      }
+      read() {
+        return fs.readFileSync(this.fsName, "utf8");
+      }
+      close() {}
+    };
+    const run = (name: string, obj: string, folder: string) => {
+      const first = s.first(obj, folder);
+      fs.writeFileSync(path.join(s.seq, folder, ".chroma-segment.json"), JSON.stringify({ tool: "ae_segment", name }));
+      return { obj, first_file: first, frames: 10 };
+    };
+    s.A.segmentApply(applyArgs(s, { name: "a SEG b", objects: [run("a SEG b", "c", "a SEG b seg")] }));
+    expect(s.comp.stack[0].name).toBe("a SEG b SEG c");
+    // run 'a' replacing itself: the other run's layer is not its 'b SEG c', so it is not removed
+    s.A.segmentApply(applyArgs(s, { name: "a", objects: [run("a", "d", "a seg")] }));
+    const r = s.A.segmentApply(applyArgs(s, { name: "a", replace_existing: true, objects: [run("a", "e", "a seg 2")] }));
+    expect(r.removed_layers).toEqual(["a SEG d"]);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toContain("a SEG b SEG c");
+    expect(s.A.segmentRead({ comp_id: s.comp.id, name: "a" }).layers.map((l: any) => l.obj)).toEqual(["e"]);
+    // a name that is another run's layer exactly is refused, not doubled
+    expect(() => s.A.segmentApply(applyArgs(s, { name: "a", objects: [run("a", "b SEG c", "a seg 3")] }))).toThrow(/belongs to another ae_segment run/);
+  });
+
+  it("without a run name in the marker, the object's folder tells the runs apart", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s, { name: "a SEG b", objects: [{ obj: "c", first_file: s.first("c", "a SEG b seg"), frames: 10 }] }));
+    // marker "{}": run 'a' would read 'b SEG c' from the name, but the sequence sits in the folder of 'c'
+    expect(s.A.segmentRead({ comp_id: s.comp.id, name: "a" }).layers).toEqual([]);
+    expect(s.A.segmentRead({ comp_id: s.comp.id, name: "a SEG b" }).layers.map((l: any) => l.obj)).toEqual(["c"]);
+  });
+
+  it("a write that fails half way gives a swapped layer back its switched-on state and its sequence", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s));
+    const hand = s.comp.stack.find((l: FakeLayer) => l.name === "Walk SEG hand") as FakeLayer;
+    const before = hand.source;
+    hand.enabled = true;
+    const add = s.comp.layers.add;
+    // the new object's layer is added after the hand's was swapped (the first object ends up on top)
+    s.comp.layers.add = (src: any) => {
+      if (/leg/.test(src.name)) throw new Error("boom");
+      return add(src);
+    };
+    const objects = [
+      { obj: "leg", first_file: s.first("leg", "Walk seg 2"), frames: 10 },
+      { obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 },
+    ];
+    expect(() => s.A.segmentApply(applyArgs(s, { replace_existing: true, objects }))).toThrow(/boom/);
+    expect(hand.source).toBe(before);
+    expect(hand.enabled).toBe(true);
+  });
+
+  it("removes the earlier layers last, and a removal that fails is reported without undoing the write", () => {
+    const s = scene();
+    s.A.segmentApply(applyArgs(s));
+    const arm = s.comp.stack.find((l: FakeLayer) => l.name === "Walk SEG arm") as FakeLayer;
+    (arm.source as any).remove = () => {
+      throw new Error("busy");
+    };
+    const r = s.A.segmentApply(applyArgs(s, { replace_existing: true, objects: [{ obj: "hand", first_file: s.first("hand", "Walk seg 2"), frames: 10 }] }));
+    expect(r.layers).toMatchObject([{ obj: "hand", reused: true }]);
+    expect(r.removed_layers).toEqual(["Walk SEG arm"]);
+    expect(r.not_removed).toEqual(["Walk SEG arm"]);
+    expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(["Walk SEG hand", "Plate"]);
+    expect(s.A.segmentFootageIn).toBeUndefined();
   });
 });

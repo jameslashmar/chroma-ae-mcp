@@ -25,10 +25,10 @@ import * as path from "node:path";
 import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
-import type { ReceiptMismatch } from "../../receipts.js";
+import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
-import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type WorkerMessage } from "../../segment/worker.js";
+import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type RequestOptions, type WorkerMessage } from "../../segment/worker.js";
 import { DEFAULT_SEGMENT_MODEL, isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
 import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { captureCompFrame } from "./frames.js";
@@ -51,6 +51,12 @@ const MATTE_LO = 0.05;
 const MATTE_HI = 0.35;
 /** Seconds a frame SAM 2.1 takes on a CPU (a machine without a supported GPU), measured: large and tiny. */
 const CPU_S_PER_FRAME: Readonly<Record<string, number>> = { large: 8.9, tiny: 3.4 };
+/** Seconds a frame is allowed on a GPU in the helper's deadline: about 20 times what was measured (6 frames a second end to end). */
+const GPU_DEADLINE_S_PER_FRAME = 3;
+/** The helper's deadline for one request is never below this (a model load, a slow first frame) ... */
+const MIN_REQUEST_MS = 15 * 60_000;
+/** ... nor above this. */
+const MAX_REQUEST_MS = 6 * 3600_000;
 const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 const yieldLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -99,7 +105,7 @@ export const AeSegmentSchema = z
     hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
     model: z.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
     name: z.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
-    replace_existing: z.boolean().default(false).describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them)."),
+    replace_existing: z.boolean().optional().describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them). Default false. With job_id it overrides the run's own setting for the write (a write that failed because layers of that name are in the comp is retried with it true)."),
     wait_s: z.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
     job_id: z.string().min(1).max(100).optional().describe("Continue a run: wait for it and write its layers when it is done."),
     cancel: z.boolean().optional().describe("With job_id: stop that run."),
@@ -176,6 +182,18 @@ export function cpuEstimate(
     ...(auto ? { up_to_seconds: most } : {}),
     message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model}, so ${about} ${spanOf(seconds)} for ${what}${second}. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`,
   };
+}
+
+/**
+ * How long the helper may take on one request before it is taken for hung (a stuck CUDA call never answers, and
+ * cancel is cooperative): the run's size at the measured CPU time a frame (a GPU: a generous 3 s), three times over
+ * and 5 min for the model load, between 15 min and 6 h. `again`: correctionPassFrames; `auto`: from_occluders, whose
+ * helper pass may run twice (each pass gets the whole allowance).
+ */
+export function requestTimeoutMs(frames: number, again: number, auto: boolean, device: string | undefined): number {
+  const perFrame = device === "cpu" ? CPU_S_PER_FRAME.large : GPU_DEADLINE_S_PER_FRAME;
+  const seconds = (frames * (auto ? 2 : 1) + again) * perFrame;
+  return Math.min(MAX_REQUEST_MS, Math.max(MIN_REQUEST_MS, Math.round(seconds * 3 * 1000) + 300_000));
 }
 
 /**
@@ -257,6 +275,8 @@ export function helperObjects(prompts: PromptArgs[], o: { fps: number; f0: numbe
       const was = byFrame.get(h.frame);
       if (!was) byFrame.set(h.frame, h);
       else {
+        // One box a frame: the helper takes one, so the second would be dropped without a word.
+        if (was.box && h.box) throw new PlanarError("bad_args", `"${p.name}" has two boxes on the frame at ${r4((o.f0 + h.frame) / o.fps)} s (a \`more\` prompt on the same frame as another prompt that has a box): give the correction its own frame, or points only.`);
         if (!was.box && h.box) was.box = h.box;
         if (h.points) {
           was.points = [...(was.points ?? []), ...h.points];
@@ -316,13 +336,30 @@ export function ourSegFolders(plates: string, base: string): string[] {
   return names.filter((n) => re.test(n)).map((n) => path.join(plates, n)).filter(isOurs);
 }
 
-/** A new, empty folder for a run: '<base> seg', else the first free '<base> seg N'. Marked as ours. */
-export function freshSegFolder(plates: string, base: string, jobId: string): string {
+/**
+ * The earlier run folders of this run (same name, same comp), not `current`: the marker names the run and the comp,
+ * so another comp's run of the same name, which may well be in use, and folders from before the marker held them, are
+ * never listed.
+ */
+export function earlierRunFolders(plates: string, base: string, run: { name: string; comp_id: number }, current: string): string[] {
+  return ourSegFolders(plates, base).filter((dir) => {
+    if (normPath(dir) === normPath(current)) return false;
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, MARKER), "utf8")) as { name?: unknown; comp_id?: unknown };
+      return m.name === run.name && m.comp_id === run.comp_id;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** A new, empty folder for a run: '<base> seg', else the first free '<base> seg N'. Marked as ours (and with the run, once it is known). */
+export function freshSegFolder(plates: string, base: string, jobId: string, run?: { name: string; comp_id: number }): string {
   for (let k = 1; k < 1000; k++) {
     const dir = path.join(plates, segFolderName(base, k));
     if (fs.existsSync(dir)) continue;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ tool: TOOL, job_id: jobId, created: new Date().toISOString() }));
+    fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ tool: TOOL, job_id: jobId, created: new Date().toISOString(), ...(run ? { name: run.name, comp_id: run.comp_id } : {}) }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
@@ -420,6 +457,10 @@ interface RunData {
   cancelRequested: boolean;
   writing: Promise<Record<string, unknown>> | null;
   final: Record<string, unknown> | null;
+  /** The helper's deadline for one request (requestTimeoutMs). */
+  timeoutMs: number;
+  /** A write failed in a way that may still have changed the comp (its outcome is unknown): the next try looks first. */
+  writeMaybeApplied: boolean;
   /** from_occluders (segment-auto.ts): the detection, the prompts it made, the coverage check; null with prompts. */
   auto: AutoRun | null;
 }
@@ -429,7 +470,7 @@ type RunJob = SegJob<RunData, WorkerMessage>;
 /** What the tool needs of a worker (tests pass a fake). */
 export interface SegmentWorkerLike {
   start(): Promise<ProbeInfo>;
-  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void): Promise<WorkerMessage>;
+  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void, opts?: RequestOptions): Promise<WorkerMessage>;
   cancel(requestId: string): boolean;
 }
 
@@ -526,13 +567,15 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         (rid) => {
           d.requestId = rid;
           if (d.cancelRequested) d.worker.cancel(rid);
-        }
+        },
+        { timeoutMs: d.timeoutMs }
       )
       .then(
         (m) => {
           dropFrames();
           if (m.ok === true) {
-            jobs.finish(job.id, "done", { result: m });
+            // held: not evicted before its layers are written (a call without job_id would find unknown_job)
+            jobs.finish(job.id, "done", { result: m, hold: true });
             return;
           }
           discard(job);
@@ -554,6 +597,36 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     return { phase: p.phase, done: p.done, total: p.total, seconds: Math.round((Date.now() - job.started) / 1000) };
   }
 
+  /**
+   * The write as an earlier try left it, when the comp already holds this run's layers on this run's sequences (a
+   * write whose answer was lost but which went through); null when it does not, or the comp cannot be read.
+   */
+  async function findWritten(job: RunJob, ctx: ToolContext, objs: string[]): Promise<SegmentWritten | null> {
+    const d = job.data;
+    let read: SegmentRead;
+    try {
+      read = await readHost<SegmentRead>(ctx, ctx.bridge.newOpId(), "recheck", "segmentRead", { comp_id: d.compId, name: d.name, folder_name: SEG_FOLDER_NAME });
+    } catch {
+      return null;
+    }
+    const folder = normPath(d.segDir).replace(/\/?$/, "/");
+    const rows = objs.map((o) => read.layers.find((l) => l.obj === o));
+    if (!rows.every((r) => r && r.source?.file && normPath(r.source.file).startsWith(folder))) return null;
+    const found = rows as SegmentRead["layers"];
+    const mismatches = segmentMismatches(read, { objects: objs, frames: d.frames, start: d.f0 / d.fps, fps: d.fps, folder: d.segDir });
+    return {
+      applied: true,
+      outcome: "applied",
+      already_applied: true,
+      layers: found.map((l) => ({ obj: l.obj, id: l.id, name: l.name, index: l.index })),
+      sequences: found.map((l) => ({ obj: l.obj, id: l.source?.id ?? 0, name: l.source?.name ?? l.name, file: l.source?.file ?? null, frames: l.source?.frames ?? d.frames })),
+      removed_layers: [],
+      removed_items: [],
+      folder: read.folder ? { ...read.folder, created: false } : undefined,
+      receipt: buildReceipt({ before: null, after: read, customMismatches: mismatches }),
+    };
+  }
+
   async function writeRun(job: RunJob, args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const d = job.data;
     const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string };
@@ -573,7 +646,10 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     const label = `${TOOL}(${d.compId}) write`;
     let written: SegmentWritten;
     try {
-      written = await runGuardedWrite<SegmentWritten>(ctx, {
+      // An earlier try whose outcome was unknown may have changed the comp: when it holds this run's layers on this
+      // run's sequences, that write is done (writing again would refuse on its own layers, or make a second set).
+      const already = d.writeMaybeApplied ? await findWritten(job, ctx, layerObjs.map((o) => o.display)) : null;
+      written = already ?? await runGuardedWrite<SegmentWritten>(ctx, {
         toolName: TOOL,
         label,
         expect: { project_path: args.expect.project_path, comp_id: d.compId },
@@ -599,11 +675,15 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       });
     } catch (err) {
       const kind = err instanceof BridgeError ? err.kind : "write_failed";
+      if (err instanceof BridgeError && err.outcome !== "not_applied") d.writeMaybeApplied = true;
       return { ok: false, state: "done", job_id: job.id, error: kind, message: `The segmentation finished but its layers were not written: ${errMessage(err)} Call again with this job_id to write them.`, sequence_folder: d.segDir };
     }
-    // The run's earlier folders stay: undo, the automatic checkpoint and the saved project can still read them.
-    const keptFolders = ourSegFolders(d.plates, d.fileBase).filter((p) => normPath(p) !== normPath(d.segDir));
-    pruneJobs(d.root, KEEP_JOBS, jobs.list().filter((j) => j.state === "running").map((j) => j.id));
+    d.writeMaybeApplied = false;
+    // The run's earlier folders stay: undo, the automatic checkpoint and the saved project can still read them. Only
+    // this comp's earlier runs of this name are listed: another comp's run of the same name may be in use.
+    const keptFolders = earlierRunFolders(d.plates, d.fileBase, { name: d.name, comp_id: d.compId }, d.segDir);
+    // Running jobs, and finished ones not written yet (their review sheet and stats are still to be read), stay.
+    pruneJobs(d.root, KEEP_JOBS, jobs.list().filter((j) => j.state === "running" || jobs.isHeld(j.id)).map((j) => j.id));
     const layers = written.layers ?? [];
     const flaggedAny = helperObjs.some((h) => Array.isArray(h.stretches) && h.stretches.length > 0);
     const outObjects = objects.map((x) => {
@@ -687,9 +767,20 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     }
     if (d.final) return { ...d.final, already_written: true };
     if (!d.writing) {
+      // A cancel that came in as the helper finished: the run was cancelled, whichever call sees it done first.
+      if (d.cancelRequested) {
+        discard(job);
+        jobs.release(job.id);
+        return { ok: false, state: "done", job_id: job.id, error: "cancelled", cancelled: true, written: false, message: "A cancel was requested as the run finished: nothing was written, and its sequences were deleted. Start the run again without job_id.", ...extra };
+      }
+      // A continuation's replace_existing wins over the one the run was started with (a write refused for layers of this name, or for another reason, can be tried again).
+      if (args.replace_existing !== undefined) d.replaceExisting = args.replace_existing;
       d.writing = writeRun(job, args, ctx).then(
         (res) => {
-          if (res.ok === true) d.final = res;
+          if (res.ok === true) {
+            d.final = res;
+            jobs.release(job.id);
+          }
           d.writing = null;
           return res;
         },
@@ -729,6 +820,13 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     const framesDir = path.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label = `${TOOL}(${compId})`;
+    const dropRender = () => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // housekeeping
+      }
+    };
     const run = await compPlateRun<Prep, Body>(ctx, {
       toolName: TOOL,
       label,
@@ -789,14 +887,11 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         }
         return { rendered: prep.times.length, budget: false, seconds: (Date.now() - t0) / 1000, size };
       },
+    }).catch((err: unknown) => {
+      // The body may have rendered frames before it threw: nothing will use them.
+      dropRender();
+      throw err;
     });
-    const dropRender = () => {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // housekeeping
-      }
-    };
     if (run.refused) {
       dropRender();
       return run.refused;
@@ -823,7 +918,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     }
     let segDir: string;
     try {
-      segDir = freshSegFolder(prep.plates, prep.fileBase, jobId);
+      segDir = freshSegFolder(prep.plates, prep.fileBase, jobId, { name: prep.name, comp_id: compId });
     } catch (err) {
       dropRender();
       return { ok: false, error: err instanceof PlanarError ? err.code : "failed", message: errMessage(err), ...tail };
@@ -854,7 +949,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         f0: prep.f0,
         frames: n,
         pixelAspect: prep.pixelAspect,
-        replaceExisting: args.replace_existing,
+        replaceExisting: args.replace_existing === true,
         root: rt.runtime.root,
         jobDir: dir,
         framesDir,
@@ -868,6 +963,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         cancelRequested: false,
         writing: null,
         final: null,
+        timeoutMs: requestTimeoutMs(n, correctionPassFrames(prep.objects), prep.auto !== null, probe.device),
+        writeMaybeApplied: false,
         auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null,
       },
       jobId
@@ -908,6 +1005,11 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
               }
               // A cancel never writes: a run that finished before it stays unwritten until a call without cancel.
               if (job.state === "done") {
+                if (!job.data.final && job.data.cancelRequested) {
+                  discard(job);
+                  jobs.release(job.id);
+                  return { ok: true, state: "done", job_id: job.id, cancelled: true, written: false, message: "The run finished as the cancel arrived; nothing is written, and its sequences were deleted. Start the run again without job_id." };
+                }
                 return job.data.final
                   ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." }
                   : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with this job_id without cancel to write its layers, or leave it." };

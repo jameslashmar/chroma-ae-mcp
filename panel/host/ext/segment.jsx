@@ -3,16 +3,18 @@
 // Host functions for ae_segment. Every name starts with "segment" because other groups add functions to the same
 // object.
 //
-// - segmentRead (read): the '<name> SEG <obj>' layers of a run and their sequences; every layer that looks like an
-//   ae_segment layer (any name), and the occluder's own layers ('<x> FG' matted by '<x> MATTE', '<x> EDGE',
+// - segmentRead (read): the '<name> SEG <obj>' layers of a run and their sequences; every layer of ours (a sequence
+//   in a run folder with the tool's marker: a user's layer that only has ' SEG ' in its name is not listed, so the
+//   render never switches it off), and the occluder's own layers ('<x> FG' matted by '<x> MATTE', '<x> EDGE',
 //   '<x> REFLECTIONS'), which the render leaves out of the shot it segments
 // - segmentApply (guarded write, all or nothing): imports one matte sequence per object (numbered order, the comp's
 //   frame rate and pixel shape, straight alpha) into the project folder 'Chroma MCP', and adds '<name> SEG <obj>'
 //   layers at the top of the comp, switched off, starting exactly on the run's first frame. With replace_existing an
 //   earlier layer of the same object gets the new sequence in place (it keeps its effects and track-matte users);
-//   the run's other earlier layers, and sequences nothing reads any more, go. Only layers showing a sequence of ours
-//   (its run folder has the tool's marker) count as the run's: a user's layer that shares the name is never touched.
-// - segmentFootageIn (read): how many footage items read files inside each folder
+//   the run's other earlier layers, and sequences nothing reads any more, go (last, after everything that can fail).
+//   Only layers showing a sequence of ours (its run folder has the tool's marker) count as the run's, and only when
+//   the object part of the name is exactly the object's (run 'a SEG b' with object 'c' is not run 'a' with object
+//   'b SEG c'): a user's layer that shares the name is never touched.
 //
 // Rules:
 // - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
@@ -102,35 +104,91 @@
 
   var MARKER = ".chroma-segment.json";
 
-  // True when a layer shows a sequence this tool wrote: its file sits in <run folder>/<obj>/ and the run folder has
-  // the tool's marker. A layer of the user's that only shares the name is not ours.
-  function isOurs(l) {
+  // Where a layer's sequence of ours is: { dir: the run folder (it has the tool's marker), obj: the object's folder
+  // name }, or null. The file sits in <run folder>/<obj>/. A layer of the user's that only shares the name is null.
+  function runPlaceOf(l) {
     var src = null;
     try {
       src = l.source;
     } catch (e) {
       src = null;
     }
-    if (!src || !(src instanceof FootageItem)) return false;
+    if (!src || !(src instanceof FootageItem)) return null;
     var path = fileOf(src);
-    if (!path) return false;
+    if (!path) return null;
     var parts = String(path).replace(/\\/g, "/").split("/");
-    if (parts.length < 3) return false;
+    if (parts.length < 3) return null;
+    var obj = parts[parts.length - 2];
     parts.length = parts.length - 2;
+    var dir = parts.join("/");
     try {
-      return new File(parts.join("/") + "/" + MARKER).exists === true;
-    } catch (e2) {
-      return false;
+      if (new File(dir + "/" + MARKER).exists === true) return { dir: dir, obj: obj };
+    } catch (e2) {}
+    return null;
+  }
+
+  // True when a layer shows a sequence this tool wrote.
+  function isOurs(l) {
+    return runPlaceOf(l) !== null;
+  }
+
+  // The run name a marker holds ("name": the marker is one flat JSON object and ExtendScript has no JSON parser), or
+  // null when it has none (an earlier marker) or cannot be read.
+  function markerName(dir) {
+    try {
+      var f = new File(dir + "/" + MARKER);
+      f.encoding = "UTF-8";
+      if (!f.open("r")) return null;
+      var text = f.read();
+      f.close();
+      var m = /"name"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(String(text));
+      if (!m) return null;
+      return m[1].replace(/\\(u[0-9a-fA-F]{4}|.)/g, function (all, c) {
+        if (c.length === 5) return String.fromCharCode(parseInt(c.substring(1), 16));
+        if (c === "n") return "\n";
+        if (c === "t") return "\t";
+        if (c === "r") return "\r";
+        return c;
+      });
+    } catch (e) {
+      return null;
     }
   }
 
-  // The layers of one run: '<name> SEG <obj>' showing a sequence of ours.
+  // The name as a file or folder name (segment.ts fileSafe): the folder a run's object is written to.
+  function fileSafe(str) {
+    var base = String(str)
+      .replace(/[\\\/:*?"<>|\u0000-\u001f]/g, "_")
+      .replace(/\s+/g, " ")
+      .replace(/^\s+|\s+$/g, "");
+    if (/^\.*$/.test(base)) return "_";
+    var t = base.replace(/\.+$/, function (dots) {
+      var r = "";
+      for (var i = 0; i < dots.length; i++) r += "_";
+      return r;
+    });
+    return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i.test(t) ? "_" + t : t;
+  }
+
+  // The layers of one run: '<name> SEG <obj>' showing a sequence of ours, and exactly this run's: the run folder's
+  // marker names the run when it can (a run 'a SEG b' with object 'c' is not run 'a' with object 'b SEG c'), else the
+  // object's folder must be the file-safe form of what follows '<name> SEG '.
   function runLayers(comp, name) {
     var out = [];
     var prefix = name + SEG;
     for (var i = 1; i <= comp.numLayers; i++) {
       var l = comp.layer(i);
-      if (startsWith(l.name, prefix) && String(l.name).length > prefix.length && isOurs(l)) out.push(l);
+      var ln = String(l.name);
+      if (!startsWith(ln, prefix) || ln.length <= prefix.length) continue;
+      var place = runPlaceOf(l);
+      if (!place) continue;
+      var run = markerName(place.dir);
+      if (run !== null) {
+        if (run !== name) continue;
+      } else if (place.obj !== fileSafe(ln.substring(prefix.length))) {
+        continue;
+      }
+      out.push(l);
     }
     return out;
   }
@@ -200,7 +258,7 @@
     }
     for (i = 1; i <= comp.numLayers && out.seg_layers.length < MAX_LIST; i++) {
       var s = comp.layer(i);
-      if (String(s.name).indexOf(SEG) > 0 && sourceInfo(s) !== null) out.seg_layers.push(brief(s));
+      if (String(s.name).indexOf(SEG) > 0 && sourceInfo(s) !== null && isOurs(s)) out.seg_layers.push(brief(s));
     }
     if (args.folder_name) {
       var f = rootFolderNamed(String(args.folder_name));
@@ -268,6 +326,7 @@
     if (objs.length > MAX_OBJECTS) fail("bad_args", "At most " + MAX_OBJECTS + " objects");
     var files = [];
     var i;
+    var old = runLayers(comp, name);
     for (i = 0; i < objs.length; i++) {
       var o = objs[i];
       if (!o || !o.obj) fail("bad_args", "objects[" + i + "] has no obj");
@@ -276,8 +335,14 @@
       files.push(f);
       var clash = layerNamed(comp, name + SEG + o.obj);
       if (clash && !isOurs(clash)) fail("bad_args", "'" + clash.name + "' is in the comp but ae_segment did not make it: rename it, or give the run another name.");
+      // Ours but another run's (run 'a SEG b' with object 'c' makes the name of run 'a' with object 'b SEG c'): two
+      // layers of one name, and a later replace_existing could not tell them apart.
+      var mine = false;
+      for (var q = 0; clash && q < old.length; q++) {
+        if (old[q].id === clash.id) mine = true;
+      }
+      if (clash && !mine) fail("bad_args", "'" + clash.name + "' in the comp belongs to another ae_segment run: give this run another name.");
     }
-    var old = runLayers(comp, name);
     if (old.length && args.replace_existing !== true) {
       var names = [];
       for (i = 0; i < old.length && i < 8; i++) names.push("'" + old[i].name + "'");
@@ -325,7 +390,7 @@
             }
           }
           if (l) {
-            swapped.push({ layer: l, source: l.source, start: l.startTime, inP: l.inPoint, outP: l.outPoint });
+            swapped.push({ layer: l, source: l.source, start: l.startTime, inP: l.inPoint, outP: l.outPoint, enabled: l.enabled });
             reused[l.id] = true;
             l.replaceSource(seqs[k], false);
           } else {
@@ -340,40 +405,51 @@
           sequences.unshift({ obj: objs[k].obj, id: seqs[k].id, name: seqs[k].name, file: fileOf(seqs[k]), frames: Math.round(seqs[k].duration * args.fps) });
           layers.unshift({ obj: objs[k].obj, id: l.id, name: l.name, reused: reused[l.id] === true });
         }
-        // Earlier layers of the run whose object is not in it any more go; then the sequences nothing reads now.
+        // Last, once nothing that can fail is left (the rollback cannot put a removed layer or item back): earlier
+        // layers of the run whose object is not in it any more go; then the sequences nothing reads now. A removal
+        // that fails leaves its layer or item where it is and is reported, it does not undo the write.
         var removedLayers = [];
         var removedItems = [];
+        var notRemoved = [];
         var oldSources = [];
         for (k = 0; k < swapped.length; k++) oldSources.push(swapped[k].source);
         for (k = 0; k < old.length; k++) {
           if (reused[old[k].id] === true) continue;
-          var src = null;
+          var gone = String(old[k].name);
           try {
-            src = old[k].source;
+            var src = old[k].source;
+            old[k].remove();
+            removedLayers.push(gone);
+            oldSources.push(src);
           } catch (eS) {
-            src = null;
+            notRemoved.push(gone);
           }
-          removedLayers.push(old[k].name);
-          old[k].remove();
-          oldSources.push(src);
         }
         for (k = 0; k < oldSources.length; k++) {
           var s = oldSources[k];
-          if (s && s instanceof FootageItem && s.usedIn && s.usedIn.length === 0) {
-            removedItems.push({ name: s.name, file: fileOf(s) });
-            s.remove();
+          try {
+            if (s && s instanceof FootageItem && s.usedIn && s.usedIn.length === 0) {
+              var item = { name: s.name, file: fileOf(s) };
+              s.remove();
+              removedItems.push(item);
+            }
+          } catch (eI) {
+            notRemoved.push(String(s.name));
           }
         }
-        for (k = 0; k < layers.length; k++) {
-          for (var j = 1; j <= comp.numLayers; j++) {
-            if (comp.layer(j).id === layers[k].id) layers[k].index = j;
+        try {
+          for (k = 0; k < layers.length; k++) {
+            for (var j = 1; j <= comp.numLayers; j++) {
+              if (comp.layer(j).id === layers[k].id) layers[k].index = j;
+            }
           }
-        }
+        } catch (eX) {}
         result = {
           layers: layers,
           sequences: sequences,
           removed_layers: removedLayers,
           removed_items: removedItems,
+          not_removed: notRemoved,
           replaced: old.length > 0,
           folder: { id: folder.id, name: folder.name, created: madeFolder !== null }
         };
@@ -385,6 +461,7 @@
         }
         for (k = 0; k < swapped.length; k++) {
           try {
+            swapped[k].layer.enabled = swapped[k].enabled;
             swapped[k].layer.replaceSource(swapped[k].source, false);
             swapped[k].layer.startTime = swapped[k].start;
             setSpan(swapped[k].layer, swapped[k].inP, swapped[k].outP);
@@ -404,37 +481,5 @@
       }
     });
     return result;
-  };
-
-  function norm(p) {
-    var s = String(p).replace(/\\/g, "/");
-    if ($.os && String($.os).indexOf("Windows") >= 0) s = s.toLowerCase();
-    if (s.length && s.charAt(s.length - 1) !== "/") s = s + "/";
-    return s;
-  }
-
-  // args: { folders: [path] }. Changes nothing. counts[i]: the footage items whose file is inside folders[i].
-  A.segmentFootageIn = function (args) {
-    var folders = args.folders;
-    if (!folders || !folders.length) fail("bad_args", "folders is empty");
-    var want = [];
-    var counts = [];
-    var i;
-    for (i = 0; i < folders.length && i < 50; i++) {
-      want.push(norm(folders[i]));
-      counts.push(0);
-    }
-    for (i = 1; i <= app.project.numItems; i++) {
-      var it = app.project.item(i);
-      if (!(it instanceof FootageItem)) continue;
-      var p = fileOf(it);
-      if (p === null) continue;
-      var q = norm(p);
-      q = q.substring(0, q.length - 1);
-      for (var k = 0; k < want.length; k++) {
-        if (startsWith(q, want[k])) counts[k]++;
-      }
-    }
-    return { counts: counts };
   };
 })($.global);

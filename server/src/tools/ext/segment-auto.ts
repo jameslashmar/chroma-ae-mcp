@@ -43,6 +43,8 @@ type Pt = [number, number];
 
 /** The clean look and the detection read at most this many sampled frames (spread over the range beyond it): each costs seconds of CPU (4-9 s on HCW's 1280-wide plates) and holds the region's pixels in memory. */
 export const MAX_AUTO_SAMPLES = 64;
+/** The longest list the result shows (dropped, uncovered, a prompt's corrections); a longer one carries its total and truncated: true. */
+const MAX_LISTED = 8;
 /** The union layer's object: '<name> SEG all'. */
 export const UNION_OBJ = "all";
 /** The run's name when none is given: '<this> SEG occluder 1', '<this> SEG all'. */
@@ -143,6 +145,8 @@ export interface AutoJobData {
   worker: SegmentWorkerLike;
   requestId: string | null;
   cancelRequested: boolean;
+  /** The helper's deadline for one pass (segment.ts requestTimeoutMs); none when left out. */
+  timeoutMs?: number;
   auto: AutoRun | null;
 }
 
@@ -362,7 +366,8 @@ function helperPass(job: AutoJob, jobs: SegmentJobs, payload: Record<string, unk
     (rid) => {
       d.requestId = rid;
       if (d.cancelRequested) d.worker.cancel(rid);
-    }
+    },
+    d.timeoutMs ? { timeoutMs: d.timeoutMs } : undefined
   );
 }
 
@@ -394,7 +399,8 @@ async function runAuto(job: AutoJob, base: Record<string, unknown>, deps: AutoDe
         // housekeeping
       }
     }
-    jobs.finish(job.id, state, out);
+    // A done run is held until its layers are written (segment.ts launch does the same).
+    jobs.finish(job.id, state, state === "done" ? { ...out, hold: true } : out);
   };
   const helperFailed = (m: WorkerMessage, which: string) => end(m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: `${which}: ${String(m.message ?? "the helper failed")}` } });
   const tick = async () => {
@@ -475,7 +481,7 @@ export function autoResult(d: Pick<AutoJobData, "name" | "f0" | "fps" | "auto">)
       points: q.points.slice(0, 10).map((pt, k) => ({ x: pt[0], y: pt[1], label: q.labels[k] === 1 ? "object" : "background" })),
     });
     const [head, ...rest] = ob.prompts;
-    return { name: ob.name, ...one(head), ...(rest.length ? { more: rest.slice(0, 8).map(one) } : {}) };
+    return { name: ob.name, ...one(head), ...(rest.length ? { more: rest.slice(0, MAX_LISTED).map(one) } : {}), ...(rest.length > MAX_LISTED ? { more_total: rest.length, truncated: true } : {}) };
   };
   const step = p.at.length > 1 ? Math.round((p.at[p.at.length - 1] - p.at[0]) / (p.at.length - 1)) : p.sampleEvery;
   const notes = [
@@ -500,18 +506,19 @@ export function autoResult(d: Pick<AutoJobData, "name" | "f0" | "fps" | "auto">)
         ...(add.length ? { added_by_coverage: add.map((x) => ({ time: t(x.frame), kind: x.kind })) } : {}),
       };
     }),
-    dropped: (a.plan?.dropped ?? []).map((x) => ({ best_time: t(x.bestFrame), first_time: t(x.frames[0]), last_time: t(x.frames[x.frames.length - 1]), area_px: x.area, reason: x.reason })),
+    dropped: (a.plan?.dropped ?? []).slice(0, MAX_LISTED).map((x) => ({ best_time: t(x.bestFrame), first_time: t(x.frames[0]), last_time: t(x.frames[x.frames.length - 1]), area_px: x.area, reason: x.reason })),
     coverage: a.coverage
       ? {
           checked: a.coverage.checked,
           covered: a.coverage.covered,
           added: added.map((x) => ({ object: `occluder ${x.id}`, time: t(x.frame), kind: x.kind, area_px: x.area })),
           second_pass: a.coverage.secondPass,
-          uncovered: a.coverage.uncovered.slice(0, 8).map((u) => ({ time: t(u.frame), area_px: u.area, share: u.share, nearest: nameOf(u.nearest), taken_for: nameOf(u.owner || null) })),
-          ...(a.coverage.uncovered.length > 8 ? { uncovered_total: a.coverage.uncovered.length } : {}),
+          uncovered: a.coverage.uncovered.slice(0, MAX_LISTED).map((u) => ({ time: t(u.frame), area_px: u.area, share: u.share, nearest: nameOf(u.nearest), taken_for: nameOf(u.owner || null) })),
+          ...(a.coverage.uncovered.length > MAX_LISTED ? { uncovered_total: a.coverage.uncovered.length, uncovered_truncated: true } : {}),
           ...(a.coverage.after ? { after_second_pass: a.coverage.after } : {}),
         }
       : null,
+    ...((a.plan?.dropped.length ?? 0) > MAX_LISTED ? { dropped_total: a.plan?.dropped.length } : {}),
     union_layer: a.union ? `${d.name} SEG ${UNION_OBJ}` : null,
     as_prompts: final.filter((ob) => ob.prompts.length).map(asPrompt),
     notes,
