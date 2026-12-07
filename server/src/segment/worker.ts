@@ -8,10 +8,13 @@
  * - Spawn: the absolute Python, `-I` (isolated: no user site, no PYTHON* variables, no script folder on sys.path),
  *   windowsHide, pipes; the environment of the panel without the variables that would move the model cache, plus
  *   the helper's own (paths.ts helperSpawnEnv: caches in segRoot, offline). Never through a shell, never PATH.
- * - Liveness: a ping on start, answered within 120 s (a cold CUDA start took 31 s); a helper that exits before it
- *   answers cannot run (runtime_broken). A worker that exits with requests in flight is restarted once and they are
+ * - Liveness: a ping on start, answered within 120 s (a cold CUDA start took 31 s), or 600 s for the first start of a
+ *   session and the first after an install (`import torch` with antivirus scanning about 4 GB of DLLs took longer than
+ *   120 s); a helper that exits before it answers cannot run (runtime_broken). A worker that exits with requests in flight is restarted once and they are
  *   sent again (a cancel meanwhile ends them instead); a second exit fails them (worker_crashed) with the end of its
  *   stderr. An exit it announced (idle, quit, end of input) does not count as a crash.
+ * - A request can carry a deadline (`timeoutMs`): a hung CUDA call never answers and cancel is cooperative, so on
+ *   expiry the helper is killed and the request fails as worker_timeout, never sent again.
  * - The probe (the models present) is the helper's answer to its first ping, and the helper keeps it for its life:
  *   once the model cache changes (an install, a fetch by hand) or invalidate() is called, the next start restarts an
  *   idle helper so that its probe is new.
@@ -54,7 +57,7 @@ export interface ProbeInfo extends WorkerMessage {
 
 export class SegmentWorkerError extends Error {
   constructor(
-    readonly code: "spawn_failed" | "start_timeout" | "runtime_broken" | "worker_crashed" | "stopped",
+    readonly code: "spawn_failed" | "start_timeout" | "runtime_broken" | "worker_crashed" | "worker_timeout" | "stopped",
     message: string
   ) {
     super(message);
@@ -78,6 +81,8 @@ export interface SegmentWorkerOptions {
   idleSeconds?: number;
   /** The first ping must be answered within this. Default 120 s. */
   startTimeoutMs?: number;
+  /** The same for the first start of this worker (and the first after an install: invalidate()). Default 600 s, or startTimeoutMs when that is given. */
+  firstStartTimeoutMs?: number;
   /** stop(): how long a quit may take before the process is killed. Default 5 s. */
   stopGraceMs?: number;
   /** Null: no log file. Default logs/worker.log under root. */
@@ -97,13 +102,24 @@ interface Pending {
   retried: boolean;
   cancelled: boolean;
   timer?: ReturnType<typeof setTimeout>;
+  /** The request's own deadline (RequestOptions.timeoutMs); armed when sent, again when sent after a restart. */
+  timeoutMs?: number;
+  deadline?: ReturnType<typeof setTimeout>;
   /** The start's ping: never sent again, and an exit before its answer means the runtime cannot run. */
   ping?: boolean;
   /** A segment request's frames_dir: the frames sweep spares its job folder. */
   framesDir?: string;
 }
 
+/** What `request` takes besides the command. */
+export interface RequestOptions {
+  /** Fails the request as worker_timeout, and kills the helper, when no final line came within this. */
+  timeoutMs?: number;
+}
+
 const STDERR_TAIL = 4000;
+/** The first ping of a session may wait this long: `import torch` while antivirus scans the install. */
+const FIRST_START_TIMEOUT_MS = 600_000;
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Every live helper process, killed when this Node exits or the panel shuts down. */
@@ -217,6 +233,8 @@ export class SegmentWorker {
   /** The model cache when the running helper was started (modelCacheStamp); its probe is stale once this changes. */
   private probeStamp: string | null = null;
   private invalidated = false;
+  /** The helper has answered a ping at least once: later starts are warm (files scanned, in the disk cache). */
+  private answeredOnce = false;
   /** Spawns so far (tests and the result's notes). */
   starts = 0;
 
@@ -288,22 +306,29 @@ export class SegmentWorker {
    * final line can be ok:false (the helper's error code): that resolves too. Rejects only when the worker cannot run
    * it (SegmentWorkerError).
    */
-  async request(cmd: string, payload: Record<string, unknown> = {}, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void): Promise<WorkerMessage> {
+  async request(cmd: string, payload: Record<string, unknown> = {}, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void, opts: RequestOptions = {}): Promise<WorkerMessage> {
     await this.start();
     const id = `w${++this.seq}`;
     return new Promise<WorkerMessage>((resolve, reject) => {
       const line = JSON.stringify({ ...payload, id, cmd });
       const p: Pending = { id, line, onEvent, resolve, reject, retried: false, cancelled: false };
       if (typeof payload.frames_dir === "string") p.framesDir = payload.frames_dir;
+      if (typeof opts.timeoutMs === "number" && opts.timeoutMs > 0) p.timeoutMs = opts.timeoutMs;
       this.pending.set(id, p);
-      this.send(line);
+      // The helper went away between its start and now (its exit found nothing to resend): fail, never wait for ever.
+      if (!this.send(line)) {
+        this.pending.delete(id);
+        reject(this.stopping ? new SegmentWorkerError("stopped", "The segmentation helper was stopped.") : new SegmentWorkerError("worker_crashed", `The segmentation helper is not running, so the request could not be sent.${this.tailNote()}`));
+        return;
+      }
+      this.armDeadline(p);
       onSent?.(id);
     });
   }
 
   /** Runs a segment job: resolves with its final line. `onSent` gets the request id (what `cancel` takes). */
-  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void): Promise<WorkerMessage> {
-    return this.request("segment", job, onEvent, onSent);
+  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (requestId: string) => void, opts?: RequestOptions): Promise<WorkerMessage> {
+    return this.request("segment", job, onEvent, onSent, opts);
   }
 
   /**
@@ -375,6 +400,9 @@ export class SegmentWorker {
   private async launch(): Promise<ProbeInfo> {
     const spawnFn = this.o.spawn ?? childProcess.spawn;
     const args = [...(this.o.pythonArgs ?? ["-I"]), this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
+    // The first start of a session (or after an install) is cold: Python imports torch while antivirus scans its DLLs.
+    const cold = !this.answeredOnce || this.invalidated;
+    const startMs = cold ? (this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS) : (this.o.startTimeoutMs ?? 120000);
     const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
     this.announcedExit = null;
     this.buf = "";
@@ -421,9 +449,9 @@ export class SegmentWorker {
       const p: Pending = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve, reject, retried: true, cancelled: false, ping: true };
       p.timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round((this.o.startTimeoutMs ?? 120000) / 1000)} s.${this.tailNote()}`));
+        reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round(startMs / 1000)} s.${this.tailNote()}`));
         this.kill(child);
-      }, this.o.startTimeoutMs ?? 120000);
+      }, startMs);
       this.pending.set(id, p);
       this.send(p.line);
     });
@@ -433,17 +461,36 @@ export class SegmentWorker {
       throw new SegmentWorkerError("runtime_broken", `${reply.message ?? "The helper's Python cannot run it"}${reply.error ? ` (${reply.error})` : ""}.`);
     }
     this.probe = reply;
+    this.answeredOnce = true;
     return reply;
   }
 
-  private send(line: string): void {
+  /** False when there is no helper to write to (nothing was sent). A write that fails is left to the exit handler. */
+  private send(line: string): boolean {
     const c = this.child;
-    if (!c || !c.stdin || c.stdin.destroyed) return;
+    if (!c || !c.stdin || c.stdin.destroyed) return false;
     try {
       c.stdin.write(`${line}\n`);
     } catch {
       // the exit handler takes it from here
     }
+    return true;
+  }
+
+  /** Starts the request's deadline (when it has one). On expiry the helper is killed, since a hung call never answers. */
+  private armDeadline(p: Pending): void {
+    if (p.deadline) clearTimeout(p.deadline);
+    if (!p.timeoutMs) return;
+    p.deadline = setTimeout(() => {
+      p.deadline = undefined;
+      if (this.pending.get(p.id) !== p) return;
+      // Out of `pending` first: the exit handler must not send it again.
+      this.pending.delete(p.id);
+      const c = this.child;
+      p.reject(new SegmentWorkerError("worker_timeout", `The segmentation helper did not finish the request within ${Math.max(1, Math.round((p.timeoutMs ?? 0) / 60000))} min (a hung GPU call?). It was stopped; the next call starts it again.${this.tailNote()}`));
+      this.o.log?.("warn", `segment helper request ${p.id} timed out after ${p.timeoutMs} ms: killing it`);
+      if (c) this.kill(c);
+    }, p.timeoutMs);
   }
 
   private kill(c: childProcess.ChildProcess): void {
@@ -486,6 +533,7 @@ export class SegmentWorker {
       if (typeof m.ok === "boolean") {
         this.pending.delete(p.id);
         if (p.timer) clearTimeout(p.timer);
+        if (p.deadline) clearTimeout(p.deadline);
         p.resolve(m);
       }
     }
@@ -506,6 +554,7 @@ export class SegmentWorker {
     for (const p of [...this.pending.values()]) {
       this.pending.delete(p.id);
       if (p.timer) clearTimeout(p.timer);
+      if (p.deadline) clearTimeout(p.deadline);
       p.reject(new SegmentWorkerError("spawn_failed", `The segmentation helper could not be started with ${this.python}.`));
     }
   }
@@ -527,6 +576,7 @@ export class SegmentWorker {
     for (const p of left) {
       this.pending.delete(p.id);
       if (p.timer) clearTimeout(p.timer);
+      if (p.deadline) clearTimeout(p.deadline);
       if (p.ping) {
         p.reject(
           this.stopping
@@ -555,6 +605,7 @@ export class SegmentWorker {
           else {
             this.pending.set(p.id, p);
             this.send(p.line);
+            this.armDeadline(p);
           }
         })
         .catch((err: Error) => {

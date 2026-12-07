@@ -115,7 +115,8 @@ export interface PlanSettings {
 /**
  * The segmentation helper (ae_segment, server/src/segment/): which Python runs it, where its files live, which model.
  * Null is the default for each. Set by hand in settings.json: ae_segment_setup installs into `root` and only reads
- * the others. ae_segment and ae_segment_setup read the file again when it changed.
+ * the others. `allow_install` is the person's consent to the download and no tool changes it: they set it in the
+ * panel's settings menu ("Allow segmentation install") or by hand. ae_segment and ae_segment_setup read the file again when it changed.
  */
 export interface SegmentSettings {
   /** Absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow. Null: the managed one. */
@@ -124,6 +125,8 @@ export interface SegmentSettings {
   root: string | null;
   /** tiny, small, base-plus, large or a Hugging Face repo id. Null: DEFAULT_SEGMENT_MODEL (large, on every device). */
   model: string | null;
+  /** Whether ae_segment_setup may install (0.6 to about 5 GB). Off by default; only a person switches it on. */
+  allow_install: boolean;
 }
 
 /** The SAM 2.1 sizes the helper knows by name; anything else must be a Hugging Face repo id ("owner/name"). */
@@ -157,7 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   taste: { preferred_ease: null, allow_linear_non_motion: false, avoid_overshoot: false, notes: "" },
   asset_watch: { enabled: false, since: null, recursive: true, sequences: true },
   plan: { ask_first: false },
-  segment: { python: null, root: null, model: null },
+  segment: { python: null, root: null, model: null, allow_install: false },
 };
 
 export function defaultSettingsFilePath(): string {
@@ -250,8 +253,19 @@ export class SettingsStore {
     return true;
   }
 
+  /**
+   * The panel's "Allow segmentation install" menu item. Only the panel (panel-entry.ts setAllowSegmentInstall) calls
+   * this; no tool does, so an agent cannot give itself the consent.
+   */
+  setSegmentAllowInstall(on: boolean): Settings {
+    this.refreshIfChanged();
+    this.settings = { ...this.settings, segment: { ...this.settings.segment, allow_install: on === true } };
+    this.saveToDisk();
+    return this.get();
+  }
+
   /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
-  updateSegment(patch: Partial<SegmentSettings>): Settings {
+  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install">>): Settings {
     this.refreshIfChanged();
     const next = { ...this.settings.segment };
     if (patch.python !== undefined) {
@@ -378,6 +392,7 @@ export class SettingsStore {
       if (absolutePath(sg.python)) next.segment.python = sg.python;
       if (absolutePath(sg.root)) next.segment.root = sg.root;
       if (isSegmentModel(sg.model)) next.segment.model = sg.model;
+      if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
     }
     this.settings = next;
     this.loadErrorText = null;

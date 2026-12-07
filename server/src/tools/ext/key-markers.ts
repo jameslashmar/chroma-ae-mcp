@@ -387,7 +387,7 @@ export function measureKeyMarkers(
       reasons?.push(`marker ${i}: ${wide.cut && wide.mass === 0 ? "out of the frame" : `too little dark (${(wide.mass / expect).toFixed(2)} of its own)`}`);
       return null;
     }
-    const own = (mk.radius * grow + smearPx[i] + 8 * scale) * scale;
+    const own = (mk.radius * grow + smearPx[i] + 8) * scale;
     let m = discCentroid(img, ws, wide.at, own);
     m = discCentroid(img, ws, m.at, own);
     const why = m.cut

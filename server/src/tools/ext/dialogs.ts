@@ -11,7 +11,7 @@ import { powershellExe } from "../../win-exe.js";
 
 export const JAY_DIALOG_RULES =
   "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). " +
-  "(2) Answer ONLY dialogs that our own operation caused (caused_by_op is non-null), unless the user gave an explicit user_instruction. " +
+  "(2) Answer ONLY dialogs first seen while one of our operations was running (caused_by_op is non-null; that says an operation was in flight, not that it raised the dialog, so a popup the user raised at the same moment looks the same: read what it says first), unless the user gave an explicit user_instruction. " +
   "(3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert, in any of After Effects' languages) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
 
 export const DESTRUCTIVE_BUTTON_PATTERN =
@@ -55,6 +55,42 @@ function skeleton(s: string): string {
 }
 
 const DESTRUCTIVE_SKELETONS = DESTRUCTIVE_STEMS.map(skeleton);
+
+/**
+ * A body that asks about saving, or about changes ("Do you want to save changes before closing?"), in the languages
+ * of DESTRUCTIVE_STEMS. English is matched on words (so "Project was saved." is not a question); the other languages
+ * on stems inside the body's skeleton. A stem can match a statement there too: that only asks for the flags.
+ */
+const SAVE_QUESTION_ENGLISH = /\b(save|unsaved|changes)\b/i;
+const SAVE_QUESTION_STEMS = [
+  "speicher", "sichern", "anderungen", "enregistr", "modifications", "guardar", "cambios", "salva", "modifiche", "salvar", "alteracoes", "mudancas",
+  "сохран", "изменени", "保存", "変更", "저장", "변경", "儲存", "更改", "变更", "變更",
+].map(skeleton);
+
+/** Cancel and Close as After Effects' UI languages write them (by labelKey): the only answers that keep both the file and the work. */
+const CANCEL_OR_CLOSE_LABELS = new Set(
+  [
+    "cancel", "close", "abbrechen", "schließen", "schliessen", "annuler", "fermer", "cancelar", "cerrar", "annulla", "chiudi", "fechar",
+    "отмена", "закрыть", "キャンセル", "閉じる", "취소", "닫기", "取消", "关闭", "關閉",
+  ].map(labelKey)
+);
+
+/** True when the dialog text asks about saving or changes. */
+export function isSaveQuestion(text: string): boolean {
+  const t = text ?? "";
+  if (SAVE_QUESTION_ENGLISH.test(t)) return true;
+  const s = skeleton(t);
+  return s !== "" && SAVE_QUESTION_STEMS.some((w) => s.includes(w));
+}
+
+/**
+ * On a dialog with several buttons that asks about saving or changes, every answer except Cancel and Close decides
+ * whether work is saved or discarded (Yes saves over the file, No discards): destructive, whatever the label says.
+ */
+export function isSaveQuestionAnswer(text: string, buttonName: string): boolean {
+  if (CANCEL_OR_CLOSE_LABELS.has(labelKey(buttonName))) return false;
+  return isSaveQuestion(text);
+}
 
 export const DIALOG_EXEC_TIMEOUT_MS = 15_000;
 export const MAX_DIALOG_TEXT_CHARS = 4_000;
@@ -1308,23 +1344,36 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
     };
   }
 
-  // A dialog with real buttons (UI Automation, or macOS): OK / Yes / Continue on text about replacing or losing something needs
-  // both destructive flags, as on a painted dialog (which has its own gate below, after the fresh read). A lone OK is harmless.
+  // A dialog with real buttons (UI Automation, or macOS): the same destructive checks as a painted dialog (which has its
+  // own gate below, after the fresh read): the label asked for and the labels it can mean (as listed, by key and by
+  // skeleton), a body about replacing or losing something (OK / Yes / Continue), a body asking about saving or changes
+  // (everything but Cancel / Close), and a label that is not OK, Yes, Continue, Cancel, No or Close needs the user's pick.
+  // A lone OK is harmless.
   if (!(meta?.painted || meta?.shown?.painted)) {
-    const buttonCount = meta?.buttons ? meta.buttons.split("|").length : 0;
-    if (
-      buttonCount > 1 &&
-      OK_LIKE.test(labelKey(args.button)) &&
-      DESTRUCTIVE_BODY_PATTERN.test(meta?.text ?? "") &&
-      !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
-    ) {
-      return {
-        ok: false,
-        error: "refused_destructive_dialog",
-        message: `"${args.button}" was NOT pressed: the text of this dialog talks about replacing, overwriting, deleting, discarding, removing, erasing or losing something, so OK or Yes on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`,
-        handle: args.handle,
-        button: args.button,
-      };
+    const listed = meta?.buttons ? meta.buttons.split("|") : [];
+    const flagged = args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0;
+    const wantKey = labelKey(args.button);
+    const wantSkel = skeleton(args.button);
+    const candidates = [args.button, ...listed.filter((n) => labelKey(n) === wantKey || n.toLowerCase() === args.button.toLowerCase() || (wantSkel !== "" && skeleton(n) === wantSkel))];
+    const many = listed.length > 1;
+    const refuseDialog = (message: string, error = "refused_destructive_dialog") => ({
+      ok: false,
+      error,
+      message: `"${args.button}" was NOT pressed: ${message}`,
+      handle: args.handle,
+      button: args.button,
+    });
+    if (candidates.some(isDestructiveButton) && !flagged) {
+      return refuseDialog(`its label reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`, "refused_destructive_button");
+    }
+    if (many && OK_LIKE.test(wantKey) && DESTRUCTIVE_BODY_PATTERN.test(meta?.text ?? "") && !flagged) {
+      return refuseDialog("the text of this dialog talks about replacing, overwriting, deleting, discarding, removing, erasing or losing something, so OK or Yes on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
+    }
+    if (many && candidates.some((n) => isSaveQuestionAnswer(meta?.text ?? "", n)) && !flagged) {
+      return refuseDialog("the text of this dialog asks about saving or about changes, so every answer except Cancel and Close saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
+    }
+    if (many && !KNOWN_ANSWER.test(wantKey) && (args.user_instruction ?? "").trim().length === 0) {
+      return refuseDialog(`only OK, Yes, Continue, Cancel, No and Close are pressed without the user. "${args.button}" (another button, or the same words in another language) is pressed only with a user_instruction quoting the user's pick: ask the user which button.`, "refused_unverified_button");
     }
   }
   let parsed: Ps1RespondOutput | Record<string, unknown>;
@@ -1394,6 +1443,15 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
                 refuse(
                   "refused_destructive_button",
                   `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
+                );
+              } else if (
+                (d.buttons.length > 1 || d.other_pill_unread === true) &&
+                [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(d.text, n)) &&
+                !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
+              ) {
+                refuse(
+                  "refused_destructive_dialog",
+                  `the text of this dialog asks about saving or about changes, so every answer except Cancel and Close ("${d.buttons[decision.index].name}" included) saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
                 // Its meaning cannot be checked here (another button, the same words in another language, a misread label): the user picks it.

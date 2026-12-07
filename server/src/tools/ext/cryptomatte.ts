@@ -72,9 +72,9 @@ export const AeCryptomatteSelectSchema = z.object({
   cryptomatte_layer: z
     .string()
     .min(1)
-    .max(MAX_CRYPTO_LAYER_NAME)
+    .max(200)
     .optional()
-    .describe("Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one."),
+    .describe(`Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one. The effect takes at most ${MAX_CRYPTO_LAYER_NAME} UTF-8 bytes (not characters) of layer name.`),
   output: z
     .enum(["matte_only", "matted_rgba", "matted_colors", "colors"])
     .optional()
@@ -265,6 +265,15 @@ export const cryptomatteTools: ToolDefinition<any>[] = [
       if ("ok" in read) return { ...read, applied: false };
       const layer = pickLayer(read.layers, args.cryptomatte_layer);
       if ("ok" in layer) return { ...layer, applied: false };
+      if (Buffer.byteLength(layer.name, "utf8") > MAX_CRYPTO_LAYER_NAME) {
+        return {
+          ok: false,
+          error: "layer_name_too_long",
+          applied: false,
+          message: `The Cryptomatte layer name "${layer.name}" is ${Buffer.byteLength(layer.name, "utf8")} UTF-8 bytes; the Cryptomatte effect takes at most ${MAX_CRYPTO_LAYER_NAME} bytes (a CJK character is 3), so it cannot be selected. Nothing was changed.`,
+          cryptomatte_layers: read.layers.map((x) => x.name),
+        };
+      }
       if (args.replace && !src.effects.some((e) => (args.replace!.index !== undefined ? e.index === args.replace!.index : e.name === args.replace!.name))) {
         return { ok: false, error: "not_cryptomatte", applied: false, message: "`replace` must name a Cryptomatte effect on this layer.", effects: src.effects };
       }

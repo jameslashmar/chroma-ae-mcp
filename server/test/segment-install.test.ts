@@ -570,6 +570,27 @@ describe("install (fake programs, real folders)", () => {
     expect(m.sys.calls.slice(n).filter((c) => !["nvidia-smi", "powershell", "df", "reg"].includes(c.base))).toEqual([]);
   });
 
+  it("a weights hash mismatch deletes that model's downloaded folder, so the helper never loads it", async () => {
+    const m = fakeMachine(home);
+    const layout = rootLayout(root, HOST);
+    const modelDir = path.join(layout.hfHome, "hub", `models--${MODELS.large.repo.replace("/", "--")}`);
+    const snap = path.join(modelDir, "snapshots", MODELS.large.revision);
+    // The fetch is faked, so the bad download is put where huggingface_hub would leave it.
+    const deps = { ...m.deps, checkModel: async () => ({ model: "large" as const, present: true, ok: false, problems: ["model.safetensors: sha256 differs"] }) };
+    const realSpawn = deps.spawn;
+    deps.spawn = ((cmd: string, args: readonly string[], opts: SpawnOptions) => {
+      if (args.includes("fetch")) {
+        fs.mkdirSync(snap, { recursive: true });
+        fs.writeFileSync(path.join(snap, "model.safetensors"), "tampered");
+      }
+      return realSpawn(cmd, args, opts);
+    }) as typeof deps.spawn;
+    const out = await install(root, helper, { deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(out).toMatchObject({ ok: false, error: { code: "weights_mismatch", step: "weights" } });
+    expect(fs.existsSync(modelDir)).toBe(false);
+    expect(fs.readFileSync(layout.log, "utf8")).toMatch(/failed its hashes, deleted/);
+  });
+
   it("a failing step stops the install with the program's last lines, and state.json keeps the error", async () => {
     const m = fakeMachine(home, { pip: { stderr: ["Resolved 45 packages", "error: Hash mismatch for `torch==2.11.0`"], code: 2 } });
     const out = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });

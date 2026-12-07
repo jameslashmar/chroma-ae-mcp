@@ -23,6 +23,8 @@ import {
   medianSample,
   patchTrackKeys,
   patchTrackMode,
+  keepOriginalCopy,
+  originalCopyPath,
   planPickFrames,
   planSetup,
   regionToShape,
@@ -1730,5 +1732,25 @@ describe("cleanplate.jsx", () => {
     expect(s.comp.time).toBe(1.5);
     expect(undo.begun).toBe(0);
     expect(() => A.cleanplateRead({ comp_id: s.comp.id, plate: { name: "Nope" } })).toThrow(/No layer named/);
+  });
+});
+
+describe("keepOriginalCopy", () => {
+  it("replaces a stale hidden original left from a deleted still of the same name with the fresh render's copy", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-orig-"));
+    const still = path.join(dir, "Plate still f4.png");
+    fs.writeFileSync(originalCopyPath(still), "stale original of a deleted still");
+    fs.writeFileSync(still, "fresh render");
+    keepOriginalCopy(still);
+    expect(fs.readFileSync(originalCopyPath(still), "utf8")).toBe("fresh render");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it("leaves no stale original behind when the copy cannot be made", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-orig-"));
+    const still = path.join(dir, "gone.png"); // the still is not there: the copy fails
+    fs.writeFileSync(originalCopyPath(still), "stale");
+    keepOriginalCopy(still);
+    expect(fs.existsSync(originalCopyPath(still))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -10,7 +10,9 @@
  *   setting or the managed venv), the device and GPU, the models present, a running install and its progress, and,
  *   with probe (the default, 1-6 s), what an install would download on this machine, how much and where, or why it
  *   would be refused. probe: false answers from the files only, at once.
- * - install: only with user_confirmed: true (the user agreed in the chat to the size and folder status gave). It runs
+ * - install: only when the person switched the segment.allow_install setting on (the panel's "Allow segmentation
+ *   install" menu item, or settings.json; no tool can) and with user_confirmed: true (the user agreed in the chat to the
+ *   size and folder status gave). With the setting off it refuses, code install_not_allowed. It runs
  *   as a background job: a call waits wait_s and otherwise returns its job_id, as ae_segment does; calling install
  *   while one runs returns that one. Its preflight refuses (unsupported machine, disk space, Windows long paths)
  *   before anything is downloaded. A finished install makes running helpers start again, so ae_segment sees it.
@@ -139,6 +141,19 @@ function sameDir(a: string, b: string): boolean {
     return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r;
   };
   return norm(a) === norm(b);
+}
+
+/** The refusal text when segment.allow_install is off: that it is off, how a person turns it on, what it would download. */
+function notAllowedMessage(settingsPath: string | null, plan: InstallPlan | null): string {
+  const file = settingsPath ?? "settings.json in the server's data folder";
+  const what = plan?.ok
+    ? `An install would download: ${plan.summary}`
+    : "An install downloads a Python runtime, PyTorch and the SAM 2.1 weights (0.6 to about 5 GB, depending on the GPU and the model).";
+  return (
+    `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. ` +
+    `Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file}. ` +
+    `Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`
+  );
 }
 
 function progressView(p: InstallProgress): Record<string, unknown> {
@@ -325,6 +340,8 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       next.push(rt.ok ? `ae_segment runs with ${rt.runtime.python} (${rt.runtime.source === "setting" ? "the segment.python setting" : "this install"}).` : `Installed, but ae_segment cannot run yet: ${rt.missing.join("; ")}.`);
     } else if (plan && !plan.ok && plan.refusal) {
       next.push(`An install would be refused (${plan.refusal.code}): ${plan.refusal.message}`);
+    } else if (plan?.ok && w.seg?.allow_install !== true) {
+      next.push(`Installing is switched off (segment.allow_install is false). ${notAllowedMessage(w.settingsPath, plan)}`);
     } else if (plan?.ok) {
       next.push(
         `To install, ask the user in the chat (never in After Effects), with these figures: ${plan.summary} On a yes in this conversation: ae_segment_setup { action: "install", user_confirmed: true }.`
@@ -361,7 +378,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       last_error: st.last_error,
       ...(st.interrupted ? { interrupted: true } : {}),
       install: plan ? planView(plan) : null,
-      settings: { file: w.settingsPath, python: w.seg?.python ?? null, root: w.seg?.root ?? null, model: w.seg?.model ?? null, ...(w.settingsError ? { error: w.settingsError } : {}) },
+      settings: { file: w.settingsPath, python: w.seg?.python ?? null, root: w.seg?.root ?? null, model: w.seg?.model ?? null, allow_install: w.seg?.allow_install === true, ...(w.settingsError ? { error: w.settingsError } : {}) },
       logs: { install: st.log, worker: workerLogPath(w.root) },
       next,
     };
@@ -387,6 +404,20 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       return { ok: true, tool: TOOL, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running), message: "An install into this folder is already running." };
     }
     const models = (args.models as ModelName[] | undefined) ?? defaultInstallModels(w.seg);
+    // The person's switch comes before everything: user_confirmed is the agent's word, this setting is theirs.
+    if (w.seg?.allow_install !== true) {
+      const plan = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device }).catch(() => null);
+      return {
+        ok: false,
+        tool: TOOL,
+        action: "install",
+        state: "refused",
+        error: "install_not_allowed",
+        folder: w.root,
+        message: notAllowedMessage(w.settingsPath, plan),
+        ...(plan ? { install: planView(plan) } : {}),
+      };
+    }
     if (args.user_confirmed !== true) {
       // The plan's figures, for the question to the user; a plan that would be refused needs no question.
       const plan = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device });
@@ -500,7 +531,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       description:
         "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. " +
         "`status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. " +
-        "`install` ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. " +
+        "`install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. " +
         "It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. " +
         "`cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. " +
         "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",

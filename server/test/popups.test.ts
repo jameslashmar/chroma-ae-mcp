@@ -39,7 +39,7 @@ function client(answer: Record<string, unknown> | null) {
 }
 
 /** A popup center with a scripted list and a respond that closes whatever it is asked to press. */
-function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDeps["clientChannel"] } = {}) {
+function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDeps["clientChannel"]; now?: () => number } = {}) {
   let current: EnrichedDialog[] = [];
   const responded: Array<Record<string, unknown>> = [];
   const shown: number[] = [];
@@ -54,6 +54,7 @@ function rig(opts: { respondResult?: Record<string, unknown>; channel?: PopupDep
       return r;
     },
     clientChannel: opts.channel,
+    ...(opts.now ? { now: opts.now } : {}),
     log: (level, msg) => logs.push(`${level} ${msg}`),
   });
   return {
@@ -361,5 +362,62 @@ describe("popups: the report rides on the agent's next tool result", () => {
     expect(body.popups.pressed_for_you[0]).toMatchObject({ pressed: "OK" });
     const second = await callTool("ae_dialogs", { screenshots: false }, ctx);
     expect(JSON.parse(second.content[0].text).popups).toBeUndefined();
+  });
+});
+
+describe("popups: save questions and unreadable popups", () => {
+  it("a Yes / No / Cancel question about saving changes is never pressed by the watcher, and Yes and No are marked destructive", async () => {
+    const r = rig();
+    const q = dlg({
+      text: "Do you want to save changes before closing?",
+      buttons: [
+        { name: "Yes", automationId: "6", enabled: true },
+        { name: "No", automationId: "7", enabled: true },
+        { name: "Cancel", automationId: "2", enabled: true },
+      ],
+      kind: "question",
+      caused_by_op: "op_9",
+    });
+    expect(popupButtons(q).map((b) => [b.name, b.destructive])).toEqual([["Yes", true], ["No", true], ["Cancel", false]]);
+    r.set([q]);
+    await r.refresh();
+    expect(r.responded).toHaveLength(0);
+    expect(r.center.open()).toHaveLength(1);
+  });
+
+  it("a popup with no readable button raised during an operation is reported as unreadable, nothing is pressed, and it is not stuck once it reads", async () => {
+    let t = 1_000_000;
+    const r = rig({ now: () => t });
+    r.set([dlg({ buttons: [], text: "Something went wrong while", caused_by_op: "op_5", kind: "question" })]);
+    await r.refresh();
+    expect(r.responded).toHaveLength(0);
+    // Just appeared: may be a progress window, not told yet.
+    expect(r.center.takeReport()).toBeNull();
+    t += 5000;
+    await r.refresh();
+    const rep = r.center.takeReport() as any;
+    expect(rep.open).toHaveLength(1);
+    expect(rep.open[0]).toMatchObject({ unreadable: true, buttons: [], caused_by_us: true });
+    expect(rep.open[0].said).toContain("Something went wrong");
+    expect(rep.next).toContain("ae_dialogs");
+    // Its buttons read on the next refresh: the record is replaced by a normal popup, not reported as closed.
+    r.set([dlg({ buttons: [{ name: "OK", automationId: "2", enabled: true }, { name: "Cancel", automationId: "3", enabled: true }], text: "Something went wrong while saving.", caused_by_op: "op_5", kind: "question" })]);
+    await r.refresh();
+    const rep2 = r.center.takeReport() as any;
+    expect(rep2.closed_in_after_effects).toBeUndefined();
+    expect(rep2.open).toHaveLength(1);
+    expect(rep2.open[0].unreadable).toBeUndefined();
+    expect(rep2.open[0].buttons.map((b: any) => b.name)).toEqual(["OK", "Cancel"]);
+  });
+
+  it("a no-button window that goes away within a moment is still not reported", async () => {
+    let t = 1_000_000;
+    const r = rig({ now: () => t });
+    r.set([dlg({ buttons: [], text: "Saving project", caused_by_op: "op_5" })]);
+    await r.refresh();
+    t += 800;
+    r.set([]);
+    await r.refresh();
+    expect(r.center.takeReport()).toBeNull();
   });
 });

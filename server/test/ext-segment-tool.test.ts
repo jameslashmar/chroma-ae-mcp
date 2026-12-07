@@ -7,10 +7,11 @@ import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import { SegmentJobs } from "../src/segment/jobs.js";
+import { jobDir } from "../src/segment/paths.js";
 import type { RuntimeCheck } from "../src/segment/paths.js";
 import { SegmentWorkerError, type ProbeInfo, type WorkerMessage } from "../src/segment/worker.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { AeSegmentSchema, correctionPassFrames, cpuEstimate, createSegmentTools, fileSafe, freshSegFolder, helperObjects, ourSegFolders, pngSize, segmentMismatches, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
+import { AeSegmentSchema, correctionPassFrames, cpuEstimate, createSegmentTools, earlierRunFolders, fileSafe, freshSegFolder, helperObjects, ourSegFolders, pngSize, requestTimeoutMs, segmentMismatches, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
 
 // The frame folder lives under the data dir: keep it out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-segment-tool-"));
@@ -50,7 +51,13 @@ const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
 class FakeWorker implements SegmentWorkerLike {
   calls: Array<Record<string, any>> = [];
+  /** The options each segment call got (the deadline). */
+  opts: Array<Record<string, any> | undefined> = [];
   cancels: string[] = [];
+  /** A cancel arrives as the helper finishes: the run ends done, not cancelled. */
+  cancelFinishes = false;
+  /** Fails every segment call with this (a hung helper that was killed). */
+  segmentError: Error | null = null;
   probe: ProbeInfo = { ok: true, device: "cuda", default_model: "large", models: { tiny: true, small: false, "base-plus": false, large: true }, hf_home: "X/hf" };
   startError: Error | null = null;
   /** "instant": done at once; "manual": done when release() is called; or a failure to answer. */
@@ -61,8 +68,10 @@ class FakeWorker implements SegmentWorkerLike {
     if (this.startError) throw this.startError;
     return this.probe;
   }
-  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (id: string) => void): Promise<WorkerMessage> {
+  segment(job: Record<string, unknown>, onEvent?: (m: WorkerMessage) => void, onSent?: (id: string) => void, opts?: { timeoutMs?: number }): Promise<WorkerMessage> {
     this.calls.push(job as Record<string, any>);
+    this.opts.push(opts);
+    if (this.segmentError) return Promise.reject(this.segmentError);
     const id = `w${this.calls.length}`;
     onSent?.(id);
     onEvent?.({ id, event: "progress", phase: "forward", done: 1, total: 10 });
@@ -116,7 +125,7 @@ class FakeWorker implements SegmentWorkerLike {
   }
   cancel(id: string): boolean {
     this.cancels.push(id);
-    for (const p of this.pending.splice(0)) p.cancel();
+    for (const p of this.pending.splice(0)) (this.cancelFinishes ? p.done : p.cancel)();
     return true;
   }
   release(): void {
@@ -129,9 +138,9 @@ class FakeWorker implements SegmentWorkerLike {
 interface AeOpts {
   /** '<name> SEG <obj>' layers already in the comp. */
   earlier?: string[];
-  /** segmentFootageIn's answer per folder. */
-  footageIn?: number;
   failApply?: number;
+  /** The write goes through in After Effects but its answer is lost (a timeout): this many times. */
+  lostAnswer?: number;
   workStart?: number;
   workDuration?: number;
   /** The comp's frame rate (default FPS). */
@@ -143,7 +152,7 @@ function fakeAe(projPath: string, opts: AeOpts = {}) {
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(path.join(tmp("q"), "quarantine.json"));
   const ok = (result: unknown) => ({ ok: true, result, durationMs: 1 });
-  const state: { applied: any | null; failsLeft: number } = { applied: null, failsLeft: opts.failApply ?? 0 };
+  const state: { applied: any | null; failsLeft: number; lostLeft: number } = { applied: null, failsLeft: opts.failApply ?? 0, lostLeft: opts.lostAnswer ?? 0 };
   const earlier = opts.earlier ?? [];
   // the comp's layers as patchfitInfo finds hide_layers: an insert that is on, a grade that is off
   const LAYERS = [
@@ -209,6 +218,10 @@ function fakeAe(projPath: string, opts: AeOpts = {}) {
           throw new Error("'Walk SEG hand' is locked.");
         }
         state.applied = args;
+        if (state.lostLeft > 0) {
+          state.lostLeft--;
+          throw new Error("evalScript timed out");
+        }
         return ok({
           layers: args.objects.map((o: any, k: number) => ({ obj: o.obj, id: 500 + k, name: `${args.name} SEG ${o.obj}`, index: k + 1 })),
           sequences: args.objects.map((o: any, k: number) => ({ obj: o.obj, id: 600 + k, name: `${args.name} SEG ${o.obj}`, file: o.first_file, frames: o.frames })),
@@ -218,7 +231,6 @@ function fakeAe(projPath: string, opts: AeOpts = {}) {
           folder: { id: 700, name: "Chroma MCP", created: true },
         });
       }
-      if (fn === "segmentFootageIn") return ok({ counts: args.folders.map(() => opts.footageIn ?? 0) });
       throw new Error(`Unexpected script: ${script}`);
     },
     queue,
@@ -450,10 +462,10 @@ describe("ae_segment", () => {
   it("runs again into a fresh folder and never deletes an earlier one (undo and saved projects may read it)", async () => {
     const p = project();
     const { tool } = setup();
-    const old = freshSegFolder(p.plates, "Walk", "seg_old");
+    const old = freshSegFolder(p.plates, "Walk", "seg_old", { name: "Walk", comp_id: 1 });
     fs.mkdirSync(path.join(old, "hand"));
     fs.writeFileSync(path.join(old, "hand", "Walk_hand_00000.png"), PNG_1x1);
-    const ae = fakeAe(p.aep, { earlier: ["hand"], footageIn: 0 });
+    const ae = fakeAe(p.aep, { earlier: ["hand"] });
     const out = (await tool.handler(argsFor(p.aep, { replace_existing: true }), ae.ctx)) as Out;
     expect(out.ok).toBe(true);
     expect(out.sequence_folder).toBe(path.join(p.plates, "Walk seg 2"));
@@ -515,6 +527,121 @@ describe("ae_segment", () => {
   });
 });
 
+describe("ae_segment review fixes", () => {
+  const cont = (aep: string, jobId: string, extra: Record<string, unknown> = {}) => AeSegmentSchema.parse({ job_id: jobId, wait_s: 10, expect: { project_path: aep }, ...extra });
+
+  it("lists only this comp's earlier runs of this name as folders to delete by hand, never another comp's run or an unmarked one", async () => {
+    const p = project();
+    const { tool } = setup();
+    const mine = freshSegFolder(p.plates, "Walk", "seg_a", { name: "Walk", comp_id: 1 });
+    const otherComp = freshSegFolder(p.plates, "Walk", "seg_b", { name: "Walk", comp_id: 2 });
+    const legacy = freshSegFolder(p.plates, "Walk", "seg_c");
+    const out = (await tool.handler(argsFor(p.aep, { replace_existing: true }), fakeAe(p.aep, { earlier: ["hand"] }).ctx)) as Out;
+    expect(out.ok).toBe(true);
+    const note = out.notes.join(" ");
+    expect(note).toContain(mine);
+    expect(note).not.toContain(otherComp);
+    expect(note).not.toContain(legacy);
+    const current = path.join(p.plates, "Walk seg 4");
+    expect(earlierRunFolders(p.plates, "Walk", { name: "Walk", comp_id: 1 }, current)).toEqual([mine]);
+    expect(earlierRunFolders(p.plates, "Walk", { name: "Walk", comp_id: 2 }, current)).toEqual([otherComp]);
+  });
+
+  it("a retried write takes the continuation's replace_existing, so a name that is in the comp can be replaced on the second try", async () => {
+    const p = project();
+    const { tool } = setup();
+    const ae = fakeAe(p.aep, { failApply: 1 });
+    const out = (await tool.handler(argsFor(p.aep), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, state: "done" });
+    const again = (await tool.handler(cont(p.aep, out.job_id, { replace_existing: true }), ae.ctx)) as Out;
+    expect(again).toMatchObject({ ok: true, state: "written" });
+    expect(ae.state.applied.replace_existing).toBe(true);
+  });
+
+  it("a write whose answer was lost but went through is reported done on the retry, not written twice", async () => {
+    const p = project();
+    const { tool } = setup();
+    const ae = fakeAe(p.aep, { lostAnswer: 1 });
+    const out = (await tool.handler(argsFor(p.aep), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, state: "done" });
+    expect(ae.state.applied).not.toBeNull();
+    const again = (await tool.handler(cont(p.aep, out.job_id), ae.ctx)) as Out;
+    expect(again).toMatchObject({ ok: true, state: "written" });
+    expect(again.write).toMatchObject({ already_applied: true });
+    expect(again.write.receipt.matches).toBe(true);
+    expect(again.objects[0]).toMatchObject({ name: "hand", layer: "Walk SEG hand", layer_id: 500 });
+    expect(ae.fns().filter((f) => f === "segmentApply").length).toBe(1);
+  });
+
+  it("a second waiter on a job never writes after a cancel that arrived as the helper finished", async () => {
+    const p = project();
+    const { worker, tool } = setup();
+    worker.mode = "manual";
+    worker.cancelFinishes = true;
+    const ae = fakeAe(p.aep);
+    const first = (await tool.handler(argsFor(p.aep, { wait_s: 0 }), ae.ctx)) as Out;
+    const waiter = tool.handler(cont(p.aep, first.job_id), ae.ctx) as Promise<Out>;
+    await new Promise((r) => setTimeout(r, 20));
+    const cancel = (await tool.handler(cont(p.aep, first.job_id, { cancel: true, wait_s: 5 }), ae.ctx)) as Out;
+    expect(cancel).toMatchObject({ ok: true, state: "done", written: false });
+    const late = await waiter;
+    expect(late).toMatchObject({ ok: false, error: "cancelled", written: false });
+    expect(ae.state.applied).toBeNull();
+    expect(ae.fns()).not.toContain("segmentApply");
+    expect(fs.existsSync(path.join(p.plates, "Walk seg"))).toBe(false);
+    // asked again later: still not written
+    expect(await tool.handler(cont(p.aep, first.job_id), ae.ctx)).toMatchObject({ ok: false, error: "cancelled" });
+  });
+
+  it("keeps a finished run's job folder when other runs are written (their review sheet is still to be read), and the run stays known", async () => {
+    const p = project();
+    const { worker, tool, root, jobs } = setup();
+    worker.mode = "manual";
+    const ae = fakeAe(p.aep);
+    const first = (await tool.handler(argsFor(p.aep, { wait_s: 0 }), ae.ctx)) as Out;
+    worker.release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(jobs.get(first.job_id)?.state).toBe("done");
+    const mine = jobDir(root, first.job_id);
+    fs.writeFileSync(path.join(mine, "stats.json"), "{}");
+    const old = new Date(Date.now() - 3 * 3600_000);
+    fs.utimesSync(mine, old, old);
+    // more finished jobs than the folders kept: each is written by its own call
+    worker.mode = "instant";
+    for (let k = 0; k < 7; k++) {
+      const other = (await tool.handler(argsFor(p.aep, { name: `Other${k}`, replace_existing: true }), fakeAe(p.aep).ctx)) as Out;
+      expect(other.state).toBe("written");
+    }
+    expect(fs.existsSync(path.join(mine, "stats.json"))).toBe(true);
+    // written now: it is an ordinary finished job, kept by the newest-first rule
+    const written = (await tool.handler(cont(p.aep, first.job_id), ae.ctx)) as Out;
+    expect(written).toMatchObject({ ok: true, state: "written" });
+    expect(jobs.isHeld(first.job_id)).toBe(false);
+  });
+
+  it("gives the helper a deadline from the run's size, and a hung helper that was killed fails the run as worker_timeout", async () => {
+    const p = project();
+    const { worker, tool } = setup();
+    worker.segmentError = new SegmentWorkerError("worker_timeout", "The segmentation helper did not finish the request within 15 min (a hung GPU call?).");
+    const out = (await tool.handler(argsFor(p.aep), fakeAe(p.aep).ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, state: "failed", error: "worker_timeout" });
+    expect(worker.opts[0]?.timeoutMs).toBe(requestTimeoutMs(10, 5, false, "cuda"));
+    expect(fs.existsSync(path.join(p.plates, "Walk seg"))).toBe(false);
+    // a floor, a ceiling, and the CPU's measured time a frame
+    expect(requestTimeoutMs(10, 0, false, "cuda")).toBe(15 * 60_000);
+    expect(requestTimeoutMs(3000, 0, true, "cuda")).toBe(6 * 3600_000);
+    expect(requestTimeoutMs(100, 0, false, "cpu")).toBe(Math.round(100 * 8.9 * 3 * 1000) + 300_000);
+  });
+
+  it("refuses a correction with a box on the frame of another prompt that has one, instead of dropping it", () => {
+    const o = { fps: 10, f0: 0, n: 10, width: 20, height: 20 };
+    const box = { left: 1, top: 1, right: 9, bottom: 9 };
+    expect(() => helperObjects([{ name: "hand", time: 0.5, box, more: [{ time: 0.5, box: { left: 2, top: 2, right: 8, bottom: 8 } }] }], o)).toThrow(/two boxes on the frame at 0\.5 s/);
+    // points on that frame still merge
+    expect(() => helperObjects([{ name: "hand", time: 0.5, box, more: [{ time: 0.5, points: [{ x: 3, y: 3, label: "background" }] }] }], o)).not.toThrow();
+  });
+});
+
 describe("ae_segment schema and helpers", () => {
   it("needs comp_id and prompts for a new run, a prompt per object, unique names, a known model", () => {
     const base = { expect: { project_path: "C:/p.aep" } };
@@ -526,7 +653,9 @@ describe("ae_segment schema and helpers", () => {
     expect(() => AeSegmentSchema.parse({ ...base, cancel: true })).toThrow(/cancel goes with job_id/);
     expect(() => AeSegmentSchema.parse({ ...base, comp_id: 1, prompts: [HAND], start: 2, end: 1 })).toThrow(/end is before start/);
     const ok = AeSegmentSchema.parse({ ...base, comp_id: 1, prompts: [HAND] });
-    expect(ok).toMatchObject({ wait_s: 45, max_seconds: 540, replace_existing: false });
+    // not defaulted: a continuation's own replace_existing is told from none
+    expect(ok).toMatchObject({ wait_s: 45, max_seconds: 540 });
+    expect(ok.replace_existing).toBeUndefined();
     expect(AeSegmentSchema.parse({ ...base, job_id: "seg_x" }).job_id).toBe("seg_x");
   });
 

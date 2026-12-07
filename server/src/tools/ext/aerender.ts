@@ -1049,8 +1049,9 @@ const CEP_LIST_MAX = 30;
 
 /**
  * Ids of the extensions in one CEP manifest that run in After Effects (host AEFT) and start
- * by themselves (a StartOn event of ApplicationActivate or ApplicationInitialized, whatever
- * the spelling or event namespace).
+ * by themselves (a StartOn event of ApplicationActivate, ApplicationInitialized or AppOnline,
+ * whatever the spelling or event namespace). AppOnline: Monogram's extension starts on it, and was
+ * seen running in every After Effects process on PRISM (2026-12-07), Dynamic Link's included.
  */
 export function autostartExtensionIdsFromManifest(xml: string): string[] {
   const text = xml.replace(/<!--[\s\S]*?-->/g, "");
@@ -1074,7 +1075,7 @@ export function autostartExtensionIdsFromManifest(xml: string): string[] {
     if (!hosts.includes("aeft")) continue;
     const startOn = /<StartOn\b[^>]*>([\s\S]*?)<\/StartOn>/i.exec(block);
     if (!startOn) continue;
-    if (/Application(?:Activate|Initiali[sz]ed)/i.test(startOn[1])) ids.push(m[1].trim());
+    if (/Application(?:Activate|Initiali[sz]ed)|\bAppOnline\b/i.test(startOn[1])) ids.push(m[1].trim());
   }
   return ids;
 }

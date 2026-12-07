@@ -964,6 +964,24 @@
     }
     var before = parade.numProperties;
     var layersBefore = c.numLayers;
+    var idsBefore = [];
+    for (var ib = 1; ib <= c.numLayers; ib++) idsBefore.push(c.layer(ib).id);
+    // applyPreset can make a layer of its own (a solid, when nothing is selected): one this call added is taken out
+    // again when the call fails, so a failed selection leaves the comp as it was.
+    function dropNewLayers() {
+      for (var n = c.numLayers; n >= 1; n--) {
+        var x = c.layer(n);
+        var known = false;
+        for (var k = 0; k < idsBefore.length; k++) {
+          if (idsBefore[k] === x.id) known = true;
+        }
+        if (!known) {
+          try {
+            x.remove();
+          } catch (eDrop) {}
+        }
+      }
+    }
     return A.withUndo("Chroma AE MCP: Cryptomatte selection", function () {
       var selected = [];
       var i;
@@ -972,8 +990,11 @@
       }
       for (i = 0; i < selected.length; i++) selected[i].selected = false;
       l.selected = true;
+      var applyErr = null;
       try {
         l.applyPreset(f);
+      } catch (eApply) {
+        applyErr = eApply;
       } finally {
         l.selected = false;
         for (i = 0; i < selected.length; i++) {
@@ -982,38 +1003,47 @@
           } catch (eSel) {}
         }
       }
-      var p2 = effectParade(l);
-      if (p2.numProperties !== before + 1 || p2.property(p2.numProperties).matchName !== CRYPTOMATTE) {
-        while (p2.numProperties > before) {
-          p2.property(p2.numProperties).remove();
-          p2 = effectParade(l);
+      if (applyErr) {
+        dropNewLayers();
+        throw applyErr;
+      }
+      try {
+        var p2 = effectParade(l);
+        if (p2.numProperties !== before + 1 || p2.property(p2.numProperties).matchName !== CRYPTOMATTE) {
+          while (p2.numProperties > before) {
+            p2.property(p2.numProperties).remove();
+            p2 = effectParade(l);
+          }
+          fail("runtime", "The Cryptomatte preset did not add one Cryptomatte effect to \"" + l.name + "\"");
         }
-        fail("runtime", "The Cryptomatte preset did not add one Cryptomatte effect to \"" + l.name + "\"");
+        var fx = p2.property(p2.numProperties);
+        fx.property(CRYPTO_OUTPUT).setValue(output);
+        if (args.name) fx.name = args.name;
+        var at = before + 1;
+        var replaced = null;
+        if (replaceAt > 0) {
+          var oldFx = effectParade(l).property(replaceAt);
+          replaced = { index: replaceAt, name: oldFx.name };
+          oldFx.remove();
+          var p3 = effectParade(l);
+          if (replaceAt < p3.numProperties) p3.property(p3.numProperties).moveTo(replaceAt);
+          at = replaceAt;
+        }
+        var made = effectParade(l).property(at);
+        return {
+          comp_id: c.id,
+          layer_id: l.id,
+          index: at,
+          name: made.name,
+          matchName: made.matchName,
+          output: made.property(CRYPTO_OUTPUT).value,
+          replaced: replaced,
+          layers_added: c.numLayers - layersBefore
+        };
+      } catch (eAfter) {
+        dropNewLayers();
+        throw eAfter;
       }
-      var fx = p2.property(p2.numProperties);
-      fx.property(CRYPTO_OUTPUT).setValue(output);
-      if (args.name) fx.name = args.name;
-      var at = before + 1;
-      var replaced = null;
-      if (replaceAt > 0) {
-        var oldFx = effectParade(l).property(replaceAt);
-        replaced = { index: replaceAt, name: oldFx.name };
-        oldFx.remove();
-        var p3 = effectParade(l);
-        if (replaceAt < p3.numProperties) p3.property(p3.numProperties).moveTo(replaceAt);
-        at = replaceAt;
-      }
-      var made = effectParade(l).property(at);
-      return {
-        comp_id: c.id,
-        layer_id: l.id,
-        index: at,
-        name: made.name,
-        matchName: made.matchName,
-        output: made.property(CRYPTO_OUTPUT).value,
-        replaced: replaced,
-        layers_added: c.numLayers - layersBefore
-      };
     });
   };
 

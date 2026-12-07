@@ -66,7 +66,8 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 
 ## Install and consent
 
-- **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three, as `install.summary`). Then it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag nothing is installed: the answer is `user_confirmation_required`, with the same summary to ask you with. Nothing is ever asked in After Effects or in the panel.
+- **A setting only you can switch on.** `segment.allow_install` is off by default, and while it is off `ae_segment_setup` refuses to install, whatever the agent passes (`state: "refused"`, `error: "install_not_allowed"`, with what it would download and how to turn it on). Turn it on with **Allow segmentation install** in the Chroma AE MCP panel's settings (gear) menu, or by hand with `"segment": { "allow_install": true }` in `settings.json`. No tool can change it: the agent can only tell you where it is. `status` shows it as `settings.allow_install`. Planning (`status`) and `remove` do not need it. Turn it off again after the install if you want the agent unable to download anything.
+- **Nothing is installed until you say yes in the chat.** The agent first tells you what will be downloaded, how much, and where it goes (`status` reports all three, as `install.summary`). Then, with the setting above on, it calls `ae_segment_setup` with `action: "install"` and `user_confirmed: true`. Without that flag nothing is installed: the answer is `user_confirmation_required`, with the same summary to ask you with. Nothing is ever asked in After Effects or in the panel.
 - **Refused before anything is downloaded** when the machine is not supported, the drive has too little free space, or (on Windows) the folder's path is too long ([below](#troubleshooting)). `status` says so in advance (`install.can_install: false` and `install.refusal`).
 - **What install does**, as a background job with steps and percentages. A call waits up to `wait_s` (45 s by default, at most 60) and otherwise answers `state: "running"` with a `job_id`; the agent calls `install` again with that `job_id` to wait and see the step, and `status` shows it too. Calling `install` while one runs returns that one.
   1. Checks the platform, 8 GB of free space on the drive, on Windows the length of the folder's path ([below](#troubleshooting)), and the GPU (through `nvidia-smi`: name, memory, compute capability, driver).
@@ -99,7 +100,14 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 ## Privacy
 
 - **SAM runs on this machine.** Frames, mattes and project data are never uploaded. A run cannot reach the network: the helper runs with Hugging Face's offline mode and its telemetry off (`HF_HUB_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`).
-- **The network is used only to install:** uv and Python from GitHub, the packages from download.pytorch.org and PyPI, the weights from huggingface.co. The requests ask for those files and carry nothing of your work. The SAM 2.1 weights are Apache-2.0 and ungated: no Hugging Face account or token is needed.
+- **The network is used only to install.** The requests ask for pinned files and carry nothing of your work. The hosts, for a firewall allow-list (https, port 443):
+  - **uv:** `github.com`, which redirects the download to GitHub's release-asset hosts (the code follows up to 5 https redirects and checks the file's SHA-256 whatever host serves it; the repo does not name those hosts, so allow what GitHub's release downloads use, `github.com` and `*.githubusercontent.com`).
+  - **Python 3.12:** `releases.astral.sh`, where uv 0.13.12 fetches the pinned python-build-standalone release.
+  - **Packages:** `pypi.org` (index) and `files.pythonhosted.org` (the wheels, PyPI's file host), and on a machine with an NVIDIA GPU or on Linux CPU (the locks with an `--extra-index-url`) `download.pytorch.org` for torch and torchvision. The Mac and Windows-CPU locks use PyPI only.
+  - **Weights:** `huggingface.co`. Hugging Face redirects file downloads to its own CDN hosts, which the repo does not list: if the weights fail behind a firewall that allows only `huggingface.co`, the failure is in `logs/install.log` and the firewall's own log names the host to add.
+  - Nothing else: after the install a run is offline.
+
+  The SAM 2.1 weights are Apache-2.0 and ungated: no Hugging Face account or token is needed.
 - **Frames.** A run's frames go to `seg/jobs/<job id>/frames/` in the data folder. They are deleted as soon as the helper is done with them, whether the run worked, failed or was cancelled. Frames that a run cut short left behind (After Effects closed or crashed during the run) are deleted once they are an hour old, the next time the helper starts or a run is written.
 - **What stays in the data folder.** For each of the last 5 runs, `stats.json` (numbers per frame) and `review.png`, which shows crops of your frames. `logs/worker.log` (rotated at 5 MB) and `logs/install.log` hold the helper's and the install's messages, with file paths that name your projects. Removing the helper deletes all of it.
 - **What goes into your project.** The matte sequences in `Chroma/MCP/<project> plates/<name> seg/`, and the SEG layers. They are the project's files, and they stay when the helper is removed.
@@ -119,9 +127,10 @@ In `settings.json` in the data folder, under `segment`. Null is the default for 
 | `segment.python` | The absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow: a studio's own environment, or a venv you made. It is used instead of the managed one. |
 | `segment.root` | The folder for the weights, the run files and the logs (and the managed Python), instead of `<data dir>/seg`: a drive with more room, or a short path on Windows. `ae_segment_setup` installs there and touches nothing outside it. It refuses a folder that already holds files it did not make, a drive's top folder, a network share and the home folder. |
 | `segment.model` | `tiny`, `small`, `base-plus`, `large`, or a Hugging Face repo id. The default is `large` on every device: a smaller model is faster with rougher edges, so set one only if you want that trade. A call's `model` wins. `ae_segment_setup` installs the size named here (else `large`) unless asked for others. |
+| `segment.allow_install` | `false` by default. While it is false `ae_segment_setup` will not install (`install_not_allowed`). Switched on only by you: the panel's settings menu ("Allow segmentation install") or this file. No tool writes it. |
 
 ```json
-"segment": { "python": "D:\\envs\\sam\\Scripts\\python.exe", "root": "D:\\seg", "model": null }
+"segment": { "python": "D:\\envs\\sam\\Scripts\\python.exe", "root": "D:\\seg", "model": null, "allow_install": false }
 ```
 
 The Python is never looked up on PATH. After Effects started from the Finder does not see a terminal's PATH, and a stray Python on it would be a guess.

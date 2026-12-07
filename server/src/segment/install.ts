@@ -1795,6 +1795,29 @@ async function stepPackages(ctx: Ctx, lockSpec: LockSpec, lockPath: string): Pro
   });
 }
 
+/**
+ * Deletes a model's downloaded folder (blobs, snapshots, refs) after its hashes failed: the helper's model_cached()
+ * only checks that the files exist, so a later run would load the unverified file. Only inside the install root; a
+ * shared HF_HOME outside it is left alone and the log says so.
+ */
+async function discardWeights(ctx: Ctx, spec: ModelSpec): Promise<void> {
+  const { deps, layout } = ctx;
+  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
+  if (!isInside(dir, layout.root, deps.platform)) {
+    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
+`);
+    return;
+  }
+  try {
+    await removeTree(dir, layout.root, deps);
+    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
+`);
+  } catch (e) {
+    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
+`);
+  }
+}
+
 async function stepWeights(ctx: Ctx, helperScript: string, models: ModelName[]): Promise<void> {
   const { deps, layout } = ctx;
   const total = models.reduce((s, m) => s + MODELS[m].bytes, 0);
@@ -1821,7 +1844,10 @@ async function stepWeights(ctx: Ctx, helperScript: string, models: ModelName[]):
       ctx.log(`weights ${m}: already in ${layout.hfHome} at ${spec.revision}, hashes ok\n`);
     }
     const check = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
-    if (!check.ok) throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check.problems.join("; ")}`, "weights");
+    if (!check.ok) {
+      await discardWeights(ctx, spec);
+      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check.problems.join("; ")}`, "weights");
+    }
     await pinMainRef(layout, spec, deps);
     ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
     await saveState(ctx);

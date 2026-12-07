@@ -14,6 +14,9 @@
  *   checks, quoting it as the user's instruction; otherwise the agent's next tool result carries the popup
  *   and the agent asks in the chat. Buttons Claude cannot press without focusing AE (on a popup AE painted
  *   itself, one whose place in its screenshot could not be read) are named, not offered.
+ * - A popup with no readable button (OCR missed the button row) raised during an operation: pressed nowhere, but
+ *   reported as seen and unreadable (its title and text as far as read) with ae_dialogs as the next step. Each
+ *   refresh reads it again; when its buttons read normally it is treated as any other popup, not as stuck.
  * - A popup no call of ours raised (the user's own work, another script or plug-in such as a Cinema 4D
  *   bridge): left to the user. Nobody is asked; the log says it was seen, and the agent hears of it only
  *   while it is still open (it holds up After Effects), with the advice to leave it to the user.
@@ -28,6 +31,7 @@ import { askByElicitation } from "./tools/ext/ask.js";
 import {
   DESTRUCTIVE_BODY_PATTERN,
   isDestructiveButton,
+  isSaveQuestionAnswer,
   labelKey,
   normalizeOcrLabel,
   type DialogWatch,
@@ -68,6 +72,8 @@ export interface PopupRecord {
   /** The popup as it was read when it was shown to the user (ae_dialog_respond compares with it). */
   dialog: EnrichedDialog;
   signature: string;
+  /** Seen with no readable button while an operation of ours ran: nothing is pressed or asked, the agent is told. */
+  unreadable?: boolean;
 }
 
 type ListResult = { ok: true; dialogs: EnrichedDialog[] } | { ok: false; error: string };
@@ -119,7 +125,11 @@ export function popupButtons(d: EnrichedDialog): PopupButton[] {
   const many = d.buttons.length > 1 || d.other_pill_unread === true;
   return d.buttons.map((b) => {
     const name = label(b.name);
-    const destructive = isDestructiveButton(name) || (many && OK_LIKE.test(plain(name)) && DESTRUCTIVE_BODY_PATTERN.test(d.text));
+    const destructive =
+      isDestructiveButton(name) ||
+      (many && OK_LIKE.test(plain(name)) && DESTRUCTIVE_BODY_PATTERN.test(d.text)) ||
+      // A save / changes question: every answer but Cancel and Close saves over a file or discards work.
+      (many && isSaveQuestionAnswer(d.text, name));
     return {
       name,
       ...(b.default ? { default: true } : {}),
@@ -231,8 +241,13 @@ export class PopupCenter {
       const rec = known ? this.records.get(known) : undefined;
       if (rec && rec.signature === sig) continue;
       // Another popup behind the same window: the old one is gone.
-      if (rec && rec.state === "open") this.closed(rec);
-      this.added(d, sig);
+      let seenAt: number | undefined;
+      if (rec && rec.state === "open" && rec.unreadable) {
+        // Read again and different (its buttons read now, or its text moved): the unreadable record is replaced, not closed.
+        this.records.delete(rec.id);
+        seenAt = rec.seen_at;
+      } else if (rec && rec.state === "open") this.closed(rec);
+      this.added(d, sig, seenAt);
     }
     for (const [id, rec] of this.records) {
       if (rec.state !== "open" || rec.pressing || present.has(rec.handle)) continue;
@@ -247,14 +262,16 @@ export class PopupCenter {
     this.prune();
   }
 
-  private added(d: EnrichedDialog, signature: string): void {
+  private added(d: EnrichedDialog, signature: string, firstSeenAt?: number): void {
     const buttons = popupButtons(d);
-    // Only Cancel / Stop, or no button at all while an operation of ours runs: progress, not a question.
-    if (isProgress(buttons) || (buttons.length === 0 && d.caused_by_op !== null)) {
-      // Remembered so it is not looked at again, but neither asked about nor reported.
+    // Only Cancel / Stop: progress, not a question. Remembered so it is not looked at again, but neither asked about nor reported.
+    if (isProgress(buttons)) {
       this.byHandle.set(d.handle, `progress:${d.handle}`);
       return;
     }
+    // No button read while an operation of ours runs: maybe a progress window, maybe a modal whose button row OCR missed.
+    // Nothing is pressed or asked; it is reported (after TRANSIENT_MS, so a passing progress window is not) as unreadable.
+    const unreadable = buttons.length === 0 && d.caused_by_op !== null;
     this.counter += 1;
     const rec: PopupRecord = {
       id: `popup_${this.now().toString(36)}_${this.counter}`,
@@ -264,14 +281,16 @@ export class PopupCenter {
       buttons,
       caused_by_op: d.caused_by_op,
       screenshot: d.screenshot,
-      seen_at: this.now(),
+      seen_at: firstSeenAt ?? this.now(),
       state: "open",
       asked_in: [],
       dialog: d,
       signature,
+      ...(unreadable ? { unreadable: true } : {}),
     };
     this.records.set(rec.id, rec);
     this.byHandle.set(d.handle, rec.id);
+    if (unreadable) return;
     const said = popupSaid(rec.title, rec.text);
     if (d.caused_by_op !== null && isInfo(d, buttons) && buttons[0].pressable) {
       const p = this.press(rec, buttons[0].name, "auto");
@@ -427,6 +446,7 @@ export class PopupCenter {
           handle: r.handle,
           buttons: r.buttons.map((b) => ({ name: b.name, ...(b.default ? { default: true } : {}), ...(b.destructive ? { destructive: true } : {}), ...(b.pressable ? {} : { only_in_after_effects: true }) })),
           caused_by_us: r.caused_by_op !== null,
+          ...(r.unreadable ? { unreadable: true } : {}),
           ...(r.asked_in.length ? { asked_in: r.asked_in } : {}),
           ...(r.problem ? { problem: r.problem } : {}),
         });
@@ -444,6 +464,9 @@ export class PopupCenter {
       }
       if (ours.length < out.open.length) {
         next.push("A popup with caused_by_us false did not come from a Chroma call (the user's own work, or another script or plug-in): leave it to the user and do not ask about it; if it holds up your work, say in a line that After Effects is waiting on it.");
+      }
+      if (out.open.some((o) => (o as { unreadable?: boolean }).unreadable)) {
+        next.push("A popup marked unreadable is open in After Effects but none of its buttons could be read (it may only be a progress window): nothing was pressed. Call ae_dialogs to read it (its screenshot shows it), tell the user what it says, and ask them which button; if it is only progress, wait.");
       }
       const onlyInAe = out.open.some((o) => ((o as { buttons?: Array<{ only_in_after_effects?: boolean }> }).buttons ?? []).some((b) => b.only_in_after_effects));
       if (onlyInAe) next.push("Buttons marked only_in_after_effects cannot be pressed from here: the user clicks them in After Effects.");

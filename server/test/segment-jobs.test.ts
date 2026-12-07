@@ -207,7 +207,7 @@ describe("segment settings", () => {
     const file = path.join(dir, "settings.json");
     expect(new SettingsStore(file).get().segment).toEqual(DEFAULT_SETTINGS.segment);
     fs.writeFileSync(file, JSON.stringify({ segment: { python: "C:/venv/Scripts/python.exe", root: "relative/root", model: "large" } }));
-    expect(new SettingsStore(file).get().segment).toEqual({ python: "C:/venv/Scripts/python.exe", root: null, model: "large" });
+    expect(new SettingsStore(file).get().segment).toEqual({ python: "C:/venv/Scripts/python.exe", root: null, model: "large", allow_install: false });
     fs.writeFileSync(file, JSON.stringify({ segment: { python: 5, model: "not a model" } }));
     expect(new SettingsStore(file).get().segment).toEqual(DEFAULT_SETTINGS.segment);
   });
@@ -216,7 +216,7 @@ describe("segment settings", () => {
     const file = path.join(tmp("set"), "settings.json");
     const s = new SettingsStore(file);
     s.updateSegment({ python: "/opt/venv/bin/python", model: "facebook/sam2.1-hiera-large" });
-    expect(new SettingsStore(file).get().segment).toEqual({ python: "/opt/venv/bin/python", root: null, model: "facebook/sam2.1-hiera-large" });
+    expect(new SettingsStore(file).get().segment).toEqual({ python: "/opt/venv/bin/python", root: null, model: "facebook/sam2.1-hiera-large", allow_install: false });
     expect(() => s.updateSegment({ python: "python" })).toThrow(/absolute/);
     expect(() => s.updateSegment({ root: "seg" })).toThrow(/absolute/);
     expect(() => s.updateSegment({ model: "huge" })).toThrow(/model/);
@@ -225,6 +225,26 @@ describe("segment settings", () => {
     expect(isSegmentModel("base-plus")).toBe(true);
     expect(isSegmentModel("a/b")).toBe(true);
     expect(isSegmentModel("../x")).toBe(false);
+  });
+
+  it("allow_install is off by default, read from the file only as a boolean, and set through its own method", () => {
+    const file = path.join(tmp("set"), "settings.json");
+    expect(DEFAULT_SETTINGS.segment.allow_install).toBe(false);
+    expect(new SettingsStore(file).get().segment.allow_install).toBe(false);
+    for (const bad of ["true", 1, null, {}]) {
+      fs.writeFileSync(file, JSON.stringify({ segment: { allow_install: bad } }));
+      expect(new SettingsStore(file).get().segment.allow_install, JSON.stringify(bad)).toBe(false);
+    }
+    fs.writeFileSync(file, JSON.stringify({ segment: { allow_install: true } }));
+    const s = new SettingsStore(file);
+    expect(s.get().segment.allow_install).toBe(true);
+    // updateSegment (the path of a settings patch) leaves it alone: only setSegmentAllowInstall changes it.
+    s.updateSegment({ model: "tiny", ...({ allow_install: false } as object) });
+    expect(s.get().segment.allow_install).toBe(true);
+    expect(s.setSegmentAllowInstall(false).segment.allow_install).toBe(false);
+    expect(new SettingsStore(file).get().segment).toMatchObject({ model: "tiny", allow_install: false });
+    s.setSegmentAllowInstall(true);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).segment.allow_install).toBe(true);
   });
 
   it("reads the file again after a hand edit, and only then", () => {

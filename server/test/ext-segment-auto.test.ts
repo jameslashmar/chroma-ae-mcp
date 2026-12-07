@@ -15,7 +15,7 @@ import { pointInPolygon } from "../src/tools/ext/occluder-prompts.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
 import { applyH, invertH, type Mat3, type PlanarTrack } from "../src/tools/ext/planar-math.js";
 import { AeSegmentSchema, createSegmentTools, ourSegFolders, type SegmentWorkerLike } from "../src/tools/ext/segment.js";
-import { helperObjectsOf, matteSources, samMaskReader, writeUnionSequence } from "../src/tools/ext/segment-auto.js";
+import { autoResult, helperObjectsOf, matteSources, samMaskReader, writeUnionSequence, type AutoRun } from "../src/tools/ext/segment-auto.js";
 
 // The track store and the frame folder live under the data dir: keep them out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-segment-auto-"));
@@ -495,5 +495,34 @@ describe("the union and SAM's masks", () => {
     // never present
     const none = samMaskReader(matteSources({ ...result, objects: [{ id: 1, first: null, last: null }] } as WorkerMessage, objs, d, "R"), w, h);
     expect(none(1, 1)).toBeNull();
+  });
+});
+
+describe("autoResult lists", () => {
+  it("says how many dropped objects, uncovered parts and corrections there were when it lists only the first eight", () => {
+    const many = <T>(n: number, f: (k: number) => T) => Array.from({ length: n }, (_, k) => f(k));
+    const prompt = (frame: number) => ({ frame, box: [1, 1, 5, 5] as [number, number, number, number], points: [] as Array<[number, number]>, labels: [] as number[] });
+    const auto = {
+      prep: { at: [0, 1], sampleEvery: 1, wanted: 2, refTime: 0, cleanSet: null },
+      times: [0, 1],
+      width: 10,
+      height: 10,
+      notes: [],
+      plan: { objects: [], dropped: many(10, (k) => ({ frames: [k, k + 1], bestFrame: k, area: 200, reason: "more than 6 objects" })), notes: [] },
+      finalPrompts: { objects: [{ id: 1, name: "occluder 1", prompts: many(12, (k) => prompt(k)) }] },
+      coverage: { added: [], uncovered: many(10, (k) => ({ frame: k, area: 100, share: 0.5, nearest: 1, owner: 0 })), checked: 20, covered: 10, notes: [], secondPass: false },
+    } as unknown as AutoRun;
+    const r = autoResult({ name: "x", f0: 0, fps: 10, auto }) as Record<string, any>;
+    expect(r.dropped).toHaveLength(8);
+    expect(r.dropped_total).toBe(10);
+    expect(r.coverage.uncovered).toHaveLength(8);
+    expect(r.coverage).toMatchObject({ uncovered_total: 10, uncovered_truncated: true });
+    expect(r.as_prompts[0].more).toHaveLength(8);
+    expect(r.as_prompts[0]).toMatchObject({ more_total: 11, truncated: true });
+    // short lists carry no marker
+    const short = autoResult({ name: "x", f0: 0, fps: 10, auto: { ...auto, plan: { objects: [], dropped: [], notes: [] }, finalPrompts: { objects: [{ id: 1, name: "o", prompts: [prompt(0)] }] }, coverage: { ...auto.coverage!, uncovered: [] } } as unknown as AutoRun }) as Record<string, any>;
+    expect(short.dropped_total).toBeUndefined();
+    expect(short.coverage.uncovered_truncated).toBeUndefined();
+    expect(short.as_prompts[0].truncated).toBeUndefined();
   });
 });

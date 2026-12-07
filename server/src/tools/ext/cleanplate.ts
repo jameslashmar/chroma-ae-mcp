@@ -1672,11 +1672,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
           throw new PlanarError("refused", `The rendered still is ${png.width}x${png.height} and the comp is ${c.width}x${c.height}: the comp's resolution is not Full. Nothing was imported.`);
         }
         // A copy as rendered, so the reload can tell paint from a shift, a resize or a colour-profile change.
-        try {
-          fs.copyFileSync(stillPath, originalCopyPath(stillPath));
-        } catch {
-          // Without it the reload only skips that check.
-        }
+        keepOriginalCopy(stillPath);
       } catch (err) {
         const temp = (err as { plateTemp?: { copy_id: number; removed: boolean; error?: string } }).plateTemp ?? isolate;
         // No copy was made: nothing was written to the project, so the error goes up as it is.
@@ -1893,6 +1889,26 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
 /** Where the still's copy as rendered is kept, next to it. */
 export function originalCopyPath(stillPath: string): string {
   return path.join(path.dirname(stillPath), `.chroma-original-${path.basename(stillPath)}`);
+}
+
+/**
+ * The still's copy as rendered, beside it. The still is a new file (uniqueStillPath), so a '.chroma-original-<name>' already
+ * there is a stale one from a still of that name the user deleted: it is removed first, then the copy is made with
+ * COPYFILE_EXCL, so the later painted-still check can only ever compare the still with a copy of its own render. When the
+ * copy cannot be made no stale one is left either: the reload then skips that check, as it does without a copy.
+ */
+export function keepOriginalCopy(stillPath: string): void {
+  const copy = originalCopyPath(stillPath);
+  try {
+    fs.rmSync(copy, { force: true });
+    fs.copyFileSync(stillPath, copy, fs.constants.COPYFILE_EXCL);
+  } catch {
+    try {
+      fs.rmSync(copy, { force: true });
+    } catch {
+      // held open: the check may compare against it
+    }
+  }
 }
 
 export interface PaintedCheck {

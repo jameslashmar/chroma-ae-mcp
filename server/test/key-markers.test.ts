@@ -31,7 +31,7 @@ const grow = (q: Vec2[], px: number): Vec2[] => {
  * over `smear` px along x (the average of the cross at that many offsets), in `ink` (dark grey by default), a hand
  * (skin, `handRgb` or light) over the box `hand`.
  */
-function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; ink?: number[]; hand?: [number, number, number, number]; handRgb?: number[] } = {}): RgbaImage {
+function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; ink?: number[]; hand?: [number, number, number, number]; handRgb?: number[]; blobs?: Vec2[] } = {}): RgbaImage {
   const to = o.to ?? [1, 0, 0, 0, 1, 0, 0, 0, 1];
   const back = solveModel("perspective", SCREEN.map((p) => applyH(to, p)!), SCREEN)!.H as Mat3;
   const q = SCREEN.map((p) => applyH(to, p)!);
@@ -47,7 +47,8 @@ function picture(o: { to?: Mat3; marks?: Vec2[]; smear?: number; ink?: number[];
         for (let s = 0; s < steps; s++) {
           const off = steps > 1 ? ((s / (steps - 1)) - 0.5) * (o.smear ?? 0) : 0;
           const r = applyH(back, [x + 0.5 - off, y + 0.5])!;
-          if ((o.marks ?? []).some((m) => (Math.abs(r[0] - m[0]) <= 9 && Math.abs(r[1] - m[1]) <= 2) || (Math.abs(r[1] - m[1]) <= 9 && Math.abs(r[0] - m[0]) <= 2))) dark++;
+          if ((o.blobs ?? []).some((b) => Math.abs(r[0] - b[0]) <= 5 && Math.abs(r[1] - b[1]) <= 5)) dark++;
+          else if ((o.marks ?? []).some((m) => (Math.abs(r[0] - m[0]) <= 9 && Math.abs(r[1] - m[1]) <= 2) || (Math.abs(r[1] - m[1]) <= 9 && Math.abs(r[0] - m[0]) <= 2))) dark++;
         }
         const a = dark / steps;
         const ink = o.ink ?? [20, 20, 20];
@@ -177,5 +178,37 @@ describe("coverKey", () => {
     expect(coverKey(picture({ to }), KEY, shown, 1)).toBeNull();
     const gone: Mat3 = [1, 0, 700, 0, 1, 0, 0, 0, 1];
     expect(coverKey(picture({ to: gone }), KEY, SCREEN.map((p) => applyH(gone, p)!), 1)).toBeNull();
+  });
+});
+
+/** The picture at half its size: each pixel the mean of 2 x 2 (what a render at scale 0.5 gives). */
+function half(img: RgbaImage): RgbaImage {
+  const w = img.width / 2;
+  const h = img.height / 2;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < 4; c++) {
+        let t = 0;
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) t += img.data[((2 * y + dy) * img.width + 2 * x + dx) * 4 + c];
+        data[(y * w + x) * 4 + c] = Math.round(t / 4);
+      }
+  return { width: w, height: h, data };
+}
+
+describe("measureKeyMarkers at scale 0.5", () => {
+  const ref = findKeyMarkers(picture({ marks: MARKS }), KEY, SCREEN, 1);
+  it("looks in the same window, in comp px, as at scale 1 (the 8 px slack was scaled twice)", () => {
+    // A dark blob 12 px off the cross and 26 to 34 px along it: it falls in the cross's own window (its size, 8 px of
+    // slack) and pulls its centroid by the same amount at both scales. With the slack scaled twice the 0.5 window was
+    // 2 px too small in image px: 3 to 5 px off at gap 30 and the cross dropped at gap 34.
+    for (const gap of [26, 30, 34]) {
+      const full = picture({ marks: MARKS, blobs: [[MARKS[1][0] + gap, MARKS[1][1] + 12]] });
+      const a = measureKeyMarkers(full, KEY, 1, ref, SCREEN, SCREEN, ref.map(() => 0), 40);
+      const b = measureKeyMarkers(half(full), KEY, 0.5, ref, SCREEN, SCREEN, ref.map(() => 0), 40);
+      expect(a[1], `gap ${gap}`).not.toBeNull();
+      expect(b[1], `gap ${gap}`).not.toBeNull();
+      expect(Math.abs(dist(a[1]!.at, ref[1].at) - dist(b[1]!.at, ref[1].at)), `gap ${gap}`).toBeLessThan(0.5);
+    }
   });
 });

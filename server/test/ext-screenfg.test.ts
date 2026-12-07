@@ -1309,6 +1309,41 @@ describe("screenfg.jsx", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("a markers re-tune that throws while laying the new sequence keeps the old hold-out; a layer with the user's own comment is not taken for it", () => {
+    const s = fgScene();
+    const { A, G } = s.hostLoad() as any;
+    G.BlendingMode.SILHOUETE_ALPHA = 5226;
+    G.AlphaMode = { STRAIGHT: 1 };
+    const r = A.screenfgApply(buildArgs(s));
+    const parts = { comps: { key: r.comps.key.id, area: r.comps.area.id, wrap: r.comps.wrap.id }, layers: r.layers };
+    const keyComp = s.project.itemByID(r.comps.key.id) as FakeComp;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fg-mk2-"));
+    const first = path.join(dir, "Phone_markers_00000.png");
+    fs.writeFileSync(first, "x");
+    const pm = { first_file: first, fps: 10, start: 0, pixel_aspect: 1, cut: true };
+    const call = () => A.screenfgApply({ comp_id: s.comp.id, mode: "markers", name: "Phone", parts, plain_markers: pm, expect: GUARD });
+    const old = call();
+    const oldSeq = (keyComp.layer(1) as any).source;
+    const items = s.project.numItems;
+    const realAdd = (keyComp as any).layers.add;
+    (keyComp as any).layers.add = () => {
+      throw new Error("add boom");
+    };
+    expect(call).toThrow(/add boom/);
+    (keyComp as any).layers.add = realAdd;
+    // The old layer and its sequence are untouched, and the new sequence the failed call imported is gone again.
+    expect(names(keyComp).filter((n) => n === "Phone MARKERS")).toHaveLength(1);
+    expect(keyComp.layer(1)!.id).toBe(old.layer.id);
+    expect((keyComp.layer(1) as any).source).toBe(oldSeq);
+    expect(s.project.numItems).toBe(items);
+    // A layer of that name with someone else's comment is the user's: it stays, and the new one is laid beside it.
+    (keyComp.layer(1) as any).comment = "the user's hold-out";
+    const again = call();
+    expect(again.replaced).toBe(false);
+    expect(names(keyComp).filter((n) => n === "Phone MARKERS")).toHaveLength(2);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("takes no comp of the user's with a part's name for a part, and remove leaves it", () => {
     const s = fgScene();
     const { A } = s.hostLoad();

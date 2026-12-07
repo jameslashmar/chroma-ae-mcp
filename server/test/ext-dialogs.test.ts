@@ -529,6 +529,56 @@ describe("ext/dialogs tools (Task G5)", () => {
     expect(macCalls.map((c) => c[0])).toEqual(["list"]);
   });
 
+  it("a save / changes question with real buttons: every answer but Cancel and Close needs both flags; an unlisted wording fails closed", async () => {
+    const dlg = (handle: number, text: string, names: string[]) => ({
+      handle,
+      title: "After Effects",
+      class: "#32770",
+      isModal: true,
+      text,
+      buttons: names.map((name, i) => ({ name, automationId: String(i + 1), enabled: true })),
+      checkboxes: [],
+      boundingRect: { x: 10, y: 10, width: 300, height: 120 },
+    });
+    const calls: string[][] = [];
+    const dialogs = [
+      dlg(8101, "Do you want to save changes before closing?", ["Yes", "No", "Cancel"]),
+      dlg(8102, "Möchten Sie die Änderungen speichern?", ["Ja", "Nein", "Abbrechen"]),
+      dlg(8103, "Apply the setting?", ["Apply", "Cancel"]),
+    ];
+    setDialogsTestOverrides({
+      platform: "win32",
+      dialogsDir: tempDialogsDir,
+      ps1Runner: async (args) => {
+        calls.push(args);
+        if (args.includes("list")) return JSON.stringify({ ok: true, ae_pid: 5000, dialogs });
+        return JSON.stringify({ ok: true, handle: Number(args[args.indexOf("-Handle") + 1]), pressed: args[args.indexOf("-Button") + 1], checked: null, closed: true });
+      },
+    });
+    noteOpStarted("op_save_q");
+    await getTool("ae_dialogs").handler({ screenshots: false }, fakeCtx);
+    const respond = getTool("ae_dialog_respond");
+    const jay = { reason: "r", user_instruction: "Jay: dismiss it" };
+    for (const [handle, button] of [[8101, "No"], [8101, "Yes"], [8102, "Nein"], [8102, "Ja"]] as const) {
+      const res: any = await respond.handler({ handle, button, ...jay }, fakeCtx);
+      expect(res, `${handle} ${button}`).toMatchObject({ ok: false });
+      expect(["refused_destructive_dialog", "refused_destructive_button"]).toContain(res.error);
+    }
+    expect(calls.some((a) => a.includes("respond"))).toBe(false);
+    // The user's explicit pick and both flags: pressed. Cancel / Abbrechen need no flags.
+    const both: any = await respond.handler({ handle: 8101, button: "No", ...jay, allow_destructive: true }, fakeCtx);
+    expect(both.ok).toBe(true);
+    dialogs.shift(); // 8101 is closed: 8102 is the topmost
+    const cancel: any = await respond.handler({ handle: 8102, button: "Abbrechen", ...jay }, fakeCtx);
+    expect(cancel.ok).toBe(true);
+    // An unlisted wording is not pressed without the user's pick (as on a painted dialog), and is with it.
+    dialogs.shift();
+    const bare: any = await respond.handler({ handle: 8103, button: "Apply", reason: "r" }, fakeCtx);
+    expect(bare).toMatchObject({ ok: false, error: "refused_unverified_button" });
+    const picked: any = await respond.handler({ handle: 8103, button: "Apply", ...jay }, fakeCtx);
+    expect(picked.ok).toBe(true);
+  });
+
   it("a dialog with real buttons is answered only when it is the topmost one", async () => {
     const dlg = (handle: number, title: string) => ({
       handle,
@@ -1143,6 +1193,26 @@ describe("ae_dialogs / ae_dialog_respond on AE-painted dialogs (OCR boxes and sc
     install(() => listed(dlg(savedBody)));
     await listOwn("op_r3");
     expect((await answer("OK")).ok).toBe(true);
+  });
+
+  it("Yes / No / Cancel asking to save changes: Yes and No need both destructive flags, Cancel does not (painted)", async () => {
+    const body = [line(word("Do", 40, 60, 24), word("you", 70, 60, 30), word("want", 106, 60, 40), word("to", 152, 60, 20), word("save", 178, 60, 40), word("changes?", 224, 60, 70))];
+    const fixture = (): Fixture => ({
+      rect: "0,0,480,300",
+      lines: [...body, line(word("Yes", 150, 250, 26), word("No", 240, 250, 18), word("Cancel", 330, 250, 40))],
+      pills: [{ cx: 163, cy: 257, w: 70, ring: true }, { cx: 249, cy: 257, w: 70 }, { cx: 350, cy: 257, w: 80 }],
+    });
+    install(() => listed(fixture()));
+    await listOwn("op_sv1");
+    for (const button of ["No", "Yes"]) {
+      expect(await answer(button, { user_instruction: "Jay: go on" })).toMatchObject({ ok: false, error: "refused_destructive_dialog" });
+      expect(await answer(button, { allow_destructive: true })).toMatchObject({ ok: false, error: "refused_destructive_dialog" });
+    }
+    expect(respondCalls()).toHaveLength(0);
+    expect(await answer("Cancel")).toMatchObject({ ok: true });
+    install(() => listed(fixture()));
+    await listOwn("op_sv2");
+    expect((await answer("No", { allow_destructive: true, user_instruction: "Jay: do not save it" })).ok).toBe(true);
   });
 
   it("No next to a Cancel is clicked (Escape would answer Cancel); Cancel itself still goes as Escape", async () => {

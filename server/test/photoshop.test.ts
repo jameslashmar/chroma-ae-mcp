@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vm from "node:vm";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AePhotoshopFillSchema, fillMask, fillScript, photoshopTools } from "../src/tools/ext/photoshop.js";
+import { AePhotoshopFillSchema, backUpStill, fillMask, fillScript, growSelection, photoshopTools } from "../src/tools/ext/photoshop.js";
 
 // While a test sets `hook.run`, the handler's processes (reg or mdfind to find Photoshop, then PowerShell's COM call
 // or osascript) go to it instead, and a fake Photoshop runs the script they name.
@@ -350,5 +350,76 @@ describe("ae_photoshop_fill round trip (a fake Photoshop runs the script)", () =
       "-e",
       "end timeout",
     ]);
+  });
+});
+
+describe("growSelection (exact distance transform)", () => {
+  // The old implementation: a disc of offsets stamped on every selected pixel.
+  const stamp = (sel: Uint8Array, w: number, h: number, g: number) => {
+    const offs: Array<[number, number]> = [];
+    for (let dy = -g; dy <= g; dy++) for (let dx = -g; dx <= g; dx++) if (dx * dx + dy * dy <= g * g) offs.push([dx, dy]);
+    const m = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        if (!sel[y * w + x]) continue;
+        for (const [dx, dy] of offs) {
+          const X = x + dx;
+          const Y = y + dy;
+          if (X >= 0 && Y >= 0 && X < w && Y < h) m[Y * w + X] = 1;
+        }
+      }
+    return m;
+  };
+  it("matches the disc-offset result for every pixel on random masks and radii", () => {
+    let seed = 12345;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    for (let t = 0; t < 60; t++) {
+      const w = 1 + Math.floor(rnd() * 40);
+      const h = 1 + Math.floor(rnd() * 40);
+      const density = [0.002, 0.02, 0.2, 0.7][t % 4];
+      const sel = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) sel[i] = rnd() < density ? 1 : 0;
+      const g = 1 + Math.floor(rnd() * 12);
+      expect(Array.from(growSelection(sel, w, h, g))).toEqual(Array.from(stamp(sel, w, h, g)));
+    }
+  });
+  it("an empty selection stays empty, and a large grow on a large mask is fast", () => {
+    expect(growSelection(new Uint8Array(25), 5, 5, 3).every((v) => v === 0)).toBe(true);
+    const sel = new Uint8Array(1000 * 1000);
+    for (let y = 300; y < 700; y++) for (let x = 300; x < 700; x++) sel[y * 1000 + x] = 1;
+    const t0 = Date.now();
+    growSelection(sel, 1000, 1000, 60);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe("backUpStill", () => {
+  const mk = (n = "x.png") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ps-bk-"));
+    return path.join(dir, n);
+  };
+  it("keeps the first backup when the still is unchanged, and never overwrites a differing one", () => {
+    const f = mk();
+    fs.writeFileSync(f, "one");
+    const b1 = backUpStill(f);
+    expect(b1).toBe(f.replace(/\.png$/, ".before_fill.png"));
+    expect(backUpStill(f)).toBe(b1); // same bytes: no second copy
+    fs.writeFileSync(f, "two"); // the still re-rendered at the same path
+    const b2 = backUpStill(f);
+    expect(b2).toBe(f.replace(/\.png$/, ".before_fill-2.png"));
+    expect(fs.readFileSync(b1, "utf8")).toBe("one");
+    expect(fs.readFileSync(b2, "utf8")).toBe("two");
+    fs.writeFileSync(f, "three");
+    expect(backUpStill(f)).toBe(f.replace(/\.png$/, ".before_fill-3.png"));
+  });
+  it("leaves a user's own x.before_fill.png alone", () => {
+    const f = mk();
+    fs.writeFileSync(f, "still");
+    const own = f.replace(/\.png$/, ".before_fill.png");
+    fs.writeFileSync(own, "users own file");
+    const b = backUpStill(f);
+    expect(b).not.toBe(own);
+    expect(fs.readFileSync(own, "utf8")).toBe("users own file");
+    expect(fs.readFileSync(b, "utf8")).toBe("still");
   });
 });

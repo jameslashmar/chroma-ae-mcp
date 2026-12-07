@@ -338,3 +338,20 @@ describe("ae_cryptomatte_select", () => {
     expect(await tool("ae_cryptomatte_select").handler({ ...base, select: ["BG"], replace: { index: 1 }, expect: { project_path: "<unsaved>" } }, again.ctx)).toMatchObject({ ok: false, error: "not_cryptomatte" });
   });
 });
+
+describe("layer name length is in UTF-8 bytes", () => {
+  it("refuses a 22-character CJK layer name (66 bytes) with a structured refusal, not a thrown Error", async () => {
+    const dir = tempDir();
+    const exr = path.join(dir, "a.exr");
+    const long = "\u7ed3".repeat(22);
+    writeExr(exr, [{ key: "aaaaaaa", name: long, names: NAMES }]);
+    const { ctx, calls } = fakeAe({ cryptomatteSource: [source(exr)] });
+    const out = await tool("ae_cryptomatte_select").handler({ ...base, select: ["screen"], expect: { project_path: "<unsaved>" } }, ctx);
+    expect(out).toMatchObject({ ok: false, error: "layer_name_too_long", applied: false });
+    expect(calls.map((c) => c.fn)).toEqual(["cryptomatteSource"]);
+  });
+  it("the schema takes a 21-character CJK name (63 bytes) and does not cap by characters", () => {
+    const schema = tool("ae_cryptomatte_select").schema as any;
+    expect(schema.safeParse({ ...base, select: ["a"], expect: { project_path: "x" }, cryptomatte_layer: "\u7ed3".repeat(21) }).success).toBe(true);
+  });
+});
