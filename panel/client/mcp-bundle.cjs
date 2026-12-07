@@ -264,10 +264,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path68) {
-  if (!path68)
+function getElementAtPath(obj, path70) {
+  if (!path70)
     return obj;
-  return path68.reduce((acc, key) => acc?.[key], obj);
+  return path70.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -526,11 +526,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path68, issues) {
+function prefixIssues(path70, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path68);
+    iss.path.unshift(path70);
     return iss;
   });
 }
@@ -1063,16 +1063,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path68 = []) => {
+  const processError = (error63, path70 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path68, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path70, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path68, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path70, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path68, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path70, ...issue2.path]);
       } else {
-        const fullpath = [...path68, ...issue2.path];
+        const fullpath = [...path70, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1111,17 +1111,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path68 = []) => {
+  const processError = (error63, path70 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path68, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path70, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path68, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path70, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path68, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path70, ...issue2.path]);
       } else {
-        const fullpath = [...path68, ...issue2.path];
+        const fullpath = [...path70, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1160,8 +1160,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path68 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path68) {
+  const path70 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path70) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -4579,7 +4579,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve9) {
+function isRecursive(inst, stack, resolve10) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -4589,7 +4589,7 @@ function isRecursive(inst, stack, resolve9) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve9);
+      const answer = isRecursive(child, stack, resolve10);
       if (answer > result)
         result = answer;
     }
@@ -4600,7 +4600,7 @@ function isRecursive(inst, stack, resolve9) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve9) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve10) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -4664,7 +4664,7 @@ function isRecursive(inst, stack, resolve9) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve9 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve10 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -16148,8 +16148,8 @@ var init_to_json_schema = __esm({
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list2 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list2)
+  const list3 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list3)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -19193,13 +19193,13 @@ function resolveRef(ref3, ctx) {
   if (!ref3.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path68 = ref3.slice(1).split("/").filter(Boolean);
-  if (path68.length === 0) {
+  const path70 = ref3.slice(1).split("/").filter(Boolean);
+  if (path70.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path68[0] === defsKey) {
-    const key = path68[1] === void 0 ? void 0 : decodeJSONPointerSegment(path68[1]);
+  if (path70[0] === defsKey) {
+    const key = path70[1] === void 0 ? void 0 : decodeJSONPointerSegment(path70[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref3}`);
     }
@@ -20575,7 +20575,7 @@ function emptyRow(over) {
 }
 function within(fn, ms) {
   if (hungFsCalls >= HUNG_FS_LIMIT) return Promise.resolve({ done: false });
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     let p;
     try {
       p = Promise.resolve(fn());
@@ -20592,19 +20592,19 @@ function within(fn, ms) {
       abandoned = true;
       hungFsCalls++;
       p.then(settled, settled);
-      resolve9({ done: false });
+      resolve10({ done: false });
       return;
     }
     const timer = setTimeout(() => {
       abandoned = true;
       hungFsCalls++;
-      resolve9({ done: false });
+      resolve10({ done: false });
     }, ms);
     p.then(
       (value) => {
         clearTimeout(timer);
         settled();
-        resolve9({ done: true, value });
+        resolve10({ done: true, value });
       },
       (err) => {
         clearTimeout(timer);
@@ -20643,13 +20643,13 @@ async function checkSequences(inputs, io, opts = {}) {
       continue;
     }
     const dir = path.dirname(inp.file);
-    const list2 = byDir.get(dir);
-    if (list2) list2.push(inp);
+    const list3 = byDir.get(dir);
+    if (list3) list3.push(inp);
     else byDir.set(dir, [inp]);
   }
-  async function doDir(dir, list2) {
+  async function doDir(dir, list3) {
     const skipAll = () => {
-      for (const i of list2) skip(i.name ?? i.file);
+      for (const i of list3) skip(i.name ?? i.file);
     };
     if (remaining() <= 0) return skipAll();
     let names;
@@ -20658,19 +20658,19 @@ async function checkSequences(inputs, io, opts = {}) {
       if (!listed.done) return skipAll();
       if (listed.value.truncated) {
         const reason = `too many entries (more than ${maxEntries})`;
-        rows.push(...rowsForInputs(list2, (inp) => emptyRow({ pattern: path.basename(inp.file), dir, state: "unreadable", reason })));
+        rows.push(...rowsForInputs(list3, (inp) => emptyRow({ pattern: path.basename(inp.file), dir, state: "unreadable", reason })));
         return;
       }
       names = listed.value.names;
     } catch (err) {
       const code = err?.code;
       const reason = code === "ENOENT" || code === "ENOTDIR" ? "folder not found" : `cannot list the folder (${err instanceof Error ? err.message : String(err)})`.slice(0, 300);
-      rows.push(...rowsForInputs(list2, (inp) => emptyRow({ pattern: path.basename(inp.file), dir, state: "unreadable", reason })));
+      rows.push(...rowsForInputs(list3, (inp) => emptyRow({ pattern: path.basename(inp.file), dir, state: "unreadable", reason })));
       return;
     }
     const groups = groupFrames(names, { caseInsensitive: ci, maxRanges });
     const accs = /* @__PURE__ */ new Map();
-    for (const inp of list2) {
+    for (const inp of list3) {
       const g = findGroup(groups, path.basename(inp.file), { caseInsensitive: ci });
       const key = g ? g.key : `?${path.basename(inp.file)}`;
       let a = accs.get(key);
@@ -20818,9 +20818,9 @@ async function checkSequences(inputs, io, opts = {}) {
     elapsed_ms: io.now() - started
   };
 }
-function rowsForInputs(list2, make) {
+function rowsForInputs(list3, make) {
   const byName2 = /* @__PURE__ */ new Map();
-  for (const inp of list2) {
+  for (const inp of list3) {
     const key = path.basename(inp.file);
     let r = byName2.get(key);
     if (!r) byName2.set(key, r = make(inp));
@@ -20968,8 +20968,8 @@ function scanAssets(root, opts = {}) {
       const m = sequences ? SEQ_RE.exec(f.name) : null;
       if (m && SEQUENCE_EXT.has(m[3].toLowerCase()) && m[2].length >= MIN_DIGITS && m[2].length <= MAX_DIGITS2 && !/[vV]$/.test(m[1])) {
         const key = `${m[1]}\0${m[2].length}\0${m[3].toLowerCase()}`;
-        const list2 = groups.get(key);
-        if (list2) list2.push(f);
+        const list3 = groups.get(key);
+        if (list3) list3.push(f);
         else groups.set(key, [f]);
       } else singles.push(f);
     }
@@ -21370,22 +21370,22 @@ var init_jsx = __esm({
 // src/call-context.ts
 function requestFromClient(notify, method, params, timeoutMs) {
   const id = `chroma-srv-${++serverRequestSeq}`;
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     const timer = setTimeout(() => {
       waitingForClient.delete(id);
-      resolve9(null);
+      resolve10(null);
     }, timeoutMs);
     waitingForClient.set(id, (message) => {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve9(message);
+      resolve10(message);
     });
     try {
       notify({ jsonrpc: "2.0", id, method, params });
     } catch {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve9(null);
+      resolve10(null);
     }
   });
 }
@@ -21670,13 +21670,13 @@ var init_queue = __esm({
           return Promise.resolve(this.createLease(op, 0, null));
         }
         const behind = this.holder ?? this.waiting.find((w) => !w.done)?.op ?? "unknown";
-        return new Promise((resolve9, reject) => {
+        return new Promise((resolve10, reject) => {
           const waiter = {
             op,
             enqueuedAt: Date.now(),
             behind,
             done: false,
-            resolve: resolve9,
+            resolve: resolve10,
             reject,
             cleanup: () => {
             }
@@ -22111,8 +22111,8 @@ var init_quarantine = __esm({
           }
           const raw = fs3.readFileSync(this.filePath, "utf8");
           const parsed = JSON.parse(raw);
-          const list2 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.entries) ? parsed.entries : [];
-          for (const item of list2) {
+          const list3 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.entries) ? parsed.entries : [];
+          for (const item of list3) {
             if (item && typeof item === "object" && typeof item.op_id === "string") {
               const e = item;
               this.entries.set(e.op_id, {
@@ -23160,12 +23160,12 @@ var init_render_formats = __esm({
 });
 
 // src/tools/ext/preflight.ts
-function sortFindings(list2) {
-  return list2.map((f, i) => ({ f, i })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity] || a.i - b.i).map((x) => x.f);
+function sortFindings(list3) {
+  return list3.map((f, i) => ({ f, i })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity] || a.i - b.i).map((x) => x.f);
 }
-function countSeverities(list2) {
+function countSeverities(list3) {
   const c = { blocker: 0, warning: 0, note: 0 };
-  for (const f of list2) c[f.severity]++;
+  for (const f of list3) c[f.severity]++;
   return c;
 }
 function isDefaultName(name) {
@@ -23476,9 +23476,9 @@ async function runScan(s, call2, limits) {
   }
   return { complete: s.phase === "done", slices };
 }
-function cap(out, list2, limit, overflow) {
-  out.push(...list2.slice(0, limit));
-  if (list2.length > limit) out.push(overflow(list2.length - limit));
+function cap(out, list3, limit, overflow) {
+  out.push(...list3.slice(0, limit));
+  if (list3.length > limit) out.push(overflow(list3.length - limit));
 }
 function projectFindings(s) {
   const p = s.project;
@@ -23807,32 +23807,32 @@ function layerIssueFindings(s) {
       truncated.push(i);
     }
   }
-  for (const [font, list2] of fontLayers) {
-    const where = { comp_id: list2[0].comp_id, comp: list2[0].comp };
+  for (const [font, list3] of fontLayers) {
+    const where = { comp_id: list3[0].comp_id, comp: list3[0].comp };
     out.push({
       severity: "blocker",
       code: "font_missing",
-      message: `Font "${font}" is missing or substituted on ${list2.length} layer${list2.length === 1 ? "" : "s"}: ${list2.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list2.length > 5 ? ", ..." : ""}.`,
+      message: `Font "${font}" is missing or substituted on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list3.length > 5 ? ", ..." : ""}.`,
       where,
-      count: list2.length,
+      count: list3.length,
       fix: { tool: "ae_fonts", hint: "List the fonts in use, install the missing one, or change the text layers' font." }
     });
   }
-  for (const [font, list2] of glyphLayers) {
+  for (const [font, list3] of glyphLayers) {
     const chars = [];
     const suggested = [];
-    for (const l of list2) {
+    for (const l of list3) {
       for (const c of l.missing ?? []) if (!chars.includes(c) && chars.length < 20) chars.push(c);
       for (const g of l.suggested ?? []) if (!suggested.includes(g) && suggested.length < 3) suggested.push(g);
     }
-    const where = list2.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ") + (list2.length > 5 ? ", ..." : "");
+    const where = list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ") + (list3.length > 5 ? ", ..." : "");
     const alt = suggested.length ? `; AE's default font for that script is ${suggested.join(", ")}` : "";
     out.push({
       severity: "warning",
       code: "glyphs_missing",
-      message: `Font "${font}" has no glyph for ${chars.join(" ") || "some characters"} used on ${list2.length} layer${list2.length === 1 ? "" : "s"}: ${where}. They render as empty boxes or fallback glyphs${alt}.`,
-      where: { comp_id: list2[0].comp_id, comp: list2[0].comp, layer_index: list2[0].index, layer_id: list2[0].layer_id, layer: list2[0].layer },
-      count: list2.length,
+      message: `Font "${font}" has no glyph for ${chars.join(" ") || "some characters"} used on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${where}. They render as empty boxes or fallback glyphs${alt}.`,
+      where: { comp_id: list3[0].comp_id, comp: list3[0].comp, layer_index: list3[0].index, layer_id: list3[0].layer_id, layer: list3[0].layer },
+      count: list3.length,
       fix: {
         tool: "ae_fonts",
         hint: "Check the real text with ae_fonts action check and text, then switch the layers to a font that has the glyphs (ae_set_text with style.font).",
@@ -23846,14 +23846,14 @@ function layerIssueFindings(s) {
       out.push({ severity: "note", code: "font_missing_elsewhere", message: `AE reports the font "${f}" as missing; none of the layers checked use it.`, fix: { tool: "ae_fonts", hint: "Find where it is used." } });
     }
   }
-  for (const [match, list2] of effectLayers) {
+  for (const [match, list3] of effectLayers) {
     const builtIn = match.indexOf("ADBE ") === 0;
     out.push({
       severity: builtIn ? "note" : "warning",
       code: "effect_unavailable",
-      message: `Effect "${list2[0].effect ?? match}" (${match}) is not in the installed effects list; used on ${list2.length} layer${list2.length === 1 ? "" : "s"}: ${list2.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list2.length > 5 ? ", ..." : ""}.`,
-      where: { comp_id: list2[0].comp_id, comp: list2[0].comp, layer_index: list2[0].index, layer: list2[0].layer },
-      count: list2.length,
+      message: `Effect "${list3[0].effect ?? match}" (${match}) is not in the installed effects list; used on ${list3.length} layer${list3.length === 1 ? "" : "s"}: ${list3.slice(0, 5).map((l) => `${l.comp} > ${l.layer}`).join(", ")}${list3.length > 5 ? ", ..." : ""}.`,
+      where: { comp_id: list3[0].comp_id, comp: list3[0].comp, layer_index: list3[0].index, layer: list3[0].layer },
+      count: list3.length,
       confidence: "low",
       fix: { tool: "ae_list_effects", hint: "Confirm in AE (an unavailable plug-in shows as missing); install the plug-in or remove the effect." }
     });
@@ -23933,10 +23933,10 @@ function namingFindings(s) {
     }
   }
   if (appliesTo(s, "layers")) {
-    const list2 = [...s.layer_names.entries()];
+    const list3 = [...s.layer_names.entries()];
     cap(
       out,
-      list2.map(([id, np]) => ({
+      list3.map(([id, np]) => ({
         severity: "note",
         code,
         message: `${np.count} layer${np.count === 1 ? "" : "s"} in "${s.comps.get(id)?.name ?? id}" break the naming rules (e.g. ${np.examples.map((e) => `"${e}"`).join(", ")}).`,
@@ -23950,16 +23950,16 @@ function namingFindings(s) {
   }
   const byName2 = /* @__PURE__ */ new Map();
   for (const c of s.comps.values()) byName2.set(c.name, [...byName2.get(c.name) ?? [], c]);
-  for (const [name, list2] of byName2) {
-    if (list2.length < 2) continue;
+  for (const [name, list3] of byName2) {
+    if (list3.length < 2) continue;
     if (s.duplicate_roots.includes(name)) continue;
-    const involvesFinal = list2.some((c) => s.finals.has(c.id));
+    const involvesFinal = list3.some((c) => s.finals.has(c.id));
     if (!involvesFinal && s.opts.scope === "delivery") continue;
     out.push({
       severity: involvesFinal ? "warning" : "note",
       code: "duplicate_comp_name",
-      message: `${list2.length} comps are named "${name}" (ids ${list2.map((c) => c.id).join(", ")}). Anything that picks a comp by name, aerender included, takes the first.`,
-      count: list2.length,
+      message: `${list3.length} comps are named "${name}" (ids ${list3.map((c) => c.id).join(", ")}). Anything that picks a comp by name, aerender included, takes the first.`,
+      count: list3.length,
       fix: rename("comps")
     });
   }
@@ -24715,8 +24715,8 @@ function locateProbe() {
   return null;
 }
 function execText(file2, args) {
-  return new Promise((resolve9) => {
-    (0, import_node_child_process.execFile)(file2, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve9(typeof stdout === "string" ? stdout : ""));
+  return new Promise((resolve10) => {
+    (0, import_node_child_process.execFile)(file2, args, { windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve10(typeof stdout === "string" ? stdout : ""));
   });
 }
 function parseProbeOutput(text) {
@@ -24775,8 +24775,8 @@ async function readResources() {
         let timer;
         const raw = await Promise.race([
           resourceDeps.run(platform).catch(() => null),
-          new Promise((resolve9) => {
-            timer = setTimeout(() => resolve9(null), PROBE_TIMEOUT_MS + 500);
+          new Promise((resolve10) => {
+            timer = setTimeout(() => resolve10(null), PROBE_TIMEOUT_MS + 500);
           })
         ]);
         if (timer) clearTimeout(timer);
@@ -24870,7 +24870,7 @@ function waitForChange(opts) {
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1e3;
   const tickMs = opts.tickMs ?? WAIT_TICK_MS;
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     let timer = null;
     let unsubscribe = null;
     let done = false;
@@ -24883,7 +24883,7 @@ function waitForChange(opts) {
         unsubscribe?.();
       } catch {
       }
-      resolve9({ waited_ms: Math.max(0, Date.now() - started), changed });
+      resolve10({ waited_ms: Math.max(0, Date.now() - started), changed });
     };
     const arm = () => {
       if (done) return;
@@ -25329,10 +25329,10 @@ function selectWholeQueue(read3) {
   };
 }
 function execFileText(file2, args, timeoutMs) {
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     const cp = childProcess.execFile(file2, args, { windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) reject(err);
-      else resolve9(String(stdout));
+      else resolve10(String(stdout));
     });
     try {
       cp.stdin?.end();
@@ -25347,7 +25347,7 @@ async function listEnginesAsync(run2 = execFileText, platform = process.platform
     if (!/"AfterFX\.com"/i.test(quick)) return [];
     const script = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "Name='AfterFX.com'" | ForEach-Object { $_.ProcessId.ToString() + [char]9 + $_.ParentProcessId.ToString() + [char]9 + ([uint64]$_.KernelModeTime + [uint64]$_.UserModeTime).ToString() + [char]9 + $_.CommandLine }; Get-CimInstance Win32_Process -Filter "Name='CEPHtmlEngine.exe'" | ForEach-Object { 'CEP' + [char]9 + $_.ParentProcessId.ToString() }`;
     const out = await run2(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", script], 15e3);
-    const list2 = [];
+    const list3 = [];
     const cepByParent = /* @__PURE__ */ new Map();
     for (const line of out.split(String.fromCharCode(10))) {
       const parts = line.replace(/\r$/, "").split(String.fromCharCode(9));
@@ -25360,13 +25360,13 @@ async function listEnginesAsync(run2 = execFileText, platform = process.platform
       const ppid = parseInt(parts[1] ?? "", 10);
       if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
       const ticks = Number(parts[2] ?? "");
-      list2.push({ pid, ppid, cpu_ms: Number.isFinite(ticks) && (parts[2] ?? "") !== "" ? ticks / 1e4 : null, command: parts.slice(3).join(String.fromCharCode(9)) });
+      list3.push({ pid, ppid, cpu_ms: Number.isFinite(ticks) && (parts[2] ?? "") !== "" ? ticks / 1e4 : null, command: parts.slice(3).join(String.fromCharCode(9)) });
     }
-    for (const e of list2) {
+    for (const e of list3) {
       const n = cepByParent.get(e.pid);
       if (n !== void 0 && n > 0) e.cep_children = n;
     }
-    return list2;
+    return list3;
   } catch {
     return null;
   }
@@ -25442,8 +25442,8 @@ function cepAutostartCached() {
 function resetCepAutostartCache(value = null) {
   cepAutostartCache = value;
 }
-function cepEngineExitMessage(afterS, cepChildren, attempts, list2) {
-  const others = list2.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
+function cepEngineExitMessage(afterS, cepChildren, attempts, list3) {
+  const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   let named = "";
   if (others.length > 0) {
     const shown = others.slice(0, 10).map((e) => e.id).join(", ");
@@ -25451,16 +25451,16 @@ function cepEngineExitMessage(afterS, cepChildren, attempts, list2) {
   }
   return `aerender's render engine (AfterFX.com) exited about ${afterS} s after starting, while CEP extensions were starting in it (${cepChildren} CEPHtmlEngine.exe processes), on each of ${attempts} attempts; aerender then waited for it for ever, so each attempt was stopped. On the machine where this was measured (After Effects 26.2.1), aerender rendered when 5 or fewer auto-starting CEP extensions started in its engine and failed with 6 or more; no single extension and no pair caused it, so it is the number of them together. Meanwhile, do not ask the user to press Render: render in After Effects with ae_render_queue_render (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true (After Effects stays free; Media Encoder renders the SAVED project). To use aerender, turn off the auto-starting CEP extensions you do not need until it renders.${named}`;
 }
-function cepAutostartRefusal(toolName, allow, list2 = cepAutostartCached()) {
-  if (allow === true || list2.length < CEP_AUTOSTART_LIMIT) return null;
-  const others = list2.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
+function cepAutostartRefusal(toolName, allow, list3 = cepAutostartCached()) {
+  if (allow === true || list3.length < CEP_AUTOSTART_LIMIT) return null;
+  const others = list3.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   const shown = others.slice(0, 10).map((e) => e.id).join(", ");
   return {
     ok: false,
     error: "too_many_cep_extensions",
     applied: false,
-    message: `${toolName} did not start aerender: ${list2.length} CEP extensions start by themselves in After Effects on this machine. On the machine where this was measured (After Effects 26.2.1), aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
-    cep_autostart: list2
+    message: `${toolName} did not start aerender: ${list3.length} CEP extensions start by themselves in After Effects on this machine. On the machine where this was measured (After Effects 26.2.1), aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
+    cep_autostart: list3
   };
 }
 function defaultGateOptions() {
@@ -26088,8 +26088,8 @@ var init_aerender = __esm({
           }
           const raw = fs10.readFileSync(this.filePath, "utf8");
           const parsed = JSON.parse(raw);
-          const list2 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.jobs) ? parsed.jobs : [];
-          for (const item of list2) {
+          const list3 = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.jobs) ? parsed.jobs : [];
+          for (const item of list3) {
             if (item && typeof item === "object" && typeof item.job_id === "string") {
               const rec = item;
               if (rec.state === "running" && rec.phase === "queued") {
@@ -26181,9 +26181,9 @@ var init_aerender = __esm({
         if (this.queryBusy || this.sampleWaiters.length === 0) return;
         this.queryBusy = true;
         const startedMs = this.opts.now();
-        const done = (list2) => {
+        const done = (list3) => {
           this.queryBusy = false;
-          const sample = { list: list2, startedMs, atMs: this.opts.now() };
+          const sample = { list: list3, startedMs, atMs: this.opts.now() };
           this.latest = sample;
           const ready = this.sampleWaiters.filter((w) => w.since <= startedMs);
           this.sampleWaiters = this.sampleWaiters.filter((w) => w.since > startedMs);
@@ -26203,7 +26203,7 @@ var init_aerender = __esm({
         }
         if (result !== null && !Array.isArray(result) && typeof result.then === "function") {
           result.then(
-            (list2) => done(Array.isArray(list2) ? list2 : null),
+            (list3) => done(Array.isArray(list3) ? list3 : null),
             () => done(null)
           );
         } else {
@@ -26334,17 +26334,17 @@ ${text}
         ctl.attemptStartMs = this.opts.now();
         const logPath = ctl.logPath;
         if (child.stdout) {
-          child.stdout.on("data", (chunk) => {
+          child.stdout.on("data", (chunk2) => {
             try {
-              fs10.appendFileSync(logPath, chunk);
+              fs10.appendFileSync(logPath, chunk2);
             } catch {
             }
           });
         }
         if (child.stderr) {
-          child.stderr.on("data", (chunk) => {
+          child.stderr.on("data", (chunk2) => {
             try {
-              fs10.appendFileSync(logPath, chunk);
+              fs10.appendFileSync(logPath, chunk2);
             } catch {
             }
           });
@@ -27523,10 +27523,10 @@ var init_session = __esm({
       /** Logs an agent write to a project: guarded writes from noteAfterWrite, the rest from the bridge hook. */
       noteAgentWrite(projectPath, w) {
         const key = keyOf2(projectPath);
-        const list2 = this.state.agent_writes[key] ?? [];
-        list2.push({ at: this.now().toISOString(), ...w });
+        const list3 = this.state.agent_writes[key] ?? [];
+        list3.push({ at: this.now().toISOString(), ...w });
         delete this.state.agent_writes[key];
-        this.state.agent_writes[key] = list2.slice(-MAX_AGENT_WRITES);
+        this.state.agent_writes[key] = list3.slice(-MAX_AGENT_WRITES);
         const keys = Object.keys(this.state.agent_writes);
         for (const old of keys.slice(0, Math.max(0, keys.length - MAX_SNAPSHOTS))) delete this.state.agent_writes[old];
         this.save();
@@ -27537,9 +27537,9 @@ var init_session = __esm({
        * undo steps (imports, effects, text, keyframe ease, ...).
        */
       agentWritesSince(projectPath, since) {
-        const list2 = this.state.agent_writes[keyOf2(projectPath)] ?? [];
+        const list3 = this.state.agent_writes[keyOf2(projectPath)] ?? [];
         const ms = since ? Date.parse(since) : NaN;
-        return Number.isFinite(ms) ? list2.filter((w) => Date.parse(w.at) > ms) : list2.slice();
+        return Number.isFinite(ms) ? list3.filter((w) => Date.parse(w.at) > ms) : list3.slice();
       }
       save() {
         writeJson(this.statePath, this.state);
@@ -28745,8 +28745,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path68, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path68, expected, actual, message });
+function expectThat(mismatches, ok, path70, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path70, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -30180,20 +30180,20 @@ function addNote(st, msg) {
 function isEnumValue(v) {
   return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
 }
-function checkNode(node2, path68, depth, st) {
+function checkNode(node2, path70, depth, st) {
   if (st.stopped) return;
   if (depth > SCHEMA_MAX_DEPTH) {
-    addProblem(st, `${path68}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    addProblem(st, `${path70}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
     return;
   }
   st.nodes += 1;
   if (st.nodes > SCHEMA_MAX_NODES) {
     st.stopped = true;
-    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path68}`);
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path70}`);
     return;
   }
   if (!isPlainObject3(node2)) {
-    addProblem(st, `${path68}: must be an object (a JSON schema)`);
+    addProblem(st, `${path70}: must be an object (a JSON schema)`);
     return;
   }
   for (const key of Object.keys(node2)) {
@@ -30201,21 +30201,21 @@ function checkNode(node2, path68, depth, st) {
     switch (key) {
       case "type": {
         if (typeof val === "string") {
-          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path68}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path70}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
         } else if (Array.isArray(val)) {
-          if (val.length === 0) addProblem(st, `${path68}.type: must not be an empty array`);
+          if (val.length === 0) addProblem(st, `${path70}.type: must not be an empty array`);
           else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
-            addProblem(st, `${path68}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+            addProblem(st, `${path70}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
           }
         } else {
-          addProblem(st, `${path68}.type: must be a string or a list of strings`);
+          addProblem(st, `${path70}.type: must be a string or a list of strings`);
         }
         break;
       }
       case "enum": {
-        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path68}.enum: must be a non-empty array`);
-        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path68}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
-        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path68}.enum: every value must be a string, number, boolean or null`);
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path70}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path70}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path70}.enum: every value must be a string, number, boolean or null`);
         break;
       }
       case "minimum":
@@ -30225,66 +30225,66 @@ function checkNode(node2, path68, depth, st) {
         if (typeof val !== "number" || !Number.isFinite(val)) {
           addProblem(
             st,
-            typeof val === "boolean" ? `${path68}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path68}.${key}: must be a finite number`
+            typeof val === "boolean" ? `${path70}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path70}.${key}: must be a finite number`
           );
         }
         break;
       }
       case "items": {
-        if (Array.isArray(val)) addProblem(st, `${path68}.items: must be one schema object, not an array`);
-        else checkNode(val, `${path68}.items`, depth + 1, st);
+        if (Array.isArray(val)) addProblem(st, `${path70}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path70}.items`, depth + 1, st);
         break;
       }
       case "properties": {
         if (!isPlainObject3(val)) {
-          addProblem(st, `${path68}.properties: must be an object of schemas`);
+          addProblem(st, `${path70}.properties: must be an object of schemas`);
           break;
         }
         for (const pk of Object.keys(val)) {
           if (pk === "__proto__") {
-            addProblem(st, `${path68}.properties: the key "__proto__" is not allowed`);
+            addProblem(st, `${path70}.properties: the key "__proto__" is not allowed`);
             continue;
           }
-          checkNode(val[pk], `${path68}.properties.${safeText(pk)}`, depth + 1, st);
+          checkNode(val[pk], `${path70}.properties.${safeText(pk)}`, depth + 1, st);
           if (st.stopped) break;
         }
         break;
       }
       case "required": {
         if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
-          addProblem(st, `${path68}.required: must be an array of strings`);
+          addProblem(st, `${path70}.required: must be an array of strings`);
         } else if (new Set(val).size !== val.length) {
-          addProblem(st, `${path68}.required: names must be unique`);
+          addProblem(st, `${path70}.required: names must be unique`);
         }
         break;
       }
       case "additionalProperties": {
-        if (typeof val !== "boolean") checkNode(val, `${path68}.additionalProperties`, depth + 1, st);
+        if (typeof val !== "boolean") checkNode(val, `${path70}.additionalProperties`, depth + 1, st);
         break;
       }
       case "description":
       case "title": {
-        if (typeof val !== "string") addProblem(st, `${path68}.${key}: must be a string`);
+        if (typeof val !== "string") addProblem(st, `${path70}.${key}: must be a string`);
         break;
       }
       default: {
         if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
-        addNote(st, `${path68}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+        addNote(st, `${path70}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
       }
     }
   }
 }
-function checkInputSchema(schema, path68 = "input_schema") {
+function checkInputSchema(schema, path70 = "input_schema") {
   const st = { problems: [], notes: [], nodes: 0, stopped: false };
   try {
     if (!isPlainObject3(schema)) {
-      addProblem(st, `${path68}: must be an object (a JSON schema)`);
+      addProblem(st, `${path70}: must be an object (a JSON schema)`);
     } else {
-      if (schema.type !== "object") addProblem(st, `${path68}.type: the root must have type "object"`);
-      checkNode(schema, path68, 0, st);
+      if (schema.type !== "object") addProblem(st, `${path70}.type: the root must have type "object"`);
+      checkNode(schema, path70, 0, st);
     }
   } catch {
-    addProblem(st, `${path68}: could not be checked`);
+    addProblem(st, `${path70}: could not be checked`);
   }
   return { problems: st.problems, notes: st.notes };
 }
@@ -30334,9 +30334,9 @@ function matchesType(t, v) {
       return true;
   }
 }
-function describeEnum(list2) {
-  const shown = list2.slice(0, 20).map((e) => typeof e === "string" ? JSON.stringify(safeText(e, 40)) : String(e));
-  return shown.join(", ") + (list2.length > 20 ? ", ..." : "");
+function describeEnum(list3) {
+  const shown = list3.slice(0, 20).map((e) => typeof e === "string" ? JSON.stringify(safeText(e, 40)) : String(e));
+  return shown.join(", ") + (list3.length > 20 ? ", ..." : "");
 }
 function validateNode(schema, v, p, depth, st) {
   if (st.full) return;
@@ -30804,17 +30804,17 @@ async function baseOf(ext2) {
   }
 }
 async function resolveBases(cep, notes) {
-  let list2;
+  let list3;
   try {
     const got = await cep.listExtensions();
-    list2 = Array.isArray(got) ? got : [];
+    list3 = Array.isArray(got) ? got : [];
   } catch (e) {
     notes.push(`Could not list the installed extensions: ${msgOf(e)}`);
     return { bases: [], failed: true };
   }
   const map2 = /* @__PURE__ */ new Map();
   let skipped = 0;
-  for (const ext2 of list2) {
+  for (const ext2 of list3) {
     if (!ext2 || typeof ext2.id !== "string" || !ext2.id) continue;
     let real = null;
     try {
@@ -31213,14 +31213,14 @@ async function discoverProducts(cep, opts = {}) {
     }
     const byProduct = /* @__PURE__ */ new Map();
     for (const c of candidates) {
-      const list2 = byProduct.get(c.manifest.product) ?? [];
-      list2.push(c);
-      byProduct.set(c.manifest.product, list2);
+      const list3 = byProduct.get(c.manifest.product) ?? [];
+      list3.push(c);
+      byProduct.set(c.manifest.product, list3);
     }
     const winners = [];
-    for (const [product, list2] of byProduct) {
-      list2.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version) || (a.base.key < b.base.key ? -1 : a.base.key > b.base.key ? 1 : 0));
-      const [win, ...rest] = list2;
+    for (const [product, list3] of byProduct) {
+      list3.sort((a, b) => compareVersions(b.manifest.version, a.manifest.version) || (a.base.key < b.base.key ? -1 : a.base.key > b.base.key ? 1 : 0));
+      const [win, ...rest] = list3;
       const shadowed = rest.map((r) => ({ version: r.manifest.version, base_path: r.base.real, extension_ids: r.base.ids }));
       for (const r of rest) {
         notes.push(
@@ -31351,9 +31351,9 @@ function isUndoSteps(v) {
 function warningsOf(d) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
-  const take = (list2) => {
-    if (!Array.isArray(list2)) return;
-    for (const w of list2) {
+  const take = (list3) => {
+    if (!Array.isArray(list3)) return;
+    for (const w of list3) {
       if (out.length >= MAX_WARNINGS2) return;
       if (typeof w !== "string" || w.length === 0) continue;
       const line = w.slice(0, WARNING_MAX_CHARS);
@@ -31540,7 +31540,7 @@ var init_transport = __esm({
           const wanted = opts.products && opts.products.length > 0 ? opts.products : null;
           const id = newPingId();
           const pongs = /* @__PURE__ */ new Map();
-          return await new Promise((resolve9) => {
+          return await new Promise((resolve10) => {
             let done = false;
             let timer = null;
             const finish2 = () => {
@@ -31552,7 +31552,7 @@ var init_transport = __esm({
                 clearTimeout(timer);
                 this.pingTimers.delete(timer);
               }
-              resolve9(Array.from(pongs.values()));
+              resolve10(Array.from(pongs.values()));
             };
             this.pingFinishers.add(finish2);
             this.pingWatchers.set(id, {
@@ -31631,7 +31631,7 @@ var init_transport = __esm({
           clearTimeout(stale.timer);
           this.late.delete(req.id);
         }
-        return new Promise((resolve9) => {
+        return new Promise((resolve10) => {
           let done = false;
           let lastPong = null;
           let ackedAt = 0;
@@ -31666,7 +31666,7 @@ var init_transport = __esm({
             if (r.kind === "timeout" || r.kind === "not_ready") {
               this.watchLate(req.id, req.product, r.kind, req.onLate);
             }
-            resolve9(r);
+            resolve10(r);
           };
           const stageTimeout = (fn, ms) => {
             const h = setTimeout(() => {
@@ -33281,15 +33281,15 @@ var require_parser_async = __commonJS({
           });
           this._filter.on("complete", this._complete.bind(this));
           let filterWrite = this._filter.write.bind(this._filter);
-          this._inflate.on("data", function(chunk) {
+          this._inflate.on("data", function(chunk2) {
             if (!leftToInflate) {
               return;
             }
-            if (chunk.length > leftToInflate) {
-              chunk = chunk.slice(0, leftToInflate);
+            if (chunk2.length > leftToInflate) {
+              chunk2 = chunk2.slice(0, leftToInflate);
             }
-            leftToInflate -= chunk.length;
-            filterWrite(chunk);
+            leftToInflate -= chunk2.length;
+            filterWrite(chunk2);
           });
           this._inflate.on("end", this._filter.end.bind(this._filter));
         }
@@ -33814,12 +33814,12 @@ var require_sync_inflate = __commonJS({
       engine._handle.close();
       engine._handle = null;
     }
-    Inflate.prototype._processChunk = function(chunk, flushFlag, asyncCb) {
+    Inflate.prototype._processChunk = function(chunk2, flushFlag, asyncCb) {
       if (typeof asyncCb === "function") {
-        return zlib2.Inflate._processChunk.call(this, chunk, flushFlag, asyncCb);
+        return zlib2.Inflate._processChunk.call(this, chunk2, flushFlag, asyncCb);
       }
       let self = this;
-      let availInBefore = chunk && chunk.length;
+      let availInBefore = chunk2 && chunk2.length;
       let availOutBefore = this._chunkSize - this._offset;
       let leftToInflate = this._maxLength;
       let inOff = 0;
@@ -33865,7 +33865,7 @@ var require_sync_inflate = __commonJS({
       do {
         res = this._handle.writeSync(
           flushFlag,
-          chunk,
+          chunk2,
           // in
           inOff,
           // in_off
@@ -34959,7 +34959,7 @@ function runPowerShellScript(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     (0, import_node_child_process2.execFile)(
       powershellExe(),
       fullArgs,
@@ -34971,11 +34971,11 @@ function runPowerShellScript(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve9(outStr);
+          resolve10(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve9(
+        resolve10(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -34993,7 +34993,7 @@ function runMacScript(args) {
   if (!scriptPath) {
     return Promise.resolve(JSON.stringify({ ok: false, error: "ae_dialogs_mac_script_not_found" }));
   }
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     (0, import_node_child_process2.execFile)(
       "osascript",
       ["-l", "JavaScript", scriptPath, ...args],
@@ -35001,11 +35001,11 @@ function runMacScript(args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve9(outStr);
+          resolve10(outStr);
           return;
         }
         const errMsg2 = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
-        resolve9(JSON.stringify({ ok: false, error: errMsg2 }));
+        resolve10(JSON.stringify({ ok: false, error: errMsg2 }));
       }
     );
   });
@@ -35121,8 +35121,8 @@ function startDialogWatch(onChange, log) {
     child = c;
     let buf = "";
     c.stdout?.setEncoding("utf8");
-    c.stdout?.on("data", (chunk) => {
-      buf += chunk;
+    c.stdout?.on("data", (chunk2) => {
+      buf += chunk2;
       let nl;
       while ((nl = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, nl).trim();
@@ -35566,9 +35566,9 @@ async function aeStatusWithin(ctx, ms) {
     });
   }
   let timer;
-  const late = new Promise((resolve9) => {
+  const late = new Promise((resolve10) => {
     timer = setTimeout(
-      () => resolve9({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
+      () => resolve10({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
       ms
     );
   });
@@ -35578,8 +35578,8 @@ async function aeStatusWithin(ctx, ms) {
     if (answer.environmentPending) {
       const left = Math.max(0, ms - (Date.now() - startedAt));
       let envTimer;
-      const envLate = new Promise((resolve9) => {
-        envTimer = setTimeout(() => resolve9({ error: "did not answer" }), left);
+      const envLate = new Promise((resolve10) => {
+        envTimer = setTimeout(() => resolve10({ error: "did not answer" }), left);
       });
       try {
         answer.environment = await Promise.race([answer.environmentPending, envLate]);
@@ -35823,12 +35823,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path68 = `keyframes[${key}].${field}`;
+    const path70 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path68);
+      unverified.push(path70);
       return;
     }
-    if (!same) mismatches.push({ path: path68, expected: want, actual: got, message: `Expected ${path68} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path70, expected: want, actual: got, message: `Expected ${path70} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -35991,14 +35991,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path68 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path70 = `keyframes[${side.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path68,
+          path: path70,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path68} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path70} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -36029,13 +36029,13 @@ function typedTextChecks(set3, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path68 = `${group}.${key}`;
-      if (coveredPaths.includes(path68) || mixed.includes(path68) || got[key] === void 0) {
-        unverified.push(path68);
+      const path70 = `${group}.${key}`;
+      if (coveredPaths.includes(path70) || mixed.includes(path70) || got[key] === void 0) {
+        unverified.push(path70);
         continue;
       }
-      expected[path68] = value;
-      actual[path68] = got[key];
+      expected[path70] = value;
+      actual[path70] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -36051,9 +36051,9 @@ function layoutChanged(before, after) {
   return null;
 }
 function resolvedRanges(result) {
-  const list2 = result?.ranges;
-  if (!Array.isArray(list2)) return [];
-  return list2.filter((r) => !!r && typeof r.start === "number" && typeof r.end === "number" && !!r.style && typeof r.style === "object");
+  const list3 = result?.ranges;
+  if (!Array.isArray(list3)) return [];
+  return list3.filter((r) => !!r && typeof r.start === "number" && typeof r.end === "number" && !!r.style && typeof r.style === "object");
 }
 function coveredByFirstRange(key, ranges) {
   let group = [key];
@@ -36070,16 +36070,16 @@ function rangeExpectations(ranges) {
 }
 function rangeActuals(ranges, afterRanges) {
   const out = {};
-  const list2 = Array.isArray(afterRanges) ? afterRanges : [];
+  const list3 = Array.isArray(afterRanges) ? afterRanges : [];
   ranges.forEach((r, i) => {
-    for (const k of RANGE_STYLE_KEYS) if (r.style[k] !== void 0) out[`ranges[${i}].${k}`] = list2[i]?.style?.[k];
+    for (const k of RANGE_STYLE_KEYS) if (r.style[k] !== void 0) out[`ranges[${i}].${k}`] = list3[i]?.style?.[k];
   });
   return out;
 }
 function reloadChanges(beforeItems, afterItems, ids) {
-  const list2 = (v) => Array.isArray(v) ? v : [];
-  const before = new Map(list2(beforeItems).map((i) => [i.item_id, i]));
-  const after = new Map(list2(afterItems).map((i) => [i.item_id, i]));
+  const list3 = (v) => Array.isArray(v) ? v : [];
+  const before = new Map(list3(beforeItems).map((i) => [i.item_id, i]));
+  const after = new Map(list3(afterItems).map((i) => [i.item_id, i]));
   const changed = [];
   for (const id of ids) {
     const b = before.get(id);
@@ -38128,9 +38128,9 @@ function parseCueBlocks(text, isVtt) {
 function num2(v) {
   return typeof v === "number" && Number.isFinite(v) ? v : void 0;
 }
-function wordsFrom(list2) {
+function wordsFrom(list3) {
   const words = [];
-  for (const w of list2) {
+  for (const w of list3) {
     if (!w || typeof w !== "object") continue;
     const o = w;
     if (o.type !== void 0 && o.type !== "word") continue;
@@ -38143,9 +38143,9 @@ function wordsFrom(list2) {
   }
   return words;
 }
-function eventsFrom(list2) {
+function eventsFrom(list3) {
   const events = [];
-  for (const w of list2) {
+  for (const w of list3) {
     if (!w || typeof w !== "object") continue;
     const o = w;
     if (o.type !== "audio_event") continue;
@@ -38262,8 +38262,8 @@ function parseCaptionTranscript(text, format) {
     } catch {
       throw err;
     }
-    const list2 = Array.isArray(data) ? data : Array.isArray(data?.words) ? data.words : [];
-    const events = eventsFrom(list2).sort((a, b) => a.start - b.start);
+    const list3 = Array.isArray(data) ? data : Array.isArray(data?.words) ? data.words : [];
+    const events = eventsFrom(list3).sort((a, b) => a.start - b.start);
     if (!events.length) throw err;
     return [{ text: "", start: events[0].start, end: Math.max(...events.map((e) => e.end)), sound_events: events }];
   }
@@ -40339,7 +40339,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
 --${boundary}--\r
 `, "utf8");
       if (signalLike?.aborted) throw new TranscribeError("upload_failed", "Cancelled before the upload started");
-      const { status, body } = await new Promise((resolve9, reject) => {
+      const { status, body } = await new Promise((resolve10, reject) => {
         let settled = false;
         const fail6 = (err) => {
           if (settled) return;
@@ -40365,7 +40365,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
             res.on("end", () => {
               if (settled) return;
               settled = true;
-              resolve9({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+              resolve10({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
             });
           }
         );
@@ -40381,8 +40381,8 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
           req.write(tail);
           req.end();
         });
-        stream.on("data", (chunk) => {
-          if (!req.write(chunk)) {
+        stream.on("data", (chunk2) => {
+          if (!req.write(chunk2)) {
             stream.pause();
             req.once("drain", () => stream.resume());
           }
@@ -40426,8 +40426,8 @@ var init_transcribe = __esm({
       code;
       status;
     };
-    defaultExecFile = (file2, args) => new Promise((resolve9, reject) => {
-      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve9(String(stdout)));
+    defaultExecFile = (file2, args) => new Promise((resolve10, reject) => {
+      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve10(String(stdout)));
     });
     defaultReadFile = (p) => {
       try {
@@ -40913,7 +40913,7 @@ var init_audio = __esm({
     SILENCE_DB = -50;
     ONSET_FLOOR_DB = -60;
     YIELD_EVERY = 2048;
-    yieldToLoop = () => new Promise((resolve9) => setImmediate(resolve9));
+    yieldToLoop = () => new Promise((resolve10) => setImmediate(resolve10));
     MAX_LEVEL_POINTS = 500;
     toDb = (x) => Math.round(20 * Math.log10(Math.max(x, 1e-10)) * 10) / 10;
     round32 = (x) => Math.round(x * 1e3) / 1e3;
@@ -40993,7 +40993,7 @@ async function analyzeFile(file2, offset, opts, maxSeconds = MAX_ANALYSIS_SECOND
   if (stat.size > MAX_AUDIO_BYTES) throw new AudioDecodeError(`Audio file is over ${MAX_AUDIO_BYTES / 1048576} MB`);
   const decoded = decodeAudio(await fs20.promises.readFile(file2), { maxSeconds });
   const analysis = offsetAnalysis(await analyzeAudio(decoded.mono, decoded.sampleRate, opts), offset);
-  const boundList = (list2) => ({ list: list2.slice(0, MAX_LIST), truncated: list2.length > MAX_LIST });
+  const boundList = (list3) => ({ list: list3.slice(0, MAX_LIST), truncated: list3.length > MAX_LIST });
   const beats = boundList(analysis.beats);
   const onsets = boundList(analysis.onsets);
   return {
@@ -42777,11 +42777,11 @@ var init_rig = __esm({
         description: "List the expression recipes ae_expr_recipe can apply: wiggle, overshoot, bounce, loop, follow_delay, auto_fade, count_up, master_scale, tint_color, ease_between, follow_text, follow_text_position. For each: what it does, the property types it fits (1d, 2d, 3d, color, text), the controls it creates with their default values, and its parameters. Does not talk to After Effects.",
         schema: external_exports.object({ recipe: external_exports.enum(RECIPE_NAMES).optional().describe("Only this recipe.") }),
         handler: async (args) => {
-          const list2 = RECIPES.filter((r) => !args.recipe || r.name === args.recipe).map((r) => ({
+          const list3 = RECIPES.filter((r) => !args.recipe || r.name === args.recipe).map((r) => ({
             ...r,
             control_names: r.controls.map((c) => ({ key: c.key, name: recipeControlName(r.label, c.label) }))
           }));
-          return { recipes: list2, note: "Control names use the recipe's label as the prefix unless name_prefix is given." };
+          return { recipes: list3, note: "Control names use the recipe's label as the prefix unless name_prefix is given." };
         }
       },
       {
@@ -45833,8 +45833,8 @@ var init_renderbatch = __esm({
     });
     clip2 = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
     errText = (e) => clip2(e instanceof Error ? e.message : String(e));
-    defaultRunFile = (file2, args) => new Promise((resolve9, reject) => {
-      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve9(String(stdout)));
+    defaultRunFile = (file2, args) => new Promise((resolve10, reject) => {
+      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve10(String(stdout)));
     });
     BatchStore = class {
       constructor(dir) {
@@ -48224,9 +48224,9 @@ var init_rqrender = __esm({
         try {
           if (!fs26.existsSync(this.filePath)) return;
           const parsed = JSON.parse(fs26.readFileSync(this.filePath, "utf8"));
-          const list2 = Array.isArray(parsed.jobs) ? parsed.jobs : [];
+          const list3 = Array.isArray(parsed.jobs) ? parsed.jobs : [];
           let changed = false;
-          for (const raw of list2) {
+          for (const raw of list3) {
             if (!raw || typeof raw !== "object" || typeof raw.job_id !== "string") continue;
             const rec = { ...raw };
             if (rec.state === "running" && rec.engine === "media_encoder") {
@@ -48332,8 +48332,8 @@ var init_rqrender = __esm({
       /** Outputs that running aerender jobs and batches are going to write. */
       liveOutputs: () => liveOutputsFrom(getDefaultAerenderRegistry()),
       /** One macrotask, so the tool's reply is sent before the render eval is. */
-      defer: () => new Promise((resolve9) => setTimeout(resolve9, 0)),
-      sleep: (ms) => new Promise((resolve9) => setTimeout(resolve9, ms)),
+      defer: () => new Promise((resolve10) => setTimeout(resolve10, 0)),
+      sleep: (ms) => new Promise((resolve10) => setTimeout(resolve10, ms)),
       now: () => Date.now(),
       /** Is Adobe Media Encoder installed? (folder "Adobe Media Encoder*" under Program Files\Adobe, or /Applications). */
       ameInstalled: () => ameInstalledOnDisk(),
@@ -48367,8 +48367,8 @@ var init_rqrender = __esm({
     });
     stripHeld = (h) => ({ index: h.index, comp_id: h.comp_id, files: h.files });
     RESTORE_HOW = "Items in restore.held that are not in restore.restored were unchecked by this tool and may still be UNQUEUED. Once After Effects is idle and answers, call ae_render_queue_inspect, and for each such item whose index, comp_id and output file still match and that reads UNQUEUED, call ae_render_queue_edit with item_index, comp_id and queued: true. Leave any item that no longer matches: someone changed it.";
-    pendingRestoresOut = (list2) => list2.length > 0 ? {
-      pending_restores: list2.map((w) => ({ job_id: w.job_id, job_state: w.job_state, restore_state: w.restore_state, items: w.left })),
+    pendingRestoresOut = (list3) => list3.length > 0 ? {
+      pending_restores: list3.map((w) => ({ job_id: w.job_id, job_state: w.job_state, restore_state: w.restore_state, items: w.left })),
       restore_how: RESTORE_HOW
     } : {};
     AME_CALL_TIMEOUT_MS = 12e4;
@@ -49330,8 +49330,8 @@ function planFrames(input2, fps, duration3) {
   const seen = /* @__PURE__ */ new Set();
   const picks = [];
   const bad4 = [];
-  const list2 = input2.frames ?? input2.times ?? [];
-  for (const v of list2) {
+  const list3 = input2.frames ?? input2.times ?? [];
+  for (const v of list3) {
     const frame = input2.frames ? v : Math.round(v * fps);
     if (!Number.isInteger(frame) || frame < 0 || frame >= total2) {
       bad4.push(input2.frames ? `frame ${v}` : `time ${v}s`);
@@ -50621,10 +50621,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path68, l, duration3) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path68}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path70, l, duration3) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path70}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration3 === "number") {
-    expectThat(m, l.out_point >= duration3 - 0.05, `${path68}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration3 - 0.05, `${path70}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -50719,28 +50719,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close2(got, want);
   };
   for (const c of w.changes) {
-    const path68 = `camera.${c.key}`;
+    const path70 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path68, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path70, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path68, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path70, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path68, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path70, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path68}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path70}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path68}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path70}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path68, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path70, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -51071,8 +51071,8 @@ var init_camera = __esm({
 
 // src/tools/ext/explain.ts
 function rankExplanation(raw) {
-  const list2 = Array.isArray(raw.findings) ? raw.findings : [];
-  const findings = list2.map((f) => ({ ...f, fix: FIX_HINTS[f.id] })).sort((a, b) => (SEVERITY_RANK2[a.severity] ?? 9) - (SEVERITY_RANK2[b.severity] ?? 9) || a.order - b.order);
+  const list3 = Array.isArray(raw.findings) ? raw.findings : [];
+  const findings = list3.map((f) => ({ ...f, fix: FIX_HINTS[f.id] })).sort((a, b) => (SEVERITY_RANK2[a.severity] ?? 9) - (SEVERITY_RANK2[b.severity] ?? 9) || a.order - b.order);
   const counts = { blocks: 0, likely: 0, possible: 0, info: 0 };
   for (const f of findings) if (f.severity in counts) counts[f.severity]++;
   let verdict2;
@@ -51856,8 +51856,8 @@ function keyedOvershoots(s) {
   }
   return out;
 }
-function influence(list2) {
-  return list2 && list2.length ? list2[0].influence : null;
+function influence(list3) {
+  return list3 && list3.length ? list3[0].influence : null;
 }
 function passesThrough(a, b, keyAt) {
   if (a.to_key !== b.from_key) return false;
@@ -52575,14 +52575,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path68, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path70, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path68 }
+    property: { name: s.property.name, path: path70 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -52590,7 +52590,7 @@ function reviewProperty(s, analysis, speeds, path68, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path68,
+      path: path70,
       keys,
       ease: easeArg,
       ...extra2,
@@ -52752,7 +52752,7 @@ function reviewProperty(s, analysis, speeds, path68, target, taste, choreo) {
   const fps = s.comp.fps > 0 ? s.comp.fps : 25;
   const offGrid = s.keys.filter((k) => !k.roving).map((k) => ({ index: k.index, time: k.time, frame: k.time * fps })).filter((k) => Math.abs(k.frame - Math.round(k.frame)) > 0.01);
   if (offGrid.length > 0) {
-    const list2 = (items) => items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+    const list3 = (items) => items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
     const many = offGrid.length > 1;
     findings.push({
       ...base,
@@ -52760,7 +52760,7 @@ function reviewProperty(s, analysis, speeds, path68, target, taste, choreo) {
       kind: "subframe_key",
       keys: offGrid.map((k) => k.index),
       time: r34(offGrid[0].time),
-      message: `${many ? "Keys" : "Key"} ${list2(offGrid.map((k) => String(k.index)))} of ${s.property.name} ${many ? "sit" : "sits"} between frames (frame ${list2(offGrid.map((k) => formatNumber(k.frame)))}), so no rendered frame lands on ${many ? "them" : "it"}. Move ${many ? "them" : "it"} to frame ${list2(offGrid.map((k) => String(Math.round(k.frame))))}.`
+      message: `${many ? "Keys" : "Key"} ${list3(offGrid.map((k) => String(k.index)))} of ${s.property.name} ${many ? "sit" : "sits"} between frames (frame ${list3(offGrid.map((k) => formatNumber(k.frame)))}), so no rendered frame lands on ${many ? "them" : "it"}. Move ${many ? "them" : "it"} to frame ${list3(offGrid.map((k) => String(Math.round(k.frame))))}.`
     });
   }
   return findings;
@@ -53175,11 +53175,11 @@ var init_motion = __esm({
               mutates: false,
               toolName: "ae_motion_review"
             });
-            const list2 = listResp.result;
-            const workAreaEnd = Number(list2.comp.workAreaStart) + Number(list2.comp.workAreaDuration);
+            const list3 = listResp.result;
+            const workAreaEnd = Number(list3.comp.workAreaStart) + Number(list3.comp.workAreaDuration);
             const sampled = [];
-            for (let i = 0; i < list2.properties.length; i++) {
-              const p = list2.properties[i];
+            for (let i = 0; i < list3.properties.length; i++) {
+              const p = list3.properties[i];
               const end = p.expression && workAreaEnd > p.last_key_time + 1e-6 ? workAreaEnd : void 0;
               const resp = await ctx.bridge.evalRaw({
                 id: `${opId}_p${i}`,
@@ -53197,13 +53197,13 @@ var init_motion = __esm({
               for (const s of sampled) byLayer.set(s.samples.layer.id, [...byLayer.get(s.samples.layer.id) ?? [], s]);
               for (const [layerId, props] of byLayer) {
                 if (props.every((s) => s.ancestorOnly)) continue;
-                if (list2.ancestors_truncated && props[0].parents.some((id) => !byLayer.has(id))) {
+                if (list3.ancestors_truncated && props[0].parents.some((id) => !byLayer.has(id))) {
                   const l = props[0].samples.layer;
                   bounds.push({ layer: { index: l.index, id: l.id, name: l.name }, kind: "av", checkable: false, reason: "a parent's motion was not fully scanned (listing cut short)", samples: [] });
                   continue;
                 }
                 const ancestors = props[0].parents.flatMap((id) => byLayer.get(id) ?? []);
-                const times = restTimes(props, Number(list2.comp.fps), ancestors);
+                const times = restTimes(props, Number(list3.comp.fps), ancestors);
                 if (!times.length) continue;
                 const resp = await ctx.bridge.evalRaw({
                   id: `${opId}_b${layerId}`,
@@ -53215,7 +53215,7 @@ var init_motion = __esm({
                 bounds.push(resp.result);
               }
             }
-            return { list: list2, sampled, bounds };
+            return { list: list3, sampled, bounds };
           });
           const target = { comp_id: args.comp_id, project_path: scanned.list.project_path };
           const taste = ctx.settings?.get().taste;
@@ -53676,9 +53676,9 @@ function drawGantt(raw) {
   }
   const segByLayer = /* @__PURE__ */ new Map();
   for (const s of raw.segments) {
-    const list2 = segByLayer.get(s.layer) ?? [];
-    list2.push(s.start, s.end);
-    segByLayer.set(s.layer, list2);
+    const list3 = segByLayer.get(s.layer) ?? [];
+    list3.push(s.start, s.end);
+    segByLayer.set(s.layer, list3);
   }
   layers.forEach((l, i) => {
     const y = headerH + i * rowH;
@@ -54720,12 +54720,12 @@ async function scrubFile(args, ctx) {
       sequenceInfo = null;
     }
     if (sequenceInfo && sequenceInfo.missing.length > 0) {
-      const list2 = describeRanges(sequenceInfo.missing);
+      const list3 = describeRanges(sequenceInfo.missing);
       extra2.push({
         kind: "sequence_gap",
         severity: "fail",
         value: sequenceInfo.missing.length,
-        message: `${sequenceInfo.missing.length}${sequenceInfo.truncated ? "+" : ""} frame number${sequenceInfo.missing.length === 1 ? " is" : "s are"} missing from ${sequenceInfo.pattern} between ${sequenceInfo.first} and ${sequenceInfo.last}: ${list2}.`
+        message: `${sequenceInfo.missing.length}${sequenceInfo.truncated ? "+" : ""} frame number${sequenceInfo.missing.length === 1 ? " is" : "s are"} missing from ${sequenceInfo.pattern} between ${sequenceInfo.first} and ${sequenceInfo.last}: ${list3}.`
       });
     }
   }
@@ -55109,19 +55109,19 @@ function mirrorPath(p, opts) {
 }
 function pathChecksum(p) {
   let sum = 0;
-  for (const list2 of [p.vertices, p.inTangents, p.outTangents]) {
-    list2.forEach((v, i) => {
+  for (const list3 of [p.vertices, p.inTangents, p.outTangents]) {
+    list3.forEach((v, i) => {
       sum += v[0] * (1 + i % 7) + v[1] * (2 + i % 5);
     });
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path68, m) {
+function comparePoints(expected, actual, path70, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path68}[${i}]`, expected: e, actual: a, message: `${path68} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path70}[${i}]`, expected: e, actual: a, message: `${path70} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -55174,8 +55174,8 @@ function repeaterChild(item, field) {
     start_opacity: ["start opacity", "opacity 1"],
     end_opacity: ["end opacity", "opacity 2"]
   };
-  const list2 = item.transform ?? [];
-  const hit = list2.find((c) => wanted[field].some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
+  const list3 = item.transform ?? [];
+  const hit = list3.find((c) => wanted[field].some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
   return hit?.value;
 }
 function genericMismatches(args, item, at, m) {
@@ -55189,11 +55189,11 @@ function genericMismatches(args, item, at, m) {
   }
   const transform2 = spec.transform ?? void 0;
   if (transform2) {
-    const list2 = item.transform ?? [];
+    const list3 = item.transform ?? [];
     for (const [key, want] of Object.entries(transform2)) {
       if (want === void 0) continue;
       const names = WIGGLER_CHILD[key] ?? [key];
-      const hit = list2.find((c) => names.some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
+      const hit = list3.find((c) => names.some((w) => c.name.toLowerCase() === w || c.matchName.toLowerCase().endsWith(w)));
       if (hit === void 0) {
         m.push({ path: `${at}.transform.${key}`, expected: want, actual: void 0, message: `The Wiggle Transform's Transform group lists no ${key} in the read-back` });
       } else {
@@ -55596,14 +55596,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path68 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path68) return path68;
+          const path70 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path70) return path70;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path68.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path70.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path68, operators: ops.result };
+          return { ...path70, operators: ops.result };
         }
       },
       {
@@ -55612,24 +55612,24 @@ var init_paths = __esm({
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
           let current = null;
-          let path68;
+          let path70;
           try {
             if (args.operation === "set") {
-              path68 = toPathData(args.path);
+              path70 = toPathData(args.path);
             } else {
               current = await readPath(ctx, "ae_path_write", args);
               if (!current) return badArgs("The path could not be read.");
               if (current.path.truncated) return badArgs(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
               if (current.numKeys > 0 && args.time === void 0) return badArgs(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
               if (current.expression.enabled) return badArgs("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path68 = applyPathOperation(args, toData(current));
+              path70 = applyPathOperation(args, toData(current));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path68.vertices.length, path: path68, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path70.vertices.length, path: path70, source: current?.path };
           }
           const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
           return runGuardedWrite(ctx, {
@@ -55643,7 +55643,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path68,
+                path: path70,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -55653,7 +55653,7 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(path68, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(path70, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
         }
@@ -56256,16 +56256,16 @@ async function writeZip(zipPath, inputs, opts = {}) {
       let usize = 0;
       let csize = 0;
       const counter = new import_node_stream.Transform({
-        transform(chunk, _enc, cb) {
-          crc.update(chunk);
-          usize += chunk.length;
-          cb(null, chunk);
+        transform(chunk2, _enc, cb) {
+          crc.update(chunk2);
+          usize += chunk2.length;
+          cb(null, chunk2);
         }
       });
       const sink = new import_node_stream.Writable({
-        write(chunk, _enc, cb) {
-          csize += chunk.length;
-          out.write(chunk).then(() => cb(), cb);
+        write(chunk2, _enc, cb) {
+          csize += chunk2.length;
+          out.write(chunk2).then(() => cb(), cb);
         }
       });
       const source = input2.data ? import_node_stream.Readable.from([input2.data]) : fs38.createReadStream(input2.file);
@@ -56455,10 +56455,10 @@ async function verifyZip(zipPath, expected) {
             continue;
           }
           if (e.method === 8) raw.on("error", (err) => stream.destroy(err));
-          for await (const chunk of stream) {
-            crc.update(chunk);
-            sha.update(chunk);
-            n += chunk.length;
+          for await (const chunk2 of stream) {
+            crc.update(chunk2);
+            sha.update(chunk2);
+            n += chunk2.length;
           }
         }
       } catch (err) {
@@ -56486,8 +56486,8 @@ async function sha1File(p) {
   await (0, import_promises.pipeline)(
     fs38.createReadStream(p),
     new import_node_stream.Writable({
-      write(chunk, _enc, cb) {
-        h.update(chunk);
+      write(chunk2, _enc, cb) {
+        h.update(chunk2);
         cb();
       }
     })
@@ -56500,10 +56500,10 @@ async function copyHashed(src, dest, mtimeMs) {
   const hash2 = crypto13.createHash("sha1");
   let bytes = 0;
   const tap = new import_node_stream.Transform({
-    transform(chunk, _enc, cb) {
-      hash2.update(chunk);
-      bytes += chunk.length;
-      cb(null, chunk);
+    transform(chunk2, _enc, cb) {
+      hash2.update(chunk2);
+      bytes += chunk2.length;
+      cb(null, chunk2);
     }
   });
   try {
@@ -56580,10 +56580,10 @@ async function resolveAll(entries2, opts) {
     if (!e.proxy_only) todo.set(sourceKey(e.file, e.sequence), { file: e.file, sequence: e.sequence });
     if (e.proxy && opts.include_proxies !== false) todo.set(sourceKey(e.proxy.file, e.proxy.sequence), { file: e.proxy.file, sequence: e.proxy.sequence });
   }
-  const list2 = [...todo.entries()];
+  const list3 = [...todo.entries()];
   const out = /* @__PURE__ */ new Map();
-  for (let i = 0; i < list2.length; i += 8) {
-    const batch = list2.slice(i, i + 8);
+  for (let i = 0; i < list3.length; i += 8) {
+    const batch = list3.slice(i, i + 8);
     const res = await Promise.all(batch.map(([, v]) => resolveSource(v.file, v.sequence)));
     batch.forEach(([k], j) => out.set(k, res[j]));
   }
@@ -57575,8 +57575,8 @@ var init_collect = __esm({
     read = (ctx, fn, args, toolName) => ctx.bridge.callHost(fn, args, { label: `${toolName} (${fn})`, mutates: false, toolName }).then((r) => r.result);
     bad2 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", message, ...extra2 });
     OWN_REPORT_FILES = /* @__PURE__ */ new Set(["collect-report.md", "collect-report.json", "collect-report.md.tmp", "collect-report.json.tmp"]);
-    sleep = (ms) => new Promise((resolve9) => {
-      setTimeout(resolve9, ms);
+    sleep = (ms) => new Promise((resolve10) => {
+      setTimeout(resolve10, ms);
     });
     collectLocks = /* @__PURE__ */ new Set();
     zipJobs = /* @__PURE__ */ new Map();
@@ -57660,9 +57660,9 @@ function findingsOf(res) {
   const planErrors = Array.isArray(res.errors) ? res.errors.map(
     (e) => e && typeof e === "object" ? { severity: "blocker", message: e.message ?? e.code, where: typeof e.comp === "string" ? e.comp : e.item !== void 0 ? `item ${String(e.item)}` : void 0 } : e
   ) : [];
-  const list2 = [...Array.isArray(res.findings) ? res.findings : [], ...planErrors];
+  const list3 = [...Array.isArray(res.findings) ? res.findings : [], ...planErrors];
   const out = [];
-  for (const f of list2) {
+  for (const f of list3) {
     if (out.length >= MAX_FINDINGS2) break;
     if (f === null || typeof f !== "object") continue;
     const o = f;
@@ -59188,10 +59188,10 @@ async function channelPeak(x, poly, integerFormat = true) {
   let best = sample;
   if (poly.factor > 1) {
     const { half, phases } = poly;
-    const chunk = 512;
+    const chunk2 = 512;
     let worked = 0;
-    for (let a = 0; a < x.length; a += chunk) {
-      const b = Math.min(x.length, a + chunk);
+    for (let a = 0; a < x.length; a += chunk2) {
+      const b = Math.min(x.length, a + chunk2);
       let m = 0;
       for (let i = Math.max(0, a - half); i < Math.min(x.length, b + half); i++) {
         const v = Math.abs(x[i]);
@@ -59828,7 +59828,7 @@ var init_loudness = __esm({
     KAISER_BETA = 5.6;
     FULL_SCALE = 0.99996;
     YIELD_SAMPLES = 4e6;
-    yieldToLoop2 = () => new Promise((resolve9) => setImmediate(resolve9));
+    yieldToLoop2 = () => new Promise((resolve10) => setImmediate(resolve10));
     LUFS_OFFSET = -0.691;
     ABSOLUTE_GATE = -70;
     lufsOf = (power) => power > 0 ? LUFS_OFFSET + 10 * Math.log10(power) : -Infinity;
@@ -60985,9 +60985,9 @@ var init_legibility = __esm({
     r35 = (v) => Math.round(v * 1e3) / 1e3;
     boxArea = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
     MAX_OVERLAPS = 200;
-    inAny = (list2, x, y) => {
-      if (!list2) return false;
-      for (const r of list2) if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return true;
+    inAny = (list3, x, y) => {
+      if (!list3) return false;
+      for (const r of list3) if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return true;
       return false;
     };
     MIN_PIXELS = 6;
@@ -61071,11 +61071,11 @@ var init_legibility = __esm({
 function finding2(fps, f) {
   return { ...f, start_s: r36(f.start_s), end_s: r36(f.end_s), start_frame: Math.round(f.start_s * fps), end_frame: Math.round(f.end_s * fps) };
 }
-function sortFindings3(list2) {
-  return [...list2].sort((a, b) => SEVERITY_RANK3[a.severity] - SEVERITY_RANK3[b.severity] || a.start_s - b.start_s || a.check.localeCompare(b.check));
+function sortFindings3(list3) {
+  return [...list3].sort((a, b) => SEVERITY_RANK3[a.severity] - SEVERITY_RANK3[b.severity] || a.start_s - b.start_s || a.check.localeCompare(b.check));
 }
-function mergeIntervals(list2, gap = EPS3) {
-  const s = list2.filter((i) => i[1] >= i[0]).map((i) => [i[0], i[1]]).sort((a, b) => a[0] - b[0]);
+function mergeIntervals(list3, gap = EPS3) {
+  const s = list3.filter((i) => i[1] >= i[0]).map((i) => [i[0], i[1]]).sort((a, b) => a[0] - b[0]);
   const out = [];
   for (const i of s) {
     const last = out[out.length - 1];
@@ -61658,7 +61658,7 @@ var init_timing = __esm({
     SEVERITY_RANK3 = { P0: 0, P1: 1, P2: 2 };
     r36 = (v) => Math.round(v * 1e3) / 1e3;
     ref2 = (l) => ({ id: l.id, index: l.index, name: l.name });
-    total = (list2) => list2.reduce((n, i) => n + (i[1] - i[0]), 0);
+    total = (list3) => list3.reduce((n, i) => n + (i[1] - i[0]), 0);
     CONTROLLERS = /* @__PURE__ */ new Set(["null", "camera", "light"]);
     normText = (s) => String(s).replace(/\s+/g, " ").trim();
     NUM_RE = /([£$€])?(\d[\d,]*(?:\.\d+)?)(%|bn|m|k)?/gi;
@@ -62044,13 +62044,13 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
     const opId = ctx.bridge.newOpId();
     await ctx.queue.run(`ae_variants(${original.comp_id}) frames`, async () => {
       for (const c of copies) {
-        const list2 = [];
-        shots.set(c.variant_id, list2);
+        const list3 = [];
+        shots.set(c.variant_id, list3);
         for (let i = 0; i < times.length; i++) {
           const time3 = clampRenderTime(times[i], c.duration, original.fps);
           try {
             const snap = await captureCompFrame({ ctx, opId: `${opId}_${c.variant_id}`, compId: c.comp_id, time: time3, frameIndex: i, framesDir, toolName: "ae_variants" });
-            list2.push({ time: snap.time, path: snap.path });
+            list3.push({ time: snap.time, path: snap.path });
           } catch (err) {
             out.errors.push(`${c.variant_id} @ ${time3}s: ${err instanceof Error ? err.message : String(err)}`);
           }
@@ -62064,12 +62064,12 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
     const allTiles = [];
     let columns = 1;
     for (const c of copies) {
-      const list2 = shots.get(c.variant_id) ?? [];
+      const list3 = shots.get(c.variant_id) ?? [];
       const rendered = { variant_id: c.variant_id, frames: [] };
       out.variants.push(rendered);
-      if (!list2.length) continue;
-      const layout = sheetLayout(list2.length, original.width, original.height, tileSize, list2.length, true);
-      const tiles = list2.map((shot, index2) => {
+      if (!list3.length) continue;
+      const layout = sheetLayout(list3.length, original.width, original.height, tileSize, list3.length, true);
+      const tiles = list3.map((shot, index2) => {
         const full = decodePngFile(shot.path);
         const analysis = analyzeDecodedFrame(full, { index: index2, path: shot.path, time: shot.time });
         rendered.frames.push({ time: shot.time, path: shot.path, flags: analysis.flags });
@@ -62079,7 +62079,7 @@ async function renderVariants(ctx, setId, original, copies, times, tileSize) {
       fs43.writeFileSync(strip2, encodePng(buildContactSheet(tiles, layout)));
       rendered.strip_path = strip2;
       allTiles.push(...tiles);
-      columns = Math.max(columns, list2.length);
+      columns = Math.max(columns, list3.length);
     }
     if (allTiles.length) {
       const layout = sheetLayout(copies.length * columns, original.width, original.height, tileSize, columns, true);
@@ -62745,8 +62745,8 @@ function shareWithin(values, target, tol) {
   if (values.length === 0) return 0;
   return values.filter((v) => Math.abs(v - target) <= tol).length / values.length;
 }
-function agentUsed(list2) {
-  const was = list2.map((p) => p[0]).filter((v) => typeof v === "number");
+function agentUsed(list3) {
+  const was = list3.map((p) => p[0]).filter((v) => typeof v === "number");
   if (was.length === 0) return "the agent used linear keys";
   return `the agent used about ${Math.round(median3(was))}%`;
 }
@@ -62885,8 +62885,8 @@ function loadLedger(file2) {
     if (Array.isArray(parsed.baselines)) base.baselines = parsed.baselines.filter((b) => b && typeof b.id === "string" && b.snapshot && Array.isArray(b.snapshot.layers)).slice(-MAX_BASELINES);
     if (parsed.evidence && typeof parsed.evidence === "object") {
       for (const name of SERIES) {
-        const list2 = parsed.evidence[name];
-        if (Array.isArray(list2)) base.evidence[name] = list2.filter((e) => e && typeof e.review_id === "string" && Array.isArray(e.values)).slice(-MAX_ENTRIES_PER_SERIES);
+        const list3 = parsed.evidence[name];
+        if (Array.isArray(list3)) base.evidence[name] = list3.filter((e) => e && typeof e.review_id === "string" && Array.isArray(e.values)).slice(-MAX_ENTRIES_PER_SERIES);
       }
     }
     if (parsed.proposals && typeof parsed.proposals === "object") base.proposals = parsed.proposals;
@@ -63275,9 +63275,9 @@ var init_learntaste = __esm({
     MAX_SAMPLES_PER_SERIES = 200;
     pct = (x) => Math.round(x * 100);
     clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-    pairs = (list2) => (list2 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && s.every((v) => typeof v === "number"));
-    easePairs = (list2) => (list2 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && typeof s[1] === "number" && (s[0] === null || typeof s[0] === "number"));
-    numbers = (list2) => (list2 ?? []).filter((s) => typeof s === "number");
+    pairs = (list3) => (list3 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && s.every((v) => typeof v === "number"));
+    easePairs = (list3) => (list3 ?? []).filter((s) => Array.isArray(s) && s.length >= 2 && typeof s[1] === "number" && (s[0] === null || typeof s[0] === "number"));
+    numbers = (list3) => (list3 ?? []).filter((s) => typeof s === "number");
     MAX_BASELINES = 20;
     MAX_ENTRIES_PER_SERIES = 60;
     AeTasteBaselineSchema = external_exports.object({
@@ -63471,7 +63471,7 @@ function prefsMismatches(written, after) {
   const out = [];
   if (written.applied === false) return out;
   const prefs = after && typeof after === "object" ? after : null;
-  const list2 = Array.isArray(written.written) ? written.written : [];
+  const list3 = Array.isArray(written.written) ? written.written : [];
   const failed = Array.isArray(written.failed) ? written.failed : [];
   for (const f of failed) {
     out.push({ path: `failed.${f.field}`, expected: "written", actual: "refused", message: `After Effects refused the ${f.field} preference${f.error ? `: ${f.error}` : "."}` });
@@ -63480,7 +63480,7 @@ function prefsMismatches(written, after) {
     out.push({ path: "saved_to_disk", expected: true, actual: false, message: `saveToDisk failed${written.error ? `: ${String(written.error)}` : "."}` });
   }
   if (!prefs) return out;
-  for (const w of list2) {
+  for (const w of list3) {
     const hit = prefs.fields[w.field];
     const want = hit?.type === "long" && typeof w.value === "boolean" ? w.value ? 1 : 0 : w.value;
     expectThat(out, !!hit && hit.value === want, `fields.${w.field}`, want, hit?.value, `The ${w.field} preference does not read back the value written.`);
@@ -68551,10 +68551,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path68 = frames.map((f) => applyH(f.H, corner));
+    const path70 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path68.length; i++) {
-      const [a, b, c, d] = [path68[i - 3], path68[i - 2], path68[i - 1], path68[i]];
+    for (let i = 3; i < path70.length; i++) {
+      const [a, b, c, d] = [path70[i - 3], path70[i - 2], path70[i - 1], path70[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -69273,7 +69273,7 @@ async function trackMulti(ctx, args) {
     }
     let rebuildRenders = 0;
     let mustAdvance = false;
-    const chunk = async (renderCompId, matteCompId = null) => {
+    const chunk2 = async (renderCompId, matteCompId = null) => {
       const snapFrom = async (compId, time3, index2, charge = true) => {
         const s = await captureCompFrame({ ctx, opId, compId, time: time3, frameIndex: index2, framesDir, toolName });
         if (charge) budget.spend();
@@ -69628,9 +69628,9 @@ async function trackMulti(ctx, args) {
       }
     };
     const plateRun2 = async (matteId) => {
-      if (!(showLayers && expect)) return chunk(args.comp_id, matteId);
+      if (!(showLayers && expect)) return chunk2(args.comp_id, matteId);
       try {
-        const w = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, (id) => chunk(id, matteId));
+        const w = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers, expect, toolName, note }, (id) => chunk2(id, matteId));
         if (w.temp) temps.push(w.temp);
         return w.value;
       } catch (err) {
@@ -69638,11 +69638,11 @@ async function trackMulti(ctx, args) {
         throw err;
       }
     };
-    const merge2 = (list2) => {
-      if (!list2.length) return null;
-      const bad4 = list2.find((t) => !t.removed);
-      const errs = list2.map((t) => t.error).filter(Boolean);
-      return { copy_id: (bad4 ?? list2[0]).copy_id, removed: !bad4, ...errs.length ? { error: errs.join("; ") } : {}, ...list2.length > 1 ? { copies: list2.length } : {} };
+    const merge2 = (list3) => {
+      if (!list3.length) return null;
+      const bad4 = list3.find((t) => !t.removed);
+      const errs = list3.map((t) => t.error).filter(Boolean);
+      return { copy_id: (bad4 ?? list3[0]).copy_id, removed: !bad4, ...errs.length ? { error: errs.join("; ") } : {}, ...list3.length > 1 ? { copies: list3.length } : {} };
     };
     try {
       if (matteLayers && expect) {
@@ -71025,12 +71025,12 @@ function fitGainOffset(ref3, img, mask, opts) {
   let sqErr = 0;
   let used = 0;
   for (let c = 0; c < 3; c++) {
-    const fit = (list2) => {
+    const fit = (list3) => {
       let sx = 0;
       let sy = 0;
       let sxx = 0;
       let sxy = 0;
-      for (const k of list2) {
+      for (const k of list3) {
         const x = img.data[k * 4 + c] / 255;
         const y = ref3.data[k * 4 + c] / 255;
         sx += x;
@@ -71038,7 +71038,7 @@ function fitGainOffset(ref3, img, mask, opts) {
         sxx += x * x;
         sxy += x * y;
       }
-      const m = list2.length;
+      const m = list3.length;
       const varX = sxx - sx * sx / m;
       if (varX < 1e-9 * m) return { g: 1, o: (sy - sx) / m };
       const g = (sxy - sx * sy / m) / varX;
@@ -71781,9 +71781,9 @@ function slipAlongTrack(frames, patch, ring, result, scale, patchSize) {
   const f0 = frames[0];
   let maxSlip = 0;
   let measured = 0;
-  const residual = (list2, img, refImg, fr) => {
+  const residual = (list3, img, refImg, fr) => {
     const out = [];
-    for (const f of list2) {
+    for (const f of list3) {
       if (f.lost) continue;
       const pred = applyH(fr.motion, [f.x0, f.y0]);
       if (!pred) continue;
@@ -71851,7 +71851,7 @@ function measureSlip(frames, poly0, o) {
   }
   if (ring.length < 3) return { ...result, reason: "the ring around the patch has no texture to follow, so slip can't be measured" };
   if (frames.every((f) => f.motion)) return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize);
-  const liveOf = (list2) => list2.filter((f) => !f.lost && f.dx !== null && f.dy !== null);
+  const liveOf = (list3) => list3.filter((f) => !f.lost && f.dx !== null && f.dy !== null);
   const modelFrames = { similarity: 0, translate: 0 };
   const ringPredictor = (rl) => {
     const mdx = medianOf(rl.map((f) => f.dx));
@@ -73650,7 +73650,7 @@ function analyseMatte(alpha, w, h) {
     }
     if (!isSubject[k] && a > 0.02 && a < 0.5 && dist2[k] > 8) veil++;
   }
-  const top = (list2) => list2.slice().sort((a, b) => b.px - a.px).slice(0, 5).map((p) => ({ px: p.px, at: [Math.round(p.cx), Math.round(p.cy)] }));
+  const top = (list3) => list3.slice().sort((a, b) => b.px - a.px).slice(0, 5).map((p) => ({ px: p.px, at: [Math.round(p.cx), Math.round(p.cy)] }));
   return {
     subject_px: subject.px,
     holes: { count: holeList.length, px: holeList.reduce((s, p) => s + p.px, 0), largest: top(holeList) },
@@ -73758,7 +73758,7 @@ var init_mattecheck = __esm({
             });
             const rows = run2.value;
             const minPx = args.min_hole_px;
-            const keep = (list2) => list2.filter((p) => p.px >= minPx);
+            const keep = (list3) => list3.filter((p) => p.px >= minPx);
             const frames = rows.map((r) => ({
               time: r39(r.time),
               subject_px: r.frame.subject_px,
@@ -74547,7 +74547,7 @@ async function stabilize(ctx, args) {
       if (args.sheets) {
         try {
           const comp = track.comp_size;
-          const tiles = (list2, mark, prefix) => list2.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, marks: mark(s.time).filter((p) => p !== null) }));
+          const tiles = (list3, mark, prefix) => list3.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, marks: mark(s.time).filter((p) => p !== null) }));
           if (prep.before.length > 0) {
             const raw = (t) => {
               const tf = trackFrameAt(t);
@@ -74901,7 +74901,7 @@ async function roundtripBuild(ctx, args) {
         const out = f ? outline.map((c) => applyH(f.H, c)) : null;
         return out && out.every((c) => c !== null) ? out : null;
       };
-      const tiles = (list2, prefix) => list2.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, outline: moved(s.time) }));
+      const tiles = (list3, prefix) => list3.map((s) => ({ image: s.image, label: `${prefix} t=${r29(s.time)}`, outline: moved(s.time) }));
       beforeSheet = writeSheet2(framesDir, `${opId}_rig_before`, drawStabSheet(tiles(prep.before, "before"), track.comp_size));
       if (shots.length > 0) afterSheet = writeSheet2(framesDir, `${opId}_rig_after`, drawStabSheet(tiles(shots, "after"), track.comp_size));
       pictureDiff = shots.map((s) => {
@@ -78058,7 +78058,7 @@ function toPatchRegion(region) {
 }
 function shapeVector(s, extra2 = []) {
   const v = [];
-  for (const list2 of [s.vertices, s.inTangents, s.outTangents]) for (const p of list2) v.push(p[0], p[1]);
+  for (const list3 of [s.vertices, s.inTangents, s.outTangents]) for (const p of list3) v.push(p[0], p[1]);
   return [...v, ...extra2];
 }
 function followShapes(a) {
@@ -78991,7 +78991,7 @@ var init_mattes = __esm({
       outTangents: s.outTangents.map((p) => [r310(p[0]), r310(p[1])]),
       closed: s.closed
     });
-    pick4 = (list2, idx2) => idx2.map((i) => list2[i]);
+    pick4 = (list3, idx2) => idx2.map((i) => list3[i]);
     near6 = (a, b, tol) => Math.abs(a - b) <= tol;
     toPair = (f) => f === void 0 ? void 0 : Array.isArray(f) ? [f[0], f[1]] : [f, f];
     mattesTools = [
@@ -81377,9 +81377,9 @@ function solvePerspective2(quads, principal, frameWidth, knownAspect) {
     focal = bestF;
     source = "frames";
   } else if (knownAspect && knownAspect > 0) {
-    const fs73 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
-    if (fs73.length) {
-      focal = fs73[fs73.length >> 1];
+    const fs75 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs75.length) {
+      focal = fs75[fs75.length >> 1];
       source = "known_aspect";
     } else {
       focal = Math.max(1, frameWidth);
@@ -84327,9 +84327,9 @@ function likeFound(frames, key, out, places, minSeen) {
   for (const h of hits) {
     if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
     const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
-    const fs73 = [...new Set(here.map((x) => x.fi))];
-    if (fs73.length < minSeen) continue;
-    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs73, ax: [ax] });
+    const fs75 = [...new Set(here.map((x) => x.fi))];
+    if (fs75.length < minSeen) continue;
+    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs75, ax: [ax] });
   }
   return res;
 }
@@ -84614,7 +84614,7 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
         if (!q0) continue;
         let q = q0;
-        let path68 = null;
+        let path70 = null;
         if (openUnit && closeUnit) {
           const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
           const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
@@ -84622,11 +84622,11 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
             const pa = unitToPatch(m, qa);
             const pb = unitToPatch(m, qb);
             if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
-              path68 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+              path70 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
                 const s = k / (PLAIN_SMEAR_SAMPLES - 1);
                 return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
               });
-              q = path68.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path68[0]);
+              q = path70.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path70[0]);
             }
           }
         }
@@ -84635,8 +84635,8 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const [pu, pv] = unitToPatch(m, q);
         const i = y * w + x;
         let best = Infinity;
-        if (path68) {
-          const pp = path68.map((pq) => unitToPatch(m, pq));
+        if (path70) {
+          const pp = path70.map((pq) => unitToPatch(m, pq));
           for (const ou of PLAIN_SLACK) {
             for (const ov of PLAIN_SLACK) {
               let worst = 0;
@@ -84846,14 +84846,14 @@ function plainMarkerPaint(img, alpha, key) {
   const unknown2 = new Uint8Array(bw * bh);
   const good = new Uint8Array(bw * bh);
   const cur = new Float32Array(bw * bh * 3);
-  const list2 = [];
+  const list3 = [];
   for (let y = 0; y < bh; y++) {
     for (let x = 0; x < bw; x++) {
       const i = (y + y0) * w + x + x0;
       const j = y * bw + x;
       if (near11[i]) {
         unknown2[j] = 1;
-        list2.push(j);
+        list3.push(j);
         for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
       } else {
         const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
@@ -84865,7 +84865,7 @@ function plainMarkerPaint(img, alpha, key) {
   const OMEGA = 1.85;
   for (let it = 0; it < PAINT_ITERATIONS; it++) {
     let moved = 0;
-    for (const j of list2) {
+    for (const j of list3) {
       const x = j % bw;
       const y = (j - x) / bw;
       let n = 0;
@@ -87071,9 +87071,9 @@ async function trackEdges(ctx, args) {
         if (!r) continue;
         if (key && !marks && lastImage && (refInRange ? Math.abs(t - refTime) < 0.5 / fps : r.from.every((v) => v === 2))) {
           const img = lastImage;
-          const list2 = findKeyMarkers(img.image, key, r.got, img.scale);
-          if (list2.length) marks = { list: list2, quad: r.got.map((p) => [p[0], p[1]]) };
-          markersFound = list2.length;
+          const list3 = findKeyMarkers(img.image, key, r.got, img.scale);
+          if (list3.length) marks = { list: list3, quad: r.got.map((p) => [p[0], p[1]]) };
+          markersFound = list3.length;
         }
         if (isGap) {
           r.gap = true;
@@ -87085,11 +87085,11 @@ async function trackEdges(ctx, args) {
         prevGot = r.got;
         rows2.push(r);
       }
-      const follow = async (list2, dir) => {
-        if (!list2.length) return;
+      const follow = async (list3, dir) => {
+        if (!list3.length) return;
         const onTrack2 = rows2.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
         if (onTrack2.length < 2) {
-          stops.push(`not followed from ${r216(dir > 0 ? list2[0] : list2[0])} s: fewer than two tracked frames were measured`);
+          stops.push(`not followed from ${r216(dir > 0 ? list3[0] : list3[0])} s: fewer than two tracked frames were measured`);
           return;
         }
         const sm = smoothCorrections(onTrack2, args.smooth_frames);
@@ -87097,7 +87097,7 @@ async function trackEdges(ctx, args) {
         let a = { t: onTrack2[ia].time, q: sm[ia] };
         let b = { t: onTrack2[ib].time, q: sm[ib] };
         let blind = 0;
-        for (const t of list2) {
+        for (const t of list3) {
           if (blocked || budget.exhausted()) break;
           const k = (t - b.t) / (b.t - a.t);
           const pred = b.q.map((p, i) => [p[0] + (p[0] - a.q[i][0]) * k, p[1] + (p[1] - a.q[i][1]) * k]);
@@ -87410,9 +87410,9 @@ function fillScript(job) {
 `;
 }
 function run(cmd, args, timeoutMs) {
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error62, stdout, stderr) => {
-      resolve9({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
+      resolve10({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
     });
   });
 }
@@ -89101,8 +89101,8 @@ async function cleanLook(samples, polyRef, rb, tick = async () => {
   const persistAll = maskedQuantile(levels, outAll, zero2, 1, PERSIST_QUANTILE);
   return { clean, persist: maskedQuantile(levels, out, persistAll, 3, PERSIST_QUANTILE), levels, out };
 }
-function movingMatte(fs73, Cl, o) {
-  const { m, A, B, clean: cl, score: sc } = fs73;
+function movingMatte(fs75, Cl, o) {
+  const { m, A, B, clean: cl, score: sc } = fs75;
   const { w, h } = A;
   const n = w * h;
   const res = occluderMatte(sc, w, h, m.region, m.edge, m.border);
@@ -89850,7 +89850,7 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path68) => out.push({ message, path: path68 });
+  const bad4 = (message, path70) => out.push({ message, path: path70 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
@@ -89903,10 +89903,10 @@ function idsOfOps(ops) {
   }
   return [...new Set(ids)].slice(0, 500);
 }
-function lastPerId(list2) {
+function lastPerId(list3) {
   const last = /* @__PURE__ */ new Map();
-  list2.forEach((x, i) => last.set(x.id, i));
-  return list2.map((x, i) => ({ x, i })).filter((e) => last.get(e.x.id) === e.i);
+  list3.forEach((x, i) => last.set(x.id, i));
+  return list3.map((x, i) => ({ x, i })).filter((e) => last.get(e.x.id) === e.i);
 }
 function projectItemsMismatches(beforeRaw, afterRaw, w, ops) {
   const m = [];
@@ -90050,10 +90050,10 @@ async function projectItems(args, ctx) {
     check: (before, after2, w) => projectItemsMismatches(before, after2, w, ops),
     present: (_before, after2, w) => {
       const read3 = itemsOf(after2);
-      const total2 = (name, list2) => w[`${name}_total`] ?? list2?.length ?? 0;
+      const total2 = (name, list3) => w[`${name}_total`] ?? list3?.length ?? 0;
       const totals = {};
-      for (const [name, list2] of [["created_folders", w.created_folders], ["moved", w.moved], ["renamed", w.renamed], ["labelled", w.labelled], ["commented", w.commented], ["deleted", w.deleted], ["failed", w.failed]]) {
-        if (list2 && total2(name, list2) > list2.length) totals[`${name}_total`] = total2(name, list2);
+      for (const [name, list3] of [["created_folders", w.created_folders], ["moved", w.moved], ["renamed", w.renamed], ["labelled", w.labelled], ["commented", w.commented], ["deleted", w.deleted], ["failed", w.failed]]) {
+        if (list3 && total2(name, list3) > list3.length) totals[`${name}_total`] = total2(name, list3);
       }
       return {
         ...totals,
@@ -90139,7 +90139,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path68] });
+      const bad4 = (message, path70) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path70] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -90213,7 +90213,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path68 });
+      const bad4 = (message, path70) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path70 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -91618,7 +91618,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path68) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path68 ? [path68] : void 0 });
+      const bad4 = (message, path70) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path70 ? [path70] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -91852,8 +91852,8 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
   const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path68, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path68, expected, actual, message });
+  const push2 = (path70, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path70, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -92032,7 +92032,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf4 = (layerId, path68, follower) => `${layerId}|${path68.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path70, follower) => `${layerId}|${path70.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -92544,11 +92544,11 @@ function compareToBrief(info, match) {
   return out;
 }
 function runGuideSteps(before, applied) {
-  const list2 = before.map((g) => ({ ...g }));
-  const touched = list2.map(() => false);
+  const list3 = before.map((g) => ({ ...g }));
+  const touched = list3.map(() => false);
   for (const step3 of applied) {
     if (step3.action === "add") {
-      list2.push({
+      list3.push({
         orientation_type: step3.orientation_type,
         orientation: step3.orientation,
         position: step3.position,
@@ -92558,19 +92558,19 @@ function runGuideSteps(before, applied) {
         added: true
       });
       touched.push(true);
-    } else if (step3.action === "set" && step3.index !== void 0 && list2[step3.index]) {
-      const g = list2[step3.index];
+    } else if (step3.action === "set" && step3.index !== void 0 && list3[step3.index]) {
+      const g = list3[step3.index];
       g.position = step3.position;
       touched[step3.index] = true;
       if (step3.position_kind !== void 0) g.position_kind = step3.position_kind;
       if (step3.color !== void 0) g.color = step3.color;
       if (step3.pinned !== void 0) g.pinned = step3.pinned;
     } else if (step3.action === "remove" && step3.index !== void 0) {
-      list2.splice(step3.index, 1);
+      list3.splice(step3.index, 1);
       touched.splice(step3.index, 1);
     }
   }
-  return { list: list2, touched };
+  return { list: list3, touched };
 }
 function checkDialogEdits(m, s, before, after, written, missing) {
   const frameTol = (after.frame_duration || 0.05) * 1.01 + 1e-6;
@@ -92891,7 +92891,7 @@ var init_compsettings = __esm({
     INT_KEYS = ["shutter_angle", "shutter_phase", "motion_blur_samples", "motion_blur_adaptive_limit"];
     FRAME_KEYS = ["display_start_time", "display_start_frame"];
     sameList2 = (a, b, tol = 0) => Array.isArray(a) && a.length === b.length && b.every((v, i) => Math.abs(a[i] - v) <= tol);
-    layerMap2 = (list2) => new Map((list2 ?? []).map((l) => [l.id, l]));
+    layerMap2 = (list3) => new Map((list3 ?? []).map((l) => [l.id, l]));
     rounded = (n) => Math.round(n * 1e6) / 1e6;
     needsLayerState = (args) => {
       const st = args.settings;
@@ -93801,6 +93801,593 @@ var init_effects = __esm({
   }
 });
 
+// src/tools/ext/cryptomatte-math.ts
+function murmur3_32(data, seed = 0) {
+  const c1 = 3432918353;
+  const c2 = 461845907;
+  let h = seed >>> 0;
+  const n = data.length;
+  const tail = n & ~3;
+  for (let i = 0; i < tail; i += 4) {
+    let k2 = (data[i] | data[i + 1] << 8 | data[i + 2] << 16 | data[i + 3] << 24) >>> 0;
+    k2 = Math.imul(k2, c1);
+    k2 = k2 << 15 | k2 >>> 17;
+    k2 = Math.imul(k2, c2);
+    h ^= k2;
+    h = h << 13 | h >>> 19;
+    h = Math.imul(h, 5) + 3864292196 >>> 0;
+  }
+  let k = 0;
+  const r = n & 3;
+  if (r === 3) k ^= data[tail + 2] << 16;
+  if (r >= 2) k ^= data[tail + 1] << 8;
+  if (r >= 1) {
+    k ^= data[tail];
+    k = Math.imul(k, c1);
+    k = k << 15 | k >>> 17;
+    k = Math.imul(k, c2);
+    h ^= k;
+  }
+  h ^= n;
+  h ^= h >>> 16;
+  h = Math.imul(h, 2246822507);
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489909);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+function cString(buf, at) {
+  const end = buf.indexOf(0, at);
+  if (end < 0) throw new ExrHeaderTruncated("header runs past the bytes read");
+  return { s: buf.toString("latin1", at, end), next: end + 1 };
+}
+function channelNames(v) {
+  const out = [];
+  let i = 0;
+  while (i < v.length && v[i] !== 0) {
+    const end = v.indexOf(0, i);
+    if (end < 0) break;
+    out.push(v.toString("utf8", i, end));
+    i = end + 1 + 16;
+  }
+  return out;
+}
+function parseExrHeader(buf) {
+  if (buf.length < 8) throw new ExrHeaderTruncated("file shorter than the EXR preamble");
+  if (buf.readInt32LE(0) !== EXR_MAGIC) throw new Error("not an OpenEXR file (bad magic number)");
+  const flags = buf.readUInt32LE(4);
+  const multipart = (flags & 4096) !== 0;
+  const parts = [];
+  let i = 8;
+  for (; ; ) {
+    const attributes = /* @__PURE__ */ new Map();
+    for (; ; ) {
+      if (i >= buf.length) throw new ExrHeaderTruncated("header runs past the bytes read");
+      const name = cString(buf, i);
+      i = name.next;
+      if (name.s === "") break;
+      const type = cString(buf, i);
+      i = type.next;
+      if (i + 4 > buf.length) throw new ExrHeaderTruncated("header runs past the bytes read");
+      const size = buf.readInt32LE(i);
+      i += 4;
+      if (size < 0) throw new Error(`bad attribute size for ${name.s}`);
+      if (i + size > buf.length) throw new ExrHeaderTruncated("header runs past the bytes read");
+      attributes.set(name.s, { type: type.s, value: buf.subarray(i, i + size) });
+      i += size;
+    }
+    const ch = attributes.get("channels");
+    parts.push({ attributes, channels: ch ? channelNames(ch.value) : [] });
+    if (!multipart) break;
+    if (i >= buf.length) throw new ExrHeaderTruncated("header runs past the bytes read");
+    if (buf[i] === 0) break;
+  }
+  return { multipart, parts };
+}
+function readExrHeader(file2, maxBytes = 256 * 1024 * 1024) {
+  const fd = fs64.openSync(file2, "r");
+  try {
+    const total2 = fs64.fstatSync(fd).size;
+    let want = Math.min(total2, 1024 * 1024);
+    for (; ; ) {
+      const buf = Buffer.alloc(want);
+      const got = fs64.readSync(fd, buf, 0, want, 0);
+      try {
+        return parseExrHeader(buf.subarray(0, got));
+      } catch (e) {
+        if (!(e instanceof ExrHeaderTruncated) || want >= total2 || want >= maxBytes) throw e;
+        want = Math.min(total2, maxBytes, want * 4);
+      }
+    }
+  } finally {
+    fs64.closeSync(fd);
+  }
+}
+function stringAttr(p, key) {
+  const a = p.attributes.get(key);
+  if (!a) return null;
+  return a.value.toString("utf8").replace(/\0+$/, "");
+}
+function parseManifest(text) {
+  const obj = JSON.parse(text);
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("the manifest is not a JSON object");
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === "string") out[k] = v.toLowerCase();
+  }
+  return out;
+}
+function cryptomatteLayers(header, exrPath, readFile = (p) => fs64.readFileSync(p, "utf8")) {
+  const out = [];
+  for (const part2 of header.parts) {
+    const keys = /* @__PURE__ */ new Set();
+    for (const k of part2.attributes.keys()) {
+      const m = /^cryptomatte\/([^/]+)\/name$/.exec(k);
+      if (m) keys.add(m[1]);
+    }
+    for (const key of keys) {
+      const name = stringAttr(part2, `cryptomatte/${key}/name`) ?? "";
+      if (!name || out.some((l) => l.name === name)) continue;
+      const prefix = /* @__PURE__ */ new Set();
+      for (const c of part2.channels) {
+        const m = /^(.*?)(\d\d)\.(R|r|red)$/.exec(c);
+        if (m && m[1] === name) prefix.add(m[2]);
+      }
+      const layer = {
+        key,
+        name,
+        hash: stringAttr(part2, `cryptomatte/${key}/hash`),
+        conversion: stringAttr(part2, `cryptomatte/${key}/conversion`),
+        manifest: null,
+        manifest_source: "none",
+        levels: prefix.size
+      };
+      const inHeader = stringAttr(part2, `cryptomatte/${key}/manifest`);
+      const sidecar = stringAttr(part2, `cryptomatte/${key}/manif_file`);
+      try {
+        if (inHeader !== null && inHeader.trim() !== "") {
+          layer.manifest = parseManifest(inHeader);
+          layer.manifest_source = "header";
+        } else if (sidecar && exrPath) {
+          layer.sidecar = path59.resolve(path59.dirname(exrPath), sidecar);
+          layer.manifest = parseManifest(readFile(layer.sidecar));
+          layer.manifest_source = "sidecar";
+        }
+      } catch (e) {
+        layer.manifest = null;
+        layer.manifest_source = "none";
+        layer.manifest_error = e instanceof Error ? e.message : String(e);
+      }
+      out.push(layer);
+    }
+  }
+  return out;
+}
+function sequenceSamples(file2, isStill, list3 = (d) => fs64.readdirSync(d)) {
+  if (isStill) return [file2];
+  const dir = path59.dirname(file2);
+  const base = path59.basename(file2);
+  const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(base);
+  if (!m) return [file2];
+  const [, head3, digits, ext2] = m;
+  const re = new RegExp(`^${head3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\d{${digits.length},})${ext2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+  let names;
+  try {
+    names = list3(dir).filter((n) => re.test(n));
+  } catch {
+    return [file2];
+  }
+  names.sort((a, b) => Number(re.exec(a)[1]) - Number(re.exec(b)[1]));
+  if (names.length < 2) return [file2];
+  const picks = [base, names[Math.floor((names.length - 1) / 2)], names[names.length - 1]];
+  return [...new Set(picks)].map((n) => path59.join(dir, n));
+}
+function nameParts(name) {
+  return name.split(/[./:|\\]+/).filter((s) => s.length > 0);
+}
+function globRegExp(pattern) {
+  const body = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${body}$`, "i");
+}
+function matchTerm(all, term, mode) {
+  if (all.includes(term)) return { term, how: "exact", matched: [term] };
+  if (mode === "exact") return { term, how: "none", matched: [] };
+  if (/[*?]/.test(term)) {
+    const re = globRegExp(term);
+    const m = all.filter((n) => re.test(n));
+    return { term, how: m.length > 0 ? "pattern" : "none", matched: m };
+  }
+  const t = term.trim().toLowerCase();
+  if (t === "") return { term, how: "none", matched: [] };
+  const lower = all.filter((n) => n.toLowerCase() === t);
+  if (lower.length > 0) return { term, how: "exact", matched: lower };
+  const part2 = all.filter((n) => nameParts(n).some((p) => p.toLowerCase() === t || p.toLowerCase().replace(/@[0-9a-f]+$/, "") === t));
+  if (part2.length > 0) return { term, how: "part", matched: part2 };
+  const contains = all.filter((n) => n.toLowerCase().includes(t));
+  return { term, how: contains.length > 0 ? "contains" : "none", matched: contains };
+}
+function resolveNames(all, select2, exclude = [], mode = "auto") {
+  const terms = select2.map((t) => matchTerm(all, t, mode));
+  const picked = new Set(terms.flatMap((t) => t.matched));
+  const dropped = new Set(exclude.flatMap((t) => matchTerm(all, t, mode).matched));
+  const names = all.filter((n) => picked.has(n) && !dropped.has(n));
+  return {
+    names,
+    terms,
+    excluded: all.filter((n) => picked.has(n) && dropped.has(n)),
+    unmatched: terms.filter((t) => t.matched.length === 0).map((t) => t.term)
+  };
+}
+function selectionText(names) {
+  return names.map((n) => `"${n.replace(/"/g, '\\"')}"`).join(", ");
+}
+function cryptomatteArb(layer, selection2, manifest) {
+  const lay = Buffer.from(layer, "utf8");
+  if (lay.length > MAX_CRYPTO_LAYER_NAME) throw new Error(`Cryptomatte layer name longer than ${MAX_CRYPTO_LAYER_NAME} bytes: ${layer}`);
+  const man = Buffer.concat([Buffer.from(manifest, "utf8"), Buffer.alloc(1)]);
+  const sel2 = Buffer.concat([Buffer.from(selection2, "utf8"), Buffer.alloc(1)]);
+  const head3 = Buffer.alloc(116 - 4);
+  head3.write("cry1", 0, "latin1");
+  lay.copy(head3, 32);
+  head3.writeUInt32LE(man.length, 96);
+  head3.writeUInt32LE(murmur3_32(man), 100);
+  head3.writeUInt32LE(sel2.length, 104);
+  head3.writeUInt32LE(murmur3_32(sel2), 108);
+  return Buffer.concat([head3, man, sel2, Buffer.alloc(2)]);
+}
+function parseRiff(buf, start, end) {
+  const out = [];
+  let i = start;
+  while (i + 8 <= end) {
+    const id = buf.toString("latin1", i, i + 4);
+    const n = buf.readUInt32BE(i + 4);
+    if (i + 8 + n > end) throw new Error(`RIFX chunk ${id} runs past its container`);
+    if (id === "LIST") out.push({ id: "LIST", type: buf.toString("latin1", i + 8, i + 12), children: parseRiff(buf, i + 12, i + 8 + n) });
+    else out.push({ id, data: buf.subarray(i + 8, i + 8 + n) });
+    i += 8 + n + (n & 1);
+  }
+  return out;
+}
+function writeRiff(nodes) {
+  const parts = [];
+  for (const nd of nodes) {
+    const body = "children" in nd ? Buffer.concat([Buffer.from(nd.type, "latin1"), writeRiff(nd.children)]) : nd.data;
+    const head3 = Buffer.alloc(8);
+    head3.write(nd.id, 0, "latin1");
+    head3.writeUInt32BE(body.length, 4);
+    parts.push(head3, body);
+    if (body.length & 1) parts.push(Buffer.alloc(1));
+  }
+  return Buffer.concat(parts);
+}
+function cryptomatteFfx(arb) {
+  const tpl = Buffer.from(SSPC_TEMPLATE_B64, "base64");
+  const sspc = parseRiff(tpl, 0, tpl.length)[0];
+  let replaced = 0;
+  const visit2 = (nodes, inArbs) => {
+    for (const nd of nodes) {
+      if ("children" in nd) visit2(nd.children, nd.type === "aRbs");
+      else if (inArbs && nd.id === "aRbp") {
+        nd.data = arb;
+        replaced++;
+      }
+    }
+  };
+  if (!("children" in sspc) || sspc.type !== "sspc") throw new Error("Cryptomatte template is not an sspc block");
+  visit2([sspc], false);
+  if (replaced !== 1) throw new Error(`Cryptomatte template has ${replaced} custom data values, expected 1`);
+  const FF = Buffer.from("ffffffff", "hex");
+  const besc = list2("besc", [
+    chunk("beso", FFX_BESO),
+    list2("tdsp", [chunk("tdot", FF), chunk("tdpl", u32(2)), list2("tdsi", [chunk("tdix", FF), chunk("tdmn", matchNameBytes("ADBE Effect Parade"))]), list2("tdsi", [chunk("tdix", u32(0)), chunk("tdmn", matchNameBytes(CRYPTOMATTE_MATCH_NAME))])]),
+    chunk("tdsn", utf8Chunk("Cryptomatte")),
+    list2("tdsp", [chunk("tdot", FF), chunk("tdpl", u32(1)), list2("tdsi", [chunk("tdix", FF), chunk("tdmn", matchNameBytes("ADBE End of path sentinel"))])]),
+    sspc
+  ]);
+  const body = Buffer.concat([Buffer.from("FaFX", "latin1"), writeRiff([chunk("head", FFX_HEAD), besc])]);
+  return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
+}
+var fs64, path59, ExrHeaderTruncated, EXR_MAGIC, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, chunk, list2, u32, matchNameBytes, utf8Chunk, FFX_HEAD, FFX_BESO, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
+var init_cryptomatte_math = __esm({
+  "src/tools/ext/cryptomatte-math.ts"() {
+    "use strict";
+    fs64 = __toESM(require("node:fs"), 1);
+    path59 = __toESM(require("node:path"), 1);
+    ExrHeaderTruncated = class extends Error {
+    };
+    EXR_MAGIC = 20000630;
+    MAX_CRYPTO_LAYER_NAME = 63;
+    CRYPTO_OUTPUT = { colors: 1, matted_colors: 2, matted_rgba: 3, matte_only: 4 };
+    chunk = (id, data) => ({ id, data });
+    list2 = (type, children) => ({ id: "LIST", type, children });
+    u32 = (v) => {
+      const b = Buffer.alloc(4);
+      b.writeUInt32BE(v >>> 0, 0);
+      return b;
+    };
+    matchNameBytes = (s) => {
+      const b = Buffer.alloc(40);
+      b.write(s, 0, "latin1");
+      return b;
+    };
+    utf8Chunk = (s) => {
+      const d = Buffer.from(s, "utf8");
+      return Buffer.concat([Buffer.from("Utf8", "latin1"), u32(d.length), d]);
+    };
+    FFX_HEAD = Buffer.from("000000030000005f0000000500000000", "hex");
+    FFX_BESO = Buffer.from("00000001000000010000000000005da8001df8520000000007800438078004383ff00000000000003ff000000000000000000000ffffffff", "hex");
+    SSPC_TEMPLATE_B64 = "TElTVAAACMhzc3BjZm5hbQAAABRVdGY4AAAAC0NyeXB0b21hdHRlAExJU1QAAATacGFyVHBhcm4AAAAEAAAABXRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBhcmQAAACUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAHRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHBhcmQAAACUAAAAAAAAAAIAAABGAAAAC1NldHRpbmdzAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGFSYnAAAAB0Y3J5MesBAACgfleu6wEAAKB+V67rAQAAoH5XrusBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAALcoTlEBAAAAtyhOUQAAAAB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwYXJkAAAAlAAAAAAAAAAAAAAAAAAAAAdPdXRwdXQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAEAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwZG5tAAAANFV0ZjgAAAArQ29sb3JzfE1hdHRlZCBDb2xvcnN8TWF0dGVkIFJHQkF8TWF0dGUgT25seQB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwYXJkAAAAlAAAAAAAAAIAAAAAAAAAAARTZWxlY3Rpb24gTW9kZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwZG5tAAAADlV0ZjgAAAAGZm5vcmQhdGRtbgAAAChBREJFIEVmZmVjdCBCdWlsdCBJbiBQYXJhbXMAAAAAAAAAAAAAAAAAcGFyZAAAAJQAAAAAAAAAAAAAAAAAAAAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATElTVAAAA450ZGdwdGRzYgAAAAQAAAABdGRzbgAAAA5VdGY4AAAABi1fMF8vLXRkbW4AAAAoQ3J5cHRvbWF0dGUtMDAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAExJU1QAAADsdGRic3Rkc2IAAAAEAAAAA3Rkc24AAAAIVXRmOAAAAAB0ZGI0AAAAfNuZAAEAAQAAAAEAAAAAZAA/Gjbi6xxDLT/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAAABAQAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjZGF0AAAAKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB0ZHBpAAAABAAAAB10ZHBzAAAABAAAAAB0ZG1uAAAAKENyeXB0b21hdHRlLTAwMDEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABMSVNUAAAAuHRkYnN0ZHNiAAAABAAAAAF0ZHNuAAAAEFV0ZjgAAAAIU2V0dGluZ3N0ZGI0AAAAfNuZAAEABwABAAYABwAAZAA/Gjbi6xxDLT/wAAAAAAAAP/AAAAAAAAA/8AAAAAAAAD/wAAAAAAAAAAEACAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABjZGF0AAAABAAAAABMSVNUAAAAgGFSYnNhUmJwAAAAdGNyeTHrAQAAoH5XrusBAACgfleu6wEAAKB+V67rAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAC3KE5RAQAAALcoTlEAAAAAdGRtbgAAAChBREJFIEVmZmVjdCBCdWlsdCBJbiBQYXJhbXMAAAAAAAAAAAAAAAAATElTVAAAAGR0ZGdwdGRzYgAAAAQAAAABdGRzbgAAABxVdGY4AAAAE0NvbXBvc2l0aW5nIE9wdGlvbnMAdGRtbgAAAChBREJFIEdyb3VwIEVuZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdGRtbgAAAChBREJFIEdyb3VwIEVuZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc2RhdAAAABAAAAAAAAAAAAABAAAAAAAAcGd1aQAAABAAAAAAAAAAAAAAAAAAAAAA";
+    CRYPTOMATTE_MATCH_NAME = "Cryptomatte";
+  }
+});
+
+// src/tools/ext/cryptomatte.ts
+function readCryptoLayers(src, read3 = (f) => cryptomatteLayers(readExrHeader(f), f)) {
+  if (src.source_kind !== "footage" || !src.footage || !src.footage.path) {
+    const what = src.source_kind === "comp" ? "a precomp" : src.source_kind === "none" ? "no source (a text, shape, light or camera layer)" : "not a footage file";
+    return {
+      ok: false,
+      error: "not_exr_footage",
+      message: `Layer "${src.layer_name}" is ${what}. The Cryptomatte effect reads the channels of its own layer's source: put it on the EXR footage layer itself (import the render if it is not in the project).`
+    };
+  }
+  const file2 = src.footage.path;
+  if (!/\.(exr|sxr)$/i.test(file2)) {
+    return { ok: false, error: "not_exr_footage", message: `Layer "${src.layer_name}" shows ${path60.basename(file2)}, not an OpenEXR file. Cryptomatte travels in EXR renders.` };
+  }
+  if (src.footage.missing || !fs65.existsSync(file2)) {
+    return { ok: false, error: "footage_missing", message: `The footage file ${file2} is missing: relink it first (ae_collect_relink).` };
+  }
+  const samples = sequenceSamples(file2, src.footage.still);
+  const merged = /* @__PURE__ */ new Map();
+  const notes = [];
+  const files = [];
+  for (const f of samples) {
+    let found;
+    try {
+      found = read3(f);
+    } catch (e) {
+      notes.push(`${path60.basename(f)} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
+    files.push(f);
+    for (const l of found) {
+      const have = merged.get(l.name);
+      if (!have) {
+        merged.set(l.name, { ...l, manifest: l.manifest ? { ...l.manifest } : null });
+        continue;
+      }
+      have.levels = Math.max(have.levels, l.levels);
+      if (l.manifest) {
+        have.manifest = { ...have.manifest ?? {}, ...l.manifest };
+        if (have.manifest_source === "none") have.manifest_source = l.manifest_source;
+      }
+    }
+  }
+  if (files.length === 0) return { ok: false, error: "unreadable_exr", message: `No frame of ${file2} could be read. ${notes.join(" ")}` };
+  if (merged.size === 0) {
+    return {
+      ok: false,
+      error: "no_cryptomatte",
+      message: `${path60.basename(file2)} has no Cryptomatte layer (no cryptomatte/<id>/name in its header). Render a Cryptomatte AOV (CryptoObject, CryptoMaterial or CryptoAsset) into the EXR, or import the file that has it.`,
+      files_read: files
+    };
+  }
+  if (samples.length > 1) notes.push(`Names come from ${files.length} frames of the sequence (first, middle, last): objects that appear only elsewhere are not listed, but can still be selected by their exact name.`);
+  return { layers: [...merged.values()], files, notes };
+}
+async function readSource(ctx, args, toolName) {
+  const res = await ctx.bridge.evalRaw({
+    id: `${ctx.bridge.newOpId()}_crypto_src`,
+    script: buildJsxCall("cryptomatteSource", { comp_id: args.comp_id, layer: args.layer }),
+    label: `${toolName} (source)`,
+    mutates: false,
+    toolName
+  });
+  return res.result;
+}
+function defaultEffectName(names) {
+  const parts = nameParts(names[0] ?? "");
+  const last = (parts[parts.length - 1] ?? names[0] ?? "").replace(/@[0-9a-f]{6,}$/i, "");
+  const base = `Cryptomatte: ${last}`.slice(0, 60);
+  return names.length > 1 ? `${base} +${names.length - 1}` : base;
+}
+function pickLayer(layers, wanted) {
+  if (wanted) {
+    const l = layers.find((x) => x.name === wanted) ?? layers.find((x) => x.name.toLowerCase() === wanted.toLowerCase());
+    if (l) return l;
+    return { ok: false, error: "unknown_cryptomatte_layer", message: `No Cryptomatte layer "${wanted}" in this file. It has: ${layers.map((x) => x.name).join(", ")}.`, cryptomatte_layers: layers.map((x) => x.name) };
+  }
+  if (layers.length === 1) return layers[0];
+  return {
+    ok: false,
+    error: "pick_cryptomatte_layer",
+    message: `This file has ${layers.length} Cryptomatte layers: ${layers.map((x) => x.name).join(", ")}. Say which with cryptomatte_layer (objects, materials and assets are named differently in each; ae_cryptomatte_list shows them).`,
+    cryptomatte_layers: layers.map((x) => x.name)
+  };
+}
+function closeNames(all, term, n = 10) {
+  const words = term.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  if (words.length === 0) return [];
+  return all.filter((name) => words.some((w) => name.toLowerCase().includes(w))).slice(0, n);
+}
+function outputName(v) {
+  const hit = Object.entries(CRYPTO_OUTPUT).find(([, n]) => n === v);
+  return hit ? hit[0] : null;
+}
+var fs65, os6, path60, CRYPTO_OUTPUT_PARAM, DEFAULT_MAX_NAMES, AeCryptomatteListSchema, AeCryptomatteSelectSchema, cryptomatteTools;
+var init_cryptomatte = __esm({
+  "src/tools/ext/cryptomatte.ts"() {
+    "use strict";
+    fs65 = __toESM(require("node:fs"), 1);
+    os6 = __toESM(require("node:os"), 1);
+    path60 = __toESM(require("node:path"), 1);
+    init_zod();
+    init_common();
+    init_jsx();
+    init_receipts();
+    init_cryptomatte_math();
+    init_effects();
+    CRYPTO_OUTPUT_PARAM = "Cryptomatte-0002";
+    DEFAULT_MAX_NAMES = 300;
+    AeCryptomatteListSchema = external_exports.object({
+      comp_id: external_exports.number().int().describe("The comp the EXR layer is in."),
+      layer: LayerSelectorSchema.describe("The EXR footage layer that holds the Cryptomatte channels (not a precomp of it)."),
+      filter: external_exports.string().min(1).max(200).optional().describe("Only names containing this text (case aside)."),
+      max_names: external_exports.number().int().min(1).max(5e3).optional().describe(`Most names listed per Cryptomatte layer (default ${DEFAULT_MAX_NAMES}); the count is always given.`)
+    });
+    AeCryptomatteSelectSchema = external_exports.object({
+      expect: ExpectSchema,
+      comp_id: external_exports.number().int().describe("The comp the EXR layer is in."),
+      layer: LayerSelectorSchema.describe("The EXR footage layer that holds the Cryptomatte channels (not a precomp of it)."),
+      select: external_exports.array(external_exports.string().min(1).max(500)).min(1).max(200).describe(
+        `What to select. Each entry is a whole object name from ae_cryptomatte_list, a pattern with * and ? ("*Outer Shell.*"), or a word: a part of the name between dots, slashes or colons ("Screen" picks "SCENE.DEVICE.Screen"), else any piece of it. Case aside, except with match 'exact'.`
+      ),
+      exclude: external_exports.array(external_exports.string().min(1).max(500)).max(200).optional().describe("Names, patterns or words to leave out of what `select` picks."),
+      match: external_exports.enum(["auto", "exact"]).optional().describe("'auto' (default): names, patterns and words as above. 'exact': whole names only."),
+      cryptomatte_layer: external_exports.string().min(1).max(MAX_CRYPTO_LAYER_NAME).optional().describe("Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one."),
+      output: external_exports.enum(["matte_only", "matted_rgba", "matted_colors", "colors"]).optional().describe("The effect's Output: 'matte_only' (default: white where selected), 'matted_rgba' (the layer's picture cut out by the selection), 'matted_colors', 'colors' (the ID colours, to check)."),
+      replace: EffectSelectorSchema.optional().describe("A Cryptomatte effect already on the layer to put this one in place of (same place in the stack). Default: add a new effect at the end."),
+      name: external_exports.string().min(1).max(200).optional().describe("The effect's name. Default 'Cryptomatte: <first object>' (+N when there are more).")
+    });
+    cryptomatteTools = [
+      {
+        name: "ae_cryptomatte_list",
+        description: `List what can be selected with Cryptomatte on an EXR footage layer: its Cryptomatte layers (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...) with the object names in their manifests, read from the file's header (for a sequence, its first, middle and last frame), and the Cryptomatte effects already on the layer with their Output. Use the names to pick what the user means ("the phone's screen"), then ae_cryptomatte_select. A file without a manifest lists no names; exact names still work. Read-only.`,
+        schema: AeCryptomatteListSchema,
+        handler: async (args, ctx) => {
+          const src = await readSource(ctx, args, "ae_cryptomatte_list");
+          const read3 = readCryptoLayers(src);
+          const effects = src.effects.map((e) => ({ ...e, output_name: outputName(e.output) }));
+          if ("ok" in read3) return { ...read3, layer: { id: src.layer_id, index: src.layer_index, name: src.layer_name }, effects };
+          const max = args.max_names ?? DEFAULT_MAX_NAMES;
+          const needle = args.filter?.toLowerCase();
+          return {
+            ok: true,
+            layer: { id: src.layer_id, index: src.layer_index, name: src.layer_name },
+            file: src.footage?.path,
+            files_read: read3.files,
+            cryptomatte_layers: read3.layers.map((l) => {
+              const all = Object.keys(l.manifest ?? {});
+              const shown = needle ? all.filter((n) => n.toLowerCase().includes(needle)) : all;
+              return {
+                name: l.name,
+                levels: l.levels,
+                manifest: l.manifest_source,
+                ...l.manifest_error ? { manifest_error: l.manifest_error } : {},
+                names_count: all.length,
+                ...needle ? { matching: shown.length } : {},
+                names: shown.slice(0, max),
+                ...shown.length > max ? { truncated: true } : {}
+              };
+            }),
+            effects,
+            ...read3.notes.length ? { notes: read3.notes } : {},
+            next: "Pick the names the user means (a word of a name is enough: 'Screen'), then ae_cryptomatte_select { select: [...] } with expect.project_path. Ask the user in the chat if it is not clear which objects they mean."
+          };
+        }
+      },
+      {
+        name: "ae_cryptomatte_select",
+        description: "Select objects on an EXR footage layer with After Effects' own Cryptomatte effect, by name, pattern or a word of their name, in one undo group guarded by `expect`. Puts a Cryptomatte effect on the layer with that selection, its Cryptomatte layer and its manifest, and the Output asked for (default Matte Only: white where the objects are, for a track matte or a holdout; matted_rgba cuts the picture out), or puts it in place of a Cryptomatte effect already there (`replace`). The effect's selection is a parameter scripts cannot set, so it goes in through a one-effect preset made for the call (the layer is selected alone for it and the user's selection is restored); the user can still change it with the effect's own picker afterwards. Names come from the file's manifest (ae_cryptomatte_list); a term that matches nothing is refused with the closest names, and nothing changes. The effect reads the channels of its own layer's source: it must go on the EXR footage layer itself, not a precomp of it. " + AGENT_SAFETY_GUIDANCE,
+        schema: AeCryptomatteSelectSchema,
+        handler: async (args, ctx) => {
+          const src = await readSource(ctx, args, "ae_cryptomatte_select");
+          const read3 = readCryptoLayers(src);
+          if ("ok" in read3) return { ...read3, applied: false };
+          const layer = pickLayer(read3.layers, args.cryptomatte_layer);
+          if ("ok" in layer) return { ...layer, applied: false };
+          if (args.replace && !src.effects.some((e) => args.replace.index !== void 0 ? e.index === args.replace.index : e.name === args.replace.name)) {
+            return { ok: false, error: "not_cryptomatte", applied: false, message: "`replace` must name a Cryptomatte effect on this layer.", effects: src.effects };
+          }
+          const mode = args.match ?? "auto";
+          const all = Object.keys(layer.manifest ?? {});
+          let names;
+          let terms = void 0;
+          let excluded = [];
+          const notes = [...read3.notes];
+          if (all.length === 0) {
+            names = [...new Set(args.select)].filter((n) => !(args.exclude ?? []).includes(n));
+            notes.push(`The ${layer.name} layer has no manifest${layer.manifest_error ? ` (${layer.manifest_error})` : ""}: the names are used as given and the effect hashes them, so they must be whole names as the renderer wrote them.`);
+          } else {
+            const r = resolveNames(all, args.select, args.exclude ?? [], mode);
+            if (r.unmatched.length > 0) {
+              return {
+                ok: false,
+                error: "names_not_found",
+                applied: false,
+                message: `Nothing in ${layer.name} matches ${r.unmatched.map((t) => `"${t}"`).join(", ")}. Nothing was changed.`,
+                unmatched: r.unmatched.map((t) => ({ term: t, close: closeNames(all, t) })),
+                names_count: all.length
+              };
+            }
+            names = r.names;
+            terms = r.terms.map((t) => ({ term: t.term, how: t.how, matched: t.matched.length }));
+            excluded = r.excluded;
+          }
+          if (names.length === 0) return { ok: false, error: "nothing_selected", applied: false, message: "The exclusions leave nothing selected. Nothing was changed.", excluded };
+          const output2 = args.output ?? "matte_only";
+          const effectName = args.name ?? defaultEffectName(names);
+          const manifest = layer.manifest ? JSON.stringify(layer.manifest) : "";
+          const selection2 = selectionText(names);
+          const dir = path60.join(os6.tmpdir(), "chroma-ae-mcp", "cryptomatte");
+          fs65.mkdirSync(dir, { recursive: true });
+          const ffxPath = path60.join(dir, `crypto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.ffx`);
+          fs65.writeFileSync(ffxPath, cryptomatteFfx(cryptomatteArb(layer.name, selection2, manifest)));
+          try {
+            return await runEffectWrite(args, ctx, {
+              toolName: "ae_cryptomatte_select",
+              label: `ae_cryptomatte_select(${names.length} object${names.length === 1 ? "" : "s"})`,
+              host: "cryptomatteApply",
+              hostArgs: (a, expect) => ({
+                comp_id: a.comp_id,
+                layer: a.layer,
+                ffx_path: ffxPath.replace(/\\/g, "/"),
+                output: CRYPTO_OUTPUT[output2],
+                name: effectName,
+                ...a.replace ? { replace: a.replace } : {},
+                expect
+              }),
+              check: (a, before, after, w) => {
+                const m = [];
+                const want = effectCount(before) + (a.replace ? 0 : 1);
+                if (effectCount(after) !== want) m.push({ path: "effects.length", expected: want, actual: effectCount(after), message: "The effect count is not what the write should give" });
+                const fx = effectAt(after, w.index);
+                compareValues("Cryptomatte", fx?.matchName, "effect.matchName", m);
+                compareValues(effectName, fx?.name, "effect.name", m);
+                const out = fx?.params.find((p) => p.matchName === CRYPTO_OUTPUT_PARAM);
+                compareValues(CRYPTO_OUTPUT[output2], out?.value, "effect.output", m);
+                if (w.layers_added !== 0) m.push({ path: "layers_added", expected: 0, actual: w.layers_added, message: "Applying the preset added a layer" });
+                return m;
+              },
+              present: (_a3, _before, after, w) => {
+                const fx = effectAt(after, w.index);
+                return {
+                  effect: { index: w.index, name: fx?.name ?? w.name, matchName: fx?.matchName ?? w.matchName, output: output2 },
+                  ...w.replaced ? { replaced: w.replaced } : {},
+                  cryptomatte_layer: layer.name,
+                  selected: names,
+                  ...terms ? { terms } : {},
+                  ...excluded.length ? { excluded } : {},
+                  manifest_names: all.length,
+                  files_read: read3.files,
+                  ...notes.length ? { notes } : {},
+                  next: output2 === "matte_only" ? "Look at it (ae_snapshot_frame of the comp, or ae_matte_check on the layer) before building on it. To use it as a matte, precompose the EXR layer and set it as the track matte (Luma) of the layer it should cut, or use matted_rgba to cut the picture itself." : "Look at it (ae_snapshot_frame) before building on it."
+                };
+              }
+            });
+          } finally {
+            try {
+              fs65.rmSync(ffxPath, { force: true });
+            } catch {
+            }
+          }
+        }
+      }
+    ];
+  }
+});
+
 // src/tools/ext/explore.ts
 function brokenWith(scan) {
   return (scan?.results ?? []).filter((r) => r.error !== "" && r.contains_find === true);
@@ -94236,7 +94823,7 @@ function fontFileProblem(location, adobe) {
   if (!location) return { problem: "no_location", detail: "After Effects gives no file for this font." };
   let st;
   try {
-    st = fs64.statSync(location);
+    st = fs66.statSync(location);
   } catch (e) {
     const code = e.code ?? "";
     if (code === "ENOENT" || code === "ENOTDIR") return { problem: "missing", detail: "The file is not there (deleted, moved, or on a drive that is not connected)." };
@@ -94247,14 +94834,14 @@ function fontFileProblem(location, adobe) {
   let head3 = Buffer.alloc(0);
   let fd = null;
   try {
-    fd = fs64.openSync(location, "r");
+    fd = fs66.openSync(location, "r");
     const buf = Buffer.alloc(4);
-    const n = fs64.readSync(fd, buf, 0, 4, 0);
+    const n = fs66.readSync(fd, buf, 0, 4, 0);
     head3 = buf.subarray(0, n);
   } catch (e) {
     return { problem: "unreadable", detail: `The file cannot be read (${e.code ?? e.message}).` };
   } finally {
-    if (fd !== null) fs64.closeSync(fd);
+    if (fd !== null) fs66.closeSync(fd);
   }
   if (adobe !== true && /\.(ttf|otf|ttc|otc)$/i.test(location) && !FONT_SIGNATURES.some((sig) => head3.length === 4 && head3.equals(sig))) {
     return { problem: "not_a_font", detail: `The file does not start like a TrueType or OpenType font (first bytes ${head3.toString("hex") || "none"}).` };
@@ -94331,11 +94918,11 @@ async function checkFontFiles(ctx, budgetMs = FONT_SEARCH_BUDGET_MS) {
     note: total2 > 0 ? FONT_FILES_NOTE : "Every font file After Effects lists is there and readable. " + FONT_FILES_NOTE
   };
 }
-var fs64, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
+var fs66, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm3, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
 var init_inventory = __esm({
   "src/tools/ext/inventory.ts"() {
     "use strict";
-    fs64 = __toESM(require("node:fs"), 1);
+    fs66 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -94419,8 +95006,8 @@ var init_inventory = __esm({
               { label: "ae_fonts(check)", mutates: false, toolName: "ae_fonts" }
             );
             const r5 = res2.result;
-            const list2 = r5.checked ?? [];
-            const problems = list2.filter((c) => c.exists === false || c.is_substitute === true || c.glyphs?.supported === false).length;
+            const list3 = r5.checked ?? [];
+            const problems = list3.filter((c) => c.exists === false || c.is_substitute === true || c.glyphs?.supported === false).length;
             return { ...r5, problems };
           }
           if (action === "replace") return replaceFonts(args, ctx);
@@ -94636,12 +95223,12 @@ async function queued10(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs65, path59, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
+var fs67, path61, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
 var init_key = __esm({
   "src/tools/ext/key.ts"() {
     "use strict";
-    fs65 = __toESM(require("node:fs"), 1);
-    path59 = __toESM(require("node:path"), 1);
+    fs67 = __toESM(require("node:fs"), 1);
+    path61 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -94679,7 +95266,7 @@ var init_key = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs65.mkdirSync(framesDir, { recursive: true });
+          fs67.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_key_greenscreen(${args.comp_id})`;
           const readInfo2 = async (times, suffix) => (await ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
@@ -94774,8 +95361,8 @@ var init_key = __esm({
           const analyse = () => {
             const kl = run2.info.keylight;
             const pairs2 = run2.after.map((a, i) => ({ before: run2.before[i] ? decodePngFile(run2.before[i]) : null, after: decodePngFile(a) }));
-            const previewPath = path59.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
-            fs65.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
+            const previewPath = path61.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
+            fs67.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
             const below = run2.info.layers_below_visible;
             const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run2.screen !== null;
             const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run2.screen)) : [];
@@ -95701,18 +96288,18 @@ function removeEmptyDirs(dir, top) {
   let cur = dir;
   for (; ; ) {
     try {
-      fs66.rmdirSync(cur);
+      fs68.rmdirSync(cur);
     } catch {
       return;
     }
-    if (path60.resolve(cur) === path60.resolve(top)) return;
-    const up = path60.dirname(cur);
+    if (path62.resolve(cur) === path62.resolve(top)) return;
+    const up = path62.dirname(cur);
     if (up === cur) return;
     cur = up;
   }
 }
 function cleanBriefStyle(brief) {
-  const list2 = (v) => {
+  const list3 = (v) => {
     if (Array.isArray(v)) return v;
     if (v === void 0 || v === null) return [];
     return [v];
@@ -95720,11 +96307,11 @@ function cleanBriefStyle(brief) {
   const colors = [];
   const fonts = [];
   const ignored = [];
-  for (const c of list2(brief?.brand_colors)) {
+  for (const c of list3(brief?.brand_colors)) {
     if (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c.trim())) colors.push(c.trim());
     else ignored.push(`brand colour ${JSON.stringify(c)}`);
   }
-  for (const f of list2(brief?.fonts)) {
+  for (const f of list3(brief?.fonts)) {
     if (typeof f === "string" && f.trim() !== "") fonts.push(f.trim());
     else ignored.push(`font ${JSON.stringify(f)}`);
   }
@@ -95851,12 +96438,12 @@ async function reduceProjectMode(args, ctx) {
     })
   });
 }
-var fs66, path60, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
+var fs68, path62, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
 var init_layout = __esm({
   "src/tools/ext/layout.ts"() {
     "use strict";
-    fs66 = __toESM(require("node:fs"), 1);
-    path60 = __toESM(require("node:path"), 1);
+    fs68 = __toESM(require("node:fs"), 1);
+    path62 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -95988,8 +96575,8 @@ var init_layout = __esm({
         schema: AeExportMogrtSchema,
         handler: async (args, ctx) => {
           if (args.path !== void 0) {
-            if (!path60.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
-            if (fs66.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
+            if (!path62.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
+            if (fs68.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
           }
           ctx.quarantine.assertClear();
           const opId = ctx.bridge.newOpId();
@@ -95997,7 +96584,7 @@ var init_layout = __esm({
           try {
             return await ctx.queue.run(`ae_export_mogrt(${args.comp_id})`, async () => {
               await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-              const createdDir = args.path !== void 0 ? fs66.mkdirSync(path60.dirname(args.path), { recursive: true }) : void 0;
+              const createdDir = args.path !== void 0 ? fs68.mkdirSync(path62.dirname(args.path), { recursive: true }) : void 0;
               let res;
               try {
                 res = await ctx.bridge.evalRaw({
@@ -96009,15 +96596,15 @@ var init_layout = __esm({
                 });
               } catch (err) {
                 const refused = err instanceof BridgeError && (err.kind === "evalscript_error" || err.kind === "guard");
-                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path60.dirname(args.path), createdDir);
+                if (refused && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path62.dirname(args.path), createdDir);
                 throw err;
               }
               const r = res.result;
-              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path60.dirname(args.path), createdDir);
+              if (!r.exported && createdDir !== void 0 && args.path !== void 0) removeEmptyDirs(path62.dirname(args.path), createdDir);
               let file2 = null;
               if (args.path) {
                 try {
-                  const st = fs66.statSync(args.path);
+                  const st = fs68.statSync(args.path);
                   file2 = { path: args.path, size: st.size, fresh: st.mtimeMs >= started - 2e3 };
                 } catch {
                   file2 = null;
@@ -96148,15 +96735,15 @@ var init_layout = __esm({
 function cuesFromTranscript(t) {
   let text = t.text;
   if (t.path !== void 0) {
-    if (!path61.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
+    if (!path63.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs67.statSync(t.path);
+      stat = fs69.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES2) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs67.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs69.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segments = parseTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   return transcriptCues(segments, { unit: t.unit, speaker_labels: t.speaker_labels, offset: t.offset });
@@ -96311,10 +96898,10 @@ function unmatchedIndexes(indexes, numMarkers) {
   if (numMarkers === void 0) return [];
   return (indexes ?? []).filter((i) => i > numMarkers);
 }
-function selectForRemoval(list2, args) {
+function selectForRemoval(list3, args) {
   const needle = args.comment_contains?.toLowerCase();
   const inRange = (t) => (args.start === void 0 || t >= args.start - 5e-4) && (args.end === void 0 || t <= args.end + 5e-4);
-  return list2.filter((x) => {
+  return list3.filter((x) => {
     if (args.all) return true;
     if (args.indexes?.includes(x.index)) return true;
     if (needle !== void 0) return inRange(x.time) && x.comment.toLowerCase().includes(needle);
@@ -96353,12 +96940,12 @@ async function editMarkers(args, ctx) {
     })
   });
 }
-var fs67, path61, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
+var fs69, path63, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
 var init_markers = __esm({
   "src/tools/ext/markers.ts"() {
     "use strict";
-    fs67 = __toESM(require("node:fs"), 1);
-    path61 = __toESM(require("node:path"), 1);
+    fs69 = __toESM(require("node:fs"), 1);
+    path63 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
     init_common();
@@ -97099,7 +97686,7 @@ function hashFingerprint(fp) {
   return crypto21.createHash("sha1").update(JSON.stringify(fp)).digest("hex").slice(0, 16);
 }
 function jobsPath(projectPath) {
-  return path62.join(path62.dirname(projectPath), `${path62.basename(projectPath, path62.extname(projectPath))}.jobs.json`);
+  return path64.join(path64.dirname(projectPath), `${path64.basename(projectPath, path64.extname(projectPath))}.jobs.json`);
 }
 function rememberJob(job) {
   memoryJobs.delete(job.id);
@@ -97113,7 +97700,7 @@ function rememberJob(job) {
 function readJobFile(file2) {
   let raw;
   try {
-    raw = fs68.readFileSync(file2, "utf8");
+    raw = fs70.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return { jobs: [] };
     throw e;
@@ -97123,7 +97710,7 @@ function readJobFile(file2) {
     if (parsed && Array.isArray(parsed.jobs)) return parsed;
   } catch {
   }
-  fs68.renameSync(file2, `${file2}.${Date.now()}.bak`);
+  fs70.renameSync(file2, `${file2}.${Date.now()}.bak`);
   return { jobs: [] };
 }
 function saveJob(job) {
@@ -97137,8 +97724,8 @@ function saveJob(job) {
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file2}.${process.pid}.tmp`;
-    fs68.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs68.renameSync(tmp, file2);
+    fs70.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs70.renameSync(tmp, file2);
     return { file: file2 };
   } catch (e) {
     return { file: null, error: e.message };
@@ -97302,11 +97889,11 @@ async function multiCompApply(args, ctx) {
     const nameChunks = [];
     for (let i = 0; i < scan.names.length; i += PROBE_NAME_LIMIT) nameChunks.push(scan.names.slice(i, i + PROBE_NAME_LIMIT));
     if (nameChunks.length === 0) nameChunks.push([]);
-    for (const chunk of nameChunks) {
+    for (const chunk2 of nameChunks) {
       const probed = await call(
         ctx,
         "multicompProbe",
-        { comp_ids: todo.map((c) => c.comp_id), layer_names: chunk, expect: { project_path: args.expect.project_path } },
+        { comp_ids: todo.map((c) => c.comp_id), layer_names: chunk2, expect: { project_path: args.expect.project_path } },
         "ae_multi_comp_apply (probe layers)"
       );
       if (probed.guard_failed) throw guardChanged(opId, args.expect, probed.project_path);
@@ -97510,13 +98097,13 @@ function jobFileNotes(job, store) {
   }
   return {};
 }
-var crypto21, fs68, path62, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
+var crypto21, fs70, path64, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
 var init_multicomp = __esm({
   "src/tools/ext/multicomp.ts"() {
     "use strict";
     crypto21 = __toESM(require("node:crypto"), 1);
-    fs68 = __toESM(require("node:fs"), 1);
-    path62 = __toESM(require("node:path"), 1);
+    fs70 = __toESM(require("node:fs"), 1);
+    path64 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -97605,7 +98192,7 @@ var init_multicomp = __esm({
       message: "name_pattern has a quantified group that holds a quantifier (like (a+)+), which can freeze After Effects. Simplify it."
     });
     LAYER_KEYS = /* @__PURE__ */ new Set(["layer", "layers", "parent", "matte", "above", "below", "target", "targets", "relative_to"]);
-    shortMismatches = (list2) => (Array.isArray(list2) ? list2 : []).slice(0, 5).map((m) => ({ path: String(m?.path ?? ""), message: String(m?.message ?? "").slice(0, 300) }));
+    shortMismatches = (list3) => (Array.isArray(list3) ? list3 : []).slice(0, 5).map((m) => ({ path: String(m?.path ?? ""), message: String(m?.message ?? "").slice(0, 300) }));
     memoryJobs = /* @__PURE__ */ new Map();
     activeJobs = /* @__PURE__ */ new Set();
     registryLookup2 = async (name) => {
@@ -97613,7 +98200,7 @@ var init_multicomp = __esm({
       return ALL_TOOLS2.find((t) => t.name === name);
     };
     lookupTool2 = registryLookup2;
-    sleep2 = (ms) => new Promise((resolve9) => setTimeout(resolve9, ms));
+    sleep2 = (ms) => new Promise((resolve10) => setTimeout(resolve10, ms));
     PROBE_NAME_LIMIT = 50;
     call = (ctx, fn, args, label2) => ctx.bridge.callHost(fn, args, { label: label2, mutates: false, toolName: "ae_multi_comp_apply" }).then((r) => r.result);
     bad3 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", applied: false, message, ...extra2 });
@@ -97636,23 +98223,23 @@ function defaultUiDir() {
   if (runtimeOverrides2.uiDir) {
     return runtimeOverrides2.uiDir;
   }
-  return path63.join(defaultDataDir(), "ui");
+  return path65.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     (0, import_node_child_process4.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = typeof stdout === "string" ? stdout.trim() : "";
-      if (err && !out) resolve9({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
-      else resolve9({ ok: true, stdout: out });
+      if (err && !out) resolve10({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
+      else resolve10({ ok: true, stdout: out });
     });
   });
 }
 function pngSize(file2) {
   try {
-    const fd = fs69.openSync(file2, "r");
+    const fd = fs71.openSync(file2, "r");
     const buf = Buffer.alloc(24);
-    fs69.readSync(fd, buf, 0, 24, 0);
-    fs69.closeSync(fd);
+    fs71.readSync(fd, buf, 0, 24, 0);
+    fs71.closeSync(fd);
     if (buf.readUInt32BE(0) !== 2303741511 || buf.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
   } catch {
@@ -97672,13 +98259,13 @@ async function captureMacMainWindow(outDir) {
     if (!info.ok || !info.window) return { ok: false, error: info.error ?? "ae_window_not_found" };
     if (info.can_record === false) return { ok: false, error: "screen_recording_permission_needed" };
     if (!info.window.onscreen) return { ok: false, error: "ae_minimized" };
-    const out = path63.join(outDir, `ae_main_${Date.now()}.png`);
+    const out = path65.join(outDir, `ae_main_${Date.now()}.png`);
     const shot = await execText2("/usr/sbin/screencapture", ["-x", "-o", "-l", String(info.window.window_id), out]);
     const size = pngSize(out);
     if (shot.ok && size) return { ok: true, path: out, width: size.width, height: size.height };
     lastError = shot.error ? `screencapture_failed: ${shot.error}` : "screencapture_failed";
     try {
-      fs69.rmSync(out, { force: true });
+      fs71.rmSync(out, { force: true });
     } catch {
     }
     if (attempt === 1) await new Promise((r) => setTimeout(r, 500));
@@ -97706,7 +98293,7 @@ function runPowerShellScript2(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     (0, import_node_child_process4.execFile)(
       powershellExe(),
       fullArgs,
@@ -97718,11 +98305,11 @@ function runPowerShellScript2(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve9(outStr);
+          resolve10(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve9(
+        resolve10(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -97732,14 +98319,14 @@ function runPowerShellScript2(ps1Args) {
     );
   });
 }
-var import_node_child_process4, fs69, path63, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
+var import_node_child_process4, fs71, path65, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
 var init_panels = __esm({
   "src/tools/ext/panels.ts"() {
     "use strict";
     init_win_exe();
     import_node_child_process4 = require("node:child_process");
-    fs69 = __toESM(require("node:fs"), 1);
-    path63 = __toESM(require("node:path"), 1);
+    fs71 = __toESM(require("node:fs"), 1);
+    path65 = __toESM(require("node:path"), 1);
     init_zod();
     init_quarantine();
     init_render_gate();
@@ -97919,7 +98506,7 @@ var init_panels = __esm({
           }
           const outDir = defaultUiDir();
           try {
-            fs69.mkdirSync(outDir, { recursive: true });
+            fs71.mkdirSync(outDir, { recursive: true });
           } catch {
           }
           if (platform === "darwin") {
@@ -98619,28 +99206,28 @@ function namePattern(name, sequence) {
 }
 function listDir(dir) {
   try {
-    return fs70.readdirSync(dir);
+    return fs72.readdirSync(dir);
   } catch {
     return [];
   }
 }
 function findVersions(file2, sequence) {
-  const dir = path64.dirname(file2);
-  const base = path64.basename(file2);
+  const dir = path66.dirname(file2);
+  const base = path66.basename(file2);
   const own2 = versionToken(base);
-  const dirName = path64.basename(dir);
+  const dirName = path66.basename(dir);
   const dirTok = versionToken(dirName);
   const byVersion = /* @__PURE__ */ new Map();
   const add = (v, p) => byVersion.set(v, [...byVersion.get(v) ?? [], p]);
   if (dirTok && sequence && (!own2 || own2.number === dirTok.number)) {
-    const parent = path64.dirname(dir);
+    const parent = path66.dirname(dir);
     const dirRe = new RegExp(`^${escapeRe4(dirTok.before)}(\\d{1,5})${escapeRe4(dirTok.after)}$`, process.platform === "win32" ? "i" : "");
     for (const sib of listDir(parent)) {
       const m = dirRe.exec(sib);
       if (!m) continue;
-      const ext2 = path64.extname(base).toLowerCase();
-      for (const f of listDir(path64.join(parent, sib))) {
-        if (path64.extname(f).toLowerCase() === ext2) add(Number(m[1]), path64.join(parent, sib, f));
+      const ext2 = path66.extname(base).toLowerCase();
+      for (const f of listDir(path66.join(parent, sib))) {
+        if (path66.extname(f).toLowerCase() === ext2) add(Number(m[1]), path66.join(parent, sib, f));
       }
     }
     return { current: dirTok.number, versions: firstOfEach(byVersion) };
@@ -98650,7 +99237,7 @@ function findVersions(file2, sequence) {
   if (!pat) return { current: null, versions: [] };
   for (const n of listDir(dir)) {
     const m = pat.re.exec(n);
-    if (m) add(Number(m[1]), path64.join(dir, n));
+    if (m) add(Number(m[1]), path66.join(dir, n));
   }
   return { current: own2.number, versions: firstOfEach(byVersion) };
 }
@@ -98665,15 +99252,15 @@ function planVersion(file2, sequence, want) {
   return { current, latest, target, newer };
 }
 function versionLogPath(projectPath) {
-  const ext2 = path64.extname(projectPath);
-  return path64.join(path64.dirname(projectPath), `${path64.basename(projectPath, ext2)}.versions.json`);
+  const ext2 = path66.extname(projectPath);
+  return path66.join(path66.dirname(projectPath), `${path66.basename(projectPath, ext2)}.versions.json`);
 }
 function appendVersionLog(projectPath, entries2, notes) {
   const file2 = versionLogPath(projectPath);
   let log = { entries: [] };
   let raw = null;
   try {
-    raw = fs70.readFileSync(file2, "utf8");
+    raw = fs72.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -98688,32 +99275,32 @@ function appendVersionLog(projectPath, entries2, notes) {
       log = parsed;
     } else {
       const aside = `${file2}.${Date.now()}.bak`;
-      fs70.renameSync(file2, aside);
+      fs72.renameSync(file2, aside);
       if (notes) notes.aside = aside;
     }
   }
   log.entries.push(...entries2);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs70.writeFileSync(tmp, JSON.stringify(log, null, 2));
-  fs70.renameSync(tmp, file2);
+  fs72.writeFileSync(tmp, JSON.stringify(log, null, 2));
+  fs72.renameSync(tmp, file2);
   return file2;
 }
-var fs70, path64, VERSION_RE2, escapeRe4;
+var fs72, path66, VERSION_RE2, escapeRe4;
 var init_versions2 = __esm({
   "src/versions.ts"() {
     "use strict";
-    fs70 = __toESM(require("node:fs"), 1);
-    path64 = __toESM(require("node:path"), 1);
+    fs72 = __toESM(require("node:fs"), 1);
+    path66 = __toESM(require("node:path"), 1);
     VERSION_RE2 = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
     escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 });
 
 // src/tools/ext/production.ts
-function findOverrideLike(list2, name) {
-  const direct = (list2 ?? []).find((x) => x.name === name && x.kind !== "group");
+function findOverrideLike(list3, name) {
+  const direct = (list3 ?? []).find((x) => x.name === name && x.kind !== "group");
   if (direct) return direct;
-  for (const g of list2 ?? []) {
+  for (const g of list3 ?? []) {
     if (g.kind !== "group" || !g.children) continue;
     const hit = findOverrideLike(g.children, name);
     if (hit) return hit;
@@ -98765,16 +99352,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path68) {
+function shapeValueMismatches(want, got, path70) {
   const m = [];
   if (!isObject2(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path68, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path70, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path68}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path70}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -98784,27 +99371,27 @@ function shapeValueMismatches(want, got, path68) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path68}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path70}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path68}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path70}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path68) {
+function markerValueMismatches(want, got, path70) {
   const m = [];
   if (!isObject2(got)) {
-    m.push({ path: path68, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path70, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path68}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path68}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path68}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path70}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path70}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path70}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path68}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path70}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -99357,8 +99944,8 @@ async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BU
   try {
     return await Promise.race([
       pending,
-      new Promise((resolve9) => {
-        budget = setTimeout(() => resolve9([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
+      new Promise((resolve10) => {
+        budget = setTimeout(() => resolve10([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
         budget.unref?.();
       })
     ]);
@@ -99545,8 +100132,8 @@ function recordRecentOp(op) {
   if (recent.length > RECENT_OPS_MAX) recent.splice(0, recent.length - RECENT_OPS_MAX);
 }
 function recentOps(opts = {}) {
-  const list2 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
-  return list2.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
+  const list3 = opts.tool ? recent.filter((o) => o.tool === opts.tool) : recent;
+  return list3.slice().reverse().slice(0, Math.max(1, Math.min(opts.limit ?? 20, RECENT_OPS_MAX)));
 }
 var crypto22, IDEMPOTENCY_MAX_ENTRIES, IDEMPOTENCY_TTL_MS, IDEMPOTENCY_KEY_MAX, RECENT_OPS_MAX, entries, recent;
 var init_idempotency = __esm({
@@ -99630,15 +100217,15 @@ async function productsHandler(args, ctx) {
   const pongs = /* @__PURE__ */ new Map();
   const warnings = /* @__PURE__ */ new Map();
   const warn = (product, text) => {
-    const list2 = warnings.get(product) ?? [];
-    list2.push(text);
-    warnings.set(product, list2);
+    const list3 = warnings.get(product) ?? [];
+    list3.push(text);
+    warnings.set(product, list3);
   };
   const pinged = args.ping !== false && transport !== null;
   if (pinged && transport) {
     const wanted = installedNow().map((p) => p.product);
-    const list2 = await transport.ping(wanted.length ? { products: wanted } : filter ? { products: [filter] } : {});
-    for (const pong of list2) if (!pongs.has(pong.product)) pongs.set(pong.product, pong);
+    const list3 = await transport.ping(wanted.length ? { products: wanted } : filter ? { products: [filter] } : {});
+    for (const pong of list3) if (!pongs.has(pong.product)) pongs.set(pong.product, pong);
     const before = new Map(disc.products.map((p) => [p.product, p.version]));
     let changed = false;
     for (const [name, pong] of pongs) if (rt.noteProductVersion(name, pong.version)) changed = true;
@@ -100532,12 +101119,12 @@ function sanitizeCheckpointLabel(label2) {
   if (/^auto-/i.test(cleaned)) cleaned = `manual-${cleaned}`;
   return cleaned;
 }
-var fs71, path65, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
+var fs73, path67, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
 var init_receipts2 = __esm({
   "src/tools/ext/receipts.ts"() {
     "use strict";
-    fs71 = __toESM(require("node:fs"), 1);
-    path65 = __toESM(require("node:path"), 1);
+    fs73 = __toESM(require("node:fs"), 1);
+    path67 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -100703,6 +101290,7 @@ var init_receipts2 = __esm({
       "ae_screen_corners",
       "ae_screen_replace",
       "ae_screen_foreground",
+      "ae_cryptomatte_select",
       "ae_create_comp",
       "ae_project_items",
       "ae_project_settings",
@@ -100817,7 +101405,7 @@ var init_receipts2 = __esm({
                   actual: { project_path: "<unsaved>" }
                 });
               }
-              if (!fs71.existsSync(actualProjectPath)) {
+              if (!fs73.existsSync(actualProjectPath)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -100826,16 +101414,16 @@ var init_receipts2 = __esm({
                   actual: { project_path: actualProjectPath }
                 });
               }
-              const ext2 = path65.extname(actualProjectPath) || ".aep";
-              const baseName = path65.basename(actualProjectPath, ext2);
+              const ext2 = path67.extname(actualProjectPath) || ".aep";
+              const baseName = path67.basename(actualProjectPath, ext2);
               const checkpointDir = checkpointDirFor(actualProjectPath);
-              fs71.mkdirSync(checkpointDir, { recursive: true });
+              fs73.mkdirSync(checkpointDir, { recursive: true });
               const stamp3 = formatBackupTimestamp(/* @__PURE__ */ new Date());
               const safeLabel = sanitizeCheckpointLabel(args.label);
               const checkpointFileName = `${baseName}_${stamp3}_${safeLabel}${ext2}`;
-              const checkpointPath = path65.join(checkpointDir, checkpointFileName);
-              fs71.copyFileSync(actualProjectPath, checkpointPath);
-              const stat = fs71.statSync(checkpointPath);
+              const checkpointPath = path67.join(checkpointDir, checkpointFileName);
+              fs73.copyFileSync(actualProjectPath, checkpointPath);
+              const stat = fs73.statSync(checkpointPath);
               const receipt = buildReceipt({
                 before: {
                   project_path: actualProjectPath,
@@ -100851,7 +101439,7 @@ var init_receipts2 = __esm({
                   checkpoint_exists: true
                 },
                 actualForExpected: {
-                  checkpoint_exists: fs71.existsSync(checkpointPath)
+                  checkpoint_exists: fs73.existsSync(checkpointPath)
                 }
               });
               return {
@@ -100894,7 +101482,7 @@ var init_receipts2 = __esm({
             });
           }
           const checkpointDir = checkpointDirFor(actualProjectPath);
-          if (!fs71.existsSync(checkpointDir)) {
+          if (!fs73.existsSync(checkpointDir)) {
             return {
               project_path: actualProjectPath,
               checkpoint_dir: checkpointDir,
@@ -100902,10 +101490,10 @@ var init_receipts2 = __esm({
               truncated: false
             };
           }
-          const entries2 = fs71.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
+          const entries2 = fs73.readdirSync(checkpointDir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep"));
           const items = entries2.map((e) => {
-            const fullPath = path65.join(checkpointDir, e.name);
-            const stat = fs71.statSync(fullPath);
+            const fullPath = path67.join(checkpointDir, e.name);
+            const stat = fs73.statSync(fullPath);
             return {
               name: e.name,
               path: fullPath,
@@ -100958,7 +101546,7 @@ var init_receipts2 = __esm({
               ctx.quarantine.assertClear();
               const guardInfo = await verifyTargetGuard(ctx, args.expect, opId);
               const actualProjectPath = guardInfo.project_path ?? args.expect.project_path;
-              if (!fs71.existsSync(args.checkpoint_path)) {
+              if (!fs73.existsSync(args.checkpoint_path)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -101674,6 +102262,7 @@ var init_ext = __esm({
     init_diagnostics();
     init_dialogs();
     init_effects();
+    init_cryptomatte();
     init_explore();
     init_frames();
     init_inventory();
@@ -101703,6 +102292,7 @@ var init_ext = __esm({
       ...receiptsTools,
       ...animateTools,
       ...effectsTools,
+      ...cryptomatteTools,
       ...dataTools,
       ...reframeTools,
       ...assetsTools,
@@ -101865,8 +102455,8 @@ async function within2(ms, p) {
   try {
     return await Promise.race([
       p,
-      new Promise((resolve9) => {
-        timer = setTimeout(() => resolve9("late"), ms);
+      new Promise((resolve10) => {
+        timer = setTimeout(() => resolve10("late"), ms);
       })
     ]);
   } finally {
@@ -102216,15 +102806,15 @@ var AskStore = class {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve(null);
     if (e.answer) return Promise.resolve(e.answer);
-    return new Promise((resolve9) => {
+    return new Promise((resolve10) => {
       const waiter = (a) => {
         clearTimeout(timer);
-        resolve9(a);
+        resolve10(a);
       };
       const timer = setTimeout(() => {
         const i = e.waiters.indexOf(waiter);
         if (i >= 0) e.waiters.splice(i, 1);
-        resolve9(null);
+        resolve10(null);
       }, ms);
       e.waiters.push(waiter);
     });
@@ -102487,8 +103077,8 @@ var PopupCenter = class {
     let timer;
     await Promise.race([
       Promise.all([...this.pending]).then(() => void 0),
-      new Promise((resolve9) => {
-        timer = setTimeout(resolve9, maxMs);
+      new Promise((resolve10) => {
+        timer = setTimeout(resolve10, maxMs);
       })
     ]);
     if (timer) clearTimeout(timer);
@@ -102741,7 +103331,7 @@ function popupSaid(title, text) {
 }
 
 // src/panel-entry.ts
-var path67 = __toESM(require("node:path"), 1);
+var path69 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -102767,6 +103357,7 @@ var FAMILIES = [
   { name: "ae_loudness", title: "Loudness: measure, then change the level.", actions: [["check", "ae_loudness_check"], ["apply", "ae_loudness_apply"]] },
   { name: "ae_stabilize", title: "Stabilizing a plate: apply from a track, or the stabilize-fix-unstabilize rig.", actions: [["apply", "ae_stabilize"], ["roundtrip", "ae_stabilize_roundtrip"]], default: "apply" },
   { name: "ae_cleanplate", title: "Clean plates for removals: pick the reference frame, build the patch rig.", actions: [["pick", "ae_cleanplate_pick"], ["setup", "ae_cleanplate_setup"]] },
+  { name: "ae_cryptomatte", title: "Cryptomatte in EXR renders: list the objects, select them with After Effects' own Cryptomatte effect.", actions: [["list", "ae_cryptomatte_list"], ["select", "ae_cryptomatte_select"]] },
   { name: "ae_screen", title: "Screen replacement: snap the corners, replace the screen, keep what crosses it in front.", actions: [["corners", "ae_screen_corners"], ["replace", "ae_screen_replace"], ["foreground", "ae_screen_foreground"]] }
 ];
 function ownActionField(action) {
@@ -102851,14 +103442,14 @@ function registryKey() {
 function families() {
   if (built && built.key === registryKey()) return built;
   const byName2 = new Map(ALL_TOOLS.map((t) => [t.name, t]));
-  const list2 = FAMILIES.map((f) => buildFamily(f, byName2)).filter((f) => !!f);
+  const list3 = FAMILIES.map((f) => buildFamily(f, byName2)).filter((f) => !!f);
   const members2 = /* @__PURE__ */ new Set();
   const memberOf = /* @__PURE__ */ new Map();
-  for (const f of list2) for (const m of f.members) {
+  for (const f of list3) for (const m of f.members) {
     members2.add(m.tool.name);
     memberOf.set(m.tool.name, f);
   }
-  built = { key: registryKey(), families: list2, members: members2, byName: new Map(list2.map((f) => [f.name, f])), memberOf };
+  built = { key: registryKey(), families: list3, members: members2, byName: new Map(list3.map((f) => [f.name, f])), memberOf };
   return built;
 }
 function familyTools() {
@@ -103064,9 +103655,9 @@ init_idempotency();
 init_registry();
 
 // src/usage-log.ts
-var fs72 = __toESM(require("node:fs"), 1);
+var fs74 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
-var path66 = __toESM(require("node:path"), 1);
+var path68 = __toESM(require("node:path"), 1);
 init_common();
 var USAGE_DIR_NAME = "usage";
 var RETENTION_MONTHS = 3;
@@ -103169,11 +103760,11 @@ function pruneOld(dir, now) {
   try {
     const cutoff = new Date(now.getFullYear(), now.getMonth() - RETENTION_MONTHS, 1);
     const keepFrom = monthOf(cutoff);
-    for (const name of fs72.readdirSync(dir)) {
+    for (const name of fs74.readdirSync(dir)) {
       const m = /^usage-(\d{4}-\d{2})\.jsonl$/.exec(name);
       if (m && m[1] < keepFrom) {
         try {
-          fs72.unlinkSync(path66.join(dir, name));
+          fs74.unlinkSync(path68.join(dir, name));
         } catch {
         }
       }
@@ -103193,7 +103784,7 @@ function startDrain() {
             madeDirs.add(item.dir);
             pruneOld(item.dir, item.now);
           }
-          await fsp.appendFile(path66.join(item.dir, item.file), item.text);
+          await fsp.appendFile(path68.join(item.dir, item.file), item.text);
         } catch {
           madeDirs.delete(item.dir);
         }
@@ -103242,7 +103833,7 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
       return;
     }
     queue.push({
-      dir: path66.join(dataDirOf(ctx), USAGE_DIR_NAME),
+      dir: path68.join(dataDirOf(ctx), USAGE_DIR_NAME),
       file: `usage-${monthOf(now)}.jsonl`,
       text: JSON.stringify(line) + "\n",
       now
@@ -103515,8 +104106,8 @@ var TOOL_GROUPS = {
     ]
   },
   effects: {
-    blurb: "Add, change and remove effects, apply presets, key a green screen.",
-    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen"]
+    blurb: "Add, change, remove effects, apply presets, key a green screen, Cryptomatte selections.",
+    tools: ["ae_add_effect", "ae_set_effect", "ae_remove_effect", "ae_apply_preset", "ae_key_greenscreen", "ae_cryptomatte_list", "ae_cryptomatte_select"]
   },
   text: {
     blurb: "Text layers: content and styling, animators, fitting, measuring, backdrops, fonts, legibility.",
@@ -103721,6 +104312,8 @@ function groupOf(toolName) {
   return fam ? GROUP_BY_TOOL.get(fam.members[0].tool.name) : void 0;
 }
 var SEARCH_HINTS = {
+  ae_cryptomatte_list: "cryptomatte crypto matte id mask object material asset exr render pass aov names manifest redshift arnold vray octane cinema 4d blender",
+  ae_cryptomatte_select: "cryptomatte crypto matte id mask select isolate object material asset exr render pass aov matte only holdout cut out redshift arnold vray octane",
   ae_matte_check: "matte alpha key roto check holes garbage specks veil edge width chatter flicker clean key quality",
   ae_color_match_element: "colour color match element cg render keyed person to plate levels black white gamma shadow highlight integrate comp",
   ae_camera_solve_check: "3d camera tracker solve check reprojection error sliding nulls stick matchmove camera track quality mocha synthEyes",
@@ -103894,9 +104487,9 @@ function fieldListOf(node2) {
   add(node2);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path68) {
-  if (path68.split(".").length !== 2 || path68.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path68 || k.startsWith(`${path68}.`) || k.startsWith(`${path68}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path70) {
+  if (path70.split(".").length !== 2 || path70.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path70 || k.startsWith(`${path70}.`) || k.startsWith(`${path70}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -103911,8 +104504,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node2, path68 = "") {
-  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path68));
+function trimSchema(node2, path70 = "") {
+  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path70));
   if (node2 === null || typeof node2 !== "object") return node2;
   const src = node2;
   const out = {};
@@ -103920,23 +104513,23 @@ function trimSchema(node2, path68 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path68)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path68];
+      if (EXPECT_FIELD.test(path70)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path70];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required2 = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path68 ? `${path68}.${name}` : name;
+        const subPath = path70 ? `${path70}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required2.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path68}[]`);
+      out.items = trimSchema(value, `${path70}[]`);
     } else {
-      out[key] = trimSchema(value, path68);
+      out[key] = trimSchema(value, path70);
     }
   }
   return out;
@@ -105231,8 +105824,8 @@ var PanelHost = class {
           try {
             blocking = await Promise.race([
               this.describeDialogs(),
-              new Promise((resolve9) => {
-                budget = setTimeout(() => resolve9([]), DESCRIBE_DIALOGS_BUDGET_MS);
+              new Promise((resolve10) => {
+                budget = setTimeout(() => resolve10([]), DESCRIBE_DIALOGS_BUDGET_MS);
               })
             ]);
           } catch {
@@ -105349,19 +105942,19 @@ function sendResponse(res, statusCode, headers, body) {
   res.end(body);
 }
 function readRequestBody(req) {
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     if (typeof req.on !== "function") {
-      resolve9("");
+      resolve10("");
       return;
     }
     const chunks = [];
-    req.on("data", (chunk) => {
+    req.on("data", (chunk2) => {
       chunks.push(
-        typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk
+        typeof chunk2 === "string" ? Buffer.from(chunk2, "utf8") : chunk2
       );
     });
     req.on("end", () => {
-      resolve9(Buffer.concat(chunks).toString("utf8"));
+      resolve10(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", (err) => {
       reject(err instanceof Error ? err : new Error(String(err)));
@@ -105372,7 +105965,7 @@ function createPanelMcp(opts) {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path67.join(resolvedDataDir, "quarantine.json")
+    path69.join(resolvedDataDir, "quarantine.json")
   );
   const host = new PanelHost({
     evalScript: opts.evalScript,
@@ -105386,7 +105979,7 @@ function createPanelMcp(opts) {
     queue: queue2,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path67.join(resolvedDataDir, "settings.json")),
+    settings: new SettingsStore(path69.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     serviceInfo: opts.serviceInfo,
