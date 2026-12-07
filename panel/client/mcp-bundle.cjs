@@ -22851,7 +22851,7 @@ var init_settings = __esm({
       taste: { preferred_ease: null, allow_linear_non_motion: false, avoid_overshoot: false, notes: "" },
       asset_watch: { enabled: false, since: null, recursive: true, sequences: true },
       plan: { ask_first: false },
-      segment: { python: null, root: null, model: null }
+      segment: { python: null, root: null, model: null, allow_install: false }
     };
     MIN_HANDLE = 1e-3;
     SettingsStore = class {
@@ -22890,6 +22890,16 @@ var init_settings = __esm({
         if (m === this.seenMtimeMs) return false;
         this.loadFromDisk();
         return true;
+      }
+      /**
+       * The panel's "Allow segmentation install" menu item. Only the panel (panel-entry.ts setAllowSegmentInstall) calls
+       * this; no tool does, so an agent cannot give itself the consent.
+       */
+      setSegmentAllowInstall(on) {
+        this.refreshIfChanged();
+        this.settings = { ...this.settings, segment: { ...this.settings.segment, allow_install: on === true } };
+        this.saveToDisk();
+        return this.get();
       }
       /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
       updateSegment(patch) {
@@ -23007,6 +23017,7 @@ var init_settings = __esm({
           if (absolutePath(sg.python)) next.segment.python = sg.python;
           if (absolutePath(sg.root)) next.segment.root = sg.root;
           if (isSegmentModel(sg.model)) next.segment.model = sg.model;
+          if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
         }
         this.settings = next;
         this.loadErrorText = null;
@@ -29918,7 +29929,7 @@ var init_content_generated = __esm({
         "SKILL.md": '---\nname: ae-live-session\ndescription: "How to work in After Effects through the chroma-ae MCP while a person is editing the same project live: inspect before writing, target guards (expect), checkpoints and undo, write outcomes (applied, no_op, not_applied, unknown) and the quarantine, idempotency keys, the single-writer queue and busy or Stop refusals, popups and the dialog rules (ae_dialogs, ae_dialog_respond), asking the user (ae_plan, ae_ask_user), long renders (render queue, aerender, render lock, the AE 26.3 render hang), and saving. Load at the start of any session that changes an open After Effects project, after a timeout, busy, queued, guard or Stop refusal, when a popup appears, before starting a render or saving, or when the user says they are working in After Effects at the same time."\nmetadata:\n  version: "1.0.0"\n---\n\n# Working in After Effects beside a person\n\nThe user is probably editing the same project while you work. They can move a layer, open a dialog\nor press Stop at any moment. The server is built for that: every write is guarded, checkpointed and\nread back. Your job is to keep its assumptions true: look first, change one thing at a time, say\nwhat you did, and stop when the state is not what you thought.\n\n## Which tools are close at hand\n\nCore tools (always in the list) include `ae_plan`, `ae_status`, `ae_get_project`, `ae_get_comp`,\n`ae_comp_tree`, `ae_get_layer_props`, `ae_find_layers`, `ae_get_keyframes`, `ae_set_property`,\n`ae_batch_set`, `ae_set_text`, `ae_create_layer`, `ae_create_comp`, `ae_layer_ops`,\n`ae_import_footage`, `ae_add_effect`, `ae_set_effect`, `ae_save`, `ae_snapshot_frame`, `ae_run_jsx`,\n`ae_dialogs`, `ae_dialog_respond`, `ae_skill_run`, `ae_render_queue_add`, `ae_render_queue_edit`,\n`ae_render_queue_status`, `ae_render_queue_render`, `ae_render_queue_render_status`,\n`ae_aerender_start`, `ae_aerender_status`, and the three meta-tools.\n\nNot in the core list, so reach them with `ae_search_tools { query }` or `{ pattern: "^ae_checkpoint" }`,\nthen `ae_invoke_tool { name, arguments }` (full schema from `ae_get_tool_schema { name }`):\n`ae_session_changes`, `ae_checkpoint_create`, `ae_checkpoint_list`, `ae_checkpoint_revert`,\n`ae_auto_checkpoint`, `ae_comp_fingerprint`, `ae_comp_diff`, `ae_recent_ops`, `ae_quarantine_status`,\n`ae_acknowledge`, `ae_ask_user`, `ae_project_session`, `ae_verify_render`. Clients on the full toolset\n(HTTP header `X-Chroma-Toolset: full`, or `CHROMA_AE_MCP_TOOLSET=full` for the relay) see all of them\nlisted; some appear there as one tool with an `action` field (`ae_checkpoint { action: "create" |\n"list" | "revert" }`). The old names still work.\n\n`ae_search_tools` and `ae_get_tool_schema` never touch After Effects, so they answer while it is busy.\n\n## 1. Inspect before you write\n\n1. Start a new task with `ae_plan { request, intent?, comp_id?, layers?, answers? }`. It reads the open\n   project once and returns what it took the request to mean, questions whose answers change the work,\n   a plan with a tool per step and hazards. Whether you ask the questions or use its stated defaults\n   follows the user\'s "Ask first" button in the panel; the result says which. Questions are asked in\n   the chat as question blocks, never in the panel.\n2. `ae_status` gives the open project\'s path (a marker if never saved: copy it exactly), the dirty flag, the active\n   comp, selected layers and the quarantine list. `detail: true` adds the Project panel selection, the\n   time, selected properties and warnings. Selection can change between this read and your write, so\n   act on explicit ids and indexes, not on "the selected layer".\n3. Read what you will touch: `ae_comp_tree`, `ae_find_layers`, `ae_get_comp`, `ae_get_layer_props`\n   (`meta: true` for what a property accepts), `ae_get_keyframes`. Read tools change nothing, not even\n   time or selection.\n4. After your first write, `ae_session_changes` (or the `user_changed` line on each later write result)\n   tells you what the user changed since your last write: another project open, items added or\n   removed, layers added or edited, selection or work area changed, a restart. If it says anything\n   changed, re-read before writing. `rebase: true` moves its baseline to now. Before your first write\n   there is no baseline.\n5. Every write names its target: `expect: { project_path, comp_id? }`, copied from `ae_status`. If AE\n   has something else open, the write is refused with `kind: "guard"` and nothing changes. A guard\n   failure means stop and re-read, never retry with the same expectations.\n\n## 2. Checkpoints and undo\n\n- **Automatic.** Before each write the server copies the saved `.aep` to\n  `<projectdir>/Chroma/MCP/checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as\n  `checkpoint`. It is the last save. If the user has unsaved work, `checkpoint.unsaved_changes_not_included`\n  is true and the copy lacks it. Writes between two saves share one copy. Unsaved projects and files\n  over 250 MB are skipped (`ae_auto_checkpoint { enabled?, max_mb? }`; change it only if the user asks).\n- **Manual.** `ae_checkpoint_create { expect, label? }` before something large. `ae_checkpoint_list\n  { expect }` lists them.\n- **Receipts.** Each write returns a `receipt` read back in a separate call: what differs before and\n  after. A mismatch in it means the write did not do what you meant. `ae_comp_fingerprint { comp_id }`\n  (returns an `id`) then `ae_comp_diff { before_id }` show every changed property for a stretch of work.\n- **One undo step per call.** The user\'s Ctrl+Z (Cmd+Z on macOS) takes back a whole tool call. Saves,\n  project open and close, renders and font replacement have no undo step.\n- **Prefer the checkpoint to asking the user to press Ctrl+Z.** AE exposes no undo history, so\n  `ae_session_changes` can only say an undo step is "not_reachable" (provably gone) or "possibly_reachable".\n- `ae_checkpoint_revert { expect, checkpoint_path, discard_changes? }` opens the checkpoint file itself.\n  It refuses when the project has unsaved changes unless `discard_changes: true`: that throws the user\'s\n  work away, so ask first. Saving afterwards overwrites that checkpoint; make a new one if you need it.\n\n## 3. Write outcomes\n\nEvery write result has `ok` and, for writes, `outcome`:\n\n| `outcome` | Meaning | What you do |\n|---|---|---|\n| `applied` | It ran and was read back. | Check `receipt`. Tell the user in a line. |\n| `no_op` | It ran and changed nothing (already the way you asked). | Do not repeat it. |\n| `partial` | Part of a batch applied (`ae_batch_set`: earlier ops or chunks applied, a later one failed; see `done` and `failed_chunk`). | Do not rerun the whole batch. Re-read state and send only what is left. |\n| `not_applied` | Refused before anything changed: invalid arguments, a failed guard, quarantine, a busy or queued refusal. | Fix the cause (the message names it), then call again. |\n| `unknown` | The call timed out or failed after sending. Part of it may be in the project. | Never resend. Read state, then decide. |\n\n`next_steps` in a result is a list of what to do next (for `unknown`: read the state with `ae_comp_diff`\nor the read tools, one Ctrl+Z removes the call\'s undo group, the checkpoint holds the project as it\nwas). Follow it.\n\n**The quarantine.** A write that times out is quarantined and every other write is refused (`kind:\n"quarantined"`) until it is cleared. Reads still work. To clear it: `ae_status` (lists it), inspect the\nproject with read tools, then `ae_acknowledge { op_id, note }` where `note` says what you found. A write\nthat was in flight when AE or the panel service went down is quarantined the same way and shown by\n`ae_session_changes`. Nothing is retried automatically. `ae_recent_ops` lists the last 200 writes with\ntheir outcomes, so after a lost reply you can see whether one ran.\n\n## 4. Idempotency keys\n\nGive every write a fresh `idempotency_key` (a string up to 128 characters, such as `"dim-bg-comp7-v1"`).\nEvery tool that takes `expect` or checkpoints has it, ae_run_jsx and ae_skill_run included.\n\n- Same key, same arguments, same client and same project: the second call returns the first answer with\n  `idempotent_replay: true` and `first_called_at`, and does not run again. If the first is still running,\n  the second waits for it.\n- Same key with different arguments: refused with `code: "idempotency_key_reused"`, `outcome:\n  "not_applied"`. Use a new key for a new write.\n- A result that changed nothing (`not_applied`, a guard, queued or quarantine refusal, invalid\n  arguments) is not kept, so sending it again after fixing the cause runs it. Anything else is kept,\n  an `unknown` result included: resending it gets the same `unknown` back. That is deliberate.\n- Keys are scoped to the tool, the client and `expect.project_path`; at most 200 are kept, for one hour.\n- Name keys after what the write does. A reused name in another project is a new write.\n\n## 5. Busy, queued and Stop\n\n- **One writer.** The server runs one operation at a time, reads and writes alike, in order. A call\n  that waits more than 600 s is dropped with `kind: "queued"` and nothing ran. Wait for your own call\n  to finish before sending the next.\n- **Busy.** If a popup, someone else\'s script or a manual render has held AE for 15 s or more, calls\n  are refused at once with `kind: "queued"` and `actual.busy` (`cause`: `rendering`, `dialog_open`,\n  `script_running` or `unknown`; the popups; `next_steps`). Nothing was sent. Read the popups with\n  `ae_dialogs`, tell the user what holds AE, and call `ae_status` (it answers at once, with `busy`) after\n  about 30 s. Never retry in a loop.\n- **Timeouts.** A call waits 120 s for AE. On timeout the call is not cancelled: it may still be running\n  or may have finished. A timed-out write is `unknown` and quarantined (section 3). Later calls are\n  refused as busy until AE finishes it.\n- **Stop.** The panel has a Start/Stop button at the top. While the user has stopped it, every call is\n  refused before it reaches AE, with `kind: "queued"` and a message that starts "The user stopped the MCP\n  in After Effects". Calls waiting in the queue are refused too; the one already running finishes.\n  Tell the user in one line, stop calling tools, and wait until they say they have pressed Start. Do not\n  retry. Reads are refused as well, so verify state after Start, before any resend of a write.\n\n## 6. Popups\n\nAE shows modal popups (missing fonts, overwrite warnings, "file not found"). They block its scripting\nthread. Popups are never suppressed.\n\n- **The watcher.** The panel service watches for them. A popup raised by your own call with one OK-like\n  button is pressed at once, because your call would wait on it. Progress windows (Cancel or Stop only)\n  are left alone. Any other popup your call raised is put to the user in the chat, never in the panel:\n  in the client\'s own prompt when it takes questions (section 7), otherwise by you, as a question block\n  with its buttons as the options, after it shows up under `popups`. A popup no call of ours raised\n  (the user\'s own work, another script or plug-in) is left to the user: do not ask about it, and only\n  say that After Effects is waiting on it if it holds up your work.\n- **Reports.** What happened is added once to your next tool result as `popups`: `pressed_for_you`,\n  `answered_by_user`, `closed_in_after_effects` or `open` (with `handle`, `buttons`, and buttons marked\n  `only_in_after_effects` that the user must click). Tell the user in a line what each popup said and\n  what was pressed. For a missing font offer `ae_fonts` with `check_files`; for missing files,\n  `ae_collect_relink`.\n- **`ae_dialogs`** lists open popups (read-only): `handle`, `title`, `text`, `buttons`, `screenshot`,\n  `caused_by_op`, `kind` (`info`, `question`, `destructive`; advisory). Look at the screenshot when\n  unsure. Call it when a call timed out or came back busy.\n- **`ae_dialog_respond { handle, button, reason, check?, allow_destructive?, user_instruction? }`.**\n  `reason` is always required: say why you answer and why that button.\n  - `caused_by_op` null (the popup is not from your own running call): refused (`refused_not_caused_by_our_op`)\n    unless `user_instruction` quotes the user\'s words.\n  - A destructive button (Save, Don\'t Save, Replace, Delete, Overwrite, Discard, Remove, Revert) needs\n    both `allow_destructive: true` and a `user_instruction` quoting the user (`refused_destructive_button`).\n    OK or Yes on a popup whose text is about replacing, overwriting, deleting or losing something needs\n    the same (`refused_destructive_dialog`).\n  - On a popup AE paints itself, only Cancel, No or Close (sent as Escape) and the default OK, Yes or\n    Continue (sent as Enter) can be pressed. Other buttons return `button_not_default` or\n    `button_not_answerable`: ask the user to click them. `dialog_changed` and `dialog_gone` mean read again.\n  - If `closed` is false, nothing else is tried; ask the user.\n  - Every answer is logged. Tell the user what you dismissed and what it said.\n\n## 7. Asking the user\n\n- `ae_plan` says up front which choices are the user\'s. Ask when a choice changes the look, the timing\n  or the files (which variant, which easing, where to save), not for routine ones.\n- Questions are asked in the chat, never in the Chroma panel inside After Effects (the user\'s rule).\n- `ae_ask_user { question, options (2 to 8, each id and label), kind?, multi_select?, allow_other?,\n  context?, wait_seconds? }` builds the question. Show rather than describe: give each option an\n  `image_path` (a PNG or JPEG from `ae_snapshot_frame`), or `kind: "ease"` with a `curve` per option.\n  Its result is `ask_in_chat` with the question ready: ask it in the chat as a question block (your\n  client\'s question tool, such as AskUserQuestion, with the options as its choices), or as a short\n  numbered list without one, and go on with the answer. A question block takes 2 to 4 options: with\n  more (its `message` says so), ask as a numbered list rather than cutting options. If the user waves it off, go on with a sensible\n  default and say which. Ask one thing at a time.\n- If the client declared the `elicitation` capability at `initialize` (MCP revisions up to 2025-06-18),\n  a plain single choice with no pictures is asked in the client\'s own prompt and the answer comes back\n  (`via: "elicitation"`: `answered`, `dismissed` or `no_answer`). A client on MCP 2026-07-28 has no\n  server-to-client requests, so its questions always come back as `ask_in_chat`.\n\n## 8. Long renders\n\n- **Do not block on a render.** Both render tools return at once with a job id. Poll the status tool;\n  `wait_seconds` (0 to 30) waits for a change, so one call replaces several polls. The status tools never\n  touch AE.\n- **Prefer `ae_aerender_start`** (a separate background process; AE stays free). It needs a saved,\n  non-dirty project, so ask the user to save first. One aerender job runs at a time and a new one starts\n  at least 20 s after the last. Follow it with `ae_aerender_status { wait_seconds }`.\n- **`ae_render_queue_render`** is AE\'s own render. Tell the user first: AE is locked for the whole render,\n  the user cannot work in it and cannot reach Stop (measured). It is for when aerender cannot be used, or\n  for a project that is unsaved or has unsaved changes (it renders it as it is now); on a dirty project\n  ask the user to save first all the same, because the render cannot be stopped. Keep these renders short. While it runs, every tool that needs AE is refused\n  at once with `kind: "queued"`. `ae_render_queue_render_status`, `ae_dialogs`, `ae_dialog_respond` and\n  `ae_status` still answer. If the lock does not clear after AE stops rendering, restarting AE clears it,\n  or the user presses "Clear render lock" in the panel. Never ask the user to press Render themselves.\n  Media Encoder only with `engine: "media_encoder"` and `user_confirmed: true`, after asking.\n- **An existing output file** is refused unless `overwrite: true`. After Effects then asks to overwrite,\n  and answering OK is destructive: it needs the user\'s instruction.\n- **Check the output** with `ae_verify_render` on one real file or frame once the job ends.\n- **The AE 26.3 render hang** (`render_hang_env_light`). On AE 26.3, an Advanced 3D comp whose environment\n  light takes its image from a layer, with another 3D layer, never finishes rendering. `ae_snapshot_frame`\n  and the frame tools built on it refuse it before anything renders, and `ae_plan` lists it as a hazard.\n  Tell the user: to render a frame, clear that light\'s Source (Light Options) or switch the light off for\n  the check. The comp was not changed; do not change it for them. If a frame was never written\n  (`frame_not_written`), frame renders are refused (`frame_render_pending`) until it appears or AE is\n  restarted: tell the user to save (`ae_save`) and restart After Effects.\n\n## 9. Saving\n\nSave only when the user asks, or when a tool needs a saved project and you have asked them. A save\noverwrites their file, and it changes what the next checkpoint captures.\n\n- `ae_save { expect, backup?, save_as?, increment? }`. By default it first copies the file on disk to\n  `<projectdir>/Chroma/MCP/backups/<name>_<stamp>.aep`. `save_as: { path, overwrite? }` is the only way to\n  save an untitled project; it points the open project at the new file and leaves the old file and its\n  checkpoints where they were. `increment: true` saves as the next free `_vNNN` and never overwrites.\n- Never call `project.save()` in a script (the safety lint refuses it), and do not save to "make a\n  checkpoint". Use `ae_checkpoint_create`.\n\n## Short rules\n\n1. Look, then write. Name the target in `expect`.\n2. One write at a time; wait for it.\n3. Give every write an `idempotency_key`.\n4. On `unknown`, a timeout or a quarantine: read, never resend.\n5. On busy, queued or Stop: tell the user, wait, do not loop.\n6. On a popup: read it, tell the user what it said, answer only under the dialog rules.\n7. Tell the user what you changed in a line. Mention the checkpoint when it matters.\n'
       },
       "ae-segmentation": {
-        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.0.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 2.1 on this machine (nothing is uploaded). From a box or a few clicks on one\n  frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 2. Prompts: say which thing\n\nA prompt marks the object on one frame. SAM follows it through the range, forwards and backwards,\nand finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
+        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.0.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 2.1 on this machine (nothing is uploaded). From a box or a few clicks on one\n  frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,\n   shown as `settings.allow_install` in `status`. While it is off, `install` refuses\n   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and you\n   cannot change it. If the user agrees to the install, tell them to tick "Allow segmentation\n   install" in the settings (gear) menu of the Chroma AE MCP panel (or set\n   `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then\n   call install. Never edit `settings.json` yourself.\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 2. Prompts: say which thing\n\nA prompt marks the object on one frame. SAM follows it through the range, forwards and backwards,\nand finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
       },
       "captions": {
         "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
@@ -30106,7 +30117,7 @@ on the component itself (a dot, an edge highlight, a progress strip).
         name: "ae-segmentation",
         frontmatter: { "name": "ae-segmentation", "description": "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer.", "metadata": { "version": "1.0.0" } },
         files: [
-          { "path": "SKILL.md", "sha256": "93720d800c712bde0fbb8a88ff6984fa184c184c77c24d992be1589b23f93190", "size": 26827 }
+          { "path": "SKILL.md", "sha256": "25a45331cded67c937ce94edc52d087640e338b5119abca91a1fbfb1eab0a544", "size": 27426 }
         ]
       },
       {
@@ -34783,6 +34794,16 @@ var init_dialog_geometry = __esm({
 function skeleton(s) {
   return (s ?? "").normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[|!]/g, "l").replace(/[^\p{L}\p{N}]/gu, "").replace(/0/g, "o").replace(/[1i]/g, "l").replace(/5/g, "s");
 }
+function isSaveQuestion(text) {
+  const t = text ?? "";
+  if (SAVE_QUESTION_ENGLISH.test(t)) return true;
+  const s = skeleton(t);
+  return s !== "" && SAVE_QUESTION_STEMS.some((w) => s.includes(w));
+}
+function isSaveQuestionAnswer(text, buttonName) {
+  if (CANCEL_OR_CLOSE_LABELS.has(labelKey(buttonName))) return false;
+  return isSaveQuestion(text);
+}
 function noteOpStarted(opId) {
   if (!opId || typeof opId !== "string") return;
   const existingIdx = inFlightOps.indexOf(opId);
@@ -35471,15 +35492,30 @@ async function respondToDialog(args) {
     };
   }
   if (!(meta3?.painted || meta3?.shown?.painted)) {
-    const buttonCount = meta3?.buttons ? meta3.buttons.split("|").length : 0;
-    if (buttonCount > 1 && OK_LIKE.test(labelKey(args.button)) && DESTRUCTIVE_BODY_PATTERN.test(meta3?.text ?? "") && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-      return {
-        ok: false,
-        error: "refused_destructive_dialog",
-        message: `"${args.button}" was NOT pressed: the text of this dialog talks about replacing, overwriting, deleting, discarding, removing, erasing or losing something, so OK or Yes on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`,
-        handle: args.handle,
-        button: args.button
-      };
+    const listed = meta3?.buttons ? meta3.buttons.split("|") : [];
+    const flagged = args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0;
+    const wantKey = labelKey(args.button);
+    const wantSkel = skeleton(args.button);
+    const candidates = [args.button, ...listed.filter((n) => labelKey(n) === wantKey || n.toLowerCase() === args.button.toLowerCase() || wantSkel !== "" && skeleton(n) === wantSkel)];
+    const many = listed.length > 1;
+    const refuseDialog = (message, error62 = "refused_destructive_dialog") => ({
+      ok: false,
+      error: error62,
+      message: `"${args.button}" was NOT pressed: ${message}`,
+      handle: args.handle,
+      button: args.button
+    });
+    if (candidates.some(isDestructiveButton) && !flagged) {
+      return refuseDialog(`its label reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`, "refused_destructive_button");
+    }
+    if (many && OK_LIKE.test(wantKey) && DESTRUCTIVE_BODY_PATTERN.test(meta3?.text ?? "") && !flagged) {
+      return refuseDialog("the text of this dialog talks about replacing, overwriting, deleting, discarding, removing, erasing or losing something, so OK or Yes on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
+    }
+    if (many && candidates.some((n) => isSaveQuestionAnswer(meta3?.text ?? "", n)) && !flagged) {
+      return refuseDialog("the text of this dialog asks about saving or about changes, so every answer except Cancel and Close saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.");
+    }
+    if (many && !KNOWN_ANSWER.test(wantKey) && (args.user_instruction ?? "").trim().length === 0) {
+      return refuseDialog(`only OK, Yes, Continue, Cancel, No and Close are pressed without the user. "${args.button}" (another button, or the same words in another language) is pressed only with a user_instruction quoting the user's pick: ask the user which button.`, "refused_unverified_button");
     }
   }
   let parsed;
@@ -35539,6 +35575,11 @@ async function respondToDialog(args) {
                 refuse2(
                   "refused_destructive_button",
                   `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
+                );
+              } else if ((d.buttons.length > 1 || d.other_pill_unread === true) && [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(d.text, n)) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
+                refuse2(
+                  "refused_destructive_dialog",
+                  `the text of this dialog asks about saving or about changes, so every answer except Cancel and Close ("${d.buttons[decision.index].name}" included) saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
                 refuse2(
@@ -35614,7 +35655,7 @@ async function respondToDialog(args) {
   }
   return parsed;
 }
-var import_node_child_process2, fs16, path18, url2, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DESTRUCTIVE_STEMS, DESTRUCTIVE_SKELETONS, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, KNOWN_ANSWER, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, DESTRUCTIVE_WORDS_SAID, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
+var import_node_child_process2, fs16, path18, url2, import_pngjs, import_meta2, JAY_DIALOG_RULES, DESTRUCTIVE_BUTTON_PATTERN, DESTRUCTIVE_STEMS, DESTRUCTIVE_SKELETONS, SAVE_QUESTION_ENGLISH, SAVE_QUESTION_STEMS, CANCEL_OR_CLOSE_LABELS, DIALOG_EXEC_TIMEOUT_MS, MAX_DIALOG_TEXT_CHARS, inFlightOps, seenDialogs, runtimeOverrides, CANCEL_LIKE, OK_LIKE, KNOWN_ANSWER, DESTRUCTIVE_BODY_PATTERN, MAX_PNG_BYTES, DESTRUCTIVE_WORDS_SAID, WATCH_INTERVAL_MS, MAC_WATCH_INTERVAL_MS, WATCH_RESTART_MS, AeDialogsSchema, AeDialogRespondSchema, RESULT_TEXT_CHARS, dialogsTools;
 var init_dialogs = __esm({
   "src/tools/ext/dialogs.ts"() {
     "use strict";
@@ -35629,7 +35670,7 @@ var init_dialogs = __esm({
     init_dialog_geometry();
     init_win_exe();
     import_meta2 = {};
-    JAY_DIALOG_RULES = "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). (2) Answer ONLY dialogs that our own operation caused (caused_by_op is non-null), unless the user gave an explicit user_instruction. (3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert, in any of After Effects' languages) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
+    JAY_DIALOG_RULES = "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). (2) Answer ONLY dialogs first seen while one of our operations was running (caused_by_op is non-null; that says an operation was in flight, not that it raised the dialog, so a popup the user raised at the same moment looks the same: read what it says first), unless the user gave an explicit user_instruction. (3) Destructive answers (Save, Don't Save, Replace, Delete, Overwrite, Discard, Remove, Revert, in any of After Effects' languages) require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.";
     DESTRUCTIVE_BUTTON_PATTERN = /save|don't save|dont save|replace|delete|overwrite|discard|remove|revert/i;
     DESTRUCTIVE_STEMS = [
       "save",
@@ -35720,6 +35761,56 @@ var init_dialogs = __esm({
       "\u5FA9\u539F"
     ];
     DESTRUCTIVE_SKELETONS = DESTRUCTIVE_STEMS.map(skeleton);
+    SAVE_QUESTION_ENGLISH = /\b(save|unsaved|changes)\b/i;
+    SAVE_QUESTION_STEMS = [
+      "speicher",
+      "sichern",
+      "anderungen",
+      "enregistr",
+      "modifications",
+      "guardar",
+      "cambios",
+      "salva",
+      "modifiche",
+      "salvar",
+      "alteracoes",
+      "mudancas",
+      "\u0441\u043E\u0445\u0440\u0430\u043D",
+      "\u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438",
+      "\u4FDD\u5B58",
+      "\u5909\u66F4",
+      "\uC800\uC7A5",
+      "\uBCC0\uACBD",
+      "\u5132\u5B58",
+      "\u66F4\u6539",
+      "\u53D8\u66F4",
+      "\u8B8A\u66F4"
+    ].map(skeleton);
+    CANCEL_OR_CLOSE_LABELS = new Set(
+      [
+        "cancel",
+        "close",
+        "abbrechen",
+        "schlie\xDFen",
+        "schliessen",
+        "annuler",
+        "fermer",
+        "cancelar",
+        "cerrar",
+        "annulla",
+        "chiudi",
+        "fechar",
+        "\u043E\u0442\u043C\u0435\u043D\u0430",
+        "\u0437\u0430\u043A\u0440\u044B\u0442\u044C",
+        "\u30AD\u30E3\u30F3\u30BB\u30EB",
+        "\u9589\u3058\u308B",
+        "\uCDE8\uC18C",
+        "\uB2EB\uAE30",
+        "\u53D6\u6D88",
+        "\u5173\u95ED",
+        "\u95DC\u9589"
+      ].map(labelKey)
+    );
     DIALOG_EXEC_TIMEOUT_MS = 15e3;
     MAX_DIALOG_TEXT_CHARS = 4e3;
     inFlightOps = [];
@@ -59636,12 +59727,12 @@ function gatedLoudness(powers) {
     }
   }
   if (count === 0) return { lufs: null, aboveAbsolute: 0, gated: 0 };
-  const relative4 = lufsOf(sum / count) - 10;
+  const relative5 = lufsOf(sum / count) - 10;
   let gsum = 0;
   let gcount = 0;
   for (let i = 0; i < powers.length; i++) {
     const l = lufsOf(powers[i]);
-    if (l > ABSOLUTE_GATE && l > relative4) {
+    if (l > ABSOLUTE_GATE && l > relative5) {
       gsum += powers[i];
       gcount++;
     }
@@ -59658,8 +59749,8 @@ function loudnessRange(shortTermPowers) {
     }
   }
   if (!above.length) return null;
-  const relative4 = lufsOf(sum / above.length) - 20;
-  const kept = above.map(lufsOf).filter((l) => l > relative4).sort((a, b) => a - b);
+  const relative5 = lufsOf(sum / above.length) - 20;
+  const kept = above.map(lufsOf).filter((l) => l > relative5).sort((a, b) => a - b);
   if (!kept.length) return null;
   return quantile(kept, 0.95) - quantile(kept, 0.1);
 }
@@ -76744,10 +76835,7 @@ async function setupBuild(ctx, args) {
           fs54.rmSync(stillPath, { force: true });
           throw new PlanarError("refused", `The rendered still is ${png.width}x${png.height} and the comp is ${c2.width}x${c2.height}: the comp's resolution is not Full. Nothing was imported.`);
         }
-        try {
-          fs54.copyFileSync(stillPath, originalCopyPath(stillPath));
-        } catch {
-        }
+        keepOriginalCopy(stillPath);
       } catch (err) {
         const temp = err.plateTemp ?? isolate;
         if (!temp) throw err;
@@ -76936,6 +77024,18 @@ async function setupBuild(ctx, args) {
 }
 function originalCopyPath(stillPath) {
   return path49.join(path49.dirname(stillPath), `.chroma-original-${path49.basename(stillPath)}`);
+}
+function keepOriginalCopy(stillPath) {
+  const copy = originalCopyPath(stillPath);
+  try {
+    fs54.rmSync(copy, { force: true });
+    fs54.copyFileSync(stillPath, copy, fs54.constants.COPYFILE_EXCL);
+  } catch {
+    try {
+      fs54.rmSync(copy, { force: true });
+    } catch {
+    }
+  }
 }
 function checkPaintedStill(orig, painted) {
   const findings = [];
@@ -87534,7 +87634,7 @@ function measureKeyMarkers(img, key, scale, markers, refQuad, est, smearPx, slac
       reasons?.push(`marker ${i}: ${wide.cut && wide.mass === 0 ? "out of the frame" : `too little dark (${(wide.mass / expect).toFixed(2)} of its own)`}`);
       return null;
     }
-    const own2 = (mk.radius * grow2 + smearPx[i] + 8 * scale) * scale;
+    const own2 = (mk.radius * grow2 + smearPx[i] + 8) * scale;
     let m = discCentroid(img, ws, wide.at, own2);
     m = discCentroid(img, ws, m.at, own2);
     const why = m.cut ? "out of the frame" : m.skin > MARKER_MAX_SKIN || m.touch > MARKER_MAX_TOUCH * own2 ? `a hand over it (${m.skin > MARKER_MAX_SKIN ? `${Math.round(m.skin * 100)}%` : `its edge ${Math.round(m.touch / scale)} px`})` : m.mass < MARKER_COMPACT * wide.mass ? `not one blob (${Math.round(100 * m.mass / wide.mass)}% of the dark round it)` : m.mass < MARKER_MASS_MIN * expect || m.mass > MARKER_MASS_MAX * expect ? `dark mass ${(m.mass / expect).toFixed(2)} of its own` : null;
@@ -88295,21 +88395,83 @@ function fillMask(img, a) {
   if (g === 0) {
     for (let i = 0; i < w * h; i++) if (sel2[i]) mask[i] = 255;
   } else {
-    const offs = [];
-    for (let dy = -g; dy <= g; dy++) for (let dx = -g; dx <= g; dx++) if (dx * dx + dy * dy <= g * g) offs.push([dx, dy]);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (!sel2[y * w + x]) continue;
-        for (const [dx, dy] of offs) {
-          const X = x + dx;
-          const Y = y + dy;
-          if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255;
-        }
-      }
-    }
+    const grown = growSelection(sel2, w, h, g);
+    for (let i = 0; i < w * h; i++) if (grown[i]) mask[i] = 255;
   }
   for (let i = 0; i < w * h; i++) if (mask[i]) px++;
   return { mask, px };
+}
+function growSelection(sel2, w, h, g) {
+  const INF = 1e20;
+  const d = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) d[i] = sel2[i] ? 0 : INF;
+  const n = Math.max(w, h);
+  const f = new Float64Array(n);
+  const out1 = new Float64Array(n);
+  const v = new Int32Array(n);
+  const z2 = new Float64Array(n + 1);
+  const pass = (len) => {
+    let k = 0;
+    v[0] = 0;
+    z2[0] = -INF;
+    z2[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s;
+      for (; ; ) {
+        const p = v[k];
+        s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
+        if (s <= z2[k] && k > 0) k--;
+        else break;
+      }
+      if (s <= z2[k]) {
+        v[0] = q;
+        z2[0] = -INF;
+        z2[1] = INF;
+        continue;
+      }
+      k++;
+      v[k] = q;
+      z2[k] = s;
+      z2[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) {
+      while (z2[k + 1] < q) k++;
+      out1[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = d[y * w + x];
+    pass(h);
+    for (let y = 0; y < h; y++) d[y * w + x] = out1[y];
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = d[y * w + x];
+    pass(w);
+    for (let x = 0; x < w; x++) d[y * w + x] = out1[x];
+  }
+  const out = new Uint8Array(w * h);
+  const r2g = g * g;
+  for (let i = 0; i < w * h; i++) if (d[i] <= r2g) out[i] = 1;
+  return out;
+}
+function backUpStill(file2) {
+  const bytes = fs61.readFileSync(file2);
+  const base = file2.replace(/\.png$/i, "");
+  for (let n = 1; n < 1e4; n++) {
+    const cand = n === 1 ? `${base}.before_fill.png` : `${base}.before_fill-${n}.png`;
+    try {
+      fs61.writeFileSync(cand, bytes, { flag: "wx" });
+      return cand;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+    try {
+      if (fs61.readFileSync(cand).equals(bytes)) return cand;
+    } catch {
+    }
+  }
+  throw new Error("too many .before_fill backups beside the still");
 }
 function fillScript(job) {
   const q = (s) => JSON.stringify(s.split(path55.sep).join("/")).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -88455,8 +88617,7 @@ async function photoshopFill(_ctx, args) {
     if (!done || !done.ok || !fs61.existsSync(outPath)) {
       return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
     }
-    const backup = file2.replace(/\.png$/i, ".before_fill.png");
-    if (!fs61.existsSync(backup)) fs61.copyFileSync(file2, backup);
+    const backup = backUpStill(file2);
     fs61.copyFileSync(outPath, file2);
     return {
       ok: true,
@@ -90213,9 +90374,11 @@ function cleanLookSamples(times, track, every, cleanFrames, max) {
 }
 function occluderFolderName(name) {
   const s = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
-  return /^[. ]*$/.test(s) ? null : s;
+  if (/^[. ]*$/.test(s)) return null;
+  return sanitizeCompName(s);
 }
 function freshFolder(parent, base) {
+  if (sanitizeCompName(base) !== base) throw new PlanarError("bad_args", `"${base}" is not a usable folder name (too long, or a Windows device name): pass another name.`);
   fs63.mkdirSync(parent, { recursive: true });
   const home = path57.resolve(parent);
   for (let k = 1; k <= 9999; k++) {
@@ -90616,7 +90779,10 @@ async function occluder(ctx, args) {
       return { dir, files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
     }
   });
-  if (run2.refused) return run2.refused;
+  if (run2.refused) {
+    if (own2.dir) removeOwnRun(own2.dir, own2.files);
+    return run2.refused;
+  }
   const tail = plateTail(run2);
   const value = run2.value;
   if (!value || "stopped" in value) {
@@ -90795,6 +90961,7 @@ var init_occluder = __esm({
     init_planar_math();
     init_planar();
     import_pngjs10 = __toESM(require_png(), 1);
+    init_frame_save();
     init_png_utils();
     init_write_runner();
     TOOL4 = "ae_occluder_matte";
@@ -90873,7 +91040,7 @@ var init_occluder = __esm({
 function newSegJobId() {
   return `seg_${Date.now().toString(36)}_${crypto21.randomBytes(3).toString("hex")}`;
 }
-var crypto21, MAX_JOB_WAIT_S, KEEP_FINISHED, SegmentJobs;
+var crypto21, MAX_JOB_WAIT_S, KEEP_FINISHED, HOLD_MAX_MS, SegmentJobs;
 var init_jobs = __esm({
   "src/segment/jobs.ts"() {
     "use strict";
@@ -90881,6 +91048,7 @@ var init_jobs = __esm({
     init_wait_for_change();
     MAX_JOB_WAIT_S = 60;
     KEEP_FINISHED = 20;
+    HOLD_MAX_MS = 24 * 36e5;
     SegmentJobs = class {
       constructor(keepFinished = KEEP_FINISHED, now = Date.now) {
         this.keepFinished = keepFinished;
@@ -90912,17 +91080,32 @@ var init_jobs = __esm({
         job.updated = this.now();
         this.notify();
       }
-      /** Ends a running job (the first end wins: a late result after a cancel is dropped). */
+      /**
+       * Ends a running job (the first end wins: a late result after a cancel is dropped). `hold`: a done job that is not
+       * written yet stays in memory (and its folder on disk, see isHeld) until `release` or HOLD_MAX_MS, however many
+       * other jobs finish: dropping it would leave an unknown_job and an orphan sequence folder.
+       */
       finish(id, state, out = {}) {
         const job = this.jobs.get(id);
         if (!job || job.state !== "running") return false;
         job.state = state;
+        if (out.hold) job.hold = true;
         job.result = out.result ?? null;
         job.error = out.error ?? null;
         job.updated = this.now();
         this.prune();
         this.notify();
         return true;
+      }
+      /** The job's result is used up (written, cancelled): it is kept or dropped like any finished job from now on. */
+      release(id) {
+        const job = this.jobs.get(id);
+        if (job) job.hold = false;
+      }
+      /** A finished job still held for its write (and younger than HOLD_MAX_MS). */
+      isHeld(id) {
+        const job = this.jobs.get(id);
+        return !!job && job.state !== "running" && job.hold === true && this.now() - job.updated < HOLD_MAX_MS;
       }
       /** Calls `wake` after every update; returns the function that stops it. */
       onUpdate(wake) {
@@ -90952,7 +91135,7 @@ var init_jobs = __esm({
         }
       }
       prune() {
-        const done = [...this.jobs.values()].filter((j) => j.state !== "running").sort((a, b) => b.updated - a.updated);
+        const done = [...this.jobs.values()].filter((j) => j.state !== "running" && !this.isHeld(j.id)).sort((a, b) => b.updated - a.updated);
         for (const j of done.slice(this.keepFinished)) this.jobs.delete(j.id);
       }
     };
@@ -91158,7 +91341,7 @@ function modelCacheStamp(hubCache) {
   }
   return parts.join("|");
 }
-var childProcess4, fs65, path59, SegmentWorkerError, STDERR_TAIL, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
+var childProcess4, fs65, path59, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
 var init_worker = __esm({
   "src/segment/worker.ts"() {
     "use strict";
@@ -91175,6 +91358,7 @@ var init_worker = __esm({
       code;
     };
     STDERR_TAIL = 4e3;
+    FIRST_START_TIMEOUT_MS = 6e5;
     LOG_MAX_BYTES = 5 * 1024 * 1024;
     live = /* @__PURE__ */ new Set();
     liveWorkers = /* @__PURE__ */ new Set();
@@ -91200,6 +91384,8 @@ var init_worker = __esm({
       /** The model cache when the running helper was started (modelCacheStamp); its probe is stale once this changes. */
       probeStamp = null;
       invalidated = false;
+      /** The helper has answered a ping at least once: later starts are warm (files scanned, in the disk cache). */
+      answeredOnce = false;
       /** Spawns so far (tests and the result's notes). */
       starts = 0;
       constructor(o) {
@@ -91261,21 +91447,27 @@ var init_worker = __esm({
        * final line can be ok:false (the helper's error code): that resolves too. Rejects only when the worker cannot run
        * it (SegmentWorkerError).
        */
-      async request(cmd, payload = {}, onEvent, onSent) {
+      async request(cmd, payload = {}, onEvent, onSent, opts = {}) {
         await this.start();
         const id = `w${++this.seq}`;
         return new Promise((resolve12, reject) => {
           const line = JSON.stringify({ ...payload, id, cmd });
           const p = { id, line, onEvent, resolve: resolve12, reject, retried: false, cancelled: false };
           if (typeof payload.frames_dir === "string") p.framesDir = payload.frames_dir;
+          if (typeof opts.timeoutMs === "number" && opts.timeoutMs > 0) p.timeoutMs = opts.timeoutMs;
           this.pending.set(id, p);
-          this.send(line);
+          if (!this.send(line)) {
+            this.pending.delete(id);
+            reject(this.stopping ? new SegmentWorkerError("stopped", "The segmentation helper was stopped.") : new SegmentWorkerError("worker_crashed", `The segmentation helper is not running, so the request could not be sent.${this.tailNote()}`));
+            return;
+          }
+          this.armDeadline(p);
           onSent?.(id);
         });
       }
       /** Runs a segment job: resolves with its final line. `onSent` gets the request id (what `cancel` takes). */
-      segment(job, onEvent, onSent) {
-        return this.request("segment", job, onEvent, onSent);
+      segment(job, onEvent, onSent, opts) {
+        return this.request("segment", job, onEvent, onSent, opts);
       }
       /**
        * Asks the helper to stop a request (it answers it with error "cancelled" at its next frame). A request waiting to be
@@ -91337,6 +91529,8 @@ var init_worker = __esm({
       async launch() {
         const spawnFn = this.o.spawn ?? childProcess4.spawn;
         const args = [...this.o.pythonArgs ?? ["-I"], this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
+        const cold = !this.answeredOnce || this.invalidated;
+        const startMs = cold ? this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS : this.o.startTimeoutMs ?? 12e4;
         const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
         this.announcedExit = null;
         this.buf = "";
@@ -91380,9 +91574,9 @@ var init_worker = __esm({
           const p = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve: resolve12, reject, retried: true, cancelled: false, ping: true };
           p.timer = setTimeout(() => {
             this.pending.delete(id);
-            reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round((this.o.startTimeoutMs ?? 12e4) / 1e3)} s.${this.tailNote()}`));
+            reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round(startMs / 1e3)} s.${this.tailNote()}`));
             this.kill(child);
-          }, this.o.startTimeoutMs ?? 12e4);
+          }, startMs);
           this.pending.set(id, p);
           this.send(p.line);
         });
@@ -91392,16 +91586,33 @@ var init_worker = __esm({
           throw new SegmentWorkerError("runtime_broken", `${reply.message ?? "The helper's Python cannot run it"}${reply.error ? ` (${reply.error})` : ""}.`);
         }
         this.probe = reply;
+        this.answeredOnce = true;
         return reply;
       }
+      /** False when there is no helper to write to (nothing was sent). A write that fails is left to the exit handler. */
       send(line) {
         const c = this.child;
-        if (!c || !c.stdin || c.stdin.destroyed) return;
+        if (!c || !c.stdin || c.stdin.destroyed) return false;
         try {
           c.stdin.write(`${line}
 `);
         } catch {
         }
+        return true;
+      }
+      /** Starts the request's deadline (when it has one). On expiry the helper is killed, since a hung call never answers. */
+      armDeadline(p) {
+        if (p.deadline) clearTimeout(p.deadline);
+        if (!p.timeoutMs) return;
+        p.deadline = setTimeout(() => {
+          p.deadline = void 0;
+          if (this.pending.get(p.id) !== p) return;
+          this.pending.delete(p.id);
+          const c = this.child;
+          p.reject(new SegmentWorkerError("worker_timeout", `The segmentation helper did not finish the request within ${Math.max(1, Math.round((p.timeoutMs ?? 0) / 6e4))} min (a hung GPU call?). It was stopped; the next call starts it again.${this.tailNote()}`));
+          this.o.log?.("warn", `segment helper request ${p.id} timed out after ${p.timeoutMs} ms: killing it`);
+          if (c) this.kill(c);
+        }, p.timeoutMs);
       }
       kill(c) {
         try {
@@ -91441,6 +91652,7 @@ var init_worker = __esm({
           if (typeof m.ok === "boolean") {
             this.pending.delete(p.id);
             if (p.timer) clearTimeout(p.timer);
+            if (p.deadline) clearTimeout(p.deadline);
             p.resolve(m);
           }
         }
@@ -91459,6 +91671,7 @@ var init_worker = __esm({
         for (const p of [...this.pending.values()]) {
           this.pending.delete(p.id);
           if (p.timer) clearTimeout(p.timer);
+          if (p.deadline) clearTimeout(p.deadline);
           p.reject(new SegmentWorkerError("spawn_failed", `The segmentation helper could not be started with ${this.python}.`));
         }
       }
@@ -91476,6 +91689,7 @@ var init_worker = __esm({
         for (const p of left) {
           this.pending.delete(p.id);
           if (p.timer) clearTimeout(p.timer);
+          if (p.deadline) clearTimeout(p.deadline);
           if (p.ping) {
             p.reject(
               this.stopping ? new SegmentWorkerError("stopped", "The segmentation helper was stopped.") : new SegmentWorkerError("runtime_broken", `The segmentation helper ${why} before answering its first ping: ${this.python} cannot run it.${this.tailNote()}`)
@@ -91498,6 +91712,7 @@ var init_worker = __esm({
             else {
               this.pending.set(p.id, p);
               this.send(p.line);
+              this.armDeadline(p);
             }
           }).catch((err) => {
             this.resending.delete(p.id);
@@ -92375,7 +92590,8 @@ function helperPass(job, jobs2, payload, prefix) {
     (rid) => {
       d.requestId = rid;
       if (d.cancelRequested) d.worker.cancel(rid);
-    }
+    },
+    d.timeoutMs ? { timeoutMs: d.timeoutMs } : void 0
   );
 }
 function startAuto(job, base, deps) {
@@ -92399,7 +92615,7 @@ async function runAuto(job, base, deps) {
       } catch {
       }
     }
-    jobs2.finish(job.id, state, out);
+    jobs2.finish(job.id, state, state === "done" ? { ...out, hold: true } : out);
   };
   const helperFailed = (m, which) => end(m.error === "cancelled" ? "cancelled" : "failed", { error: { code: String(m.error ?? "failed"), message: `${which}: ${String(m.message ?? "the helper failed")}` } });
   const tick = async () => {
@@ -92473,7 +92689,7 @@ function autoResult(d) {
       points: q.points.slice(0, 10).map((pt, k) => ({ x: pt[0], y: pt[1], label: q.labels[k] === 1 ? "object" : "background" }))
     });
     const [head3, ...rest] = ob.prompts;
-    return { name: ob.name, ...one(head3), ...rest.length ? { more: rest.slice(0, 8).map(one) } : {} };
+    return { name: ob.name, ...one(head3), ...rest.length ? { more: rest.slice(0, MAX_LISTED).map(one) } : {}, ...rest.length > MAX_LISTED ? { more_total: rest.length, truncated: true } : {} };
   };
   const step3 = p.at.length > 1 ? Math.round((p.at[p.at.length - 1] - p.at[0]) / (p.at.length - 1)) : p.sampleEvery;
   const notes = [
@@ -92498,22 +92714,23 @@ function autoResult(d) {
         ...add.length ? { added_by_coverage: add.map((x) => ({ time: t(x.frame), kind: x.kind })) } : {}
       };
     }),
-    dropped: (a.plan?.dropped ?? []).map((x) => ({ best_time: t(x.bestFrame), first_time: t(x.frames[0]), last_time: t(x.frames[x.frames.length - 1]), area_px: x.area, reason: x.reason })),
+    dropped: (a.plan?.dropped ?? []).slice(0, MAX_LISTED).map((x) => ({ best_time: t(x.bestFrame), first_time: t(x.frames[0]), last_time: t(x.frames[x.frames.length - 1]), area_px: x.area, reason: x.reason })),
     coverage: a.coverage ? {
       checked: a.coverage.checked,
       covered: a.coverage.covered,
       added: added.map((x) => ({ object: `occluder ${x.id}`, time: t(x.frame), kind: x.kind, area_px: x.area })),
       second_pass: a.coverage.secondPass,
-      uncovered: a.coverage.uncovered.slice(0, 8).map((u) => ({ time: t(u.frame), area_px: u.area, share: u.share, nearest: nameOf2(u.nearest), taken_for: nameOf2(u.owner || null) })),
-      ...a.coverage.uncovered.length > 8 ? { uncovered_total: a.coverage.uncovered.length } : {},
+      uncovered: a.coverage.uncovered.slice(0, MAX_LISTED).map((u) => ({ time: t(u.frame), area_px: u.area, share: u.share, nearest: nameOf2(u.nearest), taken_for: nameOf2(u.owner || null) })),
+      ...a.coverage.uncovered.length > MAX_LISTED ? { uncovered_total: a.coverage.uncovered.length, uncovered_truncated: true } : {},
       ...a.coverage.after ? { after_second_pass: a.coverage.after } : {}
     } : null,
+    ...(a.plan?.dropped.length ?? 0) > MAX_LISTED ? { dropped_total: a.plan?.dropped.length } : {},
     union_layer: a.union ? `${d.name} SEG ${UNION_OBJ}` : null,
     as_prompts: final.filter((ob) => ob.prompts.length).map(asPrompt),
     notes
   };
 }
-var fs66, path60, import_pngjs11, MAX_AUTO_SAMPLES, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs66, path60, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
@@ -92530,6 +92747,7 @@ var init_segment_auto = __esm({
     init_patchfit();
     init_planar();
     MAX_AUTO_SAMPLES = 64;
+    MAX_LISTED = 8;
     UNION_OBJ = "all";
     AUTO_NAME = "in front";
     r415 = (v) => Math.round(v * 1e4) / 1e4;
@@ -92581,6 +92799,11 @@ function cpuEstimate(model2, frames, again = 0, auto = false) {
     message: `No supported GPU: SAM runs on the CPU here, ${about} ${perFrame} s a frame with ${model2}, so ${about} ${spanOf(seconds)} for ${what}${second}. Tell the user before waiting on it. A shorter range (start / end) takes less; model tiny takes about ${CPU_S_PER_FRAME.tiny} s a frame but with rougher edges, so only if the user asks for it.`
   };
 }
+function requestTimeoutMs(frames, again, auto, device) {
+  const perFrame = device === "cpu" ? CPU_S_PER_FRAME.large : GPU_DEADLINE_S_PER_FRAME;
+  const seconds = (frames * (auto ? 2 : 1) + again) * perFrame;
+  return Math.min(MAX_REQUEST_MS, Math.max(MIN_REQUEST_MS, Math.round(seconds * 3 * 1e3) + 3e5));
+}
 function correctionPassFrames(objects) {
   const fixes = objects.flatMap((o) => o.prompts.slice(1).map((p) => p.frame));
   if (!fixes.length) return 0;
@@ -92624,6 +92847,7 @@ function helperObjects(prompts, o) {
       const was = byFrame.get(h.frame);
       if (!was) byFrame.set(h.frame, h);
       else {
+        if (was.box && h.box) throw new PlanarError("bad_args", `"${p.name}" has two boxes on the frame at ${r416((o.f0 + h.frame) / o.fps)} s (a \`more\` prompt on the same frame as another prompt that has a box): give the correction its own frame, or points only.`);
         if (!was.box && h.box) was.box = h.box;
         if (h.points) {
           was.points = [...was.points ?? [], ...h.points];
@@ -92670,12 +92894,23 @@ function ourSegFolders(plates, base) {
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} seg( \\d+)?$`, "i");
   return names.filter((n) => re.test(n)).map((n) => path61.join(plates, n)).filter(isOurs2);
 }
-function freshSegFolder(plates, base, jobId) {
+function earlierRunFolders(plates, base, run2, current) {
+  return ourSegFolders(plates, base).filter((dir) => {
+    if (normPath4(dir) === normPath4(current)) return false;
+    try {
+      const m = JSON.parse(fs67.readFileSync(path61.join(dir, MARKER), "utf8"));
+      return m.name === run2.name && m.comp_id === run2.comp_id;
+    } catch {
+      return false;
+    }
+  });
+}
+function freshSegFolder(plates, base, jobId, run2) {
   for (let k = 1; k < 1e3; k++) {
     const dir = path61.join(plates, segFolderName(base, k));
     if (fs67.existsSync(dir)) continue;
     fs67.mkdirSync(dir, { recursive: true });
-    fs67.writeFileSync(path61.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString() }));
+    fs67.writeFileSync(path61.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
@@ -92754,12 +92989,13 @@ function createSegmentTools(options = {}) {
       (rid) => {
         d.requestId = rid;
         if (d.cancelRequested) d.worker.cancel(rid);
-      }
+      },
+      { timeoutMs: d.timeoutMs }
     ).then(
       (m) => {
         dropFrames();
         if (m.ok === true) {
-          jobs2.finish(job.id, "done", { result: m });
+          jobs2.finish(job.id, "done", { result: m, hold: true });
           return;
         }
         discard(job);
@@ -92777,6 +93013,31 @@ function createSegmentTools(options = {}) {
     const p = job.progress;
     if (!p) return null;
     return { phase: p.phase, done: p.done, total: p.total, seconds: Math.round((Date.now() - job.started) / 1e3) };
+  }
+  async function findWritten(job, ctx, objs) {
+    const d = job.data;
+    let read3;
+    try {
+      read3 = await readHost8(ctx, ctx.bridge.newOpId(), "recheck", "segmentRead", { comp_id: d.compId, name: d.name, folder_name: SEG_FOLDER_NAME });
+    } catch {
+      return null;
+    }
+    const folder = normPath4(d.segDir).replace(/\/?$/, "/");
+    const rows = objs.map((o) => read3.layers.find((l) => l.obj === o));
+    if (!rows.every((r) => r && r.source?.file && normPath4(r.source.file).startsWith(folder))) return null;
+    const found = rows;
+    const mismatches = segmentMismatches(read3, { objects: objs, frames: d.frames, start: d.f0 / d.fps, fps: d.fps, folder: d.segDir });
+    return {
+      applied: true,
+      outcome: "applied",
+      already_applied: true,
+      layers: found.map((l) => ({ obj: l.obj, id: l.id, name: l.name, index: l.index })),
+      sequences: found.map((l) => ({ obj: l.obj, id: l.source?.id ?? 0, name: l.source?.name ?? l.name, file: l.source?.file ?? null, frames: l.source?.frames ?? d.frames })),
+      removed_layers: [],
+      removed_items: [],
+      folder: read3.folder ? { ...read3.folder, created: false } : void 0,
+      receipt: buildReceipt({ before: null, after: read3, customMismatches: mismatches })
+    };
   }
   async function writeRun(job, args, ctx) {
     const d = job.data;
@@ -92797,7 +93058,8 @@ function createSegmentTools(options = {}) {
     const label2 = `${TOOL5}(${d.compId}) write`;
     let written;
     try {
-      written = await runGuardedWrite(ctx, {
+      const already = d.writeMaybeApplied ? await findWritten(job, ctx, layerObjs.map((o) => o.display)) : null;
+      written = already ?? await runGuardedWrite(ctx, {
         toolName: TOOL5,
         label: label2,
         expect: { project_path: args.expect.project_path, comp_id: d.compId },
@@ -92823,10 +93085,12 @@ function createSegmentTools(options = {}) {
       });
     } catch (err) {
       const kind = err instanceof BridgeError ? err.kind : "write_failed";
+      if (err instanceof BridgeError && err.outcome !== "not_applied") d.writeMaybeApplied = true;
       return { ok: false, state: "done", job_id: job.id, error: kind, message: `The segmentation finished but its layers were not written: ${errMessage16(err)} Call again with this job_id to write them.`, sequence_folder: d.segDir };
     }
-    const keptFolders = ourSegFolders(d.plates, d.fileBase).filter((p) => normPath4(p) !== normPath4(d.segDir));
-    pruneJobs(d.root, KEEP_JOBS, jobs2.list().filter((j) => j.state === "running").map((j) => j.id));
+    d.writeMaybeApplied = false;
+    const keptFolders = earlierRunFolders(d.plates, d.fileBase, { name: d.name, comp_id: d.compId }, d.segDir);
+    pruneJobs(d.root, KEEP_JOBS, jobs2.list().filter((j) => j.state === "running" || jobs2.isHeld(j.id)).map((j) => j.id));
     const layers = written.layers ?? [];
     const flaggedAny = helperObjs.some((h) => Array.isArray(h.stretches) && h.stretches.length > 0);
     const outObjects = objects.map((x) => {
@@ -92907,9 +93171,18 @@ function createSegmentTools(options = {}) {
     }
     if (d.final) return { ...d.final, already_written: true };
     if (!d.writing) {
+      if (d.cancelRequested) {
+        discard(job);
+        jobs2.release(job.id);
+        return { ok: false, state: "done", job_id: job.id, error: "cancelled", cancelled: true, written: false, message: "A cancel was requested as the run finished: nothing was written, and its sequences were deleted. Start the run again without job_id.", ...extra2 };
+      }
+      if (args.replace_existing !== void 0) d.replaceExisting = args.replace_existing;
       d.writing = writeRun(job, args, ctx).then(
         (res) => {
-          if (res.ok === true) d.final = res;
+          if (res.ok === true) {
+            d.final = res;
+            jobs2.release(job.id);
+          }
           d.writing = null;
           return res;
         },
@@ -92947,6 +93220,12 @@ function createSegmentTools(options = {}) {
     const framesDir = path61.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label2 = `${TOOL5}(${compId})`;
+    const dropRender = () => {
+      try {
+        fs67.rmSync(dir, { recursive: true, force: true });
+      } catch {
+      }
+    };
     const run2 = await compPlateRun(ctx, {
       toolName: TOOL5,
       label: label2,
@@ -93004,13 +93283,10 @@ function createSegmentTools(options = {}) {
         }
         return { rendered: prep2.times.length, budget: false, seconds: (Date.now() - t0) / 1e3, size };
       }
+    }).catch((err) => {
+      dropRender();
+      throw err;
     });
-    const dropRender = () => {
-      try {
-        fs67.rmSync(dir, { recursive: true, force: true });
-      } catch {
-      }
-    };
     if (run2.refused) {
       dropRender();
       return run2.refused;
@@ -93037,7 +93313,7 @@ function createSegmentTools(options = {}) {
     }
     let segDir;
     try {
-      segDir = freshSegFolder(prep.plates, prep.fileBase, jobId);
+      segDir = freshSegFolder(prep.plates, prep.fileBase, jobId, { name: prep.name, comp_id: compId });
     } catch (err) {
       dropRender();
       return { ok: false, error: err instanceof PlanarError ? err.code : "failed", message: errMessage16(err), ...tail };
@@ -93068,7 +93344,7 @@ function createSegmentTools(options = {}) {
         f0: prep.f0,
         frames: n,
         pixelAspect: prep.pixelAspect,
-        replaceExisting: args.replace_existing,
+        replaceExisting: args.replace_existing === true,
         root: rt.runtime.root,
         jobDir: dir,
         framesDir,
@@ -93082,6 +93358,8 @@ function createSegmentTools(options = {}) {
         cancelRequested: false,
         writing: null,
         final: null,
+        timeoutMs: requestTimeoutMs(n, correctionPassFrames(prep.objects), prep.auto !== null, probe.device),
+        writeMaybeApplied: false,
         auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null
       },
       jobId
@@ -93111,6 +93389,11 @@ function createSegmentTools(options = {}) {
                 await jobs2.wait(job.id, Math.min(args.wait_s, 15));
               }
               if (job.state === "done") {
+                if (!job.data.final && job.data.cancelRequested) {
+                  discard(job);
+                  jobs2.release(job.id);
+                  return { ok: true, state: "done", job_id: job.id, cancelled: true, written: false, message: "The run finished as the cancel arrived; nothing is written, and its sequences were deleted. Start the run again without job_id." };
+                }
                 return job.data.final ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." } : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with this job_id without cancel to write its layers, or leave it." };
               }
               return respond2(job, args, ctx);
@@ -93127,7 +93410,7 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs67, path61, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
+var fs67, path61, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
@@ -93136,6 +93419,7 @@ var init_segment = __esm({
     init_zod();
     init_host();
     init_jsx();
+    init_receipts();
     init_jobs();
     init_paths2();
     init_worker();
@@ -93154,6 +93438,9 @@ var init_segment = __esm({
     MATTE_LO = 0.05;
     MATTE_HI = 0.35;
     CPU_S_PER_FRAME = { large: 8.9, tiny: 3.4 };
+    GPU_DEADLINE_S_PER_FRAME = 3;
+    MIN_REQUEST_MS = 15 * 6e4;
+    MAX_REQUEST_MS = 6 * 36e5;
     r416 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop11 = () => new Promise((r) => setImmediate(r));
     errMessage16 = (err) => err instanceof Error ? err.message : String(err);
@@ -93186,7 +93473,7 @@ var init_segment = __esm({
       hide_layers: external_exports.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
       model: external_exports.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
       name: external_exports.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
-      replace_existing: external_exports.boolean().default(false).describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them)."),
+      replace_existing: external_exports.boolean().optional().describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them). Default false. With job_id it overrides the run's own setting for the write (a write that failed because layers of that name are in the comp is retried with it true)."),
       wait_s: external_exports.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
       job_id: external_exports.string().min(1).max(100).optional().describe("Continue a run: wait for it and write its layers when it is done."),
       cancel: external_exports.boolean().optional().describe("With job_id: stop that run."),
@@ -94478,6 +94765,23 @@ async function stepPackages(ctx, lockSpec, lockPath) {
     else if (/^Installed \d+ packages?/.test(l)) stepProgress(ctx, "packages", 1, l);
   });
 }
+async function discardWeights(ctx, spec) {
+  const { deps, layout } = ctx;
+  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
+  if (!isInside2(dir, layout.root, deps.platform)) {
+    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
+`);
+    return;
+  }
+  try {
+    await removeTree(dir, layout.root, deps);
+    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
+`);
+  } catch (e) {
+    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
+`);
+  }
+}
 async function stepWeights(ctx, helperScript, models) {
   const { deps, layout } = ctx;
   const total2 = models.reduce((s, m) => s + MODELS[m].bytes, 0);
@@ -94504,7 +94808,10 @@ async function stepWeights(ctx, helperScript, models) {
 `);
     }
     const check2 = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
-    if (!check2.ok) throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
+    if (!check2.ok) {
+      await discardWeights(ctx, spec);
+      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
+    }
     await pinMainRef(layout, spec, deps);
     ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
     await saveState2(ctx);
@@ -95059,6 +95366,11 @@ function sameDir(a, b) {
   };
   return norm4(a) === norm4(b);
 }
+function notAllowedMessage(settingsPath, plan2) {
+  const file2 = settingsPath ?? "settings.json in the server's data folder";
+  const what = plan2?.ok ? `An install would download: ${plan2.summary}` : "An install downloads a Python runtime, PyTorch and the SAM 2.1 weights (0.6 to about 5 GB, depending on the GPU and the model).";
+  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
+}
 function progressView(p) {
   return {
     job_id: p.id,
@@ -95224,6 +95536,8 @@ function createSegmentSetupTools(options = {}) {
       next.push(rt.ok ? `ae_segment runs with ${rt.runtime.python} (${rt.runtime.source === "setting" ? "the segment.python setting" : "this install"}).` : `Installed, but ae_segment cannot run yet: ${rt.missing.join("; ")}.`);
     } else if (plan2 && !plan2.ok && plan2.refusal) {
       next.push(`An install would be refused (${plan2.refusal.code}): ${plan2.refusal.message}`);
+    } else if (plan2?.ok && w.seg?.allow_install !== true) {
+      next.push(`Installing is switched off (segment.allow_install is false). ${notAllowedMessage(w.settingsPath, plan2)}`);
     } else if (plan2?.ok) {
       next.push(
         `To install, ask the user in the chat (never in After Effects), with these figures: ${plan2.summary} On a yes in this conversation: ae_segment_setup { action: "install", user_confirmed: true }.`
@@ -95260,7 +95574,7 @@ function createSegmentSetupTools(options = {}) {
       last_error: st.last_error,
       ...st.interrupted ? { interrupted: true } : {},
       install: plan2 ? planView(plan2) : null,
-      settings: { file: w.settingsPath, python: w.seg?.python ?? null, root: w.seg?.root ?? null, model: w.seg?.model ?? null, ...w.settingsError ? { error: w.settingsError } : {} },
+      settings: { file: w.settingsPath, python: w.seg?.python ?? null, root: w.seg?.root ?? null, model: w.seg?.model ?? null, allow_install: w.seg?.allow_install === true, ...w.settingsError ? { error: w.settingsError } : {} },
       logs: { install: st.log, worker: workerLogPath(w.root) },
       next
     };
@@ -95284,6 +95598,19 @@ function createSegmentSetupTools(options = {}) {
       return { ok: true, tool: TOOL6, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running2), message: "An install into this folder is already running." };
     }
     const models = args.models ?? defaultInstallModels(w.seg);
+    if (w.seg?.allow_install !== true) {
+      const plan2 = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device }).catch(() => null);
+      return {
+        ok: false,
+        tool: TOOL6,
+        action: "install",
+        state: "refused",
+        error: "install_not_allowed",
+        folder: w.root,
+        message: notAllowedMessage(w.settingsPath, plan2),
+        ...plan2 ? { install: planView(plan2) } : {}
+      };
+    }
     if (args.user_confirmed !== true) {
       const plan2 = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device });
       if (!plan2.ok) {
@@ -95380,7 +95707,7 @@ function createSegmentSetupTools(options = {}) {
   return [
     {
       name: TOOL6,
-      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
+      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
       schema: AeSegmentSetupSchema,
       handler: async (args, ctx) => {
         if (args.action === "install") return install(args, ctx);
@@ -99756,7 +100083,12 @@ function stringAttr(p, key) {
   return a.value.toString("utf8").replace(/\0+$/, "");
 }
 function parseManifest(text) {
-  const obj = JSON.parse(text);
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    throw new Error("the manifest is not valid JSON");
+  }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("the manifest is not a JSON object");
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
@@ -99764,7 +100096,19 @@ function parseManifest(text) {
   }
   return out;
 }
-function cryptomatteLayers(header, exrPath, readFile = (p) => fs71.readFileSync(p, "utf8")) {
+function readSidecar(file2, dir) {
+  const real = fs71.realpathSync(file2);
+  if (!isInside3(fs71.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
+  const st = fs71.statSync(real);
+  if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
+  if (st.size > MAX_SIDECAR_BYTES) throw new Error(`the sidecar manifest is larger than ${MAX_SIDECAR_BYTES / (1024 * 1024)} MB`);
+  return fs71.readFileSync(real, "utf8");
+}
+function isInside3(dir, p) {
+  const rel = path66.relative(dir, p);
+  return rel !== "" && !rel.startsWith("..") && !path66.isAbsolute(rel);
+}
+function cryptomatteLayers(header, exrPath, readFile) {
   const out = [];
   for (const part2 of header.parts) {
     const keys = /* @__PURE__ */ new Set();
@@ -99796,8 +100140,11 @@ function cryptomatteLayers(header, exrPath, readFile = (p) => fs71.readFileSync(
           layer.manifest = parseManifest(inHeader);
           layer.manifest_source = "header";
         } else if (sidecar && exrPath) {
-          layer.sidecar = path66.resolve(path66.dirname(exrPath), sidecar);
-          layer.manifest = parseManifest(readFile(layer.sidecar));
+          const dir = path66.resolve(path66.dirname(exrPath));
+          const target = path66.resolve(dir, sidecar);
+          if (!isInside3(dir, target)) throw new Error("the sidecar manifest's path leaves the EXR's folder: not read");
+          layer.sidecar = target;
+          layer.manifest = parseManifest(readFile ? readFile(target) : readSidecar(target, dir));
           layer.manifest_source = "sidecar";
         }
       } catch (e) {
@@ -99934,7 +100281,7 @@ function cryptomatteFfx(arb) {
   const body = Buffer.concat([Buffer.from("FaFX", "latin1"), writeRiff([chunk("head", FFX_HEAD), besc])]);
   return Buffer.concat([Buffer.from("RIFX", "latin1"), u32(body.length), body]);
 }
-var fs71, path66, ExrHeaderTruncated, EXR_MAGIC, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, chunk, list2, u32, matchNameBytes, utf8Chunk, FFX_HEAD, FFX_BESO, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
+var fs71, path66, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, chunk, list2, u32, matchNameBytes, utf8Chunk, FFX_HEAD, FFX_BESO, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
 var init_cryptomatte_math = __esm({
   "src/tools/ext/cryptomatte-math.ts"() {
     "use strict";
@@ -99943,6 +100290,7 @@ var init_cryptomatte_math = __esm({
     ExrHeaderTruncated = class extends Error {
     };
     EXR_MAGIC = 20000630;
+    MAX_SIDECAR_BYTES = 64 * 1024 * 1024;
     MAX_CRYPTO_LAYER_NAME = 63;
     CRYPTO_OUTPUT = { colors: 1, matted_colors: 2, matted_rgba: 3, matte_only: 4 };
     chunk = (id, data) => ({ id, data });
@@ -100097,7 +100445,7 @@ var init_cryptomatte = __esm({
       ),
       exclude: external_exports.array(external_exports.string().min(1).max(500)).max(200).optional().describe("Names, patterns or words to leave out of what `select` picks."),
       match: external_exports.enum(["auto", "exact"]).optional().describe("'auto' (default): names, patterns and words as above. 'exact': whole names only; on a sequence, a whole name the frames read do not list goes to the effect as given (an object that appears only in other frames)."),
-      cryptomatte_layer: external_exports.string().min(1).max(MAX_CRYPTO_LAYER_NAME).optional().describe("Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one."),
+      cryptomatte_layer: external_exports.string().min(1).max(200).optional().describe(`Which Cryptomatte layer (CryptoObject, CryptoMaterial, CryptoAsset, CryptoMesh...). Needed when the file has more than one. The effect takes at most ${MAX_CRYPTO_LAYER_NAME} UTF-8 bytes (not characters) of layer name.`),
       output: external_exports.enum(["matte_only", "matted_rgba", "matted_colors", "colors"]).optional().describe("The effect's Output: 'matte_only' (default: white where selected), 'matted_rgba' (the layer's picture cut out by the selection), 'matted_colors', 'colors' (the ID colours, to check)."),
       replace: EffectSelectorSchema.optional().describe("A Cryptomatte effect already on the layer to put this one in place of (same place in the stack). Default: add a new effect at the end."),
       name: external_exports.string().min(1).max(200).optional().describe("The effect's name. Default 'Cryptomatte: <first object>' (+N when there are more).")
@@ -100149,6 +100497,15 @@ var init_cryptomatte = __esm({
           if ("ok" in read3) return { ...read3, applied: false };
           const layer = pickLayer(read3.layers, args.cryptomatte_layer);
           if ("ok" in layer) return { ...layer, applied: false };
+          if (Buffer.byteLength(layer.name, "utf8") > MAX_CRYPTO_LAYER_NAME) {
+            return {
+              ok: false,
+              error: "layer_name_too_long",
+              applied: false,
+              message: `The Cryptomatte layer name "${layer.name}" is ${Buffer.byteLength(layer.name, "utf8")} UTF-8 bytes; the Cryptomatte effect takes at most ${MAX_CRYPTO_LAYER_NAME} bytes (a CJK character is 3), so it cannot be selected. Nothing was changed.`,
+              cryptomatte_layers: read3.layers.map((x) => x.name)
+            };
+          }
           if (args.replace && !src.effects.some((e) => args.replace.index !== void 0 ? e.index === args.replace.index : e.name === args.replace.name)) {
             return { ok: false, error: "not_cryptomatte", applied: false, message: "`replace` must name a Cryptomatte effect on this layer.", effects: src.effects };
           }
@@ -108907,7 +109264,8 @@ function popupButtons(d) {
   const many = d.buttons.length > 1 || d.other_pill_unread === true;
   return d.buttons.map((b) => {
     const name = label(b.name);
-    const destructive = isDestructiveButton(name) || many && OK_LIKE2.test(plain(name)) && DESTRUCTIVE_BODY_PATTERN.test(d.text);
+    const destructive = isDestructiveButton(name) || many && OK_LIKE2.test(plain(name)) && DESTRUCTIVE_BODY_PATTERN.test(d.text) || // A save / changes question: every answer but Cancel and Close saves over a file or discards work.
+    many && isSaveQuestionAnswer(d.text, name);
     return {
       name,
       ...b.default ? { default: true } : {},
@@ -109007,8 +109365,12 @@ var PopupCenter = class {
       const known = this.byHandle.get(d.handle);
       const rec = known ? this.records.get(known) : void 0;
       if (rec && rec.signature === sig) continue;
-      if (rec && rec.state === "open") this.closed(rec);
-      this.added(d, sig);
+      let seenAt;
+      if (rec && rec.state === "open" && rec.unreadable) {
+        this.records.delete(rec.id);
+        seenAt = rec.seen_at;
+      } else if (rec && rec.state === "open") this.closed(rec);
+      this.added(d, sig, seenAt);
     }
     for (const [id, rec] of this.records) {
       if (rec.state !== "open" || rec.pressing || present2.has(rec.handle)) continue;
@@ -109021,12 +109383,13 @@ var PopupCenter = class {
     }
     this.prune();
   }
-  added(d, signature) {
+  added(d, signature, firstSeenAt) {
     const buttons = popupButtons(d);
-    if (isProgress(buttons) || buttons.length === 0 && d.caused_by_op !== null) {
+    if (isProgress(buttons)) {
       this.byHandle.set(d.handle, `progress:${d.handle}`);
       return;
     }
+    const unreadable3 = buttons.length === 0 && d.caused_by_op !== null;
     this.counter += 1;
     const rec = {
       id: `popup_${this.now().toString(36)}_${this.counter}`,
@@ -109036,14 +109399,16 @@ var PopupCenter = class {
       buttons,
       caused_by_op: d.caused_by_op,
       screenshot: d.screenshot,
-      seen_at: this.now(),
+      seen_at: firstSeenAt ?? this.now(),
       state: "open",
       asked_in: [],
       dialog: d,
-      signature
+      signature,
+      ...unreadable3 ? { unreadable: true } : {}
     };
     this.records.set(rec.id, rec);
     this.byHandle.set(d.handle, rec.id);
+    if (unreadable3) return;
     const said = popupSaid(rec.title, rec.text);
     if (d.caused_by_op !== null && isInfo(d, buttons) && buttons[0].pressable) {
       const p = this.press(rec, buttons[0].name, "auto");
@@ -109165,6 +109530,7 @@ var PopupCenter = class {
           handle: r.handle,
           buttons: r.buttons.map((b) => ({ name: b.name, ...b.default ? { default: true } : {}, ...b.destructive ? { destructive: true } : {}, ...b.pressable ? {} : { only_in_after_effects: true } })),
           caused_by_us: r.caused_by_op !== null,
+          ...r.unreadable ? { unreadable: true } : {},
           ...r.asked_in.length ? { asked_in: r.asked_in } : {},
           ...r.problem ? { problem: r.problem } : {}
         });
@@ -109180,6 +109546,9 @@ var PopupCenter = class {
       }
       if (ours.length < out.open.length) {
         next.push("A popup with caused_by_us false did not come from a Chroma call (the user's own work, or another script or plug-in): leave it to the user and do not ask about it; if it holds up your work, say in a line that After Effects is waiting on it.");
+      }
+      if (out.open.some((o) => o.unreadable)) {
+        next.push("A popup marked unreadable is open in After Effects but none of its buttons could be read (it may only be a progress window): nothing was pressed. Call ae_dialogs to read it (its screenshot shows it), tell the user what it says, and ask them which button; if it is only progress, wait.");
       }
       const onlyInAe = out.open.some((o) => (o.buttons ?? []).some((b) => b.only_in_after_effects));
       if (onlyInAe) next.push("Buttons marked only_in_after_effects cannot be pressed from here: the user clicks them in After Effects.");
@@ -112094,7 +112463,13 @@ data: ${JSON.stringify(msg)}
     },
     clearRenderLock: () => renderGate.clear(),
     planSettings: () => ({ ask_first: ctx.settings.get().plan.ask_first }),
-    setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first })
+    setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first }),
+    segmentSettings: () => {
+      const store = ctx.settings;
+      store.refreshIfChanged();
+      return { allow_install: store.get().segment.allow_install };
+    },
+    setAllowSegmentInstall: (on) => ({ allow_install: ctx.settings.setSegmentAllowInstall(on).segment.allow_install })
   };
 }
 // Annotate the CommonJS export names for ESM import in node:
