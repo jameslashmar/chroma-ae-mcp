@@ -5,6 +5,7 @@
  * ALL_TOOLS and never in tools/list: they exist only while the product is installed.
  */
 import { z } from "zod";
+import { formatArgIssues } from "../arg-issues.js";
 import { zodToJsonSchema } from "../schema.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../tools/common.js";
 import type { Discovery } from "./discovery.js";
@@ -141,7 +142,7 @@ export function productCallArguments(
 ): { ok: true; args: Record<string, unknown> } | { ok: false; message: string } {
   const parsed = AliasSchema.safeParse(args ?? {});
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((i: z.ZodIssue) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+    const issues = formatArgIssues(parsed.error.issues);
     const hint = ` Put the action's own arguments under \`args\`: { name: "${t.name}", arguments: { args: { ... }, expect } }.`;
     return { ok: false, message: `Invalid arguments for ${t.name}: ${issues}.${hint}`.slice(0, 700) };
   }

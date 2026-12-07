@@ -502,7 +502,9 @@ describe("ae_render_queue_render_status", () => {
       job_id: "rqjob_s",
       op_id: "op_s",
       state: "running",
-      started_at: new Date().toISOString(),
+      // A minute ago: Windows stamps a new file with the coarse system time (one timer tick, 15.6 ms by default), so a file
+      // written a few ms after a start taken from Date.now() can carry an earlier mtime and not count as written since the start.
+      started_at: new Date(Date.now() - 60_000).toISOString(),
       max_hours: 12,
       project_path: "<unsaved>",
       overwrite: false,
@@ -535,6 +537,11 @@ describe("ae_render_queue_render_status", () => {
       expect(second.outputs[0]).toMatchObject({ exists: true, bytes: 2 });
       expect(second.sign_of_life.files_written_since_start).toBe(1);
       expect(second.sign_of_life.grew_since_last_check).toBe(true);
+      // A file stamped before the job started (left from an earlier render) is no sign of life.
+      const older = new Date(Date.now() - 120_000);
+      fs.utimesSync(r.file, older, older);
+      const third = await statusTool(r.ctx, { include_dialogs: false });
+      expect(third.sign_of_life.files_written_since_start).toBe(0);
     } finally {
       rqrenderDeps.listDialogs = real;
     }

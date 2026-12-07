@@ -1296,8 +1296,11 @@ export interface RegionStep {
   note?: string;
   /** Frames in a row without a verdict, this one included. */
   misses: number;
-  /** The surface's own points against the solved motion (surface-points.ts), when they were checked. */
-  points?: SurfacePointsCheck;
+  /**
+   * The surface's own points against the solved motion (surface-points.ts), when they were looked for: null when
+   * too few were found to judge the frame.
+   */
+  points?: SurfacePointsCheck | null;
 }
 
 /**
@@ -1320,6 +1323,8 @@ export class RegionTracker {
   private readonly grid: Vec2[];
 
   private pointSeed = 0;
+  /** How far off (image px) the surface's own points were on the last frame they judged, when that was over the limit. */
+  private marksOffPx: number | null = null;
 
   constructor(
     readonly aligner: RegionAligner,
@@ -1335,11 +1340,13 @@ export class RegionTracker {
     this.grid = quadGrid(quadImg);
   }
 
-  restore(last: Mat3, prev: Mat3 | null): void {
+  /** `marksOffPx`: the points were this far off (image px) on the last frame they judged, over the limit. */
+  restore(last: Mat3, prev: Mat3 | null, marksOffPx: number | null = null): void {
     this.Hprev = last.slice();
     this.Hprev2 = (prev ?? last).slice();
     this.prior = null;
     this.misses = 0;
+    this.marksOffPx = marksOffPx;
   }
 
   /**
@@ -1441,6 +1448,26 @@ export class RegionTracker {
       // With a hand-drawn matte, a point whose patch touches it is not looked for.
       const skip = sp && matte ? (x: number, y: number) => underMatte(matte, x, y, sp.reach + this.matteMarginPx) : undefined;
       const pts = sp ? sp.check(Array.isArray(frame) ? frame[0] : frame, best.H, 1 + this.pointSeed++, skip) : null;
+      if (pts) this.marksOffPx = pts.px > this.pointLimitPx ? pts.px : null;
+      if (sp && !pts && this.marksOffPx !== null) {
+        // Too few found to judge this frame, after a frame they put over the limit: a drift that grew past the
+        // points' search (about 40 px) finds none of them, and is no better for it.
+        return {
+          ok: false,
+          H: best.H,
+          ncc: best.ncc,
+          coverage: best.coverage,
+          expected_px: null,
+          cells: best.cells,
+          model,
+          occluded,
+          misses: 0,
+          points: null,
+          note:
+            `the region lined up, but the surface's own marks, ${Math.round(this.marksOffPx * 10) / 10} image px from where it put them on the last frame they were found, are not found on this one (fewer than 4 within their search): ` +
+            "the track may be further off. Its frames are not ok until the marks are found where it puts them",
+        };
+      }
       if (pts && pts.px > this.pointLimitPx) {
         return {
           ok: false,
@@ -1459,7 +1486,7 @@ export class RegionTracker {
         };
       }
       return {
-        ...(pts ? { points: pts } : {}),
+        ...(sp ? { points: pts } : {}),
         ok: true,
         H: best.H,
         ncc: best.ncc,

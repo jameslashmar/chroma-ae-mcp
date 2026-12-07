@@ -251,8 +251,9 @@
   }
 
   // A comp of any pixel shape, for a layer whose own pixels are comp pixels moved by its transform: its source has
-  // the comp's pixel aspect and it is not rotated at these times (AE rotates in square pixels, which the matrix here
-  // does not). Then a pin's points in the layer's pixels land where the track's comp pixels say.
+  // the comp's pixel aspect and neither it nor any parent is rotated at these times (AE rotates in square pixels,
+  // which the matrices here do not, the parents' included). Then a pin's points in the layer's pixels land where the
+  // track's comp pixels say.
   function requireLayerPixels(comp, layer, times) {
     var pa = Number(comp.pixelAspect);
     if (!(pa > 0 && Math.abs(pa - 1) > 1e-6)) return;
@@ -264,7 +265,17 @@
     }
     if (lpa === null || !(Math.abs(lpa - pa) <= 1e-6)) fail("bad_args", "The comp's pixel aspect is " + pa + " and layer \"" + layer.name + "\"'s is " + lpa + ": its pixels are not the comp's, so a track in comp pixels cannot be written in them. Use a layer with the comp's pixel aspect (a solid made in this comp, or footage interpreted so).");
     for (var i = 0; i < times.length; i++) {
-      if (Math.abs(transformAt(layer, Number(times[i])).rotation) > 1e-6) fail("bad_args", "Layer \"" + layer.name + "\" is rotated in a comp whose pixel aspect is " + pa + ": AE rotates in square pixels, so a track in comp pixels cannot be written in its own.");
+      var t = Number(times[i]);
+      var l = layer;
+      var n = 0;
+      // A 3D parent is refused by parentChain with its own message.
+      while (l && n <= MAX_CHAIN && (l === layer || !isThreeD(l))) {
+        if (Math.abs(transformAt(l, t).rotation) > 1e-6) {
+          fail("bad_args", "Layer \"" + l.name + "\"" + (l === layer ? "" : " (a parent of \"" + layer.name + "\")") + " is rotated in a comp whose pixel aspect is " + pa + ": AE rotates in square pixels, so a track in comp pixels cannot be written in the layer's own.");
+        }
+        l = l.parent;
+        n++;
+      }
     }
   }
 
@@ -1096,19 +1107,58 @@
     }
   }
 
+  // A read that fails counts as not straight, so the part is set as before.
+  function spatialAutoAt(prop, k) {
+    try {
+      return prop.keySpatialAutoBezier(k) !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function spatialContinuousAt(prop, k) {
+    try {
+      return prop.keySpatialContinuous(k) !== false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function tangentsZeroAt(prop, k) {
+    try {
+      return isZero(prop.keyInSpatialTangent(k)) && isZero(prop.keyOutSpatialTangent(k));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Makes key k straight, changing only the parts of it that are not straight yet (each change costs AE work).
+  function straightenKey(prop, k, spatial, zero) {
+    var lin = KeyframeInterpolationType.LINEAR;
+    if (!keyIsStraight(prop, k, false)) prop.setInterpolationTypeAtKey(k, lin, lin);
+    // A spatial property (Position, the pin points) also has a path between keys: zero tangents make it straight.
+    if (!spatial) return;
+    try {
+      if (spatialAutoAt(prop, k)) prop.setSpatialAutoBezierAtKey(k, false);
+      if (spatialContinuousAt(prop, k)) prop.setSpatialContinuousAtKey(k, false);
+      if (!tangentsZeroAt(prop, k)) prop.setSpatialTangentsAtKey(k, zero, zero);
+    } catch (eTan) {}
+  }
+
   // Keys set by script take the defaults: linear in time, and in space Auto Bezier unless Preferences > General >
   // "Default Spatial Interpolation to Linear" is on (it was on the machine measured, AE 26.2.1, 2026-12-01). The keys
   // of one setValuesAtTimes share them, so when the first, middle and last key are already straight, none is touched.
-  // Straightening costs four calls a key, and in a heavy project After Effects stalled on thousands of them in one
-  // script (the HD plates, 2026-12-01: a 563-frame pin waited minutes between keys with the CPU idle; four 354-key
-  // pins wrote in a second each in an empty project).
+  // Otherwise each key is read and only what is not straight yet is changed: on AE's own default the path (Auto
+  // Bezier, continuity, tangents: three changes a key), not the interpolation in time, which the keys already have.
+  // In a heavy project After Effects stalled on thousands of changes in one script (the HD plates, 2026-12-01: a
+  // 563-frame pin waited minutes between keys with the CPU idle; four 354-key pins wrote in a second each in an empty
+  // project).
   function writeSeries(prop, times, values, width, replace) {
     var k;
     if (replace) {
       for (k = prop.numKeys; k >= 1; k--) prop.removeKey(k);
     }
     prop.setValuesAtTimes(times, shaped(prop, values, width));
-    var lin = KeyframeInterpolationType.LINEAR;
     var spatial = false;
     try {
       spatial = prop.isSpatial === true;
@@ -1119,17 +1169,7 @@
     if (n === 0) return 0;
     if (keyIsStraight(prop, 1, spatial) && keyIsStraight(prop, Math.ceil(n / 2), spatial) && keyIsStraight(prop, n, spatial)) return n;
     var zero = tangentZero(prop);
-    for (k = 1; k <= n; k++) {
-      prop.setInterpolationTypeAtKey(k, lin, lin);
-      // A spatial property (Position, the pin points) also has a path between keys: zero tangents make it straight.
-      if (spatial) {
-        try {
-          prop.setSpatialAutoBezierAtKey(k, false);
-          prop.setSpatialContinuousAtKey(k, false);
-          prop.setSpatialTangentsAtKey(k, zero, zero);
-        } catch (eTan) {}
-      }
-    }
+    for (k = 1; k <= n; k++) straightenKey(prop, k, spatial, zero);
     return n;
   }
 

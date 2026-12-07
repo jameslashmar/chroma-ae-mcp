@@ -547,7 +547,7 @@ export const AeTrackPointSchema = z.object({
     .max(20)
     .default(2)
     .describe(
-      "Forward-backward check (px at 1080 lines): every match is searched back in the frame before; when it lands further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost there. Default 2; 0 turns it off. fb_max_px reports the largest distance of the accepted frames."
+      "Forward-backward check (px at 1080 lines): every match is searched back in the frame before; when it lands further than this from where the point was, the match was a look-alike (a repeating texture, the next mark along) and the point counts as lost there. Default 2; 0 turns it off. fb_max_px reports the largest distance of the accepted frames in the same px at 1080 lines (the limit never goes under one pixel of the frame: under 540 lines it can be higher than asked, and fb_limit_px then says what was applied)."
     ),
   apply: z
     .object({
@@ -653,7 +653,7 @@ export const trackTools: ToolDefinition<any>[] = [
                 time: times[i],
                 frame: Math.round(times[i] * fps),
                 reason: fbFail
-                  ? `forward-backward: the match, searched back in the frame before, landed ${Math.round(tracker!.lastFb! * 100) / 100} px from where the point was (a look-alike, at confidence ${Math.round(tracker!.lastScore * 100) / 100})`
+                  ? `forward-backward: the match, searched back in the frame before, landed ${Math.round(((tracker!.lastFb! * 1080) / png.height) * 100) / 100} px (at 1080 lines, as fb_check_px) from where the point was (a look-alike, at confidence ${Math.round(tracker!.lastScore * 100) / 100})`
                   : `confidence ${Math.round(tracker!.lastScore * 100) / 100} under min_confidence`,
               };
             } else {
@@ -692,7 +692,16 @@ export const trackTools: ToolDefinition<any>[] = [
         mean_confidence: conf.length ? r2(conf.reduce((a, b) => a + b, 0) / conf.length) : null,
         min_confidence: conf.length ? r2(Math.min(...conf)) : null,
         adapted_frames: points.filter((p) => p.adapted).length,
-        ...(fbAt1080 > 0 ? { fb_check_px: fbAt1080, fb_max_px: points.some((p) => p.fb !== undefined) ? r2(Math.max(...points.filter((p) => p.fb !== undefined).map((p) => p.fb!))) : null } : {}),
+        // In px at 1080 lines, the unit of fb_check_px (the distances are kept in comp px).
+        ...(fbAt1080 > 0
+          ? (() => {
+              const per1080 = 1080 / Number(tracked.comp.height);
+              const fbs = points.filter((p) => p.fb !== undefined).map((p) => p.fb! * per1080);
+              // The limit applied: fb_check_px, but never under one pixel of the frame.
+              const applied = Math.max(1 / tracked.scale, (fbAt1080 * Number(tracked.comp.height)) / 1080) * per1080;
+              return { fb_check_px: fbAt1080, fb_max_px: fbs.length ? r2(Math.max(...fbs)) : null, ...(applied > fbAt1080 + 1e-9 ? { fb_limit_px: r2(applied) } : {}) };
+            })()
+          : {}),
         pattern_contrast: r2(tracked.contrast),
         pattern_size_used: tracked.pattern.size,
         ...(tracked.pattern.isotropy !== null ? { pattern_isotropy: r2(tracked.pattern.isotropy) } : {}),

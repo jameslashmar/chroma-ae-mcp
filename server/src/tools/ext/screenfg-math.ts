@@ -470,6 +470,8 @@ const PLAIN_ALIGN_PX = 6;
  * track was poor and its bottom is out of the frame (only the sides hold the corners there), and the paint missed.
  */
 const PLAIN_GIVEN_ALIGN_PX = 16;
+/** How far past the radius it was given a marker given by place is followed out to its own print (times that radius). */
+export const PLAIN_GIVEN_GROW = 2.5;
 const PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
 const PLAIN_ALIGN_GAIN = 0.05;
 /** The marker's own disk (radii) the shift is judged over: its print and a little of its rim. */
@@ -701,7 +703,27 @@ export function findPlainMarkers(
   // tablet plate, which made its hold-out a quarter of the screen): its place is looked at again, by likeness.
   const swollen = (m: Seen) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
   for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const out = given?.length ? found.map((m) => ({ ...lookOf(m, PLAIN_GIVEN_ALIGN_PX), reach: PLAIN_GIVEN_ALIGN_PX })) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  // A marker given by place takes the reach of its own print: given too small (a square checker's half width, whose
+  // corners reach 1.41 times that; crosses on a UHD screen at the default 20 px), its print ran past PLAIN_PRINT_OUT
+  // radii, was taken for something joined to it, and every given marker was dropped (or only its middle held out). It
+  // is followed out up to PLAIN_GIVEN_GROW times what was given, and kept so only when its print then stands clear.
+  const givenLook = (m: Seen): PlainMarker => {
+    const r0 = m.r;
+    const first = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    let look = first;
+    for (let k = 0; k < 3; k++) {
+      const far = printReach(look, key);
+      if (far <= 1 || m.r * far > PLAIN_GIVEN_GROW * r0) break;
+      m.r *= far;
+      look = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    }
+    if (look !== first && !printOf(look, key).clear) {
+      m.r = r0;
+      look = first;
+    }
+    return { ...look, reach: PLAIN_GIVEN_ALIGN_PX };
+  };
+  const out = given?.length ? found.map(givenLook) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
   // Where a blob had something plain beside it (a glare joined to a checker on the TV plate), a marker printed like the
   // ones found.
   if (!given?.length) for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
@@ -962,6 +984,14 @@ function printOf(m: Disc & { patch: Uint8Array }, key: KeyColour): { mask: Uint8
     if (dist.some((d) => d > PLAIN_PRINT_OUT)) clear = false;
   }
   return { mask, clear };
+}
+
+/** How far a marker's print reaches from its centre, in its radii (0 when it has none). */
+function printReach(m: Disc & { patch: Uint8Array }, key: KeyColour): number {
+  const { mask } = printOf(m, key);
+  let far = 0;
+  for (let k = 0; k < PLAIN_PATCH * PLAIN_PATCH; k++) if (mask[k]) far = Math.max(far, discDist(m, patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH))) / m.r);
+  return far;
 }
 
 /** Where the hold-out may reach for a marker: a print (its own or a clear one's), grown by its rim, within PLAIN_HOLD radii. */

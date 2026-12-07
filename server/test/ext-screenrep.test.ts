@@ -882,6 +882,9 @@ describe("schemas", () => {
     const base = { comp_id: 1, corners, track: { track_id: "t" }, insert: { item_id: 5 }, expect: expectArg };
     const a = AeScreenReplaceSchema.parse(base);
     expect(a).toMatchObject({ fit: "fill", pin: "power_pin", expansion_pct: 1, motion_blur: "none", match_look: true, white_mode: "auto", reflections: false, reflection_opacity: 100, max_samples: 8, switch_off_source_layer: true, contact_sheet: true });
+    // The tool's description gives the same default as the schema (it said 2% after the default became 1).
+    const described = tool("ae_screen_replace").description.match(/`expansion_pct` \(default ([\d.]+)/);
+    expect(Number(described?.[1])).toBe(a.expansion_pct);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: {} }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { item_id: 5, layer: { index: 1 } } }).success).toBe(false);
     expect(AeScreenReplaceSchema.safeParse({ ...base, insert: { layer: { name: "Clip" } } }).success).toBe(true);
@@ -1635,6 +1638,8 @@ interface AeOpts {
   picture?: (time: number) => PNG;
   failRenders?: boolean;
   failRenderOn?: (n: number) => boolean;
+  /** The failed render's message (default "render failed"). */
+  failMessage?: string;
   info?: Record<string, unknown>;
   noAfter?: boolean;
   breakAfter?: (after: any) => void;
@@ -1678,7 +1683,7 @@ function fakeAe(opts: AeOpts = {}) {
       }
       if (fn === "snapshotFrame") {
         renders++;
-        if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error("render failed");
+        if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error(opts.failMessage ?? "render failed");
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
         fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture(Number(args.time))));
         return ok({ path: args.output_path, time: args.time });
@@ -1966,6 +1971,17 @@ describe("ae_screen_replace", () => {
     expect(out.receipt.matches).toBe(true);
     expect(out.shape).toEqual({ vertices: outline.length, expansion: wrote.shape.expansion, feather: wrote.shape.feather });
     expect(out.notes.join(" ")).toMatch(/masked to the screen's own outline/);
+    // The reference time given in the track source instead (the track is re-based before it is read), or in both:
+    // the same mask. The outline used to stay where it was at 0 s, about 94 insert px off.
+    for (const extra of [{ track: { track_id: "trk_sr_shape", ref_time: 0.2 }, ref_time: undefined }, { track: { track_id: "trk_sr_shape", ref_time: 0.2 } }]) {
+      const viaSource = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true, ...extra }));
+      expect(viaSource.out.ok).toBe(true);
+      const v = viaSource.ae.calls.find((c) => c.fn === "screenrepApply")!.args.shape.vertices as Vec2[];
+      v.forEach((p, i) => {
+        expect(p[0]).toBeCloseTo(wrote.shape.vertices[i][0], 3);
+        expect(p[1]).toBeCloseTo(wrote.shape.vertices[i][1], 3);
+      });
+    }
     // A track with no outline: refused before anything is written.
     storeTrack("trk_sr_noshape");
     const none = await run(base("trk_sr_noshape", { shape: "track" }));
@@ -2356,6 +2372,21 @@ describe("ae_screen_replace", () => {
     expect(full.out.notes.join(" ")).not.toMatch(/cut to its range/);
   });
 
+  it("keeps to the range when the screen is followed out of the frame at the track's end", async () => {
+    // Moving left 20 px a frame, solved to 0.6 s where it reaches the frame's edge: followed out on 0.7-0.9 s.
+    storeTrack("trk_sr_exit", { frames: trackOf(Array.from({ length: 10 }, (_, k) => ({ t: k / 10, H: k <= 6 ? rotH(0, 1, -20 * k, 0) : null }))).frames });
+    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true };
+    const early = await run(base("trk_sr_exit", { range: { start: 0, end: 0.3 }, ...extra }));
+    expect(early.out.ok).toBe(true);
+    // The whole track (0-0.9 s) was written for this range before, the layer cut to it.
+    expect(early.ae.calls.find((c) => c.fn === "screenrepApply")!.args.times).toEqual([0, 0.1, 0.2, 0.3]);
+    expect(early.out.notes.join(" ")).not.toMatch(/followed out/);
+    const late = await run(base("trk_sr_exit", { range: { start: 0.5, end: 0.9 }, ...extra }));
+    expect(late.out.ok).toBe(true);
+    expect(late.ae.calls.find((c) => c.fn === "screenrepApply")!.args.times).toEqual([0.5, 0.6, 0.7, 0.8, 0.9]);
+    expect(late.out.notes.join(" ")).toMatch(/followed out at its last speed for 3 frame/);
+  });
+
   it("re-bases the track on ref_time: at that frame the insert's corners are on the screen", async () => {
     storeTrack("trk_sr_12");
     const { ae } = await run(base("trk_sr_12", { ref_time: 0.3, match_look: false, contact_sheet: false }));
@@ -2448,6 +2479,25 @@ describe("ae_track_edges", () => {
       // The source track is left as it was.
       expect(loadTrack("trk_te_1")!.frames).toHaveLength(6);
     }
+  });
+
+  it("says which frames it did not measure when the budget runs out or AE stops answering, and saves nothing when none was", async () => {
+    // The track drifts off a still screen (1.2 px right a frame): measured frames come back on the screen, the rest not.
+    saveTrack(trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 1.2, 0) })), { track_id: "trk_te_budget" }));
+    const picture = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    const args = { comp_id: 1, track: { track_id: "trk_te_budget" }, corners: SCREEN, ref_time: 0, start: 0, end: 0.5, follow: false };
+    const full = await run(args, fakeAe({ picture }));
+    expect(full.out).toMatchObject({ ok: true, complete: true, frames_measured: 6 });
+    // Three renders: 0-0.2 s corrected, 0.3-0.5 s kept as the source had them. It said ok and nothing else before.
+    const cut = await run({ ...args, max_renders: 3 }, fakeAe({ picture }));
+    expect(cut.out).toMatchObject({ ok: true, complete: false, frames_measured: 3 });
+    expect(cut.out.notes[0]).toMatch(/^3 of 6 tracked frames were not measured \(0\.3-0\.5 s\): the render budget ran out .* start 0\.3/);
+    expect(cut.out.next).toMatch(new RegExp(`track \\{track_id: "${cut.out.track_id}"\\}.*start 0\\.3`));
+    // AE stops answering on the first render: refused, no track saved (it returned ok with a copy of the source before).
+    const stuck = await run(args, fakeAe({ picture, failRenders: true, failMessage: "After Effects timed out after 600s" }));
+    expect(stuck.out).toMatchObject({ ok: false, error: "not_measured" });
+    expect(stuck.out.message).toMatch(/stopped responding .* ae_dialogs\. No track was saved/);
+    expect(stuck.out.track_id).toBeUndefined();
   });
 
   it("keeps a smoothed corner within 2 px of where its two measured sides meet", () => {

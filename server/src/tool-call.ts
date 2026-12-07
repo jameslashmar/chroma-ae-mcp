@@ -1,5 +1,5 @@
 import { familyTools } from "./tool-families.js";
-import { z } from "zod";
+import { formatArgIssues } from "./arg-issues.js";
 import {
   formatToolError,
   formatToolResponse,
@@ -241,9 +241,7 @@ async function callToolOnce(
   const parsed = tool.schema.safeParse(rawArgs ?? {});
   const extra = toolName === "ae_run_jsx" ? runJsxFields(parsed.success ? parsed.data : rawArgs) : undefined;
   if (!parsed.success) {
-    const why = `Invalid arguments for ${toolName}: ${parsed.error.issues
-      .map((i: z.ZodIssue) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-      .join("; ")}`;
+    const why = `Invalid arguments for ${toolName}: ${formatArgIssues(parsed.error.issues)}`;
     const response = envelope(formatToolError(new Error(why)), toolName);
     usage({ ms: 0, ok: false, errorKind: "invalid_args", error: why }, extra, response);
     return response;

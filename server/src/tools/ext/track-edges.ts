@@ -10,7 +10,8 @@
  * car covers it), so the new plate's top strip lay over the car. And a track that stops where a screen is lifted
  * away blurred (the HD tablet, its last 15 frames) leaves the screen with no insert while it leaves the frame.
  *
- * Here every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the
+ * Here every frame in the range is rendered (the plate alone with isolate_layers; frames the render budget or a
+ * stuck AE leaves unmeasured are reported, `complete` false, and keep the source's motion) and each side of the quad the
  * track predicts is measured on the surface itself: a green or blue screen's outline (keyQuadFit, the key from the
  * first frame), or the straight edge any other surface's side follows (quadSideEdges). A corner where both its sides
  * were measured goes where they meet; with one, it moves onto that side; with none, it stays where the track puts it.
@@ -350,6 +351,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     const skipped: string[] = [];
     const stops: string[] = [];
     let blocked = false;
+    let budgetHit = false;
     let markersFound = 0;
     const measure = async (renderId: number) => {
       const rows: Measured[] = [];
@@ -362,6 +364,7 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       let index = 0;
       const one = async (t: number, pred: Vec2[], gate: number, followed: boolean): Promise<Measured | null> => {
         if (budget.exhausted()) {
+          budgetHit = true;
           skipped.push(`${r2(t)} s: render budget reached`);
           return null;
         }
@@ -448,7 +451,12 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
         let b = { t: onTrack[ib].time, q: sm[ib] };
         let blind = 0;
         for (const t of list) {
-          if (blocked || budget.exhausted()) break;
+          if (blocked) break;
+          if (budget.exhausted()) {
+            budgetHit = true;
+            stops.push(`${r2(t)} s: render budget reached`);
+            break;
+          }
           const k = (t - b.t) / (b.t - a.t);
           const pred = b.q.map((p, i) => [p[0] + (p[0] - a.q[i][0]) * k, p[1] + (p[1] - a.q[i][1]) * k] as Vec2);
           if (shownShare(pred, comp.width, comp.height) < FOLLOW_MIN_SHOWN) {
@@ -527,6 +535,27 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       rows = await measure(args.comp_id);
     }
 
+    // Tracked frames left unmeasured (the render budget ran out, AE stopped answering, renders failed) keep the
+    // source's motion in the saved track: said, never passed off as a finished correction.
+    const measuredAt = new Set(rows.map((r) => r.time));
+    const missed = tracked.filter((t) => !measuredAt.has(r4(t)));
+    const why = blocked
+      ? "After Effects stopped responding during a render (often a modal dialog): check ae_dialogs"
+      : budgetHit
+        ? `the render budget ran out (max_renders ${args.max_renders}, max_seconds ${args.max_seconds})`
+        : "their renders failed (see skipped)";
+    if (!rows.length) {
+      return {
+        ok: false,
+        error: "not_measured",
+        message: `No frame was measured: ${why}. No track was saved.`,
+        skipped: skipped.slice(0, 20),
+        budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
+        ...(temp ? { isolate: temp } : {}),
+        ...(checkpoint ? { checkpoint } : {}),
+      };
+    }
+
     // Frames the track solved: the corrections smoothed in time, each corner kept near where its two measured sides
     // meet. Frames between them it did not solve: between their smoothed neighbours, held as near their own
     // measurement (smoothing a gap frame's correction with its solved neighbours' had left the HD tablet's insert 3-7
@@ -601,8 +630,18 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
     if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
     const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
     if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
+    const resume = missed.length ? r2(missed[0]) : null;
+    if (missed.length) {
+      notes.unshift(
+        `${missed.length} of ${tracked.length} tracked frames were not measured (${r2(missed[0])}-${r2(missed[missed.length - 1])} s): ${why}. There the saved track is the source's, uncorrected, and the corners jump where the corrections stop. Before ae_screen_replace, call ae_track_edges again on this track_id with the returned corners and ref_time and start ${resume} (or raise max_renders / max_seconds).`
+      );
+    } else if (blocked) {
+      notes.unshift(`${why}; the surface was not followed past that frame.`);
+    }
+    const complete = missed.length === 0 && !blocked;
     return {
       ok: true,
+      complete,
       track_id: out.track_id,
       source_track: src.track_id,
       ref_time: r4(refTime),
@@ -623,7 +662,9 @@ async function trackEdges(ctx: ToolContext, args: AeTrackEdgesArgs): Promise<Rec
       ...(temp ? { isolate: temp } : {}),
       ...(checkpoint ? { checkpoint } : {}),
       notes,
-      next: "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame.",
+      next: missed.length
+        ? `Not finished: call ae_track_edges again with track {track_id: "${out.track_id}"}, the returned corners and ref_time, and start ${resume}; then ae_screen_replace.`
+        : "Use the track_id with the returned corners and ref_time: ae_screen_replace (and ae_screen_foreground) pin to the surface's own outline on every measured frame. Foreground parts already built on an insert written with the old track are copies of it: remove them (ae_screen_foreground remove: true) and build them again on the new insert; an ae_occluder_matte made with the old track is made again (replace_existing).",
     };
   });
 }
@@ -632,7 +673,7 @@ export const trackEdgesTools: ToolDefinition<any>[] = [
   {
     name: "ae_track_edges",
     description:
-      "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. " +
+      "Puts a planar track's corners on the surface's own sides, frame by frame, and follows the surface by its sides past where the track ends. Every frame in the range is rendered (the plate alone with isolate_layers; within max_renders and max_seconds: frames left unmeasured, by the budget or by AE not answering, make `complete` false and a note says which, with where to start again) and each side of the quad the track predicts is measured on the surface: a green or blue screen's outline, or the straight edge any other surface's side follows (a plate, a frame, a sign). A corner whose two sides were measured goes where they meet; with one, it moves onto it; with none, the track's stays. " +
       "For a track that follows a surface's texture while its outline moves otherwise: on HD plate 08 the licence plate's top edge sat 7-9 px below the track's for the first two seconds and the new plate's top strip lay over the car (ae_screen_replace notes such frames). And for a screen that leaves the frame where its track stops (lifted away, blurred): it is followed while two of its sides show. Where a side cannot be measured (out of the frame, under a hand), past the track or on a frame it did not solve, a green or blue screen's own markers (dark crosses or dots, found on the reference frame and measured as the frame's motion smears them) place it with the sides that can: the HD tablet lifted away with its top out of the frame had its insert's middle sliding 19-185 px down the screen, held on its three other sides. Where neither can be measured as a key screen leaves the frame smeared, its quad is moved onto the key colour the frame shows (the tablet's last frames had shown 75-150 px of green beside the insert). " +
       "Saves a new track (the source is left as it is) and returns its track_id, how far each frame's corners moved and which sides were measured. Read-only for the project, except isolate_layers' temporary comp (two undo entries).",
     schema: AeTrackEdgesSchema,

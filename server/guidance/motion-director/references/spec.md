@@ -1,10 +1,20 @@
 # The spec: MOTION.md
 
-Every piece gets a `MOTION.md` beside its project (in AE projects, next to the `.aep`). It turns
-the brief's adjectives into numbers, and it is what the review checks against. Read an existing
-one before touching the piece; if the brand has one, copy it in and only add the piece's beats.
+Every piece gets a spec. It turns the brief's adjectives into numbers, and it is what the review
+checks against. Read an existing one before touching the piece; if the brand has one, copy it in
+and only add the piece's beats.
 
-Fill every field. Where the answer is unknown, write `ASK ME`; never invent a colour or a fact.
+- **In After Effects (the chroma-ae MCP)** the spec is the brief's `motion` field: save it with
+  `ae_brief` `set: {motion: {...}}` (register, signature_ease, durations_ms, stagger_ms,
+  overshoot_max_pct, exit_ratio, platform, min_text_pct, facts, banned, beats). It is kept in
+  `Chroma/MCP/` in the `.aep`'s folder, and `ae_motion_review`, `ae_timing_check` and
+  `ae_house_style_check` take their thresholds from it. Write nothing beside the `.aep`: if you
+  also keep the prose template below as a file, put it in `Chroma/MCP/` as `MOTION.md`.
+- **Anywhere else** (Remotion, HyperFrames, Lottie, code) the spec is a `MOTION.md` beside the
+  project.
+
+Fill every field. Where the answer is unknown, write `ASK ME` (in the brief's `motion`, leave the
+field out and ask: the register's defaults stand in until then); never invent a colour or a fact.
 
 ```markdown
 # MOTION.md: <piece name>

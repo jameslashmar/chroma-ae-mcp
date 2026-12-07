@@ -202,13 +202,13 @@ describe("pivot and correction", () => {
 });
 
 describe("smoothWithMirror", () => {
-  it("does not drift at the ends of a steady drift, where a plain Gaussian does", () => {
+  it("does not drift at the ends of a steady drift (nor does smoothFrames' local linear fit, where a plain Gaussian mean did)", () => {
     const t = bareTrack(30, (k) => translationH(3 * k, 0));
     const mirrored = smoothWithMirror(t, 4);
     const plain = smoothFrames2(t, 4);
     const last = (tr: PlanarTrack) => (tr.frames[tr.frames.length - 1].H as Mat3)[2];
     expect(Math.abs(last(mirrored) - 87)).toBeLessThan(0.05);
-    expect(Math.abs(last(plain) - 87)).toBeGreaterThan(2);
+    expect(Math.abs(last(plain) - 87)).toBeLessThan(0.05);
     // Inside the shot both agree.
     expect(Math.abs((mirrored.frames[15].H as Mat3)[2] - 45)).toBeLessThan(0.05);
     expect(mirrored.frames).toHaveLength(30);

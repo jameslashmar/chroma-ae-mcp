@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
-import type { ToolContext } from "../src/tools/common.js";
+import { toolInputSchema, type ToolContext } from "../src/tools/common.js";
 import {
   AeTrackApplySchema,
   AeTrackMultiSchema,
@@ -39,7 +39,7 @@ import {
   lensCheck,
   slidingPoints,
 } from "../src/tools/ext/planar.js";
-import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { applyH, identityH, invertH, mulH, solveModel, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { installSessionTracking, resetSessionTracking } from "../src/tools/ext/session.js";
 import { RegionAligner } from "../src/tools/ext/region-track.js";
 import { toGray } from "../src/tools/ext/track.js";
@@ -339,6 +339,12 @@ describe("schemas", () => {
     expect(AeTrackReadSchema.parse({ comp_id: 1, source: { track_id: "a" } }).preview).toBe(true);
   });
 
+  it("normalize_light is described for the methods that use it: an outline track fits the key's colour, not the gray frame", () => {
+    const d = String((toolInputSchema(tool("ae_track_multi")) as any).properties.normalize_light.description);
+    expect(d).not.toMatch(/every method/);
+    expect(d).toMatch(/points, region and screen tracks; an outline track .* does not use it/);
+  });
+
   it("the mutating tools say so in their descriptions", () => {
     expect(planarTools.map((t) => t.name)).toEqual(["ae_track_multi", "ae_track_read", "ae_track_apply"]);
     for (const name of ["ae_track_multi", "ae_track_apply"]) expect(tool(name).description).toContain("The user may be editing live");
@@ -431,6 +437,91 @@ describe("helpers other groups share", () => {
     const poly = regionMask(60, 60, 2, { polygon: [[0, 0], [30, 0], [0, 30]] }, [], 0);
     expect(poly[10 * 60 + 10]).toBe(1);
     expect(poly[50 * 60 + 50]).toBe(0);
+  });
+
+  it("builds the same region mask as testing every pixel against every edge, without the per-pixel walk", () => {
+    // The per-pixel walk the mask used to make (inRegion at every pixel), kept here as the reference.
+    const inRegionRef = (r: any, x: number, y: number, grow: number): boolean => {
+      if ("rect" in r) {
+        const [rx, ry, rw, rh] = r.rect;
+        return x >= rx - grow && x <= rx + rw + grow && y >= ry - grow && y <= ry + rh + grow;
+      }
+      if ("ellipse" in r) {
+        const [cx, cy, ex, ey] = r.ellipse;
+        const a = ex + grow;
+        const b = ey + grow;
+        return a > 0 && b > 0 && ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 <= 1;
+      }
+      const pts = r.polygon as number[][];
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i];
+        const [xj, yj] = pts[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside || grow <= 0) return inside;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [ax, ay] = pts[j];
+        const [bx, by] = pts[i];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+        if (Math.hypot(x - (ax + t * dx), y - (ay + t * dy)) <= grow) return true;
+      }
+      return false;
+    };
+    const maskRef = (w: number, h: number, scale: number, region: any, exclude: any[], grow: number) => {
+      const m = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const cx = (x + 0.5) / scale;
+          const cy = (y + 0.5) / scale;
+          if (inRegionRef(region, cx, cy, 0) && !exclude.some((e) => inRegionRef(e, cx, cy, grow))) m[y * w + x] = 1;
+        }
+      }
+      return m;
+    };
+    let s = 0x1234567;
+    const rnd = () => {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return (s >>> 0) / 4294967296;
+    };
+    // Star-shaped, concave and self-crossing polygons, vertices on the pixel grid and off it, rows through vertices.
+    const polygon = (n: number, cx: number, cy: number, r: number, grid: boolean) => ({
+      polygon: Array.from({ length: n }, (_, i) => {
+        const a = (2 * Math.PI * i) / n + rnd();
+        const rr = r * (0.3 + 0.7 * rnd());
+        const p = [cx + rr * Math.cos(a), cy + rr * Math.sin(a)];
+        return grid ? p.map((v) => Math.round(v) + 0.5) : p;
+      }),
+    });
+    const cases: Array<[number, number, number, any, any[], number]> = [];
+    for (let i = 0; i < 24; i++) {
+      const scale = [1, 0.5, 2, 0.75][i % 4];
+      const w = 97 + (i % 3);
+      const h = 61 + (i % 5);
+      const cw = w / scale;
+      const ch = h / scale;
+      const region = i % 6 === 5 ? { rect: [cw * 0.1, ch * 0.1, cw * 0.7, ch * 0.8] } : i % 6 === 4 ? { ellipse: [cw / 2, ch / 2, cw / 3, ch / 2.5] } : polygon(3 + (i % 9) * 7, cw / 2, ch / 2, Math.min(cw, ch) * 0.6, i % 2 === 0);
+      const exclude = Array.from({ length: i % 4 }, (_, k) => (k === 2 ? { ellipse: [cw * rnd(), ch * rnd(), 6, 9] } : k === 1 ? { rect: [cw * rnd(), ch * rnd(), 12, 7] } : polygon(3 + ((i + k) % 7) * 5, cw * rnd(), ch * rnd(), 20, i % 3 === 0)));
+      cases.push([w, h, scale, region, exclude, [0, 4, 9.5, 0][i % 4]]);
+    }
+    // A self-crossing bow tie and a polygon with a horizontal edge exactly on a row of pixel centres.
+    cases.push([80, 60, 1, { polygon: [[5, 5], [70, 50], [70, 5], [5, 50]] }, [{ polygon: [[30, 20.5], [50, 20.5], [40, 40]] }], 3]);
+    cases.push([80, 60, 1, { polygon: [[10, 10.5], [60, 10.5], [60, 40.5], [10, 40.5]] }, [], 0]);
+    for (const [w, h, scale, region, exclude, grow] of cases) {
+      const got = regionMask(w, h, scale, region, exclude, grow);
+      const want = maskRef(w, h, scale, region, exclude, grow);
+      expect(Buffer.from(got.buffer).equals(Buffer.from(want.buffer))).toBe(true);
+    }
+    // A 4K frame with a 64-point region and eight 64-point excludes grown by 31 px took two minutes.
+    const t0 = Date.now();
+    const big = regionMask(3840, 2160, 1, polygon(64, 1920, 1080, 1000, false), Array.from({ length: 8 }, (_, k) => polygon(64, 900 + 280 * k, 1080, 150, false)), 31);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(big.some((v) => v === 1)).toBe(true);
   });
 
   it("reads other channels", () => {
@@ -1060,7 +1151,12 @@ describe("ae_track_multi", () => {
   it("tracks a comp with non-square pixels in its own pixels; refuses a bad reference time and too few usable points before rendering", async () => {
     // AE renders a comp of wider pixels on its own pixel grid, so it is tracked like any other.
     const odd = fakeAe({ comp: { pixel_aspect: 2 } });
-    expect(await tool("ae_track_multi").handler(multi({}), odd.ctx)).toMatchObject({ ok: true });
+    const oddOut = (await tool("ae_track_multi").handler(multi({}), odd.ctx)) as Out;
+    expect(oddOut).toMatchObject({ ok: true });
+    // Its pixel aspect is kept, so the path check works in square pixels (a roll is a similarity there).
+    expect(loadTrack(oddOut.track_id)!.pixel_aspect).toBe(2);
+    const squareOut = (await tool("ae_track_multi").handler(multi({}), fakeAe().ctx)) as Out;
+    expect(loadTrack(squareOut.track_id)!.pixel_aspect).toBeUndefined();
     const late = fakeAe();
     expect(await tool("ae_track_multi").handler(multi({ ref_time: 5 }), late.ctx)).toMatchObject({ ok: false, error: "bad_args" });
     expect(late.fns()).not.toContain("snapshotFrame");
@@ -1069,6 +1165,37 @@ describe("ae_track_multi", () => {
     expect(one.ok).toBe(false);
     const missing = await tool("ae_track_multi").handler(AeTrackMultiSchema.parse({ comp_id: 1, continue_track_id: "trk_missing", preview: false }), flat.ctx);
     expect(missing).toMatchObject({ ok: false, error: "not_found" });
+    // A quad in a Corner Pin's order (UL, UR, LL, LR) is folded: refused before any render, not every frame failed.
+    const pinOrder = fakeAe();
+    const folded = (await tool("ae_track_multi").handler(multi({ quad: [[50, 30], [190, 30], [50, 130], [190, 130]] }), pinOrder.ctx)) as Out;
+    expect(folded).toMatchObject({ ok: false, error: "bad_args" });
+    expect(folded.message).toMatch(/folded.*\[UL, UR, LR, LL\]/);
+    expect(pinOrder.fns()).not.toContain("snapshotFrame");
+    const rightOrder = fakeAe();
+    expect(await tool("ae_track_multi").handler(multi({ quad: [[50, 30], [190, 30], [190, 130], [50, 130]] }), rightOrder.ctx)).toMatchObject({ ok: true });
+  });
+
+  it("says why a points direction stopped as lost on one frame, not that two seconds of frames missed", async () => {
+    // Two points (similarity); the first is covered on frame 7 only.
+    const at7 = applyH(motion(7), POINTS[0]) as Vec2;
+    const { ctx } = fakeAe({ frame: (k) => (k === 7 ? frameAtK(7, { cover: { x: at7[0], y: at7[1], size: 40 } }) : frameAtK(k)) });
+    const out = (await tool("ae_track_multi").handler(multi({ points: [POINTS[0], POINTS[1]] }), ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.directions.forward.stop).toMatchObject({ time: 0.7, reason: "lost" });
+    const note = out.notes.find((n: string) => n.startsWith("A direction stopped"));
+    expect(note).toMatch(/at 0\.7 s: only 1 of 2 point\(s\) were found on that frame and the similarity model needs 2/);
+    expect(note).not.toMatch(/frames in a row/);
+  });
+
+  it("says when a points track's frames cannot be checked against the surface: 1-2 points or points on one line, without quad", async () => {
+    const unchecked = /Frames are not checked against the surface: 1-2 points/;
+    const notesOf = async (extra: Record<string, unknown>) => ((await tool("ae_track_multi").handler(multi(extra), fakeAe().ctx)) as Out).notes.join(" ");
+    expect(await notesOf({ points: [[60, 40], [180, 45]] })).toMatch(unchecked);
+    expect(await notesOf({ points: [[60, 40], [120, 80], [180, 120]], model: "translate" })).toMatch(unchecked);
+    const withQuad = (await tool("ae_track_multi").handler(multi({ points: [[60, 40], [180, 45]], quad: QUAD }), fakeAe().ctx)) as Out;
+    expect(withQuad.notes.join(" ")).not.toMatch(unchecked);
+    expect(withQuad.surface_check).toBeDefined();
+    expect(await notesOf({})).not.toMatch(unchecked);
   });
 
   it("with isolate_layers: guards, renders the plate copy, removes it, and reports it", async () => {
@@ -1250,6 +1377,95 @@ describe("ae_track_apply", () => {
     expect(out.track_adjusted).toMatchObject({ from_track_id: "trk_apply_refit", model: "translate", smooth_frames: 1 });
     expect(out.track_id).toBe(out.track_adjusted.track_id);
     expect(out.track_id).not.toBe("trk_apply_refit");
+  });
+
+  it("smooth_frames writes the pin on the unsmoothed track: no shift at the first, middle or last frame, beside a gap, wherever ref_time is", async () => {
+    // The fake layer is a 100x100 rectangle at the origin. The surface: in perspective, each corner moves in a
+    // straight line at its own speed. Frames 12-14 are not ok. The plain Gaussian mean put the pin 20-40 px off.
+    const quad: Vec2[] = [[0, 0], [100, 0], [100, 100], [0, 100]];
+    const vel: Vec2[] = [[2, 0.5], [3, -0.5], [4, 1], [1.5, 0.8]];
+    const bad = new Set([12, 13, 14]);
+    // Tracker noise on each corner, each frame: uniform +-0.3 px from a fixed xorshift sequence.
+    let s = 0x2545f491;
+    const rnd = () => {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return (s >>> 0) / 4294967296;
+    };
+    const noise = Array.from({ length: 40 }, () => quad.map(() => [0.6 * rnd() - 0.3, 0.6 * rnd() - 0.3]));
+    /** A stored track of the surface, reference frame refK (where nothing is off: every frame is measured against it). */
+    const make = (id: string, noisy: boolean, refK = 0) => {
+      const at = (k: number) => quad.map((p, c) => [p[0] + vel[c][0] * k + (noisy && k !== refK ? noise[k][c][0] : 0), p[1] + vel[c][1] * k + (noisy && k !== refK ? noise[k][c][1] : 0)] as Vec2);
+      const frames: PlanarFrame[] = Array.from({ length: 40 }, (_, k) => ({
+        time: k / 10,
+        ok: !bad.has(k),
+        H: bad.has(k) ? null : solveModel("perspective", at(refK), at(k))!.H,
+        points: [],
+        confidence: [],
+        rms_px: 0,
+        inliers: 4,
+      }));
+      saveTrack({ version: 1, track_id: id, comp_id: 1, comp_size: [W, H], fps: 10, ref_time: refK / 10, model: "perspective", ref_points: at(refK), frames, source: "ae_track_multi", created: "c" });
+      return frames;
+    };
+    // Pin role -> the layer corner it carries.
+    const roles: Array<["ul" | "ur" | "lr" | "ll", Vec2]> = [["ul", [0, 0]], ["ur", [100, 0]], ["lr", [100, 100]], ["ll", [0, 100]]];
+    const written = async (id: string, refTime?: number) => {
+      const { ctx, calls } = fakeAe();
+      const out = (await tool("ae_track_apply").handler(
+        AeTrackApplySchema.parse({ comp_id: 1, track: { track_id: id }, ...(refTime !== undefined ? { ref_time: refTime } : {}), mode: "corner_pin", layer: { index: 1 }, smooth_frames: 2, expect: expectArg }),
+        ctx
+      )) as Out;
+      expect(out.ok).toBe(true);
+      return calls.find((c) => c.fn === "planarApply")!.args.writes[0] as { times: number[]; values: Record<string, Vec2[]> };
+    };
+    // Where a track puts the pin corner over layer point p at frame k, re-based on the frame at refK.
+    const pinAt = (frames: PlanarFrame[], k: number, refK: number, p: Vec2) => applyH(mulH(frames[k].H!, invertH(frames[refK].H!)!), p) as Vec2;
+    const dist = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+    // A steady move: written exactly where the unsmoothed track puts it, for a reference frame at the start, in
+    // the middle or at the end.
+    const steady = make("trk_apply_smooth_steady", false);
+    for (const refK of [0, 20, 39]) {
+      const w = await written("trk_apply_smooth_steady", refK === 0 ? undefined : refK / 10);
+      expect(w.times).toEqual(steady.map((f, k) => (f.ok ? k / 10 : null)).filter((t) => t !== null));
+      let worst = 0;
+      w.times.forEach((t, i) => {
+        for (const [role, p] of roles) worst = Math.max(worst, dist(w.values[role][i], pinAt(steady, Math.round(t * 10), refK, p)));
+      });
+      expect(worst).toBeLessThan(1e-3);
+    }
+
+    // With noise on the corners: the frame-to-frame shake goes, and no written frame is further from the truth
+    // than the worst frame of the noisy track (the held reference frame is exact; nothing is re-based on a
+    // smoothed one, whose error the surface's growth would carry to the far frames).
+    for (const refK of [0, 20]) {
+      const truth = make(`trk_apply_smooth_truth${refK}`, false, refK);
+      const noisy = make(`trk_apply_smooth_noisy${refK}`, true, refK);
+      const w = await written(`trk_apply_smooth_noisy${refK}`);
+      let worstWritten = 0;
+      let worstRaw = 0;
+      let shakeWritten = 0;
+      let shakeRaw = 0;
+      w.times.forEach((t, i) => {
+        const k = Math.round(t * 10);
+        for (const [role, p] of roles) {
+          const want = pinAt(truth, k, refK, p);
+          worstWritten = Math.max(worstWritten, dist(w.values[role][i], want));
+          worstRaw = Math.max(worstRaw, dist(pinAt(noisy, k, refK, p), want));
+          if (i >= 2 && Math.round(w.times[i - 2] * 10) === k - 2) {
+            const second = (f: (j: number) => Vec2) => Math.hypot(f(k)[0] - 2 * f(k - 1)[0] + f(k - 2)[0], f(k)[1] - 2 * f(k - 1)[1] + f(k - 2)[1]);
+            shakeWritten = Math.max(shakeWritten, second((j) => w.values[role][i - (k - j)]));
+            shakeRaw = Math.max(shakeRaw, second((j) => pinAt(noisy, j, refK, p)));
+          }
+        }
+      });
+      // Measured: reference at the start 0.29 px worst against 0.41, shake 0.06 against 1.31; in the middle
+      // (the layer is off the surface there, so both grow) 0.80 against 1.17, shake 0.14 against 1.89.
+      expect(worstWritten).toBeLessThan(worstRaw);
+      expect(shakeWritten).toBeLessThan(shakeRaw / 5);
+    }
   });
 
   it("non-square comp pixels: pins and nulls are written (the host checks the layer's pixels), a similarity on the transform is refused", async () => {
@@ -1601,6 +1817,25 @@ describe("planar.jsx", () => {
     (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
     (l.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
     expect(ask).toThrow(/rotated/);
+    // A rotated parent turns the layer's pixels just the same (AE rotates it in square pixels too): refused, at any
+    // depth of the chain; an unrotated parent is fine.
+    const { project: p2, comp: c2, layer: layer2 } = scene();
+    c2.pixelAspect = 1.5;
+    const insert = layer2("Insert");
+    const rig = layer2("Rig");
+    const top = layer2("Top");
+    for (const x of [insert, rig, top]) (x.source as any).pixelAspect = 1.5;
+    insert.parent = rig;
+    rig.parent = top;
+    const host2 = loadHost(p2, ["planar.jsx"]).A;
+    const ask2 = () => host2.planarLayerSpace({ comp_id: c2.id, layer: { index: insert.index, id: insert.id }, times: [0, 1], any_pixel_aspect: true });
+    expect(ask2().samples.length).toBe(2);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 10);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(0, 0);
+    expect(ask2).toThrow(/Layer "Top" \(a parent of "Insert"\) is rotated/);
+    (top.transform("ADBE Rotate Z") as FakeProperty).setValueAtTime(1, 0);
+    (rig.transform("ADBE Rotate Z") as FakeProperty).setValue(-3);
+    expect(ask2).toThrow(/Layer "Rig" \(a parent of "Insert"\) is rotated/);
     // the write follows the read: any_pixel_aspect lets it through, without it the comp is refused
     expect(() => A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], expect: GUARD })).toThrow(/pixel aspect/);
     const out = A.planarApply({ comp_id: comp.id, writes: [{ layer_index: l.index, layer_id: l.id, target: "position", times: [0], values: { position: [[1, 2]] } }], any_pixel_aspect: true, expect: GUARD });
@@ -1992,6 +2227,51 @@ describe("planar.jsx", () => {
           expect(br.keyInSpatialTangent(k)).toEqual([0, 0]);
           expect(br.keyOutSpatialTangent(k)).toEqual([0, 0]);
           expect(br.keyInInterpolationType(k)).toBe(6612);
+        }
+      } finally {
+        keyDefaults.spatial = "linear";
+      }
+    });
+
+    it("straightens Auto Bezier pin keys with only the changes they need: the same keys as setting every part of every key", () => {
+      // AE's own default ("Default Spatial Interpolation to Linear" off): keys set by script are linear in time and
+      // Auto Bezier in space. The writer used to set all four parts of every key, the loop AE stalled in.
+      const { project, comp, layer } = scene();
+      const a = layer("A");
+      const b = layer("B");
+      withEffects(a, ["CC Power Pin"]);
+      withEffects(b, ["CC Power Pin"]);
+      const { A } = loadHost(project, ["planar.jsx"]);
+      const n = 40;
+      const ts = Array.from({ length: n }, (_, i) => i * 0.04);
+      const walk = (x0: number, y0: number) => ts.map((_, i) => [x0 + 2 * i, y0 + 0.05 * i * i]);
+      const values: Record<string, number[][]> = { ul: walk(0, 0), ur: walk(100, 0), ll: walk(0, 100), lr: walk(100, 100) };
+      const points = (l: FakeLayer) =>
+        ["Top Left", "Top Right", "Bottom Left", "Bottom Right"].map((nm) => ((l.property("ADBE Effect Parade") as FakeGroup).property(1) as FakeGroup).property(nm) as FakeProperty);
+      keyDefaults.spatial = "auto";
+      try {
+        keyChanges.count = 0;
+        A.planarWriteRaw({ comp_id: comp.id, writes: [{ layer_index: a.index, layer_id: a.id, target: "power_pin", add_effect: false, times: ts, values }] });
+        const changes = keyChanges.count;
+        // The same keys made and every part of every key set, as the writer did before.
+        keyChanges.count = 0;
+        points(b).forEach((p, i) => {
+          p.setValuesAtTimes(ts, values[["ul", "ur", "ll", "lr"][i]]);
+          for (let k = 1; k <= p.numKeys; k++) {
+            p.setInterpolationTypeAtKey(k, 6612, 6612);
+            p.setSpatialAutoBezierAtKey(k, false);
+            p.setSpatialContinuousAtKey(k, false);
+            p.setSpatialTangentsAtKey(k, [0, 0], [0, 0]);
+          }
+        });
+        expect(keyChanges.count).toBe(4 * 4 * n);
+        // The interpolation in time is linear already: three changes a key (the path), not four.
+        expect(changes).toBe(3 * 4 * n);
+        const got = points(a);
+        const want = points(b);
+        for (let i = 0; i < 4; i++) {
+          expect(got[i].numKeys).toBe(n);
+          expect(got[i].keys).toEqual(want[i].keys);
         }
       } finally {
         keyDefaults.spatial = "linear";

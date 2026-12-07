@@ -38,11 +38,13 @@ Six gates. Do not skip one because the brief is short; shrink it instead.
    and what must not happen. Ask at most one clarifying question; where something is unknown,
    write `ASK ME` rather than guess (never guess a hex colour or a fact). Show the beat sheet and
    wait for a yes before building.
-2. **Spec: adjectives into numbers.** Write the piece's `MOTION.md` from
-   `references/spec.md`: register, signature ease, a three-tier duration palette, stagger,
+2. **Spec: adjectives into numbers.** Write the piece's spec from `references/spec.md` (in After
+   Effects the brief's `motion` field, saved with `ae_brief`, never a file beside the `.aep`;
+   elsewhere a `MOTION.md`): register, signature ease, a three-tier duration palette, stagger,
    overshoot budget, colour roles, type sizes, safe zones, the banned list, and the beat table.
    "Premium" means 350-600 ms, ease (0.4, 0, 0.2, 1), no overshoot; it does not mean "nice".
-   A project that already has a `MOTION.md` or brand file: read it first and follow it.
+   A project that already has a spec (a brief with `motion`, a `MOTION.md`) or brand file: read
+   it first and follow it.
 3. **Stills before motion.** Build the end state of every beat as a still and check it: one
    hero, readable at phone size, inside the safe zones, nothing touching an edge it shouldn't.
    Animate *from and to* those stills. A frame that fails as a still will not be saved by motion.

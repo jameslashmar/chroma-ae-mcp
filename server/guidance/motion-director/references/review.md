@@ -69,8 +69,9 @@ time it was checked on.
 
 ## 4. Learn
 
-Each defect found late gets a cause and a rule: add it to the project's `MOTION.md` banned list
-or to the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and
+Each defect found late gets a cause and a rule: add it to the spec's banned list (in After
+Effects the brief's `motion.banned`, through `ae_brief`; elsewhere the project's `MOTION.md`) or
+to the checks above, so it is caught earlier next time. The AE MCP's `ae_learn_taste` and
 `ae_taste_rules` keep these per project.
 
 ## Looks generated

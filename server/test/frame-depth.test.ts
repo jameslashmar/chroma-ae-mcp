@@ -10,7 +10,7 @@ import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import { bpcOf, restoreFloatGrab } from "../src/tools/frame-depth.js";
-import { AeCompareFramesSchema, framesTools } from "../src/tools/ext/frames.js";
+import { AeCompareFramesSchema, compareDecodedFrames, framesTools } from "../src/tools/ext/frames.js";
 import { renderTools } from "../src/tools/render.js";
 
 const tmp: string[] = [];
@@ -40,6 +40,16 @@ function write16(file: string, w: number, h: number, rgba: [number, number, numb
 const read16 = (file: string) => PNG.sync.read(fs.readFileSync(file), { skipRescale: true });
 const px = (file: string) => Array.from((read16(file).data as unknown as Uint16Array).slice(0, 4));
 
+type Rgba = [number, number, number, number];
+/** A 16-bit RGBA PNG of the pixels given, row by row. */
+function write16Pixels(file: string, w: number, h: number, pixels: Rgba[]): void {
+  const png = new PNG({ width: w, height: h, bitDepth: 16, colorType: 6, inputHasAlpha: true });
+  const d = new Uint16Array(w * h * 4);
+  pixels.forEach((p, i) => d.set(p, i * 4));
+  (png as unknown as { data: Uint16Array }).data = d;
+  fs.writeFileSync(file, PNG.sync.write(png, { bitDepth: 16, colorType: 6, inputHasAlpha: true }));
+}
+
 describe("restoreFloatGrab", () => {
   it("multiplies the colour channels of a 32 bpc grab by 10, white to full white, alpha untouched", () => {
     const f = path.join(tmp[0], "a.png");
@@ -48,6 +58,20 @@ describe("restoreFloatGrab", () => {
     expect(restoreFloatGrab(f, 32)).toBe(true);
     expect(px(f)).toEqual([65535, 32770, 6550, 65535]);
     expect(read16(f).depth).toBe(16);
+  });
+
+  it("leaves fully transparent pixels alone: AE writes the comp's background there at full value at 32 bpc too (fixes-32-34-35-1)", () => {
+    // Issue #25, AE 26.3: white text over a #0a0a14 comp background, whose pixels read (2569, 2569, 5139, 0) at both depths.
+    const bg: Rgba = [2569, 2569, 5139, 0];
+    const f16 = path.join(tmp[0], "at16.png");
+    const f32 = path.join(tmp[0], "at32.png");
+    write16Pixels(f16, 2, 2, [[65535, 65535, 65535, 65535], bg, [32768, 0, 0, 32768], bg]);
+    write16Pixels(f32, 2, 2, [[6553, 6553, 6553, 65535], bg, [3277, 0, 0, 32768], bg]);
+    expect(restoreFloatGrab(f32, 32)).toBe(true);
+    expect(Array.from(read16(f32).data as unknown as Uint16Array)).toEqual([65535, 65535, 65535, 65535, ...bg, 32770, 0, 0, 32768, ...bg]);
+    // The same picture grabbed at 16 and at 32 bpc compares as the same (ae_compare_frames counts alpha-0 colour too).
+    const cmp = compareDecodedFrames(PNG.sync.read(fs.readFileSync(f16)), PNG.sync.read(fs.readFileSync(f32)));
+    expect(cmp.pct_pixels_changed).toBe(0);
   });
 
   it("leaves 8 and 16 bpc grabs and unreadable files alone", () => {

@@ -34,6 +34,7 @@ import {
   FakeProject,
   FakeProperty,
   GUARD,
+  KeyframeInterpolationType,
   loadHost,
   MarkerValue,
   PropertyValueType,
@@ -1689,6 +1690,81 @@ describe("Source Text enum fields by name (issue #27)", () => {
     expect(() => write({ value: { fontCapsOption: "all" } })).toThrow(/FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/);
     expect(undo.begun).toBe(0);
     expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
+  it("refuses a later field whose enum this AE lacks, rather than giving it the field before's constant (jsx-runtime-0)", () => {
+    const { A, G, comp, doc, undo } = enumTextScene();
+    delete G.FontCapsOption;
+    // justification is planned first (the table's order), so its CENTER_JUSTIFY was carried into fontCapsOption.
+    const value = { text: "Skills", justification: "center", fontCapsOption: "all" };
+    expect(() => A.textEnumPlan(doc(), value, "value")).toThrow(/value\.fontCapsOption: FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/);
+    expect(() => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, value, expect: GUARD })).toThrow(
+      /FontCapsOption\.FONT_ALL_CAPS is not in this After Effects/
+    );
+    expect(undo.begun).toBe(0);
+    expect(doc()).toMatchObject({ text: "Hi", justification: 7413, fontCapsOption: 8012 });
+  });
+
+  it("refuses the changes ae_set_text refuses (composer, box fields on point text, auto fit off top), and lets a read-back through (fixes-32-34-35-2)", () => {
+    const { A, G, comp, doc, undo } = enumTextScene();
+    // AE-like numbers for the enums this test needs (the values themselves do not matter).
+    Object.assign(G, {
+      ComposerEngine: { LATIN_CJK_ENGINE: 6912, UNIVERSAL_TYPE_ENGINE: 6913 },
+      BoxVerticalAlignment: { TOP: 7012, CENTER: 7013, BOTTOM: 7014, JUSTIFY: 7015 },
+      BoxAutoFitPolicy: { NONE: 7112, HEIGHT_CURSOR: 7113, HEIGHT_PRECISE_BOUNDS: 7114, HEIGHT_BASELINE: 7115 },
+    });
+    // Point text on the Latin/East Asian composer, as an old project's layer reads back.
+    Object.assign(doc(), { composerEngine: 6912, pointText: true, boxText: false, boxVerticalAlignment: 7012, boxAutoFitPolicy: 7112 });
+    const write = (value: Record<string, unknown>) => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, value, expect: GUARD });
+    // Writing back what ae_get_layer_props read is not a change: nothing to refuse.
+    const readBack = { text: "Hi", justification: "left", composerEngine: "latin_cjk_engine", boxVerticalAlignment: "top", boxAutoFitPolicy: "none" };
+    expect(A.textEnumPlan(doc(), readBack, "value")).toEqual([]);
+    write(readBack);
+    expect(undo.begun).toBe(1);
+    expect(doc()).toMatchObject({ composerEngine: 6912, boxVerticalAlignment: 7012, boxAutoFitPolicy: 7112 });
+    // The composer only goes to universal.
+    expect(A.textEnumPlan(doc(), { composerEngine: "universal" }, "value")).toEqual([{ field: "composerEngine", value: 6913 }]);
+    doc().composerEngine = 6913;
+    expect(() => write({ composerEngine: "latin_cjk_engine" })).toThrow('value.composerEngine: After Effects only takes "universal" (and the change is one-way); nothing was written.');
+    // Box fields need box text.
+    expect(() => write({ text: "x", boxVerticalAlignment: "center" })).toThrow(/value\.boxVerticalAlignment needs paragraph \(box\) text; this layer is point text/);
+    // On box text, a height auto fit needs the top vertical alignment, given or already there.
+    Object.assign(doc(), { pointText: false, boxText: true, boxVerticalAlignment: 7013 });
+    expect(() => write({ boxAutoFitPolicy: "height_cursor" })).toThrow('value.boxAutoFitPolicy "height_cursor" only works with boxVerticalAlignment "top" (it is "center"); nothing was written.');
+    expect(undo.begun).toBe(1);
+    expect(doc()).toMatchObject({ text: "Hi", composerEngine: 6913, boxVerticalAlignment: 7013, boxAutoFitPolicy: 7112 });
+    write({ boxAutoFitPolicy: "height_cursor", boxVerticalAlignment: "top" });
+    expect(doc()).toMatchObject({ boxVerticalAlignment: 7012, boxAutoFitPolicy: 7113 });
+    expect(() => write({ boxAutoFitPolicy: "height_cursor", boxVerticalAlignment: "bottom" })).toThrow(/only works with boxVerticalAlignment "top" \(it is "bottom"\)/);
+    expect(undo.begun).toBe(2);
+  });
+
+  it("a key written as a style-only object or a string keeps that key's own text and style, not the playhead's (fixes-32-34-35-0)", () => {
+    const { project, comp } = scene();
+    const layer = comp.layers.addText("Hi");
+    asRealRoot(layer);
+    const prop = (layer.group.property("ADBE Text Properties") as FakeGroup).property("ADBE Text Document") as FakeProperty;
+    // Two hold keys, as a caption layer has them: "One" at 0 s and "Two" at 2 s, each with its own size.
+    const keyDoc = (text: string, fontSize: number) => Object.assign(new TextDocument(text), { fontSize, justification: 7413 });
+    prop.setValueAtTime(0, keyDoc("One", 50));
+    prop.setValueAtTime(2, keyDoc("Two", 90));
+    for (const k of [1, 2]) prop.setInterpolationTypeAtKey(k, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.HOLD);
+    // AE hands out a copy of the document on every read (the fake would hand out the key's own object).
+    const copy = (d: any) => Object.assign(Object.create(Object.getPrototypeOf(d)), d);
+    const at = prop.valueAtTime.bind(prop);
+    prop.valueAtTime = (t: number, pre: boolean) => copy(at(t, pre));
+    comp.time = 0;
+    const { A, G } = loadHost(project, []);
+    Object.assign(G, AE_TEXT_ENUMS);
+    const write = (keyframes: unknown[]) => A.setProperty({ comp_id: comp.id, layer: { index: 1 }, path: TEXT_PATH, keyframes, expect: GUARD });
+    write([{ time: 2, value: { justification: "center" } }]);
+    expect(prop.numKeys).toBe(2);
+    expect(prop.keyValue(1)).toMatchObject({ text: "One", fontSize: 50, justification: 7413 });
+    expect(prop.keyValue(2)).toMatchObject({ text: "Two", fontSize: 90, justification: 7415 });
+    // A new key after them starts from the document held there (the "Two" key's), so a string keeps that style.
+    write([{ time: 3, value: "Drei" }]);
+    expect(prop.keyValue(3)).toMatchObject({ text: "Drei", fontSize: 90, justification: 7415 });
+    expect(prop.keyValue(1)).toMatchObject({ text: "One", fontSize: 50 });
   });
 
   /** ae_set_property over the real host code: the fake AE holds AE's numbers, as AE does. */

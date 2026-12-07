@@ -1398,13 +1398,25 @@
   }
   A.textEnumName = textEnumName;
 
+  function planHas(plan, field) {
+    for (var i = 0; i < plan.length; i++) {
+      if (plan[i].field === field) return true;
+    }
+    return false;
+  }
+
   // AE's values for the enum fields of a Source Text value given as an object, from the table's names:
   // [{ field, value }]. Refuses (bad_args, so before any undo group) a name the table does not have, a field
-  // this AE's TextDocument lacks and a constant this AE does not have. doc is the property's current document,
-  // only read to see which fields this AE has.
+  // this AE's TextDocument lacks, a constant this AE does not have, and a change After Effects does not take,
+  // as ae_set_text refuses it (ext/animate.jsx): a composer engine other than universal (the change is one-way),
+  // a box field on point text (point <-> box conversion is not scriptable) and a height auto fit without the top
+  // vertical alignment. A field given with the value doc already has is left out: there is nothing to write, so
+  // a read-back written again as it is passes. doc is the document the value is built on.
   function textEnumPlan(doc, v, what) {
     var plan = [];
     if (!v || typeof v !== "object" || isArray(v)) return plan;
+    var pointOnly = false;
+    try { pointOnly = doc.pointText === true && doc.boxText !== true; } catch (eP) { pointOnly = false; }
     for (var field in TEXT_ENUMS) {
       if (!isTextEnumField(field)) continue;
       var name = v[field];
@@ -1429,14 +1441,35 @@
       }
       if (!present) fail("bad_args", what + "." + field + ": this After Effects' TextDocument has no " + field + " (it needs a later version); nothing was written.");
       var en = textEnumObject(field);
-      var val;
+      // Set on every pass: a bare `var val;` keeps the previous field's value in ES3, so a field whose enum is
+      // missing would take the field before's constant instead of being refused.
+      var val = undefined;
       if (en !== null) {
         try { val = en[opts[idx][1]]; } catch (e3) { val = undefined; }
       }
       if (val === undefined) {
         fail("bad_args", what + "." + field + ": " + TEXT_ENUMS[field].en[0] + "." + opts[idx][1] + " is not in this After Effects; nothing was written.");
       }
+      var cur = undefined;
+      try { cur = doc[field]; } catch (e4) { cur = undefined; }
+      if (cur === val) continue;
+      if (field === "composerEngine" && opts[idx][0] !== "universal") {
+        fail("bad_args", what + ".composerEngine: After Effects only takes \"universal\" (and the change is one-way); nothing was written.");
+      }
+      if (pointOnly && field.indexOf("box") === 0) {
+        fail("bad_args", what + "." + field + " needs paragraph (box) text; this layer is point text, and point <-> box conversion is not scriptable; nothing was written.");
+      }
       plan.push({ field: field, value: val });
+    }
+    var fit = v.boxAutoFitPolicy;
+    if (fit !== undefined && fit !== null && fit !== "none" && (planHas(plan, "boxAutoFitPolicy") || planHas(plan, "boxVerticalAlignment"))) {
+      var align = v.boxVerticalAlignment;
+      if (align === undefined || align === null) {
+        try { align = textEnumName("boxVerticalAlignment", doc.boxVerticalAlignment); } catch (e5) { align = null; }
+      }
+      if (align === "center" || align === "bottom" || align === "justify") {
+        fail("bad_args", what + ".boxAutoFitPolicy \"" + fit + "\" only works with boxVerticalAlignment \"top\" (it is \"" + align + "\"); nothing was written.");
+      }
     }
     return plan;
   }
@@ -1839,8 +1872,10 @@
   // ---------- writes ----------
 
   // what names the value in refusals ("value", "keyframes[2].value"). Everything here that can refuse runs before
-  // the undo group: setProperty builds every value first.
-  function toPropValue(p, v, what) {
+  // the undo group: setProperty builds every value first. keyTime is given for a key: a Source Text value is then
+  // built on the document stored at the key's time, so the fields it leaves out keep that key's own text and style
+  // (p.value is the document at the current time, which would overwrite the key with the playhead's text).
+  function toPropValue(p, v, what, keyTime) {
     var vt = null;
     try { vt = p.propertyValueType; } catch (e0) {}
     if (vt === PropertyValueType.SHAPE && v && typeof v === "object" && !(typeof Shape !== "undefined" && v instanceof Shape)) {
@@ -1852,7 +1887,9 @@
     var isText = false;
     try { isText = (vt === PropertyValueType.TEXT_DOCUMENT); } catch (e1) {}
     if (!isText) return v;
-    var doc = p.value;
+    var doc;
+    if (typeof keyTime === "number") doc = p.valueAtTime(keyTime, true);
+    else doc = p.value;
     if (typeof v === "string") {
       doc.text = v;
       return doc;
@@ -1983,7 +2020,7 @@
         if (typeof kf.time !== "number" || isNaN(kf.time)) fail("bad_args", "keyframes[" + i + "].time must be a number of seconds.");
         checkNumericValue(p, kf.value, "keyframes[" + i + "].value");
         checkTextFont(p, kf.value, args);
-        preparedKeys.push(toPropValue(p, kf.value, "keyframes[" + i + "].value"));
+        preparedKeys.push(toPropValue(p, kf.value, "keyframes[" + i + "].value", kf.time));
       }
     }
     if (hasValue) {

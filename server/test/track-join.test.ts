@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applyH, identityH, invertH, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { applyH, identityH, invertH, mulH, refitFrames, solveModel, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { loadTrack, saveTrack } from "../src/tools/ext/planar.js";
 import { AeTrackJoinSchema, joinQuad, joinTracks, trackJoinTools } from "../src/tools/ext/track-join.js";
 import type { ToolContext } from "../src/tools/common.js";
@@ -103,6 +103,21 @@ describe("joinTracks", () => {
     expect(report.carried.swapped_px).toBeLessThan(report.carried.carried_px / 1.5);
   });
 
+  it("gives the joined frames the base's points where the joined motion puts them, so a refit or per-point nulls see the join", () => {
+    // Region-style tracks: every solved frame's points are its quad's corners through its H, as the trackers store them.
+    const withPoints = (t: PlanarTrack): PlanarTrack => ({ ...t, frames: t.frames.map((f) => (f.ok && f.H ? { ...f, points: t.ref_points.map((p) => applyH(f.H!, p)), confidence: t.ref_points.map(() => 1) } : f)) });
+    const b = withPoints(base());
+    const { frames, report } = joinTracks(b, withPoints(add(0.4)), { limitPx: 2, blendFrames: 3 });
+    expect(report.frames).toMatchObject({ add_only: 8, blended: 3 });
+    // Every frame's points are where its H puts the base's (the add-only frames had none; the blended ones the base's own).
+    for (const f of frames) {
+      expect(f.points).toHaveLength(4);
+      f.points.forEach((p, k) => expect(dist(p!, applyH(f.H!, b.ref_points[k])!)).toBeLessThan(1e-6));
+    }
+    // A refit keeps every frame: the 8 add-only frames, which the join is for, were all dropped.
+    expect(refitFrames({ ...b, frames }, "similarity").frames.filter((f) => f.ok)).toHaveLength(26);
+  });
+
   it("measures and blends at the base's quad, or the box of its points", () => {
     expect(joinQuad(base())).toEqual(QUAD);
     const pts = { ...base(), ref_points: [[10, 20], [50, 25], [30, 70]] as Vec2[] };
@@ -132,7 +147,32 @@ describe("ae_track_join (the tool)", () => {
     expect(stored.frames.find((f: PlanarFrame) => Math.abs(f.time - 1.5) < 1e-6).H).toEqual(identityH());
   });
 
+  it("checks the joined corners' paths with the comp's own limits: a UHD join is not held to 1080-line ones", async () => {
+    // The add's UR corner jumps 1.7 px on frame 7, next to the seam (a jump of about 0.85 px once the surface's
+    // own similarity is taken out): over the 0.6 px limit of a comp of 1080 lines or less, under 2160 lines' 1.2.
+    const ticked = (t: PlanarTrack): PlanarTrack => ({
+      ...t,
+      frames: t.frames.map((f, k) => (k === 7 && f.H ? { ...f, H: solveModel("perspective", t.ref_points, t.ref_points.map((p, c) => applyH(f.H!, p)!.map((v, a) => v + (c === 1 && a === 0 ? 1.7 : 0)) as Vec2))!.H } : f)),
+    });
+    const seamNote = /next to a seam \(0\.7 s/;
+    saveTrack({ ...base(), track_id: "trk_join_hd_base" });
+    saveTrack({ ...ticked(add()), track_id: "trk_join_hd_add" });
+    const hd = await run({ base: { track_id: "trk_join_hd_base" }, add: { track_id: "trk_join_hd_add" } });
+    expect(hd.ok).toBe(true);
+    expect(hd.path_check.flags.map((f: { time: number }) => f.time)).toEqual([0.7]);
+    expect(hd.notes.join(" ")).toMatch(seamNote);
+    const uhd = (t: PlanarTrack, id: string): PlanarTrack => ({ ...t, track_id: id, comp_size: [3840, 2160] });
+    saveTrack(uhd(base(), "trk_join_uhd_base"));
+    saveTrack(uhd(ticked(add()), "trk_join_uhd_add"));
+    const out = await run({ base: { track_id: "trk_join_uhd_base" }, add: { track_id: "trk_join_uhd_add" } });
+    expect(out.ok).toBe(true);
+    expect(out.path_check.frames_flagged).toBe(0);
+    expect(out.notes.join(" ")).not.toMatch(seamNote);
+  });
+
   it("refuses tracks of different comp sizes, and a join that disagrees", async () => {
+    // Its own base: the test passes alone (vitest -t, a shuffled order), not only after the one above it.
+    saveTrack(base());
     saveTrack({ ...add(), track_id: "trk_join_other", comp_size: [640, 360] });
     expect(await run({ base: { track_id: "trk_join_base" }, add: { track_id: "trk_join_other" } })).toMatchObject({ ok: false, error: "refused" });
     saveTrack({ ...add(6), track_id: "trk_join_far" });
