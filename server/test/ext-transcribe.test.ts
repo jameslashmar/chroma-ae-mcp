@@ -166,7 +166,7 @@ describe("ae_transcribe with a file path", () => {
     const tools = createTranscribeTools({ engines: { elevenlabs: engineWith(200, JSON.stringify(SCRIBE)) } });
     const proj = path.join(dir, "Job.aep");
     const out = await run(tools, { path: writeAudio(dir) }, withProject({}, { project_path: proj }));
-    expect(out.transcript_path).toBe(path.join(dir, "Job chroma captions", "talk.elevenlabs.json"));
+    expect(out.transcript_path).toBe(path.join(dir, "Chroma", "MCP", "Job captions", "talk.elevenlabs.json"));
   });
 
   it("refuses a missing file, a wrong extension and a file over the cap", async () => {
@@ -272,7 +272,7 @@ describe("ae_transcribe with a comp", () => {
     state = "succeeded";
     const second = await run(tools, { job_id: first.job_id, wait_s: 5 }, ctx);
     expect(second).toMatchObject({ ok: true, state: "done", offset: 0, words: 3 });
-    expect(second.transcript_path).toBe(path.join(root, "Spot chroma captions", "Interview.elevenlabs.json"));
+    expect(second.transcript_path).toBe(path.join(root, "Chroma", "MCP", "Spot captions", "Interview.elevenlabs.json"));
     expect(seen[0].body.toString("latin1")).toContain("FORMfakeaiff");
     // The finished job answers again with the same result.
     expect(await run(tools, { job_id: first.job_id, wait_s: 0 }, ctx)).toMatchObject({ state: "done", transcript_path: second.transcript_path });

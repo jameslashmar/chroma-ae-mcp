@@ -142,7 +142,7 @@ Run on a throwaway project in `_work/live-check-pr10/`, partly over Remote Deskt
 - [ ] A damaged frame: does AE throw or open a dialog.
 - [ ] 100+ items on a network or Dropbox folder: `max_seconds` stops before the bridge timeout.
 - [ ] `target_folder_id` into an existing bin with subfolder mirroring.
-- [ ] The watcher still imports a new file in `_assets/`.
+- [ ] The watcher still imports a new file in `Chroma/MCP/assets/` (and in the old `_assets/` of a project that has only that one).
 - [ ] `app.project.itemByID` returns the live item after `importFile` and a move.
 - [ ] A 5000-frame EXR folder scans in reasonable time.
 

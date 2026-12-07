@@ -634,7 +634,7 @@ describe("ae_product_call: refused before anything is sent", () => {
     expect(body.message).toContain("ae_status");
     expect(env.bus.sent(AUTOMATION_EVENTS.request)).toHaveLength(0);
     expect(env.ae.calls).toEqual([]);
-    expect(fs.existsSync(path.join(env.dir, "_mcp_checkpoints"))).toBe(false);
+    expect(fs.existsSync(path.join(env.dir, "Chroma", "MCP", "checkpoints"))).toBe(false);
   });
 
   it("a read action ignores expect", async () => {
@@ -790,7 +790,7 @@ describe("ae_product_call: write actions, refused before anything is sent", () =
     expect(body).toMatchObject({ kind: "guard", outcome: "not_applied", ok: false });
     expect(env.bus.sent(AUTOMATION_EVENTS.request)).toHaveLength(0);
     expect(env.ae.calls.map((c) => c.fn)).toEqual(["checkGuard"]);
-    expect(fs.existsSync(path.join(env.dir, "_mcp_checkpoints"))).toBe(false);
+    expect(fs.existsSync(path.join(env.dir, "Chroma", "MCP", "checkpoints"))).toBe(false);
     expect(env.rt.active).toBeNull();
   });
 

@@ -59,7 +59,7 @@ listed; some appear there as one tool with an `action` field (`ae_checkpoint { a
 ## 2. Checkpoints and undo
 
 - **Automatic.** Before each write the server copies the saved `.aep` to
-  `<projectdir>/_mcp_checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as
+  `<projectdir>/Chroma/MCP/checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as
   `checkpoint`. It is the last save. If the user has unsaved work, `checkpoint.unsaved_changes_not_included`
   is true and the copy lacks it. Writes between two saves share one copy. Unsaved projects and files
   over 250 MB are skipped (`ae_auto_checkpoint { enabled?, max_mb? }`; change it only if the user asks).
@@ -219,7 +219,7 @@ Save only when the user asks, or when a tool needs a saved project and you have 
 overwrites their file, and it changes what the next checkpoint captures.
 
 - `ae_save { expect, backup?, save_as?, increment? }`. By default it first copies the file on disk to
-  `<projectdir>/_mcp_backups/<name>_<stamp>.aep`. `save_as: { path, overwrite? }` is the only way to
+  `<projectdir>/Chroma/MCP/backups/<name>_<stamp>.aep`. `save_as: { path, overwrite? }` is the only way to
   save an untitled project; it points the open project at the new file and leaves the old file and its
   checkpoints where they were. `increment: true` saves as the next free `_vNNN` and never overwrites.
 - Never call `project.save()` in a script (the safety lint refuses it), and do not save to "make a

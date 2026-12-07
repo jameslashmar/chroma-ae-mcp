@@ -29,6 +29,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { projectStateFile } from "../../project-files.js";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { QuarantineBlockedError } from "../../quarantine.js";
@@ -809,9 +810,9 @@ export function schemaAcceptsKey(schema: z.ZodTypeAny, key: string): boolean {
 
 // ---------- store ----------
 
-/** `<project>.deliver.json` next to the .aep. */
+/** `<project folder>/Chroma/MCP/<project>.deliver.json` (or the old one beside the .aep while only that exists). */
 export function deliverPath(projectPath: string): string {
-  return path.join(path.dirname(projectPath), `${path.basename(projectPath, path.extname(projectPath))}.deliver.json`);
+  return projectStateFile(projectPath, ".deliver.json");
 }
 
 // Stores of this server process: an unsaved project has no file, and a file that can't be written still has its runs.
@@ -898,6 +899,7 @@ export function saveStore(projectPath: string, store: Store): { file: string | n
   const file = deliverPath(projectPath);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
     fs.renameSync(tmp, file);
     unsavedStores.delete(projectPath);

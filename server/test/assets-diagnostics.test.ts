@@ -152,6 +152,7 @@ describe("ae_import_assets", () => {
     const dry: any = await assetsTools[0].handler(AeImportAssetsSchema.parse({ dry_run: true, expect: { project_path: project } }), ctx);
     expect(dry.ok).toBe(true);
     expect(dry.to_import).toEqual([]);
+    expect(fs.existsSync(path.join(dir, "Chroma", "MCP", "assets"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "_assets"))).toBe(false);
     const wrong: any = await assetsTools[0].handler(AeImportAssetsSchema.parse({ expect: { project_path: path.join(dir, "Other.aep") } }), ctx);
     expect(wrong.error).toBe("guard");
@@ -161,7 +162,8 @@ describe("ae_import_assets", () => {
     expect(since).not.toBeNull();
     await assetsTools[0].handler(AeImportAssetsSchema.parse({ watch: true, dry_run: true, expect: { project_path: project } }), ctx);
     expect(settings.get().asset_watch.since).toBe(since);
-    expect(fs.existsSync(path.join(dir, "_assets"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "Chroma", "MCP", "assets"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "_assets"))).toBe(false);
     await assetsTools[0].handler(AeImportAssetsSchema.parse({ watch: false, dry_run: true, expect: { project_path: project } }), ctx);
     expect(settings.get().asset_watch).toEqual({ enabled: false, since: null, recursive: true, sequences: true });
   });

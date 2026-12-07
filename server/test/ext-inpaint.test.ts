@@ -878,8 +878,8 @@ describe("ae_inpaint_plate against a fake bridge", () => {
     expect(out.fill.plate_copy).toMatchObject({ copy_id: COPY_ID, removed: true });
     expect(out.fill.notes.join(" ")).toMatch(/16 bpc/);
     expect(out.fill.notes.join(" ")).toMatch(/locked off/);
-    // The still: in '<project> chroma plates/', named after the plate and frame, with the hole filled.
-    const folder = path.join(tmpDirs[0], "shot chroma plates");
+    // The still: in 'Chroma/MCP/<project> plates/', named after the plate and frame, with the hole filled.
+    const folder = path.join(tmpDirs[0], "Chroma", "MCP", "shot plates");
     expect(path.dirname(out.fill.png_path)).toBe(folder);
     expect(path.basename(out.fill.png_path)).toBe("Plate_A_f0_inpaint.png");
     expect(fs.existsSync(out.fill.preview_path)).toBe(true);
@@ -893,7 +893,7 @@ describe("ae_inpaint_plate against a fake bridge", () => {
 
   it("frees the AE queue before the CPU fill and the PNG write", async () => {
     const { ctx } = fakeAe();
-    const folder = path.join(tmpDirs[0], "shot chroma plates");
+    const folder = path.join(tmpDirs[0], "Chroma", "MCP", "shot plates");
     const run = ctx.queue.run.bind(ctx.queue);
     let atLeaseEnd: string[] | null = null;
     let idleAfter = false;

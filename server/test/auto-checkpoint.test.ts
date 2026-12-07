@@ -26,7 +26,7 @@ function project(content = "aep v1") {
   fs.writeFileSync(aep, content);
   const settings = new SettingsStore(path.join(dir, "data", "settings.json"));
   const ctx = { settings } as unknown as ToolContext;
-  return { dir, aep, settings, ctx, checkpointDir: path.join(dir, "_mcp_checkpoints") };
+  return { dir, aep, settings, ctx, checkpointDir: path.join(dir, "Chroma", "MCP", "checkpoints") };
 }
 
 /** Rewrites the project as a save would, with a later mtime. */
@@ -168,7 +168,7 @@ describe("write tools take a checkpoint before they write", () => {
           return { ok: true, result: { ok: true, project_path: aep, comp_id: null, comp_is_valid: true, dirty }, durationMs: 1 };
         }
         if (script.includes("__chromaAe.runUserJsx(")) {
-          const cpDir = path.join(path.dirname(aep), "_mcp_checkpoints");
+          const cpDir = path.join(path.dirname(aep), "Chroma", "MCP", "checkpoints");
           order.push(fs.existsSync(cpDir) && fs.readdirSync(cpDir).length > 0 ? "write (checkpoint on disk)" : "write");
           return { ok: true, result: { done: true }, durationMs: 1 };
         }
@@ -214,11 +214,32 @@ describe("write tools take a checkpoint before they write", () => {
 
     settings.updateAutoCheckpoint({ enabled: true });
     await autoCheckpoint(ctx, { project_path: aep }, "ae_set_property");
-    fs.writeFileSync(path.join(path.dirname(aep), "_mcp_checkpoints", "Shot 010_20261029-101500_before-batch.aep"), "manual");
+    fs.writeFileSync(path.join(path.dirname(aep), "Chroma", "MCP", "checkpoints", "Shot 010_20261029-101500_before-batch.aep"), "manual");
     const list = receiptsTools.find((t) => t.name === "ae_checkpoint_list")!;
     const listed = (await list.handler({ expect: { project_path: aep } }, ctx)) as Record<string, any>;
     const byAuto = Object.fromEntries(listed.checkpoints.map((c: any) => [c.name.includes("_auto-") ? "auto" : "manual", c.auto]));
     expect(byAuto).toEqual({ auto: true, manual: false });
+    expect(listed.checkpoint_dir).toBe(path.join(path.dirname(aep), "Chroma", "MCP", "checkpoints"));
+    expect(listed.older_checkpoint_dir).toBeUndefined();
+  });
+
+  it("ae_checkpoint_list also lists checkpoints in the old _mcp_checkpoints beside the .aep", async () => {
+    const { aep } = project();
+    const { ctx } = fakeAe(aep, false);
+    const older = path.join(path.dirname(aep), "_mcp_checkpoints");
+    fs.mkdirSync(older);
+    fs.writeFileSync(path.join(older, "Shot 010_20261001-090000_auto-ae_set_property.aep"), "old");
+    const then = new Date("2026-10-01T09:00:00Z");
+    fs.utimesSync(path.join(older, "Shot 010_20261001-090000_auto-ae_set_property.aep"), then, then);
+    const list = receiptsTools.find((t) => t.name === "ae_checkpoint_list")!;
+    const before = (await list.handler({ expect: { project_path: aep } }, ctx)) as Record<string, any>;
+    expect(before.checkpoints.map((c: any) => c.path)).toEqual([path.join(older, "Shot 010_20261001-090000_auto-ae_set_property.aep")]);
+    expect(before.older_checkpoint_dir).toBe(older);
+    // A new checkpoint goes to Chroma/MCP, never into the old folder, and both are listed newest first.
+    const made = await autoCheckpoint(ctx, { project_path: aep, dirty: false }, "ae_set_property");
+    expect(path.dirname(made.path!)).toBe(path.join(path.dirname(aep), "Chroma", "MCP", "checkpoints"));
+    const after = (await list.handler({ expect: { project_path: aep } }, ctx)) as Record<string, any>;
+    expect(after.checkpoints.map((c: any) => path.dirname(c.path))).toEqual([path.dirname(made.path!), older]);
   });
 
   it("every tool in AUTO_CHECKPOINT_TOOLS exists", () => {

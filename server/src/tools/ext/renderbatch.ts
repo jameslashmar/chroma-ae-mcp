@@ -5,7 +5,7 @@
  * after another from a frozen copy of the saved project.
  * - ae_render_batch_plan: read-only dry run. Expands the job, checks comp
  *   names are unique, template names exist, outputs don't collide or sit in
- *   _mcp_backups / _mcp_checkpoints, and reports free space.
+ *   the MCP's backups / checkpoints, and reports free space.
  * - ae_render_batch: guards the open project, optionally runs the
  *   delivery preflight, copies the saved .aep into the batch folder and
  *   starts a background runner that renders the items.
@@ -28,7 +28,7 @@
  * The governor, before every item starts: the output volume's free space
  * (PowerShell Get-PSDrive on Windows, df elsewhere; a UNC path is reported
  * "unknown", never "ok"), a file that would be overwritten (recent files are
- * protected, _mcp_backups / _mcp_checkpoints never are written to), and, while
+ * protected, the MCP's backups / checkpoints never are written to), and, while
  * an item runs, a stall detector that only advises ae_aerender_cancel.
  */
 
@@ -37,6 +37,7 @@ import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { insideMcpStore } from "../../project-files.js";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
@@ -141,7 +142,7 @@ const jobFields = {
     .max(50)
     .optional()
     .describe(
-      "Existing Render Queue items to render through aerender -rqindex, each with ALL its output modules (H.264 + ProRes + PNG built with ae_render_queue_edit / _duplicate / _apply_spec) and its own render settings; specs, name_template, extension and time_span do not apply to them (the item holds its output files and time span). Every output file is counted in the overwrite check, and free space is measured on the volume of each item's output modules (output_dir is not used for them). Needs a saved, not dirty project and each item QUEUED with its comp id matching item_comp_id. Item outputs may not sit in _mcp_backups / _mcp_checkpoints."
+      "Existing Render Queue items to render through aerender -rqindex, each with ALL its output modules (H.264 + ProRes + PNG built with ae_render_queue_edit / _duplicate / _apply_spec) and its own render settings; specs, name_template, extension and time_span do not apply to them (the item holds its output files and time span). Every output file is counted in the overwrite check, and free space is measured on the volume of each item's output modules (output_dir is not used for them). Needs a saved, not dirty project and each item QUEUED with its comp id matching item_comp_id. Item outputs may not sit in the MCP's backups or checkpoints."
     ),
   specs: z
     .array(BatchSpecSchema)
@@ -151,7 +152,7 @@ const jobFields = {
     .describe(
       "Render specs: free-form {name, render_settings_template, output_module_template, extension, sequence} objects, not ae_delivery_specs ids (those carry a resize, channels and audio that aerender cannot apply here; pass the installed template an entry names as output_module_template). Every comp is rendered once per spec. Omit for one render per comp with After Effects' default templates (or the comp's queued item); an extension is then required."
     ),
-  output_dir: z.string().min(1).describe("Absolute folder the renders go into (created when missing). Never a folder named _mcp_backups or _mcp_checkpoints."),
+  output_dir: z.string().min(1).describe("Absolute folder the renders go into (created when missing). Never inside the MCP's backups or checkpoints (Chroma/MCP/backups, Chroma/MCP/checkpoints, or the old _mcp_backups and _mcp_checkpoints)."),
   name_template: z
     .string()
     .min(1)
@@ -176,7 +177,7 @@ const policyFields = {
     .enum(["protect_recent", "skip", "overwrite"])
     .optional()
     .describe(
-      "What to do when an output file already exists. 'protect_recent' (default) refuses an item whose file was written in the last protect_recent_minutes and overwrites older ones; 'skip' leaves any existing non-empty file alone and marks the item skipped (a partial file left by this batch's own earlier attempt is not left alone: that item renders again); 'overwrite' always renders. A file in _mcp_backups / _mcp_checkpoints is never written."
+      "What to do when an output file already exists. 'protect_recent' (default) refuses an item whose file was written in the last protect_recent_minutes and overwrites older ones; 'skip' leaves any existing non-empty file alone and marks the item skipped (a partial file left by this batch's own earlier attempt is not left alone: that item renders again); 'overwrite' always renders. A file in the MCP's backups or checkpoints is never written."
     ),
   protect_recent_minutes: z.number().int().min(1).max(100_000).optional().describe("How recent counts as 'recent' for protect_recent. Default 60."),
   min_free_gb: z.number().min(0).max(100_000).optional().describe("Free space (GB) that must remain on the output volume after an item's estimated size. Default 2."),
@@ -627,9 +628,8 @@ export function expandItems(job: JobInput, reads: CompRead[], now: number, queue
 /** Why an output path must never be written, or null. */
 export function protectedReason(outputPath: string, projectPaths: string[] = []): string | null {
   const norm = outputPath.replace(/\\/g, "/").toLowerCase();
-  for (const seg of norm.split("/")) {
-    if (seg === "_mcp_backups" || seg === "_mcp_checkpoints") return `it is inside ${seg}, which holds the MCP's own backups`;
-  }
+  const store = insideMcpStore(outputPath);
+  if (store) return `it is inside ${store}, which holds the MCP's own backups`;
   for (const p of projectPaths) {
     if (p && p !== "<unsaved>" && p.replace(/\\/g, "/").toLowerCase() === norm) return "it is the project file itself";
   }
@@ -1652,7 +1652,7 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
     {
       name: "ae_render_batch_plan",
       description:
-        "Dry run for a render batch. Expands comps x specs into items (comps outer, specs inner), names each output from name_template, and checks (queue_items are existing Render Queue items rendered through aerender -rqindex with all their output modules: each is checked for its comp id, QUEUED status and an output file on every module, the project must be saved and not dirty, and every output file is counted in the collision and overwrite checks, and free space is measured on each queue item's own output volumes): every comp name exists exactly once (aerender selects by name), the template names exist (when the render queue has an item to read them from), no two items write the same file, no output sits in _mcp_backups / _mcp_checkpoints, which outputs already exist and would be protected, and the output volume's free space ('unknown' for a UNC path, never 'ok'). " +
+        "Dry run for a render batch. Expands comps x specs into items (comps outer, specs inner), names each output from name_template, and checks (queue_items are existing Render Queue items rendered through aerender -rqindex with all their output modules: each is checked for its comp id, QUEUED status and an output file on every module, the project must be saved and not dirty, and every output file is counted in the collision and overwrite checks, and free space is measured on each queue item's own output volumes): every comp name exists exactly once (aerender selects by name), the template names exist (when the render queue has an item to read them from), no two items write the same file, no output sits in the MCP's backups or checkpoints, which outputs already exist and would be protected, and the output volume's free space ('unknown' for a UNC path, never 'ok'). " +
         "Changes nothing in After Effects or on disk. Run it before ae_render_batch; valid:false lists what to fix.",
       schema: AeRenderBatchPlanSchema,
       handler: async (args: AeRenderBatchPlanArgs, ctx: ToolContext) => {
@@ -1689,7 +1689,7 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         "Start a render batch: comps x specs (and/or existing Render Queue items from queue_items, each rendered with all its output modules through aerender -rqindex; they need a saved, not dirty project, QUEUED items and matching comp ids, checked when the batch starts) rendered one after another by background aerender processes from a frozen copy of the saved project (so later edits and saves don't leak in), given a share of the CPU (-mfr ON <max_cpu_percent>, default 50, split over the processes that can run at once) and one process at a time (the limit counts every aerender job this server runs; the start gate allows only one aerender at a time, so concurrency above 1 is capped to 1, and each item starts 20 s after the one before it ended and not while that one's After Effects engine is still alive; that gap is in the ETA). " +
         "Also checks the project's image sequences for missing frames (a line in `warnings` and `sequence_check`; the batch still starts; `sequence_check: \"block\"` refuses, also when the check could not finish; \"off\" skips) and reads the GPU (`resource_warnings`: GPU nearly full, or another app such as Cinema 4D running; if present, tell the user before continuing). " +
         "Refuses, changing nothing, when the project has unsaved changes (call ae_save first, or allow_dirty to render the saved file), the plan is invalid (see ae_render_batch_plan), or the delivery preflight finds a blocker (preflight, default true). " +
-        "Before each item the runner checks free space on the output volume, will not overwrite a recently written file (if_output_exists) or write into _mcp_backups / _mcp_checkpoints, and flags an item with no progress for stall_minutes (advice only; cancel with ae_aerender_cancel). " +
+        "Before each item the runner checks free space on the output volume, will not overwrite a recently written file (if_output_exists) or write into the MCP's backups / checkpoints, and flags an item with no progress for stall_minutes (advice only; cancel with ae_aerender_cancel). " +
         "State is kept in batch.json; poll ae_render_batch_status, continue a stopped batch with ae_render_batch_resume. Does not change the After Effects project. " +
         "Not measured yet: whether footage paths resolve from the frozen copy, how far the -mfr cap limits the CPU, and whether aerender overwrites an existing file silently. A comp with a queued render-queue item renders with that item's settings when a spec leaves out its templates, and extra output modules on it are refused. " +
         AGENT_SAFETY_GUIDANCE,

@@ -41,6 +41,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { projectOutputFolder } from "../../project-files.js";
 import type { PNG } from "pngjs";
 import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
@@ -212,14 +213,12 @@ export const BLURRINESS_PER_SIGMA = 2.5;
 export const blurrinessFromSigma = (sigmaPx: number): number => sigmaPx * BLURRINESS_PER_SIGMA;
 export const sigmaFromBlurriness = (blurriness: number): number => blurriness / BLURRINESS_PER_SIGMA;
 
-/** '<project folder>/<project name> chroma plates/', with a trailing separator. Refuses an unsaved project. */
+/** '<project folder>/Chroma/MCP/<project name> plates/', with a trailing separator. Refuses an unsaved project. */
 export function platesFolderFor(projectPath: string): string {
   if (!projectPath || projectPath === "<unsaved>") {
     throw new PlanarError("refused", "The project has not been saved, so there is no folder to put plates next to. Save it first.");
   }
-  const dir = path.dirname(projectPath);
-  const name = path.basename(projectPath, path.extname(projectPath));
-  return path.join(dir, `${name} chroma plates`) + path.sep;
+  return projectOutputFolder(projectPath, "plates");
 }
 
 /** At most `maxRenders` renders and `maxSeconds` per call, so no tool holds the queue for minutes. */

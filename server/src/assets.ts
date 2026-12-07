@@ -2,7 +2,8 @@
  * server/src/assets.ts
  *
  * Asset staging: generated or delivered files (renders, stills, voice-overs)
- * land in a folder next to the project, `<project dir>/_assets/` by default,
+ * land in a folder beside the project, `<project dir>/Chroma/MCP/assets/` by default
+ * (`_assets/` beside the .aep for a project that has only that one, from earlier versions),
  * and are imported into an `_Assets` bin whose subfolders mirror the folder's.
  * This module scans the folder; the import itself runs in AE (assets.jsx).
  */
@@ -11,7 +12,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { missingRanges } from "./seqscan.js";
 
-export const DEFAULT_ASSET_FOLDER = "_assets";
+/** How descriptions name the default asset folder; the path itself is assetFolderFor's. */
+export const DEFAULT_ASSET_FOLDER = "Chroma/MCP/assets";
 export const DEFAULT_ASSET_BIN = "_Assets";
 
 /** What AE imports as footage; anything else in the folder is ignored. */

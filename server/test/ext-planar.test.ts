@@ -368,7 +368,7 @@ describe("helpers other groups share", () => {
 
   it("names the plates folder next to the project and refuses an unsaved one", () => {
     const p = path.join("D:", "jobs", "spot.aep");
-    expect(platesFolderFor(p)).toBe(path.join("D:", "jobs", "spot chroma plates") + path.sep);
+    expect(platesFolderFor(p)).toBe(path.join("D:", "jobs", "Chroma", "MCP", "spot plates") + path.sep);
     expect(() => platesFolderFor("<unsaved>")).toThrow(/not been saved/);
     expect(() => platesFolderFor("")).toThrow();
   });

@@ -8,6 +8,7 @@ import { lintJsxSafety, safetyRefusalMessage } from "../jsx-safety-lint.js";
 import { buildReceipt, type ReceiptMismatch } from "../receipts.js";
 import { QueueWaitError } from "../queue.js";
 import { DEFAULT_SETTINGS } from "../settings.js";
+import { insideMcpStore, mcpRelative, mcpSubfolder } from "../project-files.js";
 import { recordRunJsx } from "../skills.js";
 import { readAfterWrite } from "./read-back.js";
 import { beginInflight, endInflight, noteAfterWrite, noteBeforeWrite, noteProjectRetarget } from "./ext/session.js";
@@ -165,10 +166,8 @@ export function normaliseExpectedValue(expected: unknown, actual: unknown): unkn
 export function saveAsPathProblem(p: string): string | null {
   if (!path.isAbsolute(p)) return `save_as.path must be an absolute path, got "${p}".`;
   if (path.extname(p).toLowerCase() !== ".aep") return `save_as.path must end in .aep, got "${p}".`;
-  const parts = path.normalize(p).split(/[\\/]+/);
-  if (parts.some((seg) => seg.toLowerCase() === "_mcp_backups")) {
-    return "save_as.path cannot be inside a _mcp_backups folder: those hold the server's own backups.";
-  }
+  const store = insideMcpStore(p, ["backups"]);
+  if (store) return `save_as.path cannot be inside ${store}: it holds the server's own backups.`;
   return null;
 }
 
@@ -181,7 +180,7 @@ export const AeSaveSchema = z
       .boolean()
       .optional()
       .describe(
-        "If true (default), the server copies the existing .aep file to <project dir>/_mcp_backups/<name>_<yyyyMMdd-HHmmss>.aep before calling app.project.save(). With save_as, the same copy is made of a file that save_as overwrites."
+        `If true (default), the server copies the existing .aep file to <project dir>/${mcpRelative("backups")}/<name>_<yyyyMMdd-HHmmss>.aep before calling app.project.save(). With save_as, the same copy is made of a file that save_as overwrites.`
       ),
     save_as: z
       .object({
@@ -196,7 +195,7 @@ export const AeSaveSchema = z
       })
       .optional()
       .describe(
-        "Save the open project under a new name (Save As). Works for an untitled project, which a plain save cannot. The open project then points at the new file; the old file, its checkpoints and its _mcp_backups stay with the old path, untouched."
+        "Save the open project under a new name (Save As). Works for an untitled project, which a plain save cannot. The open project then points at the new file; the old file, its checkpoints and its backups stay with the old path, untouched."
       ),
     increment: z
       .boolean()
@@ -370,19 +369,18 @@ export function resetAutoCheckpointMemory(): void {
 }
 
 /**
- * The `_mcp_checkpoints` directory for a project path. If the path is
- * already inside a `_mcp_checkpoints` directory (e.g. the project now open
- * because of an earlier ae_checkpoint_revert, which opens the checkpoint
- * file itself rather than a copy of it), reuses that same directory instead
- * of nesting `_mcp_checkpoints/_mcp_checkpoints/` inside it.
+ * The checkpoints folder for a project path: `<project folder>/Chroma/MCP/checkpoints`.
+ * A project open from a checkpoint (ae_checkpoint_revert opens the checkpoint file
+ * itself, not a copy) or a backup, in the new place or the old `_mcp_checkpoints` /
+ * `_mcp_backups` beside the .aep, belongs to the folder they are kept for, so its
+ * checkpoints go to the same folder instead of nesting inside it.
  */
 export function checkpointDirFor(projectPath: string): string {
-  const dir = path.dirname(projectPath);
-  return path.basename(dir) === "_mcp_checkpoints" ? dir : path.join(dir, "_mcp_checkpoints");
+  return mcpSubfolder(projectPath, "checkpoints");
 }
 
 /**
- * Copies the saved project to `<projectdir>/_mcp_checkpoints/<name>_<stamp>_auto-<tool>.aep`
+ * Copies the saved project to `<projectdir>/Chroma/MCP/checkpoints/<name>_<stamp>_auto-<tool>.aep`
  * before a write, so the write can be undone across sessions with
  * ae_checkpoint_revert. AE can't write its in-memory state to another file
  * without retargeting the project (Save As), so this copies the last save
@@ -817,13 +815,13 @@ export const mutateTools: ToolDefinition<any>[] = [
     name: "ae_save",
     description:
       "Save the current After Effects project (`app.project.save()`). " +
-      "If `backup` is true (default), the server first copies the existing .aep on disk using Node fs to `<project dir>/_mcp_backups/<name>_<yyyyMMdd-HHmmss>.aep`, " +
+      `If \`backup\` is true (default), the server first copies the existing .aep on disk using Node fs to \`<project dir>/${mcpRelative("backups")}/<name>_<yyyyMMdd-HHmmss>.aep\`, ` +
       "and returns both paths and sizes. Never uses save-as for backups so the open project is not retargeted. " +
       "A plain save needs a project that already has a file. " +
       "`save_as: { path, overwrite? }` saves the open project under a new absolute .aep path (Save As), which is the only way to save an untitled project (for example one made by ae_project_session new). " +
       "`increment: true` is Increment and Save: it saves as the next free <name>_vNNN.aep in the same folder (name_v001 -> name_v002, a name with no suffix gets _v002), never overwriting. " +
-      "Both retarget the open project to the new file: the old file stays untouched on disk, and its checkpoints and _mcp_backups stay with the old path. A timed-save policy enabled for the old path is turned off, and the result says so in `policy_disabled`. " +
-      "The folder must exist, the file must not exist unless overwrite is true, and the path cannot be inside a _mcp_backups folder. " +
+      "Both retarget the open project to the new file: the old file stays untouched on disk, and its checkpoints and backups stay with the old path. A timed-save policy enabled for the old path is turned off, and the result says so in `policy_disabled`. " +
+      `The folder must exist, the file must not exist unless overwrite is true, and the path cannot be inside the backups folder (${mcpRelative("backups")}, or the old _mcp_backups beside the .aep). ` +
       "The result is read back in a separate call: the open project's path is the new one, it is not dirty, and the file on disk is non-empty and fresh. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeSaveSchema,
@@ -862,10 +860,9 @@ export const mutateTools: ToolDefinition<any>[] = [
           if (fs.existsSync(actualProjectPath)) {
             beforeSize = fs.statSync(actualProjectPath).size;
             if (doBackup) {
-              const projDir = path.dirname(actualProjectPath);
               const ext = path.extname(actualProjectPath) || ".aep";
               const baseName = path.basename(actualProjectPath, ext);
-              const backupDir = path.join(projDir, "_mcp_backups");
+              const backupDir = mcpSubfolder(actualProjectPath, "backups");
               fs.mkdirSync(backupDir, { recursive: true });
               const stamp = formatBackupTimestamp(new Date());
               backupPath = path.join(backupDir, `${baseName}_${stamp}${ext}`);
@@ -996,7 +993,7 @@ async function saveElsewhere(
   let backupSize: number | null = null;
   if (fs.existsSync(target) && doBackup) {
     const ext = path.extname(target) || ".aep";
-    const backupDir = path.join(path.dirname(target), "_mcp_backups");
+    const backupDir = mcpSubfolder(target, "backups");
     fs.mkdirSync(backupDir, { recursive: true });
     backupPath = path.join(backupDir, `${path.basename(target, ext)}_${formatBackupTimestamp(new Date())}${ext}`);
     fs.copyFileSync(target, backupPath);
@@ -1071,7 +1068,7 @@ async function saveElsewhere(
       `The open project now points at ${target}. ` +
       (oldPath === "<unsaved>"
         ? "It had no file before."
-        : `The old file ${oldPath} is untouched; its checkpoints and _mcp_backups stay with it.`),
+        : `The old file ${oldPath} is untouched; its checkpoints and backups stay with it.`),
     ...sessionFields,
   };
   if (afterRead.failure) {

@@ -103,10 +103,13 @@ describe("AeSaveSchema", () => {
     expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: p }, increment: true })).toThrow(/either save_as or increment/);
   });
 
-  it("refuses a relative path, a wrong extension and a _mcp_backups folder", () => {
+  it("refuses a relative path, a wrong extension and a backups folder (new or old place)", () => {
     expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: "show.aep" } })).toThrow(/absolute/);
     expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: path.join(os.tmpdir(), "show.txt") } })).toThrow(/\.aep/);
     expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: path.join(os.tmpdir(), "_mcp_backups", "show.aep") } })).toThrow(/_mcp_backups/);
+    expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: path.join(os.tmpdir(), "Chroma", "MCP", "backups", "show.aep") } })).toThrow(/Chroma\/MCP\/backups/);
+    // A project's own Chroma/MCP folder is not a backups folder.
+    expect(() => AeSaveSchema.parse({ expect: expectArg, save_as: { path: path.join(os.tmpdir(), "Chroma", "MCP", "show.aep") } })).not.toThrow();
     expect(saveAsPathProblem(path.join(os.tmpdir(), "Show.AEP"))).toBeNull();
   });
 });
@@ -180,7 +183,7 @@ describe("ae_save save_as and increment", () => {
     const out: any = await saveTool.handler(saveTool.schema.parse({ expect: { project_path: aep } }), ctx);
     expect(calls.map((c) => c.fn)).toEqual(["checkGuard", "save", "status"]);
     expect(calls[1].args).toEqual({ expect: { project_path: aep } });
-    expect(out.backup_path).toContain("_mcp_backups");
+    expect(out.backup_path).toContain(path.join("Chroma", "MCP", "backups"));
     expect(out.receipt.matches).toBe(true);
   });
 
@@ -216,7 +219,7 @@ describe("ae_save save_as and increment", () => {
     await expect(saveTool.handler(saveTool.schema.parse({ expect: { project_path: "<unsaved>" }, save_as: { path: target } }), ctx)).rejects.toThrow(/already exists/);
     expect(calls.map((c) => c.fn)).toEqual(["checkGuard"]);
     const out: any = await saveTool.handler(saveTool.schema.parse({ expect: { project_path: "<unsaved>" }, save_as: { path: target, overwrite: true } }), ctx);
-    expect(out.backup_path).toContain("_mcp_backups");
+    expect(out.backup_path).toContain(path.join("Chroma", "MCP", "backups"));
     expect(fs.readFileSync(out.backup_path, "utf8")).toBe("PRECIOUS");
     expect(fs.readFileSync(target, "utf8")).toBe("AEPDATA");
   });
