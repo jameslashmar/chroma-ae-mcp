@@ -2139,7 +2139,14 @@
     var dir = f.parent;
     if (dir && !dir.exists) dir.create();
     c.saveFrameToPng(t, f);
-    return { path: f.fsName, time: t, width: c.width, height: c.height };
+    // At 32 bpc the PNG holds a tenth of each colour channel: the server restores it (tools/frame-depth.ts).
+    var bpc = null;
+    try {
+      bpc = app.project.bitsPerChannel;
+    } catch (eBpc) {
+      bpc = null;
+    }
+    return { path: f.fsName, time: t, width: c.width, height: c.height, bpc: bpc };
   };
 
   // Throws template_not_found when `owner.templates` (a render queue item's or an output module's) lacks
