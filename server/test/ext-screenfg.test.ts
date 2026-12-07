@@ -413,14 +413,15 @@ describe("plain (black-and-white) markers", () => {
 
   it("keeps a marker hidden behind a subject on some frames, and drops a glint whose place shows the clean screen on another", () => {
     // Frames 1-2: the markers. Frame 3: the middle marker under skin, and the top-left one gone: its place is clean green.
+    // The inverse map and the clean plate once, not per pixel (per pixel this test took over a minute).
+    const q = invertH(toFrame)!;
+    const p = plate(false);
     const third = image(w, h, (x, y) => {
-      const q = invertH(toFrame)!;
       const u = q[0] * (x + 0.5) + q[1] * (y + 0.5) + q[2];
       const v = q[3] * (x + 0.5) + q[4] * (y + 0.5) + q[5];
       const ww = q[6] * (x + 0.5) + q[7] * (y + 0.5) + q[8];
       if (Math.hypot(u / ww - 0.5, v / ww - 0.5) < 1.6 * R) return SKIN;
       if (Math.hypot(u / ww - 0.12, v / ww - 0.15) < 1.6 * R) return GREEN;
-      const p = plate(false);
       const i = (y * w + x) * 4;
       return [p.data[i] / 255, p.data[i + 1] / 255, p.data[i + 2] / 255];
     });
