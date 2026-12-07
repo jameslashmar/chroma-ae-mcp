@@ -25567,7 +25567,7 @@ function autostartExtensionIdsFromManifest(xml) {
     if (!hosts.includes("aeft")) continue;
     const startOn = /<StartOn\b[^>]*>([\s\S]*?)<\/StartOn>/i.exec(block);
     if (!startOn) continue;
-    if (/Application(?:Activate|Initiali[sz]ed)/i.test(startOn[1])) ids.push(m[1].trim());
+    if (/Application(?:Activate|Initiali[sz]ed)|\bAppOnline\b/i.test(startOn[1])) ids.push(m[1].trim());
   }
   return ids;
 }
