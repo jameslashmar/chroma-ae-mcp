@@ -78,12 +78,12 @@ async function rpc(ctx: ToolContext, msg: unknown): Promise<any> {
 const fixtureText = (rel: string): string => fs.readFileSync(path.join(FIXTURE, "mcp", "skills", SKILL, rel), "utf8");
 
 describe("modern skills/list", () => {
-  it("lists the five built-ins and the product skill, sorted by name", async () => {
+  it("lists the six built-ins and the product skill, sorted by name", async () => {
     const { ctx } = makeCtx();
     const res = await rpc(ctx, modern(1, "skills/list"));
     const names: string[] = res.result.skills.map((s: any) => s.frontmatter.name);
     const builtin = listMcpSkills().map((s) => s.frontmatter.name);
-    expect(builtin).toHaveLength(5);
+    expect(builtin).toHaveLength(6);
     expect(names).toEqual([...builtin, SKILL].sort());
     expect(names).toContain(SKILL);
     expect(res.result.resultType).toBe("complete");

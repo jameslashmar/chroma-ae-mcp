@@ -1581,6 +1581,23 @@ describe("patchfit.jsx: patchfitInfo", () => {
     const out = s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id }, hide_layers: [{ id: s.plate.id }] });
     expect(out.show).toEqual([]);
     expect(out.hidden.map((l: any) => l.name)).toEqual(["Plate"]);
+    // whether the render switches it off: it is on and has video
+    expect(out.hidden[0]).toMatchObject({ enabled: true, has_video: true });
+    s.plate.enabled = false;
+    expect(s.A.patchfitInfo({ comp_id: s.comp.id, layer: { id: s.patch.id }, hide_layers: [{ id: s.plate.id }] }).hidden[0].enabled).toBe(false);
+  });
+
+  it("without a layer (a run over the comp itself): every layer that is on makes the plate, less hide_layers", () => {
+    const s = scene();
+    const off = s.comp.layers.addSolid([0, 0, 0], "Hidden", 10, 10, 1) as FakeLayer;
+    off.enabled = false;
+    const all = s.A.patchfitInfo({ comp_id: s.comp.id });
+    expect(all.layer).toBeNull();
+    expect(all.show.map((l: any) => l.id).sort()).toEqual([s.plate.id, s.patch.id].sort());
+    const less = s.A.patchfitInfo({ comp_id: s.comp.id, hide_layers: [{ id: s.patch.id }] });
+    expect(less.show.map((l: any) => l.id)).toEqual([s.plate.id]);
+    expect(less.hidden.map((l: any) => l.name)).toEqual(["Patch"]);
+    expect(s.undo.begun).toBe(0);
   });
 });
 

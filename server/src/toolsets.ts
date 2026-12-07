@@ -107,7 +107,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   tracking_patching: {
     blurb: "Tracking, stabilizing, object removal (clean plates, inpaint), patches, screen replacement.",
     tools: [
-      "ae_track_point", "ae_track_multi", "ae_track_read", "ae_track_apply", "ae_track_join", "ae_track_edges", "ae_occluder_matte", "ae_patch_check",
+      "ae_track_point", "ae_track_multi", "ae_track_read", "ae_track_apply", "ae_track_join", "ae_track_edges", "ae_occluder_matte", "ae_segment", "ae_segment_setup", "ae_patch_check",
       "ae_patch_color_match", "ae_patch_grain", "ae_patch_finish", "ae_region_stats", "ae_stabilize",
       "ae_stabilize_roundtrip", "ae_cleanplate_pick", "ae_cleanplate_setup", "ae_inpaint_plate", "ae_photoshop_fill",
       "ae_mask_follow", "ae_garbage_matte", "ae_caf_prep", "ae_screen_corners", "ae_screen_replace", "ae_screen_foreground",
@@ -203,6 +203,8 @@ export const SEARCH_HINTS: Record<string, string> = {
   ae_screen_replace: "replace phone tv monitor screen content corner pin",
   ae_screen_foreground: "hand finger in front of screen keep over insert green screen key light wrap spill",
   ae_occluder_matte: "person walks in front hand over sign occluder foreground matte keep in front difference matte clean plate roto alternative holdout",
+  ae_segment: "segment roto matte sam rotoscope mask object track occluder hand person cut out isolate select subject ml ai",
+  ae_segment_setup: "segment segmentation setup install uninstall remove runtime sam python pytorch torch cuda gpu weights model download helper status",
   ae_track_join: "join merge two tracks reference frames keyframes close-up to wide zoom dolly scale change multiple references",
   ae_photoshop_fill: "photoshop content aware fill clean plate remove sign logo neon letters paint still fill hole inpaint",
   ae_track_edges: "edges outline snap corners refine track drift leaves frame follow screen lifted away exit plate top edge green screen outline per frame",

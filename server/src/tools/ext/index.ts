@@ -40,6 +40,8 @@ import { trackJoinTools } from "./track-join.js";
 import { trackEdgesTools } from "./track-edges.js";
 import { photoshopTools } from "./photoshop.js";
 import { occluderTools } from "./occluder.js";
+import { segmentTools } from "./segment.js";
+import { segmentSetupTools } from "./segment-setup.js";
 import { projectitemsTools } from "./projectitems.js";
 import { projectsettingsTools } from "./projectsettings.js";
 import { viewTools } from "./view.js";
@@ -163,6 +165,8 @@ export const extTools: ToolDefinition<any>[] = [
   ...trackEdgesTools,
   ...photoshopTools,
   ...occluderTools,
+  ...segmentTools,
+  ...segmentSetupTools,
   ...projectitemsTools,
   ...projectsettingsTools,
   ...viewTools,

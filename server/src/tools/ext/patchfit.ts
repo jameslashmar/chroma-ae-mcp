@@ -916,7 +916,8 @@ export interface HostInfo {
      */
     comp_scale?: { x: number; y: number; keyed: boolean; pinned: boolean; pin_scale?: number; pin_keyed?: boolean };
   };
-  hidden: Array<{ index: number; id: number; name: string }>;
+  /** hide_layers as found; enabled and has_video say whether the render switches it off. */
+  hidden: Array<{ index: number; id: number; name: string; enabled?: boolean; has_video?: boolean }>;
   show: Array<{ index: number; id: number }>;
   show_truncated?: boolean;
   total_layers: number;
@@ -1021,12 +1022,15 @@ function projectNotes(info: HostInfo): string[] {
 
 // ---------- the plate session ----------
 
-export interface PlateEnv {
+/** The host's answer for a run with no patch layer (compPlateRun): the comp and the layers that make it. */
+export type CompHostInfo = Omit<HostInfo, "layer"> & { layer: null };
+
+export interface PlateEnv<I = HostInfo> {
   ctx: ToolContext;
   opId: string;
   toolName: string;
   framesDir: string;
-  info: HostInfo;
+  info: I;
   /** The temporary comp with the patch (and `hide_layers`) off. */
   plateId: number;
   budget: ReturnType<typeof createRenderBudget>;
@@ -1076,11 +1080,17 @@ export interface PlateRunSpec<P, T> {
   body: (env: PlateEnv, prep: P) => Promise<T>;
 }
 
-export type PlateRun<P, T> =
+export type PlateRun<P, T, I = HostInfo> =
   | { refused: Record<string, unknown> }
-  | { refused?: undefined; opId: string; info: HostInfo; prep: P; value: T | null; bodyError: string | null; temp: TempComp | null; checkpoint: unknown; receipt: unknown; sessionFields: Record<string, unknown> };
+  | { refused?: undefined; opId: string; info: I; prep: P; value: T | null; bodyError: string | null; temp: TempComp | null; checkpoint: unknown; receipt: unknown; sessionFields: Record<string, unknown> };
 
-export type PlateDone<P, T> = Exclude<PlateRun<P, T>, { refused: Record<string, unknown> }>;
+export type PlateDone<P, T, I = HostInfo> = Exclude<PlateRun<P, T, I>, { refused: Record<string, unknown> }>;
+
+/** compPlateRun: the comp itself rendered, with only `hide` (and the layers prepare names) off. */
+export interface CompPlateRunSpec<P, T> extends Omit<PlateRunSpec<P, T>, "layer" | "prepare" | "body"> {
+  prepare: (opId: string, info: CompHostInfo) => Promise<{ refuse: Record<string, unknown> } | { prep: P; hideIds?: number[] }>;
+  body: (env: PlateEnv<CompHostInfo>, prep: P) => Promise<T>;
+}
 
 /**
  * The guarded flow around a plate copy, in one queue lease: read, prepare,
@@ -1088,21 +1098,41 @@ export type PlateDone<P, T> = Exclude<PlateRun<P, T>, { refused: Record<string, 
  * the body's renders, removal of the copy (another undo group), receipt.
  * Once the copy exists nothing throws: failures go into the receipt and bodyError.
  */
-export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promise<PlateRun<P, T>> {
+export function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>): Promise<PlateRun<P, T>> {
+  return runPlate<HostInfo, P, T>(ctx, spec);
+}
+
+/**
+ * plateRun without a patch layer: the same lease, guard, checkpoint and temporary copy, in which every layer that
+ * is on stays on except `hide` and the ones prepare names (ae_segment renders the shot without its own mattes).
+ */
+export function compPlateRun<P, T>(ctx: ToolContext, spec: CompPlateRunSpec<P, T>): Promise<PlateRun<P, T, CompHostInfo>> {
+  return runPlate<CompHostInfo, P, T>(ctx, spec);
+}
+
+async function runPlate<I extends HostInfo | CompHostInfo, P, T>(
+  ctx: ToolContext,
+  spec: Omit<PlateRunSpec<P, T>, "layer" | "prepare" | "body"> & {
+    layer?: LayerSelector;
+    prepare: (opId: string, info: I) => Promise<{ refuse: Record<string, unknown> } | { prep: P; hideIds?: number[] }>;
+    body: (env: PlateEnv<I>, prep: P) => Promise<T>;
+  }
+): Promise<PlateRun<P, T, I>> {
   ctx.quarantine.assertClear();
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
   const expect: ExpectGuard = { project_path: spec.expect.project_path, comp_id: spec.expect.comp_id ?? spec.compId };
   return queued(ctx, spec.label, opId, async () => {
     ctx.quarantine.assertClear();
-    const info = await hostRead<HostInfo>(ctx, opId, "info", "patchfitInfo", { comp_id: spec.compId, layer: spec.layer, ...(spec.hide ? { hide_layers: spec.hide } : {}) }, spec.toolName);
+    const info = await hostRead<I>(ctx, opId, "info", "patchfitInfo", { comp_id: spec.compId, ...(spec.layer ? { layer: spec.layer } : {}), ...(spec.hide ? { hide_layers: spec.hide } : {}) }, spec.toolName);
     const comp = { id: info.comp.id, name: info.comp.name, width: info.comp.width, height: info.comp.height };
     if (!spec.anyPixelAspect && Number(info.comp.pixel_aspect) > 0 && Math.abs(Number(info.comp.pixel_aspect) - 1) > 1e-6) {
       return { refused: { ok: false, error: "refused", message: `The comp's pixel aspect is ${info.comp.pixel_aspect}, not 1. The patch tools work on square pixels only.`, comp } };
     }
-    if (!info.layer.has_video) return { refused: { ok: false, error: "bad_args", message: `Layer "${info.layer.name}" has no video, so it is not a patch.`, comp } };
+    if (info.layer && !info.layer.has_video) return { refused: { ok: false, error: "bad_args", message: `Layer "${info.layer.name}" has no video, so it is not a patch.`, comp } };
+    const noneOn = info.layer ? "No other layer is on, so there is no plate under the patch to measure." : "No layer with video is on, so there is nothing to render.";
     if (info.show.length === 0) {
-      return { refused: { ok: false, error: "not_found", message: "No other layer is on, so there is no plate under the patch to measure.", comp } };
+      return { refused: { ok: false, error: "not_found", message: noneOn, comp } };
     }
     if (info.show.length > MAX_PLATE_LAYERS || info.show_truncated) {
       return { refused: { ok: false, error: "refused", message: `${info.show.length} layers would make the plate; the temporary copy takes at most ${MAX_PLATE_LAYERS}. Precompose the plate layers first.`, comp } };
@@ -1113,7 +1143,7 @@ export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>)
     if (prepared.hideIds?.length) {
       const drop = new Set(prepared.hideIds);
       info.show = info.show.filter((l) => !drop.has(l.id));
-      if (info.show.length === 0) return { refused: { ok: false, error: "not_found", message: "No other layer is on, so there is no plate under the patch to measure.", comp } };
+      if (info.show.length === 0) return { refused: { ok: false, error: "not_found", message: noneOn, comp } };
     }
 
     const guard = await verifyTargetGuard(ctx, expect, opId);
@@ -1132,7 +1162,7 @@ export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>)
         opId,
         { compId: spec.compId, showLayers: info.show, expect, toolName: spec.toolName, note },
         async (plateId) => {
-          const env: PlateEnv = {
+          const env: PlateEnv<I> = {
             ctx,
             opId,
             toolName: spec.toolName,
@@ -1181,7 +1211,7 @@ export async function plateRun<P, T>(ctx: ToolContext, spec: PlateRunSpec<P, T>)
 }
 
 /** What every plate-run result carries about the temporary comp and the write behind it. */
-export function plateTail<P, T>(run: PlateDone<P, T>): Record<string, unknown> {
+export function plateTail<P, T, I extends { comp: { pixel_aspect: number } } = HostInfo>(run: PlateDone<P, T, I>): Record<string, unknown> {
   const pa = Number(run.info?.comp?.pixel_aspect);
   return {
     ...(pa > 0 && Math.abs(pa - 1) > 1e-6 ? { pixel_aspect_note: `The comp's pixels are ${pa} times as wide as tall: sizes (grain, blur, ring and mask widths) are measured and set in comp pixels, so across they cover ${pa} times as much of the picture.` } : {}),
@@ -1205,7 +1235,7 @@ async function compLease<T>(ctx: ToolContext, toolName: string, label: string, c
 }
 
 /** The region's track, resolved inside the lease and saved so a continued call uses the same one. */
-export async function resolveTrack(ctx: ToolContext, opId: string, info: HostInfo, track: unknown, refTime: number): Promise<PlanarTrack | null> {
+export async function resolveTrack(ctx: ToolContext, opId: string, info: Pick<HostInfo, "comp">, track: unknown, refTime: number): Promise<PlanarTrack | null> {
   if (track === undefined || track === null) return null;
   // A stored track is read, never written back here: the re-based copy below is a copy.
   const src = { ...(track as Record<string, unknown>), ref_time: refTime } as Parameters<typeof resolveTrackSource>[3];
