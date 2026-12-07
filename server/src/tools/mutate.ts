@@ -87,7 +87,8 @@ export const AeSetPropertySchema = z
       .describe(
         "Static value to set on the property (when not keyframed; on a keyframed property it sets a key at the comp's current time). " +
           "Numbers for a one-dimensional property, [x, y] / [x, y, z] arrays for the others, [r, g, b] or [r, g, b, a] (0-1) for a colour: the count and the property's min/max are checked before anything changes. " +
-          "Source Text takes a string or { text, font (PostScript name), fontSize, fillColor }. " +
+          "Source Text takes a string or { text, font (PostScript name), fontSize, fillColor, justification }, justification being 'left', 'center', 'right', 'full_left', 'full_center', 'full_right' or 'full'; " +
+          "the other TextDocument enum fields (fontCapsOption, fontBaselineOption, autoKernType, lineJoinType, direction, ...) also go by the names ae_get_layer_props reads back, and an unknown name is refused with the list. " +
           "A mask or shape path (ADBE Mask Shape, ADBE Vector Shape) takes { vertices: [[x, y], ...], inTangents?: [[x, y], ...], outTangents?: [[x, y], ...], closed?: boolean } (missing tangents are zeros; every path key needs the same vertex count; ae_path_write keeps feather points and can change the vertex count). " +
           "A marker is written as a keyframe: keyframes: [{ time, value: { comment, duration?, chapter?, url?, frameTarget?, cuePointName?, label?, protectedRegion?, params? } }]."
       ),
@@ -609,7 +610,7 @@ export const mutateTools: ToolDefinition<any>[] = [
     name: "ae_set_property",
     description:
       "Mutate a layer property's value, keyframes, or expression within one undo group, guarded by `expect`, and verified by a separate read-back evalScript receipt. " +
-      "Everything that can fail is checked before the undo group opens: the value's dimension count and the property's min/max, a path value's shape, a marker written as a plain value, separated dimensions (write the X/Y followers), a font that is not installed (refused with near matches unless allow_substitute), and path keys with different vertex counts. " +
+      "Everything that can fail is checked before the undo group opens: the value's dimension count and the property's min/max, a path value's shape, a marker written as a plain value, separated dimensions (write the X/Y followers), a font that is not installed (refused with near matches unless allow_substitute), a Source Text enum name (justification and the like) it does not know, and path keys with different vertex counts. " +
       "For paths use { vertices, inTangents?, outTangents?, closed? } (see `value`); for markers use keyframes. " +
       "An expression is evaluated once in the read-back: `expression_error` carries After Effects' message and a non-empty one is a receipt mismatch, and so is an assigned expression that reads back as switched off, even with no error text. `expression_enabled` switches an expression on or off. " +
       "Read what a property accepts first with ae_get_layer_props meta: true (value type, units, min, max, separation, dropdown items). " +
