@@ -73,28 +73,104 @@ export function fillMask(img: { width: number; height: number; data: Uint8Array 
       if (hs.sat >= a.colour.min_saturation && dh <= a.colour.hue_deg) sel[i] = 1;
     }
   }
-  // Grown by a disc of grow_px (a distance pass would do; a box then a disc test is plenty at these sizes).
+  // Grown by a disc of grow_px (an exact distance transform, see growSelection).
   const g = Math.round(a.grow_px);
   const mask = new Uint8Array(w * h);
   let px = 0;
   if (g === 0) {
     for (let i = 0; i < w * h; i++) if (sel[i]) mask[i] = 255;
   } else {
-    const offs: Array<[number, number]> = [];
-    for (let dy = -g; dy <= g; dy++) for (let dx = -g; dx <= g; dx++) if (dx * dx + dy * dy <= g * g) offs.push([dx, dy]);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (!sel[y * w + x]) continue;
-        for (const [dx, dy] of offs) {
-          const X = x + dx;
-          const Y = y + dy;
-          if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255;
-        }
-      }
-    }
+    const grown = growSelection(sel, w, h, g);
+    for (let i = 0; i < w * h; i++) if (grown[i]) mask[i] = 255;
   }
   for (let i = 0; i < w * h; i++) if (mask[i]) px++;
   return { mask, px };
+}
+
+/**
+ * `sel` grown by a disc of radius g: a pixel is on when a selected pixel lies within Euclidean distance g (dx*dx+dy*dy <= g*g),
+ * the same set as stamping a disc of offsets on every selected pixel, but in O(w*h) by the exact squared distance transform
+ * of Felzenszwalb and Huttenlocher (two separable 1-D passes), not O(selected * g^2) on Node's event loop.
+ */
+export function growSelection(sel: Uint8Array, w: number, h: number, g: number): Uint8Array {
+  const INF = 1e20;
+  const d = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) d[i] = sel[i] ? 0 : INF;
+  const n = Math.max(w, h);
+  const f = new Float64Array(n);
+  const out1 = new Float64Array(n);
+  const v = new Int32Array(n);
+  const z = new Float64Array(n + 1);
+  const pass = (len: number) => {
+    let k = 0;
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s: number;
+      for (;;) {
+        const p = v[k];
+        s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
+        if (s <= z[k] && k > 0) k--;
+        else break;
+      }
+      if (s <= z[k]) {
+        // k is 0 and the new parabola is below the first everywhere: it replaces it.
+        v[0] = q;
+        z[0] = -INF;
+        z[1] = INF;
+        continue;
+      }
+      k++;
+      v[k] = q;
+      z[k] = s;
+      z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) {
+      while (z[k + 1] < q) k++;
+      out1[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = d[y * w + x];
+    pass(h);
+    for (let y = 0; y < h; y++) d[y * w + x] = out1[y];
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = d[y * w + x];
+    pass(w);
+    for (let x = 0; x < w; x++) d[y * w + x] = out1[x];
+  }
+  const out = new Uint8Array(w * h);
+  const r2g = g * g;
+  for (let i = 0; i < w * h; i++) if (d[i] <= r2g) out[i] = 1;
+  return out;
+}
+
+/**
+ * Makes sure the still's current bytes are kept beside it, and returns the path. '<name>.before_fill.png' when free or
+ * already holding exactly these bytes; else '<name>.before_fill-2.png', '-3'... A backup is created exclusively ('wx') and
+ * never overwritten: a still re-rendered at the same path keeps its new original, a user's own file of that name is left.
+ */
+export function backUpStill(file: string): string {
+  const bytes = fs.readFileSync(file);
+  const base = file.replace(/\.png$/i, "");
+  for (let n = 1; n < 10_000; n++) {
+    const cand = n === 1 ? `${base}.before_fill.png` : `${base}.before_fill-${n}.png`;
+    try {
+      fs.writeFileSync(cand, bytes, { flag: "wx" });
+      return cand;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    try {
+      if (fs.readFileSync(cand).equals(bytes)) return cand;
+    } catch {
+      // unreadable (a directory?): try the next name
+    }
+  }
+  throw new Error("too many .before_fill backups beside the still");
 }
 
 /**
@@ -258,9 +334,8 @@ async function photoshopFill(_ctx: ToolContext, args: AePhotoshopFillArgs): Prom
     if (!done || !done.ok || !fs.existsSync(outPath)) {
       return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
     }
-    // The original kept beside it (once: a second fill keeps the first original), then the filled one over it.
-    const backup = file.replace(/\.png$/i, ".before_fill.png");
-    if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
+    // The still's current bytes kept beside it (never over an existing backup), then the filled one over it.
+    const backup = backUpStill(file);
     fs.copyFileSync(outPath, file);
     return {
       ok: true,

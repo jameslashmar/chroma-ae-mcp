@@ -240,6 +240,7 @@
   }
 
   var PROBE_PREFIX = "_chroma_import_probe_";
+  var PROBE_MARK = "Chroma AE MCP: ae_occluder_matte import probe";
 
   // args: { file, expect }. Imports a ramp PNG into a temporary comp of its size (one undo group), so the server
   // can render it and see what AE's colour management does to an imported PNG. occluderProbeEnd removes both.
@@ -249,11 +250,30 @@
     if (!f.exists) fail("not_found", "The probe image is not on disk: " + args.file);
     var made = null;
     A.withUndo("Chroma AE MCP: import probe", function () {
+      // A probe an earlier call left (the server died between Begin and End): exactly these two names, and only when
+      // they carry no comment or the tool's own mark.
+      for (var n = app.project.numItems; n >= 1; n--) {
+        var old = null;
+        try {
+          old = app.project.item(n);
+        } catch (eOld) {
+          old = null;
+        }
+        if (!old) continue;
+        var oc = commentOf(old);
+        if ((old.name === PROBE_PREFIX + "comp" || old.name === PROBE_PREFIX + "image") && (oc === "" || oc === PROBE_MARK)) {
+          try {
+            old.remove();
+          } catch (eRm) {}
+        }
+      }
       var item = app.project.importFile(new ImportOptions(f));
       item.name = PROBE_PREFIX + "image";
+      setComment(item, PROBE_MARK);
       var comp = null;
       try {
         comp = app.project.items.addComp(PROBE_PREFIX + "comp", item.width, item.height, 1, 1 / 24, 24);
+        setComment(comp, PROBE_MARK);
         comp.layers.add(item);
       } catch (e) {
         try {

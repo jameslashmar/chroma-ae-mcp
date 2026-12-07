@@ -15,6 +15,7 @@ import {
   cleanLook,
   cropFrame,
   frameToRef,
+  freshFolder,
   occluderFolderName,
   occluderMismatches,
   occluderTools,
@@ -599,6 +600,11 @@ describe("ae_occluder_matte", () => {
     expect(occluderFolderName("Side. ")).toBe("Side");
     expect(occluderFolderName('a/b\\c:d*e?f"g<h>i|j\u0001')).toBe("a_b_c_d_e_f_g_h_i_j_");
     expect(occluderFolderName("..")).toBeNull();
+    // Cut to 80 characters, and a Windows device name is given a '_': both would fail at mkdir after the measuring.
+    expect(occluderFolderName("x".repeat(200))).toBe("x".repeat(80));
+    expect(occluderFolderName("CON")).toBe("_CON");
+    expect(occluderFolderName("nul")).toBe("_nul");
+    expect(() => freshFolder(plates, "CON")).toThrow(/not a usable folder name/);
     const out = (await tool.handler(argsFor(proj, { name: "Side.", end: 0.5, sample_every: 1 }), fakeAe(proj).ctx)) as Out;
     expect(out.ok).toBe(true);
     expect(out.sequence_folder).toBe(path.join(plates, "Side"));
@@ -1078,6 +1084,21 @@ describe("occluder.jsx", () => {
     expect(s.comp.stack.map((l: FakeLayer) => l.name)).toEqual(names);
     expect(s.project.all.map((it: any) => it.name)).toEqual(items);
     expect(s.A.occluderRead({ comp_id: s.comp.id, name: "W" }).fg.matte_layer_id).toBe(s.comp.stack[1].id);
+  });
+
+  it("a probe left by a call that died before End is removed by the next Begin; an item that only shares the name with another comment is kept", () => {
+    const s = scene();
+    const ramp = path.join(tmp("probe"), "ramp.png");
+    fs.writeFileSync(ramp, "x");
+    const first = s.A.occluderProbeBegin({ file: ramp, expect: { project_path: "<unsaved>" } });
+    const mine = s.project.addComp("_chroma_import_probe_comp", 8, 8, 1) as FakeComp;
+    (mine as any).comment = "the user's own";
+    const second = s.A.occluderProbeBegin({ file: ramp, expect: { project_path: "<unsaved>" } });
+    expect(s.project.itemByID(first.comp_id)).toBeFalsy();
+    expect(s.project.itemByID(first.item_id)).toBeFalsy();
+    expect(s.project.itemByID(mine.id)).toBeTruthy();
+    expect(s.project.itemByID(second.comp_id)).toBeTruthy();
+    expect(s.project.all.filter((it: any) => it.name === "_chroma_import_probe_image")).toHaveLength(1);
   });
 
   it("the import probe makes a comp of the image's size and removes only its own items", () => {

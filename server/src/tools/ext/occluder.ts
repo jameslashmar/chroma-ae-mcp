@@ -23,6 +23,7 @@ import { RegionShapeSchema } from "./patchcheck.js";
 import { applyH, invertH, type Mat3, type PlanarTrack } from "./planar-math.js";
 import { PlanarError, platesFolderFor, TrackSourceSchema } from "./planar.js";
 import { PNG } from "pngjs";
+import { sanitizeCompName } from "./frame-save.js";
 import { encodePng, type RgbaImage } from "./png-utils.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
@@ -508,11 +509,15 @@ export function cleanLookSamples(times: number[], track: PlanarTrack | null, eve
 /**
  * The name a base name gives the sequence folder and its files: path separators, characters Windows refuses and
  * control characters made '_', trailing dots and spaces dropped (Windows drops them: 'Side.' and 'Side' would be one
- * folder). Null when only dots and spaces are left: '.' is the plates folder itself and '..' the one above it.
+ * folder). Null when only dots and spaces are left: '.' is the plates folder itself and '..' the one above it. Cut to
+ * 80 characters and a Windows device name given a '_' in front (sanitizeCompName), so the folder can be made: checked
+ * before the measuring starts, not when the first frame is written.
  */
 export function occluderFolderName(name: string): string | null {
   const s = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/, "");
-  return /^[. ]*$/.test(s) ? null : s;
+  if (/^[. ]*$/.test(s)) return null;
+  // The same sanitiser as the saved frames' names: at most 80 characters, no Windows device name (CON, NUL, COM1...).
+  return sanitizeCompName(s);
 }
 
 /**
@@ -521,6 +526,7 @@ export function occluderFolderName(name: string): string | null {
  * folder stays as it is, and the layers and checkpoints that point at it keep their frames.
  */
 export function freshFolder(parent: string, base: string): string {
+  if (sanitizeCompName(base) !== base) throw new PlanarError("bad_args", `"${base}" is not a usable folder name (too long, or a Windows device name): pass another name.`);
   fs.mkdirSync(parent, { recursive: true });
   const home = path.resolve(parent);
   for (let k = 1; k <= 9999; k++) {
@@ -1060,7 +1066,11 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
       return { dir, files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref.region.reduce((a, b) => a + b, 0), envelope: !!envelope };
     },
   });
-  if (run.refused) return run.refused;
+  if (run.refused) {
+    // A refusal after the body wrote frames still takes back this call's own files (nothing imported them).
+    if (own.dir) removeOwnRun(own.dir, own.files);
+    return run.refused;
+  }
   const tail = plateTail(run);
   const value = run.value;
   if (!value || "stopped" in value) {

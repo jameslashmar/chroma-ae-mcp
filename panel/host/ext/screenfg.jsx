@@ -136,16 +136,31 @@
     }
   }
 
+  // Whether the tool may take x away: it carries the tool's mark, or (a layer or item made before the mark existed) no
+  // comment at all and the exact name looked for, inside the tool's own KEY comp. Anything with another comment is the
+  // user's own and is left.
+  function madeByTool(x) {
+    if (marked(x)) return true;
+    try {
+      var c = x.comment;
+      return c === undefined || c === null || String(c) === "";
+    } catch (e) {
+      return false;
+    }
+  }
+
   // Removes the MARKERS layer from the KEY comp (and the paint on its plate), and its sequence when nothing else uses it.
+  // A layer of that name that carries someone else's comment is not the tool's: nothing is removed.
   function dropMarkers(keyComp, name) {
+    var l = markersLayerOf(keyComp, name);
+    if (l && !madeByTool(l)) return false;
     var paint = markersPaintOf(keyInnerOf(keyComp), name);
     if (paint) paint.remove();
-    var l = markersLayerOf(keyComp, name);
     if (!l) return !!paint;
     var src = l.source;
     l.remove();
     try {
-      if (src && src instanceof FootageItem && src.usedIn.length === 0) src.remove();
+      if (src && src instanceof FootageItem && src.usedIn.length === 0 && madeByTool(src)) src.remove();
     } catch (eR) {}
     return true;
   }
@@ -1307,32 +1322,69 @@
     if (!paint && mode === null) fail("refused", "This AE has no Silhouette Alpha blending mode.");
     if (inner.locked) fail("refused", "The KEY comp's plate is locked; unlock it first.");
     return A.withUndo("ae_screen_foreground: markers", function () {
-      var replaced = dropMarkers(parts.key_comp, name);
+      // The new sequence and layer are built first, under a working name; the old ones go only once these exist, so a
+      // throw while importing or laying the new one leaves the old hold-out as it was.
       var io = new ImportOptions(first);
       io.sequence = true;
       io.forceAlphabetical = true;
-      var seq = app.project.importFile(io);
+      var seq = null;
+      var l = null;
+      var e = null;
       try {
-        seq.mainSource.conformFrameRate = pm.fps;
-      } catch (eFr) {}
-      try {
-        seq.mainSource.alphaMode = AlphaMode.STRAIGHT;
-      } catch (eAm) {}
-      try {
-        if (isNum(pm.pixel_aspect) && pm.pixel_aspect > 0) seq.pixelAspect = pm.pixel_aspect;
-      } catch (ePa) {}
-      seq.name = name + " markers hold-out";
-      try {
-        seq.parentFolder = parts.key_comp.parentFolder;
-      } catch (eF) {}
-      var l = parts.key_comp.layers.add(seq);
+        seq = app.project.importFile(io);
+        mark(seq);
+        try {
+          seq.mainSource.conformFrameRate = pm.fps;
+        } catch (eFr) {}
+        try {
+          seq.mainSource.alphaMode = AlphaMode.STRAIGHT;
+        } catch (eAm) {}
+        try {
+          if (isNum(pm.pixel_aspect) && pm.pixel_aspect > 0) seq.pixelAspect = pm.pixel_aspect;
+        } catch (ePa) {}
+        seq.name = name + " markers hold-out";
+        try {
+          seq.parentFolder = parts.key_comp.parentFolder;
+        } catch (eF) {}
+        l = parts.key_comp.layers.add(seq);
+        mark(l);
+        l.name = name + SUFFIX.markers + " (new)";
+        l.startTime = pm.start;
+        l.moveToBeginning();
+        if (paint) {
+          l.enabled = false;
+          e = addEffect(inner, CALC);
+          e.name = name + SUFFIX.markers_paint + " (new)";
+        } else {
+          l.blendingMode = mode;
+        }
+      } catch (eBuild) {
+        try {
+          if (e) e.remove();
+        } catch (eE) {}
+        try {
+          if (l) l.remove();
+        } catch (eL) {}
+        try {
+          if (seq) seq.remove();
+        } catch (eS) {}
+        throw eBuild;
+      }
+      var replaced = dropMarkers(parts.key_comp, name);
+      // The new layer and paint again by id and by name: removing the old ones may have moved them.
+      var newId = l.id;
+      for (var q = 1; q <= parts.key_comp.numLayers; q++) {
+        if (parts.key_comp.layer(q).id === newId) l = parts.key_comp.layer(q);
+      }
       l.name = name + SUFFIX.markers;
-      l.startTime = pm.start;
       l.moveToBeginning();
       var how = "cut";
       if (paint) {
-        l.enabled = false;
-        var e = addEffect(inner, CALC);
+        var fx = fxOf(inner);
+        e = null;
+        for (var w = 1; w <= fx.numProperties; w++) {
+          if (fx.property(w).matchName === CALC && fx.property(w).name === name + SUFFIX.markers_paint + " (new)") e = fx.property(w);
+        }
         e.name = name + SUFFIX.markers_paint;
         param(e, CALC_LAYER, "Calculations").setValue(l.index);
         param(e, CALC_OPACITY, "Calculations").setValue(1);
@@ -1340,8 +1392,6 @@
         var kl = lastEffect(inner, KEYLIGHT);
         if (kl) markersPaintOf(inner, name).moveTo(kl.propertyIndex);
         how = "paint";
-      } else {
-        l.blendingMode = mode;
       }
       return { mode: how, replaced: replaced, layer: { index: l.index, id: l.id, name: l.name }, sequence: { id: seq.id, name: seq.name, duration: seq.duration, frame_rate: seq.frameRate } };
     });

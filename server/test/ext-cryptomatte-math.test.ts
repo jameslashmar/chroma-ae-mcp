@@ -273,3 +273,39 @@ describe("the effect's custom data and the preset", () => {
     expect(CRYPTO_OUTPUT).toEqual({ colors: 1, matted_colors: 2, matted_rgba: 3, matte_only: 4 });
   });
 });
+
+describe("sidecar manifest confinement", () => {
+  const withSidecar = (sidecar: string) =>
+    parseExrHeader(exrHeader([{ layers: [{ key: "bbbbbbb", name: "CryptoMaterial", sidecar }] }]));
+  const mkdir = () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-crypto-sc-"));
+    tmpDirs.push(d);
+    return d;
+  };
+  it("refuses a sidecar path that leaves the EXR's folder, without reading it", () => {
+    const dir = mkdir();
+    const read: string[] = [];
+    for (const sc of ["../../x.json", path.resolve(dir, "..", "elsewhere.json"), "sub/../../up.json"]) {
+      const [l] = cryptomatteLayers(withSidecar(sc), path.join(dir, "a.exr"), (p) => (read.push(p), "{}"));
+      expect(l.manifest).toBeNull();
+      expect(l.manifest_error).toMatch(/leaves the EXR's folder/);
+    }
+    expect(read).toEqual([]);
+  });
+  it("reads a sidecar inside the folder, refuses a directory, and never quotes the file in its error", () => {
+    const dir = mkdir();
+    fs.writeFileSync(path.join(dir, "ok.json"), JSON.stringify({ steel: "1" }));
+    fs.writeFileSync(path.join(dir, "secret.json"), "SECRET-PASSWORD-123 not json");
+    fs.mkdirSync(path.join(dir, "adir"));
+    const exr = path.join(dir, "a.exr");
+    expect(cryptomatteLayers(withSidecar("ok.json"), exr)[0].manifest).toEqual({ steel: "1" });
+    const bad = cryptomatteLayers(withSidecar("secret.json"), exr)[0];
+    expect(bad.manifest_error).toBeTruthy();
+    expect(bad.manifest_error).not.toContain("SECRET");
+    expect(cryptomatteLayers(withSidecar("adir"), exr)[0].manifest_error).toMatch(/not a regular file/);
+  });
+  it("a manifest in the header that is not JSON does not quote itself either", () => {
+    const h = parseExrHeader(exrHeader([{ layers: [{ key: "ccccccc", name: "CryptoAsset", manifest: "TOPSECRET{" }] }]));
+    expect(cryptomatteLayers(h, null)[0].manifest_error).not.toContain("TOPSECRET");
+  });
+});

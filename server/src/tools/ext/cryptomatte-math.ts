@@ -187,7 +187,13 @@ function stringAttr(p: ExrPart, key: string): string | null {
 }
 
 function parseManifest(text: string): Record<string, string> {
-  const obj = JSON.parse(text) as unknown;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    // JSON.parse's message quotes a piece of the text: the file is untrusted, so none of it is echoed.
+    throw new Error("the manifest is not valid JSON");
+  }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("the manifest is not a JSON object");
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
@@ -196,8 +202,34 @@ function parseManifest(text: string): Record<string, string> {
   return out;
 }
 
-/** The Cryptomatte layers of an EXR header; a sidecar manifest is read next to `exrPath`. */
-export function cryptomatteLayers(header: ExrHeader, exrPath: string | null, readFile: (p: string) => string = (p) => fs.readFileSync(p, "utf8")): CryptoLayer[] {
+/** The largest sidecar manifest read (a real one is a few MB at most). */
+export const MAX_SIDECAR_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Reads a sidecar manifest: a regular file (not a device or a FIFO, which could hang the read) no larger than
+ * MAX_SIDECAR_BYTES, and, after symlinks, still inside `dir`. The errors never quote the file.
+ */
+function readSidecar(file: string, dir: string): string {
+  const real = fs.realpathSync(file);
+  if (!isInside(fs.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
+  const st = fs.statSync(real);
+  if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
+  if (st.size > MAX_SIDECAR_BYTES) throw new Error(`the sidecar manifest is larger than ${MAX_SIDECAR_BYTES / (1024 * 1024)} MB`);
+  return fs.readFileSync(real, "utf8");
+}
+
+/** Whether `p` is `dir` itself or below it (both absolute). */
+function isInside(dir: string, p: string): boolean {
+  const rel = path.relative(dir, p);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * The Cryptomatte layers of an EXR header; a sidecar manifest is read next to `exrPath`. The sidecar's name comes
+ * from the header, which is untrusted: it must stay inside the EXR's folder. `readFile` is for tests (it is given the
+ * confined path); the default also checks the file is regular, small and not a symlink out of the folder.
+ */
+export function cryptomatteLayers(header: ExrHeader, exrPath: string | null, readFile?: (p: string) => string): CryptoLayer[] {
   const out: CryptoLayer[] = [];
   for (const part of header.parts) {
     const keys = new Set<string>();
@@ -229,8 +261,11 @@ export function cryptomatteLayers(header: ExrHeader, exrPath: string | null, rea
           layer.manifest = parseManifest(inHeader);
           layer.manifest_source = "header";
         } else if (sidecar && exrPath) {
-          layer.sidecar = path.resolve(path.dirname(exrPath), sidecar);
-          layer.manifest = parseManifest(readFile(layer.sidecar));
+          const dir = path.resolve(path.dirname(exrPath));
+          const target = path.resolve(dir, sidecar);
+          if (!isInside(dir, target)) throw new Error("the sidecar manifest's path leaves the EXR's folder: not read");
+          layer.sidecar = target;
+          layer.manifest = parseManifest(readFile ? readFile(target) : readSidecar(target, dir));
           layer.manifest_source = "sidecar";
         }
       } catch (e) {
@@ -327,6 +362,10 @@ export function resolveNames(all: string[], select: string[], exclude: string[] 
 }
 
 /**
+ * OPEN QUESTION (not changed on purpose): the plug-in's tokenizer could not be checked, so how it reads a backslash
+ * inside a quoted name is unknown. Only a quote is escaped here (and a trailing backslash goes in as an id literal);
+ * a backslash elsewhere in a name is passed through as written. Do not "fix" the escaping without testing the plug-in.
+ *
  * The plug-in's selection text: every name in double quotes (a quote in a name escaped), joined by ", ". A name
  * that ends in a backslash would escape its own closing quote: the plug-in's tokenizer then throws and the whole
  * selection comes out empty. Such a name goes in as the plug-in's id literal, <8 hex digits> (what its picker writes
