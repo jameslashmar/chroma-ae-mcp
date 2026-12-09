@@ -693,8 +693,8 @@
     {
       "tool": "ae_dialog",
       "check": "list and respond on a real AE 2027 dialog on macOS (Project Settings opened by hand)",
-      "result": "n/a",
-      "notes": "not run: an ExtendScript alert sent through AppleScript did not show; covered by unit tests with a fake System Events"
+      "result": "pass",
+      "notes": "ae_dialogs listed Project Settings (modal AXDialog, Cancel and OK) in 2.6 s and left the main window out; ae_dialog_respond refused without user_instruction (not caused by our op), then pressed Cancel with it; the dialog closed and the next list was empty (0.5 s)"
     }
   ],
   "explainedFailures": {
