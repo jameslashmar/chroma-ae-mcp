@@ -158,8 +158,10 @@ function topLevel(proc) {
 // dialog, and reading its text walked every panel: a minute or more, over the
 // server's 15 s limit (measured on 27.0.1, 2026-12-09). The main window is the
 // largest top-level element, not modal, titled after the project or as wide as
-// the screen (the menu bar's width). -1 when there is none (a real dialog that
-// happens to be the only element stays a dialog).
+// the screen (the menu bar's width). Unsaved changes add " *" to the title
+// ("Shot.aep *", "Untitled Project *"; measured on 27.0.1), which is dropped
+// first. -1 when there is none (a real dialog that happens to be the only
+// element stays a dialog).
 function mainWindowIndex(proc, wins) {
   var screenW = 0;
   var all = safe(function () { return proc.uiElements(); }, []);
@@ -182,7 +184,7 @@ function mainWindowIndex(proc, wins) {
   if (best < 0) return -1;
   var el = wins[best];
   if (attr(el, "AXModal") === true || String(attr(el, "AXRole") || "") === "AXSheet") return -1;
-  var title = String(safe(function () { return el.name(); }, "") || attr(el, "AXTitle") || "");
+  var title = String(safe(function () { return el.name(); }, "") || attr(el, "AXTitle") || "").replace(/\s*\*\s*$/, "");
   var size = safe(function () { return el.size(); }, [0, 0]);
   var projectTitle = title === "Untitled Project" || /\.aepx?$/i.test(title);
   var wide = screenW > 0 && (Number(size[0]) || 0) >= 0.8 * screenW;

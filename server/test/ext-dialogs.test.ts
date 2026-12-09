@@ -1678,6 +1678,17 @@ describe("ae-dialogs-mac.js list (JXA run with a fake System Events)", () => {
     expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Projet sans titre", size: [1728, 1079] }), menuBar()]).dialogs).toEqual([]);
   });
 
+  it("unsaved changes (\" *\" after the title) do not turn a main window narrower than the screen into a dialog", () => {
+    for (const title of ["Smoke.aep *", "Smoke.aepx *", "Untitled Project *"]) {
+      const reads = { n: 0 };
+      const main = el("AXLayoutArea", { subrole: "AXDialog", title, size: [1200, 800], kids: panels(), reads });
+      expect(list([main, menuBar()]).dialogs, title).toEqual([]);
+      expect(reads.n, title).toBe(0);
+    }
+    // The marker alone proves nothing: a dialog whose title ends in one is still listed.
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Composition Settings *", size: [700, 600] }), menuBar()]).dialogs).toHaveLength(1);
+  });
+
   it("a real dialog next to the main window is listed: modal, or a smaller AXDialog", () => {
     const main = el("AXLayoutArea", { subrole: "AXDialog", title: "Untitled Project", size: [1728, 1079], kids: panels() });
     const prompt = el("AXLayoutArea", { subrole: "AXDialog", modal: true, title: "After Effects", size: [420, 160], kids: [el("AXButton", { title: "OK" })] });
