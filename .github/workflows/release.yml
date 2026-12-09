@@ -1,0 +1,195 @@
+name: Release
+
+# Builds, signs and publishes a release: Actions > Release > Run workflow, on main, with the
+# tag (vX.Y.Z), or `gh workflow run release.yml --ref main -f tag=vX.Y.Z`.
+# Steps, and what to check before approving: docs/DEVELOP.md, "Releasing".
+#
+# Why it is built this way:
+# - It runs from main only, and pushing a tag starts nothing. The Sign job uses the
+#   `release` environment, whose secrets (the ZXP certificate and its password) GitHub gives
+#   only to runs from main, and only after a required reviewer approves the run. main changes
+#   only through reviewed pull requests, so the code that handles the certificate has always
+#   been reviewed.
+# - The release commit is the pushed tag's commit, or main's latest commit when the tag
+#   doesn't exist yet (Publish then makes it). Either way it must be on main.
+# - dry_run builds and signs with the real certificate and keeps the ZXP as a run artifact;
+#   nothing is tagged or published.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release: vX.Y.Z (push it first to have a signed tag, or the workflow makes it on main's latest commit)"
+        required: true
+        type: string
+      dry_run:
+        description: "Dry run: build and sign only, publish nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - name: From main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Start the release from main (this run is on $GITHUB_REF)."
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Tag, version, notes and CI
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=("$TAG" --main "$GITHUB_SHA" --wait 30)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/release-check.mjs "${args[@]}"
+
+  sign:
+    name: Sign
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The release commit, which is what gets packaged...
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+
+      # ...and the release tooling from main, this run's commit (an older release commit
+      # may not have it).
+      - uses: actions/checkout@v7
+        with:
+          path: release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: ZXPSignCmd (Adobe's, pinned and hash-checked)
+        run: |
+          $exe = ./release-tools/scripts/get-zxpsigncmd.ps1 -OutFile (Join-Path $env:RUNNER_TEMP 'ZXPSignCmd.exe')
+          "CHROMA_ZXPSIGNCMD=$exe" >> $env:GITHUB_ENV
+
+      - name: Certificate
+        env:
+          ZXP_CERT_P12_BASE64: ${{ secrets.ZXP_CERT_P12_BASE64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ZXP_CERT_P12_BASE64)) { throw 'The release environment has no ZXP_CERT_P12_BASE64 secret (docs/DEVELOP.md, "The release environment").' }
+          $p12 = Join-Path $env:RUNNER_TEMP 'zxp-cert.p12'
+          [System.IO.File]::WriteAllBytes($p12, [Convert]::FromBase64String($env:ZXP_CERT_P12_BASE64))
+          "CHROMA_ZXP_CERT=$p12" >> $env:GITHUB_ENV
+
+      - name: Package, sign and verify
+        env:
+          CHROMA_ZXP_CERT_PASSWORD: ${{ secrets.ZXP_CERT_PASSWORD }}
+        run: ./scripts/package.ps1
+
+      - name: Remove the certificate
+        if: always()
+        run: Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'zxp-cert.p12') -Force -ErrorAction Ignore
+
+      - name: SHA256
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          $zxp = "dist/chroma-ae-mcp-$env:VERSION.zxp"
+          if (-not (Test-Path -LiteralPath $zxp)) { throw "$zxp was not made" }
+          $hash = (Get-FileHash -LiteralPath $zxp -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$zxp.sha256", "$hash  chroma-ae-mcp-$env:VERSION.zxp`n")
+          "**ZXP SHA256:** ``$hash``" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zxp
+          path: |
+            dist/chroma-ae-mcp-${{ needs.check.outputs.version }}.zxp
+            dist/chroma-ae-mcp-${{ needs.check.outputs.version }}.zxp.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish
+    needs: [check, sign]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      # main, this run's commit, for the release notes.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: docs/releases
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: zxp
+          path: out
+
+      - name: Hash matches what Sign made
+        working-directory: out
+        run: sha256sum -c ./*.sha256
+
+      # Anyone can check where the ZXP came from: gh attestation verify <zxp> -R <this repo>
+      - uses: actions/attest@v4
+        with:
+          subject-path: out/*.zxp
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA: ${{ needs.check.outputs.sha }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          zxp="out/chroma-ae-mcp-$VERSION.zxp"
+          hash=$(cut -d' ' -f1 "$zxp.sha256")
+          { cat "docs/releases/$VERSION.md"; printf '\n**ZXP SHA256:** `%s`\n' "$hash"; } > notes.md
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "$zxp" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+            --notes-file notes.md --target "$SHA" "${flags[@]}"
+          # The tag must name the commit that was signed (someone could have pushed it meanwhile).
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::$TAG names $tagged, but $SHA was signed. Delete the release and the tag, then run the workflow again."
+            exit 1
+          fi
+          echo "Published: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" | tee -a "$GITHUB_STEP_SUMMARY"
