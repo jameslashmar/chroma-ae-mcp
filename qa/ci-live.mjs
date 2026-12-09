@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pickAeAppMac } from "./ae-app.mjs";
 import { createClient } from "./client.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,11 +101,22 @@ async function waitForListening(offset, seconds) {
 // file was loaded, or PlayerDebugMode is off; or a Node without the global WebSocket), restart
 // AE on macOS instead. Only with a clean project: quitting over unsaved changes would open AE's
 // save prompt.
-async function restartAeMac() {
+async function restartAeMac(aeVersion) {
   const client = createClient();
   const dirty = await client.eval("app.project ? app.project.dirty : false", { label: "ci-live: dirty check" });
   if (dirty === true) throw new Error("The open project has unsaved changes; not quitting After Effects over them. Save or close it, then run again.");
-  const app = aeExe ?? "Adobe After Effects 2026";
+  // The After Effects that serves the panel, not a fixed year: on a Mac with 2026 and 2027 the wrong one would restart.
+  let app = aeExe;
+  if (!app) {
+    const ps = spawnSync("ps", ["-axo", "command="], { encoding: "utf8" });
+    let installed = [];
+    try {
+      installed = fs.readdirSync("/Applications");
+    } catch {
+      // no /Applications listing: the running process decides
+    }
+    app = pickAeAppMac({ psLines: String(ps.stdout ?? "").split("\n"), aeVersion, installed });
+  }
   console.log("macOS: the service cannot be reloaded through its debug port here, so restarting After Effects to load this checkout.");
   spawnSync("osascript", ["-e", `tell application ${JSON.stringify(path.basename(app, ".app"))} to quit`], { stdio: "inherit" });
   const until = Date.now() + 180_000;
@@ -125,7 +137,7 @@ async function debugPortOpen() {
 async function reloadService() {
   const canReload = typeof WebSocket === "function" && (await debugPortOpen());
   if (!canReload) {
-    if (process.platform === "darwin") return restartAeMac();
+    if (process.platform === "darwin") return restartAeMac(health?.aeVersion);
     if (typeof WebSocket !== "function") throw new Error(`Node ${process.version} has no global WebSocket; run this with Node 22.`);
     throw new Error("The service has no debug port 8097 (PlayerDebugMode off, or the panel's .debug file missing?)");
   }

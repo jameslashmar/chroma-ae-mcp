@@ -677,7 +677,7 @@ function decide(facts) {
   if (interactive && supported && supported.length === 0) {
     return result(f, "only_unsupported_ae", false,
       prefix + interactive.map(describeProc).join(" and ") + " is running, but the panel needs After Effects 2025 or newer (the extension manifest accepts host versions 25.0 and up), so it does not appear there.",
-      ["Start After Effects 2025, 2026 or Beta."]);
+      ["Start After Effects 2025 or newer (2025, 2026, 2027 or Beta)."]);
   }
   const running = interactive && interactive.length ? interactive.map(describeProc).join(" and ") + (interactive.length === 1 ? " is" : " are") + " running" : "After Effects may be running";
   const dbg = f.debug_mode;

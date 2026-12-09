@@ -106,7 +106,7 @@ describe("decide: one case per code, each message carries its fix", () => {
       code: "only_unsupported_ae",
       facts: { processes: { interactive: [proc("2024", 4040)], engines: [] } },
       says: /After Effects 2024 \(pid 4040\) is running, but the panel needs After Effects 2025 or newer/,
-      fixSays: /2025, 2026 or Beta/,
+      fixSays: /2025 or newer \(2025, 2026, 2027 or Beta\)/,
     },
     {
       code: "debug_mode_off",
