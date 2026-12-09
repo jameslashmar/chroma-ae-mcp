@@ -153,6 +153,44 @@ function topLevel(proc) {
   return out;
 }
 
+// After Effects 2027 on macOS reports its own main window as an AXLayoutArea
+// with subrole AXDialog (not modal), so the subrole alone listed it as a
+// dialog, and reading its text walked every panel: a minute or more, over the
+// server's 15 s limit (measured on 27.0.1, 2026-12-09). The main window is the
+// largest top-level element, not modal, titled after the project or as wide as
+// the screen (the menu bar's width). Unsaved changes add " *" to the title
+// ("Shot.aep *", "Untitled Project *"; measured on 27.0.1), which is dropped
+// first. -1 when there is none (a real dialog that happens to be the only
+// element stays a dialog).
+function mainWindowIndex(proc, wins) {
+  var screenW = 0;
+  var all = safe(function () { return proc.uiElements(); }, []);
+  for (var k = 0; k < all.length; k++) {
+    if (String(attr(all[k], "AXRole") || "") === "AXMenuBar") {
+      var ms = safe(function () { return all[k].size(); }, [0, 0]);
+      screenW = Number(ms[0]) || 0;
+    }
+  }
+  var best = -1;
+  var bestArea = 0;
+  for (var i = 0; i < wins.length; i++) {
+    var sz = safe(function () { return wins[i].size(); }, [0, 0]);
+    var area = (Number(sz[0]) || 0) * (Number(sz[1]) || 0);
+    if (area > bestArea) {
+      bestArea = area;
+      best = i;
+    }
+  }
+  if (best < 0) return -1;
+  var el = wins[best];
+  if (attr(el, "AXModal") === true || String(attr(el, "AXRole") || "") === "AXSheet") return -1;
+  var title = String(safe(function () { return el.name(); }, "") || attr(el, "AXTitle") || "").replace(/\s*\*\s*$/, "");
+  var size = safe(function () { return el.size(); }, [0, 0]);
+  var projectTitle = title === "Untitled Project" || /\.aepx?$/i.test(title);
+  var wide = screenW > 0 && (Number(size[0]) || 0) >= 0.8 * screenW;
+  return projectTitle || wide ? best : -1;
+}
+
 function elementFor(proc, handle) {
   var wi = Math.floor(handle / 100);
   var si = handle % 100;
@@ -174,8 +212,10 @@ function run(argv) {
       if (!proc) return JSON.stringify({ ok: true, ae_pid: null, dialogs: [] });
       var out = [];
       var wins = topLevel(proc);
+      var mainIdx = mainWindowIndex(proc, wins);
       for (var i = 0; i < wins.length; i++) {
-        var d = describe(wins[i], (i + 1) * 100);
+        // AE's own main window is not a dialog; its sheets (a save prompt) still are.
+        var d = i === mainIdx ? null : describe(wins[i], (i + 1) * 100);
         if (d) out.push(d);
         var sheets = safe(function () { return wins[i].sheets(); }, []);
         for (var j = 0; j < sheets.length && j < 99; j++) {

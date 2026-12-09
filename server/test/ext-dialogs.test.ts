@@ -1637,6 +1637,72 @@ describe("ae-dialogs-mac.js respond (JXA run with a fake System Events)", () => 
   });
 });
 
+describe("ae-dialogs-mac.js list (JXA run with a fake System Events)", () => {
+  const scriptPath = path.resolve(__dirname, "../../panel/tools/ae-dialogs-mac.js");
+  /** An element with its own size and title; `reads` counts how often its children were asked for. */
+  function el(role: string, o: { title?: string; subrole?: string; modal?: boolean; size?: [number, number]; kids?: any[]; reads?: { n: number } } = {}): any {
+    const attrs: Record<string, unknown> = { AXRole: role, AXSubrole: o.subrole ?? "", AXModal: o.modal ?? false, AXTitle: o.title ?? "", AXDescription: "" };
+    return {
+      attributes: { byName: (n: string) => ({ value: () => attrs[n] ?? null }) },
+      name: () => o.title ?? "",
+      title: () => o.title ?? "",
+      uiElements: () => {
+        if (o.reads) o.reads.n++;
+        return o.kids ?? [];
+      },
+      sheets: () => [],
+      position: () => [0, 0],
+      size: () => o.size ?? [300, 120],
+      enabled: () => true,
+      value: () => "",
+    };
+  }
+  function list(top: any[]) {
+    const proc = { uiElements: () => top, windows: () => top.filter((t) => t.attributes.byName("AXRole").value() !== "AXMenuBar"), unixId: () => 501 };
+    const se = { applicationProcesses: { whose: () => () => [proc] } };
+    const ctx = vm.createContext({ Application: () => se, delay: () => {}, argv: ["list"], out: "" });
+    vm.runInContext(`${fs.readFileSync(scriptPath, "utf8")}\nout = run(argv);`, ctx);
+    return JSON.parse(ctx.out as string);
+  }
+  const menuBar = () => el("AXMenuBar", { size: [1728, 33] });
+  const panels = () => Array.from({ length: 30 }, () => el("AXStaticText", { title: "panel text" }));
+
+  it("AE 2027's main window (an AXDialog that is not modal) is not listed, and its panels are never read", () => {
+    const reads = { n: 0 };
+    const main = el("AXLayoutArea", { subrole: "AXDialog", title: "Untitled Project", size: [1728, 1079], kids: panels(), reads });
+    const res = list([main, menuBar()]);
+    expect(res).toMatchObject({ ok: true, dialogs: [] });
+    expect(reads.n).toBe(0);
+    // Saved projects show their file name; another language's untitled name is caught by the width.
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Smoke.aep", size: [1200, 800] }), menuBar()]).dialogs).toEqual([]);
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Projet sans titre", size: [1728, 1079] }), menuBar()]).dialogs).toEqual([]);
+  });
+
+  it("unsaved changes (\" *\" after the title) do not turn a main window narrower than the screen into a dialog", () => {
+    for (const title of ["Smoke.aep *", "Smoke.aepx *", "Untitled Project *"]) {
+      const reads = { n: 0 };
+      const main = el("AXLayoutArea", { subrole: "AXDialog", title, size: [1200, 800], kids: panels(), reads });
+      expect(list([main, menuBar()]).dialogs, title).toEqual([]);
+      expect(reads.n, title).toBe(0);
+    }
+    // The marker alone proves nothing: a dialog whose title ends in one is still listed.
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Composition Settings *", size: [700, 600] }), menuBar()]).dialogs).toHaveLength(1);
+  });
+
+  it("a real dialog next to the main window is listed: modal, or a smaller AXDialog", () => {
+    const main = el("AXLayoutArea", { subrole: "AXDialog", title: "Untitled Project", size: [1728, 1079], kids: panels() });
+    const prompt = el("AXLayoutArea", { subrole: "AXDialog", modal: true, title: "After Effects", size: [420, 160], kids: [el("AXButton", { title: "OK" })] });
+    const settings = el("AXLayoutArea", { subrole: "AXDialog", title: "Project Settings", size: [640, 520] });
+    const res = list([main, prompt, settings, menuBar()]);
+    expect(res.dialogs.map((d: any) => [d.handle, d.title])).toEqual([[200, "After Effects"], [300, "Project Settings"]]);
+  });
+
+  it("a lone dialog is still a dialog: modal, or not titled like a project and narrower than the screen", () => {
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", modal: true, title: "Untitled Project", size: [1728, 1079] }), menuBar()]).dialogs).toHaveLength(1);
+    expect(list([el("AXLayoutArea", { subrole: "AXDialog", title: "Composition Settings", size: [700, 600] }), menuBar()]).dialogs).toHaveLength(1);
+  });
+});
+
 describe.skipIf(process.platform !== "win32")("ae-dialogs.ps1 (parsed only, never run)", () => {
   const script = locateDialogsPs1Script() as string;
 
