@@ -16,10 +16,36 @@ node qa/smoke-mcp.mjs --dir <a fresh /_work/qa/ folder>           # live: most t
 
 ## Releasing
 
-1. Bump `VERSION`, and to the same number `version` in `server/package.json` and `server/package-lock.json`, `SERVER_VERSION` in `server/src/mcp-rpc.ts` and the versions in `panel/CSXS/manifest.xml`. Then run `npm run bundle` in `server/` and commit `panel/client/mcp-bundle.cjs` with the bump: the panel's MCP is that bundle, which carries its own copy of `SERVER_VERSION`, and `package.ps1` ships it as it is, so without a rebuild the release reports the old version and CI's bundle check fails. `test/version.test.ts` fails until all of them match; a dev install reads the checked-in manifest.
-2. Put `ZXPSignCmd.exe` in `build/` (gitignored). Copies live in `AFX-VoxMark/build/` and `AFX_Gulp/builds/signing/win/`.
-3. Run `op-sa op run --env-file scripts/release.env -- pwsh -NoProfile -File scripts/package.ps1`. It stages the panel, stamps the version, signs, verifies and prints the SHA256. The certificate passphrase is in 1Password: Release Signing / "Chroma AE MCP ZXP cert".
-4. Tag `vX.Y.Z` on the build commit, then create the GitHub release with the `.zxp` and its SHA256.
+The Release workflow (`.github/workflows/release.yml`) builds, signs and publishes a release on GitHub, so anyone with write access can release. Jay approves each run before the certificate is used.
+
+1. **Bump the version in a pull request.** Bump `VERSION`, and to the same number `version` in `server/package.json` and `server/package-lock.json`, `SERVER_VERSION` in `server/src/mcp-rpc.ts` and the versions in `panel/CSXS/manifest.xml`. Then run `npm run bundle` in `server/` and commit `panel/client/mcp-bundle.cjs` with the bump: the panel's MCP is that bundle, which carries its own copy of `SERVER_VERSION`, and `package.ps1` ships it as it is, so without a rebuild the release reports the old version and CI's bundle check fails. `test/version.test.ts` fails until all of them match; a dev install reads the checked-in manifest. Update the release line at the top of `README.md` too.
+2. **Write the release notes** in `docs/releases/X.Y.Z.md`, in the same pull request or a later one: Markdown as it should appear on the release page, with no title (the release is titled `vX.Y.Z`) and no SHA256 line (the workflow adds it). `docs/releases/0.10.0.md` is an example. The workflow reads the notes from `main`, so they can still be corrected after the version bump is merged.
+3. **Merge, and let CI finish on `main`** for the merge commit. To check the release can go out, run `git fetch origin`, then `node scripts/release-check.mjs vX.Y.Z`. The workflow runs the same check first.
+4. **Tag, if you want the tag signed.** Tag the merge commit and push the tag: `git tag -s vX.Y.Z -m "chroma-ae-mcp X.Y.Z" <commit>`, then `git push origin vX.Y.Z`. Without a pushed tag, the workflow makes an unsigned tag on `main`'s latest commit. Pushing a tag doesn't start anything.
+5. **Start the release:** Actions > Release > Run workflow, with branch `main` and the tag `vX.Y.Z`, or `gh workflow run release.yml --ref main -f tag=vX.Y.Z`. The **Check** job refuses the release if any of these fails:
+   - the commit is on `main`;
+   - `VERSION` matches the tag;
+   - the release notes are there;
+   - the tag has no release yet;
+   - CI passed on the commit. Check waits up to 30 minutes for it.
+6. **Approve (Jay).** GitHub asks the `release` environment's reviewer to approve the **Sign** job: use Review deployments on the run page or the GitHub app. Approve only a run that was started on `main` and whose Check job passed.
+   - **Sign** runs on a Windows runner. It fetches Adobe's ZXPSignCmd (`scripts/get-zxpsigncmd.ps1`: a pinned build, checked against its SHA256), then `scripts/package.ps1` stages, stamps, signs and verifies the ZXP.
+   - **Publish** creates the release with the ZXP, the notes and the SHA256 line, plus a build provenance attestation. Anyone can check it with `gh attestation verify chroma-ae-mcp-X.Y.Z.zxp -R jameslashmar/chroma-ae-mcp`.
+7. **Check the release page:** the downloaded ZXP's SHA256 matches the line in the notes.
+
+**Dry run.** Tick "Dry run" (or pass `-f dry_run=true`) to build and sign with the real certificate without tagging or publishing. The ZXP is kept as the run's `zxp` artifact for 30 days. Use it after changing the workflow, the packaging or the certificate. Check only warns about the notes, an existing release and CI.
+
+**Signing locally.** Use this for a hotfix from an older tag (the workflow releases only commits on `main`) or when GitHub Actions is down:
+1. Fetch ZXPSignCmd into `build/`: `pwsh -NoProfile -File scripts/get-zxpsigncmd.ps1`.
+2. Run `op-sa op run --env-file scripts/release.env -- pwsh -NoProfile -File scripts/package.ps1`. It stages the panel, stamps the version, signs, verifies and prints the SHA256. The certificate password is in 1Password: Release Signing / "Chroma AE MCP ZXP cert".
+3. Tag `vX.Y.Z` on the build commit.
+4. Create the GitHub release with the `.zxp`. End its notes with the line `` **ZXP SHA256:** `<hash>` ``.
+
+### The release environment
+
+The `release` environment (Settings > Environments) holds two secrets: the certificate (`ZXP_CERT_P12_BASE64`, the `.p12` in base64) and its password (`ZXP_CERT_PASSWORD`). It hands them only to runs from `main` (its deployment branch rule), after a required reviewer approves the run. `main` changes only through reviewed pull requests, so unreviewed code never sees the certificate. Keep it that way: if `main` stopped requiring a review, anyone with write access could merge a workflow that copies the certificate.
+
+To replace the certificate or its password, run `op-sa op run --env-file scripts/release.env -- pwsh -NoProfile -File scripts/set-release-secrets.ps1`. If the environment is missing, the script creates it first: `main` only, with the person running the script as the reviewer.
 
 ## QA
 

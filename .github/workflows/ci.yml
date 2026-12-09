@@ -128,8 +128,9 @@ jobs:
   cep-node:
     # AE 26's CEP panels run Node v17.7.2 (measured 2026-10-27 over the panel's
     # debug port). The MCP server runs inside the panel, so its bundle must work there.
+    # It doesn't wait for `test`: the experimental macOS leg is often cancelled without a
+    # runner, and a cancelled leg skipped this required check (and blocked releases).
     name: Panel MCP on AE's CEP Node (17.7.2)
-    needs: test
     runs-on: windows-latest
     defaults:
       run:
@@ -145,3 +146,33 @@ jobs:
         run: |
           node --version
           node scripts/check-bundle.cjs
+
+  package:
+    # Packages and signs the panel the way a release does (release.yml), with a throwaway
+    # certificate instead of Chroma's: a change that breaks packaging fails here, not on
+    # release day. scripts/release-check.mjs requires this job on the release commit.
+    name: Package ZXP (throwaway certificate)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: ZXPSignCmd (Adobe's, pinned and hash-checked)
+        run: |
+          $exe = ./scripts/get-zxpsigncmd.ps1 -OutFile (Join-Path $env:RUNNER_TEMP 'ZXPSignCmd.exe')
+          "CHROMA_ZXPSIGNCMD=$exe" >> $env:GITHUB_ENV
+
+      - name: Throwaway self-signed certificate
+        run: |
+          $pass = [guid]::NewGuid().ToString('N')
+          $p12 = Join-Path $env:RUNNER_TEMP 'throwaway.p12'
+          & $env:CHROMA_ZXPSIGNCMD -selfSignedCert GB London Chroma 'CI throwaway' $pass $p12
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $p12)) { throw 'ZXPSignCmd could not make a certificate' }
+          "CHROMA_ZXP_CERT=$p12" >> $env:GITHUB_ENV
+          "CHROMA_ZXP_CERT_PASSWORD=$pass" >> $env:GITHUB_ENV
+
+      - name: Package, sign and verify
+        run: ./scripts/package.ps1
