@@ -128,8 +128,9 @@ jobs:
   cep-node:
     # AE 26's CEP panels run Node v17.7.2 (measured 2026-10-27 over the panel's
     # debug port). The MCP server runs inside the panel, so its bundle must work there.
+    # It doesn't wait for `test`: the experimental macOS leg is often cancelled without a
+    # runner, and a cancelled leg skipped this required check (and blocked releases).
     name: Panel MCP on AE's CEP Node (17.7.2)
-    needs: test
     runs-on: windows-latest
     defaults:
       run:
