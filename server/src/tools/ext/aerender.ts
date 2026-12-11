@@ -7,7 +7,7 @@ import { z } from "zod";
 import { adjustOutputPath, catalogFor, entryFor } from "./render-formats.js";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
-import { defaultDataDir } from "../../quarantine.js";
+import { runtimeDataDir } from "../../instance.js";
 import { QueueWaitError } from "../../queue.js";
 import {
   AGENT_SAFETY_GUIDANCE,
@@ -148,7 +148,8 @@ export type SpawnLike = (
 ) => childProcess.ChildProcess;
 
 export function defaultRendersDir(): string {
-  return path.join(defaultDataDir(), "renders");
+  // In a fleet instance the job registry is its own (instances/<id>/renders); read at call time.
+  return path.join(runtimeDataDir(), "renders");
 }
 
 export function defaultAerenderJobsFilePath(): string {

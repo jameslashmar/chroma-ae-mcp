@@ -90,7 +90,15 @@ export interface PopupDeps {
   log?: (level: string, msg: string) => void;
   /** How long a question about a popup waits for the user (default 10 minutes; the popup stays either way). */
   askWaitMs?: number;
+  /** A hidden fleet instance: nobody is at this After Effects, so no popup is "left to the user"; each is reported as needing an answer. */
+  headless?: boolean;
 }
+
+/** Headless: what the agent does with an open popup (nobody is at After Effects to click it). */
+export const HEADLESS_POPUP_ASK =
+  "Nobody is at this After Effects (hidden fleet instance), so an open popup stays open until you answer it: ask the user in the chat which button (a question block, with its buttons as the options; never in the Chroma panel), then press their pick with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button).";
+export const HEADLESS_POPUP_ONLY_IN_AE =
+  "Buttons marked only_in_after_effects cannot be pressed by anyone here (nobody is at this After Effects): tell the user, and if the popup blocks the work offer to restart this instance with ae_fleet (action restart).";
 
 const KEEP_CLOSED_MS = 30 * 60 * 1000;
 /** A popup with no button read that closes within this time was a progress window ("Saving project"): never reported. */
@@ -298,6 +306,11 @@ export class PopupCenter {
       void p.finally(() => this.pending.delete(p));
       return;
     }
+    if (d.caused_by_op === null && this.deps.headless === true) {
+      // Nobody is at a hidden instance: reported to the agent, which asks the user in the chat.
+      if (buttons.length > 0) this.deps.log?.("info", `After Effects popup "${rec.title || "untitled"}" (no Chroma call raised it; nobody is at this hidden instance): ${said}`);
+      return;
+    }
     if (d.caused_by_op === null) {
       // Not ours: the user's own work, or another script or plug-in. Left to the user; nobody is asked.
       if (buttons.length > 0) this.deps.log?.("info", `After Effects popup "${rec.title || "untitled"}" (no Chroma call raised it; left to you): ${said}`);
@@ -453,7 +466,21 @@ export class PopupCenter {
       }
     }
     const next: string[] = ["Tell the user in a line what each After Effects popup said and what was pressed."];
-    if (out.open) {
+    if (out.open && this.deps.headless === true) {
+      const readable = out.open.filter((o) => !(o as { unreadable?: boolean }).unreadable);
+      if (readable.length) {
+        next.push(
+          readable.some((o) => (o as { asked_in?: string[] }).asked_in)
+            ? "An open popup is being asked about in the client's own question UI: wait for the user's answer there."
+            : HEADLESS_POPUP_ASK
+        );
+      }
+      if (out.open.some((o) => (o as { unreadable?: boolean }).unreadable)) {
+        next.push("A popup marked unreadable is open in After Effects but none of its buttons could be read (it may only be a progress window): nothing was pressed. Call ae_dialogs to read it (its screenshot shows it), tell the user what it says, and ask them which button; if it is only progress, wait.");
+      }
+      const onlyInAe = out.open.some((o) => ((o as { buttons?: Array<{ only_in_after_effects?: boolean }> }).buttons ?? []).some((b) => b.only_in_after_effects));
+      if (onlyInAe) next.push(HEADLESS_POPUP_ONLY_IN_AE);
+    } else if (out.open) {
       const oursAll = out.open.filter((o) => (o as { caused_by_us?: boolean }).caused_by_us);
       // An unreadable popup of ours gets the unreadable advice below only: there is no button to ask about yet.
       const ours = oursAll.filter((o) => !(o as { unreadable?: boolean }).unreadable);

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defaultDataDir } from "./quarantine.js";
+import { instanceId } from "./instance.js";
 
 export interface AutoCheckpointSettings {
   /** Copy the saved .aep before every write tool. */
@@ -217,8 +218,15 @@ export class SettingsStore {
   private seenMtimeMs: number | null = null;
   private loadErrorText: string | null = null;
 
-  constructor(filePath: string = defaultSettingsFilePath()) {
+  /**
+   * A fleet instance (see instance.ts) shares this file with the person's own After Effects, so its asset_watch lives
+   * in memory only: never read from the file, never written to it (the file keeps whatever asset_watch it has).
+   */
+  private readonly assetWatchInMemory: boolean;
+
+  constructor(filePath: string = defaultSettingsFilePath(), opts: { assetWatchInMemory?: boolean } = {}) {
     this.filePath = filePath;
+    this.assetWatchInMemory = opts.assetWatchInMemory ?? instanceId() !== null;
     this.loadFromDisk();
   }
 
@@ -343,8 +351,10 @@ export class SettingsStore {
    */
   private loadFromDisk(): void {
     this.seenMtimeMs = this.mtimeOnDisk();
+    const memoryAssetWatch = this.assetWatchInMemory ? { ...this.settings.asset_watch } : null;
     if (!fs.existsSync(this.filePath)) {
       this.settings = cloneDefaults();
+      if (memoryAssetWatch) this.settings.asset_watch = memoryAssetWatch;
       this.loadErrorText = null;
       return;
     }
@@ -394,6 +404,7 @@ export class SettingsStore {
       if (isSegmentModel(sg.model)) next.segment.model = sg.model;
       if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
     }
+    if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
     this.settings = next;
     this.loadErrorText = null;
   }
@@ -403,7 +414,19 @@ export class SettingsStore {
     if (this.loadErrorText !== null) return;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const tmpFile = `${this.filePath}.tmp-${process.pid}`;
-    fs.writeFileSync(tmpFile, JSON.stringify(this.settings, null, 2), { encoding: "utf8", mode: 0o600 });
+    let toWrite: Record<string, unknown> = this.settings as unknown as Record<string, unknown>;
+    if (this.assetWatchInMemory) {
+      // Leave the file's own asset_watch as it is (the person's After Effects owns it).
+      toWrite = { ...toWrite };
+      delete toWrite.asset_watch;
+      try {
+        const onDisk = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as { asset_watch?: unknown } | null;
+        if (onDisk && typeof onDisk === "object" && onDisk.asset_watch !== undefined) toWrite.asset_watch = onDisk.asset_watch;
+      } catch {
+        // No file yet: nothing to keep.
+      }
+    }
+    fs.writeFileSync(tmpFile, JSON.stringify(toWrite, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmpFile, this.filePath);
     this.seenMtimeMs = this.mtimeOnDisk();
   }
