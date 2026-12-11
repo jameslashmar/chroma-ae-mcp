@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HEADLESS_ENV, HEADLESS_NOTE, INSTANCE_ENV, INSTANCES_DIR, PORT_ENV, instanceId, isHeadless, runtimeDataDir } from "../src/instance.js";
 import { createPanelMcp } from "../src/panel-entry.js";
+import { defaultDataDir } from "../src/quarantine.js";
 import { jobDir, jobsDir, pruneJobs, workerLogPath } from "../src/segment/paths.js";
 import { SettingsStore } from "../src/settings.js";
 import type { ToolContext } from "../src/tools/common.js";
@@ -36,12 +37,14 @@ const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fleet-state-"));
-  for (const k of [INSTANCE_ENV, HEADLESS_ENV, PORT_ENV, "LOCALAPPDATA"]) saved[k] = process.env[k];
+  for (const k of [INSTANCE_ENV, HEADLESS_ENV, PORT_ENV, "LOCALAPPDATA", "HOME"]) saved[k] = process.env[k];
   delete process.env[INSTANCE_ENV];
   delete process.env[HEADLESS_ENV];
   delete process.env[PORT_ENV];
-  // defaultDataDir() on Windows follows LOCALAPPDATA: keep the tests out of the real data folder.
+  // Keep the tests out of the real data folder: defaultDataDir() follows LOCALAPPDATA on Windows and the
+  // home folder on macOS and Linux (os.homedir() reads HOME there).
   process.env.LOCALAPPDATA = tmp;
+  process.env.HOME = tmp;
 });
 
 afterEach(() => {
@@ -211,7 +214,7 @@ describe("createPanelMcp runtimeDir", () => {
 
 describe("render job records", () => {
   it("are unchanged without an instance", () => {
-    const base = path.join(tmp, "chroma-ae-mcp");
+    const base = defaultDataDir();
     expect(defaultRendersDir()).toBe(path.join(base, "renders"));
     expect(defaultAerenderJobsFilePath()).toBe(path.join(base, "renders", "jobs.json"));
     const ctx = { dataDir: base } as unknown as ToolContext;
@@ -220,7 +223,7 @@ describe("render job records", () => {
 
   it("follow the instance folder in an instance", () => {
     asInstance("7801");
-    const base = path.join(tmp, "chroma-ae-mcp");
+    const base = defaultDataDir();
     expect(defaultRendersDir()).toBe(path.join(base, "instances", "7801", "renders"));
     expect(defaultAerenderJobsFilePath()).toBe(path.join(base, "instances", "7801", "renders", "jobs.json"));
     const runtimeDir = path.join(base, "instances", "7801");
@@ -380,7 +383,7 @@ describe("a leaked CHROMA_AE_MCP_INSTANCE changes nothing", () => {
 
       it("runtimeDataDir, render records and segmentation paths stay as they were", () => {
         expect(runtimeDataDir("/d")).toBe("/d");
-        const base = path.join(tmp, "chroma-ae-mcp");
+        const base = defaultDataDir();
         expect(defaultRendersDir()).toBe(path.join(base, "renders"));
         expect(jobsDir("/r")).toBe(path.join("/r", "jobs"));
         expect(workerLogPath("/r")).toBe(path.join("/r", "logs", "worker.log"));
