@@ -156,7 +156,11 @@
           logCarryover = lines.length > 0 ? lines.pop() : "";
           for (var j = 0; j < lines.length; j++) {
             renderLogLine(lines[j]);
+            // The log is shared: lines written by another After Effects are not our calls.
+            var seen = controlsLocked() ? null : common.parseToolLine(lines[j]);
+            if (seen && seen.kind === "tool") projectRead.wanted = true;
           }
+          maybeReadProject();
         } finally {
           try { fs.closeSync(fd); } catch (e) {}
         }
@@ -643,6 +647,18 @@
 
   // ---------- Poll GET /health ----------
   var healthInFlight = false;
+  var healthBusy = false; // /health says this After Effects is busy, running a call or render-locked
+
+  function ownAeLabel() {
+    var label = common.aeLabelFromPath(ownHostPathOnce());
+    if (label) return label;
+    try {
+      var env = host ? host.getHostEnvironment() : null;
+      return env && env.appVersion ? common.aeLabelFromVersion(env.appVersion) : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   // Where this panel's own After Effects is installed, read once. null when the host cannot say.
   var ownHostPath;
@@ -656,18 +672,126 @@
     return ownHostPath;
   }
 
-  function samePath(a, b) {
-    var norm = function (x) { return String(x || "").split("\\").join("/").replace(/\/+$/, "").toLowerCase(); };
-    return norm(a) === norm(b);
+  // This panel's own After Effects process, resolved once at boot with the same walk the service
+  // uses (it starts PowerShell or ps, so never per poll). pending until the lookup ends; pid stays
+  // null when it found nothing or failed, and the install folder decides then.
+  var ownAe = { pending: true, pid: null };
+
+  function resolveOwnAePid() {
+    function done(pid) {
+      if (!ownAe.pending) return;
+      ownAe.pending = false;
+      ownAe.pid = typeof pid === "number" ? pid : null;
+      pollHealth();
+    }
+    try {
+      if (typeof window !== "undefined" && window.__adobe_cep__ && typeof common.checkDynamicLinkLaunch === "function") {
+        common.checkDynamicLinkLaunch(process.pid, function (res) {
+          done(res && typeof res.aePid === "number" ? res.aePid : null);
+        });
+        return;
+      }
+    } catch (e) {}
+    done(null);
   }
 
   // The service answering on the port belongs to another After Effects than this panel's:
-  // returns its instance block, else null. Both paths must be known; otherwise assume the same.
+  // returns its instance block, else null (see common.isOtherInstance).
   function otherAeInstance(body) {
     var inst = body && body.instance && typeof body.instance === "object" ? body.instance : null;
-    var mine = ownHostPathOnce();
-    if (!inst || !inst.host_path || !mine) return null;
-    return samePath(inst.host_path, mine) ? null : inst;
+    if (!inst) return null;
+    return common.isOtherInstance(inst, { aePid: ownAe.pid, hostPath: ownHostPathOnce() }) ? inst : null;
+  }
+
+  // Start/Stop and Ask first stay hidden while the panel's own After Effects pid is still being
+  // looked up, and while another After Effects holds the port: a click could reach the wrong one.
+  var otherAeHolds = false;
+  function controlsLocked() {
+    return ownAe.pending || otherAeHolds;
+  }
+
+  // ---------- Header title: the project open in this After Effects ----------
+  // Read with the panel's own evalScript (read only, no undo group). Never while /health says this
+  // After Effects is busy, never two at once, at most one every PROJECT_MIN_GAP_MS, and no timer
+  // that polls: a read is asked for at start, when a tool call has finished, and when the pointer
+  // or focus comes back to the panel. An answer is never abandoned: a new read waits for it.
+  var PROJECT_MIN_GAP_MS = 3000;
+  var $title = typeof document !== "undefined" ? document.querySelector(".title") : null;
+  var projectRead = { inFlight: false, lastAt: 0, wanted: true, timer: null, sawRealBusy: false };
+
+  function renderProjectTitle(info) {
+    if (!$title) return;
+    $title.textContent = info ? info.name : "This session";
+    if (info && info.path) $title.title = info.path;
+    else $title.removeAttribute("title");
+  }
+
+  function wantProjectRead() {
+    projectRead.wanted = true;
+    maybeReadProject();
+  }
+
+  function maybeReadProject() {
+    if (!projectRead.wanted || projectRead.inFlight || !host || !$title) return;
+    if (healthBusy || healthUnknown) return;
+    var wait = projectRead.lastAt + PROJECT_MIN_GAP_MS - Date.now();
+    if (wait > 0) {
+      if (projectRead.timer === null) {
+        projectRead.timer = setTimeout(function () {
+          projectRead.timer = null;
+          maybeReadProject();
+        }, wait);
+      }
+      return;
+    }
+    projectRead.wanted = false;
+    projectRead.inFlight = true;
+    projectRead.lastAt = Date.now();
+    var finished = false;
+    function finish(raw) {
+      if (finished) return;
+      finished = true;
+      projectRead.inFlight = false;
+      projectRead.lastAt = Date.now();
+      renderProjectTitle(common.parseProjectReply(raw));
+    }
+    try {
+      host.evalScript(common.PROJECT_SCRIPT, finish);
+    } catch (e) {
+      finish(null);
+    }
+  }
+
+  // Called after a good /health answer for this After Effects (or "connection refused": nothing is
+  // serving, so nothing is busy). healthUnknown covers the time before the first answer; a failed
+  // answer that is not a refusal (a timeout while a long script runs) calls nothing and keeps what
+  // was known. quiet: the only call running is a background "quiet:" one (the asset watcher), which
+  // blocks a read while it runs but is not a finished tool call.
+  var healthUnknown = true;
+  function projectAfterHealth(busy, quiet) {
+    healthUnknown = false;
+    healthBusy = busy;
+    if (!busy) {
+      if (projectRead.sawRealBusy) projectRead.wanted = true;
+      projectRead.sawRealBusy = false;
+    } else if (!quiet) {
+      projectRead.sawRealBusy = true;
+    }
+    maybeReadProject();
+  }
+
+  // The answer came from another After Effects: nothing here is busy, and its calls are not ours.
+  function projectAfterOtherHealth() {
+    healthUnknown = false;
+    healthBusy = false;
+    projectRead.sawRealBusy = false;
+    maybeReadProject();
+  }
+
+  function bindProjectTitle() {
+    if (typeof document === "undefined") return;
+    document.documentElement.addEventListener("mouseenter", wantProjectRead);
+    if (typeof window !== "undefined") window.addEventListener("focus", wantProjectRead);
   }
 
   // ---------- Start / Stop button (left of the badge) ----------
@@ -677,6 +801,7 @@
   var serveBusy = false;
 
   function renderServe(state) {
+    if (controlsLocked()) state = null;
     serveState = state;
     if (!$serveBtn) return;
     if (state === null) {
@@ -701,7 +826,7 @@
 
   function renderAskFirst() {
     if (!$askFirstBtn) return;
-    if (askFirst === null) {
+    if (askFirst === null || controlsLocked()) {
       $askFirstBtn.hidden = true;
       return;
     }
@@ -724,7 +849,7 @@
   function bindAskFirst() {
     if (!$askFirstBtn) return;
     $askFirstBtn.addEventListener("click", function () {
-      if (askFirstBusy || askFirst === null) return;
+      if (askFirstBusy || askFirst === null || controlsLocked()) return;
       var want = !askFirst;
       askFirstBusy = true;
       renderAskFirst();
@@ -746,7 +871,7 @@
   function bindServe() {
     if (!$serveBtn) return;
     $serveBtn.addEventListener("click", function () {
-      if (serveBusy || serveState === null) return;
+      if (serveBusy || serveState === null || controlsLocked()) return;
       var want = serveState === "stopped";
       serveBusy = true;
       renderServe(serveState);
@@ -774,6 +899,7 @@
       if (err || statusCode !== 200 || !body || body.ok !== true) {
         renderServe(null);
         setBadge("Offline", "err");
+        if (err && err.code === "ECONNREFUSED") projectAfterHealth(false, false);
         if ($inflight) $inflight.textContent = "";
         if ($queueDepth) $queueDepth.textContent = "0";
         return;
@@ -782,22 +908,32 @@
       // Another After Effects holds the port: say so instead of showing its version as this one's.
       // No Start/Stop then: it would switch that After Effects, not this one.
       var otherAe = otherAeInstance(body);
+      otherAeHolds = !!otherAe;
       if (otherAe) {
         renderServe(null);
+        // Its Ask first value is not this After Effects's: hide the button until the port is ours.
+        askFirst = null;
+        renderAskFirst();
         var otherLabel = otherAe.ae_label || shortVersion(otherAe.ae_version || body.aeVersion);
+        var sameLabel = otherLabel === ownAeLabel();
         if ($ae) $ae.textContent = "AE " + otherLabel + " (not this AE)";
         if ($inflight) $inflight.textContent = "";
         if ($queueDepth) $queueDepth.textContent = "0";
         setLockHidden(true);
         setBadge("Other AE has the connection (" + otherLabel + ")", "err");
-        if ($badge) $badge.title = "The MCP service on 127.0.0.1:" + boundPort + " belongs to After Effects " + otherLabel + ". This After Effects is not serving MCP; close one of them.";
+        if ($badge) {
+          $badge.title = "The MCP service on 127.0.0.1:" + boundPort + " belongs to " +
+            (sameLabel ? "another After Effects " + otherLabel : "After Effects " + otherLabel) +
+            ". This After Effects is not serving MCP.";
+        }
+        projectAfterOtherHealth();
         return;
       }
 
       var hasSwitch = typeof body.serving === "boolean";
       if (!serveBusy) renderServe(hasSwitch ? (body.serving ? "serving" : "stopped") : null);
       // Ask first shows once the service answers (an older service without /admin/plan keeps it hidden).
-      if (askFirst === null && !askFirstBusy) loadAskFirst();
+      if (askFirst === null && !askFirstBusy && !controlsLocked()) loadAskFirst();
 
       if (body.aeVersion && body.aeVersion !== "unknown" && $ae) {
         $ae.textContent = "AE " + shortVersion(body.aeVersion);
@@ -829,6 +965,10 @@
       }
 
       var working = !!(body.busy || body.inFlight);
+      var renderLocked = !!(body.renderLock && typeof body.renderLock === "object");
+      var quietOnly = working && !renderLocked && !!body.inFlight && typeof body.inFlight === "object" &&
+        typeof body.inFlight.label === "string" && body.inFlight.label.indexOf("quiet:") === 0;
+      projectAfterHealth(working || renderLocked, quietOnly);
       if (hasSwitch && body.serving === false) {
         if (working) {
           setBadge("Stopping", "busy");
@@ -1639,9 +1779,18 @@
 
   function pollAsks() {
     if (askPollInFlight || !$ask) return;
+    // Questions on the port may belong to another After Effects (or to one not known yet): never show them.
+    if (controlsLocked()) {
+      if (currentAsk) hideAsk();
+      return;
+    }
     askPollInFlight = true;
     requestService("GET", "/ask", function (err, statusCode, body) {
       askPollInFlight = false;
+      if (controlsLocked()) {
+        if (currentAsk) hideAsk();
+        return;
+      }
       if (err || statusCode !== 200 || !body || body.ok !== true) return;
       var qs = Array.isArray(body.questions) ? body.questions : [];
       if (qs.length === 0) {
@@ -1657,6 +1806,10 @@
 
   function sendAnswer(dismissed) {
     if (!currentAsk || askSending) return;
+    if (controlsLocked()) {
+      hideAsk();
+      return;
+    }
     var q = currentAsk;
     var body = { id: q.id };
     if (dismissed) {
@@ -1959,6 +2112,8 @@
     bindConfirm();
     bindServe();
     bindAskFirst();
+    bindProjectTitle();
+    resolveOwnAePid();
 
     refreshTokenFromDisk();
     updateSetupUi();

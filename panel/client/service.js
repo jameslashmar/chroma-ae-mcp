@@ -55,7 +55,10 @@
       hostPathCache,
       boundPort,
       paths,
-      { startedAt: serviceStartedAt }
+      {
+        startedAt: serviceStartedAt,
+        aePid: dlCheck && dlCheck.result && typeof dlCheck.result.aePid === "number" ? dlCheck.result.aePid : null
+      }
     );
   }
 

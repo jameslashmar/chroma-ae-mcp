@@ -42,6 +42,16 @@ describe("Dynamic Link guard: pure decision", () => {
     const v = common.decideDynamicLink(rows(HIDDEN_WIN), 45240);
     expect(v.dynamicLink).toBe(true);
     expect(v.reason).toContain("AfterFX.exe pid 72656 was started by dynamiclinkmanager.exe pid 26612");
+    expect(v.aePid).toBe(72656);
+  });
+
+  it("returns the After Effects pid for a normal start, a Dynamic Link start and when none is found", () => {
+    expect(common.decideDynamicLink(rows(ONSCREEN_WIN), 11204)).toMatchObject({ dynamicLink: false, aePid: 59548 });
+    expect(common.decideDynamicLink(rows(HIDDEN_WIN), 45240)).toMatchObject({ dynamicLink: true, aePid: 72656 });
+    expect(common.decideDynamicLink(rows(MAC), 920)).toMatchObject({ dynamicLink: false, aePid: 900 });
+    expect(common.decideDynamicLink(rows("10 5 node.exe\n5 1 explorer.exe"), 10).aePid).toBeNull();
+    expect(common.decideDynamicLink([], 10).aePid).toBeNull();
+    expect(common.decideDynamicLink(rows("10 11 a.exe\n11 10 b.exe"), 10).aePid).toBeNull();
   });
 
   it("lets the After Effects started from Explorer through", () => {
@@ -201,7 +211,7 @@ describe("Dynamic Link guard: service boot", () => {
       checkDynamicLinkLaunch: (_pid: number, cb: (v: unknown) => void) => {
         lookups.push(_pid);
         // The real decision on a fake table: walk from the hidden copy's engine pid.
-        common.checkDynamicLinkLaunch(45240, cb, (_p: number, done: (e: Error | null, t: string) => void) =>
+        common.checkDynamicLinkLaunch(typeof chain === "string" ? (rows(chain)[0]?.pid ?? 45240) : 45240, cb, (_p: number, done: (e: Error | null, t: string) => void) =>
           setTimeout(() => (chain instanceof Error ? done(chain, "") : done(null, chain)), 20)
         );
       },
@@ -243,6 +253,10 @@ describe("Dynamic Link guard: service boot", () => {
     calls[1].cb("26.0|ok");
     await until(() => readLog().includes("Listening on"));
     expect(readLog()).not.toContain("Dynamic Link");
+    // owner.json carries the After Effects process the walk found (not the CEP engine's pid).
+    const owner = JSON.parse(fs.readFileSync(path.join(stateDir(), "owner.json"), "utf8"));
+    expect(owner.instance.ae_pid).toBe(59548);
+    expect(owner.instance.pid).toBe(process.pid);
   });
 
   it("starts, and says so, when the lookup fails", async () => {

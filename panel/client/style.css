@@ -96,8 +96,11 @@ input:focus-visible {
   min-width: 0;
 }
 
+/* The title is the open project's name and may be long: it shrinks first (the big shrink factor)
+   and ends in an ellipsis, so the badge and buttons stay whole. */
 .title {
-  flex: 0 0 auto;
+  flex: 0 100 auto;
+  min-width: 2.5em;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-strong);

@@ -64,14 +64,16 @@
   }
 
   // Who this service is, for /health, owner.json and ae_diagnostics. Pure. env: getHostEnvironment()'s
-  // result; hostPath: getHostPath() (may be null). The pid is the service's own process (the CEP engine
-  // that runs this extension), not AfterFX.exe: it is an instance id. No user or machine names.
+  // result; hostPath: getHostPath() (may be null). pid is the service's own process (the CEP engine
+  // that runs this extension), an instance id. ae_pid is the After Effects process above it, from
+  // decideDynamicLink (null when unknown). No user or machine names.
   function buildInstanceInfo(env, hostPath, port, paths, extra) {
     var e = env && typeof env === "object" ? env : {};
     var x = extra && typeof extra === "object" ? extra : {};
     var label = aeLabelFromPath(hostPath) || aeLabelFromVersion(e.appVersion);
     var info = {
       pid: typeof x.pid === "number" ? x.pid : process.pid,
+      ae_pid: typeof x.aePid === "number" ? x.aePid : null,
       started_at: x.startedAt || new Date().toISOString(),
       ae_version: e.appVersion ? String(e.appVersion) : null,
       ae_label: label,
@@ -909,7 +911,7 @@
       if (row.ppid === pid) break;
       pid = row.ppid;
     }
-    return { dynamicLink: false, reason: "no After Effects process found above pid " + startPid };
+    return { dynamicLink: false, reason: "no After Effects process found above pid " + startPid, aePid: null };
   }
 
   // The rows decideDynamicLink needs, from the OS: cb(err, text). Windows walks the parent chain
@@ -983,12 +985,55 @@
     attempt();
   }
 
+  function samePath(a, b) {
+    var norm = function (x) { return String(x || "").split("\\").join("/").replace(/\/+$/, "").toLowerCase(); };
+    return norm(a) === norm(b);
+  }
+
+  // Does the service that answered /health (its instance block) belong to another After Effects
+  // than this panel's? Pure. own: { aePid, hostPath }, both may be null/undefined. When both
+  // After Effects pids are known they decide (two copies of one version share an install folder);
+  // otherwise the install folders do; when either is unknown, "same".
+  function isOtherInstance(inst, own) {
+    if (!inst || typeof inst !== "object") return false;
+    var mine = own && typeof own === "object" ? own : {};
+    if (typeof inst.ae_pid === "number" && typeof mine.aePid === "number") {
+      return inst.ae_pid !== mine.aePid;
+    }
+    if (!inst.host_path || !mine.hostPath) return false;
+    return !samePath(inst.host_path, mine.hostPath);
+  }
+
+  // The open project, read by the panel with its own evalScript. ES3, no write, no undo group.
+  // Answers "F:<fsName>" for a saved project, "N:" for one never saved, "E:" on any error.
+  var PROJECT_SCRIPT =
+    "(function(){try{var f=app.project.file;if(f){return 'F:'+f.fsName;}return 'N:';}catch(e){return 'E:';}})()";
+  var PROJECT_UNTITLED = "Untitled project";
+
+  // PROJECT_SCRIPT's answer -> { name, path } (path null for an unsaved project), or null when it
+  // cannot be read (error, no answer, anything unexpected). Handles / and \ paths.
+  function parseProjectReply(raw) {
+    if (typeof raw !== "string") return null;
+    if (raw === "N:") return { name: PROJECT_UNTITLED, path: null };
+    if (raw.indexOf("F:") !== 0) return null;
+    var full = raw.slice(2);
+    if (!full) return null;
+    var cut = Math.max(full.lastIndexOf("/"), full.lastIndexOf("\\"));
+    var name = full.slice(cut + 1);
+    if (!name) return null;
+    return { name: name, path: full };
+  }
+
   var api = {
     DL_CHECK_TIMEOUT_MS: DL_CHECK_TIMEOUT_MS,
     isAeProcessName: isAeProcessName,
     isDynamicLinkParentName: isDynamicLinkParentName,
     parseProcessRows: parseProcessRows,
     decideDynamicLink: decideDynamicLink,
+    isOtherInstance: isOtherInstance,
+    PROJECT_SCRIPT: PROJECT_SCRIPT,
+    PROJECT_UNTITLED: PROJECT_UNTITLED,
+    parseProjectReply: parseProjectReply,
     readProcessChain: readProcessChain,
     checkDynamicLinkLaunch: checkDynamicLinkLaunch,
     DL_RETRY: DL_RETRY,
