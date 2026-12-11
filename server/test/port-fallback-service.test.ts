@@ -116,7 +116,7 @@ describe("service: next free port (opt-in)", () => {
   const AE2025 = "C:\\Program Files\\Adobe\\Adobe After Effects 2025\\Support Files";
 
   /** Starts one service as the After Effects with this process id; resolves when its core is loaded. */
-  function boot(o: { aePid: number | null; version?: string; hostPath?: string }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
+  function boot(o: { aePid: number | null; version?: string; hostPath?: string; check?: unknown; noCheck?: boolean }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
     process.env.CHROMA_AE_MCP_PORT = String(base);
     const calls: Array<{ script: string; cb: Cb }> = [];
     const version = o.version ?? "26.0";
@@ -135,10 +135,11 @@ describe("service: next free port (opt-in)", () => {
     g.window = {
       CSInterface: FakeCSInterface,
       SystemPath: { EXTENSION: "extension", HOST_APPLICATION: "hostApplication" },
-      __adobe_cep__: {},
+      ...(o.noCheck ? {} : { __adobe_cep__: {} }),
       ChromaAeCommon: Object.assign({}, realCommon, {
         // Stands in for the process walk: this service's After Effects has process id o.aePid.
-        checkDynamicLinkLaunch: (_pid: number, cb: (r: unknown) => void) => cb({ dynamicLink: false, reason: "test", aePid: o.aePid }),
+        // o.check replaces the whole answer (an error, a Dynamic Link copy, no pid).
+        checkDynamicLinkLaunch: (_pid: number, cb: (r: unknown) => void) => cb(o.check ?? { dynamicLink: false, reason: "test", aePid: o.aePid }),
       }),
       addEventListener: () => {},
     };
@@ -149,6 +150,10 @@ describe("service: next free port (opt-in)", () => {
     started.push(entry);
     const ready = (async () => {
       await until(() => calls.length >= 1);
+      if (process.env.CHROMA_AE_MCP_FORCE_START === "1") {
+        calls[0].cb(`${version}|ok`); // forced: no render-engine probe, straight to the core boot
+        return;
+      }
       calls[0].cb("chroma-guard:interactive");
       await until(() => calls.length >= 2);
       calls[1].cb(`${version}|ok`);
@@ -397,4 +402,96 @@ describe("service: next free port (opt-in)", () => {
     expect(g.__fakeMcpOpts).toHaveLength(1);
     expect(b.entry.opts().runtimeDir).toBe(stateDir());
   }, 30000);
+
+  describe("a service whose After Effects was not identified stays on the base port", () => {
+    const NOTE = "could not tell which After Effects it belongs to, so it stays on port";
+
+    async function holdBaseAndBoot(o: Parameters<typeof boot>[0]) {
+      writeConfig({ next_free_port: true });
+      await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const b = boot(o);
+      await b.ready;
+      const log = () => readFile(path.join(stateDir(), "service.log"));
+      await spin(4000, () => log().includes(NOTE));
+      for (let i = 0; i < 3; i++) {
+        vi.advanceTimersByTime(5001);
+        await spin(500);
+      }
+      vi.useRealTimers();
+      return { b, log };
+    }
+
+    const staysPut = (log: () => string) => {
+      expect(log()).toContain(NOTE + " " + base);
+      expect(log().split("\n").filter((l) => l.includes(NOTE))).toHaveLength(1);
+      expect(fs.existsSync(path.join(stateDir(), "ports"))).toBe(false);
+      expect(g.__fakeMcpOpts).toHaveLength(0);
+      expect(log()).not.toContain("using ");
+    };
+
+    it("the check errored: no walk, said once", async () => {
+      const { log } = await holdBaseAndBoot({ aePid: null, check: { dynamicLink: false, reason: "x", aePid: 9001, error: "spawn EACCES" } });
+      staysPut(log);
+    }, 30000);
+
+    it("the check found no After Effects pid (timeout, unreadable table): no walk", async () => {
+      const { log } = await holdBaseAndBoot({ aePid: null, check: { dynamicLink: false, reason: "no answer", aePid: null } });
+      staysPut(log);
+    }, 30000);
+
+    it("the guard is overridden (no check ran): no walk", async () => {
+      process.env.CHROMA_AE_MCP_FORCE_START = "1";
+      writeConfig({ next_free_port: true });
+      await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const b = boot({ aePid: 9002 });
+      await b.ready;
+      const log = () => readFile(path.join(stateDir(), "service.log"));
+      await spin(4000, () => log().includes(NOTE));
+      for (let i = 0; i < 3; i++) {
+        vi.advanceTimersByTime(5001);
+        await spin(500);
+      }
+      vi.useRealTimers();
+      staysPut(log);
+    }, 30000);
+
+    it("a clean check with a pid walks on as before", async () => {
+      writeConfig({ next_free_port: true });
+      await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      const b = boot({ aePid: 9003 });
+      await b.ready;
+      await until(() => readFile(path.join(portDir(base + 1), "service.log")).includes("Listening on"));
+      expect(readFile(path.join(stateDir(), "service.log"))).not.toContain(NOTE);
+    });
+
+    it("a service that stayed binds the base port when it frees up", async () => {
+      writeConfig({ next_free_port: true });
+      const holder = await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const b = boot({ aePid: null, check: { dynamicLink: false, reason: "x", aePid: null, error: "boom" } });
+      await b.ready;
+      const log = () => readFile(path.join(stateDir(), "service.log"));
+      await spin(4000, () => log().includes(NOTE));
+      await new Promise<void>((r) => holder.close(() => r()));
+      vi.advanceTimersByTime(5001);
+      await spin(4000, () => g.__fakeMcpOpts.length === 1);
+      vi.useRealTimers();
+      expect(g.__fakeMcpOpts).toHaveLength(1);
+      expect(b.entry.opts().instanceDir).toBe(stateDir());
+    }, 30000);
+  });
 });

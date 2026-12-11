@@ -1062,7 +1062,7 @@
   // How a fleet instance asks again when the lookup itself failed (see checkDynamicLinkLaunch).
   var DL_RETRY = { tries: 3, pauseMs: 2000 };
 
-  // cb({ dynamicLink, reason, error?, aePid?, attempts? }). Fails open: an error or an unreadable table is not Dynamic Link.
+  // cb({ dynamicLink, reason, error?, aePid?, attempts? }). Fails open: an error or an unreadable table is not Dynamic Link, so the service starts (mayLeaveBasePort keeps such a service on the base port).
   // retry ({ tries, pauseMs, wait? }, a fleet instance only): when the lookup fails (an error or the timeout) and
   // finds no After Effects, it is asked again up to `tries` more times after pauseMs, and the pid found by a later
   // try is used. A lookup that answered cleanly is final, with an After Effects or without one. It is one
@@ -1089,6 +1089,18 @@
       });
     }
     attempt();
+  }
+
+  // May a service whose base port is taken move on to the next port (the next_free_port option)?
+  // Only when its own After Effects was positively identified: the Dynamic Link check ran, gave no
+  // error, said this is not a Dynamic Link copy, and found the After Effects process. Pure.
+  // dlResult: the checkDynamicLinkLaunch result, or null/undefined when no check ran (guard
+  // overridden, no CEP). Anything less than that stays on the base port, like the option off.
+  function mayLeaveBasePort(dlResult) {
+    if (!dlResult || typeof dlResult !== "object") return false;
+    if (dlResult.error) return false;
+    if (dlResult.dynamicLink !== false) return false;
+    return typeof dlResult.aePid === "number";
   }
 
   function samePath(a, b) {
@@ -1136,6 +1148,7 @@
     isDynamicLinkParentName: isDynamicLinkParentName,
     parseProcessRows: parseProcessRows,
     decideDynamicLink: decideDynamicLink,
+    mayLeaveBasePort: mayLeaveBasePort,
     isOtherInstance: isOtherInstance,
     PROJECT_SCRIPT: PROJECT_SCRIPT,
     PROJECT_UNTITLED: PROJECT_UNTITLED,

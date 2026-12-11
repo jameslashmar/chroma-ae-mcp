@@ -1198,6 +1198,29 @@
     tryListen();
   }
 
+  // With the option on, a service may walk past the base port only when its own After Effects was
+  // positively identified (common.mayLeaveBasePort). Waits for the Dynamic Link check if it is still
+  // running. Past the base port already, it was allowed. A service that may not leave logs why, once.
+  var stayLogged = false;
+  function decideLeaveBase(cb) {
+    if (candidateIdx > 0 || allTaken) {
+      cb(true);
+      return;
+    }
+    function decide(res) {
+      var may = common.mayLeaveBasePort(res);
+      if (!may && !stayLogged) {
+        stayLogged = true;
+        flushBufferedLog();
+        log("warn", "Port " + basePort + " is in use, and this service could not tell which After Effects it belongs to, so it stays on port " + basePort + " and keeps retrying it every 5s");
+      }
+      cb(may);
+    }
+    if (!dlCheck) decide(null);
+    else if (dlCheck.result) decide(dlCheck.result);
+    else dlCheck.waiters.push(decide);
+  }
+
   // EADDRINUSE with the option on: decide from who holds the port.
   function handlePortTaken(port) {
     if (allTaken) {
@@ -1276,9 +1299,22 @@
       } catch (e) {}
 
       if (nextFreeOn && err && err.code === "EADDRINUSE") {
-        handlePortTaken(boundPort);
+        decideLeaveBase(function (mayWalk) {
+          if (isShuttingDown || isListening) return;
+          if (mayWalk) {
+            handlePortTaken(boundPort);
+          } else {
+            plainPortTaken(err);
+          }
+        });
         return;
       }
+      plainPortTaken(err);
+    });
+
+    // The plain path (option off, or a service that may not leave the base port): one warning,
+    // the base port retried every 5 s, and a look at who holds it.
+    function plainPortTaken(err) {
       // Log a failure once, not on every 5 s retry (a second AE can hold the port for hours).
       var errKey = String((err && (err.code || err.message)) || "error");
       if (errKey !== lastBindErrorKey) {
@@ -1303,7 +1339,7 @@
       if (err && err.code === "EADDRINUSE") probePortOwner();
       // Binding retries only create a new listener. They never touch evalScript.
       scheduleBindRetry();
-    });
+    }
 
     candidate.listen(boundPort, "127.0.0.1", function () {
       if (server !== candidate) {
@@ -1464,6 +1500,7 @@
   // starts to render linked comps must not serve MCP, or it can take the port before the After
   // Effects on screen. Runs alongside the render-engine probe, only inside CEP, and fails open.
   var dlCheck = null; // null: not run (forced start, no CEP). Else { result, waiters }.
+  // A service with no result, or one with an error or no After Effects pid, stays on the base port (mayLeaveBasePort).
 
   function startDynamicLinkCheck() {
     dlCheck = { result: null, waiters: [] };

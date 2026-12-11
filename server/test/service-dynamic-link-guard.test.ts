@@ -88,6 +88,20 @@ describe("Dynamic Link guard: pure decision", () => {
     expect(common.isDynamicLinkParentName("Adobe Premiere Pro.exe")).toBe(false);
   });
 
+  it("mayLeaveBasePort: only a clean check that found the After Effects process", () => {
+    expect(common.mayLeaveBasePort({ dynamicLink: false, reason: "r", aePid: 59548 })).toBe(true);
+    expect(common.mayLeaveBasePort({ dynamicLink: false, reason: "r", aePid: 59548, error: "spawn EACCES" })).toBe(false);
+    expect(common.mayLeaveBasePort({ dynamicLink: false, reason: "no answer" })).toBe(false);
+    expect(common.mayLeaveBasePort({ dynamicLink: false, reason: "r", aePid: null })).toBe(false);
+    expect(common.mayLeaveBasePort({ dynamicLink: true, reason: "r", aePid: 72656 })).toBe(false);
+    expect(common.mayLeaveBasePort({ dynamicLink: false, reason: "r", aePid: "1" })).toBe(false);
+    expect(common.mayLeaveBasePort(null)).toBe(false);
+    expect(common.mayLeaveBasePort(undefined)).toBe(false);
+    const decided = (chain: string) => common.mayLeaveBasePort(common.decideDynamicLink(rows(chain), 11204));
+    expect(decided(ONSCREEN_WIN)).toBe(true);
+    expect(decided("11204 5312 CEPHtmlEngine.exe")).toBe(false); // no After Effects found above
+  });
+
   it("fails open when the process table cannot be read", async () => {
     const v = await new Promise<any>((r) => common.checkDynamicLinkLaunch(10, r, (_pid: number, cb: any) => cb(new Error("spawn EACCES"), "")));
     expect(v).toMatchObject({ dynamicLink: false, error: "spawn EACCES" });
