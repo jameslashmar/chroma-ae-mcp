@@ -2,8 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { AskStore } from "./asks.js";
 import { AssetWatcher } from "./tools/ext/assets.js";
 import { writeDiagnostics } from "./tools/ext/diagnostics.js";
-import { describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, setDialogsAePid, startDialogWatch } from "./tools/ext/dialogs.js";
-import { isHeadless } from "./instance.js";
+import { aePidOf, describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, setOwnAePidSource, startDialogWatch } from "./tools/ext/dialogs.js";
+import { instanceId, isHeadless } from "./instance.js";
 import { clientRequestChannel } from "./call-context.js";
 import {
   classifyRequest,
@@ -20,10 +20,13 @@ import * as path from "node:path";
 import { handleRpc, type JsonRpcResponse } from "./mcp-rpc.js";
 import { CLIENT_HEADER, parseToolset, TOOLSET_HEADER } from "./toolsets.js";
 import { PanelHost, type PanelEvalScriptFn } from "./panel-host.js";
-import { defaultDataDir, QuarantineStore } from "./quarantine.js";
+import type { PeersFn } from "./instances.js";
+import { adoptStoppedQuarantine, defaultDataDir, QuarantineStore } from "./quarantine.js";
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
 import { shutdownSegment } from "./segment/worker.js";
+import { configureAerenderStore, peerJobsReader } from "./tools/ext/aerender.js";
+import { otherFolders } from "./instances.js";
 import { SettingsStore } from "./settings.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
 import type { CepBridge, ToolContext } from "./tools/common.js";
@@ -34,12 +37,19 @@ export interface CreatePanelMcpOptions {
   evalScript: PanelEvalScriptFn;
   dataDir?: string;
   /**
-   * Where files about this one running After Effects go (instance.ts runtimeDataDir): the service passes
-   * `<dataDir>/instances/<id>` in a fleet instance. Unset: dataDir (a single After Effects, unchanged).
+   * Where this service's own files go (default dataDir): the one folder for session state, in-flight ops,
+   * quarantine, aerender and render-queue job records, render batches and segment jobs. The service passes
+   * `<dataDir>/instances/<id>` in a fleet instance, `<dataDir>/ports/<port>` for a service that walked to
+   * another port, else dataDir. The files it shares with the others stay in dataDir.
    */
   runtimeDir?: string;
   /** The pid of the After Effects process this service runs in, when the service found it (null: unknown). */
   aePid?: number | null;
+  /**
+   * The other service folders of dataDir (panel/client/common.js listServiceFolders): the root and ports/* only.
+   * Absent: no sharing. Ignored in a fleet instance (instance.ts instanceId): a fleet instance is nobody's peer.
+   */
+  peers?: PeersFn;
   log?: (level: string, msg: string) => void;
   cep?: CepBridge;
   /** Start the asset watcher's timer (default true; tests turn it off). */
@@ -141,12 +151,26 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
-  // Files about this one running After Effects (quarantine, session state): its own folder in a fleet instance.
+  // Files about this one running After Effects (quarantine, session state, job records): its own folder.
   const runtimeDir = opts.runtimeDir ?? resolvedDataDir;
+  // A fleet instance is nobody's peer: it scans no sibling folders and takes over nobody's files.
+  const peers: PeersFn | undefined = instanceId() !== null ? undefined : opts.peers;
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
     path.join(runtimeDir, "quarantine.json")
   );
+  // This service's jobs live in its own folder; the others' are read, never written.
+  if (runtimeDir !== resolvedDataDir) {
+    configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peerJobsReader(peers, runtimeDir) });
+  } else {
+    configureAerenderStore({ peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
+  }
+  // Uncertain writes left by a service that is gone move here, so they are not forgotten.
+  try {
+    adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));
+  } catch {
+    // Bookkeeping only.
+  }
   const host = new PanelHost({
     evalScript: opts.evalScript,
     queue,
@@ -162,7 +186,8 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     settings: new SettingsStore(path.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
-    ...(opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {}),
+    runtimeDir,
+    peers,
     serviceInfo: opts.serviceInfo,
     log: opts.log,
   };
@@ -177,7 +202,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   // so a write cut short by an AE crash is reported rather than retried.
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: runtimeDir, quarantine });
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);
@@ -189,8 +214,11 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   const assetWatcher = new AssetWatcher(ctx, { log });
   if (opts.watchAssets !== false) assetWatcher.start();
 
-  // Several After Effects on one machine (a fleet): popups are read and answered for this service's own one only.
-  setDialogsAePid(typeof opts.aePid === "number" && opts.aePid > 0 ? opts.aePid : null);
+  // Popups are read, watched and answered only in this service's After Effects (null: every AfterFX, as before).
+  // The pid comes from the service's own instance info (found by the Dynamic Link check, which can finish after
+  // this call), else from the fixed aePid option. One mechanism: dialogs.ts ownAePid().
+  const fixedAePid = typeof opts.aePid === "number" && opts.aePid > 0 ? opts.aePid : null;
+  setOwnAePidSource(() => aePidOf(opts.serviceInfo?.()) ?? fixedAePid);
   const popups = new PopupCenter({
     headless: isHeadless(),
     list: listDialogsForWatcher,

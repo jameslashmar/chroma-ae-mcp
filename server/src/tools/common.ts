@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AskStore } from "../asks.js";
 import type { PopupCenter } from "../popups.js";
 import { BridgeError, type HostTransport } from "../host.js";
+import type { PeersFn } from "../instances.js";
 import { defaultDataDir, QuarantineBlockedError, type QuarantineStore } from "../quarantine.js";
 import { boundOutput } from "../receipts.js";
 import { QueueWaitError, type SingleWriterQueue } from "../queue.js";
@@ -94,6 +95,8 @@ export interface ToolContext {
    * `<dataDir>/instances/<id>` in a fleet instance (instance.ts), else unset and dataDir is used.
    */
   runtimeDir?: string;
+  /** The other service folders of the shared state dir (see instances.ts). Absent: nothing is shared. */
+  peers?: PeersFn;
   /** The panel service's own state (versions, eval queue, log paths), for ae_diagnostics. */
   serviceInfo?: () => Record<string, unknown>;
   /** The panel service's log (service.log). The panel counts some of its lines, e.g. "Checkpoint saved". */

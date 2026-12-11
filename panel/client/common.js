@@ -218,6 +218,9 @@
     var rDir = id ? path.join(sDir, INSTANCES_DIR, id) : sDir;
     return {
       stateDir: sDir,
+      // Where this service's own files live: instances/<id> in a fleet instance, stateDir/ports/<port> for a
+      // service that took a port other than the configured one (service.js adoptPortFolder), else stateDir.
+      // The one folder every reader uses (session state, quarantine, job records, owner.json, service.log).
       runtimeDir: rDir,
       instanceId: id,
       framesDir: path.join(sDir, "frames"),
@@ -363,7 +366,18 @@
     }
 
     var fresh = generateToken();
-    fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
+    if (!fs.existsSync(p.tokenPath)) {
+      // Two services starting together: the first to create the file wins, the other reads it.
+      try {
+        fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384, flag: "wx" });
+      } catch (e) {
+        var theirs = readTokenFile(p.tokenPath);
+        if (isValidToken(theirs)) return { token: theirs, reused: true };
+        fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 });
+      }
+    } else {
+      fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
+    }
     try { fs.chmodSync(p.tokenPath, 384); } catch (e) {}
     return { token: fresh, reused: false };
   }
@@ -397,6 +411,98 @@
       }
     } catch (e) {}
     return DEFAULT_PORT;
+  }
+
+  // Opt-in: when another After Effects holds the port, take the next free one. Only an exact true in
+  // config.json ("next_free_port") turns it on; settings.json is not used because SettingsStore rewrites it.
+  var PORT_CANDIDATES = 10;
+  // A fleet instance (instanceIdFrom) never walks: it binds the port it was given and keeps retrying it.
+  function readNextFreePort(configPath, env) {
+    if (instanceIdFrom(env || process.env)) return false;
+    try {
+      var cfgFile = configPath || getPaths().configPath;
+      if (cfgFile && fs.existsSync(cfgFile)) {
+        var cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+        return !!cfg && cfg.next_free_port === true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function portFolder(stateDir, basePort, port) {
+    return port === basePort ? stateDir : path.join(stateDir, "ports", String(port));
+  }
+
+  function pidIsAlive(pid) {
+    if (typeof pid !== "number" || !(pid > 0)) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return !!e && e.code === "EPERM";
+    }
+  }
+
+  function readOwnerFile(dir) {
+    try {
+      var o = JSON.parse(fs.readFileSync(path.join(dir, "owner.json"), "utf8"));
+      return o && o.instance && typeof o.instance === "object" ? o.instance : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // The service folders of this state dir: the root (the configured port) and ports/<n> for n within the
+  // 10 candidates. One cheap existsSync when there is no ports/ folder. opts: { basePort, selfDir,
+  // isPidAlive }. Each entry: { dir, port, root, owner (the instance block of owner.json or null),
+  // live (owner.json names a running service pid), self }. Never throws.
+  function listServiceFolders(stateDir, opts) {
+    var o = opts || {};
+    var alive = typeof o.isPidAlive === "function" ? o.isPidAlive : pidIsAlive;
+    var base = typeof o.basePort === "number" ? o.basePort : null;
+    var out = [];
+    function entry(dir, port, root) {
+      var inst = readOwnerFile(dir);
+      return {
+        dir: dir,
+        port: typeof port === "number" ? port : (inst && typeof inst.port === "number" ? inst.port : null),
+        root: root,
+        owner: inst,
+        live: !!inst && typeof inst.pid === "number" && alive(inst.pid),
+        self: !!o.selfDir && path.resolve(dir) === path.resolve(o.selfDir)
+      };
+    }
+    try {
+      var portsDir = path.join(stateDir, "ports");
+      var hasPorts = fs.existsSync(portsDir);
+      // onlyIfPorts: callers that want the other services skip all disk work when no ports/ folder exists.
+      if (o.onlyIfPorts && !hasPorts) return out;
+      out.push(entry(stateDir, base, true));
+      if (!hasPorts) return out;
+      var nums = [];
+      fs.readdirSync(portsDir).forEach(function (n) {
+        if (!/^\d+$/.test(n)) return;
+        var v = parseInt(n, 10);
+        if (v < 1 || v > 65535) return;
+        if (base !== null && (v <= base || v >= base + PORT_CANDIDATES)) return;
+        nums.push(v);
+      });
+      nums.sort(function (a, b) { return a - b; });
+      nums.slice(0, PORT_CANDIDATES - 1).forEach(function (v) {
+        out.push(entry(path.join(portsDir, String(v)), v, false));
+      });
+    } catch (e) {}
+    return out;
+  }
+
+  // Which service folder (if any) belongs to this After Effects process.
+  function findOwnFolder(stateDir, aePid, opts) {
+    if (typeof aePid !== "number") return null;
+    var list = listServiceFolders(stateDir, opts);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].owner && list[i].owner.ae_pid === aePid && list[i].live) return list[i];
+    }
+    return null;
   }
 
   // ---------- Setup command & clipboard helpers ----------
@@ -464,8 +570,8 @@
   }
 
   // ---------- Service log formatting, rotation & parsing ----------
-  function formatLogLine(level, msg) {
-    var ts = new Date().toISOString().substring(11, 19);
+  function formatLogLine(level, msg, at) {
+    var ts = (at instanceof Date ? at : new Date()).toISOString().substring(11, 19);
     var normLevel = typeof level === "string" ? level.trim().toLowerCase() : "";
     if (normLevel === "ok" || normLevel === "warn" || normLevel === "err") {
       return "[" + ts + "] [" + normLevel.toUpperCase() + "] " + String(msg || "");
@@ -511,8 +617,8 @@
     } catch (e) {}
   }
 
-  function appendServiceLog(logPath, level, msg, maxBytes) {
-    var line = formatLogLine(level, msg);
+  function appendServiceLog(logPath, level, msg, maxBytes, at) {
+    var line = formatLogLine(level, msg, at);
     var payload = line + "\n";
     try {
       var dir = path.dirname(logPath);
@@ -1072,6 +1178,13 @@
     readTokenFile: readTokenFile,
     initPrivateStorage: initPrivateStorage,
     resolvePort: resolvePort,
+    readNextFreePort: readNextFreePort,
+    PORT_CANDIDATES: PORT_CANDIDATES,
+    portFolder: portFolder,
+    pidIsAlive: pidIsAlive,
+    readOwnerFile: readOwnerFile,
+    listServiceFolders: listServiceFolders,
+    findOwnFolder: findOwnFolder,
     maskToken: maskToken,
     buildSetupCommand: buildSetupCommand,
     copyViaHiddenTextarea: copyViaHiddenTextarea,

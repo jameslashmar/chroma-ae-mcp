@@ -23,6 +23,12 @@
   // host/ext/*.jsx files that failed to load in the last boot: [{ file, line, message }].
   var extLoadFailures = [];
   var paths = common.getPaths();
+  // Opt-in (config.json "next_free_port": true): when another After Effects holds the port, take the next
+  // free one of 10 and keep this service's own files in <stateDir>/ports/<port>/. Off: nothing changes.
+  var nextFreeOn = common.readNextFreePort(paths.configPath);
+  // Log lines written before the port is settled wait here, so they land in the log of the service that
+  // ends up owning them and not in the log of the service that holds the configured port.
+  var bufferedLog = nextFreeOn ? [] : null;
   var sessionToken = "";
   var serviceStartedAt = new Date().toISOString();
   // What this service is (which After Effects owns it), for /health, owner.json and ae_diagnostics.
@@ -32,7 +38,6 @@
   var CONFLICT_PROBE_EVERY_MS = 5 * 60 * 1000;
   var lastConflictProbeAt = 0;
   var conflictProbeRunning = false;
-  var conflictProbeReq = null;
   var ownerWrittenPid = null;
 
   // The panel's Start/Stop button (POST /admin/serving). While stopped, every eval is refused before
@@ -57,7 +62,7 @@
       paths,
       {
         startedAt: serviceStartedAt,
-        aePid: dlCheck && dlCheck.result && typeof dlCheck.result.aePid === "number" ? dlCheck.result.aePid : null
+        aePid: ownAePid()
       }
     );
   }
@@ -102,7 +107,21 @@
       msg = level;
       level = "";
     }
+    if (bufferedLog !== null) {
+      bufferedLog.push({ level: level, msg: msg, at: new Date() });
+      return;
+    }
     common.appendServiceLog(paths.logPath, level, msg, common.LOG_MAX_BYTES);
+  }
+
+  // Writes the waiting lines to the current log and logs directly from now on.
+  function flushBufferedLog() {
+    var lines = bufferedLog;
+    bufferedLog = null;
+    if (!lines) return;
+    for (var i = 0; i < lines.length; i++) {
+      common.appendServiceLog(paths.logPath, lines[i].level, lines[i].msg, common.LOG_MAX_BYTES, lines[i].at);
+    }
   }
 
   // A Microsoft Store app keeps its own copy of AppData files; bring any stale token copy up to date.
@@ -540,10 +559,15 @@
       panelMcp = createPanelMcp({
         evalScript: evalScriptForMcp,
         dataDir: paths.stateDir,
-        // A fleet instance (CHROMA_AE_MCP_INSTANCE) keeps its runtime files in instances/<id>; otherwise the same folder.
+        // Own files: instances/<id> in a fleet instance, stateDir/ports/<port> on another port (set after the bind), else stateDir.
         runtimeDir: paths.runtimeDir || paths.stateDir,
         // The After Effects this service runs in, found by the Dynamic Link check's walk up the parent chain (null: unknown).
         aePid: ownAePid(),
+        // The sibling services (root and ports/* only). A fleet instance has none: it is nobody's peer.
+        peers: function () {
+          if (common.instanceIdFrom(process.env)) return [];
+          return common.listServiceFolders(paths.stateDir, { basePort: basePort, selfDir: paths.runtimeDir, onlyIfPorts: true });
+        },
         log: log,
         cep: cepAdapter,
         watchPopups: true,
@@ -581,11 +605,32 @@
   }
 
   // ---------- Security validation ----------
+  // The token file is shared by every service of this state dir: when another one regenerates it, take the
+  // new value (only looked at when a request fails the check, and only when the file changed).
+  var tokenFileStamp = "";
+  function adoptTokenFromFile() {
+    try {
+      var st = fs.statSync(paths.tokenPath);
+      var stamp = st.mtimeMs + ":" + st.size;
+      if (stamp === tokenFileStamp) return;
+      tokenFileStamp = stamp;
+      var fresh = common.readTokenFile(paths.tokenPath);
+      if (common.isValidToken(fresh) && fresh !== sessionToken) sessionToken = fresh;
+    } catch (e) {}
+  }
   function verifyBearerToken(authHeader) {
     if (typeof authHeader !== "string") return false;
     var prefix = "Bearer ";
     if (authHeader.slice(0, prefix.length) !== prefix) return false;
     var candidate = authHeader.slice(prefix.length).trim();
+    if (tokenMatches(candidate)) return true;
+    if (!nextFreeOn) return false;
+    // Another service may have regenerated the shared token file: take it up and compare once more.
+    adoptTokenFromFile();
+    return tokenMatches(candidate);
+  }
+
+  function tokenMatches(candidate) {
     if (!sessionToken || candidate.length !== sessionToken.length) return false;
     try {
       return crypto.timingSafeEqual(
@@ -649,6 +694,19 @@
 
   // ---------- HTTP Server & Port Retry ----------
   var boundPort = common.resolvePort(paths.configPath);
+  var basePort = boundPort;
+  // Next-free-port state: which of the candidates (basePort + n) is being tried, how many unsettled
+  // answers it gave, what held the configured port, whether every candidate was taken.
+  var candidateIdx = 0;
+  var unsettledTries = 0;
+  var baseHolder = null;
+  var allTakenLogged = false;
+  var allTaken = false;
+  var UNSETTLED_TRIES = 3;
+  // "own" verdicts (this After Effects' previous listener still closing): after OWN_RETRIES_BEFORE_NOTE the
+  // buffered log is written and one line says why nothing binds.
+  var ownRetries = 0;
+  var OWN_RETRIES_BEFORE_NOTE = 3;
   var server = null;
   var isListening = false;
   var isBinding = false;
@@ -1017,6 +1075,44 @@
     });
   }
 
+  // GET /health on a port with the shared token: cb(status, body, failed). failed: no answer (error or timeout).
+  var healthReqs = [];
+  function probeHealth(port, cb) {
+    var finished = false;
+    var req = null;
+    function finish(status, body, failed) {
+      if (finished) return;
+      finished = true;
+      var at = healthReqs.indexOf(req);
+      if (at >= 0) healthReqs.splice(at, 1);
+      cb(status, body, failed);
+    }
+    try {
+      req = http.request(
+        { hostname: "127.0.0.1", port: port, path: "/health", method: "GET", headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + sessionToken } },
+        function (res) {
+          var chunks = [];
+          res.on("data", function (c) { chunks.push(c); });
+          res.on("end", function () {
+            var parsed = null;
+            try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) { parsed = null; }
+            finish(res.statusCode || 0, parsed, false);
+          });
+          res.on("error", function () { finish(0, null, true); });
+        }
+      );
+      healthReqs.push(req);
+      req.setTimeout(1500, function () {
+        finish(0, null, true);
+        try { req.destroy(); } catch (e) {}
+      });
+      req.on("error", function () { finish(0, null, true); });
+      req.end();
+    } catch (e) {
+      finish(0, null, true);
+    }
+  }
+
   // Who holds the port? Asked at most once per 5 minutes (the bind retry runs every 5 s for as long
   // as the other After Effects lives). GET /health with the shared token: a Chroma service names its
   // After Effects; anything else is "another program". No answer keeps the plain EADDRINUSE line.
@@ -1027,11 +1123,7 @@
     lastConflictProbeAt = now;
     conflictProbeRunning = true;
     var port = boundPort;
-    var finished = false;
-    var req = null;
-    function finish(status, body, failed) {
-      if (finished) return;
-      finished = true;
+    probeHealth(port, function (status, body, failed) {
       conflictProbeRunning = false;
       if (isShuttingDown || isListening || failed) return;
       var mineLabel = currentInstance().ae_label || "(version unknown)";
@@ -1048,31 +1140,109 @@
       } else if (status) {
         log("warn", "Port " + port + " is used by another program (HTTP " + status + "), not by Chroma AE MCP");
       }
+    });
+  }
+
+  // ---------- Next free port (opt-in) ----------
+  function candidateCount() {
+    return Math.max(1, Math.min(common.PORT_CANDIDATES, 65536 - basePort));
+  }
+
+  // Who holds a taken port, from the /health answer: "own" (this service's own old listener, still closing:
+  // retry the same port), "other" (another After Effects or another program: try the next), or "unsettled".
+  function judgeHolder(port, status, body, failed) {
+    var mine = ownAePid();
+    if (failed) {
+      // No answer (on macOS the holder's event loop stops during a long script): the owner file may still name us.
+      var o = common.readOwnerFile(common.portFolder(paths.stateDir, basePort, port));
+      if (o && mine !== null && o.ae_pid === mine) return "own";
+      return "unsettled";
     }
-    try {
-      req = http.request(
-        { hostname: "127.0.0.1", port: port, path: "/health", method: "GET", headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + sessionToken } },
-        function (res) {
-          var chunks = [];
-          res.on("data", function (c) { chunks.push(c); });
-          res.on("end", function () {
-            var parsed = null;
-            try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) { parsed = null; }
-            finish(res.statusCode || 0, parsed, false);
-          });
-          res.on("error", function () { finish(0, null, true); });
+    var chroma = !!(body && typeof body === "object" && (body.startedBy === "service" || (body.error && body.error.kind === "auth")));
+    if (!chroma) return "other";
+    var inst = status === 200 && body.instance && typeof body.instance === "object" ? body.instance : null;
+    if (!inst) return "unsettled";
+    if (typeof inst.ae_pid === "number" && mine !== null) return inst.ae_pid === mine ? "own" : "other";
+    if (typeof inst.pid === "number") {
+      if (inst.pid === process.pid) return "own";
+      // No After Effects pid to compare (an older panel, or ours unknown): a holder whose process is gone is only a closing listener.
+      if (typeof inst.ae_pid !== "number" && !common.pidIsAlive(inst.pid)) return "own";
+    }
+    return "unsettled";
+  }
+
+  function holderName(status, body) {
+    var chroma = !!(body && typeof body === "object" && (body.startedBy === "service" || (body.error && body.error.kind === "auth")));
+    if (!chroma) return "another program";
+    var inst = body.instance && typeof body.instance === "object" ? body.instance : null;
+    if (inst && inst.ae_label) return "After Effects " + inst.ae_label;
+    return "another After Effects";
+  }
+
+  function moveToNextCandidate() {
+    unsettledTries = 0;
+    candidateIdx++;
+    if (candidateIdx >= candidateCount()) {
+      candidateIdx = 0;
+      allTaken = true;
+      boundPort = basePort;
+      if (!allTakenLogged) {
+        allTakenLogged = true;
+        log("warn", "Ports " + basePort + " to " + (basePort + candidateCount() - 1) + " are all in use; retrying " + basePort + " every 5s without logging again");
+        flushBufferedLog();
+      }
+      scheduleBindRetry();
+      return;
+    }
+    boundPort = basePort + candidateIdx;
+    tryListen();
+  }
+
+  // EADDRINUSE with the option on: decide from who holds the port.
+  function handlePortTaken(port) {
+    if (allTaken) {
+      scheduleBindRetry();
+      return;
+    }
+    probeHealth(port, function (status, body, failed) {
+      if (isShuttingDown || isListening) return;
+      var verdict = judgeHolder(port, status, body, failed);
+      if (port === basePort && baseHolder === null) {
+        baseHolder = failed ? "another program" : holderName(status, body);
+      }
+      if (verdict === "own") {
+        unsettledTries = 0;
+        ownRetries++;
+        if (ownRetries === OWN_RETRIES_BEFORE_NOTE) {
+          log("warn", "Port " + port + " is still held by this After Effects' previous service; retrying every 5s without logging again");
+          flushBufferedLog();
         }
-      );
-      conflictProbeReq = req;
-      req.setTimeout(1500, function () {
-        finish(0, null, true);
-        try { req.destroy(); } catch (e) {}
-      });
-      req.on("error", function () { finish(0, null, true); });
-      req.end();
+        scheduleBindRetry();
+      } else if (verdict === "other") {
+        moveToNextCandidate();
+      } else {
+        unsettledTries++;
+        if (unsettledTries >= UNSETTLED_TRIES) moveToNextCandidate();
+        else scheduleBindRetry();
+      }
+    });
+  }
+
+  // A service on another port keeps its own files in <stateDir>/ports/<port>/.
+  function adoptPortFolder(port) {
+    var dir = common.portFolder(paths.stateDir, basePort, port);
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 448 });
+      try { fs.chmodSync(dir, 448); } catch (e) {}
     } catch (e) {
-      finish(0, null, true);
+      log("warn", "Could not create " + dir + ": " + (e && e.message ? e.message : String(e)));
     }
+    paths = Object.assign({}, paths, {
+      runtimeDir: dir,
+      ownerPath: path.join(dir, "owner.json"),
+      logPath: path.join(dir, "service.log"),
+      rotatedLogPath: path.join(dir, "service.log.1")
+    });
   }
 
   function scheduleBindRetry() {
@@ -1105,6 +1275,10 @@
         candidate.close();
       } catch (e) {}
 
+      if (nextFreeOn && err && err.code === "EADDRINUSE") {
+        handlePortTaken(boundPort);
+        return;
+      }
       // Log a failure once, not on every 5 s retry (a second AE can hold the port for hours).
       var errKey = String((err && (err.code || err.message)) || "error");
       if (errKey !== lastBindErrorKey) {
@@ -1145,6 +1319,15 @@
       var addr = candidate.address();
       if (addr && typeof addr.port === "number") {
         boundPort = addr.port;
+      }
+      if (nextFreeOn) {
+        if (boundPort !== basePort) {
+          adoptPortFolder(boundPort);
+          flushBufferedLog();
+          log("warn", "Port " + basePort + " is in use by " + (baseHolder || "another program") + "; using " + boundPort);
+        } else {
+          flushBufferedLog();
+        }
       }
       log("ok", "Listening on http://127.0.0.1:" + boundPort);
       writeOwnerFile();
@@ -1226,11 +1409,12 @@
         else if (panelMcp.assetWatcher && typeof panelMcp.assetWatcher.stop === "function") panelMcp.assetWatcher.stop();
       } catch (e) {}
     }
-    if (conflictProbeReq) {
-      try { conflictProbeReq.destroy(); } catch (e) {}
-      conflictProbeReq = null;
+    for (var hr = 0; hr < healthReqs.length; hr++) {
+      try { healthReqs[hr].destroy(); } catch (e) {}
     }
+    healthReqs = [];
     removeOwnerFile();
+    flushBufferedLog();
     isListening = false;
     isBinding = false;
   }

@@ -21,6 +21,7 @@
  * which adapter (the largest total is paired with the busiest adapter).
  */
 
+import { ownAePid } from "./tools/ext/dialogs.js";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -124,6 +125,8 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 
 export interface ClassifyOptions {
   now?: number;
+  /** This service's After Effects process. Another AfterFX process is a competitor for the GPU, not "After Effects". */
+  ownAePid?: number | null;
 }
 
 /** Turns a probe's raw reading into the report. Pure; never throws. */
@@ -161,8 +164,10 @@ export function classifyResources(raw: RawProbe | null | undefined, opts: Classi
   for (const p of Array.isArray(raw.processes) ? raw.processes : []) {
     if (!p || typeof p.name !== "string" || typeof p.pid !== "number") continue;
     const mb = num(p.gpu_mb);
-    const ae = AE_PROCESSES.test(p.name);
-    const hit = ae ? null : GPU_HEAVY_APPS.find((a) => a.match.test(p.name));
+    // Another After Effects on this machine shares the GPU with this one: it counts as another app. aerender is not scoped.
+    const otherAe = /^AfterFX$/i.test(p.name) && typeof opts.ownAePid === "number" && p.pid !== opts.ownAePid;
+    const ae = AE_PROCESSES.test(p.name) && !otherAe;
+    const hit = otherAe ? { label: "Another After Effects", generic: false } : ae ? null : GPU_HEAVY_APPS.find((a) => a.match.test(p.name));
     if (!ae && !hit) continue;
     const app: HeavyApp = ae ? { name: p.name, label: "After Effects", pid: p.pid, ae: true } : { name: p.name, label: (hit as { label: string }).label, pid: p.pid, ...(hit?.generic ? { possibly: true } : {}) };
     if (mb !== null) {
@@ -374,7 +379,7 @@ export async function readResources(): Promise<ResourceReport> {
           }),
         ]);
         if (timer) clearTimeout(timer);
-        report = classifyResources(raw, { now: resourceDeps.now() });
+        report = classifyResources(raw, { now: resourceDeps.now(), ownAePid: ownAePid() });
       }
     } catch {
       report = EMPTY(resourceDeps.now());

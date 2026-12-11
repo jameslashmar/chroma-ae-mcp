@@ -132,7 +132,13 @@ function describe(el, handle) {
   };
 }
 
-function aeProcess(se) {
+// wantPid: the After Effects of this service (a number > 0). Given, only that process counts: none
+// (it is gone) answers null, never another After Effects. Unrun on macOS.
+function aeProcess(se, wantPid) {
+  if (wantPid > 0) {
+    var own = se.applicationProcesses.whose({ unixId: wantPid })();
+    return own.length === 0 ? null : own[0];
+  }
   var procs = se.applicationProcesses.whose({ name: { _contains: "After Effects" } })();
   if (procs.length === 0) return null;
   return procs[0];
@@ -207,7 +213,9 @@ function run(argv) {
   var mode = argv[0] || "list";
   try {
     var se = Application("System Events");
-    var proc = aeProcess(se);
+    // list: argv[1] is the pid. respond: argv[6] is (the other arguments come first).
+    var wantPid = parseInt(mode === "respond" ? argv[6] : argv[1], 10) || 0;
+    var proc = aeProcess(se, wantPid);
     if (mode === "list") {
       if (!proc) return JSON.stringify({ ok: true, ae_pid: null, dialogs: [] });
       var out = [];

@@ -8,6 +8,7 @@ import { adjustOutputPath, catalogFor, entryFor } from "./render-formats.js";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
 import { runtimeDataDir } from "../../instance.js";
+import { foreignJobNote, foreignJobState, otherFolders, readJsonCached, type PeersFn } from "../../instances.js";
 import { QueueWaitError } from "../../queue.js";
 import {
   AGENT_SAFETY_GUIDANCE,
@@ -504,6 +505,8 @@ export class AerenderJobRegistry {
   failureSink: ((rec: AerenderJobRecord) => void) | null = null;
   /** The log function bindFailureLog last bound (so binding it again is a no-op). */
   failureLogBoundTo: ((level: string, msg: string) => void) | null = null;
+  /** Jobs in other services' jobs.json (read-only; this registry never writes or changes them). Null: no sharing. */
+  peerJobs: (() => ForeignAerenderJob[]) | null = null;
 
   constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>) {
     this.filePath = filePath;
@@ -517,6 +520,21 @@ export class AerenderJobRegistry {
 
   get rendersDir(): string {
     return path.dirname(this.filePath);
+  }
+
+  /** Jobs other services keep, as they are on disk. Never throws. */
+  foreignJobs(): ForeignAerenderJob[] {
+    if (!this.peerJobs) return [];
+    try {
+      return this.peerJobs().filter((f) => !this.jobs.has(f.job.job_id));
+    } catch {
+      return [];
+    }
+  }
+
+  foreign(jobId: string): ForeignAerenderJob | undefined {
+    if (this.jobs.has(jobId)) return undefined;
+    return this.foreignJobs().find((f) => f.job.job_id === jobId);
   }
 
   newJobId(): string {
@@ -659,6 +677,36 @@ export class AerenderJobRegistry {
 }
 
 let defaultRegistry: AerenderJobRegistry | null = null;
+let configuredJobsFile: string | null = null;
+let configuredPeerJobs: (() => ForeignAerenderJob[]) | null = null;
+
+/** A job of another service, with where it lives. */
+export interface ForeignAerenderJob {
+  job: AerenderJobRecord;
+  port: number | null;
+  live: boolean;
+}
+
+/** Jobs of the other services (renders/jobs.json of each folder), cached by mtime and size. */
+export function peerJobsReader(peers: PeersFn | undefined, selfDir: string): () => ForeignAerenderJob[] {
+  return () => {
+    const out: ForeignAerenderJob[] = [];
+    for (const f of otherFolders(peers, selfDir)) {
+      const raw = readJsonCached<{ jobs?: AerenderJobRecord[] }>(path.join(f.dir, "renders", "jobs.json"));
+      if (!raw || !Array.isArray(raw.jobs)) continue;
+      for (const job of raw.jobs) if (job && typeof job.job_id === "string") out.push({ job, port: f.port, live: f.live });
+    }
+    return out;
+  };
+}
+
+/** A service on its own port keeps its jobs in its own folder; call before the first job is made. */
+export function configureAerenderStore(o: { jobsFile?: string; peerJobs?: () => ForeignAerenderJob[] }): void {
+  if (o.jobsFile) configuredJobsFile = o.jobsFile;
+  configuredPeerJobs = o.peerJobs ?? null;
+  if (defaultRegistry && o.jobsFile && defaultRegistry.path !== o.jobsFile && defaultRegistry.list().length === 0) defaultRegistry = null;
+  if (defaultRegistry) defaultRegistry.peerJobs = configuredPeerJobs;
+}
 
 /** The service-log line for a failed render job: panel/client/common.js (JOB_LINE) counts it as an error. */
 export function formatJobFailureLine(
@@ -687,7 +735,8 @@ export function bindFailureLog(registry: AerenderJobRegistry, log: ((level: stri
 
 export function getDefaultAerenderRegistry(): AerenderJobRegistry {
   if (!defaultRegistry) {
-    defaultRegistry = new AerenderJobRegistry();
+    defaultRegistry = new AerenderJobRegistry(configuredJobsFile ?? undefined);
+    defaultRegistry.peerJobs = configuredPeerJobs;
   }
   return defaultRegistry;
 }
@@ -1425,7 +1474,7 @@ export class AerenderStartGate {
     if (Number.isFinite(this.lastEndMs)) return true;
     for (const c of this.ctls.values()) if (c.pastPids.length > 0) return true;
     const horizon = Date.now() - 600_000;
-    for (const j of this.registry.list()) {
+    for (const j of [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)]) {
       if (typeof j.pid !== "number") continue;
       if (j.state === "running") return true;
       const fin = j.finished_at ? Date.parse(j.finished_at) : Number.NaN;
@@ -1459,7 +1508,7 @@ export class AerenderStartGate {
     if (sample.list === null) {
       return { text: "could not read the process list to tell whether an AfterFX.com engine of an earlier job is still alive; waiting", unknown: true };
     }
-    const jobs = this.registry.list();
+    const jobs = [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)];
     for (const e of sample.list) {
       for (const j of jobs) {
         if (j.pid !== e.ppid) continue;
@@ -2745,6 +2794,8 @@ export function createAerenderTools(
         const registry = getRegistry();
         let job = registry.get(args.job_id);
         if (!job) {
+          const other = registry.foreign(args.job_id);
+          if (other) return foreignJobAnswer(other);
           throw new Error(`No aerender job found with job_id "${args.job_id}".`);
         }
 
@@ -2812,6 +2863,8 @@ export function createAerenderTools(
         const registry = getRegistry();
         const job = registry.get(args.job_id);
         if (!job) {
+          const other = registry.foreign(args.job_id);
+          if (other) return { ...foreignJobAnswer(other), cancelled: false, note: "Not cancelled: this job belongs to another After Effects' service. Cancel it from that After Effects." };
           throw new Error(`No aerender job found with job_id "${args.job_id}".`);
         }
 
@@ -2853,6 +2906,26 @@ export function createAerenderTools(
       },
     },
   ];
+}
+
+/** What a status or cancel call says about a job another service keeps: read-only, nothing changed. */
+function foreignJobAnswer(f: ForeignAerenderJob): Record<string, unknown> {
+  const j = f.job;
+  const st = foreignJobState(j.state, f.live);
+  return {
+    ok: true,
+    read_only: true,
+    job_id: j.job_id,
+    state: st.state,
+    ...(st.last_saved_state ? { last_saved_state: st.last_saved_state } : {}),
+    project_path: j.project_path,
+    comp_name: j.comp_name,
+    output_path: j.output_path,
+    started_at: j.started_at,
+    finished_at: j.finished_at,
+    belongs_to: { port: f.port, project_path: j.project_path, service_running: f.live },
+    note: foreignJobNote(f.port, j.project_path, st.gone),
+  };
 }
 
 /** The files a job is expected to write (a sequence pattern like [#####] is not a file and never counts as one). */

@@ -43,7 +43,12 @@
 
   var host = common.createHostAdapter();
   var paths = common.getPaths();
+  // The configured port: what "Copy setup command", the register buttons and the config snippets use.
   var boundPort = common.resolvePort(paths.configPath);
+  // The port and log of the service this panel talks to. The configured ones, unless another After
+  // Effects holds the configured port and this one's service took another (see findOwnService).
+  var servicePort = boundPort;
+  var serviceLogPath = paths.logPath;
   var sessionToken = "";
 
   function setBadge(text, stateClass) {
@@ -105,16 +110,16 @@
 
   function pollServiceLog() {
     try {
-      if (!fs.existsSync(paths.logPath)) {
+      if (!fs.existsSync(serviceLogPath)) {
         return;
       }
-      var st = fs.statSync(paths.logPath);
+      var st = fs.statSync(serviceLogPath);
       if (lastLogSize === -1) {
         // Initial read: load tail of existing service.log
         var startOffset = st.size > INITIAL_TAIL_BYTES ? st.size - INITIAL_TAIL_BYTES : 0;
         var readLen = st.size - startOffset;
         if (readLen > 0) {
-          var fdInit = fs.openSync(paths.logPath, "r");
+          var fdInit = fs.openSync(serviceLogPath, "r");
           try {
             var bufInit = Buffer.alloc(readLen);
             var bytesReadInit = fs.readSync(fdInit, bufInit, 0, readLen, startOffset);
@@ -146,7 +151,7 @@
 
       if (st.size > lastLogSize) {
         var delta = st.size - lastLogSize;
-        var fd = fs.openSync(paths.logPath, "r");
+        var fd = fs.openSync(serviceLogPath, "r");
         try {
           var buf = Buffer.alloc(delta);
           var bytesRead = fs.readSync(fd, buf, 0, delta, lastLogSize);
@@ -583,6 +588,10 @@
       callback = body;
       body = null;
     }
+    requestServiceAt(servicePort, method, routePath, body, callback, timeoutMs);
+  }
+
+  function requestServiceAt(port, method, routePath, body, callback, timeoutMs) {
     var payload = body === null || body === undefined ? "" : JSON.stringify(body);
     refreshTokenFromDisk();
     if (!common.isValidToken(sessionToken)) {
@@ -598,7 +607,7 @@
     }
 
     var headers = {
-      Host: "127.0.0.1:" + boundPort,
+      Host: "127.0.0.1:" + port,
       Authorization: "Bearer " + sessionToken
     };
     if (method === "POST") {
@@ -609,7 +618,7 @@
     var req = http.request(
       {
         hostname: "127.0.0.1",
-        port: boundPort,
+        port: port,
         path: routePath,
         method: method,
         headers: headers
@@ -706,8 +715,10 @@
   // Start/Stop and Ask first stay hidden while the panel's own After Effects pid is still being
   // looked up, and while another After Effects holds the port: a click could reach the wrong one.
   var otherAeHolds = false;
+  // The look for this After Effects' own service on another port (see findOwnService).
+  var ownLookup = { inFlight: false, skipUntil: 0 };
   function controlsLocked() {
-    return ownAe.pending || otherAeHolds;
+    return ownAe.pending || otherAeHolds || ownLookup.inFlight;
   }
 
   // ---------- Header title: the project open in this After Effects ----------
@@ -889,6 +900,61 @@
     });
   }
 
+  // Points the panel at a service (port and log). A different log starts with a fresh tail and session
+  // stats; the same port and log (the same service found again after a lookup) keeps what is shown.
+  var ownFailures = 0;
+  var OWN_FAILURES_BEFORE_LEAVING = 5;
+  function useService(port, logPath) {
+    var portChanged = port !== servicePort;
+    servicePort = port;
+    ownFailures = 0;
+    if (portChanged) {
+      askFirst = null;
+      renderAskFirst();
+    }
+    if (logPath === serviceLogPath) return;
+    serviceLogPath = logPath;
+    lastLogSize = -1;
+    logCarryover = "";
+    if ($log) {
+      while ($log.firstChild) $log.removeChild($log.firstChild);
+    }
+    if (stats) stats.reset();
+    statsDirty = true;
+  }
+
+  // The service this panel moved to is gone or belongs to another After Effects: poll the configured port
+  // again. The log stays as shown until a service on the configured port answers (or the own one is found again).
+  function leaveOwnService() {
+    servicePort = boundPort;
+    ownFailures = 0;
+    askFirst = null;
+    renderAskFirst();
+  }
+
+  // The configured port belongs to another After Effects: is there a service of this one on another port?
+  // Looked up from owner.json of the root and ports/* (one existsSync while no ports/ folder exists), then
+  // confirmed by its /health naming this After Effects' pid. Returns true when a check is under way.
+  function findOwnService() {
+    if (ownLookup.inFlight || ownAe.pending || typeof ownAe.pid !== "number" || Date.now() < ownLookup.skipUntil) return false;
+    var found = common.findOwnFolder(paths.stateDir, ownAe.pid, { basePort: boundPort, onlyIfPorts: true });
+    if (!found || found.root || typeof found.port !== "number") return false;
+    ownLookup.inFlight = true;
+    requestServiceAt(found.port, "GET", "/health", null, function (err, statusCode, body) {
+      ownLookup.inFlight = false;
+      var inst = body && body.instance && typeof body.instance === "object" ? body.instance : null;
+      if (err || statusCode !== 200 || !inst || inst.ae_pid !== ownAe.pid) {
+        // Not (yet) answering: show the Other AE state now and look again in a few seconds.
+        ownLookup.skipUntil = Date.now() + 10000;
+        pollHealth();
+        return;
+      }
+      useService(found.port, path.join(found.dir, "service.log"));
+      pollHealth();
+    });
+    return true;
+  }
+
   function pollHealth() {
     if (healthInFlight) return;
     healthInFlight = true;
@@ -896,7 +962,30 @@
     requestService("GET", "/health", function (err, statusCode, body) {
       healthInFlight = false;
 
-      if (err || statusCode !== 200 || !body || body.ok !== true) {
+      var good = !(err || statusCode !== 200 || !body || body.ok !== true);
+      var otherAe = good ? otherAeInstance(body) : null;
+
+      if (servicePort !== boundPort) {
+        // On the own port. A timeout (a long script can stop the service's event loop) shows Offline and stays;
+        // the service is given up on ECONNREFUSED, after 5 failures in a row, or when a good answer names
+        // another After Effects.
+        if (good && !otherAe) {
+          ownFailures = 0;
+        } else if (good) {
+          leaveOwnService();
+          pollHealth();
+          return;
+        } else if (err && err.code === "ECONNREFUSED") {
+          leaveOwnService();
+        } else if (++ownFailures >= OWN_FAILURES_BEFORE_LEAVING) {
+          leaveOwnService();
+        }
+      }
+
+      if (!good) {
+        // Anything but a good answer from this After Effects' service on the configured port: is its own
+        // service on another port? (Closed first After Effects, another program, a service that does not answer.)
+        if (servicePort === boundPort && findOwnService()) return;
         renderServe(null);
         setBadge("Offline", "err");
         if (err && err.code === "ECONNREFUSED") projectAfterHealth(false, false);
@@ -907,8 +996,9 @@
 
       // Another After Effects holds the port: say so instead of showing its version as this one's.
       // No Start/Stop then: it would switch that After Effects, not this one.
-      var otherAe = otherAeInstance(body);
+      // otherAeHolds is set before the lookup, so the controls stay locked while it is under way.
       otherAeHolds = !!otherAe;
+      if (otherAe && servicePort === boundPort && findOwnService()) return;
       if (otherAe) {
         renderServe(null);
         // Its Ask first value is not this After Effects's: hide the button until the port is ours.
@@ -922,7 +1012,7 @@
         setLockHidden(true);
         setBadge("Other AE has the connection (" + otherLabel + ")", "err");
         if ($badge) {
-          $badge.title = "The MCP service on 127.0.0.1:" + boundPort + " belongs to " +
+          $badge.title = "The MCP service on 127.0.0.1:" + servicePort + " belongs to " +
             (sameLabel ? "another After Effects " + otherLabel : "After Effects " + otherLabel) +
             ". This After Effects is not serving MCP.";
         }
@@ -930,6 +1020,7 @@
         return;
       }
 
+      if (serviceLogPath !== paths.logPath && servicePort === boundPort) useService(boundPort, paths.logPath);
       var hasSwitch = typeof body.serving === "boolean";
       if (!serveBusy) renderServe(hasSwitch ? (body.serving ? "serving" : "stopped") : null);
       // Ask first shows once the service answers (an older service without /admin/plan keeps it hidden).
@@ -979,7 +1070,7 @@
         }
         return;
       }
-      if ($badge) $badge.title = "Listening on 127.0.0.1:" + boundPort;
+      if ($badge) $badge.title = "Listening on 127.0.0.1:" + servicePort;
       if (working) {
         setBadge("Working", "busy");
       } else {

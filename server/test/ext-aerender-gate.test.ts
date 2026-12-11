@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderGate } from "../src/render-gate.js";
 import {
   AerenderJobRegistry,
+  peerJobsReader,
   bindFailureLog,
   cancelAerenderJob,
   ENGINE_EXIT_GRACE_MS,
@@ -163,7 +164,7 @@ function rig(over: { max_running?: number; engine_wait_ms?: number; engine_cache
   });
   /** A second registry on the same jobs file with the same gate options: a server restart or service reload. */
   const reload = () => new AerenderJobRegistry(jobsFile, gateOpts);
-  return { dir, registry, children, engines, setRate, unkillable, q, killed, advance, advanceAsync, flush, launch, logOf, say, exit, engineOf, timers, reload };
+  return { dir, jobsFile, gateOpts, registry, children, engines, setRate, unkillable, q, killed, advance, advanceAsync, flush, launch, logOf, say, exit, engineOf, timers, reload };
 }
 
 const dirs: string[] = [];
@@ -401,6 +402,29 @@ describe("aerender gate: how long a queued job waits for an engine", () => {
     r.engines.splice(0, 1);
     r.advance(3000);
     expect(again.get(b.job_id)!.phase).toBe("spawned");
+  });
+
+  it("holds a job while the engine of a job another service keeps (its own jobs.json) is alive, and writes nothing of that service's", () => {
+    const r = make();
+    const a = r.launch("A"); // the other service's job, in r.jobsFile
+    const old = r.children[0];
+    r.say(a.job_id, "PROGRESS: 11/5/2026 4:43:20 AM: Starting composition");
+    const before = fs.readFileSync(r.jobsFile, "utf8");
+    const mine = new AerenderJobRegistry(path.join(r.dir, "ports", "7791", "renders", "jobs.json"), r.gateOpts);
+    mine.peerJobs = () => peerJobsReader(() => [{ dir: r.dir, port: 7790, root: true, owner: null, live: true, self: false }], path.join(r.dir, "ports", "7791"))();
+    // The other service's queued or running jobs are not this registry's: it neither lists nor changes them.
+    expect(mine.list()).toHaveLength(0);
+    expect(mine.foreign(a.job_id)?.port).toBe(7790);
+    r.engines.push(r.engineOf(old, 7001));
+    const b = r.launch("B", {}, mine);
+    expect(b.phase).toBe("queued");
+    r.advance(300_000);
+    expect(mine.get(b.job_id)!.queued_reason).toContain(a.job_id);
+    expect(mine.get(b.job_id)!.state).toBe("running");
+    r.engines.splice(0, 1);
+    r.advance(3000);
+    expect(mine.get(b.job_id)!.phase).toBe("spawned");
+    expect(fs.readFileSync(r.jobsFile, "utf8")).toBe(before);
   });
 
   it("words the failure for an engine of this job's own earlier attempt as such", () => {

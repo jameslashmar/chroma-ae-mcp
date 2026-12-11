@@ -962,7 +962,7 @@ async function learnHandler(args: z.infer<typeof AeLearnTasteSchema>, ctx: ToolC
   // A first read of the comp's header says which project this is; the baseline then says which layers to read.
   const head = await readComp(ctx, "ae_learn_taste", args.comp_id, { headerOnly: true });
   const file = ledgerPath(ctx);
-  const ledger = loadLedger(file);
+  let ledger = loadLedger(file);
   const key = baselineKey(head.project_path, head.comp_id);
   const baseline = args.baseline_id ? ledger.baselines.find((b) => b.id === args.baseline_id) : ledger.baselines.find((b) => b.key === key);
   if (!baseline) {
@@ -994,6 +994,14 @@ async function learnHandler(args: z.infer<typeof AeLearnTasteSchema>, ctx: ToolC
     };
   }
 
+  // Another service shares this file and may have saved while After Effects was read: load it again, with no await
+  // before the save, and check the baseline is still there.
+  ledger = loadLedger(file);
+  const stored = ledger.baselines.find((b) => b.id === baseline.id);
+  if (!stored) {
+    return { ok: false, error: "baseline_changed", message: `Baseline ${baseline.id} was replaced or removed while the comp was read. Nothing was recorded; call ae_learn_taste again.` };
+  }
+
   const diff = diffTasteSnapshots(baseline.snapshot, now, baseline.tracked_ids);
   // The agent's own writes after the baseline look like the user's edits, so a review that finds any does not learn from them.
   const baselineAt = Date.parse(baseline.taken_at);
@@ -1023,7 +1031,7 @@ async function learnHandler(args: z.infer<typeof AeLearnTasteSchema>, ctx: ToolC
   if (record && useSamples) {
     ledger.evidence = evidence;
     ledger.proposals = Object.fromEntries(rules.map((r) => [r.id, r]));
-    baseline.reviewed_at = new Date().toISOString();
+    stored.reviewed_at = new Date().toISOString();
     saveLedger(file, ledger);
   }
 
