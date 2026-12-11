@@ -537,6 +537,10 @@
       panelMcp = createPanelMcp({
         evalScript: evalScriptForMcp,
         dataDir: paths.stateDir,
+        // A fleet instance (CHROMA_AE_MCP_INSTANCE) keeps its runtime files in instances/<id>; otherwise the same folder.
+        runtimeDir: paths.runtimeDir || paths.stateDir,
+        // The After Effects this service runs in, found by the Dynamic Link check's walk up the parent chain (null: unknown).
+        aePid: ownAePid(),
         log: log,
         cep: cepAdapter,
         watchPopups: true,
@@ -1282,6 +1286,12 @@
     } catch (e) {
       dlCheck.result = { dynamicLink: false, reason: "check failed", error: e && e.message ? e.message : String(e) };
     }
+  }
+
+  // The pid of the After Effects process above this service, from the Dynamic Link check's walk; null when unknown.
+  function ownAePid() {
+    var r = dlCheck && dlCheck.result;
+    return r && typeof r.aePid === "number" && r.aePid > 0 ? r.aePid : null;
   }
 
   function afterDynamicLinkCheck(next) {

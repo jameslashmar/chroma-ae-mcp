@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { AskAnswer, AskQuestion } from "../../asks.js";
 import type { ToolDefinition } from "../common.js";
 import { EASE_CURVE_ARRAY_SCHEMA } from "./animate.js";
+import { HEADLESS_NOTE, isHeadless } from "../../instance.js";
 
 export const DEFAULT_WAIT_SECONDS = 120;
 /** The most options a client's question block takes (Claude Code's AskUserQuestion: 2 to 4). */
@@ -228,6 +229,11 @@ export function askInChat(args: {
   };
 }
 
+/** In a hidden fleet instance the answer can only come from the chat: the result says nobody is at After Effects. Unchanged otherwise. */
+function withHeadlessNote<T extends object>(result: T): T | (T & { nobody_at_after_effects: string }) {
+  return isHeadless() ? { ...result, nobody_at_after_effects: HEADLESS_NOTE } : result;
+}
+
 export const askTools: ToolDefinition<any>[] = [
   {
     name: "ae_ask_user",
@@ -257,9 +263,9 @@ export const askTools: ToolDefinition<any>[] = [
       const call = currentCall();
       if (call?.request && (args.kind ?? "choice") === "choice" && !args.multi_select && !args.options.some((o: { image_path?: string }) => o.image_path)) {
         const viaClient = await askByElicitation(call.request, { ...args, question: args.question, options: args.options }, (args.wait_seconds ?? DEFAULT_WAIT_SECONDS) * 1000);
-        if (viaClient) return viaClient;
+        if (viaClient) return withHeadlessNote(viaClient);
       }
-      return askInChat({ ...args, question: args.question, options: args.options });
+      return withHeadlessNote(askInChat({ ...args, question: args.question, options: args.options }));
     },
   },
 ];

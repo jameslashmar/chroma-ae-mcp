@@ -70,7 +70,7 @@
     var e = env && typeof env === "object" ? env : {};
     var x = extra && typeof extra === "object" ? extra : {};
     var label = aeLabelFromPath(hostPath) || aeLabelFromVersion(e.appVersion);
-    return {
+    var info = {
       pid: typeof x.pid === "number" ? x.pid : process.pid,
       started_at: x.startedAt || new Date().toISOString(),
       ae_version: e.appVersion ? String(e.appVersion) : null,
@@ -81,6 +81,13 @@
       port: port,
       state_dir: paths && paths.stateDir ? paths.stateDir : null
     };
+    // Only a fleet instance adds these two; a person's own After Effects reports exactly what it always did.
+    var fleetId = instanceIdFrom(process.env);
+    if (fleetId) {
+      info.fleet_instance = fleetId;
+      info.headless = isHeadlessEnv(process.env);
+    }
+    return info;
   }
 
   function createHostAdapter() {
@@ -182,16 +189,41 @@
     return path.join(os.homedir(), ".chroma-ae-mcp");
   }
 
-  function getPaths(customStateDir) {
+  // A fleet (panel/tools/fleet.cjs) starts several hidden After Effects on one machine, each with its
+  // own CHROMA_AE_MCP_INSTANCE (its port). Files about one running After Effects go in
+  // <state>/instances/<id>/ then. Keep in step with instance.ts in server/src.
+  var INSTANCE_ENV = "CHROMA_AE_MCP_INSTANCE";
+  var HEADLESS_ENV = "CHROMA_AE_MCP_HEADLESS";
+  var INSTANCES_DIR = "instances";
+
+  // The instance id from env, or null (no fleet, or a value that is not a safe folder name).
+  // The fleet sets it to the instance's port and sets CHROMA_AE_MCP_PORT to the same port, so a value that does
+  // not match the port (left in a person's environment by accident, say) is ignored: their files stay shared.
+  function instanceIdFrom(env) {
+    var raw = String((env && env[INSTANCE_ENV]) || "").trim();
+    if (!/^[0-9]{1,5}$/.test(raw)) return null;
+    return String((env && env.CHROMA_AE_MCP_PORT) || "").trim() === raw ? raw : null;
+  }
+
+  // True when the fleet started this After Effects hidden: nobody is at it. Only in a fleet instance.
+  function isHeadlessEnv(env) {
+    return String((env && env[HEADLESS_ENV]) || "").trim() === "1" && instanceIdFrom(env) !== null;
+  }
+
+  function getPaths(customStateDir, env) {
     var sDir = customStateDir || resolveStateDir();
+    var id = instanceIdFrom(env || process.env);
+    var rDir = id ? path.join(sDir, INSTANCES_DIR, id) : sDir;
     return {
       stateDir: sDir,
+      runtimeDir: rDir,
+      instanceId: id,
       framesDir: path.join(sDir, "frames"),
       tokenPath: path.join(sDir, "token"),
       configPath: path.join(sDir, "config.json"),
-      ownerPath: path.join(sDir, "owner.json"),
-      logPath: path.join(sDir, "service.log"),
-      rotatedLogPath: path.join(sDir, "service.log.1")
+      ownerPath: path.join(rDir, "owner.json"),
+      logPath: path.join(rDir, "service.log"),
+      rotatedLogPath: path.join(rDir, "service.log.1")
     };
   }
 
@@ -314,6 +346,13 @@
     try { fs.chmodSync(p.framesDir, 448); } catch (e) {}
 
     hardenWindowsFolderAcl(p.stateDir, onWarn);
+
+    // A fleet instance keeps its own files one level down. hardenWindowsFolderAcl sets (OI)(CI) full
+    // control and removes inheritance on stateDir, so a subfolder created now inherits it: no icacls here.
+    if (p.runtimeDir && p.runtimeDir !== p.stateDir) {
+      fs.mkdirSync(p.runtimeDir, { recursive: true, mode: 448 });
+      try { fs.chmodSync(p.runtimeDir, 448); } catch (e) {}
+    }
 
     var existing = readTokenFile(p.tokenPath);
     if (isValidToken(existing)) {
@@ -847,8 +886,8 @@
   }
 
   // Walks up from startPid to the nearest After Effects process. Pure.
-  // Returns { dynamicLink, reason } where reason names the processes; no After Effects above us
-  // (or a table that says nothing) is not Dynamic Link.
+  // Returns { dynamicLink, reason, aePid? } where reason names the processes and aePid is that After
+  // Effects' pid; no After Effects above us (or a table that says nothing) is not Dynamic Link, no aePid.
   function decideDynamicLink(rows, startPid) {
     var byPid = {};
     for (var i = 0; i < rows.length; i++) byPid[rows[i].pid] = rows[i];
@@ -861,10 +900,11 @@
         var parentName = parent ? processBaseName(parent.name) : "";
         var who = processBaseName(row.name) + " pid " + row.pid + " was started by " +
           (parentName || "an exited process") + " pid " + row.ppid;
+        // aePid: the After Effects this service runs in (ae-dialogs.ps1 watches only its windows).
         if (parent && isDynamicLinkParentName(parent.name)) {
-          return { dynamicLink: true, reason: who + ", the Dynamic Link of Premiere Pro or Media Encoder" };
+          return { dynamicLink: true, reason: who + ", the Dynamic Link of Premiere Pro or Media Encoder", aePid: row.pid };
         }
-        return { dynamicLink: false, reason: who };
+        return { dynamicLink: false, reason: who, aePid: row.pid };
       }
       if (row.ppid === pid) break;
       pid = row.ppid;
@@ -952,6 +992,11 @@
     findPackagedTokenCopies: findPackagedTokenCopies,
     syncPackagedTokenCopies: syncPackagedTokenCopies,
     getPaths: getPaths,
+    INSTANCE_ENV: INSTANCE_ENV,
+    HEADLESS_ENV: HEADLESS_ENV,
+    INSTANCES_DIR: INSTANCES_DIR,
+    instanceIdFrom: instanceIdFrom,
+    isHeadlessEnv: isHeadlessEnv,
     isValidToken: isValidToken,
     generateToken: generateToken,
     hardenWindowsFolderAcl: hardenWindowsFolderAcl,

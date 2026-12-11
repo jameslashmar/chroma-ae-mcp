@@ -1,0 +1,118 @@
+# Running several hidden After Effects (fleet)
+
+The fleet runs several hidden After Effects behind one MCP front door. Each one has no window and nobody is watching it. Use the fleet to run agent jobs in parallel, or to keep agents off the After Effects you are working in.
+
+Windows only. On macOS After Effects has no `-m` switch to start a second copy, and no `-noui`. `fleet.cjs` refuses to run on macOS and Linux.
+
+## What it does
+
+- Starts `AfterFX.exe -m -noui` one or more times, each on its own port.
+- Serves one MCP at `http://127.0.0.1:7800/mcp` and sends each session to one of the hidden After Effects.
+- Keeps each session on one After Effects. Its project, comp ids and undo history stay put. Another session gets its own After Effects and its own project.
+- Leaves your own After Effects alone. The fleet never uses port 7790, so the two can run at the same time.
+
+## Requirements
+
+- Windows.
+- Node 16 or later on your system Node. `fleet.cjs` has no dependencies.
+- The Chroma AE MCP extension. `fleet.cjs` ships in it, next to `stdio-relay.cjs`, at `%APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp\tools\fleet.cjs`.
+
+## Start the fleet
+
+```
+node "%APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp\tools\fleet.cjs" --count 2
+```
+
+From the repo, run `node panel/tools/fleet.cjs --count 2`.
+
+The fleet runs in the foreground. It prints when each instance is ready, about 12 to 17 s after it starts (measured with After Effects 26.3).
+
+| Option | What it does |
+|---|---|
+| `--count N` | How many hidden After Effects to start, from 1 to 8. Default 2. |
+| `--port P` | The front door's port. Default 7800. The instances use P+1 to P+N. |
+| `--ae 2026` or `--ae "C:\...\AfterFX.exe"` | Which After Effects to start. Default: the newest one installed under `C:\Program Files\Adobe`. |
+
+## Stop the fleet
+
+- Press Ctrl+C in the fleet's window.
+- Or, from another terminal, run `node fleet.cjs --stop`. It finds the running fleet from `fleet.json` and refuses if none is running.
+- Closing the fleet's console window also stops the fleet.
+
+Either way, the fleet stops every After Effects it started, with their CEP engines, and nothing else. If the fleet itself is ended (from Task Manager, say), Windows ends the After Effects it started too.
+
+## If it will not start
+
+- It refuses a port that is already in use.
+- It refuses to start while another fleet is running.
+- If an earlier fleet left hidden After Effects running, it tells you. End them in Task Manager, on the Details tab, under `AfterFX.exe`.
+
+## Register in Claude Code
+
+```
+claude mcp add --scope user --transport http chroma-ae-fleet http://127.0.0.1:7800/mcp --header "Authorization: Bearer <token>"
+```
+
+- The token is the same as the panel's. It is in `%LOCALAPPDATA%\chroma-ae-mcp\token`. You can also click **Copy setup command** in the panel, then change the name and port.
+- The name `chroma-ae-fleet` keeps this entry apart from the `chroma-ae` entry for your own After Effects.
+- Add `--header "X-Chroma-Toolset: full"` to list every tool by name. This costs more, as it does with the normal registration.
+
+## Sessions
+
+- Claude Code's HTTP connection gets its own session. The fleet gives it an `Mcp-Session-Id`.
+- Clients of MCP revision 2026-07-28 have no sessions. The fleet keeps them together by an `X-Chroma-Session` header if they send one. If they send none, it uses the client name. So two such clients with the same name share one After Effects, unless each has its own header: `--header "X-Chroma-Session: <name>"`. Clients that send no name at all share one too.
+- `--header "X-Chroma-Instance: 7801"` pins a registration to one instance.
+- A new session goes to the instance with the fewest active sessions. It prefers one that is ready and not busy.
+- Claude Code subagents share their parent's MCP connection. One Claude Code session, with all its subagents, is therefore one session on one After Effects. To spread work, run separate Claude Code sessions, or move a session with `ae_fleet` `use`.
+
+## The `ae_fleet` tool
+
+The fleet adds `ae_fleet` to the tool list. It has three actions.
+
+- `list` shows the instances: port, pid, After Effects version, whether it is busy, how many sessions it has, and which one is yours.
+- `use` with `port` moves this session to another instance. The other instance has a different project, so ids from before mean nothing there.
+- `restart` with `port` (default: your own instance) restarts a stuck instance and answers once the new one is ready, about 13 s. It is refused while another session uses that instance, or while a call runs there, unless you pass `force: true`. Unsaved work in that After Effects is lost.
+
+## Crashes and restarts
+
+- If a hidden After Effects crashes or is killed, the fleet restarts it, with a growing wait between tries.
+- After 5 failed starts in a row, the fleet stops trying until you run `ae_fleet` `restart`.
+- A session that ran tools on it gets one error saying After Effects restarted and its project is gone. Nothing runs for that call. The session then carries on with the new one.
+- A call that was running when After Effects died gets an error saying its outcome is unknown. That session is not told a second time.
+- Calls never time out, because renders can take minutes.
+
+## Nobody is at a hidden After Effects
+
+- Tools that need a screen refuse there: `ae_ui_screenshot`, `ae_open_panel` and `ae_view`.
+- `ae_ask_user` tells the agent to ask you in the chat.
+- `ae_snapshot_frame` renders frames as usual.
+- Popup reading only looks at that instance's own After Effects. A popup it finds is reported to the agent, which asks you in the chat, then answers it with `ae_dialog_respond`. If an instance cannot tell which After Effects process is its own, it does not read or answer popups at all, so it never touches yours.
+
+A hidden After Effects showed no popups at all in tests (After Effects 26.3). Every one of its windows is hidden, the main window too.
+
+- A project with missing footage opened without the Missing Footage warning. The tool's result lists the missing files instead.
+- A render over an existing file replaced it without asking. So `ae_render_queue_render` with `overwrite: true` overwrites files there with no prompt.
+- Whether a popup that a hidden instance does raise can be read at all is not known. If an instance stops answering and `ae_dialogs` shows nothing, restart it with `ae_fleet`.
+
+## Files
+
+- `fleet.json` in the data folder (`%LOCALAPPDATA%\chroma-ae-mcp`) lists the ports, pids and states while the fleet runs. It never holds the token. The fleet removes it on exit.
+- Each hidden After Effects keeps its own runtime files in `%LOCALAPPDATA%\chroma-ae-mcp\instances\<port>\`: `service.log`, `owner.json`, `quarantine.json`, session state and render job records.
+- The token, settings, saved skills and other user content stay shared.
+- Watching a folder for new assets (`ae_import_assets` with watch) is kept per instance. It is never written to the shared settings.
+- The segmentation runtime is shared. Install or remove it from your own After Effects, not from a fleet instance. See [SEGMENTATION.md](SEGMENTATION.md).
+
+## Memory
+
+Each instance is a full After Effects and uses as much memory as one, so start only as many as the machine can hold.
+
+Measured with After Effects 26.3, an empty project and nothing rendering: about 4.5 GB of committed memory per instance. After Effects itself takes 3.6 GB (2.5 GB in use), and the CEP engines of the panels you have installed take about 0.9 GB more: every CEP extension loads in each hidden instance too. Rendering takes more.
+
+## Limits
+
+- Windows only.
+- Use one session per After Effects at a time. Two sessions on one instance share one project and one write queue.
+- Hidden instances read the same After Effects preferences as yours.
+- Plug-ins that show their own windows or licence prompts may block a hidden instance. Restart it with `ae_fleet`.
+- The fleet does not save projects for you.
+- Closing the fleet's console window stops the fleet.

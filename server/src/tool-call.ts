@@ -6,6 +6,7 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from "./tools/common.js";
+import { HEADLESS_NOTE, isHeadless } from "./instance.js";
 import { badIdempotencyKey, recordRecentOp, summariseWrite, withIdempotency } from "./idempotency.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { isWriteTool } from "./write-tools.js";
@@ -48,6 +49,21 @@ export function findTool(name: string): ToolDefinition<any> | undefined {
     mappedKey = registryKey();
   }
   return toolMap.get(name);
+}
+
+/** Tools that need a person or a screen at After Effects, and what to do instead in a hidden fleet instance (instance.ts). */
+export const HEADLESS_REFUSED: Record<string, string> = {
+  ae_ui_screenshot: "Use ae_snapshot_frame for the pixels of a comp (it renders a frame without a window); a screenshot of After Effects' own window has nothing to show here.",
+  ae_open_panel: "There is no window to open a panel in. Do the work through the other ae_* tools and show the result with ae_snapshot_frame.",
+  ae_view: "There is no viewer for anyone to look at, so there is nothing to hand back. Report the result to the user in the chat, with a frame from ae_snapshot_frame if a picture helps.",
+};
+
+function headlessRefusal(toolName: string): ToolCallResult {
+  const message = `${toolName} is not available in a hidden instance. ${HEADLESS_NOTE} ${HEADLESS_REFUSED[toolName]}`;
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify({ kind: "headless", code: "headless", message, headless: HEADLESS_NOTE, instead: HEADLESS_REFUSED[toolName] }) }],
+  };
 }
 
 /** The output's numeric `waited_ms` (a wait_seconds call), else undefined. */
@@ -235,6 +251,13 @@ async function callToolOnce(
   if (!tool) {
     const response = envelope(formatToolError(new Error(`Unknown tool: ${oneLine(toolName)}`)), toolName);
     usage({ ms: 0, ok: false, errorKind: "unknown_tool", error: "Unknown tool" }, undefined, response);
+    return response;
+  }
+
+  // A hidden fleet instance has no window and no person: tools that need either say so, and nothing runs.
+  if (isHeadless() && HEADLESS_REFUSED[toolName]) {
+    const response = envelope(headlessRefusal(toolName), toolName);
+    usage({ ms: 0, ok: false, errorKind: "headless", error: "Headless instance" }, undefined, response);
     return response;
   }
 

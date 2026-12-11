@@ -8,6 +8,7 @@ import { defaultDataDir } from "../../quarantine.js";
 import { AGENT_SAFETY_GUIDANCE, type ToolDefinition } from "../common.js";
 import { analysePaintedDialog, type OcrLine, type PngPixels } from "./dialog-geometry.js";
 import { powershellExe } from "../../win-exe.js";
+import { instanceId } from "../../instance.js";
 
 export const JAY_DIALOG_RULES =
   "The user's dialog rules: (1) Popups are NEVER suppressed (never call app.beginSuppressDialogs). " +
@@ -333,6 +334,38 @@ export function resetDialogsState(): void {
   inFlightOps.length = 0;
   seenDialogs.clear();
   runtimeOverrides = {};
+  ownAePid = null;
+}
+
+/** The After Effects this service belongs to (several can run on one machine: a fleet). Null: not known, every AfterFX is watched. */
+let ownAePid: number | null = null;
+
+/** Scopes popup reading and answering to one After Effects process; null or a non-positive number: not known (today's behaviour). */
+export function setDialogsAePid(pid: number | null | undefined): void {
+  ownAePid = typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+/**
+ * True in a fleet instance that does not know its own After Effects process (the Dynamic Link check that finds it
+ * was skipped or failed). Popups are then neither read nor answered: a look without the pid would find the
+ * person's own After Effects and the other instances, and could press their buttons.
+ */
+export function dialogsUnscopedInFleet(): boolean {
+  return ownAePid === null && instanceId() !== null;
+}
+
+export const UNSCOPED_IN_FLEET =
+  "This is a hidden instance of a Chroma AE fleet that does not know its own After Effects process, so it does not read or answer popups " +
+  "(a look without it would find the user's own After Effects and the other instances). If a popup seems to block it, restart it with ae_fleet (action restart).";
+
+/** `-AePid <pid>` for ae-dialogs.ps1 when the After Effects is known, else nothing. */
+export function aePidArgs(pid: number | null = ownAePid): string[] {
+  return pid !== null && pid > 0 ? ["-AePid", String(pid)] : [];
+}
+
+/** The arguments of the long-running `ae-dialogs.ps1 -Mode watch`. */
+export function watchSpawnArgs(scriptPath: string, parentPid: number, intervalMs: number, aePid: number | null = ownAePid): string[] {
+  return ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Mode", "watch", "-ParentPid", String(parentPid), "-IntervalMs", String(intervalMs), ...aePidArgs(aePid)];
 }
 
 /**
@@ -998,6 +1031,7 @@ async function listDialogsInternal(opts: {
   | {
       ok: false;
       error: string;
+      message?: string;
     }
 > {
   if (!dialogsSupported()) {
@@ -1019,7 +1053,8 @@ async function listDialogsInternal(opts: {
     };
   }
 
-  const psArgs = ["-Mode", "list"];
+  if (dialogsUnscopedInFleet()) return { ok: false, error: "fleet_instance_unscoped", message: UNSCOPED_IN_FLEET };
+  const psArgs = ["-Mode", "list", ...aePidArgs()];
   if (opts.screenshots) {
     const dir = defaultDialogsDir();
     fs.mkdirSync(dir, { recursive: true });
@@ -1098,6 +1133,10 @@ export function startDialogWatch(onChange: () => void, log?: (level: string, msg
   }
   const scriptPath = locateDialogsPs1Script();
   if (!scriptPath) return null;
+  if (dialogsUnscopedInFleet()) {
+    log?.("warn", "Popup watch is off: " + UNSCOPED_IN_FLEET);
+    return null;
+  }
   let stopped = false;
   let child: ReturnType<typeof spawn> | null = null;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1105,7 +1144,7 @@ export function startDialogWatch(onChange: () => void, log?: (level: string, msg
     if (stopped) return;
     const c = spawn(
       powershellExe(),
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Mode", "watch", "-ParentPid", String(process.pid), "-IntervalMs", String(WATCH_INTERVAL_MS)],
+      watchSpawnArgs(scriptPath, process.pid, WATCH_INTERVAL_MS),
       { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
     );
     child = c;
@@ -1398,7 +1437,10 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
     const rawStdout = await runMacScript(["respond", String(args.handle), args.button, args.check ?? "", meta?.title ?? "", (meta?.text ?? "").slice(0, 200)]);
     parsed = parsePs1JsonOutput<Ps1RespondOutput>(rawStdout);
   } else {
-    const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button];
+    if (dialogsUnscopedInFleet()) {
+      return { ok: false, error: "fleet_instance_unscoped", message: `"${args.button}" was NOT pressed: ${UNSCOPED_IN_FLEET}`, handle: args.handle, button: args.button };
+    }
+    const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button, ...aePidArgs()];
     let early: Record<string, unknown> | null = null;
     const refuse = (error: string, message: string, extra: Record<string, unknown> = {}) => {
       early = { ok: false, error, message: `"${args.button}" was NOT pressed: ${message}`, handle: args.handle, button: args.button, ...extra };

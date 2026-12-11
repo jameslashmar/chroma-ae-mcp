@@ -47,6 +47,7 @@ import {
 import { MAX_JOB_WAIT_S } from "../../segment/jobs.js";
 import type { ModelName } from "../../segment/manifest.js";
 import { locateHelper, resolveRuntime, segRoot, workerLogPath } from "../../segment/paths.js";
+import { instanceId } from "../../instance.js";
 import { onSegmentShutdown, segmentWorkers } from "../../segment/worker.js";
 import { DEFAULT_SEGMENT_MODEL, type SegmentSettings } from "../../settings.js";
 import { dataDirOf, type ToolContext, type ToolDefinition } from "../common.js";
@@ -537,6 +538,18 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
         "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
       schema: AeSegmentSetupSchema,
       handler: async (args: AeSegmentSetupArgs, ctx: ToolContext) => {
+        if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
+          // Two installers (or an installer and a remover) in one shared root would corrupt it.
+          return {
+            ok: false,
+            tool: TOOL,
+            action: args.action,
+            error: "fleet_instance",
+            message:
+              `This is a hidden instance of a Chroma AE fleet, and the segmentation runtime is shared by every After Effects on this machine: ${args.action === "install" ? "installing" : "removing"} it from here could corrupt it for the others. ` +
+              `Tell the user to ${args.action} it from their own After Effects (not a fleet instance); action "status" works here and shows what is installed. Nothing was changed.`,
+          };
+        }
         if (args.action === "install") return install(args, ctx);
         if (args.action === "cancel") return cancel(args, ctx);
         if (args.action === "remove") return remove(args, ctx);
