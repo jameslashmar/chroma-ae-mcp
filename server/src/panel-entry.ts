@@ -28,6 +28,7 @@ import { shutdownSegment } from "./segment/worker.js";
 import { configureAerenderStore, peerJobsReader } from "./tools/ext/aerender.js";
 import { otherFolders } from "./instances.js";
 import { SettingsStore } from "./settings.js";
+import { runningAerenderJobs } from "./tools/ext/aerender.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
 import type { CepBridge, ToolContext } from "./tools/common.js";
 
@@ -143,6 +144,12 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   renderLock: () => { info: RenderGateInfo; message: string } | null;
   /** The user's way out of a render gate that will not lift (the panel's button). Returns the cleared gate, or null when it was open. */
   clearRenderLock: () => RenderGateInfo | null;
+  /**
+   * The background aerender jobs this server is running (ae_aerender_start, render batches). They hold no evalScript and no
+   * render gate, so After Effects still answers; service.js reports them on /health so a fleet does not restart or stop
+   * the instance under them. Empty when none run.
+   */
+  backgroundRenders: () => Array<{ job_id: string; launched_by: string; phase: string | null }>;
   /** The panel's "Ask first" button (GET / POST /admin/plan): whether ae_plan asks the user before a task. */
   planSettings: () => { ask_first: boolean };
   setAskFirst: (on: boolean) => { ask_first: boolean };
@@ -453,6 +460,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
       return info ? { info, message: renderGateMessage(info) } : null;
     },
     clearRenderLock: () => renderGate.clear(),
+    backgroundRenders: () => runningAerenderJobs(),
     planSettings: () => ({ ask_first: (ctx.settings as SettingsStore).get().plan.ask_first }),
     setAskFirst: (on: boolean) => ({ ask_first: (ctx.settings as SettingsStore).updatePlan({ ask_first: on }).plan.ask_first }),
     segmentSettings: () => {

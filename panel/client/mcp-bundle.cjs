@@ -28825,6 +28825,7 @@ __export(aerender_exports, {
   resetCepAutostartCache: () => resetCepAutostartCache,
   resolveAerenderPath: () => resolveAerenderPath,
   rqStatusRefusal: () => rqStatusRefusal,
+  runningAerenderJobs: () => runningAerenderJobs,
   scanCepAutostart: () => scanCepAutostart,
   selectRqItem: () => selectRqItem,
   selectWholeQueue: () => selectWholeQueue
@@ -29095,6 +29096,10 @@ function getDefaultAerenderRegistry() {
     defaultRegistry.peerJobs = configuredPeerJobs;
   }
   return defaultRegistry;
+}
+function runningAerenderJobs() {
+  if (!defaultRegistry) return [];
+  return defaultRegistry.activeJobs().map((j) => ({ job_id: j.job_id, launched_by: j.launched_by ?? "ae_aerender_start", phase: j.phase ?? null }));
 }
 function rqStatusRefusal(index2, status) {
   const head3 = `Render Queue item ${index2} is ${(status ?? "unknown").toUpperCase()}`;
@@ -29913,6 +29918,8 @@ var init_aerender = __esm({
       failureLogBoundTo = null;
       /** Jobs in other services' jobs.json (read-only; this registry never writes or changes them). Null: no sharing. */
       peerJobs = null;
+      /** Jobs registered by this server since it started, as opposed to records read back from disk. */
+      owned = /* @__PURE__ */ new Set();
       constructor(filePath = defaultAerenderJobsFilePath(), gate) {
         this.filePath = filePath;
         this.gate = new AerenderStartGate(this, gate);
@@ -29946,6 +29953,14 @@ var init_aerender = __esm({
       get(jobId) {
         return this.jobs.get(jobId);
       }
+      /**
+       * The jobs this server started that have not ended: queued, starting, between watchdog attempts or rendering.
+       * A "running" record read back from disk is left out: it belongs to an earlier server, whose aerender
+       * went with it when its After Effects was ended.
+       */
+      activeJobs() {
+        return this.list().filter((j) => j.state === "running" && this.owned.has(j.job_id));
+      }
       /** Calls `wake` after every job update; returns the function that stops it. */
       onUpdate(wake) {
         this.listeners.add(wake);
@@ -29958,6 +29973,7 @@ var init_aerender = __esm({
       }
       register(record2, proc) {
         this.jobs.set(record2.job_id, { ...record2 });
+        this.owned.add(record2.job_id);
         if (proc) {
           this.procs.set(record2.job_id, proc);
         }
@@ -114937,6 +114953,7 @@ init_worker();
 init_aerender();
 init_instances();
 init_settings();
+init_aerender();
 init_session();
 function sendResponse(res, statusCode, headers, body) {
   if (res.writableEnded) return;
@@ -115219,6 +115236,7 @@ data: ${JSON.stringify(msg)}
       return info ? { info, message: renderGateMessage(info) } : null;
     },
     clearRenderLock: () => renderGate.clear(),
+    backgroundRenders: () => runningAerenderJobs(),
     planSettings: () => ({ ask_first: ctx.settings.get().plan.ask_first }),
     setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first }),
     segmentSettings: () => {
