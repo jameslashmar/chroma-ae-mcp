@@ -951,14 +951,36 @@
     }
   }
 
-  // cb({ dynamicLink, reason, error? }). Fails open: an error or an unreadable table is not Dynamic Link.
-  function checkDynamicLinkLaunch(startPid, cb, reader) {
-    (reader || readProcessChain)(startPid, function (err, text) {
-      var rows = parseProcessRows(text);
-      var verdict = decideDynamicLink(rows, startPid);
-      if (err && !verdict.dynamicLink) verdict.error = err && err.message ? err.message : String(err);
-      cb(verdict);
-    });
+  // How a fleet instance asks again when the lookup itself failed (see checkDynamicLinkLaunch).
+  var DL_RETRY = { tries: 3, pauseMs: 2000 };
+
+  // cb({ dynamicLink, reason, error?, aePid?, attempts? }). Fails open: an error or an unreadable table is not Dynamic Link.
+  // retry ({ tries, pauseMs, wait? }, a fleet instance only): when the lookup fails (an error or the timeout) and
+  // finds no After Effects, it is asked again up to `tries` more times after pauseMs, and the pid found by a later
+  // try is used. A lookup that answered cleanly is final, with an After Effects or without one. It is one
+  // PowerShell call, so a retry is cheap, and an instance that never finds its pid reads no popups at all.
+  function checkDynamicLinkLaunch(startPid, cb, reader, retry) {
+    var read = reader || readProcessChain;
+    var left = retry && typeof retry.tries === "number" && retry.tries > 0 ? retry.tries : 0;
+    var pauseMs = retry && typeof retry.pauseMs === "number" ? retry.pauseMs : 0;
+    var wait = retry && typeof retry.wait === "function" ? retry.wait : function (ms, fn) { setTimeout(fn, ms); };
+    var attempts = 0;
+    function attempt() {
+      attempts += 1;
+      read(startPid, function (err, text) {
+        var rows = parseProcessRows(text);
+        var verdict = decideDynamicLink(rows, startPid);
+        if (err && !verdict.dynamicLink) verdict.error = err && err.message ? err.message : String(err);
+        if (err && !verdict.dynamicLink && typeof verdict.aePid !== "number" && left > 0) {
+          left -= 1;
+          wait(pauseMs, attempt);
+          return;
+        }
+        if (attempts > 1) verdict.attempts = attempts;
+        cb(verdict);
+      });
+    }
+    attempt();
   }
 
   var api = {
@@ -969,6 +991,7 @@
     decideDynamicLink: decideDynamicLink,
     readProcessChain: readProcessChain,
     checkDynamicLinkLaunch: checkDynamicLinkLaunch,
+    DL_RETRY: DL_RETRY,
     GUARD_PROBE_SCRIPT: GUARD_PROBE_SCRIPT,
     GUARD_TIMEOUT_MS: GUARD_TIMEOUT_MS,
     GUARD_FORCE_ENV: GUARD_FORCE_ENV,

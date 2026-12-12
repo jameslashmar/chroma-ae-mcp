@@ -288,6 +288,15 @@ describe("fleet small helpers", () => {
     expect(schemaAskOf({ method: "tools/call", params: { name: "ae_status", arguments: { name: "ae_fleet" } } })).toBeNull();
   });
 
+  it("schemaAskOf also sees ae_get_tool_schema asked through ae_invoke_tool", () => {
+    const via = (a: unknown) => schemaAskOf({ method: "tools/call", params: { name: "ae_invoke_tool", arguments: { name: "ae_get_tool_schema", arguments: a } } });
+    expect(via({ name: "ae_fleet" })).toEqual({ only: true });
+    expect(via({ names: ["ae_fleet"] })).toEqual({ only: true });
+    expect(via({ names: ["ae_fleet", "ae_status"] })).toEqual({ only: false, rest: ["ae_status"] });
+    expect(via({ name: "ae_status" })).toBeNull();
+    expect(schemaAskOf({ method: "tools/call", params: { name: "ae_invoke_tool", arguments: { name: "ae_status", arguments: { name: "ae_fleet" } } } })).toBeNull();
+  });
+
   it("the fleet tool and its schema entry agree", () => {
     expect(FLEET_TOOL.name).toBe("ae_fleet");
     expect(FLEET_SCHEMA_ENTRY.name).toBe("ae_fleet");
