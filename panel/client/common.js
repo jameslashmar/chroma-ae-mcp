@@ -73,7 +73,6 @@
     var label = aeLabelFromPath(hostPath) || aeLabelFromVersion(e.appVersion);
     var info = {
       pid: typeof x.pid === "number" ? x.pid : process.pid,
-      ae_pid: typeof x.aePid === "number" ? x.aePid : null,
       started_at: x.startedAt || new Date().toISOString(),
       ae_version: e.appVersion ? String(e.appVersion) : null,
       ae_label: label,
@@ -83,6 +82,8 @@
       port: port,
       state_dir: paths && paths.stateDir ? paths.stateDir : null
     };
+    // Known only once the Dynamic Link check has found the After Effects process above this service.
+    if (typeof x.aePid === "number") info.ae_pid = x.aePid;
     // Only a fleet instance adds these two; a person's own After Effects reports exactly what it always did.
     var fleetId = instanceIdFrom(process.env);
     if (fleetId) {
@@ -1017,7 +1018,7 @@
       if (row.ppid === pid) break;
       pid = row.ppid;
     }
-    return { dynamicLink: false, reason: "no After Effects process found above pid " + startPid, aePid: null };
+    return { dynamicLink: false, reason: "no After Effects process found above pid " + startPid };
   }
 
   // The rows decideDynamicLink needs, from the OS: cb(err, text). Windows walks the parent chain

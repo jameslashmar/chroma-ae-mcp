@@ -244,8 +244,8 @@ export function sweepJobFrames(
 /**
  * Keeps the newest `keep` job folders (their stats.json and review.png) and deletes the rest, never `except`; frames
  * left over in the kept ones go too (sweepJobFrames). A folder changed less than `staleMs` ago may belong to a run
- * another service is doing now: it is spared, but still counts towards `keep`. Only folders named like our job ids
- * are touched.
+ * another service is doing now: it is spared, but still counts towards `keep` (not in a fleet instance, whose jobs
+ * folder is its own). Only folders named like our job ids are touched.
  */
 export function pruneJobs(root: string, keep: number, except: string[] = [], staleMs: number = STALE_FRAMES_MS, now: number = Date.now()): string[] {
   const dir = jobsDir(root);
@@ -257,7 +257,8 @@ export function pruneJobs(root: string, keep: number, except: string[] = [], sta
       .map((e) => ({ name: e.name, t: fs.statSync(path.join(dir, e.name)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     for (const old of entries.slice(keep)) {
-      if (now - newestChange(path.join(dir, old.name), old.t) < staleMs) continue;
+      // A fleet instance has its own jobs folder (jobsDir, inst-<id>): nobody else runs in it, so nothing is spared.
+      if (instanceId() === null && now - newestChange(path.join(dir, old.name), old.t) < staleMs) continue;
       fs.rmSync(path.join(dir, old.name), { recursive: true, force: true });
       removed.push(old.name);
     }

@@ -159,12 +159,8 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   const quarantine = new QuarantineStore(
     path.join(runtimeDir, "quarantine.json")
   );
-  // This service's jobs live in its own folder; the others' are read, never written.
-  if (runtimeDir !== resolvedDataDir) {
-    configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peerJobsReader(peers, runtimeDir) });
-  } else {
-    configureAerenderStore({ peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
-  }
+  // This service's aerender jobs (and the render batches beside them) live in its own folder; the peers' are read, never written.
+  configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
   // Uncertain writes left by a service that is gone move here, so they are not forgotten.
   try {
     adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));
@@ -186,7 +182,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     settings: new SettingsStore(path.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
-    runtimeDir,
+    ...(opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {}),
     peers,
     serviceInfo: opts.serviceInfo,
     log: opts.log,

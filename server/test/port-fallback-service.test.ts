@@ -48,7 +48,7 @@ describe("service: next free port (opt-in)", () => {
   let started: Array<{ handle: Handle; opts: () => any }> = [];
   const blockers: Array<{ close: (cb: () => void) => void }> = [];
   const savedEnv: Record<string, string | undefined> = {};
-  const envKeys = ["LOCALAPPDATA", "HOME", "USERPROFILE", "CHROMA_AE_MCP_PORT", "CHROMA_AE_MCP_FORCE_START"];
+  const envKeys = ["LOCALAPPDATA", "HOME", "USERPROFILE", "CHROMA_AE_MCP_PORT", "CHROMA_AE_MCP_INSTANCE", "CHROMA_AE_MCP_HEADLESS", "CHROMA_AE_MCP_FORCE_START"];
   const g = globalThis as Record<string, any>;
 
   beforeEach(async () => {
@@ -67,6 +67,8 @@ describe("service: next free port (opt-in)", () => {
     process.env.HOME = root;
     process.env.USERPROFILE = root;
     delete process.env.CHROMA_AE_MCP_FORCE_START;
+    delete process.env.CHROMA_AE_MCP_INSTANCE;
+    delete process.env.CHROMA_AE_MCP_HEADLESS;
     g.__fakeMcpOpts = [];
     started = [];
   });
@@ -116,8 +118,10 @@ describe("service: next free port (opt-in)", () => {
   const AE2025 = "C:\\Program Files\\Adobe\\Adobe After Effects 2025\\Support Files";
 
   /** Starts one service as the After Effects with this process id; resolves when its core is loaded. */
-  function boot(o: { aePid: number | null; version?: string; hostPath?: string; check?: unknown; noCheck?: boolean }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
+  function boot(o: { aePid: number | null; version?: string; hostPath?: string; check?: unknown; noCheck?: boolean; fleet?: boolean; late?: { resolve?: (r: unknown) => void } }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
     process.env.CHROMA_AE_MCP_PORT = String(base);
+    // A fleet instance: the fleet sets the instance id to the port.
+    if (o.fleet) process.env.CHROMA_AE_MCP_INSTANCE = String(base);
     const calls: Array<{ script: string; cb: Cb }> = [];
     const version = o.version ?? "26.0";
     class FakeCSInterface {
@@ -139,7 +143,12 @@ describe("service: next free port (opt-in)", () => {
       ChromaAeCommon: Object.assign({}, realCommon, {
         // Stands in for the process walk: this service's After Effects has process id o.aePid.
         // o.check replaces the whole answer (an error, a Dynamic Link copy, no pid).
-        checkDynamicLinkLaunch: (_pid: number, cb: (r: unknown) => void) => cb(o.check ?? { dynamicLink: false, reason: "test", aePid: o.aePid }),
+        checkDynamicLinkLaunch: (_pid: number, cb: (r: unknown) => void) => {
+          const answer = o.check ?? { dynamicLink: false, reason: "test", aePid: o.aePid };
+          // late: the answer comes when the test says so (a lookup still being retried).
+          if (o.late) o.late.resolve = () => cb(answer);
+          else cb(answer);
+        },
       }),
       addEventListener: () => {},
     };
@@ -491,7 +500,81 @@ describe("service: next free port (opt-in)", () => {
       await spin(4000, () => g.__fakeMcpOpts.length === 1);
       vi.useRealTimers();
       expect(g.__fakeMcpOpts).toHaveLength(1);
-      expect(b.entry.opts().instanceDir).toBe(stateDir());
+      expect(b.entry.opts().runtimeDir).toBe(stateDir());
+    }, 30000);
+  });
+
+  describe("together with the fleet", () => {
+    it("a fleet instance never walks: with next_free_port on and its port held, it retries that port, then binds it in instances/<port>/", async () => {
+      writeConfig({ next_free_port: true });
+      const holder = await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const b = boot({ aePid: 4001, fleet: true });
+      await b.ready;
+      await spin(1500);
+      vi.advanceTimersByTime(5001);
+      await spin(500);
+      vi.advanceTimersByTime(5001);
+      await spin(500);
+      expect(g.__fakeMcpOpts).toHaveLength(0);
+      expect(fs.existsSync(path.join(stateDir(), "ports"))).toBe(false);
+      await new Promise<void>((r) => holder.close(() => r()));
+      vi.advanceTimersByTime(5001);
+      await spin(4000, () => g.__fakeMcpOpts.length === 1);
+      vi.useRealTimers();
+      expect(g.__fakeMcpOpts).toHaveLength(1);
+      const own = path.join(stateDir(), "instances", String(base));
+      expect(b.entry.opts().runtimeDir).toBe(own);
+      await until(() => readFile(path.join(own, "service.log")).includes(`Listening on http://127.0.0.1:${base}`));
+      const owner = JSON.parse(readFile(path.join(own, "owner.json")));
+      expect(owner.instance.port).toBe(base);
+      // The files of the instance are in its folder only: nothing of it in the root.
+      expect(fs.existsSync(path.join(stateDir(), "owner.json"))).toBe(false);
+      expect(readFile(path.join(stateDir(), "service.log"))).not.toContain("Listening on");
+    }, 30000);
+
+    it("a fleet instance has no peers, a person's service sees the root and ports/* but not instances/*", async () => {
+      writeConfig({ next_free_port: true });
+      fs.mkdirSync(path.join(stateDir(), "ports", String(base + 1)), { recursive: true });
+      fs.writeFileSync(
+        path.join(stateDir(), "ports", String(base + 1), "owner.json"),
+        JSON.stringify({ instance: { pid: process.pid, port: base + 1, ae_pid: 5 } })
+      );
+      const inst = path.join(stateDir(), "instances", String(base + 2));
+      fs.mkdirSync(inst, { recursive: true });
+      fs.writeFileSync(path.join(inst, "owner.json"), JSON.stringify({ instance: { pid: process.pid, port: base + 2, ae_pid: 6 } }));
+      const person = boot({ aePid: 4002 });
+      await person.ready;
+      await until(() => g.__fakeMcpOpts.length === 1);
+      const dirs = (person.entry.opts().peers() as Array<{ dir: string }>).map((f) => f.dir);
+      expect(dirs).toContain(path.join(stateDir(), "ports", String(base + 1)));
+      expect(dirs.some((d) => d.includes("instances"))).toBe(false);
+      person.entry.handle.shutdown();
+      const fleetOne = boot({ aePid: 4003, fleet: true });
+      await fleetOne.ready;
+      await until(() => g.__fakeMcpOpts.length === 2);
+      expect(fleetOne.entry.opts().peers()).toEqual([]);
+    }, 30000);
+
+    it("the port walk waits for the final Dynamic Link result (a lookup still being retried binds nothing)", async () => {
+      writeConfig({ next_free_port: true });
+      const holder = await block(base, (_req, res) => {
+        res.statusCode = 404;
+        res.end("nope");
+      });
+      const late: { resolve?: (r: unknown) => void } = {};
+      const b = boot({ aePid: 4004, late });
+      await spin(1500);
+      expect(g.__fakeMcpOpts).toHaveLength(0);
+      expect(fs.existsSync(path.join(stateDir(), "ports"))).toBe(false);
+      late.resolve!(undefined);
+      await b.ready;
+      await until(() => g.__fakeMcpOpts.length === 1);
+      expect(b.entry.opts().runtimeDir).toBe(portDir(base + 1));
+      expect(holder.listening).toBe(true);
     }, 30000);
   });
 });

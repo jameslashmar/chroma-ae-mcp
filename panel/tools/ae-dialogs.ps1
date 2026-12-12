@@ -308,8 +308,11 @@ function Add-ButtonBandOcr($Ocr, [string]$PngPath, [int]$Height) {
             if ($ParentPid -gt 0 -and $null -eq (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { exit 0 }
             if (((Get-Date) - $pidCheckedAt).TotalSeconds -ge 5) {
                 if ($AePid -gt 0) {
-                    # Only this After Effects; when it is gone nothing is watched (never another process).
-                    $aePids = @(Get-Process -Id $AePid -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "AfterFX" } | ForEach-Object { [int]$_.Id })
+                    # Only this After Effects (a fleet instance, or a second After Effects of a person); when it is gone
+                    # or is not AfterFX, nothing is watched (never another process).
+                    $aePids = @($AePid)
+                    $aeLive = Get-Process -Id $AePid -ErrorAction SilentlyContinue
+                    if ($null -eq $aeLive -or $aeLive.ProcessName -ne "AfterFX") { $aePids = @() }
                 } else {
                     $aePids = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
                 }

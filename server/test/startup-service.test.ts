@@ -42,18 +42,18 @@ describe("buildInstanceInfo (pure)", () => {
       state_dir: "C:\\data",
     });
     expect(Object.keys(info).sort()).toEqual(
-      ["ae_label", "ae_pid", "ae_version", "host_name", "host_path", "panel_version", "pid", "port", "started_at", "state_dir"].sort()
+      ["ae_label", "ae_version", "host_name", "host_path", "panel_version", "pid", "port", "started_at", "state_dir"].sort()
     );
     expect(common.buildInstanceInfo({ appVersion: "25.2" }, null, 1, { stateDir: "x" }).ae_label).toBe("2025");
     expect(common.buildInstanceInfo({}, "/Applications/Adobe After Effects (Beta)/x", 1, { stateDir: "x" }).ae_label).toBe("Beta");
     expect(common.buildInstanceInfo(null, null, 1, { stateDir: "x" }).ae_label).toBeNull();
   });
 
-  it("carries the After Effects pid next to the service pid, null when unknown", () => {
+  it("carries the After Effects pid next to the service pid, no key while it is unknown", () => {
     const known = common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { pid: 4242, aePid: 59548 });
     expect(known).toMatchObject({ pid: 4242, ae_pid: 59548 });
-    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { pid: 4242 }).ae_pid).toBeNull();
-    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { aePid: null as unknown as undefined }).ae_pid).toBeNull();
+    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { pid: 4242 }).ae_pid).toBeUndefined();
+    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { aePid: null as unknown as undefined }).ae_pid).toBeUndefined();
   });
 
   it("labels from paths and versions", () => {

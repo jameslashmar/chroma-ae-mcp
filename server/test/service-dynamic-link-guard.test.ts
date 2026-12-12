@@ -49,9 +49,9 @@ describe("Dynamic Link guard: pure decision", () => {
     expect(common.decideDynamicLink(rows(ONSCREEN_WIN), 11204)).toMatchObject({ dynamicLink: false, aePid: 59548 });
     expect(common.decideDynamicLink(rows(HIDDEN_WIN), 45240)).toMatchObject({ dynamicLink: true, aePid: 72656 });
     expect(common.decideDynamicLink(rows(MAC), 920)).toMatchObject({ dynamicLink: false, aePid: 900 });
-    expect(common.decideDynamicLink(rows("10 5 node.exe\n5 1 explorer.exe"), 10).aePid).toBeNull();
-    expect(common.decideDynamicLink([], 10).aePid).toBeNull();
-    expect(common.decideDynamicLink(rows("10 11 a.exe\n11 10 b.exe"), 10).aePid).toBeNull();
+    expect(common.decideDynamicLink(rows("10 5 node.exe\n5 1 explorer.exe"), 10).aePid).toBeUndefined();
+    expect(common.decideDynamicLink([], 10).aePid).toBeUndefined();
+    expect(common.decideDynamicLink(rows("10 11 a.exe\n11 10 b.exe"), 10).aePid).toBeUndefined();
   });
 
   it("lets the After Effects started from Explorer through", () => {
