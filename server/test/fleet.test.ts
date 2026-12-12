@@ -1948,6 +1948,124 @@ describe("fleet review: ae_fleet restart looks before it kills", () => {
   });
 });
 
+// Found live on PRISM (2026-12-12): an ae_aerender_start job holds no render gate and no evalScript, so /health said
+// renderLock null and busy false, and ae_fleet restart without force ended the aerender and its engine mid-render.
+describe("fleet: a background aerender job counts as a render", () => {
+  const SLOW_POLL = { healthEveryMs: 60000 };
+  const AERENDER = { backgroundRenders: [{ job_id: "job_1", launched_by: "ae_aerender_start", phase: "spawned" }] };
+  const fleetAsks = (f: FakeAe) => f.callsNamed("ae_status").filter((c) => c.headers["x-chroma-client"] === "chroma-ae-fleet");
+
+  async function soloOn(rig: Rig) {
+    const [p1] = rig.ports;
+    const sid = await openLegacy(rig, "solo");
+    expect(servedPort(await legacyCall(rig, sid, "ae_status"))).toBe(p1);
+    return { sid, p1 };
+  }
+
+  it("ae_fleet restart refuses with rendering while /health lists an aerender job, and force still restarts", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    rig.fakeOn(p1).healthExtra = AERENDER;
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBe(true);
+    expect(dataOf(r).error).toBe("rendering");
+    expect(dataOf(r).message).toMatch(/ae_aerender_status/);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    expect(rig.fakeOn(p1).child.killed).toBe(0);
+    expect(fleetAsks(rig.fakeOn(p1))).toHaveLength(0);
+    const forced = await legacyCall(rig, sid, "ae_fleet", { action: "restart", force: true });
+    expect(forced.json.result.isError).toBeUndefined();
+    expect(dataOf(forced)).toMatchObject({ ok: true, port: p1 });
+  });
+
+  it("an empty backgroundRenders list is not a render", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    rig.fakeOn(p1).healthExtra = { backgroundRenders: [] };
+    rig.fakeOn(p1).statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: false };
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBeUndefined();
+    expect(dataOf(r)).toMatchObject({ ok: true, port: p1 });
+  });
+
+  it("ae_fleet list and fleet.json show rendering for an aerender job", async () => {
+    const statusPath = newStatusPath();
+    const rig = await makeRig({ timing: SLOW_POLL, statusPath });
+    const [p1, p2] = rig.ports;
+    const sid = await openLegacy(rig, "me");
+    await legacyCall(rig, sid, "ae_status");
+    rig.fakeOn(p1).healthExtra = AERENDER;
+    const d = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(d.instances.find((i: any) => i.port === p1).rendering).toBe(true);
+    expect(d.instances.find((i: any) => i.port === p1).busy).toBe(false);
+    expect(d.instances.find((i: any) => i.port === p2).rendering).toBe(false);
+    await until(() => JSON.parse(fs.readFileSync(statusPath, "utf8")).instances.find((i: any) => i.port === p1).rendering === true, 3000, "fleet.json rendering");
+  });
+
+  it("POST /fleet/stop refuses with rendering, naming the instance, and stops nothing unless force is sent", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1, p2] = rig.ports;
+    rig.fakeOn(p1).healthExtra = AERENDER;
+    rig.fakeOn(p1).statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: false };
+    rig.fakeOn(p2).statusReply = { ae_answered: true, project_path: "C:/jobs/other.aep", dirty: false };
+    const refused = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: {} });
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ ok: false, stopping: false, error: { kind: "rendering" } });
+    expect(refused.json.instances.map((i: any) => [i.port, i.state])).toEqual([[p1, "rendering"]]);
+    expect(refused.json.error.message).toContain(`port ${p1} (a render is running)`);
+    expect(refused.json.error.message).toMatch(/Let the render finish/);
+    expect(rig.fleet.stopping).toBe(false);
+    expect(rig.fakes.every((f) => f.child.killed === 0)).toBe(true);
+    // The rendering instance is not asked about its project; the other one is.
+    expect(fleetAsks(rig.fakeOn(p1))).toHaveLength(0);
+    expect(fleetAsks(rig.fakeOn(p2))).toHaveLength(1);
+
+    const stopped = new Promise<void>((resolve) => (rig.fleet.onStopRequest = () => resolve()));
+    const forced = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: { force: true } });
+    expect(forced.status).toBe(200);
+    await stopped;
+  });
+
+  it("a render and unsaved work together: kind rendering, both listed, advice for both", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1, p2] = rig.ports;
+    rig.fakeOn(p1).healthExtra = AERENDER;
+    rig.fakeOn(p2).statusReply = { ae_answered: true, project_path: "C:/jobs/other.aep", dirty: true };
+    const refused = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: {} });
+    expect(refused.json.error.kind).toBe("rendering");
+    expect(refused.json.instances.map((i: any) => [i.port, i.state])).toEqual([[p1, "rendering"], [p2, "unsaved"]]);
+    expect(refused.json.error.message).toMatch(/Let the render finish and save the work/);
+  });
+
+  it("stopRemote (what --stop uses) reports a refusal for a render", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1] = rig.ports;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fleet-stop-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(dir, "token"), TOKEN_A);
+    rig.fakeOn(p1).healthExtra = AERENDER;
+    const refused = await fleetMod.stopRemote(rig.frontPort, path.join(dir, "fleet.json"), false);
+    expect(refused.error).toMatch(/a render is running/);
+    expect(refused.refused.map((i: any) => [i.port, i.state])).toEqual([[p1, "rendering"]]);
+    expect(rig.fleet.stopping).toBe(false);
+  });
+
+  it("Ctrl+C names a rendering instance and waits for a second press", async () => {
+    const said: string[] = [];
+    const stops: string[] = [];
+    const t = { now: 1000 };
+    const fleet = { unsavedReport: async () => [{ port: 7801, state: "rendering", project: null, why: "" }] };
+    const h = fleetMod.makeInterruptHandler({ fleet, say: (l: string) => said.push(l), now: () => t.now, shutdown: (w: string) => stops.push(w), confirmMs: 10000 });
+    await h();
+    expect(stops).toEqual([]);
+    expect(said[0]).toContain("port 7801 (a render is running)");
+    t.now += 2000;
+    await h();
+    expect(stops).toEqual(["SIGINT"]);
+  });
+});
+
 describe("fleet review: Ctrl+C asks about unsaved work", () => {
   const { makeInterruptHandler } = fleetMod;
   function setup(reports: any[][]) {

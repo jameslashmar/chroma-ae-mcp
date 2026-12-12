@@ -29,9 +29,11 @@
 //   removed on exit. Ctrl+C, SIGTERM or --stop ends every After Effects it started, by its own
 //   process handle, and nothing else.
 // - What a stop or a restart would lose is asked first. ae_fleet restart refuses without force while a render runs,
-//   a call runs, or the project has unsaved changes (or the instance cannot say). --stop and Ctrl+C list the instances
-//   with unsaved or unknown state: --stop stops nothing without --force, and Ctrl+C asks for a second Ctrl+C within
-//   10 s. Closing the console and SIGTERM stop at once.
+//   a call runs, or the project has unsaved changes (or the instance cannot say). A render is After Effects' own
+//   (ae_render_queue_render, the service's renderLock) or a background aerender job of that instance's service
+//   (backgroundRenders on its /health). --stop and Ctrl+C list the instances that are rendering or have unsaved or
+//   unknown state: --stop stops nothing without --force, and Ctrl+C asks for a second Ctrl+C within 10 s. Closing the
+//   console and SIGTERM stop at once.
 // Never touches port 7790 (the person's own After Effects).
 "use strict";
 
@@ -827,7 +829,7 @@ class Fleet {
       if (answered) {
         inst.busy = b.busy === true;
         const wasRendering = inst.rendering;
-        inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
+        inst.rendering = renderingFrom(b);
         inst.popupsScoped = typeof b.popupsScoped === "boolean" ? b.popupsScoped : null;
         // fleet.json shows rendering, so a change is written (a start becoming ready writes it below).
         if (inst.state === "ready" && wasRendering !== inst.rendering) this.writeStatus();
@@ -1130,7 +1132,7 @@ class Fleet {
       if (isPlainObject(ask) && typeof ask.fleet_id === "string" && myId && ask.fleet_id !== myId) {
         return this.sendJson(res, 409, { ok: false, stopping: false, error: { kind: "wrong_fleet", message: "This fleet is not the one fleet.json names" } });
       }
-      // Without force a stop that would lose unsaved work (or that cannot tell) stops nothing and says which.
+      // Without force a stop that would end a render or lose unsaved work (or that cannot tell) stops nothing and says which.
       if (!(isPlainObject(ask) && ask.force === true)) {
         const left = await this.unsavedReport();
         if (left.length) {
@@ -1138,7 +1140,10 @@ class Fleet {
           return this.sendJson(res, 409, {
             ok: false,
             stopping: false,
-            error: { kind: "unsaved_changes", message: "Nothing was stopped: " + left.map(unsavedLine).join("; ") + ". Save the work, or stop anyway with --force." },
+            error: {
+              kind: left.some((u) => u.state === "rendering") ? "rendering" : "unsaved_changes",
+              message: "Nothing was stopped: " + left.map(unsavedLine).join("; ") + ". " + stopAdvice(left),
+            },
             instances: left,
           });
         }
@@ -1600,7 +1605,7 @@ class Fleet {
     if (!(r.status === 200 && b && b.ok === true)) return { answered: false, busy: false, rendering: false };
     inst.busy = b.busy === true;
     const wasRendering = inst.rendering;
-    inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
+    inst.rendering = renderingFrom(b);
     if (inst.state === "ready" && wasRendering !== inst.rendering) this.writeStatus(); // as the health poll does
     return { answered: true, busy: inst.busy, rendering: inst.rendering };
   }
@@ -1634,13 +1639,23 @@ class Fleet {
     return { state: "unknown", project, why: "its status carried no unsaved flag" };
   }
 
-  /** The ready instances whose project has unsaved changes or whose state could not be read: [{ port, state, project, why }]. */
+  /**
+   * What stopping the ready instances would lose: those rendering (a fresh /health), then those whose project has unsaved
+   * changes or whose state could not be read. [{ port, state: "rendering" | "unsaved" | "unknown", project, why }].
+   */
   async unsavedReport() {
     const jobs = [];
     for (const inst of this.instances.values()) {
-      if (inst.child && inst.state === "ready") jobs.push(this.askUnsaved(inst).then((u) => Object.assign({ port: inst.port }, u)));
+      if (inst.child && inst.state === "ready") jobs.push(this.lossFor(inst));
     }
     return (await Promise.all(jobs)).filter((u) => u.state !== "saved");
+  }
+
+  /** One instance's part of unsavedReport. A render is not asked about its project: it would lose the render either way. */
+  async lossFor(inst) {
+    const h = await this.askHealth(inst).catch(() => null);
+    if (h && h.answered && h.rendering) return { port: inst.port, state: "rendering", project: null, why: "" };
+    return Object.assign({ port: inst.port }, await this.askUnsaved(inst));
   }
 
   async fleetTool(args, session) {
@@ -1730,14 +1745,33 @@ class Fleet {
   }
 }
 
+/**
+ * Whether a /health body says a render runs: After Effects' own (ae_render_queue_render holds the render gate) or a
+ * background aerender job of that service, which holds neither the gate nor an evalScript, so busy stays false.
+ */
+function renderingFrom(b) {
+  if (b.renderLock && typeof b.renderLock === "object") return true;
+  return Array.isArray(b.backgroundRenders) && b.backgroundRenders.length > 0;
+}
+
+/** The message ending of a stop refused for these instances: what to do about each kind of loss. */
+function stopAdvice(left) {
+  const rendering = left.some((u) => u.state === "rendering");
+  const unsaved = left.some((u) => u.state !== "rendering");
+  if (rendering && unsaved) return "Let the render finish and save the work, or stop anyway with --force.";
+  if (rendering) return "Let the render finish, or stop anyway with --force (the render is lost).";
+  return "Save the work, or stop anyway with --force.";
+}
+
 /** One instance of an unsavedReport, in a line. */
 function unsavedLine(u) {
+  if (u.state === "rendering") return "port " + u.port + " (a render is running)";
   if (u.state === "unsaved") return "port " + u.port + " (" + (u.project ? "project " + u.project : "its project") + " has unsaved changes)";
   return "port " + u.port + " (could not tell whether its project has unsaved changes: " + (u.why || "no answer") + ")";
 }
 
 /**
- * Ctrl+C: stops at once when every After Effects is saved. With unsaved or unknown ones it says which and waits for a
+ * Ctrl+C: stops at once when every After Effects is saved and none renders. Otherwise it says which and waits for a
  * second Ctrl+C within confirmMs (one pressed while it is still asking counts too). o: { fleet, say, now, shutdown, confirmMs }.
  * SIGTERM, SIGHUP (the console closing) and --stop use their own paths and are not asked.
  */
@@ -1982,7 +2016,7 @@ function stopRemote(port, statusPath, force, fleetId) {
           try {
             body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
           } catch (e) {}
-          if (res.statusCode === 409 && body && body.error && body.error.kind === "unsaved_changes" && Array.isArray(body.instances)) {
+          if (res.statusCode === 409 && body && body.error && (body.error.kind === "unsaved_changes" || body.error.kind === "rendering") && Array.isArray(body.instances)) {
             return resolve({ error: body.error.message, refused: body.instances });
           }
           resolve({ error: "the fleet on port " + port + " answered HTTP " + res.statusCode });
