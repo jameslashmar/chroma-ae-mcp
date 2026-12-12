@@ -1209,3 +1209,69 @@ describe("panel/tools/stdio-relay.cjs: MCP 2026-07-28", { timeout: 20000 }, () =
     });
   });
 });
+
+describe("panel/tools/stdio-relay.cjs: its own session id", { timeout: 20000 }, () => {
+  const listReply = (body: any) => ({ status: 200, body: { jsonrpc: "2.0", id: body.id, result: body.method === "tools/list" ? { tools: TOOLS } : {} } });
+  const sessionOf = (s: Seen) => s.headers["x-chroma-session"] as string | undefined;
+
+  it("sends one X-Chroma-Session on every request of a process, and a different one from another process", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    await runRelay(dir, panel.port, [initialize(1, "2025-06-18", "same-client"), listTools(2), callStatus(3)]);
+    const first = panel.seen.map(sessionOf);
+    expect(first).toHaveLength(3);
+    expect(new Set(first).size).toBe(1);
+    expect(first[0]).toMatch(/^relay-[0-9a-f]{16}$/);
+    await runRelay(dir, panel.port, [initialize(1, "2025-06-18", "same-client"), callStatus(2)]);
+    const second = panel.seen.slice(3).map(sessionOf);
+    expect(new Set(second).size).toBe(1);
+    expect(second[0]).not.toBe(first[0]);
+    // The same client name, so only this header tells the two chats apart.
+    expect(panel.seen.every((s) => s.client === "same-client")).toBe(true);
+  });
+
+  it("sends it before any initialize, and on a modern request too", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    const modern = {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "ae_status",
+        arguments: {},
+        _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "m", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} },
+      },
+    };
+    await runRelay(dir, panel.port, [listTools(1), modern]);
+    expect(panel.seen.map(sessionOf).every((v) => /^relay-[0-9a-f]{16}$/.test(String(v)))).toBe(true);
+    expect(new Set(panel.seen.map(sessionOf)).size).toBe(1);
+  });
+
+  it("is not derived from anything personal: it carries no part of the home folder, user name or machine name", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    await runRelay(dir, panel.port, [callStatus(1)]);
+    const id = String(sessionOf(panel.seen[0]));
+    for (const secret of [os.userInfo().username, os.hostname(), path.basename(dir)]) {
+      if (secret.length >= 3) expect(id.toLowerCase()).not.toContain(secret.toLowerCase());
+    }
+  });
+
+  it("the panel's own service ignores the header", async () => {
+    const { createPanelMcp } = await import("../src/panel-entry.js");
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ae-panel-"));
+    tmpDirs.push(dataDir);
+    const mcp = createPanelMcp({ dataDir, watchAssets: false, sessionTracking: false, evalScript: async () => ({ ok: true, result: {}, durationMs: 1 }) });
+    const ask = async (headers: Record<string, string>) => {
+      const res: any = { statusCode: 200, writableEnded: false, headers: {}, body: "", setHeader() {}, write: () => true, end(b?: string) { res.writableEnded = true; if (b !== undefined) res.body = b; }, on() { return res; } };
+      await mcp.handleHttp({ method: "POST", url: "/mcp", headers }, res, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+      return { status: res.statusCode, body: res.body };
+    };
+    const plain = await ask({ "content-type": "application/json" });
+    const withHeader = await ask({ "content-type": "application/json", "x-chroma-session": "relay-0123456789abcdef" });
+    expect(withHeader).toEqual(plain);
+    expect(withHeader.status).toBe(200);
+    mcp.stop();
+  });
+});
