@@ -274,8 +274,9 @@ class FakeAe {
         if (this.statusReply === "hang") return this.toolResult(m, JSON.stringify({ ae_answered: true, dirty: false }));
         return this.toolResult(m, JSON.stringify(this.statusReply));
       }
-      if (name === "ae_get_tool_schema") {
-        const names: string[] = Array.isArray(args.names) ? args.names : args.name ? [args.name] : [];
+      if (name === "ae_get_tool_schema" || (name === "ae_invoke_tool" && args.name === "ae_get_tool_schema")) {
+        const a = name === "ae_invoke_tool" ? args.arguments || {} : args;
+        const names: string[] = Array.isArray(a.names) ? a.names : a.name ? [a.name] : [];
         return this.toolResult(m, JSON.stringify({ tools: names.map((n) => ({ name: n })) }));
       }
       return this.toolResult(m, "port=" + this.port);
@@ -2081,5 +2082,113 @@ describe("fleet review: shared sessions", () => {
     expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(p1);
     const r = await rig.post(toolCall("ae_fleet", { action: "restart", port: p2 }), h);
     expect(r.json.result.isError).toBeUndefined();
+  });
+});
+
+// ---------- Fleet review: batches, and the schema asked through ae_invoke_tool ----------
+
+describe("fleet review: batches after a restart", () => {
+  const timing = { healthEveryMs: 60000 };
+  /** A session that ran a tool on p1, whose After Effects then crashed and came back. */
+  async function restarted(rig: Rig, h: Record<string, string>) {
+    const [p1] = rig.ports;
+    expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(p1);
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "restarted");
+    return rig.fakeOn(p1);
+  }
+
+  it("gives every tools/call in a batch the restarted error, forwards nothing, and shows it once", async () => {
+    const rig = await makeRig({ timing });
+    const h = { "X-Chroma-Client": "batcher", "X-Chroma-Session": "batch-1" };
+    const fresh = await restarted(rig, h);
+    const batch = [
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "ae_status", arguments: {} } },
+      { jsonrpc: "2.0", id: 12, method: "tools/list" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "ae_get_comp", arguments: {} } },
+    ];
+    const told = await rig.post(batch, h);
+    expect(told.status).toBe(200);
+    expect(Array.isArray(told.json)).toBe(true);
+    expect(told.json.map((r: any) => r.id)).toEqual([11, 12, 13]);
+    for (const id of [11, 13]) {
+      const r = told.json.find((x: any) => x.id === id);
+      expect(r.result.isError).toBe(true);
+      const d = JSON.parse(r.result.content[0].text);
+      expect(d.error).toBe("after_effects_restarted");
+      expect(d.message).toMatch(/Nothing in this batch ran/);
+    }
+    expect(told.json.find((r: any) => r.id === 12).error.code).toBe(-32603);
+    // Nothing from the batch reached After Effects.
+    expect(fresh.calls).toHaveLength(0);
+
+    // The notice is consumed: the same batch now goes through, and so do single calls.
+    const again = await rig.post(batch, h);
+    expect(again.json.map((r: any) => r.id).sort()).toEqual([11, 12, 13]);
+    expect(fresh.calls).toHaveLength(1);
+    expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(rig.ports[0]);
+  });
+
+  it("a batch uses up the notice a single call would have got, and a single call uses up a batch's", async () => {
+    const rig = await makeRig({ timing });
+    const h = { "X-Chroma-Client": "batcher", "X-Chroma-Session": "batch-2" };
+    await restarted(rig, h);
+    const told = await rig.post([toolCall("ae_status")], h);
+    expect(JSON.parse(told.json[0].result.content[0].text).error).toBe("after_effects_restarted");
+    const single = await rig.post(toolCall("ae_status"), h);
+    expect(single.json.result.isError).toBeUndefined();
+  });
+
+  it("a batch without a tools/call is forwarded and does not use the notice", async () => {
+    const rig = await makeRig({ timing });
+    const h = { "X-Chroma-Client": "batcher", "X-Chroma-Session": "batch-3" };
+    const fresh = await restarted(rig, h);
+    const r = await rig.post([{ jsonrpc: "2.0", id: 5, method: "tools/list" }, { jsonrpc: "2.0", id: 6, method: "ping" }], h);
+    expect(r.status).toBe(200);
+    expect(fresh.calls).toHaveLength(1);
+    const told = await rig.post(toolCall("ae_status"), h);
+    expect(dataOf(told).error).toBe("after_effects_restarted");
+  });
+
+  it("a batch from a session that never ran a tool there is forwarded", async () => {
+    const rig = await makeRig({ timing });
+    const [p1] = rig.ports;
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "restarted");
+    const r = await rig.post([toolCall("ae_status"), toolCall("ae_status")], { "X-Chroma-Client": "new", "X-Chroma-Session": "batch-4", "X-Chroma-Instance": String(p1) });
+    expect(r.json).toHaveLength(2);
+    expect(r.json.every((x: any) => x.result && !x.result.isError)).toBe(true);
+  });
+});
+
+describe("fleet review: ae_get_tool_schema through ae_invoke_tool finds ae_fleet", () => {
+  const viaInvoke = (a: Record<string, unknown>) => toolCall("ae_invoke_tool", { name: "ae_get_tool_schema", arguments: a });
+
+  it("answers ae_fleet alone locally, as the direct call does", async () => {
+    const rig = await makeRig();
+    const r = await rig.post(viaInvoke({ name: "ae_fleet" }));
+    const d = dataOf(r);
+    expect(d.tools).toHaveLength(1);
+    expect(d.tools[0]).toMatchObject({ name: "ae_fleet", group: "fleet", call: "direct" });
+    expect(rig.backendCalls("ae_invoke_tool")).toHaveLength(0);
+  });
+
+  it("sends only the other names to the panel, inside the invoke, and adds the fleet entry first", async () => {
+    const rig = await makeRig();
+    const r = await rig.post(viaInvoke({ names: ["ae_fleet", "ae_status"] }));
+    const sent = rig.backendCalls("ae_invoke_tool");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].msg.params.arguments).toEqual({ name: "ae_get_tool_schema", arguments: { names: ["ae_status"] } });
+    const d = dataOf(r);
+    expect(d.tools.map((t: any) => t.name)).toEqual(["ae_fleet", "ae_status"]);
+    expect(d.tools[0].group).toBe("fleet");
+  });
+
+  it("passes an ordinary schema ask through untouched", async () => {
+    const rig = await makeRig();
+    const r = await rig.post(viaInvoke({ name: "ae_status" }));
+    expect(rig.backendCalls("ae_invoke_tool")[0].msg.params.arguments).toEqual({ name: "ae_get_tool_schema", arguments: { name: "ae_status" } });
+    expect(dataOf(r).tools.map((t: any) => t.name)).toEqual(["ae_status"]);
   });
 });

@@ -467,10 +467,21 @@ function fleetCallOf(msg) {
   return null;
 }
 
-/** For ae_get_tool_schema naming ae_fleet: { only: true } (answer here) or { only: false, rest } (the other names, for the panel); else null. */
+/** The arguments of an ae_get_tool_schema call, asked directly or through ae_invoke_tool; null when the call is something else. */
+function schemaArgsOf(msg) {
+  if (!isPlainObject(msg) || msg.method !== "tools/call" || !isPlainObject(msg.params)) return null;
+  const p = msg.params;
+  if (p.name === "ae_get_tool_schema") return isPlainObject(p.arguments) ? p.arguments : {};
+  if (p.name === "ae_invoke_tool" && isPlainObject(p.arguments) && p.arguments.name === "ae_get_tool_schema") {
+    return isPlainObject(p.arguments.arguments) ? p.arguments.arguments : {};
+  }
+  return null;
+}
+
+/** For ae_get_tool_schema (directly or through ae_invoke_tool) naming ae_fleet: { only: true } (answer here) or { only: false, rest } (the other names, for the panel); else null. */
 function schemaAskOf(msg) {
-  if (!isPlainObject(msg) || msg.method !== "tools/call" || !isPlainObject(msg.params) || msg.params.name !== "ae_get_tool_schema") return null;
-  const a = isPlainObject(msg.params.arguments) ? msg.params.arguments : {};
+  const a = schemaArgsOf(msg);
+  if (!a) return null;
   const wanted = [];
   if (typeof a.name === "string") wanted.push(a.name);
   if (Array.isArray(a.names)) for (const n of a.names) if (typeof n === "string" && wanted.indexOf(n) < 0) wanted.push(n);
@@ -1269,18 +1280,30 @@ class Fleet {
       this.log("Session " + session.n + ": the client left before its request was sent to port " + inst.port + "; nothing was sent");
       return;
     }
-    // A session whose After Effects was restarted since its last call: told once, then it carries on.
-    if (isCall && inst.port === session.port) {
+    // A session whose After Effects was restarted since its last call: told once, then it carries on. A batch with a
+    // tools/call in it counts as a call: every tools/call in it gets the notice, and nothing from the batch is forwarded.
+    const batchCalls = Array.isArray(msg) ? msg.filter((m) => isPlainObject(m) && m.method === "tools/call" && m.id !== undefined) : [];
+    if ((isCall || batchCalls.length > 0) && inst.port === session.port) {
       if (session.gen !== null && session.gen !== inst.generation && session.ackedGen !== inst.generation) {
         const text =
           "After Effects on port " + inst.port + " restarted since this session's last call" +
           (inst.lastExit ? " (it exited at " + clock(inst.lastExit.at) + ")" : "") +
           ". The project, comps and undo history this session had there are gone: ids from before mean nothing now. " +
-          "Nothing ran for this call. Re-open or rebuild the project (ae_status shows what is open), then carry on; this message is shown once.";
+          (isCall ? "Nothing ran for this call. " : "Nothing in this batch ran. ") +
+          "Re-open or rebuild the project (ae_status shows what is open), then carry on; this message is shown once.";
         session.gen = inst.generation;
         session.ackedGen = null;
         this.log("Session " + session.n + ": told that port " + inst.port + " restarted");
-        return this.sendJson(res, 200, toolResult(reqId, { error: "after_effects_restarted", message: text, port: inst.port, pid: inst.pid }, true, modern), sessionHeaders);
+        const notice = { error: "after_effects_restarted", message: text, port: inst.port, pid: inst.pid };
+        if (isCall) return this.sendJson(res, 200, toolResult(reqId, notice, true, modern), sessionHeaders);
+        const replies = [];
+        for (const m of msg) {
+          const id = idOf(m);
+          if (id === null) continue; // a notification gets no answer
+          if (m.method === "tools/call") replies.push(toolResult(id, notice, true, false));
+          else replies.push(rpcError(id, -32603, "Not sent: this batch held a tool call that was refused because After Effects restarted (see its answer). Send this request again on its own."));
+        }
+        return this.sendJson(res, 200, replies, sessionHeaders);
       }
       session.gen = inst.generation;
       session.ackedGen = null;
@@ -1289,7 +1312,7 @@ class Fleet {
     let outBody = body;
     if (schemaAsk && !schemaAsk.only) {
       const copy = JSON.parse(JSON.stringify(single));
-      const args = copy.params.arguments;
+      const args = copy.params.name === "ae_invoke_tool" ? copy.params.arguments.arguments : copy.params.arguments;
       delete args.name;
       args.names = schemaAsk.rest;
       outBody = Buffer.from(JSON.stringify(copy), "utf8");
