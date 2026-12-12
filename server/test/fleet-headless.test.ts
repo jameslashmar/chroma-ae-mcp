@@ -97,6 +97,11 @@ describe("headless popups", () => {
     expect(report.open[0].buttons[0].only_in_after_effects).toBe(true);
     expect(report.next).toContain(HEADLESS_POPUP_ONLY_IN_AE);
     expect(report.next).toContain("ae_fleet");
+    // The advice is not "offer a restart": it needs force, loses unsaved work, and is the user's call.
+    expect(HEADLESS_POPUP_ONLY_IN_AE).toMatch(/force: true/);
+    expect(HEADLESS_POPUP_ONLY_IN_AE).toMatch(/loses any unsaved work/);
+    expect(HEADLESS_POPUP_ONLY_IN_AE).toMatch(/user's decision/);
+    expect(HEADLESS_POPUP_ONLY_IN_AE).not.toMatch(/offer to restart/);
     const plain = center(false, [d]);
     await plain.c.refresh();
     const before = plain.c.takeReport() as { next: string };

@@ -98,7 +98,7 @@ export interface PopupDeps {
 export const HEADLESS_POPUP_ASK =
   "Nobody is at this After Effects (hidden fleet instance), so an open popup stays open until you answer it: ask the user in the chat which button (a question block, with its buttons as the options; never in the Chroma panel), then press their pick with ae_dialog_respond (user_instruction quoting them; allow_destructive for a destructive button).";
 export const HEADLESS_POPUP_ONLY_IN_AE =
-  "Buttons marked only_in_after_effects cannot be pressed by anyone here (nobody is at this After Effects): tell the user, and if the popup blocks the work offer to restart this instance with ae_fleet (action restart).";
+  "Buttons marked only_in_after_effects cannot be pressed by anyone here (nobody is at this After Effects): tell the user. If the popup blocks the work, a restart of this instance (ae_fleet, action restart) is the way out, but it needs force: true, it loses any unsaved work in this After Effects (and ends a render running there), and it is the user's decision, not yours: ask them first.";
 
 const KEEP_CLOSED_MS = 30 * 60 * 1000;
 /** A popup with no button read that closes within this time was a progress window ("Saving project"): never reported. */

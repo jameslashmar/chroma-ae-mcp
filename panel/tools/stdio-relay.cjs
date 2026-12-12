@@ -26,6 +26,11 @@
 //   reason. The tool list cache is kept per toolset.
 // - X-Chroma-Client carries the client's name (sanitised, at most 40 characters) on every
 //   request once known; the panel's usage log records it.
+// - X-Chroma-Session carries a random id made once per relay process (relay-<16 hex>) on every request.
+//   The panel ignores it; a fleet (fleet.cjs) uses it to keep this process's calls on one After Effects and
+//   apart from other chats of the same client, which a client name alone cannot tell apart.
+//   X-Chroma-Session-Shared: 1 goes with it unless the client is exactly claude-code (one relay per chat): any other
+//   client may serve several chats through one relay process, and the fleet then counts the session as shared.
 // - MCP revision 2026-07-28 (and the Skills extension). A request whose params carry
 //   _meta["io.modelcontextprotocol/protocolVersion"] is "modern": no initialize, every request
 //   stands alone. Online it is posted as is, plus the headers a 2026-07-28 HTTP client sends
@@ -45,6 +50,7 @@
 //     validation errors (-32022, -32602, -32601) mirror the panel. Legacy requests are unchanged.
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
@@ -279,6 +285,10 @@ function encodeHeaderValue(v) {
   return v;
 }
 
+// One id per relay process, random and not derived from anything about the person or the machine. A fleet
+// reads it as the session, so each relay process (each chat of a client that starts one) has its own.
+const SESSION_ID = "relay-" + crypto.randomBytes(8).toString("hex");
+
 function send(msg) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
@@ -313,6 +323,10 @@ function post(bodyText, modern) {
           // The panel is stateless, so the choice goes with every request, full included (the
           // panel's default is core).
           { "X-Chroma-Toolset": TOOLSET.toolset },
+          { "X-Chroma-Session": SESSION_ID },
+          // A client other than Claude Code may run one relay for all its chats, so the id above can cover several of
+          // them: the fleet is told, and treats the session as shared. Until the name is known this is the safe side.
+          client !== "claude-code" ? { "X-Chroma-Session-Shared": "1" } : {},
           client ? { "X-Chroma-Client": client } : {},
           // A 2026-07-28 server never sends the client a request, so a modern call never asks for elicitation.
           clientElicits && !modern ? { "X-Chroma-Elicitation": "1" } : {},
