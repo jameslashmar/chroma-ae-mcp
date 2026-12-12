@@ -504,6 +504,8 @@ export class AerenderJobRegistry {
   failureSink: ((rec: AerenderJobRecord) => void) | null = null;
   /** The log function bindFailureLog last bound (so binding it again is a no-op). */
   failureLogBoundTo: ((level: string, msg: string) => void) | null = null;
+  /** Jobs registered by this server since it started, as opposed to records read back from disk. */
+  private readonly owned = new Set<string>();
 
   constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>) {
     this.filePath = filePath;
@@ -531,6 +533,15 @@ export class AerenderJobRegistry {
     return this.jobs.get(jobId);
   }
 
+  /**
+   * The jobs this server started that have not ended: queued, starting, between watchdog attempts or rendering.
+   * A "running" record read back from disk is left out: it belongs to an earlier server, whose aerender
+   * went with it when its After Effects was ended.
+   */
+  activeJobs(): AerenderJobRecord[] {
+    return this.list().filter((j) => j.state === "running" && this.owned.has(j.job_id));
+  }
+
   /** Calls `wake` after every job update; returns the function that stops it. */
   onUpdate(wake: () => void): () => void {
     this.listeners.add(wake);
@@ -548,6 +559,7 @@ export class AerenderJobRegistry {
     proc?: childProcess.ChildProcess
   ): AerenderJobRecord {
     this.jobs.set(record.job_id, { ...record });
+    this.owned.add(record.job_id);
     if (proc) {
       this.procs.set(record.job_id, proc);
     }
@@ -690,6 +702,16 @@ export function getDefaultAerenderRegistry(): AerenderJobRegistry {
     defaultRegistry = new AerenderJobRegistry();
   }
   return defaultRegistry;
+}
+
+/**
+ * The background renders this server is running (ae_aerender_start and the render batches that use aerender), for
+ * the service's /health: a fleet does not restart or stop an instance while one runs. It never creates the
+ * registry: no registry, no job.
+ */
+export function runningAerenderJobs(): Array<{ job_id: string; launched_by: string; phase: string | null }> {
+  if (!defaultRegistry) return [];
+  return defaultRegistry.activeJobs().map((j) => ({ job_id: j.job_id, launched_by: j.launched_by ?? "ae_aerender_start", phase: j.phase ?? null }));
 }
 
 // ae_preflight (preflight.ts cannot import this file) asks which folders a running aerender job writes into.
