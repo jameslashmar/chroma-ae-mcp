@@ -92,6 +92,12 @@ class FakeAe {
   unhealthy = false;
   failInit = false;
   dead = false;
+  /** What /health's `instance` block says (default: the service's pid is the fake's pid). */
+  healthInstance: Record<string, unknown> | null = null;
+  /** More fields in /health (renderLock, popupsScoped). */
+  healthExtra: Record<string, unknown> = {};
+  /** What ae_status says when the fleet itself asks (X-Chroma-Client: chroma-ae-fleet). null: no answer at all (the call waits). */
+  statusReply: Record<string, unknown> | "hang" = { ae_answered: true, project_path: "C:/p/job.aep", dirty: false };
   private held: Held[] = [];
   private waiters: { name: string; resolve: (h: Held) => void }[] = [];
 
@@ -168,7 +174,14 @@ class FakeAe {
     if (req.method === "GET" && req.url === "/health") {
       this.healthHits += 1;
       if (this.unhealthy) return this.json(res, 503, { ok: false });
-      return this.json(res, 200, { ok: true, busy: this.busy, queueDepth: 0, aeVersion: "26.3", instance: { pid: this.pid } });
+      return this.json(res, 200, {
+        ok: true,
+        busy: this.busy,
+        queueDepth: 0,
+        aeVersion: "26.3",
+        instance: this.healthInstance || { pid: this.pid },
+        ...this.healthExtra,
+      });
     }
     if (req.method !== "POST" || req.url !== "/mcp") return this.json(res, 404, { ok: false });
 
@@ -214,7 +227,7 @@ class FakeAe {
     const items: any[] = Array.isArray(msg) ? msg : [msg];
     const replies: any[] = [];
     for (const m of items) {
-      const r = await this.answer(m);
+      const r = await this.answer(m, req.headers);
       if (r) replies.push(r);
     }
     if (res.destroyed) return;
@@ -235,7 +248,7 @@ class FakeAe {
     return { jsonrpc: "2.0", id: m.id, result };
   }
 
-  private async answer(m: any): Promise<any | null> {
+  private async answer(m: any, headers: http.IncomingHttpHeaders = {}): Promise<any | null> {
     if (!m || m.id === undefined) return null; // notification
     if (m.method === "initialize") {
       return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-ae", version: "0" } } };
@@ -255,6 +268,11 @@ class FakeAe {
       if (name === "delay") {
         await sleep(Number(args.ms) || 0);
         return this.toolResult(m, "delayed port=" + this.port);
+      }
+      if (name === "ae_status" && String(headers["x-chroma-client"] || "") === "chroma-ae-fleet") {
+        if (this.statusReply === "hang") await this.hold("status");
+        if (this.statusReply === "hang") return this.toolResult(m, JSON.stringify({ ae_answered: true, dirty: false }));
+        return this.toolResult(m, JSON.stringify(this.statusReply));
       }
       if (name === "ae_get_tool_schema") {
         const names: string[] = Array.isArray(args.names) ? args.names : args.name ? [args.name] : [];
@@ -308,6 +326,8 @@ class Rig {
   failNext = new Map<number, number>();
   /** New fakes answer /health with 503, so their instance stays "starting". */
   startUnhealthy = false;
+  /** Runs on every new fake before it answers anything (to set what its /health or ae_status says). */
+  onNewFake: ((f: FakeAe) => void) | null = null;
   logs: string[] = [];
   private pidCounter = 1000;
 
@@ -340,6 +360,7 @@ class Rig {
     }
     const fake = new FakeAe(port, this.token, this.pidCounter);
     fake.unhealthy = this.startUnhealthy;
+    if (this.onNewFake) this.onNewFake(fake);
     this.fakes.push(fake);
     return fake.child;
   }
@@ -887,11 +908,13 @@ describe("fleet tools/list and ae_fleet", () => {
     expect(servedPort(await legacyCall(rig, sid, "ae_status"))).toBe(p1);
   });
 
+  // A session that only sat on the instance (moved there, never ran a tool) ages out after activeSessionMs. One that
+  // ran a tool there does not (see "idle sessions keep their claim" below); this test used to run a tool for it.
   it("ae_fleet restart of a port with an activity of another session ignores sessions idle past activeSessionMs", async () => {
     const rig = await makeRig({ timing: { activeSessionMs: 80 } });
     const [p1] = rig.ports;
     const a = await openLegacy(rig, "client-a");
-    await legacyCall(rig, a, "ae_status");
+    await legacyCall(rig, a, "ae_fleet", { action: "use", port: p1 });
     const b = await openLegacy(rig, "client-b");
     await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
     await sleep(150);
@@ -1282,11 +1305,13 @@ describe("fleet assignment", () => {
     for (const p of rig.ports) expect(got.filter((x) => x === p)).toHaveLength(2);
   });
 
-  it("does not count a session idle past activeSessionMs", async () => {
+  // The old session used to run a tool on p1; one that ran a tool keeps its claim now (see "idle sessions keep their
+  // claim" below), so it only sits on p1 here: that is the kind of session that still ages out.
+  it("does not count a session idle past activeSessionMs (one that never ran a tool there)", async () => {
     const rig = await makeRig({ timing: { activeSessionMs: 80 } });
     const [p1, p2] = rig.ports;
     const s1 = await openLegacy(rig, "old");
-    expect(servedPort(await legacyCall(rig, s1, "ae_status"))).toBe(p1);
+    await legacyCall(rig, s1, "ae_fleet", { action: "use", port: p1 });
     await sleep(150);
     // p1's only session is idle now, so p1 (lowest port, count 0 each) is chosen again rather than p2.
     const s2 = await openLegacy(rig, "new");
@@ -1596,5 +1621,138 @@ describe("fleet review: the front door", () => {
     expect(srv.requestTimeout).toBe(0);
     expect(srv.timeout).toBe(0);
     expect(srv.maxConnections).toBe(256);
+  });
+});
+
+// ---------- Fleet review: idle sessions keep their claim (activeSessionMs) ----------
+
+describe("fleet review: idle sessions keep their claim", () => {
+  it("a session that ran a tool on the instance still blocks a restart long after activeSessionMs", async () => {
+    const rig = await makeRig({ timing: { activeSessionMs: 80 } });
+    const [p1] = rig.ports;
+    const a = await openLegacy(rig, "client-a");
+    expect(servedPort(await legacyCall(rig, a, "ae_status"))).toBe(p1);
+    const b = await openLegacy(rig, "client-b");
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    await sleep(200);
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, b, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBe(true);
+    expect(dataOf(r).error).toBe("in_use");
+    expect(rig.inst(p1).generation).toBe(gen0);
+    // It still counts in the list: a (idle, ran a tool) and b (moved there just now).
+    const list = dataOf(await legacyCall(rig, b, "ae_fleet", { action: "list" }));
+    expect(list.instances.find((i: any) => i.port === p1).sessions).toBe(2);
+  });
+
+  it("a new session goes to the instance whose idle session ran a tool, not past it", async () => {
+    const rig = await makeRig({ timing: { activeSessionMs: 80 } });
+    const [p1, p2] = rig.ports;
+    const a = await openLegacy(rig, "client-a");
+    expect(servedPort(await legacyCall(rig, a, "ae_status"))).toBe(p1);
+    await sleep(200);
+    // p1 holds a's project, so the next session is not put beside it while p2 is empty.
+    const b = await openLegacy(rig, "client-b");
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+  });
+
+  it("a session that only sat on the instance still ages out after activeSessionMs when choosing", async () => {
+    const rig = await makeRig({ timing: { activeSessionMs: 80 } });
+    const [p1, p2] = rig.ports;
+    const a = await openLegacy(rig, "client-a");
+    await legacyCall(rig, a, "ae_fleet", { action: "use", port: p2 });
+    await sleep(200);
+    const b = await openLegacy(rig, "client-b");
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p1);
+    const c = await openLegacy(rig, "client-c");
+    expect(servedPort(await legacyCall(rig, c, "ae_status"))).toBe(p2);
+  });
+
+  it("the claim ends with the After Effects it was made on: after a restart the idle session no longer blocks", async () => {
+    const rig = await makeRig({ timing: { activeSessionMs: 80 } });
+    const [p1] = rig.ports;
+    const a = await openLegacy(rig, "client-a");
+    await legacyCall(rig, a, "ae_status");
+    const gen0 = rig.inst(p1).generation;
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === gen0 + 1 && rig.inst(p1).state === "ready", 4000, "restarted");
+    await sleep(200);
+    const b = await openLegacy(rig, "client-b");
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    const r = await legacyCall(rig, b, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBeUndefined();
+  });
+
+  it("an idle session is dropped once it is past forgetSessionMs even though it ran a tool", async () => {
+    const clock = { offset: 0 };
+    const rig = await makeRig({ now: () => Date.now() + clock.offset, timing: { activeSessionMs: 1000, forgetSessionMs: 100000 } });
+    const [p1] = rig.ports;
+    const a = await openLegacy(rig, "client-a");
+    await legacyCall(rig, a, "ae_status");
+    const b = await openLegacy(rig, "client-b");
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    clock.offset += 50000;
+    expect((await legacyCall(rig, b, "ae_fleet", { action: "restart" })).json.result.isError).toBe(true);
+    clock.offset += 80000;
+    const ok = await legacyCall(rig, b, "ae_fleet", { action: "restart" });
+    expect(ok.json.result.isError).toBeUndefined();
+  });
+});
+
+// ---------- Fleet review: an answer from the previous After Effects' service is not the new one ----------
+
+describe("fleet review: the old service answering /health after a crash", () => {
+  const timing = { startTimeoutMs: 20000, waitReadyMs: 5000, healthTimeoutMs: 1000 };
+
+  it("stays starting while /health carries the previous start's service pid, forwards nothing, and is ready once the pid changes", async () => {
+    const rig = await makeRig({ count: 1, timing });
+    const [p1] = rig.ports;
+    const h = { "X-Chroma-Client": "victim" };
+    expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(p1);
+    const oldPid = rig.fakeOn(p1).pid;
+    expect(rig.inst(p1).servicePid).toBe(oldPid);
+    // The next After Effects starts, but its port is still answered by the old CEP engine's service.
+    rig.onNewFake = (f) => (f.healthInstance = { pid: oldPid });
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2, 4000, "second start");
+    const fresh = rig.fakeOn(p1);
+    await until(() => fresh.healthHits >= 4, 3000, "several /health asks");
+    expect(rig.inst(p1).state).toBe("starting");
+    // A call waits (nothing is sent to it) ...
+    const pending = rig.post(toolCall("ae_status"), h);
+    await sleep(150);
+    expect(fresh.callsNamed("ae_status")).toHaveLength(0);
+    expect(rig.logs.some((l) => /before this start/.test(l))).toBe(true);
+    // ... until the new service answers with its own pid.
+    fresh.healthInstance = { pid: oldPid + 500 };
+    await until(() => rig.inst(p1).state === "ready", 4000, "ready");
+    expect(rig.inst(p1).servicePid).toBe(oldPid + 500);
+    const r = await pending;
+    expect(dataOf(r).error).toBe("after_effects_restarted"); // the notice, as for any restarted instance
+    expect(fresh.callsNamed("ae_status")).toHaveLength(0);
+  });
+
+  it("an answer whose service started before this start was launched is the previous one's, with no pid to compare", async () => {
+    const rig = await makeRig({ count: 1, timing });
+    const [p1] = rig.ports;
+    // The first start never got to record a service pid: its service answered ok only after the start was over.
+    rig.inst(p1).prevServicePid = null;
+    rig.onNewFake = (f) => (f.healthInstance = { pid: 31337, started_at: new Date(Date.now() - 60000).toISOString() });
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2, 4000, "second start");
+    const fresh = rig.fakeOn(p1);
+    await until(() => fresh.healthHits >= 4, 3000, "several /health asks");
+    expect(rig.inst(p1).state).toBe("starting");
+    fresh.healthInstance = { pid: 31338, started_at: new Date(Date.now() + 1000).toISOString() };
+    await until(() => rig.inst(p1).state === "ready", 4000, "ready");
+  });
+
+  it("a first start with a service that reports nothing about itself is accepted as before", async () => {
+    const rig = await makeRig({ count: 1, timing });
+    const [p1] = rig.ports;
+    expect(rig.inst(p1).state).toBe("ready");
+    rig.onNewFake = (f) => (f.healthInstance = {});
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "ready again");
   });
 });

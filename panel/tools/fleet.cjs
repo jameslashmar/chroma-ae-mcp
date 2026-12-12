@@ -54,7 +54,12 @@ const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000, 60000];
 /** Starts in a row that never got ready, or died within STABLE_MS of being ready, before the fleet gives up on one. */
 const MAX_FAILURES = 5;
 const STABLE_MS = 60 * 1000;
-/** A session seen within this time counts towards an instance's load and blocks a restart without force. */
+/**
+ * A session seen within this time counts towards an instance's load and blocks a restart without force. A session
+ * that has run a tool on an instance's current After Effects keeps counting there past this time, until it is
+ * forgotten (FORGET_SESSION_MS) or ends: its project is open there however long the person has been thinking. Only
+ * a session that never ran anything there (it was moved there, or just looked) ages out after this.
+ */
 const ACTIVE_SESSION_MS = 30 * 60 * 1000;
 /** A session unseen this long is forgotten (its keys and Mcp-Session-Id stop working). */
 const FORGET_SESSION_MS = 24 * 60 * 60 * 1000;
@@ -474,9 +479,13 @@ class Fleet {
         failures: 0,
         restarts: 0,
         busy: false,
+        rendering: false,
+        popupsScoped: null,
         queueDepth: 0,
         aeVersion: null,
         servicePid: null,
+        prevServicePid: null,
+        previousSeen: false,
         token: "",
         inFlight: 0,
         waiters: [],
@@ -581,7 +590,13 @@ class Fleet {
     inst.startedAt = this.deps.now();
     inst.readyAt = null;
     inst.busy = false;
+    inst.rendering = false;
+    inst.popupsScoped = null;
+    // The service of the generation before this one (kept across starts that never got ready): an answer on /health
+    // from it is not this start's After Effects (see pollOne).
+    if (inst.servicePid) inst.prevServicePid = inst.servicePid;
     inst.servicePid = null;
+    inst.previousSeen = false;
     inst.token = "";
     let child;
     try {
@@ -613,6 +628,7 @@ class Fleet {
     inst.exitedAt = this.deps.now();
     inst.lastExit = { at: inst.exitedAt, code: info.code === undefined ? null : info.code, signal: info.signal || null };
     inst.busy = false;
+    inst.rendering = false;
     const exitWaiters = inst.exitWaiters.splice(0);
     for (const w of exitWaiters) w();
     const why = info.error ? info.error.message : "code " + info.code + (info.signal ? ", " + info.signal : "");
@@ -718,8 +734,20 @@ class Fleet {
       const r = await getJson(inst.port, "/health", token, this.timing.healthTimeoutMs);
       if (inst.generation !== gen || !inst.child) return;
       const b = r.body;
-      if (r.status === 200 && b && b.ok === true) {
+      let answered = r.status === 200 && !!b && b.ok === true;
+      // After a crash the old CEP engine can go on answering /health for a while. Until the answer is from a service
+      // that cannot be the previous one, this start is still starting and no call is forwarded to it.
+      if (answered && inst.state === "starting" && this.isPreviousService(inst, b)) {
+        answered = false;
+        if (!inst.previousSeen) {
+          inst.previousSeen = true;
+          this.log("Port " + inst.port + ": /health is still answered by the service of the After Effects before this start; waiting for the new one");
+        }
+      }
+      if (answered) {
         inst.busy = b.busy === true;
+        inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
+        inst.popupsScoped = typeof b.popupsScoped === "boolean" ? b.popupsScoped : null;
         inst.queueDepth = typeof b.queueDepth === "number" ? b.queueDepth : 0;
         if (typeof b.aeVersion === "string" && b.aeVersion !== "unknown") inst.aeVersion = b.aeVersion;
         if (b.instance && typeof b.instance.pid === "number") inst.servicePid = b.instance.pid;
@@ -728,6 +756,7 @@ class Fleet {
           inst.readyAt = this.deps.now();
           inst.token = token;
           this.log("Port " + inst.port + ": ready in " + Math.round((inst.readyAt - inst.startedAt) / 1000) + " s (After Effects " + (inst.aeVersion || "?") + ", pid " + inst.pid + ")");
+          if (inst.popupsScoped === false) this.log("Port " + inst.port + ": this instance could not find its own After Effects process, so it neither reads nor answers popups (ae_fleet restart brings that back)");
           this.settleWaiters(inst, true);
           this.writeStatus();
         }
@@ -741,6 +770,20 @@ class Fleet {
     } finally {
       inst.polling = false;
     }
+  }
+
+  /**
+   * True when a /health answer can be the service of an earlier start, not this one. /health's `instance` block
+   * carries the service's own pid (a CEP engine, new with every After Effects) and its start time: the answer is
+   * the previous one's when it has the pid recorded for the previous start, or a start time before this start was
+   * launched (the new service starts after its After Effects does).
+   */
+  isPreviousService(inst, body) {
+    const info = body && isPlainObject(body.instance) ? body.instance : null;
+    if (!info) return false;
+    if (typeof info.pid === "number" && inst.prevServicePid !== null && info.pid === inst.prevServicePid) return true;
+    const at = typeof info.started_at === "string" ? Date.parse(info.started_at) : NaN;
+    return Number.isFinite(at) && inst.startedAt !== null && at < inst.startedAt;
   }
 
   killChild(inst) {
@@ -866,9 +909,20 @@ class Fleet {
     return Array.from(new Set(this.sessions.values()));
   }
 
+  /**
+   * Whether a session counts on an instance (its load, and the restart guard): seen recently, or one that ran a tool
+   * on the instance's current After Effects (gen matches), which keeps counting until it is forgotten or ends.
+   */
+  sessionCounts(s, inst, now) {
+    if (s.port === null || !inst || s.port !== inst.port) return false;
+    if (now - s.lastSeen <= this.timing.activeSessionMs) return true;
+    return s.gen !== null && s.gen === inst.generation && now - s.lastSeen <= this.timing.forgetSessionMs;
+  }
+
   activeSessionsOn(port, except) {
     const now = this.deps.now();
-    return this.uniqueSessions().filter((s) => s !== except && s.port === port && now - s.lastSeen <= this.timing.activeSessionMs);
+    const inst = this.instances.get(port);
+    return this.uniqueSessions().filter((s) => s !== except && this.sessionCounts(s, inst, now));
   }
 
   /** Forgets sessions unseen for forgetSessionMs (a client that never sends DELETE leaves its session behind). */
@@ -895,7 +949,7 @@ class Fleet {
     const now = this.deps.now();
     const counts = new Map();
     for (const s of this.uniqueSessions()) {
-      if (s.port !== null && now - s.lastSeen <= this.timing.activeSessionMs) counts.set(s.port, (counts.get(s.port) || 0) + 1);
+      if (s.port !== null && this.sessionCounts(s, this.instances.get(s.port), now)) counts.set(s.port, (counts.get(s.port) || 0) + 1);
     }
     const candidates = Array.from(this.instances.values()).filter((i) => i.state !== "failed" && i.state !== "stopped");
     if (!candidates.length) return null;
