@@ -1756,3 +1756,330 @@ describe("fleet review: the old service answering /health after a crash", () => 
     await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "ready again");
   });
 });
+
+// ---------- Fleet review: a restart must not end a render or lose unsaved work ----------
+
+function newStatusPath(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-status-"));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, "fleet.json");
+}
+
+describe("fleet review: ae_fleet restart looks before it kills", () => {
+  /** Health is asked rarely, so the fleet's cached flags are stale and only a fresh look can see the state. */
+  const SLOW_POLL = { healthEveryMs: 60000 };
+
+  async function soloOn(rig: Rig, name = "solo") {
+    const [p1] = rig.ports;
+    const sid = await openLegacy(rig, name);
+    expect(servedPort(await legacyCall(rig, sid, "ae_status"))).toBe(p1);
+    return { sid, p1 };
+  }
+  /** Calls the fleet made itself to ask about the project. */
+  const fleetAsks = (f: FakeAe) => f.callsNamed("ae_status").filter((c) => c.headers["x-chroma-client"] === "chroma-ae-fleet");
+
+  it("refuses with rendering when /health reports a render lock, even though the cached state is 5 s old", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    expect(rig.inst(p1).rendering).toBe(false);
+    rig.fakeOn(p1).healthExtra = { renderLock: { job_id: "job-7", state: "rendering" } };
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBe(true);
+    const d = dataOf(r);
+    expect(d.error).toBe("rendering");
+    expect(d.message).toMatch(/render is running/);
+    expect(d.message).toMatch(/force/);
+    expect(d.message).toMatch(/output/);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    expect(rig.fakeOn(p1).child.killed).toBe(0);
+    // Not asked about the project while a render runs.
+    expect(fleetAsks(rig.fakeOn(p1))).toHaveLength(0);
+  });
+
+  it("force restarts through a render lock", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    rig.fakeOn(p1).healthExtra = { renderLock: { job_id: "job-7", state: "rendering" } };
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart", force: true });
+    expect(r.json.result.isError).toBeUndefined();
+    expect(dataOf(r)).toMatchObject({ ok: true, port: p1 });
+  });
+
+  it("takes a fresh /health: a busy instance is refused although the cached flag says idle", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    expect(rig.inst(p1).busy).toBe(false);
+    rig.fakeOn(p1).busy = true;
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(dataOf(r).error).toBe("busy");
+    expect(rig.inst(p1).generation).toBe(gen0);
+  });
+
+  it("an instance that does not answer /health just now is the busy case", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    rig.fakeOn(p1).unhealthy = true;
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(dataOf(r).error).toBe("busy");
+    expect(dataOf(r).message).toMatch(/did not answer/);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    const forced = await legacyCall(rig, sid, "ae_fleet", { action: "restart", force: true });
+    expect(forced.json.result.isError).toBeUndefined();
+  });
+
+  it("ae_fleet list and fleet.json show rendering per instance", async () => {
+    const statusPath = newStatusPath();
+    const rig = await makeRig({ statusPath });
+    const [p1, p2] = rig.ports;
+    const sid = await openLegacy(rig, "me");
+    await legacyCall(rig, sid, "ae_status");
+    rig.fakeOn(p1).healthExtra = { renderLock: { job_id: "job-9", state: "rendering" } };
+    await until(() => rig.inst(p1).rendering === true, 3000, "render seen");
+    const list = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(list.instances.find((i: any) => i.port === p1).rendering).toBe(true);
+    expect(list.instances.find((i: any) => i.port === p2).rendering).toBe(false);
+    await until(() => JSON.parse(fs.readFileSync(statusPath, "utf8")).instances.find((i: any) => i.port === p1).rendering === true, 3000, "fleet.json rendering");
+    expect(JSON.parse(fs.readFileSync(statusPath, "utf8")).instances.find((i: any) => i.port === p2).rendering).toBe(false);
+    rig.fakeOn(p1).healthExtra = {};
+    await until(() => rig.inst(p1).rendering === false, 3000, "render over");
+  });
+
+  it("refuses with unsaved_changes, naming the project, and asks through the instance's own /mcp with the fleet's token", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    const fake = rig.fakeOn(p1);
+    fake.statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: true };
+    const gen0 = rig.inst(p1).generation;
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBe(true);
+    const d = dataOf(r);
+    expect(d.error).toBe("unsaved_changes");
+    expect(d.message).toContain("C:/jobs/spot.aep");
+    expect(d.message).toMatch(/force/);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    expect(fake.child.killed).toBe(0);
+    expect(fleetAsks(fake)).toHaveLength(1);
+    expect(fake.rejected).toBe(0); // the instance accepted the fleet's token and Host
+  });
+
+  it("refuses when the instance cannot say (no answer in time, busy, or no flag), and force skips the question", async () => {
+    const rig = await makeRig({ timing: { ...SLOW_POLL, statusAskMs: 200 } });
+    const { sid, p1 } = await soloOn(rig);
+    const fake = rig.fakeOn(p1);
+    fake.statusReply = "hang";
+    const gen0 = rig.inst(p1).generation;
+    let r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(dataOf(r).error).toBe("unsaved_changes");
+    expect(dataOf(r).message).toMatch(/could not tell/i);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    (await fake.nextHeld("status")).release();
+
+    fake.statusReply = { ae_answered: false, busy: { message: "a popup" } };
+    r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(dataOf(r).error).toBe("unsaved_changes");
+    expect(dataOf(r).message).toMatch(/could not tell/i);
+
+    fake.statusReply = { ae_answered: true, project_path: "C:/x.aep" }; // no dirty flag
+    r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(dataOf(r).error).toBe("unsaved_changes");
+    expect(dataOf(r).message).toMatch(/could not tell/i);
+
+    const before = fleetAsks(fake).length;
+    r = await legacyCall(rig, sid, "ae_fleet", { action: "restart", force: true });
+    expect(r.json.result.isError).toBeUndefined();
+    expect(fleetAsks(fake)).toHaveLength(before); // force asks nothing
+  });
+
+  it("a saved project restarts without force", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const { sid, p1 } = await soloOn(rig);
+    rig.fakeOn(p1).statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: false };
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r.json.result.isError).toBeUndefined();
+  });
+
+  it("POST /fleet/stop lists unsaved and unknown instances and stops nothing, unless force is sent", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1, p2] = rig.ports;
+    rig.fakeOn(p1).statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: true };
+    rig.fakeOn(p2).statusReply = { ae_answered: false };
+    const refused = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: {} });
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ ok: false, stopping: false, error: { kind: "unsaved_changes" } });
+    expect(refused.json.instances.map((i: any) => [i.port, i.state])).toEqual([[p1, "unsaved"], [p2, "unknown"]]);
+    expect(refused.json.error.message).toContain("C:/jobs/spot.aep");
+    expect(rig.fleet.stopping).toBe(false);
+    expect(rig.fakes.every((f) => f.child.killed === 0)).toBe(true);
+
+    const stopped = new Promise<void>((resolve) => (rig.fleet.onStopRequest = () => resolve()));
+    const forced = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: { force: true } });
+    expect(forced.status).toBe(200);
+    expect(forced.json).toMatchObject({ ok: true, stopping: true });
+    await stopped;
+  });
+
+  it("POST /fleet/stop with every project saved stops at once", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const stopped = new Promise<void>((resolve) => (rig.fleet.onStopRequest = () => resolve()));
+    const r = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: {} });
+    expect(r.status).toBe(200);
+    await stopped;
+  });
+
+  it("stopRemote (what --stop uses) reports the refused instances, and sends force when asked", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1] = rig.ports;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-fleet-stop-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(dir, "token"), TOKEN_A);
+    rig.fakeOn(p1).statusReply = { ae_answered: true, project_path: "C:/jobs/spot.aep", dirty: true };
+    const refused = await fleetMod.stopRemote(rig.frontPort, path.join(dir, "fleet.json"), false);
+    expect(refused.error).toMatch(/Nothing was stopped/);
+    expect(refused.refused.map((i: any) => i.port)).toEqual([p1]);
+    expect(rig.fleet.stopping).toBe(false);
+    const stopped = new Promise<void>((resolve) => (rig.fleet.onStopRequest = () => resolve()));
+    const ok = await fleetMod.stopRemote(rig.frontPort, path.join(dir, "fleet.json"), true);
+    expect(ok.error).toBeNull();
+    await stopped;
+  });
+});
+
+describe("fleet review: Ctrl+C asks about unsaved work", () => {
+  const { makeInterruptHandler } = fleetMod;
+  function setup(reports: any[][]) {
+    const t = { now: 1000 };
+    const said: string[] = [];
+    const stops: string[] = [];
+    let asks = 0;
+    const fleet = { unsavedReport: async () => reports[Math.min(asks++, reports.length - 1)] };
+    const h = makeInterruptHandler({ fleet, say: (l: string) => said.push(l), now: () => t.now, shutdown: (w: string) => stops.push(w), confirmMs: 10000 });
+    return { t, said, stops, h, asks: () => asks };
+  }
+  const unsaved = [{ port: 7801, state: "unsaved", project: "C:/jobs/spot.aep", why: "" }, { port: 7802, state: "unknown", project: null, why: "it did not answer in time" }];
+
+  it("stops at once when nothing is unsaved", async () => {
+    const s = setup([[]]);
+    await s.h();
+    expect(s.stops).toEqual(["SIGINT"]);
+    expect(s.said).toEqual([]);
+  });
+
+  it("with unsaved or unknown instances it says which, does not stop, and a second Ctrl+C within 10 s stops", async () => {
+    const s = setup([unsaved]);
+    await s.h();
+    expect(s.stops).toEqual([]);
+    expect(s.said).toHaveLength(1);
+    expect(s.said[0]).toContain("port 7801");
+    expect(s.said[0]).toContain("C:/jobs/spot.aep");
+    expect(s.said[0]).toContain("port 7802");
+    expect(s.said[0]).toMatch(/could not tell/);
+    expect(s.said[0]).toMatch(/Ctrl\+C again within 10 s/);
+    s.t.now += 9000;
+    await s.h();
+    expect(s.stops).toEqual(["SIGINT"]);
+    expect(s.asks()).toBe(1);
+  });
+
+  it("a second Ctrl+C after 10 s asks again instead of stopping", async () => {
+    const s = setup([unsaved]);
+    await s.h();
+    s.t.now += 11000;
+    await s.h();
+    expect(s.stops).toEqual([]);
+    expect(s.said).toHaveLength(2);
+    expect(s.asks()).toBe(2);
+  });
+
+  it("a Ctrl+C pressed while it is still asking counts as the second one", async () => {
+    const s = setup([unsaved]);
+    const first = s.h();
+    await s.h(); // pressed again before the answer is in
+    await first;
+    expect(s.stops).toEqual(["SIGINT"]);
+  });
+});
+
+// ---------- Fleet review: sessions that may be several chats ----------
+
+describe("fleet review: shared sessions", () => {
+  const SLOW_POLL = { healthEveryMs: 60000 };
+
+  it("a session named only by the client label is shared: restart of its own instance needs force (shared_session)", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1] = rig.ports;
+    const h = { "X-Chroma-Client": "some-client" };
+    expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(p1);
+    const gen0 = rig.inst(p1).generation;
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }), h);
+    expect(r.json.result.isError).toBe(true);
+    expect(dataOf(r).error).toBe("shared_session");
+    expect(dataOf(r).message).toMatch(/other chats of the same client may be using this After Effects/);
+    expect(rig.inst(p1).generation).toBe(gen0);
+    const forced = await rig.post(toolCall("ae_fleet", { action: "restart", force: true }), h);
+    expect(forced.json.result.isError).toBeUndefined();
+    expect(dataOf(forced)).toMatchObject({ ok: true, port: p1 });
+  });
+
+  it("ae_fleet list shows shared: true for such a session and nothing for the others", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1] = rig.ports;
+    const h = { "X-Chroma-Client": "some-client" };
+    await rig.post(toolCall("ae_status"), h);
+    const list = dataOf(await rig.post(toolCall("ae_fleet", { action: "list" }), h));
+    expect(list.shared).toBe(true);
+    expect(list.instances.find((i: any) => i.port === p1).shared).toBe(true);
+    expect(list.instances.filter((i: any) => i.shared)).toHaveLength(1);
+    const sid = await openLegacy(rig, "legacy-one");
+    await legacyCall(rig, sid, "ae_status");
+    const own = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(own.shared).toBeUndefined();
+    expect(own.instances.some((i: any) => i.shared)).toBe(false);
+  });
+
+  it("the unnamed client (no label, no session header) is shared too", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    await rig.post(toolCall("ae_status"));
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }));
+    expect(dataOf(r).error).toBe("shared_session");
+  });
+
+  it("a modern client named by _meta clientInfo alone is shared", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    await rig.post(modernCall("ae_status", {}, "meta-client"), modernHeaders("tools/call", "ae_status"));
+    const r = await rig.post(modernCall("ae_fleet", { action: "restart" }, "meta-client"), modernHeaders("tools/call", "ae_fleet"));
+    expect(dataOf(r).error).toBe("shared_session");
+  });
+
+  it("a session with its own X-Chroma-Session, or a legacy Mcp-Session-Id, is not shared and restarts without force", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const mine = { "X-Chroma-Client": "some-client", "X-Chroma-Session": "chat-1" };
+    await rig.post(toolCall("ae_status"), mine);
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }), mine);
+    expect(r.json.result.isError).toBeUndefined();
+    const sid = await openLegacy(rig, "legacy-two");
+    await legacyCall(rig, sid, "ae_status");
+    const r2 = await legacyCall(rig, sid, "ae_fleet", { action: "restart" });
+    expect(r2.json.result.isError).toBeUndefined();
+  });
+
+  it("a legacy session that the client reaches by its label alone (no Mcp-Session-Id sent back) is shared", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    await rig.post(initMsg("relay-like"));
+    const h = { "X-Chroma-Client": "relay-like" };
+    await rig.post(toolCall("ae_status"), h);
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }), h);
+    expect(dataOf(r).error).toBe("shared_session");
+  });
+
+  it("a shared session may restart an instance it is not on only for the usual reasons (no shared_session there)", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1, p2] = rig.ports;
+    const h = { "X-Chroma-Client": "some-client" };
+    expect(servedPort(await rig.post(toolCall("ae_status"), h))).toBe(p1);
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart", port: p2 }), h);
+    expect(r.json.result.isError).toBeUndefined();
+  });
+});

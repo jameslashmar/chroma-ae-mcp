@@ -356,7 +356,7 @@ export function dialogsUnscopedInFleet(): boolean {
 
 export const UNSCOPED_IN_FLEET =
   "This is a hidden instance of a Chroma AE fleet that does not know its own After Effects process, so it does not read or answer popups " +
-  "(a look without it would find the user's own After Effects and the other instances). If a popup seems to block it, restart it with ae_fleet (action restart).";
+  "(a look without it would find the user's own After Effects and the other instances). If a popup seems to block it, a restart of this instance (ae_fleet, action restart) is the way out, but it needs force: true, it loses any unsaved work in this After Effects, and it is the user's decision: ask them first.";
 
 /** `-AePid <pid>` for ae-dialogs.ps1 when the After Effects is known, else nothing. */
 export function aePidArgs(pid: number | null = ownAePid): string[] {

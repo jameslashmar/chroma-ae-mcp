@@ -2,7 +2,7 @@
 // Fleet: several hidden After Effects behind one MCP front door. Windows only. No dependencies.
 //
 //   node fleet.cjs [--count 2] [--port 7800] [--ae 2026|<path to AfterFX.exe>]
-//   node fleet.cjs --stop [--port 7800]
+//   node fleet.cjs --stop [--port 7800] [--force]
 //
 // - Starts `AfterFX.exe -m -noui` --count times, each with its own port (front port + 1..N) in
 //   CHROMA_AE_MCP_PORT, plus CHROMA_AE_MCP_INSTANCE=<port> (its runtime files go in
@@ -18,6 +18,8 @@
 //   * X-Chroma-Instance: <port> picks the instance (and moves the session there).
 //   * A new session goes to the instance with the fewest active sessions, preferring one that is
 //     ready and not busy.
+//   * A session named only by its client label (no Mcp-Session-Id, no X-Chroma-Session) can be several chats of that
+//     client, so it is marked shared: ae_fleet restart of its own instance needs force.
 // - Responses pass through unchanged and streamed (progress events), apart from tools/list, which
 //   gets the fleet's own tool ae_fleet (list, use, restart). Calls never time out: renders take
 //   minutes, and After Effects must never see an evalScript abandoned (see stdio-relay.cjs).
@@ -26,6 +28,10 @@
 // - fleet.json in the data folder says what runs (ports, pids, state; never the token). It is
 //   removed on exit. Ctrl+C, SIGTERM or --stop ends every After Effects it started, by its own
 //   process handle, and nothing else.
+// - What a stop or a restart would lose is asked first. ae_fleet restart refuses without force while a render runs,
+//   a call runs, or the project has unsaved changes (or the instance cannot say). --stop and Ctrl+C list the instances
+//   with unsaved or unknown state: --stop stops nothing without --force, and Ctrl+C asks for a second Ctrl+C within
+//   10 s. Closing the console and SIGTERM stop at once.
 // Never touches port 7790 (the person's own After Effects).
 "use strict";
 
@@ -46,6 +52,10 @@ const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const HEALTH_EVERY_MS = 5000;
 const HEALTH_STARTING_EVERY_MS = 1000;
 const HEALTH_TIMEOUT_MS = 4000;
+/** How long the fleet waits for an instance's ae_status (it answers within 10 s by itself) before it says "could not tell". */
+const STATUS_ASK_MS = 15 * 1000;
+/** After a first Ctrl+C that found unsaved or unknown instances, a second one within this time stops them anyway. */
+const STOP_CONFIRM_MS = 10 * 1000;
 /** A start that has not answered /health by then is stopped and tried again (cold starts took 37 s). */
 const START_TIMEOUT_MS = 240 * 1000;
 /** How long a request waits for its instance to be ready (starting or restarting) before it gets an error. */
@@ -136,12 +146,14 @@ function sanitizeLabel(raw) {
 
 const USAGE = [
   "Usage: node fleet.cjs [--count N] [--port P] [--ae 2026|<path to AfterFX.exe>]",
-  "       node fleet.cjs --stop [--port P]",
+  "       node fleet.cjs --stop [--port P] [--force]",
   "",
   "  --count N   how many hidden After Effects to start (1 to " + MAX_COUNT + ", default " + DEFAULT_COUNT + ")",
   "  --port P    the front door's port (default " + DEFAULT_FRONT_PORT + "); instances use P+1 .. P+N",
   "  --ae X      which After Effects: a year (2026) or the full path of AfterFX.exe (default: the newest installed)",
   "  --stop      stop the running fleet (the one fleet.json names; with --port, only if it is on that port)",
+  "              It stops nothing while an After Effects has unsaved changes or cannot say; it lists them.",
+  "  --force     with --stop: stop anyway (unsaved work in those After Effects is lost)",
   "Windows only. Never uses port " + PERSON_PORT + " (your own After Effects).",
 ].join("\n");
 
@@ -153,7 +165,7 @@ function parsePortValue(v) {
 
 /** { ok: true, opts } or { ok: false, error }; opts.help when --help was given. */
 function parseArgs(argv) {
-  const opts = { count: DEFAULT_COUNT, port: DEFAULT_FRONT_PORT, portGiven: false, ae: null, stop: false, help: false };
+  const opts = { count: DEFAULT_COUNT, port: DEFAULT_FRONT_PORT, portGiven: false, ae: null, stop: false, force: false, help: false };
   const args = Array.isArray(argv) ? argv.slice() : [];
   for (let i = 0; i < args.length; i++) {
     let a = String(args[i]);
@@ -171,6 +183,7 @@ function parseArgs(argv) {
     };
     if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--stop") opts.stop = true;
+    else if (a === "--force") opts.force = true;
     else if (a === "--count" || a === "-n") {
       const v = take();
       if (!/^\d+$/.test(String(v || "")) || parseInt(v, 10) < 1 || parseInt(v, 10) > MAX_COUNT) {
@@ -191,6 +204,7 @@ function parseArgs(argv) {
       return { ok: false, error: "Unknown argument " + JSON.stringify(a) + "\n\n" + USAGE };
     }
   }
+  if (opts.force && !opts.stop && !opts.help) return { ok: false, error: "--force only goes with --stop" };
   if (opts.help || opts.stop) return { ok: true, opts };
   const ports = instancePortsFor(opts.port, opts.count);
   const all = [opts.port].concat(ports);
@@ -335,6 +349,56 @@ function getJson(port, route, token, timeoutMs) {
   });
 }
 
+/** POST a JSON body to a route of an instance: { status, body } as getJson (status 0: no answer within timeoutMs). */
+function postJson(port, route, token, payload, extraHeaders, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (status, body) => {
+      if (done) return;
+      done = true;
+      resolve({ status, body });
+    };
+    let req;
+    try {
+      req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: route,
+          method: "POST",
+          agent: false,
+          headers: Object.assign(
+            { Host: "127.0.0.1:" + port, Authorization: "Bearer " + (token || ""), "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+            extraHeaders || {}
+          ),
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => {
+            let body = null;
+            try {
+              body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            } catch (e) {}
+            finish(res.statusCode || 0, body);
+          });
+          res.on("error", () => finish(0, null));
+        }
+      );
+    } catch (e) {
+      finish(0, null);
+      return;
+    }
+    // Only this request is dropped; the fleet never abandons a call of a client (the service finishes an eval it has started).
+    req.setTimeout(timeoutMs || STATUS_ASK_MS, () => {
+      finish(0, null);
+      req.destroy();
+    });
+    req.on("error", () => finish(0, null));
+    req.end(payload);
+  });
+}
+
 function isPlainObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -363,8 +427,9 @@ const FLEET_TOOL_DESCRIPTION =
   "Your session always runs on one of them, so the project, comp ids and undo history you build stay put; another session gets its own After Effects with its own project. " +
   "Actions: `list` shows each instance (port, pid, After Effects version, busy, how many sessions use it) and which one is yours. " +
   "`use` {port} moves this session to another instance: its project is different, so ids from before mean nothing there. " +
-  "`restart` {port} restarts an instance that is stuck or blocked by a popup nobody can answer; it refuses while another session uses it unless `force` is true (their work is lost). " +
-  "Restarting loses that After Effects' unsaved work.";
+  "`restart` {port} restarts an instance that is stuck or blocked by a popup nobody can answer. Without `force` it refuses while a render runs (rendering), a call runs (busy), the project has unsaved changes or cannot be asked (unsaved_changes), another session uses the instance (in_use), or this session is named only by the client's name and so may be several chats (shared_session). " +
+  "`force` skips all of that: the render and its output, the unsaved work and the other sessions' projects are lost, so use it only when the user has said so. " +
+  "`list` also shows rendering per instance, and warns when an instance does not read popups (restart that one).";
 
 const FLEET_TOOL = {
   name: "ae_fleet",
@@ -374,7 +439,7 @@ const FLEET_TOOL = {
     properties: {
       action: { type: "string", enum: ["list", "use", "restart"], description: "list, use or restart." },
       port: { type: "integer", description: "The instance's port (from list). use: required. restart: default this session's instance." },
-      force: { type: "boolean", description: "restart only: restart even while other sessions use it (they lose their project)." },
+      force: { type: "boolean", description: "restart only: restart even while a render runs, the project has unsaved changes, or other sessions use it. All of that is lost; only when the user has said so." },
     },
     required: ["action"],
     additionalProperties: false,
@@ -453,6 +518,7 @@ class Fleet {
         healthEveryMs: HEALTH_EVERY_MS,
         healthStartingEveryMs: HEALTH_STARTING_EVERY_MS,
         healthTimeoutMs: HEALTH_TIMEOUT_MS,
+        statusAskMs: STATUS_ASK_MS,
         startTimeoutMs: START_TIMEOUT_MS,
         waitReadyMs: WAIT_READY_MS,
         backoffMs: BACKOFF_MS,
@@ -746,8 +812,11 @@ class Fleet {
       }
       if (answered) {
         inst.busy = b.busy === true;
+        const wasRendering = inst.rendering;
         inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
         inst.popupsScoped = typeof b.popupsScoped === "boolean" ? b.popupsScoped : null;
+        // fleet.json shows rendering, so a change is written (a start becoming ready writes it below).
+        if (inst.state === "ready" && wasRendering !== inst.rendering) this.writeStatus();
         inst.queueDepth = typeof b.queueDepth === "number" ? b.queueDepth : 0;
         if (typeof b.aeVersion === "string" && b.aeVersion !== "unknown") inst.aeVersion = b.aeVersion;
         if (b.instance && typeof b.instance.pid === "number") inst.servicePid = b.instance.pid;
@@ -873,6 +942,8 @@ class Fleet {
         state: i.state,
         start: i.generation,
         restarts: i.restarts,
+        rendering: i.rendering === true,
+        popups_read: i.popupsScoped !== false,
         ae_version: i.aeVersion,
         started_at: i.startedAt ? new Date(i.startedAt).toISOString() : null,
         ready_at: i.readyAt ? new Date(i.readyAt).toISOString() : null,
@@ -936,7 +1007,7 @@ class Fleet {
   newSession(kind, label) {
     this.forgetIdleSessions();
     this.sessionCounter += 1;
-    return { n: this.sessionCounter, kind, label: label || "", port: null, gen: null, ackedGen: null, keys: [], createdAt: this.deps.now(), lastSeen: this.deps.now() };
+    return { n: this.sessionCounter, kind, label: label || "", shared: false, port: null, gen: null, ackedGen: null, keys: [], createdAt: this.deps.now(), lastSeen: this.deps.now() };
   }
 
   bindKey(session, key) {
@@ -1031,7 +1102,24 @@ class Fleet {
       return this.sendJson(res, 200, { ok: true, fleet: true, front_port: this.frontPort, instances: this.instanceList(null) });
     }
     if (url === "/fleet/stop" && method === "POST") {
-      await this.readBody(req);
+      const raw = await this.readBody(req);
+      let ask = null;
+      try {
+        ask = raw ? JSON.parse(raw.toString("utf8")) : null;
+      } catch (e) {}
+      // Without force a stop that would lose unsaved work (or that cannot tell) stops nothing and says which.
+      if (!(isPlainObject(ask) && ask.force === true)) {
+        const left = await this.unsavedReport();
+        if (left.length) {
+          this.log("Stop refused: " + left.map(unsavedLine).join("; "));
+          return this.sendJson(res, 409, {
+            ok: false,
+            stopping: false,
+            error: { kind: "unsaved_changes", message: "Nothing was stopped: " + left.map(unsavedLine).join("; ") + ". Save the work, or stop anyway with --force." },
+            instances: left,
+          });
+        }
+      }
       this.sendJson(res, 200, { ok: true, stopping: true });
       setImmediate(() => {
         if (typeof this.onStopRequest === "function") this.onStopRequest();
@@ -1107,6 +1195,8 @@ class Fleet {
         session = this.newSession(modern ? "modern" : "label", k.label);
         this.bindKey(session, k.key);
       }
+      // Named by the client label alone: any number of chats of that client (or, with no name, of any client) land here.
+      if (k.key.indexOf("client:") === 0) session.shared = true;
     }
     session.lastSeen = this.deps.now();
 
@@ -1382,26 +1472,151 @@ class Fleet {
         state: i.state,
         ae_version: i.aeVersion,
         busy: i.busy || i.inFlight > 0,
+        rendering: i.rendering === true,
         sessions: this.activeSessionsOn(i.port, null).length,
         restarts: i.restarts,
       };
-      if (session) row.yours = session.port === i.port;
+      if (i.popupsScoped === false) row.popups_read = false;
+      if (session) {
+        row.yours = session.port === i.port;
+        if (row.yours && session.shared) row.shared = true;
+      }
       return row;
     });
+  }
+
+  /**
+   * Why ae_fleet restart must not go ahead without force, or null. Looks at the instance first (a fresh /health, a
+   * render, a call, unsaved changes), then at who else is on it.
+   */
+  async restartRefusal(inst, session, others) {
+    const target = inst.port;
+    // Only an instance that is up has anything to lose or to ask; a failed or starting one is restarted as before.
+    if (inst.child && inst.state === "ready") {
+      // The cached busy flag is up to 5 s old: ask now. No answer is the busy case (a long script can hold it).
+      const h = await this.askHealth(inst);
+      if (!h.answered) {
+        return { error: "busy", message: "After Effects on port " + target + " did not answer /health just now (a call may be running); wait for it, or pass force: true (its outcome is then unknown)." };
+      }
+      if (h.rendering) {
+        return {
+          error: "rendering",
+          message: "A render is running on port " + target + ". A restart ends it and loses its output. Wait for it to finish (ae_render_queue_render_status or ae_aerender_status), or ask the user and pass force: true to end it anyway.",
+        };
+      }
+    }
+    // inFlight counts calls whose client is still waiting; busy (from /health) also sees a call whose client left.
+    if (inst.inFlight > 0 || inst.busy === true) {
+      return { error: "busy", message: "A call is running on port " + target + " (or After Effects says it is busy); wait for it, or pass force: true (its outcome is then unknown)." };
+    }
+    if (inst.child && inst.state === "ready") {
+      const u = await this.askUnsaved(inst);
+      if (u.state === "unsaved") {
+        return {
+          error: "unsaved_changes",
+          message:
+            "The project" + (u.project ? " " + u.project : "") + " on port " + target + " has unsaved changes, and a restart loses them. Save it first (ae_save), or ask the user and pass force: true to restart anyway.",
+          project: u.project || null,
+        };
+      }
+      if (u.state === "unknown") {
+        return {
+          error: "unsaved_changes",
+          message:
+            "Could not tell whether the project on port " + target + " has unsaved changes (" + u.why + "), and a restart would lose them. Try again shortly, or ask the user and pass force: true to restart anyway.",
+          project: null,
+          unknown: true,
+        };
+      }
+    }
+    if (others.length) {
+      return {
+        error: "in_use",
+        message: others.length + " other session(s) use port " + target + "; restarting it loses their project. Ask the user, then pass force: true, or ae_fleet use another instance.",
+      };
+    }
+    // A failed instance runs nothing, so no other chat has a project there to lose.
+    if (session.shared && session.port === target && inst.child) {
+      return {
+        error: "shared_session",
+        message:
+          "This session is named only by the client's name, so other chats of the same client may be using this After Effects (port " + target + ") too, and a restart loses their project. Ask the user, then pass force: true; or send an X-Chroma-Session header to get a session of your own.",
+      };
+    }
+    return null;
+  }
+
+  /** A fresh look at /health: { answered, busy, rendering }. The cached flags are refreshed from it. */
+  async askHealth(inst) {
+    const r = await getJson(inst.port, "/health", inst.token || this.deps.readToken(), this.timing.healthTimeoutMs);
+    const b = r.body;
+    if (!(r.status === 200 && b && b.ok === true)) return { answered: false, busy: false, rendering: false };
+    inst.busy = b.busy === true;
+    inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
+    return { answered: true, busy: inst.busy, rendering: inst.rendering };
+  }
+
+  /**
+   * Whether the project open in an instance has unsaved changes, asked the way a client would: ae_status through the
+   * instance's own /mcp with the fleet's token. { state: "saved" | "unsaved" | "unknown", project, why }.
+   */
+  async askUnsaved(inst) {
+    const payload = JSON.stringify({ jsonrpc: "2.0", id: "fleet-status", method: "tools/call", params: { name: "ae_status", arguments: {} } });
+    const r = await postJson(
+      inst.port,
+      "/mcp",
+      inst.token || this.deps.readToken(),
+      payload,
+      { "X-Chroma-Client": "chroma-ae-fleet", Accept: "application/json" },
+      this.timing.statusAskMs
+    );
+    if (r.status !== 200 || !r.body) return { state: "unknown", project: null, why: r.status === 0 ? "it did not answer in time" : "it answered HTTP " + r.status };
+    const res = r.body.result;
+    const text = res && Array.isArray(res.content) && res.content[0] && typeof res.content[0].text === "string" ? res.content[0].text : "";
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {}
+    if (!isPlainObject(data) || (res && res.isError === true)) return { state: "unknown", project: null, why: "its status was not readable" };
+    const project = typeof data.project_path === "string" && data.project_path && data.project_path !== "<unsaved>" ? data.project_path : null;
+    if (data.ae_answered === false) return { state: "unknown", project, why: "After Effects was busy or blocked" };
+    if (data.dirty === true) return { state: "unsaved", project, why: "" };
+    if (data.dirty === false) return { state: "saved", project, why: "" };
+    return { state: "unknown", project, why: "its status carried no unsaved flag" };
+  }
+
+  /** The ready instances whose project has unsaved changes or whose state could not be read: [{ port, state, project, why }]. */
+  async unsavedReport() {
+    const jobs = [];
+    for (const inst of this.instances.values()) {
+      if (inst.child && inst.state === "ready") jobs.push(this.askUnsaved(inst).then((u) => Object.assign({ port: inst.port }, u)));
+    }
+    return (await Promise.all(jobs)).filter((u) => u.state !== "saved");
   }
 
   async fleetTool(args, session) {
     const action = typeof args.action === "string" ? args.action : "";
     const ports = Array.from(this.instances.keys());
     if (action === "list") {
-      return {
-        data: {
-          fleet: { front_port: this.frontPort, instances: ports.length, hidden: true },
-          yours: session.port,
-          instances: this.instanceList(session),
-          note: "Each instance is a separate hidden After Effects with its own project; nobody is at any of them, so ask the user in the chat when you need a decision.",
-        },
+      const rows = this.instanceList(session);
+      const data = {
+        fleet: { front_port: this.frontPort, instances: ports.length, hidden: true },
+        yours: session.port,
+        instances: rows,
+        note: "Each instance is a separate hidden After Effects with its own project; nobody is at any of them, so ask the user in the chat when you need a decision.",
       };
+      if (session.shared) {
+        data.shared = true;
+        data.shared_note =
+          "This session is named only by the client's name, so other chats of the same client may be using this After Effects too. Send an X-Chroma-Session header (one value per chat) to get a session of your own.";
+      }
+      const noPopups = rows.filter((r) => r.popups_read === false);
+      if (noPopups.length) {
+        data.warnings = noPopups.map(
+          (r) => "Port " + r.port + " could not find its own After Effects process, so it does not read or answer popups. A restart of that instance (ae_fleet restart, port " + r.port + ") is the way to get them back."
+        );
+      }
+      return { data };
     }
     const portArg = args.port === undefined || args.port === null ? undefined : Number(args.port);
     if (action === "use") {
@@ -1434,19 +1649,9 @@ class Fleet {
       const inst = this.instances.get(target);
       if (!inst) return { isError: true, data: { error: "bad_port", message: "No instance on port " + target + ". Instances: " + ports.join(", ") + "." } };
       const others = this.activeSessionsOn(target, session);
-      if (others.length && args.force !== true) {
-        return {
-          isError: true,
-          data: {
-            error: "in_use",
-            message: others.length + " other session(s) use port " + target + "; restarting it loses their project. Ask the user, then pass force: true, or ae_fleet use another instance.",
-          },
-        };
-      }
-      // inFlight counts calls whose client is still waiting; busy (from /health) also sees a call whose client left.
-      const busyNow = inst.inFlight > 0 || inst.busy === true;
-      if (busyNow && args.force !== true) {
-        return { isError: true, data: { error: "busy", message: "A call is running on port " + target + " (or After Effects says it is busy); wait for it, or pass force: true (its outcome is then unknown)." } };
+      if (args.force !== true) {
+        const refused = await this.restartRefusal(inst, session, others);
+        if (refused) return { isError: true, data: refused };
       }
       const oldPid = inst.pid;
       // Only a session that ran something there lost anything, so only those are told (see the notice in handle).
@@ -1474,6 +1679,51 @@ class Fleet {
     }
     return { isError: true, data: { error: "bad_action", message: "action must be list, use or restart." } };
   }
+}
+
+/** One instance of an unsavedReport, in a line. */
+function unsavedLine(u) {
+  if (u.state === "unsaved") return "port " + u.port + " (" + (u.project ? "project " + u.project : "its project") + " has unsaved changes)";
+  return "port " + u.port + " (could not tell whether its project has unsaved changes: " + (u.why || "no answer") + ")";
+}
+
+/**
+ * Ctrl+C: stops at once when every After Effects is saved. With unsaved or unknown ones it says which and waits for a
+ * second Ctrl+C within confirmMs (one pressed while it is still asking counts too). o: { fleet, say, now, shutdown, confirmMs }.
+ * SIGTERM, SIGHUP (the console closing) and --stop use their own paths and are not asked.
+ */
+function makeInterruptHandler(o) {
+  let askedAt = 0;
+  let checking = false;
+  let confirmed = false;
+  return async function onInterrupt() {
+    if (checking) {
+      confirmed = true;
+      return;
+    }
+    if (askedAt && o.now() - askedAt <= o.confirmMs) {
+      askedAt = 0;
+      o.shutdown("SIGINT");
+      return;
+    }
+    checking = true;
+    confirmed = false;
+    let left;
+    try {
+      left = await o.fleet.unsavedReport();
+    } catch (e) {
+      left = [{ port: 0, state: "unknown", project: null, why: e && e.message ? e.message : String(e) }];
+    }
+    checking = false;
+    if (!left.length || confirmed) {
+      o.shutdown("SIGINT");
+      return;
+    }
+    askedAt = o.now();
+    o.say(
+      "Not stopped yet: " + left.map(unsavedLine).join("; ") + ". Press Ctrl+C again within " + Math.round(o.confirmMs / 1000) + " s to stop them anyway and lose that work."
+    );
+  };
 }
 
 /** The Claude Code command that registers the fleet (the panel's buildSetupCommand, under another name and port). */
@@ -1559,19 +1809,41 @@ function staleFleetProblem(statusPath) {
   return null;
 }
 
-function stopRemote(port, statusPath) {
+/** Asks the fleet on `port` to stop. Resolves { error } (null when it is stopping) and, when it refused for unsaved work, { refused: [...] }. */
+function stopRemote(port, statusPath, force) {
   return new Promise((resolve) => {
     const token = readTokenFile(path.join(path.dirname(statusPath), "token"));
+    const payload = JSON.stringify({ force: force === true });
     const req = http.request(
-      { host: "127.0.0.1", port, path: "/fleet/stop", method: "POST", agent: false, headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + token, "Content-Length": 0 } },
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/fleet/stop",
+        method: "POST",
+        agent: false,
+        headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + token, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+      },
       (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode === 200 ? null : "the fleet on port " + port + " answered HTTP " + res.statusCode));
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          if (res.statusCode === 200) return resolve({ error: null });
+          let body = null;
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          } catch (e) {}
+          if (res.statusCode === 409 && body && body.error && body.error.kind === "unsaved_changes" && Array.isArray(body.instances)) {
+            return resolve({ error: body.error.message, refused: body.instances });
+          }
+          resolve({ error: "the fleet on port " + port + " answered HTTP " + res.statusCode });
+        });
+        res.on("error", () => resolve({ error: "the fleet on port " + port + " broke off its answer" }));
       }
     );
-    req.setTimeout(10000, () => req.destroy(new Error("no answer")));
-    req.on("error", (e) => resolve("no fleet answered on port " + port + " (" + e.message + ")"));
-    req.end();
+    // 10 s plus what the fleet needs to ask every instance about its project.
+    req.setTimeout(10000 + STATUS_ASK_MS, () => req.destroy(new Error("no answer")));
+    req.on("error", (e) => resolve({ error: "no fleet answered on port " + port + " (" + e.message + ")" }));
+    req.end(payload);
   });
 }
 
@@ -1616,9 +1888,9 @@ async function main(argv) {
       return left ? 1 : 0;
     }
     const port = cur.front_port;
-    const err = await stopRemote(port, statusPath);
-    if (err) {
-      process.stderr.write("Could not stop: " + err + "\n");
+    const asked = await stopRemote(port, statusPath, opts.force);
+    if (asked.error) {
+      process.stderr.write((asked.refused ? "" : "Could not stop: ") + asked.error + "\n");
       return 1;
     }
     out("Asked the fleet on port " + port + " to stop; waiting for it to stop its After Effects...");
@@ -1669,17 +1941,25 @@ async function main(argv) {
     fleet.stop(why).then(() => process.exit(0));
   };
   fleet.onStopRequest = () => shutdown("stop requested");
+  const onInterrupt = makeInterruptHandler({ fleet, say: out, now: Date.now, shutdown, confirmMs: STOP_CONFIRM_MS });
   // A bug must not leave hidden After Effects behind: a stray rejection is logged, an exception stops the fleet.
   process.on("unhandledRejection", (err) => out("Internal error (the fleet carries on): " + (err && err.message ? err.message : String(err))));
   process.on("uncaughtException", (err) => {
     out("Internal error: " + (err && err.message ? err.message : String(err)) + "; stopping the fleet");
     shutdown("internal error");
   });
-  for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) {
+  // Ctrl+C asks about unsaved work first; the console closing (SIGHUP, SIGBREAK) and SIGTERM stop at once.
+  for (const sig of ["SIGTERM", "SIGBREAK", "SIGHUP"]) {
     try {
       process.on(sig, () => shutdown(sig));
     } catch (e) {}
   }
+  try {
+    process.on("SIGINT", () => {
+      if (exiting) shutdown("SIGINT"); // a Ctrl+C while it is already stopping: stop now
+      else onInterrupt();
+    });
+  } catch (e) {}
   out("Chroma AE fleet: " + opts.count + " hidden After Effects " + (ae.label || "") + " (" + ae.path + ")");
   try {
     await fleet.start();
@@ -1690,7 +1970,7 @@ async function main(argv) {
   }
   out("Ports " + instancePortsFor(opts.port, opts.count).join(", ") + ". Register it in Claude Code (token from " + tokenPath + "):");
   out("  " + setupCommand(opts.port, "<token>"));
-  out("Ctrl+C (or node fleet.cjs --stop) stops every After Effects it started.");
+  out("Ctrl+C (or node fleet.cjs --stop) stops every After Effects it started; with unsaved work in one it asks first (Ctrl+C twice, or --stop --force).");
   return null; // keeps running
 }
 
@@ -1707,6 +1987,8 @@ module.exports = {
   findAfterFx,
   fleetCallOf,
   instancePortsFor,
+  makeInterruptHandler,
+  stopRemote,
   parseArgs,
   platformError,
   readTokenFile,
@@ -1714,6 +1996,7 @@ module.exports = {
   schemaAskOf,
   setupCommand,
   tokensEqual,
+  unsavedLine,
   main,
 };
 

@@ -255,3 +255,11 @@ describe("a fleet instance that does not know its After Effects pid reads and an
     }
   });
 });
+
+describe("the unscoped-instance advice does not push a restart", () => {
+  it("says a restart needs force, loses unsaved work, and is the user's decision", () => {
+    expect(UNSCOPED_IN_FLEET).toMatch(/force: true/);
+    expect(UNSCOPED_IN_FLEET).toMatch(/loses any unsaved work/);
+    expect(UNSCOPED_IN_FLEET).toMatch(/user's decision/);
+  });
+});
