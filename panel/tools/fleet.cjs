@@ -523,7 +523,9 @@ function clock(ms) {
 class Fleet {
   constructor(opts) {
     this.frontPort = opts.frontPort;
-    this.deps = Object.assign({ log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null }, opts.deps || {});
+    // identity: { startMs, id } of this fleet process, written to fleet.json so a later reader can tell this process
+    // from another one that holds the same pid after a reboot or a crash.
+    this.deps = Object.assign({ log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null, identity: null }, opts.deps || {});
     this.timing = Object.assign(
       {
         healthEveryMs: HEALTH_EVERY_MS,
@@ -942,8 +944,11 @@ class Fleet {
   // ----- Status file -----
 
   statusData() {
+    const identity = this.deps.identity;
     return {
       fleet_pid: process.pid,
+      fleet_start_ms: identity && typeof identity.startMs === "number" ? identity.startMs : undefined,
+      fleet_id: identity && identity.id ? identity.id : undefined,
       front_port: this.frontPort,
       started_at: new Date(this.startedAt).toISOString(),
       after_effects: this.deps.aePath || null,
@@ -981,7 +986,8 @@ class Fleet {
     if (!p) return;
     try {
       const cur = JSON.parse(fs.readFileSync(p, "utf8"));
-      if (cur && cur.fleet_pid === process.pid) fs.unlinkSync(p);
+      const id = this.deps.identity && this.deps.identity.id;
+      if (cur && cur.fleet_pid === process.pid && (!id || cur.fleet_id === id)) fs.unlinkSync(p);
     } catch (e) {}
   }
 
@@ -1118,6 +1124,11 @@ class Fleet {
       try {
         ask = raw ? JSON.parse(raw.toString("utf8")) : null;
       } catch (e) {}
+      // The id --stop read from fleet.json: another fleet on this port (it has another id) is not the one asked.
+      const myId = this.deps.identity && this.deps.identity.id;
+      if (isPlainObject(ask) && typeof ask.fleet_id === "string" && myId && ask.fleet_id !== myId) {
+        return this.sendJson(res, 409, { ok: false, stopping: false, error: { kind: "wrong_fleet", message: "This fleet is not the one fleet.json names" } });
+      }
       // Without force a stop that would lose unsaved work (or that cannot tell) stops nothing and says which.
       if (!(isPlainObject(ask) && ask.force === true)) {
         const left = await this.unsavedReport();
@@ -1831,8 +1842,64 @@ function processName(pid) {
   }
 }
 
-/** An earlier fleet.json: null when there is nothing in the way, else the message to refuse with. */
-function staleFleetProblem(statusPath) {
+/**
+ * The creation time of a running process, in ms since the epoch, or null when it cannot be read. Windows only: the
+ * same Get-CimInstance Win32_Process read common.js uses to walk up from the service to its After Effects, through
+ * Windows PowerShell 5.1.
+ */
+function processStartMs(pid) {
+  try {
+    const script =
+      "$ProgressPreference='SilentlyContinue'; $x=Get-CimInstance Win32_Process -Filter \"ProcessId=" + Number(pid) + "\" -Property CreationDate; " +
+      "if($x){ ([DateTimeOffset]$x.CreationDate).ToUnixTimeMilliseconds() }";
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const ps = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const out = childProcess.execFileSync(ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 15000,
+    });
+    const n = parseInt(String(out).trim(), 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** How far a recorded process start may differ from the one read now (clock rounding, not another process). */
+const START_MATCH_MS = 1000;
+/** After Effects is created just after the fleet records its start; a process created much later than that is not it. */
+const CHILD_START_SLACK_MS = 15 * 1000;
+
+/**
+ * Whether the fleet that wrote a fleet.json is still running: { state: "live" | "stale" | "unknown", why }. Live only
+ * when its pid is alive and that process was created when the file says the fleet was (fleet_start_ms): the image name
+ * alone is no proof, since after a reboot or a crash any node process can hold the pid. "unknown": the creation time
+ * could not be read. A file from before the start time was recorded is judged by the image name, as it was.
+ * deps (tests): { processAlive, processName, processStartMs }.
+ */
+function fleetFileState(cur, deps) {
+  const d = Object.assign({ processAlive, processName, processStartMs }, deps || {});
+  if (!cur || typeof cur.fleet_pid !== "number") return { state: "stale", why: "it names no fleet process" };
+  const pid = cur.fleet_pid;
+  if (!d.processAlive(pid)) return { state: "stale", why: "pid " + pid + " is not running" };
+  if (typeof cur.fleet_start_ms !== "number") {
+    return /^node/i.test(d.processName(pid))
+      ? { state: "live", why: "pid " + pid + " is a node process (this file records no start time)" }
+      : { state: "stale", why: "pid " + pid + " is not a node process" };
+  }
+  const now = d.processStartMs(pid);
+  if (now === null) return { state: "unknown", why: "could not read when pid " + pid + " was started" };
+  if (Math.abs(now - cur.fleet_start_ms) > START_MATCH_MS) return { state: "stale", why: "pid " + pid + " now belongs to another process (started at a different time)" };
+  return { state: "live", why: "pid " + pid + " is the fleet that wrote it" };
+}
+
+/**
+ * An earlier fleet.json at start: null when nothing is in the way (a stale file is removed with one line saying so),
+ * else the message to refuse with. deps (tests): fleetFileState's, plus say(line).
+ */
+function staleFleetProblem(statusPath, deps) {
+  const d = deps || {};
   let cur;
   try {
     cur = JSON.parse(fs.readFileSync(statusPath, "utf8"));
@@ -1840,12 +1907,14 @@ function staleFleetProblem(statusPath) {
     return null;
   }
   if (!cur || typeof cur !== "object") return null;
-  if (typeof cur.fleet_pid === "number" && cur.fleet_pid !== process.pid && processAlive(cur.fleet_pid) && /^node/i.test(processName(cur.fleet_pid))) {
+  const st = cur.fleet_pid === process.pid ? { state: "stale", why: "it is this process's own" } : fleetFileState(cur, d);
+  if (st.state === "live") {
     return "A fleet is already running (pid " + cur.fleet_pid + ", port " + cur.front_port + "). Stop it first: node fleet.cjs --stop --port " + cur.front_port;
   }
-  const left = (Array.isArray(cur.instances) ? cur.instances : [])
-    .map((i) => i && i.pid)
-    .filter((pid) => typeof pid === "number" && processAlive(pid) && /^afterfx\.exe$/i.test(processName(pid)));
+  if (st.state === "unknown") {
+    return "Could not tell whether the fleet that wrote " + statusPath + " is still running (" + st.why + "). If it is not, delete that file and start again.";
+  }
+  const left = leftoverAfterEffects(cur, d);
   if (left.length) {
     return (
       "An earlier fleet (pid " + cur.fleet_pid + ") ended without stopping its After Effects: AfterFX.exe pid " + left.join(", ") +
@@ -1854,15 +1923,32 @@ function staleFleetProblem(statusPath) {
   }
   try {
     fs.unlinkSync(statusPath);
+    (d.say || (() => {}))("Removed " + statusPath + ": it was left by a fleet that is not running (" + st.why + ").");
   } catch (e) {}
   return null;
 }
 
+/** The After Effects pids a stale fleet.json lists that still run as AfterFX.exe and were started when the fleet started them. */
+function leftoverAfterEffects(cur, deps) {
+  const d = Object.assign({ processAlive, processName, processStartMs }, deps || {});
+  return (Array.isArray(cur.instances) ? cur.instances : [])
+    .filter((i) => i && typeof i.pid === "number" && d.processAlive(i.pid) && /^afterfx\.exe$/i.test(d.processName(i.pid)))
+    .filter((i) => {
+      // After a reboot the pid can belong to the person's own After Effects: it is the fleet's only if it was created
+      // when the fleet launched that instance.
+      const at = typeof i.started_at === "string" ? Date.parse(i.started_at) : NaN;
+      if (!Number.isFinite(at)) return true;
+      const made = d.processStartMs(i.pid);
+      return made === null || made - at <= CHILD_START_SLACK_MS;
+    })
+    .map((i) => i.pid);
+}
+
 /** Asks the fleet on `port` to stop. Resolves { error } (null when it is stopping) and, when it refused for unsaved work, { refused: [...] }. */
-function stopRemote(port, statusPath, force) {
+function stopRemote(port, statusPath, force, fleetId) {
   return new Promise((resolve) => {
     const token = readTokenFile(path.join(path.dirname(statusPath), "token"));
-    const payload = JSON.stringify({ force: force === true });
+    const payload = JSON.stringify(typeof fleetId === "string" ? { force: force === true, fleet_id: fleetId } : { force: force === true });
     const req = http.request(
       {
         host: "127.0.0.1",
@@ -1896,11 +1982,14 @@ function stopRemote(port, statusPath, force) {
   });
 }
 
-async function main(argv) {
-  const out = (line) => process.stdout.write(line + "\n");
+/** x (tests): { platform, dir, deps (fleetFileState's), stopRemote, stdout(line), stderr(line) }. */
+async function main(argv, x) {
+  const inj = x || {};
+  const out = inj.stdout || ((line) => process.stdout.write(line + "\n"));
+  const err = inj.stderr || ((line) => process.stderr.write(line + "\n"));
   const parsed = parseArgs(argv);
   if (!parsed.ok) {
-    process.stderr.write(parsed.error + "\n");
+    err(parsed.error);
     return 2;
   }
   const opts = parsed.opts;
@@ -1908,38 +1997,45 @@ async function main(argv) {
     out(USAGE);
     return 0;
   }
-  const bad = platformError(process.platform);
+  const bad = platformError(inj.platform || process.platform);
   if (bad) {
-    process.stderr.write(bad + "\n");
+    err(bad);
     return 1;
   }
-  const dir = dataDir();
+  const dir = inj.dir || dataDir();
   const statusPath = path.join(dir, "fleet.json");
   const tokenPath = path.join(dir, "token");
 
   if (opts.stop) {
-    // The token goes only to a fleet that fleet.json names and that is still running.
+    // The token goes only to a fleet that fleet.json names, that is still running, and that is the one that wrote it
+    // (its pid is alive and that process was created when the file says): after a reboot or a crash any other process
+    // can hold the pid or the port.
     let cur = null;
     try {
       cur = JSON.parse(fs.readFileSync(statusPath, "utf8"));
     } catch (e) {}
     if (!cur || typeof cur.front_port !== "number") {
-      process.stderr.write("No fleet is running: there is no " + statusPath + ".\n");
+      err("No fleet is running: there is no " + statusPath + ".");
       return 1;
     }
     if (opts.portGiven && opts.port !== cur.front_port) {
-      process.stderr.write("The fleet that is running listens on port " + cur.front_port + ", not " + opts.port + ": node fleet.cjs --stop --port " + cur.front_port + "\n");
+      err("The fleet that is running listens on port " + cur.front_port + ", not " + opts.port + ": node fleet.cjs --stop --port " + cur.front_port);
       return 1;
     }
-    if (!(typeof cur.fleet_pid === "number" && processAlive(cur.fleet_pid) && /^node/i.test(processName(cur.fleet_pid)))) {
-      const left = staleFleetProblem(statusPath);
-      process.stderr.write((left || "The fleet that wrote " + statusPath + " (pid " + cur.fleet_pid + ") is no longer running; the file was removed.") + "\n");
+    const st = fleetFileState(cur, inj.deps);
+    if (st.state === "unknown") {
+      err("Could not tell whether a fleet is running (" + st.why + "), so nothing was sent to port " + cur.front_port + ". If none is, delete " + statusPath + ".");
+      return 1;
+    }
+    if (st.state === "stale") {
+      const left = staleFleetProblem(statusPath, Object.assign({ say: () => {} }, inj.deps));
+      err(left || "No fleet is running: " + statusPath + " was left by a fleet that is gone (" + st.why + "); the file was removed. Nothing was sent.");
       return left ? 1 : 0;
     }
     const port = cur.front_port;
-    const asked = await stopRemote(port, statusPath, opts.force);
+    const asked = await (inj.stopRemote || stopRemote)(port, statusPath, opts.force, cur.fleet_id);
     if (asked.error) {
-      process.stderr.write((asked.refused ? "" : "Could not stop: ") + asked.error + "\n");
+      err((asked.refused ? "" : "Could not stop: ") + asked.error);
       return 1;
     }
     out("Asked the fleet on port " + port + " to stop; waiting for it to stop its After Effects...");
@@ -1951,7 +2047,7 @@ async function main(argv) {
       }
       await new Promise((r) => setTimeout(r, 500));
     }
-    process.stderr.write("The fleet has not removed " + statusPath + " after 60 s; check its console.\n");
+    err("The fleet has not removed " + statusPath + " after 60 s; check its console.");
     return 1;
   }
 
@@ -1960,11 +2056,13 @@ async function main(argv) {
     process.stderr.write(ae.error + "\n");
     return 1;
   }
-  const stale = staleFleetProblem(statusPath);
+  const stale = staleFleetProblem(statusPath, Object.assign({ say: out }, inj.deps));
   if (stale) {
-    process.stderr.write(stale + "\n");
+    err(stale);
     return 1;
   }
+  const identity = { startMs: processStartMs(process.pid), id: crypto.randomBytes(8).toString("hex") };
+  if (identity.startMs === null) out("Could not read when this process started, so fleet.json will be judged by its image name alone.");
   if (Object.keys(process.env).some((k) => k.toUpperCase() === SKIP_CHECKS_ENV)) {
     out("Note: " + SKIP_CHECKS_ENV + " is set here. The fleet does not pass it to its After Effects: it would stop them finding their own process, and they would read no popups.");
   }
@@ -1977,6 +2075,7 @@ async function main(argv) {
       log: out,
       statusPath,
       processAlive,
+      identity,
       aePath: ae.path,
       aeLabel: ae.label,
     },
@@ -2039,6 +2138,7 @@ module.exports = {
   findAfterFx,
   fleetCallOf,
   childEnv,
+  fleetFileState,
   instancePortsFor,
   launcherFor,
   makeInterruptHandler,
@@ -2048,7 +2148,9 @@ module.exports = {
   readTokenFile,
   sanitizeLabel,
   schemaAskOf,
+  processStartMs,
   setupCommand,
+  staleFleetProblem,
   tokensEqual,
   unsavedLine,
   main,

@@ -2229,3 +2229,18 @@ describe("fleet review: popups that are not being read", () => {
     await until(() => JSON.parse(fs.readFileSync(statusPath, "utf8")).instances[0].popups_read === false, 3000, "fleet.json popups_read");
   });
 });
+
+describe("fleet review: POST /fleet/stop and the fleet's id", () => {
+  it("refuses a stop meant for another fleet (a different fleet_id) and accepts the right one", async () => {
+    const rig = await makeRig({ timing: { healthEveryMs: 60000 } });
+    rig.fleet.deps.identity = { startMs: 1, id: "aaaaaaaaaaaaaaaa" };
+    const wrong = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: { force: true, fleet_id: "bbbbbbbbbbbbbbbb" } });
+    expect(wrong.status).toBe(409);
+    expect(wrong.json.error.kind).toBe("wrong_fleet");
+    expect(rig.fleet.stopping).toBe(false);
+    const stopped = new Promise<void>((resolve) => (rig.fleet.onStopRequest = () => resolve()));
+    const right = await rig.request({ method: "POST", path: "/fleet/stop", headers: { "Content-Type": "application/json" }, body: { force: true, fleet_id: "aaaaaaaaaaaaaaaa" } });
+    expect(right.status).toBe(200);
+    await stopped;
+  });
+});
