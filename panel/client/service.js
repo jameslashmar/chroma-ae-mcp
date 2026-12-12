@@ -537,6 +537,10 @@
       panelMcp = createPanelMcp({
         evalScript: evalScriptForMcp,
         dataDir: paths.stateDir,
+        // A fleet instance (CHROMA_AE_MCP_INSTANCE) keeps its runtime files in instances/<id>; otherwise the same folder.
+        runtimeDir: paths.runtimeDir || paths.stateDir,
+        // The After Effects this service runs in, found by the Dynamic Link check's walk up the parent chain (null: unknown).
+        aePid: ownAePid(),
         log: log,
         cep: cepAdapter,
         watchPopups: true,
@@ -716,7 +720,10 @@
         renderLock: (function () {
           var lock = currentRenderLock();
           return lock ? { job_id: lock.info.job_id, state: lock.info.state } : null;
-        })()
+        })(),
+        // A fleet instance: whether popups are read and answered (it knows its own After Effects process).
+        // false: it reads none, and a restart of that instance brings them back. null: not a fleet instance.
+        popupsScoped: common.instanceIdFrom(process.env) ? ownAePid() !== null : null
       });
       return;
     }
@@ -1274,14 +1281,23 @@
   function startDynamicLinkCheck() {
     dlCheck = { result: null, waiters: [] };
     try {
+      // A fleet instance without its After Effects pid reads no popups for its whole life, so it asks again when the
+      // lookup fails. A person's own After Effects starts as before: one try.
+      var retry = common.instanceIdFrom(process.env) ? common.DL_RETRY : undefined;
       common.checkDynamicLinkLaunch(process.pid, function (res) {
         dlCheck.result = res || { dynamicLink: false, reason: "no answer" };
         var waiters = dlCheck.waiters.splice(0);
         for (var i = 0; i < waiters.length; i++) waiters[i](dlCheck.result);
-      });
+      }, undefined, retry);
     } catch (e) {
       dlCheck.result = { dynamicLink: false, reason: "check failed", error: e && e.message ? e.message : String(e) };
     }
+  }
+
+  // The pid of the After Effects process above this service, from the Dynamic Link check's walk; null when unknown.
+  function ownAePid() {
+    var r = dlCheck && dlCheck.result;
+    return r && typeof r.aePid === "number" && r.aePid > 0 ? r.aePid : null;
   }
 
   function afterDynamicLinkCheck(next) {
@@ -1296,7 +1312,8 @@
         shutdown();
         return;
       }
-      if (res.error) log("warn", "Dynamic Link check could not run (" + res.error + "); starting");
+      if (res.error) log("warn", "Dynamic Link check could not run (" + res.error + (res.attempts ? ", after " + res.attempts + " tries" : "") + "); starting");
+      else if (res.attempts && typeof res.aePid === "number") log("ok", "Dynamic Link check found this After Effects (pid " + res.aePid + ") on try " + res.attempts);
       next();
     }
     if (dlCheck.result) decide(dlCheck.result);

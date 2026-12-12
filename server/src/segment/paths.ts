@@ -19,6 +19,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defaultDataDir } from "../quarantine.js";
+import { instanceId } from "../instance.js";
 import type { SegmentSettings } from "../settings.js";
 import { locateToolScript } from "../tools/ext/dialogs.js";
 
@@ -45,10 +46,21 @@ export function locateHelper(startDir?: string): string | null {
   return locateToolScript(HELPER_SCRIPT, startDir);
 }
 
-export const jobsDir = (root: string): string => path.join(root, "jobs");
-export const jobDir = (root: string, jobId: string): string => path.join(jobsDir(root), jobId);
+/**
+ * In a fleet instance (instance.ts) several After Effects share this root, so each keeps its jobs in
+ * `jobs/inst-<id>/` (not named like a job id, so no other After Effects' pruneJobs or sweepJobFrames touches it) and its
+ * worker log in `logs/worker-<id>.log` (no rotation race on one file). Without an instance: `jobs/` and `worker.log`.
+ */
+export const jobsDir = (root: string, env: NodeJS.ProcessEnv = process.env): string => {
+  const id = instanceId(env);
+  return id ? path.join(root, "jobs", `inst-${id}`) : path.join(root, "jobs");
+};
+export const jobDir = (root: string, jobId: string, env: NodeJS.ProcessEnv = process.env): string => path.join(jobsDir(root, env), jobId);
 export const logsDir = (root: string): string => path.join(root, "logs");
-export const workerLogPath = (root: string): string => path.join(logsDir(root), "worker.log");
+export const workerLogPath = (root: string, env: NodeJS.ProcessEnv = process.env): string => {
+  const id = instanceId(env);
+  return path.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
+};
 
 /** The helper's cache folders inside segRoot. `hfHome` moves the weights elsewhere (the installer's option). */
 export function helperDirs(root: string, platform: NodeJS.Platform = process.platform, hfHome?: string): { hfHome: string; hubCache: string; torchHome: string; cudaCache: string } {

@@ -89,6 +89,11 @@ export interface ToolContext {
   popups?: PopupCenter;
   /** Where the server keeps its files (token, settings, global skills). */
   dataDir?: string;
+  /**
+   * Where files about this one running After Effects go (quarantine, session state, render job records):
+   * `<dataDir>/instances/<id>` in a fleet instance (instance.ts), else unset and dataDir is used.
+   */
+  runtimeDir?: string;
   /** The panel service's own state (versions, eval queue, log paths), for ae_diagnostics. */
   serviceInfo?: () => Record<string, unknown>;
   /** The panel service's log (service.log). The panel counts some of its lines, e.g. "Checkpoint saved". */
@@ -99,6 +104,11 @@ export function dataDirOf(ctx: ToolContext): string {
   if (ctx.dataDir) return ctx.dataDir;
   if (ctx.settings) return path.dirname(ctx.settings.path);
   return defaultDataDir();
+}
+
+/** Where files about this one running After Effects go: ctx.runtimeDir, else dataDirOf(ctx) (a single After Effects). */
+export function runtimeDirOf(ctx: ToolContext): string {
+  return ctx.runtimeDir ?? dataDirOf(ctx);
 }
 
 export interface ToolDefinition<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {

@@ -307,7 +307,12 @@ function Add-ButtonBandOcr($Ocr, [string]$PngPath, [int]$Height) {
         while ($true) {
             if ($ParentPid -gt 0 -and $null -eq (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { exit 0 }
             if (((Get-Date) - $pidCheckedAt).TotalSeconds -ge 5) {
-                $aePids = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+                if ($AePid -gt 0) {
+                    # A fleet instance: only this service's own After Effects.
+                    $aePids = @($AePid)
+                } else {
+                    $aePids = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+                }
                 $pidCheckedAt = Get-Date
             }
             $found = New-Object 'System.Collections.Generic.List[long]'
@@ -714,6 +719,20 @@ public class ChromaPost {
         if ((-not [ChromaWin32]::IsWindow($hwndPtr)) -or (-not [ChromaWin32]::IsWindowVisible($hwndPtr))) {
             Write-JsonOut @{ ok = $false; error = "dialog_gone" }
             exit 0
+        }
+
+        if ($AePid -gt 0) {
+            # Several After Effects on this machine (a fleet): only a window of this service's own one is answered.
+            # As list finds them (GetProcessTopWindows): the window's own process, or the process of its owner window.
+            [uint32]$winPid = 0
+            $null = [ChromaWin32]::GetWindowThreadProcessId($hwndPtr, [ref]$winPid)
+            [uint32]$ownerWinPid = 0
+            $ownerWin = [ChromaWin32]::GetWindow($hwndPtr, [ChromaWin32]::GW_OWNER)
+            if ($ownerWin -ne [IntPtr]::Zero) { $null = [ChromaWin32]::GetWindowThreadProcessId($ownerWin, [ref]$ownerWinPid) }
+            if ([int]$winPid -ne $AePid -and [int]$ownerWinPid -ne $AePid) {
+                Write-JsonOut @{ ok = $false; error = "dialog_changed"; detail = "the window is not a window of this After Effects" }
+                exit 0
+            }
         }
 
         if (-not [string]::IsNullOrWhiteSpace($Key) -or -not [string]::IsNullOrWhiteSpace($Click)) {

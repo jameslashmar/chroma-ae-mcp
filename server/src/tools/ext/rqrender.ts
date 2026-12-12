@@ -49,7 +49,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { QueueWaitError, type QueueLease } from "../../queue.js";
 import { renderGate, renderGateMessage } from "../../render-gate.js";
 import { resourceWarningsForRender } from "../../system-resources.js";
-import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { AGENT_SAFETY_GUIDANCE, runtimeDirOf, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
 import { getDefaultAerenderRegistry, type AerenderJobRegistry } from "./aerender.js";
 import { listBlockingDialogs } from "./dialogs.js";
@@ -391,7 +391,7 @@ export function renderTimeoutMs(maxHours: number): number {
 }
 
 export function jobsFileFor(ctx: ToolContext): string {
-  return path.join(dataDirOf(ctx), "renders", RQ_RENDER_JOBS_FILE);
+  return path.join(runtimeDirOf(ctx), "renders", RQ_RENDER_JOBS_FILE);
 }
 
 export function storeFor(ctx: ToolContext): RenderJobStore {

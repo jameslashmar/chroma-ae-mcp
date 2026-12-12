@@ -10,7 +10,7 @@ import {
   type CepExtensionInfo,
   type ToolDefinition,
 } from "../common.js";
-import { locateDialogsPs1Script, locateToolScript, parsePs1JsonOutput } from "./dialogs.js";
+import { aePidArgs, locateDialogsPs1Script, locateToolScript, parsePs1JsonOutput } from "./dialogs.js";
 
 export const CURATED_NATIVE_PANELS = [
   "Align",
@@ -505,6 +505,7 @@ export const panelsTools: ToolDefinition<any>[] = [
         "screenshot-main",
         "-OutDir",
         outDir,
+        ...aePidArgs(),
       ]);
 
       const parsed = parsePs1JsonOutput<Ps1ScreenshotOutput>(rawStdout);

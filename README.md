@@ -194,6 +194,10 @@ Every line also has `result_chars`, the size of the text returned to the client 
 
 Read it with `node panel/tools/usage-report.cjs [--days 7] [--dir <usage dir>]`: calls per day, top tools, failures, slowest tools, what `ae_run_jsx` was used for, searches that found nothing or only a weak match, and refusals while AE was busy.
 
+## Several hidden After Effects (fleet)
+
+Run several hidden After Effects behind one MCP front door, to run agent jobs in parallel or to keep agents off the one you are editing. Windows only. Start it with `node "%APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp\tools\fleet.cjs" --count 2`. See [docs/FLEET.md](docs/FLEET.md).
+
 ## Develop
 
 Building, the dev install, releasing and QA are in [docs/DEVELOP.md](docs/DEVELOP.md). Read `CLAUDE.md` and `docs/BUILDERS.md` before writing code.
@@ -224,6 +228,7 @@ Building, the dev install, releasing and QA are in [docs/DEVELOP.md](docs/DEVELO
 - `docs/PRODUCT-AUTOMATION.md`: the contract between chroma-ae and other Chroma products (Gulp, VoxMark): their manifest, the CEP events, deadlines, write outcomes and skills.
 - `docs/SAFETY.md`: the safety model in full, and the outside programs a tool may use, each only with your OK.
 - `docs/SEGMENTATION.md`: object segmentation with SAM 2.1: when to use it, installing and removing the helper, disk and GPU needs, privacy, limits and troubleshooting.
+- `docs/FLEET.md`: running several hidden After Effects behind one MCP (Windows).
 - `docs/DEVELOP.md`: building, releasing and QA.
 - `docs/LIVE-EVIDENCE.md`: the live After Effects report every pull request that changes AE code must carry.
 - `docs/ROADMAP.md`: test status, open items and what each release added.

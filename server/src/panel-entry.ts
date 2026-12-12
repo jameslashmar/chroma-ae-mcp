@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { AskStore } from "./asks.js";
 import { AssetWatcher } from "./tools/ext/assets.js";
 import { writeDiagnostics } from "./tools/ext/diagnostics.js";
-import { describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, startDialogWatch } from "./tools/ext/dialogs.js";
+import { describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, setDialogsAePid, startDialogWatch } from "./tools/ext/dialogs.js";
+import { isHeadless } from "./instance.js";
 import { clientRequestChannel } from "./call-context.js";
 import {
   classifyRequest,
@@ -32,6 +33,13 @@ export { handleRpc, PanelHost, type JsonRpcResponse, type PanelEvalScriptFn };
 export interface CreatePanelMcpOptions {
   evalScript: PanelEvalScriptFn;
   dataDir?: string;
+  /**
+   * Where files about this one running After Effects go (instance.ts runtimeDataDir): the service passes
+   * `<dataDir>/instances/<id>` in a fleet instance. Unset: dataDir (a single After Effects, unchanged).
+   */
+  runtimeDir?: string;
+  /** The pid of the After Effects process this service runs in, when the service found it (null: unknown). */
+  aePid?: number | null;
   log?: (level: string, msg: string) => void;
   cep?: CepBridge;
   /** Start the asset watcher's timer (default true; tests turn it off). */
@@ -133,9 +141,11 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
+  // Files about this one running After Effects (quarantine, session state): its own folder in a fleet instance.
+  const runtimeDir = opts.runtimeDir ?? resolvedDataDir;
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path.join(resolvedDataDir, "quarantine.json")
+    path.join(runtimeDir, "quarantine.json")
   );
   const host = new PanelHost({
     evalScript: opts.evalScript,
@@ -152,6 +162,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     settings: new SettingsStore(path.join(resolvedDataDir, "settings.json")),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
+    ...(opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {}),
     serviceInfo: opts.serviceInfo,
     log: opts.log,
   };
@@ -166,7 +177,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   // so a write cut short by an AE crash is reported rather than retried.
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, quarantine });
+      installSessionTracking({ dataDir: runtimeDir, quarantine });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);
@@ -178,7 +189,10 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   const assetWatcher = new AssetWatcher(ctx, { log });
   if (opts.watchAssets !== false) assetWatcher.start();
 
+  // Several After Effects on one machine (a fleet): popups are read and answered for this service's own one only.
+  setDialogsAePid(typeof opts.aePid === "number" && opts.aePid > 0 ? opts.aePid : null);
   const popups = new PopupCenter({
+    headless: isHeadless(),
     list: listDialogsForWatcher,
     markShown,
     respond: respondToDialog,
