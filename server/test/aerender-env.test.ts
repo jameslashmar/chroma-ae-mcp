@@ -513,16 +513,47 @@ describe("the registry removes the mirror when the last job ends", () => {
     expect(calls).toEqual([path.join(dir, "data")]);
   });
 
-  it("removes a leftover at start, but not while an earlier run's job is still marked running", () => {
+  it("removes a leftover at start, but not while an earlier run's job still has a live process", () => {
     const calls: string[] = [];
     aerenderEnvDeps.teardown = () => (calls.push("t"), { left: [] });
     const { file } = mk();
     new AerenderJobRegistry(file, { engines_known: false });
     expect(calls).toEqual(["t"]);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ jobs: [rec("old")] }));
+    fs.writeFileSync(file, JSON.stringify({ jobs: [{ ...(rec("old") as object), pid: process.pid }] }));
     calls.length = 0;
-    new AerenderJobRegistry(file, { engines_known: false });
+    new AerenderJobRegistry(file, { engines_known: false }, () => true);
+    expect(calls).toEqual([]);
+  });
+
+  it("a stale 'running' record whose process is gone does not keep the mirror (old-format record, no phase)", () => {
+    const calls: string[] = [];
+    aerenderEnvDeps.teardown = (o) => (calls.push(o.dataDir), { left: [] });
+    const { dir, file } = mk();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const old = { ...(rec("old") as object), pid: 2147483000, started_at: "2026-01-01T00:00:00.000Z" };
+    const nopid = { ...(rec("old2") as object), pid: null };
+    fs.writeFileSync(file, JSON.stringify({ jobs: [old, nopid, rec("done", "succeeded")] }));
+    const alive = (pid: number) => pid === process.pid;
+    const reg = new AerenderJobRegistry(file, { engines_known: false }, alive);
+    expect(calls).toEqual([path.join(dir, "data")]); // start-up look removes the leftover
+    calls.length = 0;
+    reg.register(rec("live"));
+    reg.update("live", { state: "succeeded" });
+    expect(calls).toEqual([path.join(dir, "data")]); // and so does the end of the last real job
+    expect(reg.get("old")!.state).toBe("running"); // the record itself is left alone
+  });
+
+  it("a job of this run keeps the mirror even with no pid yet", () => {
+    const calls: string[] = [];
+    aerenderEnvDeps.teardown = () => (calls.push("t"), { left: [] });
+    const { file } = mk();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ jobs: [rec("old")] }));
+    const reg = new AerenderJobRegistry(file, { engines_known: false }, () => false);
+    calls.length = 0;
+    reg.register(rec("a"));
+    reg.teardownIfIdle();
     expect(calls).toEqual([]);
   });
 

@@ -504,6 +504,20 @@ export class AerenderJobRegistry {
   private readonly filePath: string;
   private readonly jobs: Map<string, AerenderJobRecord> = new Map();
   private readonly procs: Map<string, childProcess.ChildProcess> = new Map();
+  /** Ids of records that were already "running" in the jobs file when this registry loaded it: jobs of an earlier service run, whose process this registry never held. */
+  private readonly inherited: Set<string> = new Set();
+  /**
+   * Whether the process of a record inherited as "running" may still be alive: the pid exists and is not positively
+   * another image (an unclear lookup counts as alive). A test seam; the default asks the OS and isAerenderProcess.
+   */
+  pidMayBeAlive: (pid: number) => boolean = (pid) => {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") return false;
+    }
+    return isAerenderProcess(pid) !== false;
+  };
   /** Wake-ups for waiting status calls (wait_seconds); called after every update. */
   private readonly listeners = new Set<() => void>();
   /** The start gate and startup watchdog of this registry's jobs (see AerenderStartGate). */
@@ -517,8 +531,9 @@ export class AerenderJobRegistry {
   /** The log function bindFailureLog last bound (so binding it again is a no-op). */
   failureLogBoundTo: ((level: string, msg: string) => void) | null = null;
 
-  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>) {
+  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean) {
     this.filePath = filePath;
+    if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
     this.gate = new AerenderStartGate(this, gate);
     this.loadFromDisk();
     // A mirror left by a crash: removed now when no job of an earlier run could still be using it.
@@ -532,7 +547,7 @@ export class AerenderJobRegistry {
    */
   teardownIfIdle(endedJobId?: string): void {
     try {
-      if (this.list().some((j) => j.state === "running")) return;
+      if (this.list().some((j) => this.holdsMirror(j))) return;
       const res = aerenderEnvDeps.teardown({ dataDir: path.dirname(this.rendersDir) });
       if (res.left.length > 0 && endedJobId && this.jobs.has(endedJobId)) {
         this.update(endedJobId, {
@@ -542,6 +557,23 @@ export class AerenderJobRegistry {
       }
     } catch {
       // never into the job
+    }
+  }
+
+  /**
+   * Whether a record keeps the mirror alive. A "running" record of this run always does (queued, starting or running). One
+   * left "running" by an earlier service run only does while its recorded process still exists: older versions never settled
+   * their records, and such a record with a dead or missing pid would otherwise keep the mirror on disk forever. The record
+   * itself is left as it is, since the job may belong to another live service process.
+   */
+  private holdsMirror(j: AerenderJobRecord): boolean {
+    if (j.state !== "running") return false;
+    if (!this.inherited.has(j.job_id) || this.procs.has(j.job_id)) return true;
+    if (typeof j.pid !== "number" || !Number.isInteger(j.pid) || j.pid <= 0) return false;
+    try {
+      return this.pidMayBeAlive(j.pid);
+    } catch {
+      return true;
     }
   }
 
@@ -690,6 +722,7 @@ export class AerenderJobRegistry {
             continue;
           }
           this.jobs.set(rec.job_id, { ...rec });
+          if (rec.state === "running") this.inherited.add(rec.job_id);
         }
       }
     } catch {
