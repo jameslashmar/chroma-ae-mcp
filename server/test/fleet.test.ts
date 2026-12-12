@@ -2327,3 +2327,54 @@ describe("fleet review: ae_fleet list takes a fresh look", () => {
     expect(rowOf(d, p2).rendering).toBe(true);
   });
 });
+
+describe("fleet review: the restart notice follows what the session ran, not where it is now", () => {
+  const killAndRestart = async (rig: Rig, port: number) => {
+    const gen = rig.inst(port).generation;
+    rig.fakeOn(port).crash();
+    await until(() => rig.inst(port).generation === gen + 1 && rig.inst(port).state === "ready", 4000, `port ${port} restarted`);
+  };
+
+  it("a session that moved away and back is told once when it calls after the restart", async () => {
+    const rig = await makeRig({ count: 2 });
+    const [p1, p2] = rig.ports;
+    const a = await openLegacy(rig, "a");
+    expect(servedPort(await legacyCall(rig, a, "ae_status"))).toBe(p1);
+    const b = await openLegacy(rig, "b");
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p1);
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    await killAndRestart(rig, p2);
+    expect(dataOf(await legacyCall(rig, b, "ae_status")).error).toBe("after_effects_restarted");
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+  });
+
+  it("a session that was away while its instance restarted is told once when it comes back and calls", async () => {
+    const rig = await makeRig({ count: 2 });
+    const [p1, p2] = rig.ports;
+    const a = await openLegacy(rig, "a");
+    await legacyCall(rig, a, "ae_status");
+    const b = await openLegacy(rig, "b");
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    await killAndRestart(rig, p2);
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    expect(dataOf(await legacyCall(rig, b, "ae_status")).error).toBe("after_effects_restarted");
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+  });
+
+  it("a session that never ran a tool on the instance is not told, even after moving there and back", async () => {
+    const rig = await makeRig({ count: 2 });
+    const [p1, p2] = rig.ports;
+    const b = await openLegacy(rig, "b");
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p1);
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p1 });
+    await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
+    await killAndRestart(rig, p2);
+    expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+  });
+});

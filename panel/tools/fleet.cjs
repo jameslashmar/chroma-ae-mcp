@@ -1005,7 +1005,7 @@ class Fleet {
   sessionCounts(s, inst, now) {
     if (s.port === null || !inst || s.port !== inst.port) return false;
     if (now - s.lastSeen <= this.timing.activeSessionMs) return true;
-    return s.gen !== null && s.gen === inst.generation && now - s.lastSeen <= this.timing.forgetSessionMs;
+    return s.gens[inst.port] === inst.generation && now - s.lastSeen <= this.timing.forgetSessionMs;
   }
 
   activeSessionsOn(port, except) {
@@ -1025,7 +1025,7 @@ class Fleet {
   newSession(kind, label) {
     this.forgetIdleSessions();
     this.sessionCounter += 1;
-    return { n: this.sessionCounter, kind, label: label || "", shared: false, port: null, gen: null, ackedGen: null, keys: [], createdAt: this.deps.now(), lastSeen: this.deps.now() };
+    return { n: this.sessionCounter, kind, label: label || "", shared: false, port: null, gens: {}, keys: [], createdAt: this.deps.now(), lastSeen: this.deps.now() };
   }
 
   bindKey(session, key) {
@@ -1249,7 +1249,6 @@ class Fleet {
       }
       if (session.port !== target.port) {
         session.port = target.port;
-        session.gen = null;
         this.log("Session " + session.n + " moved to port " + target.port + " (X-Chroma-Instance)");
       }
     }
@@ -1312,15 +1311,14 @@ class Fleet {
     // tools/call in it counts as a call: every tools/call in it gets the notice, and nothing from the batch is forwarded.
     const batchCalls = Array.isArray(msg) ? msg.filter((m) => isPlainObject(m) && m.method === "tools/call" && m.id !== undefined) : [];
     if ((isCall || batchCalls.length > 0) && inst.port === session.port) {
-      if (session.gen !== null && session.gen !== inst.generation && session.ackedGen !== inst.generation) {
+      if (session.gens[inst.port] !== undefined && session.gens[inst.port] !== inst.generation) {
         const text =
           "After Effects on port " + inst.port + " restarted since this session's last call" +
           (inst.lastExit ? " (it exited at " + clock(inst.lastExit.at) + ")" : "") +
           ". The project, comps and undo history this session had there are gone: ids from before mean nothing now. " +
           (isCall ? "Nothing ran for this call. " : "Nothing in this batch ran. ") +
           "Re-open or rebuild the project (ae_status shows what is open), then carry on; this message is shown once.";
-        session.gen = inst.generation;
-        session.ackedGen = null;
+        session.gens[inst.port] = inst.generation;
         this.log("Session " + session.n + ": told that port " + inst.port + " restarted");
         const notice = { error: "after_effects_restarted", message: text, port: inst.port, pid: inst.pid };
         if (isCall) return this.sendJson(res, 200, toolResult(reqId, notice, true, modern), sessionHeaders);
@@ -1333,8 +1331,7 @@ class Fleet {
         }
         return this.sendJson(res, 200, replies, sessionHeaders);
       }
-      session.gen = inst.generation;
-      session.ackedGen = null;
+      session.gens[inst.port] = inst.generation;
     }
 
     let outBody = body;
@@ -1500,8 +1497,7 @@ class Fleet {
       // This session now knows its After Effects is gone: whichever process comes up next (after one or several
       // starts) is new to it, so its next call is not told again.
       if (ctx.session && ctx.session.port === inst.port) {
-        ctx.session.gen = null;
-        ctx.session.ackedGen = null;
+        delete ctx.session.gens[inst.port];
       }
       return (
         "After Effects on port " + inst.port + " stopped while this request was running" +
@@ -1685,8 +1681,6 @@ class Fleet {
       }
       const from = session.port;
       session.port = portArg;
-      session.gen = null;
-      session.ackedGen = null;
       this.log("Session " + session.n + " moved from port " + from + " to " + portArg + " (ae_fleet use)");
       return {
         data: {
@@ -1711,13 +1705,12 @@ class Fleet {
       }
       const oldPid = inst.pid;
       // Only a session that ran something there lost anything, so only those are told (see the notice in handle).
-      const toTell = others.filter((s) => s.gen !== null).length;
+      const toTell = others.filter((s) => s.gens[target] !== undefined).length;
       this.log("Session " + session.n + " restarts port " + target + (args.force === true ? " (force)" : ""));
       const r = await this.restartInstance(inst);
       if (session.port === target) {
         // This session asked for it, so it is not told again, whenever the new After Effects comes up.
-        session.gen = null;
-        session.ackedGen = null;
+        delete session.gens[target];
       }
       if (!r.ok) {
         return { isError: true, data: { error: "restart_failed", message: "Port " + target + " did not come back (" + inst.state + "); see the fleet's console.", port: target } };

@@ -94,7 +94,7 @@ The fleet adds `ae_fleet` to the tool list. It has three actions.
 
 - If a hidden After Effects crashes or is killed, the fleet restarts it, with a growing wait between tries.
 - After 5 failed starts in a row, the fleet stops trying until you run `ae_fleet` `restart`.
-- A session that ran tools on it gets one error saying After Effects restarted and its project is gone. Nothing runs for that call. The session then carries on with the new one. A JSON-RPC batch with a `tools/call` in it gets the same error for each call, nothing from the batch is sent, and the notice counts as shown.
+- A session that ran tools on it gets one error saying After Effects restarted and its project is gone, on its next call there, also if it moved to another instance and back in between. Nothing runs for that call. The session then carries on with the new one. A JSON-RPC batch with a `tools/call` in it gets the same error for each call, nothing from the batch is sent, and the notice counts as shown.
 - After a crash the old CEP engine can go on answering `/health` for a while. The fleet counts a start as ready only when the answer comes from a service that cannot be the earlier one: its service pid differs from the one recorded for the earlier start, and its start time is not before this start was launched. Until then no call is sent to it.
 - A call that was running when After Effects died gets an error saying its outcome is unknown. That session is not told a second time.
 - Calls never time out, because renders can take minutes.
