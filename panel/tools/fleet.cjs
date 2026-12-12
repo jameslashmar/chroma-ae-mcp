@@ -1169,14 +1169,25 @@ class Fleet {
 
     const body = await this.readBody(req);
     if (body === null) {
-      // The rest of the body is read and dropped, so the client sees the 413 (closing a socket with unread data
-      // resets it on Windows and the reply is lost); one still sending 10 s later is cut off. Only a client that
-      // passed the token check gets this far.
-      res.on("finish", () => {
-        const cut = setTimeout(() => req.destroy(), 10000);
-        req.on("end", () => clearTimeout(cut));
-        req.on("close", () => clearTimeout(cut));
-      });
+      // The rest of the body is read and dropped, so the client sees the 413. Node closes the socket as soon as a
+      // "Connection: close" reply is finished (destroySoon); with the client's body still arriving that close resets the
+      // connection (always on Windows, now and then elsewhere) and the 413 is lost. So that close is held back: the socket
+      // is ended once the body has been read, and one still sending 10 s later is cut off. Only a client that passed the
+      // token check gets this far.
+      const sock = req.socket;
+      let closed = false;
+      const closeNow = (hard) => {
+        if (closed) return;
+        closed = true;
+        clearTimeout(cut);
+        if (hard) req.destroy();
+        else if (sock && !sock.destroyed) sock.end();
+      };
+      const cut = setTimeout(() => closeNow(true), 10000);
+      if (sock) sock.destroySoon = function () {};
+      req.on("end", () => closeNow(false));
+      req.on("close", () => closeNow(true));
+      req.on("error", () => closeNow(true));
       return this.sendJson(res, 413, { ok: false, error: { kind: "invalid_request", message: "Request body too large" } }, { Connection: "close" });
     }
     let msg;
