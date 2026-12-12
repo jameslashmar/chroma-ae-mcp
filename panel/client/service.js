@@ -603,6 +603,19 @@
     return null;
   }
 
+  // The background aerender jobs of this server (ae_aerender_start, render batches): [{ job_id, launched_by, phase }],
+  // empty when none run or the bundle is older than the field. They take no render gate (After Effects stays free),
+  // so /health lists them for a fleet, which must not restart or stop this After Effects under them. Never throws.
+  function currentBackgroundRenders() {
+    try {
+      if (panelMcp && typeof panelMcp.backgroundRenders === "function") {
+        var jobs = panelMcp.backgroundRenders();
+        if (Array.isArray(jobs)) return jobs;
+      }
+    } catch (e) {}
+    return [];
+  }
+
   function sendJson(res, statusCode, payload) {
     if (res.writableEnded) return;
     var body = JSON.stringify(payload);
@@ -721,6 +734,7 @@
           var lock = currentRenderLock();
           return lock ? { job_id: lock.info.job_id, state: lock.info.state } : null;
         })(),
+        backgroundRenders: currentBackgroundRenders(),
         // A fleet instance: whether popups are read and answered (it knows its own After Effects process).
         // false: it reads none, and a restart of that instance brings them back. null: not a fleet instance.
         popupsScoped: common.instanceIdFrom(process.env) ? ownAePid() !== null : null

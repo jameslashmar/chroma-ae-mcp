@@ -363,6 +363,7 @@ describe("service routes while the render gate is shut", () => {
         "  return {",
         "    handleHttp: function () {}, asks: {}, ctx: {}, assetWatcher: { stop: function () {} }, stop: function () {},",
         "    renderLock: function () { return st.lock; },",
+        "    backgroundRenders: function () { if (st.bgThrows) throw new Error('boom'); return st.bg || []; },",
         "    clearRenderLock: function () { st.cleared++; var l = st.lock; st.lock = null; return l ? l.info : null; }",
         "  };",
         "};",
@@ -442,6 +443,21 @@ describe("service routes while the render gate is shut", () => {
     expect(health.json.busy).toBe(false); // nothing was queued behind the render
     st().lock = null;
     expect((await call("GET", "/health", token)).json.renderLock).toBeNull();
+  });
+
+  it("/health lists the background aerender jobs, without shutting the gate: tools still run", async () => {
+    const token = await boot();
+    expect((await call("GET", "/health", token)).json.backgroundRenders).toEqual([]);
+    st().bg = [{ job_id: "job_1", launched_by: "ae_aerender_start", phase: "spawned" }];
+    const health = await call("GET", "/health", token);
+    expect(health.json.backgroundRenders).toEqual([{ job_id: "job_1", launched_by: "ae_aerender_start", phase: "spawned" }]);
+    expect(health.json.renderLock).toBeNull();
+    expect(health.json.busy).toBe(false);
+    // A bundle that throws is reported as no job rather than breaking /health.
+    st().bgThrows = true;
+    const broken = await call("GET", "/health", token);
+    expect(broken.status).toBe(200);
+    expect(broken.json.backgroundRenders).toEqual([]);
   });
 
   it("POST /admin/clear-render-lock clears it for the user and says what it cleared", async () => {

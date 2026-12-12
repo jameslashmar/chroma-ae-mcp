@@ -41,10 +41,10 @@ The fleet runs in the foreground. It prints when each instance is ready, about 1
 
 Either way, the fleet stops every After Effects it started, with their CEP engines, and nothing else. If the fleet itself is ended (from Task Manager, say), Windows ends the After Effects it started too.
 
-Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether its project has unsaved changes (the same `ae_status` read an agent would do).
+Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
 
-- `--stop` lists the instances with unsaved changes, or that could not answer, and stops nothing. `--stop --force` stops them anyway and the unsaved work is lost.
-- Ctrl+C with such instances prints which ones and does not stop. Press Ctrl+C again within 10 s to stop them anyway. Ctrl+C with nothing unsaved stops at once.
+- `--stop` lists the instances that are rendering, have unsaved changes, or could not answer, and stops nothing. `--stop --force` stops them anyway: the render and the unsaved work are lost.
+- Ctrl+C with such instances prints which ones and does not stop. Press Ctrl+C again within 10 s to stop them anyway. Ctrl+C with nothing rendering and nothing unsaved stops at once.
 
 ## If it will not start
 
@@ -134,4 +134,4 @@ Measured with After Effects 26.3, an empty project and nothing rendering: about 
 - Hidden instances read the same After Effects preferences as yours.
 - Plug-ins that show their own windows or licence prompts may block a hidden instance. A restart with `ae_fleet` needs `force` and loses its unsaved work.
 - The fleet does not save projects for you.
-- Closing the fleet's console window, or SIGTERM, stops the fleet at once: it does not ask about unsaved work (Ctrl+C and `--stop` do).
+- Closing the fleet's console window, or SIGTERM, stops the fleet at once: it does not ask about renders or unsaved work (Ctrl+C and `--stop` do).
