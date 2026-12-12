@@ -82,6 +82,7 @@ const MODERN_VERSIONS = ["2026-07-28"];
 const INSTANCE_HEADER = "x-chroma-instance";
 const SESSION_HEADER = "x-chroma-session";
 const CLIENT_HEADER = "x-chroma-client";
+const SHARED_HEADER = "x-chroma-session-shared";
 const MCP_SESSION_HEADER = "mcp-session-id";
 
 // Methods that read nothing from the project: when a session's instance is not ready they may be
@@ -1190,6 +1191,7 @@ class Fleet {
 
     // Which session.
     let session;
+    let viaClientKey = false;
     let newSid = null;
     const sid = headerOf(headers, MCP_SESSION_HEADER);
     const isInitialize = !!single && single.method === "initialize" && single.id !== undefined && !modern;
@@ -1218,9 +1220,13 @@ class Fleet {
         this.bindKey(session, k.key);
       }
       // Named by the client label alone: any number of chats of that client (or, with no name, of any client) land here.
-      if (k.key.indexOf("client:") === 0) session.shared = true;
+      viaClientKey = k.key.indexOf("client:") === 0;
     }
     session.lastSeen = this.deps.now();
+    // Shared: named only by the client label, or the relay says its client serves several chats through one process
+    // (X-Chroma-Session-Shared: 1). It follows the latest request, so a session that began before the relay knew its
+    // client's name stops being shared once requests arrive without the header.
+    session.shared = viaClientKey || String(headerOf(headers, SHARED_HEADER) || "").trim() === "1";
 
     // An explicit pick.
     const pick = headerOf(headers, INSTANCE_HEADER);
@@ -1377,7 +1383,7 @@ class Fleet {
       };
       for (const name of Object.keys(req.headers || {})) {
         const lower = name.toLowerCase();
-        if (lower === INSTANCE_HEADER || lower === SESSION_HEADER || lower === MCP_SESSION_HEADER) continue;
+        if (lower === INSTANCE_HEADER || lower === SESSION_HEADER || lower === SHARED_HEADER || lower === MCP_SESSION_HEADER) continue;
         if (lower.startsWith("x-chroma-") || lower.startsWith("mcp-")) headers[name] = req.headers[name];
       }
       inst.inFlight += 1;

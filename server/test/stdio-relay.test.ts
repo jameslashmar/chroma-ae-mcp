@@ -1275,3 +1275,56 @@ describe("panel/tools/stdio-relay.cjs: its own session id", { timeout: 20000 }, 
     mcp.stop();
   });
 });
+
+describe("panel/tools/stdio-relay.cjs: X-Chroma-Session-Shared", { timeout: 20000 }, () => {
+  const listReply = (body: any) => ({ status: 200, body: { jsonrpc: "2.0", id: body.id, result: body.method === "tools/list" ? { tools: TOOLS } : {} } });
+  const sharedOf = (s: Seen) => s.headers["x-chroma-session-shared"] as string | undefined;
+  const modernCallFor = (id: number, name: string) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: {
+      name: "ae_status",
+      arguments: {},
+      _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name, version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} },
+    },
+  });
+
+  it("is sent before the client's name is known, and for a client that is not claude-code (legacy initialize)", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    await runRelay(dir, panel.port, [listTools(1), initialize(2, "2025-06-18", "claude-ai"), callStatus(3)]);
+    expect(panel.seen.map(sharedOf)).toEqual(["1", "1", "1"]);
+  });
+
+  it("is not sent for claude-code once it has named itself (legacy), but is before the name is known", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    await runRelay(dir, panel.port, [listTools(1), initialize(2, "2025-06-18", "claude-code"), callStatus(3)]);
+    expect(panel.seen.map(sharedOf)).toEqual(["1", undefined, undefined]);
+  });
+
+  it("follows the modern _meta client name too", async () => {
+    const { dir } = home();
+    const panel = await fakePanel(listReply);
+    await runRelay(dir, panel.port, [modernCallFor(1, "claude-ai")]);
+    await runRelay(dir, panel.port, [modernCallFor(1, "claude-code")]);
+    expect(panel.seen.map(sharedOf)).toEqual(["1", undefined]);
+  });
+
+  it("the panel's own service ignores the header", async () => {
+    const { createPanelMcp } = await import("../src/panel-entry.js");
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ae-panel-"));
+    tmpDirs.push(dataDir);
+    const mcp = createPanelMcp({ dataDir, watchAssets: false, sessionTracking: false, evalScript: async () => ({ ok: true, result: {}, durationMs: 1 }) });
+    const ask = async (headers: Record<string, string>) => {
+      const res: any = { statusCode: 200, writableEnded: false, headers: {}, body: "", setHeader() {}, write: () => true, end(b?: string) { res.writableEnded = true; if (b !== undefined) res.body = b; }, on() { return res; } };
+      await mcp.handleHttp({ method: "POST", url: "/mcp", headers }, res, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+      return { status: res.statusCode, body: res.body };
+    };
+    const plain = await ask({ "content-type": "application/json" });
+    const withHeader = await ask({ "content-type": "application/json", "x-chroma-session": "relay-0123456789abcdef", "x-chroma-session-shared": "1" });
+    expect(withHeader).toEqual(plain);
+    mcp.stop();
+  });
+});

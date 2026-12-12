@@ -2244,3 +2244,43 @@ describe("fleet review: POST /fleet/stop and the fleet's id", () => {
     await stopped;
   });
 });
+
+describe("fleet review: the relay's shared header", () => {
+  const timing = { healthEveryMs: 60000 };
+  const own = { "X-Chroma-Client": "claude-ai", "X-Chroma-Session": "relay-aaaaaaaaaaaaaaaa" };
+
+  it("a session with X-Chroma-Session plus the shared header needs force to restart its own instance, and list shows shared", async () => {
+    const rig = await makeRig({ timing });
+    const h = { ...own, "X-Chroma-Session-Shared": "1" };
+    await rig.post(toolCall("ae_status"), h);
+    const list = dataOf(await rig.post(toolCall("ae_fleet", { action: "list" }), h));
+    expect(list.shared).toBe(true);
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }), h);
+    expect(dataOf(r).error).toBe("shared_session");
+    const forced = await rig.post(toolCall("ae_fleet", { action: "restart", force: true }), h);
+    expect(forced.json.result.isError).toBeUndefined();
+  });
+
+  it("the flag follows the latest request: the same session without the header is no longer shared", async () => {
+    const rig = await makeRig({ timing });
+    await rig.post(toolCall("ae_status"), { ...own, "X-Chroma-Session-Shared": "1" });
+    const r = await rig.post(toolCall("ae_fleet", { action: "restart" }), own);
+    expect(r.json.result.isError).toBeUndefined();
+  });
+
+  it("a header-less X-Chroma-Session session stays unshared, and the header is not forwarded to the instance", async () => {
+    const rig = await makeRig({ timing });
+    await rig.post(toolCall("ae_status"), own);
+    const list = dataOf(await rig.post(toolCall("ae_fleet", { action: "list" }), own));
+    expect(list.shared).toBeUndefined();
+    await rig.post(toolCall("ae_status"), { ...own, "X-Chroma-Session-Shared": "1" });
+    const seen = rig.backendCalls("ae_status").pop()!;
+    expect(seen.headers["x-chroma-session-shared"]).toBeUndefined();
+  });
+
+  it("only the value 1 counts", async () => {
+    const rig = await makeRig({ timing });
+    const r = await rig.post(toolCall("ae_fleet", { action: "list" }), { ...own, "X-Chroma-Session-Shared": "0" });
+    expect(dataOf(r).shared).toBeUndefined();
+  });
+});
