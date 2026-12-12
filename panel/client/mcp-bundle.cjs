@@ -107449,7 +107449,6 @@ var init_panels = __esm({
           const rawStdout = await runPowerShellScript2([
             "-Mode",
             "screenshot-main",
-            ...aePidArgs(),
             "-OutDir",
             outDir,
             ...aePidArgs()

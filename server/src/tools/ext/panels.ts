@@ -503,7 +503,6 @@ export const panelsTools: ToolDefinition<any>[] = [
       const rawStdout = await runPowerShellScript([
         "-Mode",
         "screenshot-main",
-        ...aePidArgs(),
         "-OutDir",
         outDir,
         ...aePidArgs(),
