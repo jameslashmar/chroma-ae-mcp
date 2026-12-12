@@ -79,7 +79,7 @@ claude mcp add --scope user --transport http chroma-ae-fleet http://127.0.0.1:78
 
 The fleet adds `ae_fleet` to the tool list. It has three actions.
 
-- `list` shows the instances: port, pid, After Effects version, whether it is busy, whether a render is running (`rendering`), how many sessions it has, and which one is yours. It shows `shared: true` for a session named only by its client name. It also warns about an instance that does not read popups (`popups_read: false`): restart that instance to get them back.
+- `list` takes a fresh look at every ready instance first (an instance that does not answer in time shows its last known state), then shows: port, pid, After Effects version, whether it is busy, whether a render is running (`rendering`), how many sessions it has, and which one is yours. It shows `shared: true` for a session named only by its client name. It also warns about an instance that does not read popups (`popups_read: false`): restart that instance to get them back.
 - `use` with `port` moves this session to another instance. The other instance has a different project, so ids from before mean nothing there.
 - `restart` with `port` (default: your own instance) restarts a stuck instance and answers once the new one is ready, about 13 s. Before it kills anything it takes a fresh look at the instance, and without `force: true` it refuses with:
   - `rendering`: a render queue render or an aerender job is running. A restart ends it and loses its output.

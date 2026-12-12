@@ -1603,7 +1603,9 @@ class Fleet {
     const b = r.body;
     if (!(r.status === 200 && b && b.ok === true)) return { answered: false, busy: false, rendering: false };
     inst.busy = b.busy === true;
+    const wasRendering = inst.rendering;
     inst.rendering = !!b.renderLock && typeof b.renderLock === "object";
+    if (inst.state === "ready" && wasRendering !== inst.rendering) this.writeStatus(); // as the health poll does
     return { answered: true, busy: inst.busy, rendering: inst.rendering };
   }
 
@@ -1649,6 +1651,9 @@ class Fleet {
     const action = typeof args.action === "string" ? args.action : "";
     const ports = Array.from(this.instances.keys());
     if (action === "list") {
+      // The cached flags are up to HEALTH_EVERY_MS old: look again at every ready instance, all at once and each
+      // bounded by the health timeout. One that does not answer keeps its cached flags.
+      await Promise.all(Array.from(this.instances.values()).filter((i) => i.state === "ready").map((i) => this.askHealth(i).catch(() => null)));
       const rows = this.instanceList(session);
       const data = {
         fleet: { front_port: this.frontPort, instances: ports.length, hidden: true },

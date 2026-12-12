@@ -2284,3 +2284,46 @@ describe("fleet review: the relay's shared header", () => {
     expect(dataOf(r).shared).toBeUndefined();
   });
 });
+
+// ---------- Fleet review: list is fresh, and the restart notice follows the session across moves ----------
+
+describe("fleet review: ae_fleet list takes a fresh look", () => {
+  const SLOW_POLL = { healthEveryMs: 60000 };
+  const rowOf = (d: any, port: number) => d.instances.find((i: any) => i.port === port);
+
+  it("shows a render that started after the last health poll, and writes it to fleet.json", async () => {
+    const statusPath = newStatusPath();
+    const rig = await makeRig({ timing: SLOW_POLL, statusPath });
+    const [p1, p2] = rig.ports;
+    const sid = await openLegacy(rig, "me");
+    await legacyCall(rig, sid, "ae_status");
+    rig.fakeOn(p1).healthExtra = { renderLock: { job_id: "job-1", state: "rendering" } };
+    rig.fakeOn(p2).busy = true;
+    expect(rig.inst(p1).rendering).toBe(false);
+    const d = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(rowOf(d, p1).rendering).toBe(true);
+    expect(rowOf(d, p2).busy).toBe(true);
+    expect(rowOf(d, p2).rendering).toBe(false);
+    await until(() => JSON.parse(fs.readFileSync(statusPath, "utf8")).instances.find((i: any) => i.port === p1).rendering === true, 3000, "fleet.json rendering");
+    // And back again.
+    rig.fakeOn(p1).healthExtra = {};
+    expect(rowOf(dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" })), p1).rendering).toBe(false);
+  });
+
+  it("an instance that does not answer keeps its cached flags, and list does not fail", async () => {
+    const rig = await makeRig({ timing: SLOW_POLL });
+    const [p1, p2] = rig.ports;
+    const sid = await openLegacy(rig, "me");
+    await legacyCall(rig, sid, "ae_status");
+    rig.inst(p1).rendering = true;
+    rig.fakeOn(p1).unhealthy = true;
+    rig.fakeOn(p2).healthExtra = { renderLock: { job_id: "job-2", state: "rendering" } };
+    const t0 = Date.now();
+    const r = await legacyCall(rig, sid, "ae_fleet", { action: "list" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(r.json.result.isError).toBeUndefined();
+    const d = dataOf(r);
+    expect(rowOf(d, p1).rendering).toBe(true);
+    expect(rowOf(d, p2).rendering).toBe(true);
+  });
+});
