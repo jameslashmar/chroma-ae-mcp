@@ -1756,11 +1756,37 @@ function setupCommand(port, token) {
 
 // ---------- Real processes ----------
 
-function launcherFor(aePath) {
+/** The one variable (panel/client/common.js, GUARD_FORCE_ENV) that makes a service skip its startup checks. */
+const SKIP_CHECKS_ENV = "CHROMA_AE_MCP_FORCE_START";
+
+/**
+ * The environment of a hidden After Effects: the fleet's own plus `extra`, minus whatever would make its service skip
+ * the startup checks (CHROMA_AE_MCP_FORCE_START). With the checks skipped an instance cannot find its own After
+ * Effects process and reads no popups for its whole life. Windows names are case-insensitive, so a base name that
+ * differs from an extra name only by case is dropped too.
+ */
+function childEnv(base, extra) {
+  const ex = extra || {};
+  const taken = new Set(Object.keys(ex).map((k) => k.toUpperCase()));
+  const env = {};
+  for (const k of Object.keys(base || {})) {
+    const up = k.toUpperCase();
+    if (up === SKIP_CHECKS_ENV || taken.has(up)) continue;
+    env[k] = base[k];
+  }
+  for (const k of Object.keys(ex)) {
+    if (k.toUpperCase() === SKIP_CHECKS_ENV) continue;
+    env[k] = ex[k];
+  }
+  return env;
+}
+
+function launcherFor(aePath, deps) {
+  const spawn = (deps && deps.spawn) || childProcess.spawn;
   const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
   return (port, extraEnv) => {
-    const child = childProcess.spawn(aePath, ["-m", "-noui"], {
-      env: Object.assign({}, process.env, extraEnv),
+    const child = spawn(aePath, ["-m", "-noui"], {
+      env: childEnv(process.env, extraEnv),
       stdio: "ignore",
       windowsHide: true,
       detached: false,
@@ -1939,6 +1965,9 @@ async function main(argv) {
     process.stderr.write(stale + "\n");
     return 1;
   }
+  if (Object.keys(process.env).some((k) => k.toUpperCase() === SKIP_CHECKS_ENV)) {
+    out("Note: " + SKIP_CHECKS_ENV + " is set here. The fleet does not pass it to its After Effects: it would stop them finding their own process, and they would read no popups.");
+  }
   const fleet = new Fleet({
     frontPort: opts.port,
     instancePorts: instancePortsFor(opts.port, opts.count),
@@ -2009,7 +2038,9 @@ module.exports = {
   dataDir,
   findAfterFx,
   fleetCallOf,
+  childEnv,
   instancePortsFor,
+  launcherFor,
   makeInterruptHandler,
   stopRemote,
   parseArgs,

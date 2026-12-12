@@ -2192,3 +2192,40 @@ describe("fleet review: ae_get_tool_schema through ae_invoke_tool finds ae_fleet
     expect(dataOf(r).tools.map((t: any) => t.name)).toEqual(["ae_status"]);
   });
 });
+
+// ---------- Fleet review: an instance that could not find its own After Effects ----------
+
+describe("fleet review: popups that are not being read", () => {
+  it("ae_fleet list marks an instance whose /health says popups are not scoped, with a line about restarting it", async () => {
+    const rig = await makeRig({ timing: { healthEveryMs: 40 } });
+    const [p1, p2] = rig.ports;
+    const sid = await openLegacy(rig, "me");
+    await legacyCall(rig, sid, "ae_status");
+    const before = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(before.warnings).toBeUndefined();
+    expect(before.instances.some((i: any) => i.popups_read !== undefined)).toBe(false);
+
+    rig.fakeOn(p2).healthExtra = { popupsScoped: false };
+    rig.fakeOn(p1).healthExtra = { popupsScoped: true };
+    await until(() => rig.inst(p2).popupsScoped === false, 3000, "popups scope seen");
+    const list = dataOf(await legacyCall(rig, sid, "ae_fleet", { action: "list" }));
+    expect(list.instances.find((i: any) => i.port === p2).popups_read).toBe(false);
+    expect(list.instances.find((i: any) => i.port === p1).popups_read).toBeUndefined();
+    expect(list.warnings).toHaveLength(1);
+    expect(list.warnings[0]).toContain("Port " + p2);
+    expect(list.warnings[0]).toMatch(/does not read or answer popups/);
+    expect(list.warnings[0]).toMatch(/restart of that instance/);
+  });
+
+  it("an instance that starts with unscoped popups says so in the log and in fleet.json", async () => {
+    const statusPath = newStatusPath();
+    const rig = new Rig();
+    rigs.push(rig);
+    await rig.init({ statusPath, count: 1 });
+    rig.onNewFake = (f) => (f.healthExtra = { popupsScoped: false });
+    await rig.fleet.start();
+    await until(() => rig.allReady(), 4000, "ready");
+    expect(rig.logs.some((l) => /neither reads nor answers popups/.test(l))).toBe(true);
+    await until(() => JSON.parse(fs.readFileSync(statusPath, "utf8")).instances[0].popups_read === false, 3000, "fleet.json popups_read");
+  });
+});

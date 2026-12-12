@@ -5,6 +5,7 @@
  * drove it unseen. The Windows rows below are the real chains read that day.
  */
 import * as fs from "node:fs";
+import * as http from "node:http";
 import { createRequire } from "node:module";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -110,7 +111,7 @@ describe("Dynamic Link guard: service boot", () => {
   let started: Array<{ shutdown: () => void }> = [];
   let calls: Array<{ script: string; cb: Cb }> = [];
   const savedEnv: Record<string, string | undefined> = {};
-  const envKeys = ["LOCALAPPDATA", "HOME", "USERPROFILE", "CHROMA_AE_MCP_PORT", "CHROMA_AE_MCP_FORCE_START"];
+  const envKeys = ["LOCALAPPDATA", "HOME", "USERPROFILE", "CHROMA_AE_MCP_PORT", "CHROMA_AE_MCP_INSTANCE", "CHROMA_AE_MCP_FORCE_START"];
   const g = globalThis as Record<string, any>;
 
   beforeEach(() => {
@@ -128,6 +129,7 @@ describe("Dynamic Link guard: service boot", () => {
     process.env.HOME = root;
     process.env.USERPROFILE = root;
     delete process.env.CHROMA_AE_MCP_FORCE_START;
+    delete process.env.CHROMA_AE_MCP_INSTANCE;
     started = [];
     calls = [];
   });
@@ -156,8 +158,11 @@ describe("Dynamic Link guard: service boot", () => {
         ? path.join(root, "Library", "Application Support", "chroma-ae-mcp")
         : path.join(root, ".chroma-ae-mcp");
   const readLog = () => {
+    // A fleet instance (CHROMA_AE_MCP_INSTANCE) logs in instances/<id>/.
+    const inst = process.env.CHROMA_AE_MCP_INSTANCE;
+    const file = inst ? path.join(stateDir(), "instances", inst, "service.log") : path.join(stateDir(), "service.log");
     try {
-      return fs.readFileSync(path.join(stateDir(), "service.log"), "utf8");
+      return fs.readFileSync(file, "utf8");
     } catch {
       return "";
     }
@@ -268,5 +273,100 @@ describe("Dynamic Link guard: service boot", () => {
     calls[0].cb("26.0|ok"); // forced: no probe, straight to the core.jsx boot
     await until(() => readLog().split("Listening on").length === 3);
     expect(forced.lookups).toEqual([]);
+  });
+
+  /** Boots as a fleet instance (CHROMA_AE_MCP_INSTANCE = the port) with a lookup that answers one thing per try. */
+  function bootFleet(port: number, answers: Array<Error | string>) {
+    process.env.CHROMA_AE_MCP_PORT = String(port);
+    process.env.CHROMA_AE_MCP_INSTANCE = String(port);
+    const retries: unknown[] = [];
+    let reads = 0;
+    class FakeCSInterface {
+      evalScript(script: string, cb: Cb): void {
+        calls.push({ script, cb });
+      }
+      getSystemPath(which: string): string {
+        if (which === "hostApplication") return "C:\\Program Files\\Adobe\\Adobe After Effects 2026\\Support Files";
+        return "file:///" + extDir.split(path.sep).join("/");
+      }
+      getHostEnvironment() {
+        return { appName: "AEFT", appVersion: "26.0" };
+      }
+    }
+    const stubbed = {
+      ...common,
+      checkDynamicLinkLaunch: (_pid: number, cb: (v: unknown) => void, _reader: unknown, retry: unknown) => {
+        retries.push(retry);
+        const reader = (_p: number, done: (e: Error | null, t: string) => void) => {
+          const a = answers[Math.min(reads++, answers.length - 1)];
+          setTimeout(() => (a instanceof Error ? done(a, "") : done(null, a)), 5);
+        };
+        // The retry the service asked for, with the pause cut short.
+        common.checkDynamicLinkLaunch(11204, cb, reader, retry ? { ...(retry as object), pauseMs: 5 } : undefined);
+      },
+    };
+    g.window = {
+      CSInterface: FakeCSInterface,
+      SystemPath: { EXTENSION: "extension", HOST_APPLICATION: "hostApplication" },
+      ChromaAeCommon: stubbed,
+      addEventListener: () => {},
+      __adobe_cep__: {},
+    };
+    delete require.cache[servicePath];
+    started.push(require(servicePath));
+    return { retries, reads: () => reads };
+  }
+  const health = (port: number) =>
+    new Promise<any>((resolve, reject) => {
+      const token = fs.readFileSync(path.join(stateDir(), "token"), "utf8").trim();
+      const req = http.request({ host: "127.0.0.1", port, path: "/health", headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + token } }, (res) => {
+        let t = "";
+        res.on("data", (c) => (t += c));
+        res.on("end", () => resolve(JSON.parse(t)));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  const listen = async (port: number) => {
+    await until(() => calls.length >= 1);
+    calls[0].cb("chroma-guard:interactive");
+    await until(() => calls.length >= 2);
+    calls[1].cb("26.0|ok");
+    await until(() => readLog().includes("Listening on"));
+  };
+
+  it("a fleet instance asks again when the lookup fails, uses the pid it then finds, and /health says popups are scoped", async () => {
+    const port = 47956;
+    const b = bootFleet(port, [new Error("powershell timed out"), new Error("powershell timed out"), ONSCREEN_WIN]);
+    await listen(port);
+    expect(b.retries).toHaveLength(1);
+    expect(b.retries[0]).toMatchObject({ tries: expect.any(Number), pauseMs: expect.any(Number) });
+    expect(b.reads()).toBe(3);
+    expect(readLog()).toContain("found this After Effects (pid 59548) on try 3");
+    expect((await health(port)).popupsScoped).toBe(true);
+  });
+
+  it("a fleet instance that never finds its pid starts, and /health says popups are not scoped", async () => {
+    const port = 47957;
+    const b = bootFleet(port, [new Error("powershell timed out")]);
+    await listen(port);
+    expect(b.reads()).toBeGreaterThan(1);
+    expect(readLog()).toContain("Dynamic Link check could not run (powershell timed out, after ");
+    expect((await health(port)).popupsScoped).toBe(false);
+  });
+
+  it("a fleet instance whose lookup answered cleanly is not asked again", async () => {
+    const port = 47958;
+    const b = bootFleet(port, [ONSCREEN_WIN]);
+    await listen(port);
+    expect(b.reads()).toBe(1);
+    expect((await health(port)).popupsScoped).toBe(true);
+  });
+
+  it("a person's own After Effects asks once and /health carries no popup scope", async () => {
+    const port = 47959;
+    boot(port, new Error("powershell timed out"));
+    await listen(port);
+    expect((await health(port)).popupsScoped).toBeNull();
   });
 });
