@@ -24,6 +24,7 @@ import { defaultDataDir, QuarantineStore } from "./quarantine.js";
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
 import { shutdownSegment } from "./segment/worker.js";
+import { teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
 import { SettingsStore } from "./settings.js";
 import { runningAerenderJobs } from "./tools/ext/aerender.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
@@ -429,6 +430,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
       popups.stop();
       // The segmentation helper and a running ae_segment_setup install (on Windows uv and Python outlive Node).
       shutdownSegment();
+      teardownAerenderMirrorIfIdle();
     },
     saveDiagnostics: () => writeDiagnostics(ctx, opts.serviceInfo?.()),
     renderLock: () => {
