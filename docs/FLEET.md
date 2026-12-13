@@ -50,7 +50,7 @@ aerender often exits and leaves its render engine (`AfterFX.com`, about 3 GB) ru
 
 A stop waits for this before the fleet exits; the console says which engine it ended. A fleet ended from Task Manager cannot do it.
 
-Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
+Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch, including the seconds between two items of a batch and a job started before the panel's service last reloaded) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
 
 - `--stop` lists the instances that are rendering, have unsaved changes, or could not answer, and stops nothing. `--stop --force` stops them anyway: the render and the unsaved work are lost.
 - Ctrl+C with such instances prints which ones and does not stop. Press Ctrl+C again within 10 s to stop them anyway. Ctrl+C with nothing rendering and nothing unsaved stops at once.
@@ -91,7 +91,7 @@ The fleet adds `ae_fleet` to the tool list. It has three actions.
 - `list` takes a fresh look at every ready instance first (an instance that does not answer in time shows its last known state), then shows: port, pid, After Effects version, whether it is busy, whether a render is running (`rendering`), how many sessions it has, and which one is yours. It shows `shared: true` for a session named only by its client name. It also warns about an instance that does not read popups (`popups_read: false`): restart that instance to get them back.
 - `use` with `port` moves this session to another instance. The other instance has a different project, so ids from before mean nothing there.
 - `restart` with `port` (default: your own instance) restarts a stuck instance and answers once the new one is ready, about 13 s. Before it kills anything it takes a fresh look at the instance, and without `force: true` it refuses with:
-  - `rendering`: a render queue render or an aerender job is running. A restart ends it and loses its output.
+  - `rendering`: a render queue render or an aerender job is running, or a render batch is between two items. A restart ends it and loses its output.
   - `busy`: a call is running, or the instance did not answer `/health` just now.
   - `unsaved_changes`: the project has unsaved changes (the reply names it), or the instance could not say within a few seconds.
   - `in_use`: another session uses that instance (see Sessions for who counts).

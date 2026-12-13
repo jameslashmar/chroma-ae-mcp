@@ -59,8 +59,10 @@ import {
   parseAerenderProgress,
   readLogTail,
   resolveAerenderPath,
+  runningAerenderJobs,
   selectRqItem,
   type AerenderJobRecord,
+  type BackgroundRender,
   type AerenderJobRegistry,
   type RqItemRead,
   type SpawnLike,
@@ -1110,9 +1112,28 @@ function refreshRunning(item: BatchItem, job: AerenderJobRecord, now: number, st
   if (!item.stalled) item.stall_noted = false;
 }
 
+/** Every runner that has driven a batch in this process (normally one), for runningBackgroundRenders. */
+const liveRunners = new Set<BatchRunner>();
+
+/**
+ * The background renders of this server for its /health (backgroundRenders): the aerender jobs, plus each render batch
+ * it drives that has no aerender running at this moment. A batch starts its next item on its next tick (every 5 s,
+ * after a free-space check), so between two items no job runs although the batch has not finished, and a fleet must
+ * not restart or stop the instance then. A batch shows here until its runner has seen the last item end.
+ */
+export function runningBackgroundRenders(): BackgroundRender[] {
+  const out: BackgroundRender[] = runningAerenderJobs();
+  for (const r of liveRunners) {
+    for (const b of r.betweenItems()) out.push({ job_id: null, batch_id: b.batch_id, launched_by: "ae_render_batch", phase: "between_items" });
+  }
+  return out;
+}
+
 export class BatchRunner {
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly busy = new Set<string>();
+  /** Batches this runner was asked to drive (begin) and has not yet seen leave "running". */
+  private readonly driven = new Set<string>();
 
   constructor(
     private readonly store: BatchStore,
@@ -1124,8 +1145,25 @@ export class BatchRunner {
     return this.timers.has(id) || this.busy.has(id);
   }
 
+  /**
+   * The batches this process drives that are still running but have no aerender job running right now: between two
+   * items, starting the next one, waiting for a slot, or about to see that the last one ended.
+   */
+  betweenItems(): BatchRecord[] {
+    const out: BatchRecord[] = [];
+    for (const id of this.driven) {
+      const b = this.store.get(id);
+      if (!b || b.state !== "running") continue;
+      const rendering = b.items.some((i) => typeof i.job_id === "string" && this.deps.registry.get(i.job_id)?.state === "running");
+      if (!rendering) out.push(b);
+    }
+    return out;
+  }
+
   /** Marks the batch as driven by this process, ticks once now, and keeps ticking. */
   async begin(id: string): Promise<BatchRecord | undefined> {
+    liveRunners.add(this);
+    this.driven.add(id);
     if (this.opts.autoTick && !this.timers.has(id)) {
       const t = setInterval(() => {
         this.tick(id).catch(() => {});
@@ -1140,6 +1178,7 @@ export class BatchRunner {
     const t = this.timers.get(id);
     if (t) clearInterval(t);
     this.timers.delete(id);
+    this.driven.delete(id);
   }
 
   async tick(id: string): Promise<BatchRecord | undefined> {

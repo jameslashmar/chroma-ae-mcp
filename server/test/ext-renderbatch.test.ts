@@ -36,6 +36,7 @@ import {
   protectedReason,
   queueItemFrames,
   renderbatchTools,
+  runningBackgroundRenders,
   sanitizeFileToken,
   spaceDirsOf,
   spaceStatus,
@@ -1213,6 +1214,77 @@ function registryDone(r: Rig, jobId: string): void {
 }
 
 // ---------- the host function under node:vm ----------
+
+describe("the batch runner: what a fleet sees on /health between two items", () => {
+  // A batch starts its next item on its next tick (every 5 s, after a free-space check). Before this, nothing counted
+  // as a render in that gap, so a fleet restart or --stop without force went through and stopped the batch midway.
+  async function started(r: Rig, extra: Record<string, unknown> = {}) {
+    const out = await r.tool("ae_render_batch").handler(startArgs(r, extra), r.ctx);
+    return out.batch_id as string;
+  }
+  const entry = (id: string) => ({ job_id: null, batch_id: id, launched_by: "ae_render_batch", phase: "between_items" });
+
+  it("lists a running batch while no aerender job of it runs, and drops it once the runner has seen the last item end", async () => {
+    const r = rig();
+    const id = await started(r);
+    const runner = r.rb.getRunner();
+    const jobOf = (i: number) => r.rb.getStore().get(id)!.items[i].job_id!;
+    // The first item renders: its aerender job is the render, the batch adds nothing.
+    expect(runner.betweenItems()).toEqual([]);
+    expect(runningBackgroundRenders()).not.toContainEqual(entry(id));
+    // It ended; the second starts at the next tick. No job runs meanwhile, but the batch is not done.
+    r.finish(jobOf(0), true);
+    expect(runner.betweenItems().map((b) => b.batch_id)).toEqual([id]);
+    expect(runningBackgroundRenders()).toContainEqual(entry(id));
+    await runner.tick(id);
+    expect(r.spawned).toHaveLength(2);
+    expect(runner.betweenItems()).toEqual([]);
+    // The last item ended: the batch still shows until the tick that sees it.
+    r.finish(jobOf(1), true);
+    expect(runningBackgroundRenders()).toContainEqual(entry(id));
+    const done = await runner.tick(id);
+    expect(done!.state).toBe("succeeded");
+    expect(runner.betweenItems()).toEqual([]);
+    expect(runningBackgroundRenders()).not.toContainEqual(entry(id));
+  });
+
+  it("shows the batch during the free-space check that comes before the next launch", async () => {
+    const r = rig();
+    const id = await started(r);
+    const runner = r.rb.getRunner();
+    r.finish(r.rb.getStore().get(id)!.items[0].job_id!, true);
+    let release: () => void = () => {};
+    r.gate.p = new Promise<void>((res) => {
+      release = res;
+    });
+    const ticking = runner.tick(id);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.spawned).toHaveLength(1);
+    expect(runningBackgroundRenders()).toContainEqual(entry(id));
+    release();
+    r.gate.p = undefined;
+    await ticking;
+    expect(r.spawned).toHaveLength(2);
+    expect(runner.betweenItems()).toEqual([]);
+  });
+
+  it("drops a cancelled batch, and one a failed item stopped", async () => {
+    const r = rig();
+    const id = await started(r);
+    r.finish(r.rb.getStore().get(id)!.items[0].job_id!, true);
+    expect(runningBackgroundRenders()).toContainEqual(entry(id));
+    await r.tool("ae_render_batch_cancel").handler({ batch_id: id }, r.ctx);
+    expect(runningBackgroundRenders()).not.toContainEqual(entry(id));
+
+    const s = rig();
+    const sid = await started(s);
+    s.finish(s.rb.getStore().get(sid)!.items[0].job_id!, false);
+    expect(runningBackgroundRenders()).toContainEqual(entry(sid));
+    const stopped = await s.rb.getRunner().tick(sid);
+    expect(stopped!.state).toBe("stopped");
+    expect(runningBackgroundRenders()).not.toContainEqual(entry(sid));
+  });
+});
 
 describe("renderbatch.jsx", () => {
   it("reports comps by name with duplicates counted, frame data and templates, changing nothing", () => {

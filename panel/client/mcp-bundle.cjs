@@ -29046,6 +29046,7 @@ __export(aerender_exports, {
   DEFAULT_GATE_SLOW_CHECK_MS: () => DEFAULT_GATE_SLOW_CHECK_MS,
   DEFAULT_GATE_STARTUP_LIMIT_MS: () => DEFAULT_GATE_STARTUP_LIMIT_MS,
   ENGINE_EXIT_GRACE_MS: () => ENGINE_EXIT_GRACE_MS,
+  INHERITED_RECHECK_MS: () => INHERITED_RECHECK_MS,
   MACOS_FALLBACK_AERENDER: () => MACOS_FALLBACK_AERENDER,
   OWN_CEP_ID_PREFIX: () => OWN_CEP_ID_PREFIX,
   WINDOWS_FALLBACK_AERENDER: () => WINDOWS_FALLBACK_AERENDER,
@@ -30156,7 +30157,7 @@ async function waitForAerenderJob(registry2, jobId, seconds) {
   });
   return { waited_ms: res.waited_ms };
 }
-var childProcess, crypto2, fs14, path17, WINDOWS_FALLBACK_AERENDER, MACOS_FALLBACK_AERENDER, AerenderJobRegistry, defaultRegistry, configuredJobsFile, configuredPeerJobs, DEFAULT_GATE_COOL_DOWN_MS, DEFAULT_GATE_STARTUP_LIMIT_MS, DEFAULT_GATE_SAMPLE_GAP_MS, DEFAULT_GATE_SLOW_CHECK_MS, DEFAULT_GATE_DEAD_ENGINE_MS, OWN_CEP_ID_PREFIX, CEP_LIST_MAX, cepAutostartCache, CEP_AUTOSTART_LIMIT, AllowManyCepExtensionsSchema, AerenderStartGate, ENGINE_EXIT_GRACE_MS, AeAerenderStartSchema, AeAerenderStatusSchema, AeAerenderCancelSchema, aerenderTools;
+var childProcess, crypto2, fs14, path17, WINDOWS_FALLBACK_AERENDER, MACOS_FALLBACK_AERENDER, INHERITED_RECHECK_MS, AerenderJobRegistry, defaultRegistry, configuredJobsFile, configuredPeerJobs, DEFAULT_GATE_COOL_DOWN_MS, DEFAULT_GATE_STARTUP_LIMIT_MS, DEFAULT_GATE_SAMPLE_GAP_MS, DEFAULT_GATE_SLOW_CHECK_MS, DEFAULT_GATE_DEAD_ENGINE_MS, OWN_CEP_ID_PREFIX, CEP_LIST_MAX, cepAutostartCache, CEP_AUTOSTART_LIMIT, AllowManyCepExtensionsSchema, AerenderStartGate, ENGINE_EXIT_GRACE_MS, AeAerenderStartSchema, AeAerenderStatusSchema, AeAerenderCancelSchema, aerenderTools;
 var init_aerender = __esm({
   "src/tools/ext/aerender.ts"() {
     "use strict";
@@ -30183,6 +30184,7 @@ var init_aerender = __esm({
     init_wait_for_change();
     WINDOWS_FALLBACK_AERENDER = "C:/Program Files/Adobe/Adobe After Effects 2026/Support Files/aerender.exe";
     MACOS_FALLBACK_AERENDER = "/Applications/Adobe After Effects 2026/aerender";
+    INHERITED_RECHECK_MS = 5e3;
     AerenderJobRegistry = class {
       filePath;
       jobs = /* @__PURE__ */ new Map();
@@ -30217,6 +30219,10 @@ var init_aerender = __esm({
       peerJobs = null;
       /** Jobs registered by this server since it started, as opposed to records read back from disk. */
       owned = /* @__PURE__ */ new Set();
+      /** Inherited "running" records whose process was found gone: a gone pid is never asked about again. */
+      inheritedGone = /* @__PURE__ */ new Set();
+      /** When an inherited record's process was last found alive (ms), so /health asks the OS at most every few seconds. */
+      inheritedSeenAlive = /* @__PURE__ */ new Map();
       constructor(filePath = defaultAerenderJobsFilePath(), gate, pidMayBeAlive) {
         this.filePath = filePath;
         if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
@@ -30307,12 +30313,40 @@ var init_aerender = __esm({
         return this.jobs.get(jobId);
       }
       /**
-       * The jobs this server started that have not ended: queued, starting, between watchdog attempts or rendering.
-       * A "running" record read back from disk is left out: it belongs to an earlier server, whose aerender
-       * went with it when its After Effects was ended.
+       * The jobs that have not ended: those this server started (queued, starting, between watchdog attempts or rendering),
+       * and a "running" record read back from disk while its aerender is still alive. That happens when the service reloads
+       * while After Effects and the render go on. A record whose After Effects was ended took its aerender with it, so its pid
+       * is gone and it is left out.
        */
       activeJobs() {
-        return this.list().filter((j) => j.state === "running" && this.owned.has(j.job_id));
+        return this.list().filter((j) => j.state === "running" && (this.owned.has(j.job_id) || this.inheritedStillRunning(j)));
+      }
+      /**
+       * Whether a record inherited as "running" still has a live aerender (pidMayBeAlive: an unclear lookup counts as alive).
+       * A pid found gone stays gone for this registry; a live one is asked about again after INHERITED_RECHECK_MS.
+       */
+      inheritedStillRunning(j, now = Date.now()) {
+        if (!this.inherited.has(j.job_id) || this.inheritedGone.has(j.job_id)) return false;
+        if (this.procs.has(j.job_id)) return true;
+        if (typeof j.pid !== "number" || !Number.isInteger(j.pid) || j.pid <= 0) {
+          this.inheritedGone.add(j.job_id);
+          return false;
+        }
+        const seen = this.inheritedSeenAlive.get(j.job_id);
+        if (seen !== void 0 && now - seen >= 0 && now - seen < INHERITED_RECHECK_MS) return true;
+        let alive = true;
+        try {
+          alive = this.pidMayBeAlive(j.pid);
+        } catch {
+          alive = true;
+        }
+        if (!alive) {
+          this.inheritedGone.add(j.job_id);
+          this.inheritedSeenAlive.delete(j.job_id);
+          return false;
+        }
+        this.inheritedSeenAlive.set(j.job_id, now);
+        return true;
       }
       /** Calls `wake` after every job update; returns the function that stops it. */
       onUpdate(wake) {
@@ -48573,6 +48607,13 @@ function refreshRunning(item, job, now, stallMs) {
   item.stalled = job.state === "running" && job.phase !== "queued" && now - item.activity.changed_ms >= stallMs;
   if (!item.stalled) item.stall_noted = false;
 }
+function runningBackgroundRenders() {
+  const out = runningAerenderJobs();
+  for (const r of liveRunners) {
+    for (const b of r.betweenItems()) out.push({ job_id: null, batch_id: b.batch_id, launched_by: "ae_render_batch", phase: "between_items" });
+  }
+  return out;
+}
 function expectedFrames(item) {
   return item.start_frame !== void 0 && isSequencePath(item.output_path) ? item.frames : null;
 }
@@ -49089,7 +49130,7 @@ function createRenderbatch(options = {}) {
 function createRenderbatchTools(options = {}) {
   return createRenderbatch(options).tools;
 }
-var childProcess3, crypto5, fs29, path31, MAX_ITEMS, MAX_STRING, GIB, MTIME_SLOP_MS, TOKENS, WIN_OR_POSIX_ABSOLUTE, BatchSpecSchema, BatchQueueItemSchema, jobFields, policyFields, runFields, AeRenderBatchPlanSchema, AeRenderBatchStartSchema, BATCH_ID_RE, BatchIdSchema, AeRenderBatchStatusSchema, AeRenderBatchResumeSchema, AeRenderBatchCancelSchema, clip2, errText, defaultRunFile, BatchStore, BatchRunner, defaultIsPidAlive, renderbatchTools;
+var childProcess3, crypto5, fs29, path31, MAX_ITEMS, MAX_STRING, GIB, MTIME_SLOP_MS, TOKENS, WIN_OR_POSIX_ABSOLUTE, BatchSpecSchema, BatchQueueItemSchema, jobFields, policyFields, runFields, AeRenderBatchPlanSchema, AeRenderBatchStartSchema, BATCH_ID_RE, BatchIdSchema, AeRenderBatchStatusSchema, AeRenderBatchResumeSchema, AeRenderBatchCancelSchema, clip2, errText, defaultRunFile, BatchStore, liveRunners, BatchRunner, defaultIsPidAlive, renderbatchTools;
 var init_renderbatch = __esm({
   "src/tools/ext/renderbatch.ts"() {
     "use strict";
@@ -49276,6 +49317,7 @@ var init_renderbatch = __esm({
         return out;
       }
     };
+    liveRunners = /* @__PURE__ */ new Set();
     BatchRunner = class {
       constructor(store, deps, opts = { tickMs: 5e3, autoTick: true }) {
         this.store = store;
@@ -49287,11 +49329,29 @@ var init_renderbatch = __esm({
       opts;
       timers = /* @__PURE__ */ new Map();
       busy = /* @__PURE__ */ new Set();
+      /** Batches this runner was asked to drive (begin) and has not yet seen leave "running". */
+      driven = /* @__PURE__ */ new Set();
       isActive(id) {
         return this.timers.has(id) || this.busy.has(id);
       }
+      /**
+       * The batches this process drives that are still running but have no aerender job running right now: between two
+       * items, starting the next one, waiting for a slot, or about to see that the last one ended.
+       */
+      betweenItems() {
+        const out = [];
+        for (const id of this.driven) {
+          const b = this.store.get(id);
+          if (!b || b.state !== "running") continue;
+          const rendering = b.items.some((i) => typeof i.job_id === "string" && this.deps.registry.get(i.job_id)?.state === "running");
+          if (!rendering) out.push(b);
+        }
+        return out;
+      }
       /** Marks the batch as driven by this process, ticks once now, and keeps ticking. */
       async begin(id) {
+        liveRunners.add(this);
+        this.driven.add(id);
         if (this.opts.autoTick && !this.timers.has(id)) {
           const t = setInterval(() => {
             this.tick(id).catch(() => {
@@ -49306,6 +49366,7 @@ var init_renderbatch = __esm({
         const t = this.timers.get(id);
         if (t) clearInterval(t);
         this.timers.delete(id);
+        this.driven.delete(id);
       }
       async tick(id) {
         const b = this.store.get(id);
@@ -115326,7 +115387,7 @@ init_worker();
 init_aerender();
 init_instances();
 init_settings();
-init_aerender();
+init_renderbatch();
 init_session();
 function sendResponse(res, statusCode, headers, body) {
   if (res.writableEnded) return;
@@ -115610,7 +115671,7 @@ data: ${JSON.stringify(msg)}
       return info ? { info, message: renderGateMessage(info) } : null;
     },
     clearRenderLock: () => renderGate.clear(),
-    backgroundRenders: () => runningAerenderJobs(),
+    backgroundRenders: () => runningBackgroundRenders(),
     planSettings: () => ({ ask_first: ctx.settings.get().plan.ask_first }),
     setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first }),
     segmentSettings: () => {
