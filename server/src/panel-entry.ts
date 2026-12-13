@@ -188,7 +188,11 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     queue,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path.join(resolvedDataDir, "settings.json")),
+    // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
+    // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
+    settings: new SettingsStore(path.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path.resolve(runtimeDir) !== path.resolve(resolvedDataDir),
+    }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     ...(opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {}),
@@ -207,7 +211,9 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   // so a write cut short by an AE crash is reported rather than retried.
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine });
+      // The render jobs it lists are this service's own: the file configureAerenderStore gave the registry (a service on
+      // another port keeps it in ports/<port>/; the default path only knows fleet instances).
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);

@@ -208,6 +208,18 @@ describe("createPanelMcp runtimeDir", () => {
     const t = getSessionTracker()!;
     expect(t.statePath).toBe(path.join(runtimeDir, "session-state.json"));
     expect(t.inflightPath).toBe(path.join(runtimeDir, "inflight-ops.json"));
+    expect(t.rendersJobsFile).toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    mcp.stop();
+  });
+
+  // Review of #49: a service on another port (ports/<port>/) is no fleet instance, so the default jobs path pointed at
+  // the base-port service's file and ae_session_changes listed that After Effects' renders as its own.
+  it("hands the session tracker this service's own render jobs file on another port", () => {
+    const dataDir = path.join(tmp, "data");
+    const runtimeDir = path.join(dataDir, "ports", "7791");
+    const mcp = createPanelMcp({ dataDir, runtimeDir, evalScript, watchAssets: false });
+    expect(getSessionTracker()!.rendersJobsFile).toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    expect(defaultAerenderJobsFilePath()).not.toBe(path.join(runtimeDir, "renders", "jobs.json"));
     mcp.stop();
   });
 });
@@ -278,6 +290,27 @@ describe("asset_watch in an instance", () => {
     expect(onDisk.asset_watch).toEqual(before);
     expect(onDisk.plan.ask_first).toBe(true);
     expect(store.get().asset_watch.enabled).toBe(true); // survives the re-read after the file changed
+  });
+
+  // Review of #49: with next_free_port on, two serving After Effects share settings.json; a service on another port
+  // (ports/<port>/) is no fleet instance, so watch turned on in one switched the watcher on in the other.
+  it("is kept in memory by a service on another port, and in the shared file by the base-port service", () => {
+    const evalScript = async () => ({ ok: true as const, result: {}, durationMs: 1 });
+    const dataDir = path.join(tmp, "shared");
+    const file = path.join(dataDir, "settings.json");
+    writeShared(file);
+    const before = JSON.parse(fs.readFileSync(file, "utf8")).asset_watch;
+    const other = createPanelMcp({ dataDir, runtimeDir: path.join(dataDir, "ports", "7791"), evalScript, watchAssets: false });
+    expect(other.ctx.settings!.get().asset_watch.enabled).toBe(false);
+    other.ctx.settings!.updateAssetWatch({ enabled: true, since: "2027-05-05T00:00:00.000Z" });
+    other.ctx.settings!.updatePlan({ ask_first: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).asset_watch).toEqual(before);
+    other.stop();
+    const root = createPanelMcp({ dataDir, evalScript, watchAssets: false });
+    expect(root.ctx.settings!.get().asset_watch.enabled).toBe(true);
+    root.ctx.settings!.updateAssetWatch({ enabled: false });
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).asset_watch.enabled).toBe(false);
+    root.stop();
   });
 
   it("does not add asset_watch to a settings.json that has none", () => {

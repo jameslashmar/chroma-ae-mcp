@@ -4657,7 +4657,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve14) {
+function isRecursive(inst, stack, resolve15) {
   const cached3 = recursive.get(inst);
   if (cached3 !== void 0)
     return cached3 ? PROVEN : NONE;
@@ -4667,7 +4667,7 @@ function isRecursive(inst, stack, resolve14) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve14);
+      const answer = isRecursive(child, stack, resolve15);
       if (answer > result)
         result = answer;
     }
@@ -4678,7 +4678,7 @@ function isRecursive(inst, stack, resolve14) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread2 && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve14) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve15) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -4742,7 +4742,7 @@ function isRecursive(inst, stack, resolve14) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve14 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve15 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -20653,7 +20653,7 @@ function emptyRow(over) {
 }
 function within(fn, ms) {
   if (hungFsCalls >= HUNG_FS_LIMIT) return Promise.resolve({ done: false });
-  return new Promise((resolve14, reject) => {
+  return new Promise((resolve15, reject) => {
     let p;
     try {
       p = Promise.resolve(fn());
@@ -20670,19 +20670,19 @@ function within(fn, ms) {
       abandoned = true;
       hungFsCalls++;
       p.then(settled, settled);
-      resolve14({ done: false });
+      resolve15({ done: false });
       return;
     }
     const timer = setTimeout(() => {
       abandoned = true;
       hungFsCalls++;
-      resolve14({ done: false });
+      resolve15({ done: false });
     }, ms);
     p.then(
       (value) => {
         clearTimeout(timer);
         settled();
-        resolve14({ done: true, value });
+        resolve15({ done: true, value });
       },
       (err) => {
         clearTimeout(timer);
@@ -21448,22 +21448,22 @@ var init_jsx = __esm({
 // src/call-context.ts
 function requestFromClient(notify, method, params, timeoutMs) {
   const id = `chroma-srv-${++serverRequestSeq}`;
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     const timer = setTimeout(() => {
       waitingForClient.delete(id);
-      resolve14(null);
+      resolve15(null);
     }, timeoutMs);
     waitingForClient.set(id, (message) => {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve14(message);
+      resolve15(message);
     });
     try {
       notify({ jsonrpc: "2.0", id, method, params });
     } catch {
       clearTimeout(timer);
       waitingForClient.delete(id);
-      resolve14(null);
+      resolve15(null);
     }
   });
 }
@@ -21748,13 +21748,13 @@ var init_queue = __esm({
           return Promise.resolve(this.createLease(op, 0, null));
         }
         const behind = this.holder ?? this.waiting.find((w) => !w.done)?.op ?? "unknown";
-        return new Promise((resolve14, reject) => {
+        return new Promise((resolve15, reject) => {
           const waiter = {
             op,
             enqueuedAt: Date.now(),
             behind,
             done: false,
-            resolve: resolve14,
+            resolve: resolve15,
             reject,
             cleanup: () => {
             }
@@ -22121,7 +22121,7 @@ function adoptStoppedQuarantine(store, folders) {
             tool: typeof item.tool === "string" ? item.tool : "unknown",
             label: typeof item.label === "string" ? item.label : "",
             quarantined_at: typeof item.quarantined_at === "string" ? item.quarantined_at : void 0,
-            reason: `${typeof item.reason === "string" ? item.reason : ""} (taken over from a service that is no longer running)`.trim()
+            reason: `${typeof item.reason === "string" ? item.reason : ""} (taken over from ${f.root || f.port === null ? "the base-port service" : `the service on port ${f.port}`}, which is no longer running; the write was in that After Effects)`.trim()
           })
         );
       }
@@ -23466,7 +23466,6 @@ function mirrorLevel(w, real, mirror, chain, files) {
   }
   for (const e of entries2) realKids.set(e.name.toLowerCase(), e);
   const last = chain !== null && chain.length === 0;
-  const dataDir = path11.dirname(w.mirrorRoot);
   for (const e of fs9.readdirSync(mirror, { withFileTypes: true })) {
     const mp = path11.join(mirror, e.name);
     const st = lstatOrNull(mp);
@@ -23488,7 +23487,7 @@ function mirrorLevel(w, real, mirror, chain, files) {
       continue;
     }
     if (isInside(w.mirrorRoot, rp)) {
-      if (norm(rp) !== norm(dataDir) && isFolderLike(e, rp)) mirrorLevel(w, rp, mp, null, true);
+      if (!isInside(rp, w.leaveOut) && isFolderLike(e, rp)) mirrorLevel(w, rp, mp, null, true);
       continue;
     }
     if (isFolderLike(e, rp)) {
@@ -23525,7 +23524,8 @@ function prepareAerenderEnv(o) {
     const commonNames = ["CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"];
     const commons = commonNames.map((n) => ({ name: n, real: getEnv(base, n) })).filter((c) => c.real !== void 0);
     if (commons.length === 0) return { isolated: false, reason: "CommonProgramFiles is not set" };
-    const w = { mirrorRoot: root, made: {}, skipped: [], linked: 0, unlinked: 0, copied: 0 };
+    const leaveOut = o.stateDir !== void 0 && isInside(o.dataDir, o.stateDir) ? path11.resolve(o.stateDir) : path11.resolve(o.dataDir);
+    const w = { mirrorRoot: root, leaveOut, made: {}, skipped: [], linked: 0, unlinked: 0, copied: 0 };
     ensureDir(root);
     const env = { ...base };
     const dirs = /* @__PURE__ */ new Map();
@@ -27980,7 +27980,7 @@ function runPowerShellScript(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     (0, import_node_child_process.execFile)(
       powershellExe(),
       fullArgs,
@@ -27992,11 +27992,11 @@ function runPowerShellScript(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve14(outStr);
+          resolve15(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve14(
+        resolve15(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -28014,7 +28014,7 @@ function runMacScript(args) {
   if (!scriptPath) {
     return Promise.resolve(JSON.stringify({ ok: false, error: "ae_dialogs_mac_script_not_found" }));
   }
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     (0, import_node_child_process.execFile)(
       "osascript",
       ["-l", "JavaScript", scriptPath, ...args],
@@ -28022,11 +28022,11 @@ function runMacScript(args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve14(outStr);
+          resolve15(outStr);
           return;
         }
         const errMsg2 = typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : err instanceof Error ? err.message : "osascript_exec_failed";
-        resolve14(JSON.stringify({ ok: false, error: errMsg2 }));
+        resolve15(JSON.stringify({ ok: false, error: errMsg2 }));
       }
     );
   });
@@ -28825,8 +28825,8 @@ function locateProbe() {
   return null;
 }
 function execText(file2, args, timeoutMs = PROBE_TIMEOUT_MS) {
-  return new Promise((resolve14) => {
-    (0, import_node_child_process2.execFile)(file2, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve14(typeof stdout === "string" ? stdout : ""));
+  return new Promise((resolve15) => {
+    (0, import_node_child_process2.execFile)(file2, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (_err, stdout) => resolve15(typeof stdout === "string" ? stdout : ""));
   });
 }
 function parseProbeOutput(text) {
@@ -28885,8 +28885,8 @@ async function readResources() {
         let timer;
         const raw = await Promise.race([
           resourceDeps.run(platform).catch(() => null),
-          new Promise((resolve14) => {
-            timer = setTimeout(() => resolve14(null), PROBE_TIMEOUT_MS + 500);
+          new Promise((resolve15) => {
+            timer = setTimeout(() => resolve15(null), PROBE_TIMEOUT_MS + 500);
           })
         ]);
         if (timer) clearTimeout(timer);
@@ -28982,7 +28982,7 @@ function waitForChange(opts) {
   if (seconds === 0) return Promise.resolve({ waited_ms: 0, changed: false });
   const deadline = started + seconds * 1e3;
   const tickMs = opts.tickMs ?? WAIT_TICK_MS;
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     let timer = null;
     let unsubscribe = null;
     let done = false;
@@ -28995,7 +28995,7 @@ function waitForChange(opts) {
         unsubscribe?.();
       } catch {
       }
-      resolve14({ waited_ms: Math.max(0, Date.now() - started), changed });
+      resolve15({ waited_ms: Math.max(0, Date.now() - started), changed });
     };
     const arm = () => {
       if (done) return;
@@ -29471,10 +29471,10 @@ function selectWholeQueue(read4) {
   };
 }
 function execFileText(file2, args, timeoutMs) {
-  return new Promise((resolve14, reject) => {
+  return new Promise((resolve15, reject) => {
     const cp = childProcess.execFile(file2, args, { windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) reject(err);
-      else resolve14(String(stdout));
+      else resolve15(String(stdout));
     });
     try {
       cp.stdin?.end();
@@ -30172,6 +30172,7 @@ var init_aerender = __esm({
     init_host();
     init_jsx();
     init_instance();
+    init_quarantine();
     init_instances();
     init_queue();
     init_common();
@@ -30298,7 +30299,7 @@ var init_aerender = __esm({
        */
       cepIsolation() {
         try {
-          return aerenderEnvDeps.prepare({ dataDir: path17.dirname(this.rendersDir) });
+          return aerenderEnvDeps.prepare({ dataDir: path17.dirname(this.rendersDir), stateDir: defaultDataDir() });
         } catch (err) {
           return { isolated: false, reason: `could not set up the mirror: ${err instanceof Error ? err.message : String(err)}` };
         }
@@ -36012,7 +36013,7 @@ var init_transport = __esm({
           const wanted = opts.products && opts.products.length > 0 ? opts.products : null;
           const id = newPingId();
           const pongs = /* @__PURE__ */ new Map();
-          return await new Promise((resolve14) => {
+          return await new Promise((resolve15) => {
             let done = false;
             let timer = null;
             const finish2 = () => {
@@ -36024,7 +36025,7 @@ var init_transport = __esm({
                 clearTimeout(timer);
                 this.pingTimers.delete(timer);
               }
-              resolve14(Array.from(pongs.values()));
+              resolve15(Array.from(pongs.values()));
             };
             this.pingFinishers.add(finish2);
             this.pingWatchers.set(id, {
@@ -36103,7 +36104,7 @@ var init_transport = __esm({
           clearTimeout(stale.timer);
           this.late.delete(req.id);
         }
-        return new Promise((resolve14) => {
+        return new Promise((resolve15) => {
           let done = false;
           let lastPong = null;
           let ackedAt = 0;
@@ -36138,7 +36139,7 @@ var init_transport = __esm({
             if (r.kind === "timeout" || r.kind === "not_ready") {
               this.watchLate(req.id, req.product, r.kind, req.onLate);
             }
-            resolve14(r);
+            resolve15(r);
           };
           const stageTimeout = (fn, ms) => {
             const h = setTimeout(() => {
@@ -36751,9 +36752,9 @@ async function aeStatusWithin(ctx, ms) {
     });
   }
   let timer;
-  const late = new Promise((resolve14) => {
+  const late = new Promise((resolve15) => {
     timer = setTimeout(
-      () => resolve14({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
+      () => resolve15({ answered: false, error: `AE did not answer within ${ms / 1e3} s (busy with a script or render, or a popup is open).` }),
       ms
     );
   });
@@ -36763,8 +36764,8 @@ async function aeStatusWithin(ctx, ms) {
     if (answer.environmentPending) {
       const left = Math.max(0, ms - (Date.now() - startedAt));
       let envTimer;
-      const envLate = new Promise((resolve14) => {
-        envTimer = setTimeout(() => resolve14({ error: "did not answer" }), left);
+      const envLate = new Promise((resolve15) => {
+        envTimer = setTimeout(() => resolve15({ error: "did not answer" }), left);
       });
       try {
         answer.environment = await Promise.race([answer.environmentPending, envLate]);
@@ -41526,7 +41527,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
 --${boundary}--\r
 `, "utf8");
       if (signalLike?.aborted) throw new TranscribeError("upload_failed", "Cancelled before the upload started");
-      const { status, body } = await new Promise((resolve14, reject) => {
+      const { status, body } = await new Promise((resolve15, reject) => {
         let settled = false;
         const fail7 = (err) => {
           if (settled) return;
@@ -41552,7 +41553,7 @@ Content-Type: ${CONTENT_TYPES[ext2] ?? "application/octet-stream"}\r
             res.on("end", () => {
               if (settled) return;
               settled = true;
-              resolve14({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+              resolve15({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
             });
           }
         );
@@ -41613,8 +41614,8 @@ var init_transcribe = __esm({
       code;
       status;
     };
-    defaultExecFile = (file2, args) => new Promise((resolve14, reject) => {
-      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve14(String(stdout)));
+    defaultExecFile = (file2, args) => new Promise((resolve15, reject) => {
+      childProcess2.execFile(file2, args, { windowsHide: true, timeout: 1e4 }, (err, stdout) => err ? reject(err) : resolve15(String(stdout)));
     });
     defaultReadFile = (p) => {
       try {
@@ -42100,7 +42101,7 @@ var init_audio = __esm({
     SILENCE_DB = -50;
     ONSET_FLOOR_DB = -60;
     YIELD_EVERY = 2048;
-    yieldToLoop = () => new Promise((resolve14) => setImmediate(resolve14));
+    yieldToLoop = () => new Promise((resolve15) => setImmediate(resolve15));
     MAX_LEVEL_POINTS = 500;
     toDb = (x) => Math.round(20 * Math.log10(Math.max(x, 1e-10)) * 10) / 10;
     round32 = (x) => Math.round(x * 1e3) / 1e3;
@@ -49241,8 +49242,8 @@ var init_renderbatch = __esm({
     });
     clip2 = (s) => s.length > MAX_STRING ? s.slice(0, MAX_STRING) : s;
     errText = (e) => clip2(e instanceof Error ? e.message : String(e));
-    defaultRunFile = (file2, args) => new Promise((resolve14, reject) => {
-      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve14(String(stdout)));
+    defaultRunFile = (file2, args) => new Promise((resolve15, reject) => {
+      childProcess3.execFile(file2, args, { windowsHide: true, timeout: 15e3 }, (err, stdout) => err ? reject(err) : resolve15(String(stdout)));
     });
     BatchStore = class {
       constructor(dir) {
@@ -51769,8 +51770,8 @@ var init_rqrender = __esm({
       /** Outputs that running aerender jobs and batches are going to write. */
       liveOutputs: () => liveOutputsFrom(getDefaultAerenderRegistry()),
       /** One macrotask, so the tool's reply is sent before the render eval is. */
-      defer: () => new Promise((resolve14) => setTimeout(resolve14, 0)),
-      sleep: (ms) => new Promise((resolve14) => setTimeout(resolve14, ms)),
+      defer: () => new Promise((resolve15) => setTimeout(resolve15, 0)),
+      sleep: (ms) => new Promise((resolve15) => setTimeout(resolve15, ms)),
       now: () => Date.now(),
       /** Is Adobe Media Encoder installed? (folder "Adobe Media Encoder*" under Program Files\Adobe, or /Applications). */
       ameInstalled: () => ameInstalledOnDisk(),
@@ -61107,8 +61108,8 @@ var init_collect = __esm({
     read2 = (ctx, fn, args, toolName) => ctx.bridge.callHost(fn, args, { label: `${toolName} (${fn})`, mutates: false, toolName }).then((r) => r.result);
     bad2 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", message, ...extra2 });
     OWN_REPORT_FILES = /* @__PURE__ */ new Set(["collect-report.md", "collect-report.json", "collect-report.md.tmp", "collect-report.json.tmp"]);
-    sleep = (ms) => new Promise((resolve14) => {
-      setTimeout(resolve14, ms);
+    sleep = (ms) => new Promise((resolve15) => {
+      setTimeout(resolve15, ms);
     });
     collectLocks = /* @__PURE__ */ new Set();
     zipJobs = /* @__PURE__ */ new Map();
@@ -63362,7 +63363,7 @@ var init_loudness = __esm({
     KAISER_BETA = 5.6;
     FULL_SCALE = 0.99996;
     YIELD_SAMPLES = 4e6;
-    yieldToLoop2 = () => new Promise((resolve14) => setImmediate(resolve14));
+    yieldToLoop2 = () => new Promise((resolve15) => setImmediate(resolve15));
     LUFS_OFFSET = -0.691;
     ABSOLUTE_GATE = -70;
     lufsOf = (power) => power > 0 ? LUFS_OFFSET + 10 * Math.log10(power) : -Infinity;
@@ -91603,9 +91604,9 @@ function fillScript(job) {
 `;
 }
 function run(cmd, args, timeoutMs) {
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error62, stdout, stderr) => {
-      resolve14({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
+      resolve15({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
     });
   });
 }
@@ -94566,9 +94567,9 @@ var init_worker = __esm({
       async request(cmd, payload = {}, onEvent, onSent, opts = {}) {
         await this.start();
         const id = `w${++this.seq}`;
-        return new Promise((resolve14, reject) => {
+        return new Promise((resolve15, reject) => {
           const line = JSON.stringify({ ...payload, id, cmd });
-          const p = { id, line, onEvent, resolve: resolve14, reject, retried: false, cancelled: false };
+          const p = { id, line, onEvent, resolve: resolve15, reject, retried: false, cancelled: false };
           if (typeof payload.frames_dir === "string") p.framesDir = payload.frames_dir;
           if (typeof opts.timeoutMs === "number" && opts.timeoutMs > 0) p.timeoutMs = opts.timeoutMs;
           this.pending.set(id, p);
@@ -94686,8 +94687,8 @@ var init_worker = __esm({
         child.once("exit", (code, signal) => this.onExit(child, code, signal));
         this.o.log?.("info", `segment helper started (pid ${child.pid ?? "?"}, ${this.python})`);
         const id = `w${++this.seq}`;
-        const ping = new Promise((resolve14, reject) => {
-          const p = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve: resolve14, reject, retried: true, cancelled: false, ping: true };
+        const ping = new Promise((resolve15, reject) => {
+          const p = { id, line: JSON.stringify({ id, cmd: "ping" }), resolve: resolve15, reject, retried: true, cancelled: false, ping: true };
           p.timer = setTimeout(() => {
             this.pending.delete(id);
             reject(new SegmentWorkerError("start_timeout", `The segmentation helper did not answer within ${Math.round(startMs / 1e3)} s.${this.tailNote()}`));
@@ -96948,12 +96949,12 @@ async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   if (deps.platform === "win32") {
     const taskkill = systemTool(deps, "taskkill");
     if (taskkill) {
-      await new Promise((resolve14) => {
+      await new Promise((resolve15) => {
         let done = false;
         const finish2 = () => {
           if (!done) {
             done = true;
-            resolve14();
+            resolve15();
           }
         };
         try {
@@ -96978,18 +96979,18 @@ async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   } catch {
     return;
   }
-  await new Promise((resolve14) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve14();
+  await new Promise((resolve15) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve15();
     const t = setTimeout(() => {
       try {
         deps.kill(-pid, "SIGKILL");
       } catch {
       }
-      resolve14();
+      resolve15();
     }, graceMs);
     child.once("exit", () => {
       clearTimeout(t);
-      resolve14();
+      resolve15();
     });
   });
 }
@@ -97010,9 +97011,9 @@ function killTreeSync(pid, deps) {
 }
 function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
   const keep = opts.keepLines ?? 200;
-  return new Promise((resolve14, reject) => {
+  return new Promise((resolve15, reject) => {
     if (opts.cancel?.cancelled) {
-      resolve14({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
+      resolve15({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
       return;
     }
     let child;
@@ -97065,7 +97066,7 @@ function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGrac
         if (partial2[s].length > 0) pushLine(s, partial2[s]);
         partial2[s] = "";
       }
-      resolve14({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
+      resolve15({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
     };
     const killAndSettle = () => {
       void killTree(child, deps, graceMs);
@@ -97108,7 +97109,7 @@ function httpsDownload(req, deps = {}) {
   };
   const part2 = `${req.dest}.part`;
   const expected = req.sha256.toLowerCase();
-  return new Promise((resolve14, reject) => {
+  return new Promise((resolve15, reject) => {
     let settled = false;
     let current = null;
     let sink = null;
@@ -97223,7 +97224,7 @@ function httpsDownload(req, deps = {}) {
                 clearTimeout(totalTimer);
                 unCancel();
                 req.onProgress?.(done, done);
-                resolve14({ bytes: done, sha256: got, url: url3 });
+                resolve15({ bytes: done, sha256: got, url: url3 });
               },
               (e) => fail7(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
             );
@@ -97451,11 +97452,11 @@ function snapshotDir(hfHome, spec, platform) {
 async function hashFile(file2, fsx, kind, size) {
   const h = crypto22.createHash(kind === "sha256" ? "sha256" : "sha1");
   if (kind === "git") h.update(`blob ${size}\0`);
-  await new Promise((resolve14, reject) => {
+  await new Promise((resolve15, reject) => {
     const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
     s.on("data", (c) => h.update(c));
     s.on("error", reject);
-    s.on("end", () => resolve14());
+    s.on("end", () => resolve15());
   });
   return h.digest("hex");
 }
@@ -107561,7 +107562,7 @@ var init_multicomp = __esm({
       return ALL_TOOLS2.find((t) => t.name === name);
     };
     lookupTool2 = registryLookup2;
-    sleep2 = (ms) => new Promise((resolve14) => setTimeout(resolve14, ms));
+    sleep2 = (ms) => new Promise((resolve15) => setTimeout(resolve15, ms));
     PROBE_NAME_LIMIT = 50;
     call = (ctx, fn, args, label2) => ctx.bridge.callHost(fn, args, { label: label2, mutates: false, toolName: "ae_multi_comp_apply" }).then((r) => r.result);
     bad3 = (message, extra2 = {}) => ({ ok: false, error: "bad_args", applied: false, message, ...extra2 });
@@ -107587,11 +107588,11 @@ function defaultUiDir() {
   return path77.join(defaultDataDir(), "ui");
 }
 function execText2(cmd, args, timeoutMs = 15e3) {
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     (0, import_node_child_process4.execFile)(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = typeof stdout === "string" ? stdout.trim() : "";
-      if (err && !out) resolve14({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
-      else resolve14({ ok: true, stdout: out });
+      if (err && !out) resolve15({ ok: false, stdout: "", error: typeof stderr === "string" && stderr.trim() || (err instanceof Error ? err.message : String(err)) });
+      else resolve15({ ok: true, stdout: out });
     });
   });
 }
@@ -107654,7 +107655,7 @@ function runPowerShellScript2(ps1Args) {
     scriptPath,
     ...ps1Args
   ];
-  return new Promise((resolve14) => {
+  return new Promise((resolve15) => {
     (0, import_node_child_process4.execFile)(
       powershellExe(),
       fullArgs,
@@ -107666,11 +107667,11 @@ function runPowerShellScript2(ps1Args) {
       (err, stdout, stderr) => {
         const outStr = typeof stdout === "string" ? stdout.trim() : "";
         if (outStr.length > 0) {
-          resolve14(outStr);
+          resolve15(outStr);
           return;
         }
         const errMsg2 = err instanceof Error ? err.message : typeof stderr === "string" && stderr.trim().length > 0 ? stderr.trim() : "powershell_exec_failed";
-        resolve14(
+        resolve15(
           JSON.stringify({
             ok: false,
             error: errMsg2
@@ -109311,8 +109312,8 @@ async function readBusyDialogs(reader, now = Date.now, budgetMs = BUSY_DIALOG_BU
   try {
     return await Promise.race([
       pending,
-      new Promise((resolve14) => {
-        budget = setTimeout(() => resolve14([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
+      new Promise((resolve15) => {
+        budget = setTimeout(() => resolve15([]), Math.max(0, Math.min(budgetMs, BUSY_DIALOG_BUDGET_MS)));
         budget.unref?.();
       })
     ]);
@@ -111841,8 +111842,8 @@ async function within2(ms, p) {
   try {
     return await Promise.race([
       p,
-      new Promise((resolve14) => {
-        timer = setTimeout(() => resolve14("late"), ms);
+      new Promise((resolve15) => {
+        timer = setTimeout(() => resolve15("late"), ms);
       })
     ]);
   } finally {
@@ -112192,15 +112193,15 @@ var AskStore = class {
     const e = this.entries.get(id);
     if (!e) return Promise.resolve(null);
     if (e.answer) return Promise.resolve(e.answer);
-    return new Promise((resolve14) => {
+    return new Promise((resolve15) => {
       const waiter = (a) => {
         clearTimeout(timer);
-        resolve14(a);
+        resolve15(a);
       };
       const timer = setTimeout(() => {
         const i = e.waiters.indexOf(waiter);
         if (i >= 0) e.waiters.splice(i, 1);
-        resolve14(null);
+        resolve15(null);
       }, ms);
       e.waiters.push(waiter);
     });
@@ -112467,8 +112468,8 @@ var PopupCenter = class {
     let timer;
     await Promise.race([
       Promise.all([...this.pending]).then(() => void 0),
-      new Promise((resolve14) => {
-        timer = setTimeout(resolve14, maxMs);
+      new Promise((resolve15) => {
+        timer = setTimeout(resolve15, maxMs);
       })
     ]);
     if (timer) clearTimeout(timer);
@@ -115280,8 +115281,8 @@ var PanelHost = class {
           try {
             blocking = await Promise.race([
               this.describeDialogs(),
-              new Promise((resolve14) => {
-                budget = setTimeout(() => resolve14([]), DESCRIBE_DIALOGS_BUDGET_MS);
+              new Promise((resolve15) => {
+                budget = setTimeout(() => resolve15([]), DESCRIBE_DIALOGS_BUDGET_MS);
               })
             ]);
           } catch {
@@ -115402,9 +115403,9 @@ function sendResponse(res, statusCode, headers, body) {
   res.end(body);
 }
 function readRequestBody(req) {
-  return new Promise((resolve14, reject) => {
+  return new Promise((resolve15, reject) => {
     if (typeof req.on !== "function") {
-      resolve14("");
+      resolve15("");
       return;
     }
     const chunks = [];
@@ -115414,7 +115415,7 @@ function readRequestBody(req) {
       );
     });
     req.on("end", () => {
-      resolve14(Buffer.concat(chunks).toString("utf8"));
+      resolve15(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", (err) => {
       reject(err instanceof Error ? err : new Error(String(err)));
@@ -115446,7 +115447,11 @@ function createPanelMcp(opts) {
     queue: queue2,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path81.join(resolvedDataDir, "settings.json")),
+    // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
+    // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
+    settings: new SettingsStore(path81.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path81.resolve(runtimeDir) !== path81.resolve(resolvedDataDir)
+    }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     ...opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {},
@@ -115460,7 +115465,7 @@ function createPanelMcp(opts) {
   });
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine });
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path81.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);

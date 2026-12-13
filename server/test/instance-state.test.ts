@@ -185,6 +185,8 @@ describe("session state: write only your own, read everyone's", () => {
     const found = t.recoverInterrupted(store);
 
     expect(taken.map((e) => e.op_id)).toEqual(["q_dead"]);
+    // The entry says where it came from, so the agent here can tell it is another After Effects' write.
+    expect(taken[0].reason).toContain("taken over from the base-port service, which is no longer running; the write was in that After Effects");
     expect(found.map((o) => o.op_id)).toEqual(["op_dead"]);
     expect(store.list().map((e) => e.op_id).sort()).toEqual(["op_dead", "q_dead"]);
     expect(fs.existsSync(path.join(root, "inflight-ops.json"))).toBe(false);

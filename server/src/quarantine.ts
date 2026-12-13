@@ -221,7 +221,7 @@ export function adoptStoppedQuarantine(store: QuarantineStore, folders: PeerFold
             tool: typeof item.tool === "string" ? item.tool : "unknown",
             label: typeof item.label === "string" ? item.label : "",
             quarantined_at: typeof item.quarantined_at === "string" ? item.quarantined_at : undefined,
-            reason: `${typeof item.reason === "string" ? item.reason : ""} (taken over from a service that is no longer running)`.trim(),
+            reason: `${typeof item.reason === "string" ? item.reason : ""} (taken over from ${f.root || f.port === null ? "the base-port service" : `the service on port ${f.port}`}, which is no longer running; the write was in that After Effects)`.trim(),
           })
         );
       }
