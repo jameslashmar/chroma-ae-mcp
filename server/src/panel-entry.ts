@@ -25,7 +25,7 @@ import { adoptStoppedQuarantine, defaultDataDir, QuarantineStore } from "./quara
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
 import { shutdownSegment } from "./segment/worker.js";
-import { configureAerenderStore, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
+import { configureAerenderStore, getDefaultAerenderRegistry, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
 import { otherFolders } from "./instances.js";
 import { SettingsStore } from "./settings.js";
 import type { BackgroundRender } from "./tools/ext/aerender.js";
@@ -172,7 +172,13 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
   // A mirror an earlier run left (it was ended while a job ran) goes now, not at the first aerender call. Only with an
   // explicit data folder (the panel always gives one), so a bare call never reaches into the default folder.
-  if (opts.dataDir !== undefined) removeIdleAerenderMirror(runtimeDir);
+  if (opts.dataDir !== undefined) {
+    removeIdleAerenderMirror(runtimeDir);
+    // The job registry is made now, not at the first aerender call: a job an earlier run of this service left rendering
+    // (a reload mid-render) then counts on /health (backgroundRenders) from the start, so the fleet refuses a restart
+    // or a stop without force under it. It only reads jobs.json.
+    getDefaultAerenderRegistry();
+  }
   // Uncertain writes left by a service that is gone move here, so they are not forgotten.
   try {
     adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));

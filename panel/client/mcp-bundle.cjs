@@ -115448,7 +115448,10 @@ function createPanelMcp(opts) {
     path81.join(runtimeDir, "quarantine.json")
   );
   configureAerenderStore({ jobsFile: path81.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
-  if (opts.dataDir !== void 0) removeIdleAerenderMirror(runtimeDir);
+  if (opts.dataDir !== void 0) {
+    removeIdleAerenderMirror(runtimeDir);
+    getDefaultAerenderRegistry();
+  }
   try {
     adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));
   } catch {

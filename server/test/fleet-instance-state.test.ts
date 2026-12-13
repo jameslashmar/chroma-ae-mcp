@@ -14,6 +14,7 @@ import { HEADLESS_ENV, HEADLESS_NOTE, INSTANCE_ENV, INSTANCES_DIR, PORT_ENV, ins
 import { createPanelMcp } from "../src/panel-entry.js";
 import { defaultDataDir } from "../src/quarantine.js";
 import { jobDir, jobsDir, pruneJobs, workerLogPath } from "../src/segment/paths.js";
+import { seqscanDeps } from "../src/seqscan.js";
 import { SettingsStore } from "../src/settings.js";
 import type { ToolContext } from "../src/tools/common.js";
 import { defaultAerenderJobsFilePath, defaultRendersDir } from "../src/tools/ext/aerender.js";
@@ -220,6 +221,21 @@ describe("createPanelMcp runtimeDir", () => {
     const mcp = createPanelMcp({ dataDir, runtimeDir, evalScript, watchAssets: false });
     expect(getSessionTracker()!.rendersJobsFile).toBe(path.join(runtimeDir, "renders", "jobs.json"));
     expect(defaultAerenderJobsFilePath()).not.toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    mcp.stop();
+  });
+
+  // Emre's review of #49: the job registry was made only at the first aerender call, so after a reload mid-render the
+  // job an earlier run left did not count on /health (backgroundRenders) until some aerender tool happened to run.
+  // seqscanDeps.liveDirs reads the registry without making it, and lists the output folders of its running jobs.
+  it("reads this service's job file at start, before any aerender tool is called", () => {
+    const dataDir = path.join(tmp, "data");
+    const runtimeDir = path.join(dataDir, "ports", "7793");
+    const out = path.join(tmp, "renders-out", "shot_[####].png");
+    fs.mkdirSync(path.join(runtimeDir, "renders"), { recursive: true });
+    const left = { job_id: "job_left", state: "running", phase: "rendering", pid: 999_999, project_path: path.join(tmp, "p.aep"), started_at: new Date().toISOString(), output_path: out };
+    fs.writeFileSync(path.join(runtimeDir, "renders", "jobs.json"), JSON.stringify({ jobs: [left] }));
+    const mcp = createPanelMcp({ dataDir, runtimeDir, evalScript, watchAssets: false });
+    expect(seqscanDeps.liveDirs().map((d) => path.resolve(d))).toEqual([path.resolve(path.dirname(out))]);
     mcp.stop();
   });
 });
