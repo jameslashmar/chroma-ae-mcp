@@ -9,6 +9,7 @@ import { adjustOutputPath, catalogFor, entryFor } from "./render-formats.js";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
 import { runtimeDataDir } from "../../instance.js";
+import { defaultDataDir } from "../../quarantine.js";
 import { foreignJobNote, foreignJobState, otherFolders, readJsonCached, type PeersFn } from "../../instances.js";
 import { QueueWaitError } from "../../queue.js";
 import {
@@ -629,7 +630,7 @@ export class AerenderJobRegistry {
    */
   cepIsolation(): IsolationResult {
     try {
-      return aerenderEnvDeps.prepare({ dataDir: path.dirname(this.rendersDir) });
+      return aerenderEnvDeps.prepare({ dataDir: path.dirname(this.rendersDir), stateDir: defaultDataDir() });
     } catch (err) {
       return { isolated: false, reason: `could not set up the mirror: ${err instanceof Error ? err.message : String(err)}` };
     }

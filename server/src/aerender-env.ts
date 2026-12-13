@@ -30,6 +30,12 @@ export type IsolationResult =
 export interface PrepareOptions {
   /** The server's data folder; the mirrors live in <dataDir>/aerender-mirror. */
   dataDir: string;
+  /**
+   * The shared data folder that holds dataDir (a fleet instance's or a second port's runtime folder sits in its instances\
+   * or ports\ folder). The profile mirror leaves it out whole: leaving out only dataDir would link the sibling runtime
+   * folders, and with two of them rendering each mirror would lead into the other and back. Ignored unless it holds dataDir.
+   */
+  stateDir?: string;
   /** The environment aerender would inherit (default process.env). */
   baseEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
@@ -96,6 +102,8 @@ function ensureDir(p: string): void {
 
 interface Walk {
   mirrorRoot: string;
+  /** The folder holding the mirror that the plain levels leave out whole (the shared data folder, else the data folder). */
+  leaveOut: string;
   /** Files the build copied: mirror path -> "size:mtimeMs" as they were after the copy. */
   made: Record<string, string>;
   skipped: string[];
@@ -158,8 +166,8 @@ function syncFile(w: Walk, real: string, mirror: string): void {
 /**
  * Makes `mirror` a real folder whose children follow `real`: junctions to real folders and small files copied. The child
  * named chain[0] is again a real folder (recursively) and the last chain element is empty. chain === null is a plain level:
- * only the folders that hold the mirror itself are not linked as they are (no cycle): the data folder is left out and the
- * folders above it are real folders again. Junctions that no longer match their real child are removed.
+ * only the folders that hold the mirror itself are not linked as they are (no cycle): the shared data folder (w.leaveOut) is
+ * left out whole and the folders above it are real folders again. Junctions that no longer match their real child are removed.
  */
 function mirrorLevel(w: Walk, real: string, mirror: string, chain: string[] | null, files: boolean): void {
   ensureDir(mirror);
@@ -172,7 +180,6 @@ function mirrorLevel(w: Walk, real: string, mirror: string, chain: string[] | nu
   }
   for (const e of entries) realKids.set(e.name.toLowerCase(), e);
   const last = chain !== null && chain.length === 0;
-  const dataDir = path.dirname(w.mirrorRoot);
 
   // Stale junctions first: a link whose real child is gone, is not the same any more, or sits where a real folder is needed.
   // In the last folder of the chain (the empty one) every link goes.
@@ -198,7 +205,7 @@ function mirrorLevel(w: Walk, real: string, mirror: string, chain: string[] | nu
       continue;
     }
     if (isInside(w.mirrorRoot, rp)) {
-      if (norm(rp) !== norm(dataDir) && isFolderLike(e, rp)) mirrorLevel(w, rp, mp, null, true);
+      if (!isInside(rp, w.leaveOut) && isFolderLike(e, rp)) mirrorLevel(w, rp, mp, null, true);
       continue;
     }
     if (isFolderLike(e, rp)) {
@@ -243,7 +250,8 @@ export function prepareAerenderEnv(o: PrepareOptions): IsolationResult {
     const commons = commonNames.map((n) => ({ name: n, real: getEnv(base, n) })).filter((c): c is { name: string; real: string } => c.real !== undefined);
     if (commons.length === 0) return { isolated: false, reason: "CommonProgramFiles is not set" };
 
-    const w: Walk = { mirrorRoot: root, made: {}, skipped: [], linked: 0, unlinked: 0, copied: 0 };
+    const leaveOut = o.stateDir !== undefined && isInside(o.dataDir, o.stateDir) ? path.resolve(o.stateDir) : path.resolve(o.dataDir);
+    const w: Walk = { mirrorRoot: root, leaveOut, made: {}, skipped: [], linked: 0, unlinked: 0, copied: 0 };
     ensureDir(root);
     const env: NodeJS.ProcessEnv = { ...base };
     const dirs = new Map<string, string>(); // real common folder -> its mirror
