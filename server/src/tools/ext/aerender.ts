@@ -1,4 +1,5 @@
 import { powershellExe } from "../../win-exe.js";
+import { aerenderEnvDeps, PLAIN_ENV_VAR, type IsolationResult } from "../../aerender-env.js";
 import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -92,6 +93,17 @@ export interface AerenderJobRecord {
   cep_children_max?: number;
   /** Windows, set when an engine exit failed an attempt: CEP extensions that start by themselves in After Effects (read from their manifests). */
   cep_autostart?: CepAutostartEntry[];
+  /** Windows: aerender was started with CEP extensions kept out of its engine (a mirrored environment, aerender-env.ts). Absent on records from before. */
+  cep_isolated?: boolean;
+  /** When cep_isolated is false: why not (switched off, not Windows, or what failed). */
+  cep_isolation_reason?: string;
+  /** Files at the mirrored levels that were not copied (over 1 MB or unreadable). */
+  cep_isolation_skipped?: string[];
+  /** An isolated job whose engine still started CEP extensions. */
+  cep_isolation_warning?: string;
+  /** Items found in the mirror when it was removed after the render that this job ended: written during a render (by After Effects), left where they are. */
+  cep_isolation_left?: string[];
+  cep_isolation_left_note?: string;
 }
 
 /**
@@ -493,6 +505,20 @@ export class AerenderJobRegistry {
   private readonly filePath: string;
   private readonly jobs: Map<string, AerenderJobRecord> = new Map();
   private readonly procs: Map<string, childProcess.ChildProcess> = new Map();
+  /** Ids of records that were already "running" in the jobs file when this registry loaded it: jobs of an earlier service run, whose process this registry never held. */
+  private readonly inherited: Set<string> = new Set();
+  /**
+   * Whether the process of a record inherited as "running" may still be alive: the pid exists and is not positively
+   * another image (an unclear lookup counts as alive). A test seam; the default asks the OS and isAerenderProcess.
+   */
+  pidMayBeAlive: (pid: number) => boolean = (pid) => {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") return false;
+    }
+    return isAerenderProcess(pid) !== false;
+  };
   /** Wake-ups for waiting status calls (wait_seconds); called after every update. */
   private readonly listeners = new Set<() => void>();
   /** The start gate and startup watchdog of this registry's jobs (see AerenderStartGate). */
@@ -510,10 +536,61 @@ export class AerenderJobRegistry {
   /** Jobs registered by this server since it started, as opposed to records read back from disk. */
   private readonly owned = new Set<string>();
 
-  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>) {
+  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean) {
     this.filePath = filePath;
+    if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
     this.gate = new AerenderStartGate(this, gate);
     this.loadFromDisk();
+    // A mirror left by a crash: removed now when no job of an earlier run could still be using it.
+    this.teardownIfIdle();
+  }
+
+  /**
+   * Removes the CEP mirror (aerender-env.ts) when no job is running or queued, since jobs share it. After a job ends the
+   * removal waits until its engine is gone too, because the engine writes its preferences through the mirror while it quits.
+   * Build and teardown are synchronous, so a job that starts meanwhile gets a complete mirror.
+   */
+  teardownIfIdle(endedJobId?: string): void {
+    try {
+      if (this.list().some((j) => this.holdsMirror(j))) return;
+      const res = aerenderEnvDeps.teardown({ dataDir: path.dirname(this.rendersDir) });
+      if (res.left.length > 0 && endedJobId && this.jobs.has(endedJobId)) {
+        this.update(endedJobId, {
+          cep_isolation_left: res.left.slice(0, 20),
+          cep_isolation_left_note: "These were written during the render, directly into the folder mirror that aerender was started with, and were left where they are (aerender-mirror in the data folder). Nothing in them was deleted.",
+        });
+      }
+    } catch {
+      // never into the job
+    }
+  }
+
+  /**
+   * Whether a record keeps the mirror alive. A "running" record of this run always does (queued, starting or running). One
+   * left "running" by an earlier service run only does while its recorded process still exists: older versions never settled
+   * their records, and such a record with a dead or missing pid would otherwise keep the mirror on disk forever. The record
+   * itself is left as it is, since the job may belong to another live service process.
+   */
+  private holdsMirror(j: AerenderJobRecord): boolean {
+    if (j.state !== "running") return false;
+    if (!this.inherited.has(j.job_id) || this.procs.has(j.job_id)) return true;
+    if (typeof j.pid !== "number" || !Number.isInteger(j.pid) || j.pid <= 0) return false;
+    try {
+      return this.pidMayBeAlive(j.pid);
+    } catch {
+      return true;
+    }
+  }
+
+  private scheduleTeardown(endedJobId: string, usedMirror: boolean): void {
+    // Only a job that ran in the mirror has an engine that may still write through it.
+    const wait = usedMirror ? this.gate.engineGraceMs() : 0;
+    if (wait <= 0) {
+      this.teardownIfIdle(endedJobId);
+      return;
+    }
+    const t = setTimeout(() => this.teardownIfIdle(endedJobId), wait);
+    if (typeof t.unref === "function") t.unref();
   }
 
   get path(): string {
@@ -537,6 +614,18 @@ export class AerenderJobRegistry {
   foreign(jobId: string): ForeignAerenderJob | undefined {
     if (this.jobs.has(jobId)) return undefined;
     return this.foreignJobs().find((f) => f.job.job_id === jobId);
+  }
+
+  /**
+   * The environment aerender is started with (Windows: CEP extensions kept out of its engine). Builds or refreshes the
+   * mirrors each time, which is cheap; never throws. Not isolated: the reason says why and aerender starts as before.
+   */
+  cepIsolation(): IsolationResult {
+    try {
+      return aerenderEnvDeps.prepare({ dataDir: path.dirname(this.rendersDir) });
+    } catch (err) {
+      return { isolated: false, reason: `could not set up the mirror: ${err instanceof Error ? err.message : String(err)}` };
+    }
   }
 
   newJobId(): string {
@@ -617,7 +706,10 @@ export class AerenderJobRegistry {
       }
     }
     // Whatever ended the job (exit, error, cancel, an interrupted mark), the gate learns of it here.
-    if (existing.state === "running" && updated.state !== "running") this.gate.noteEnded(jobId);
+    if (existing.state === "running" && updated.state !== "running") {
+      this.gate.noteEnded(jobId);
+      this.scheduleTeardown(jobId, updated.cep_isolated === true);
+    }
     if (existing.state === "running" && updated.state === "failed" && !updated.cancelled && this.failureSink) {
       try {
         this.failureSink(updated);
@@ -660,6 +752,7 @@ export class AerenderJobRegistry {
             continue;
           }
           this.jobs.set(rec.job_id, { ...rec });
+          if (rec.state === "running") this.inherited.add(rec.job_id);
         }
       }
     } catch {
@@ -743,6 +836,11 @@ export function bindFailureLog(registry: AerenderJobRegistry, log: ((level: stri
   registry.failureLogBoundTo = log;
   // The tool name comes from the job record, so a batch item is not reported as ae_aerender_start.
   registry.failureSink = (rec) => log("err", formatJobFailureLine(rec.launched_by ?? "ae_aerender_start", rec.job_id, rec.error, rec));
+}
+
+/** The panel's stop path: removes the mirror when no job runs. Never creates the registry. */
+export function teardownAerenderMirrorIfIdle(): void {
+  defaultRegistry?.teardownIfIdle();
 }
 
 export function getDefaultAerenderRegistry(): AerenderJobRegistry {
@@ -1211,41 +1309,56 @@ export function resetCepAutostartCache(value: CepAutostartEntry[] | null = null)
 }
 
 /** The job error when every attempt ended because the AfterFX.com engine exited while CEP extensions were starting in it. */
-export function cepEngineExitMessage(afterS: number, cepChildren: number, attempts: number, list: CepAutostartEntry[]): string {
+export function cepEngineExitMessage(afterS: number, cepChildren: number, attempts: number, list: CepAutostartEntry[], iso?: IsolationResult | null): string {
   const others = list.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   let named = "";
   if (others.length > 0) {
     const shown = others.slice(0, 10).map((e) => e.id).join(", ");
     named = ` Auto-starting CEP extensions on this machine: ${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""} (all are in cep_autostart).`;
   }
+  let how: string;
+  let advice: string;
+  if (iso?.isolated === true) {
+    how = `aerender was started with CEP extensions kept out of its engine (cep_isolated: true), and they started in it anyway. `;
+    advice = `The isolation did not hold on this machine. To use aerender, turn off the auto-starting CEP extensions you do not need until it renders.`;
+  } else {
+    const why = iso && !iso.isolated ? ` (cep_isolated: false: ${iso.reason})` : "";
+    how = `aerender was started without keeping CEP extensions out of its engine${why}. `;
+    advice = `On the machine where this was measured (After Effects 26.2.1), a plainly started aerender rendered when 5 or fewer auto-starting CEP extensions started in its engine and failed with 6 or more; no single extension and no pair caused it. Unless ${PLAIN_ENV_VAR} is set, the tool starts aerender so that they do not load; here that was not the case, so turn off the auto-starting CEP extensions you do not need until it renders.`;
+  }
   return (
     `aerender's render engine (AfterFX.com) exited about ${afterS} s after starting, while CEP extensions were starting in it (${cepChildren} CEPHtmlEngine.exe processes), on each of ${attempts} attempts; aerender then waited for it for ever, so each attempt was stopped. ` +
-    `On the machine where this was measured (After Effects 26.2.1), aerender rendered when 5 or fewer auto-starting CEP extensions started in its engine and failed with 6 or more; no single extension and no pair caused it, so it is the number of them together. ` +
+    how +
     `Meanwhile, do not ask the user to press Render: render in After Effects with ae_render_queue_render (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true (After Effects stays free; Media Encoder renders the SAVED project). ` +
-    `To use aerender, turn off the auto-starting CEP extensions you do not need until it renders.${named}`
+    advice +
+    named
   );
 }
 
-/** Auto-starting extensions (ours included) at which aerender's engine exited in every measured run (docs/HANDOVER.md, 2026-11-08). */
+/** Auto-starting extensions (ours included) at which a plainly started aerender's engine exited in every measured run (docs/HANDOVER.md, 2026-11-08). */
 export const CEP_AUTOSTART_LIMIT = 6;
 
 export const AllowManyCepExtensionsSchema = z
   .boolean()
   .optional()
   .describe(
-    `Windows: start aerender although ${CEP_AUTOSTART_LIMIT} or more CEP extensions start by themselves in After Effects on this machine. Default false: the tool refuses up front, because on the machine where this was measured aerender's engine exited during every start with that many (3 attempts, several minutes, then a failure). Pass true only after the user turned some off and it still refuses, or when aerender is known to work on this machine.`
+    `Windows: start aerender although ${CEP_AUTOSTART_LIMIT} or more CEP extensions start by themselves in After Effects on this machine AND the tool could not start it with them kept out of its engine. Normally the tool starts aerender so that CEP extensions do not load in its engine (cep_isolated: true on the job) and this is not needed. When that setup fails or is switched off (${PLAIN_ENV_VAR}=1), the tool refuses up front with that many, because on the machine where this was measured a plainly started aerender's engine exited during every start with that many (3 attempts, several minutes, then a failure). Pass true only after the user turned some off and it still refuses, or when aerender is known to work on this machine.`
   );
 
 /**
- * The refusal, before anything starts, when so many CEP extensions start by themselves that aerender is
- * expected to fail (Windows only; `list` is cepAutostartCached()). Null when aerender may start.
+ * The refusal, before anything starts, when so many CEP extensions start by themselves that a plainly started aerender is
+ * expected to fail AND they could not be kept out of its engine (Windows only; `list` is cepAutostartCached()).
+ * `isolation` is registry.cepIsolation(), asked only when the count makes it matter. Null when aerender may start.
  */
 export function cepAutostartRefusal(
   toolName: string,
   allow: boolean | undefined,
-  list: CepAutostartEntry[] = cepAutostartCached()
-): { ok: false; error: "too_many_cep_extensions"; applied: false; message: string; cep_autostart: CepAutostartEntry[] } | null {
+  list: CepAutostartEntry[] = cepAutostartCached(),
+  isolation?: () => IsolationResult
+): { ok: false; error: "too_many_cep_extensions"; applied: false; message: string; cep_autostart: CepAutostartEntry[]; cep_isolated: false; cep_isolation_reason: string } | null {
   if (allow === true || list.length < CEP_AUTOSTART_LIMIT) return null;
+  const iso: IsolationResult = isolation ? isolation() : { isolated: false, reason: "no isolation was set up" };
+  if (iso.isolated) return null;
   const others = list.filter((e) => !e.id.toLowerCase().startsWith(OWN_CEP_ID_PREFIX));
   const shown = others.slice(0, 10).map((e) => e.id).join(", ");
   return {
@@ -1253,11 +1366,13 @@ export function cepAutostartRefusal(
     error: "too_many_cep_extensions",
     applied: false,
     message:
-      `${toolName} did not start aerender: ${list.length} CEP extensions start by themselves in After Effects on this machine. ` +
-      `On the machine where this was measured (After Effects 26.2.1), aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. ` +
+      `${toolName} did not start aerender: ${list.length} CEP extensions start by themselves in After Effects on this machine, and the tool could not start aerender with them kept out of its engine (${iso.reason}). ` +
+      `On the machine where this was measured (After Effects 26.2.1), a plainly started aerender's engine exited during every start with ${CEP_AUTOSTART_LIMIT} or more and rendered with 5 or fewer; no single extension caused it. ` +
       `Render in After Effects with ae_render_queue_render instead (tell the user first that After Effects will be busy until it ends), or offer Media Encoder: ask the user first, then call ae_render_queue_render with engine "media_encoder" and user_confirmed true. ` +
       `To use aerender, the user turns off auto-starting extensions they do not need${shown ? ` (${shown}${others.length > 10 ? ` and ${others.length - 10} more` : ""})` : ""}; if aerender is known to work here, call again with allow_many_cep_extensions: true.`,
     cep_autostart: list,
+    cep_isolated: false,
+    cep_isolation_reason: iso.reason,
   };
 }
 
@@ -1345,6 +1460,15 @@ interface StartCtl {
   attemptCepMax: number;
   /** One entry per attempt the watchdog stopped: an engine exit (with its numbers) or another cause. */
   stops: Array<{ engineExit: boolean; afterMs: number; cep: number }>;
+  /** What the last spawn was started with (the CEP isolation), null before the first. */
+  iso: IsolationResult | null;
+}
+
+/** The job record fields that say whether aerender was started with CEP extensions kept out of its engine. */
+function isolationFields(iso: IsolationResult | null): Partial<AerenderJobRecord> {
+  if (iso === null) return {};
+  if (!iso.isolated) return { cep_isolated: false, cep_isolation_reason: iso.reason };
+  return { cep_isolated: true, ...(iso.skipped_files.length > 0 ? { cep_isolation_skipped: iso.skipped_files } : {}) };
 }
 
 interface GateBlocker {
@@ -1402,6 +1526,11 @@ export class AerenderStartGate {
   /** Jobs of this process that wait for their start. */
   queuedJobIds(): string[] {
     return this.queue.map((c) => c.jobId);
+  }
+
+  /** How long after a job ends its engine may still be alive (it is ended after ENGINE_EXIT_GRACE_MS); 0 where engines are not watched. */
+  engineGraceMs(): number {
+    return this.opts.engines_known ? ENGINE_EXIT_GRACE_MS + 3000 : 0;
   }
 
   /** Called by the registry when a job leaves "running", however it ended. */
@@ -1577,8 +1706,11 @@ export class AerenderStartGate {
     }
     const stdioConfig: childProcess.StdioOptions = logFd !== null ? ["ignore", logFd, logFd] : "pipe";
     let child: childProcess.ChildProcess;
+    // Rebuilt for every attempt (new or removed folders show up); a failure only means the plain environment.
+    const iso = ctl.p.registry.cepIsolation();
+    ctl.iso = iso;
     try {
-      child = ctl.p.spawn(ctl.p.aerender_path, ctl.cliArgs, { windowsHide: true, detached: true, stdio: stdioConfig });
+      child = ctl.p.spawn(ctl.p.aerender_path, ctl.cliArgs, { windowsHide: true, detached: true, stdio: stdioConfig, ...(iso.isolated ? { env: iso.env } : {}) });
     } finally {
       if (logFd !== null) {
         try {
@@ -1743,7 +1875,15 @@ export class AerenderStartGate {
       ctl.engineSeen = true;
       let cep = 0;
       for (const e of own) cep += typeof e.cep_children === "number" ? e.cep_children : 0;
-      if (cep > ctl.attemptCepMax) ctl.attemptCepMax = cep;
+      if (cep > ctl.attemptCepMax) {
+        ctl.attemptCepMax = cep;
+        if (ctl.iso?.isolated === true) {
+          this.registry.update(ctl.jobId, {
+            cep_children_max: cep,
+            cep_isolation_warning: `aerender was started with CEP extensions kept out of its engine, and the engine still started ${cep} CEPHtmlEngine.exe process(es). The isolation did not hold on this machine.`,
+          });
+        }
+      }
       this.armPoll(ctl, att);
       return;
     }
@@ -1953,7 +2093,7 @@ export class AerenderStartGate {
     for (const st of ctl.stops) if (st.cep > cepMaxAll) cepMaxAll = st.cep;
     const lastStop = ctl.stops[ctl.stops.length - 1];
     if (allEngineExits && lastStop) {
-      const cepMessage = cepEngineExitMessage(Math.round(lastStop.afterMs / 1000), cepMaxAll, attempts, cepAutostartCached());
+      const cepMessage = cepEngineExitMessage(Math.round(lastStop.afterMs / 1000), cepMaxAll, attempts, cepAutostartCached(), ctl.iso);
       this.note(ctl, `AERENDER WATCHDOG: ${cepMessage}`);
       this.registry.update(ctl.jobId, {
         state: "failed",
@@ -2094,6 +2234,7 @@ export class AerenderStartGate {
       phase: "spawned",
       queued_reason: undefined,
       start_attempts: ctl.attempt,
+      ...isolationFields(ctl.iso),
       ...(first ? { started_at: new Date().toISOString() } : {}),
     });
     this.attach(ctl, child);
@@ -2129,12 +2270,13 @@ export class AerenderStartGate {
       engineSeen: false,
       attemptCepMax: 0,
       stops: [],
+      iso: null,
     };
     const blocker: GateBlocker | null = this.queue.length === 0 ? this.blocker() : { text: "waiting for earlier queued aerender jobs" };
     if (blocker === null) {
       const child = this.spawnProcess(ctl);
       const registered = this.registry.register(
-        { ...record, pid: typeof child.pid === "number" ? child.pid : null, phase: "spawned", start_attempts: ctl.attempt },
+        { ...record, ...isolationFields(ctl.iso), pid: typeof child.pid === "number" ? child.pid : null, phase: "spawned", start_attempts: ctl.attempt },
         child
       );
       this.ctls.set(jobId, ctl);
@@ -2551,6 +2693,7 @@ export function createAerenderTools(
         "Start gate: only one aerender job of this server runs at a time, a new one starts at least 20 s after the last one exited, and not while an AfterFX.com engine of an earlier job of this server is still alive (so a new aerender does not start while the last one's engine is still shutting down). An engine still alive 10 s after its own aerender exited is ended, since aerender often leaves it idle.A job that has to wait is not refused: it returns state \"running\" with phase \"queued\" (pid null, queued_reason says why) and starts by itself on a Node timer, without holding the After Effects queue; ae_aerender_status shows phase and start_attempts. If an earlier job's engine is still alive 120 s after the job began to wait for it, the queued job fails and names that process, which is not touched (an engine of a job that is still running never fails the wait). " +
         "Startup watchdog: a job whose log shows no render PROGRESS line (any PROGRESS line other than aerender's \"Launching After Effects...\") 45 s after its aerender was spawned is looked at: the CPU time of its own AfterFX.com engine (the process whose parent is that aerender) is sampled twice, 10 s apart. Only a job whose engine is gone or idle in both samples is stopped (that aerender and that engine, nothing else; never AfterFX.exe or another engine) and started again, at most twice; after the third attempt it is failed with an error that says what happened. An engine that is working (a big project opening slowly) is never stopped, however long it takes, and when the process list cannot be read the job keeps waiting. A job that shows render progress is not touched by it; with log_level \"errors\" (no PROGRESS lines to read) the start watchdog is off. After the start every job gets a slow check once a minute: if its engine has been gone for 5 minutes while aerender neither exits nor writes to its log, the job is failed, so a dead engine cannot hold the only slot for ever. " +
         "Before the spawn it checks the project's image sequences for missing frames and reads the GPU: the result may hold `sequence_check` (a warning in `warnings`, the render still starts; `sequence_check: \"block\"` refuses (also when the check could not finish), \"off\" skips) and `resource_warnings` (GPU nearly full, or another app such as Cinema 4D running). If `resource_warnings` is present, tell the user before continuing. " +
+        "Windows: aerender is started so that CEP extensions do not load in its engine (a mirror of the Common Files and profile folders with an empty Adobe\\CEP\\extensions, built under aerender-mirror in the data folder; nothing outside it is changed; the job shows cep_isolated). Without that, a plainly started aerender's engine exits when 6 or more CEP extensions auto-start. The tool refuses up front (too_many_cep_extensions) with 6 or more only when that setup failed or is switched off (CHROMA_AE_MCP_AERENDER_PLAIN_ENV=1); allow_many_cep_extensions overrides the refusal. " +
         "If aerender fails to start (\"never started rendering\") or the project cannot be saved, use `ae_render_queue_render` instead (After Effects' own render of the queued Render Queue items; it keeps AE busy, so tell the user first), or offer Media Encoder after asking the user (`engine: \"media_encoder\"`, `user_confirmed: true`; AE stays free, the SAVED project is rendered). Never ask the user to press Render. " +
         AGENT_SAFETY_GUIDANCE,
       schema: AeAerenderStartSchema,
@@ -2559,7 +2702,7 @@ export function createAerenderTools(
         const opId = ctx.bridge.newOpId();
         const registry = getRegistry();
         bindFailureLog(registry, ctx.log);
-        const cepRefusal = cepAutostartRefusal("ae_aerender_start", args.allow_many_cep_extensions);
+        const cepRefusal = cepAutostartRefusal("ae_aerender_start", args.allow_many_cep_extensions, undefined, () => registry.cepIsolation());
         if (cepRefusal) return cepRefusal;
         const fromQueue = args.rq_index !== undefined || args.whole_queue === true;
         // AE names the file after the template's format (render-formats.ts): fit the path to it when the template was measured.
@@ -2778,6 +2921,8 @@ export function createAerenderTools(
                 ...(seq.check ? { sequence_check: seq.check } : {}),
                 ...(resourceWarnings.length > 0 ? { resource_warnings: resourceWarnings } : {}),
                 ...(preflight ? { preflight } : {}),
+                ...(initialRecord.cep_isolated !== undefined ? { cep_isolated: initialRecord.cep_isolated } : {}),
+                ...(initialRecord.cep_isolation_reason ? { cep_isolation_reason: initialRecord.cep_isolation_reason } : {}),
               };
               };
               return { pendingSequence: true as const, prep, launch };
@@ -2859,6 +3004,11 @@ export function createAerenderTools(
           ...(job.engine_exit_after_ms !== undefined ? { engine_exit_after_ms: job.engine_exit_after_ms } : {}),
           ...(job.cep_children_max !== undefined ? { cep_children_max: job.cep_children_max } : {}),
           ...(job.cep_autostart ? { cep_autostart: job.cep_autostart } : {}),
+          ...(job.cep_isolated !== undefined ? { cep_isolated: job.cep_isolated } : {}),
+          ...(job.cep_isolation_reason ? { cep_isolation_reason: job.cep_isolation_reason } : {}),
+          ...(job.cep_isolation_skipped ? { cep_isolation_skipped: job.cep_isolation_skipped } : {}),
+          ...(job.cep_isolation_left ? { cep_isolation_left: job.cep_isolation_left, cep_isolation_left_note: job.cep_isolation_left_note } : {}),
+          ...(job.cep_isolation_warning ? { cep_isolation_warning: job.cep_isolation_warning } : {}),
           ...(job.error ? { error: job.error } : {}),
           ...(job.rq_index !== undefined ? { rq_index: job.rq_index } : {}),
           ...(job.item_comp_id !== undefined ? { item_comp_id: job.item_comp_id } : {}),

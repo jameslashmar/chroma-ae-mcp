@@ -4,6 +4,7 @@ import { resourceDeps } from "../src/system-resources.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { aerenderEnvDeps } from "../src/aerender-env.js";
 import { resetCepAutostartCache } from "../src/tools/ext/aerender.js";
 import { forgetCatalogs, renderFormatsDeps } from "../src/tools/ext/render-formats.js";
 import { frameCaptureDeps, pngWaitDeps, resetUnwrittenFrame } from "../src/tools/render.js";
@@ -34,3 +35,7 @@ beforeEach(() => forgetCatalogs());
 
 // A frame one test left unwritten must not hold the frame renders of the next (production holds them 2 minutes).
 beforeEach(() => resetUnwrittenFrame());
+
+// No test builds aerender's mirror folders from this machine's profile or Common Files: the default setup finds nothing to isolate. A test of aerender-env.ts or of isolation sets deps.prepare itself.
+aerenderEnvDeps.prepare = () => ({ isolated: false, reason: "disabled in tests" });
+aerenderEnvDeps.teardown = () => ({ left: [] });

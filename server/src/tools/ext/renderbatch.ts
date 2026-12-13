@@ -1739,7 +1739,7 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         ctx.quarantine.assertClear();
         // Items launch jobs on this registry from a background runner: a failed one needs its [ERR] line (under ae_render_batch).
         bindFailureLog(getRegistry(), ctx.log);
-        const cepRefusal = cepAutostartRefusal("ae_render_batch", args.allow_many_cep_extensions);
+        const cepRefusal = cepAutostartRefusal("ae_render_batch", args.allow_many_cep_extensions, undefined, () => getRegistry().cepIsolation());
         if (cepRefusal) return cepRefusal;
         const opId = ctx.bridge.newOpId();
         const job = normaliseJob(args);
@@ -2008,7 +2008,7 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
       handler: async (args: AeRenderBatchResumeArgs, ctx: ToolContext) => {
         ctx.quarantine.assertClear();
         bindFailureLog(getRegistry(), ctx.log);
-        const cepRefusal = cepAutostartRefusal("ae_render_batch_resume", args.allow_many_cep_extensions);
+        const cepRefusal = cepAutostartRefusal("ae_render_batch_resume", args.allow_many_cep_extensions, undefined, () => getRegistry().cepIsolation());
         if (cepRefusal) return cepRefusal;
         const opId = ctx.bridge.newOpId();
         const store = getStore();
