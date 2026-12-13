@@ -298,6 +298,8 @@ interface RigOptions {
   noWait?: boolean;
   /** The fleet's clock (deps.now). */
   now?: () => number;
+  /** deps.endLeftoverEngines (none by default). */
+  endLeftoverEngines?: (port: number, fromMs: number, toMs: number) => unknown;
 }
 
 const TIMING = {
@@ -346,6 +348,7 @@ class Rig {
     };
     if (o.portFree) deps.portFree = o.portFree;
     if (o.now) deps.now = o.now;
+    if (o.endLeftoverEngines) deps.endLeftoverEngines = o.endLeftoverEngines;
     this.fleet = new Fleet({ frontPort: this.frontPort, instancePorts: this.ports, deps, timing: { ...TIMING, ...(o.timing || {}) } });
   }
 
@@ -2494,5 +2497,75 @@ describe("fleet review: the restart notice follows what the session ran, not whe
     await legacyCall(rig, b, "ae_fleet", { action: "use", port: p2 });
     await killAndRestart(rig, p2);
     expect(servedPort(await legacyCall(rig, b, "ae_status"))).toBe(p2);
+  });
+});
+
+describe("fleet: engines that aerender jobs left, once an instance exits", () => {
+  type Sweep = { port: number; fromMs: number; toMs: number };
+  function recorder(result: (s: Sweep) => unknown = () => ({ ended: [], problem: null })) {
+    const sweeps: Sweep[] = [];
+    const fn = (port: number, fromMs: number, toMs: number) => {
+      const s = { port, fromMs, toMs };
+      sweeps.push(s);
+      return result(s);
+    };
+    return { sweeps, fn };
+  }
+
+  it("a stop sweeps every instance for the time its After Effects ran, and waits for the sweep before it ends", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const rec = recorder(async (s) => {
+      await held;
+      return { ended: [{ pid: 4242, job_id: "job_" + s.port }], problem: null };
+    });
+    const rig = await makeRig({ endLeftoverEngines: rec.fn });
+    const started = new Map(rig.ports.map((p) => [p, rig.inst(p).startedAt as number]));
+    let stopped = false;
+    const stopping = rig.fleet.stop("test").then(() => (stopped = true));
+    await until(() => rec.sweeps.length === 2, 4000, "both instances swept");
+    await sleep(50);
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    for (const s of rec.sweeps) {
+      expect(s.fromMs).toBe(started.get(s.port));
+      expect(s.toMs).toBeGreaterThanOrEqual(s.fromMs);
+    }
+    expect(rec.sweeps.map((s) => s.port).sort()).toEqual([...rig.ports].sort());
+    const ended = rig.logs.findIndex((l) => l.includes("ended AfterFX.com engine pid 4242, which aerender job job_" + rig.ports[0] + " left running"));
+    expect(ended).toBeGreaterThanOrEqual(0);
+    expect(rig.logs.findIndex((l) => l.includes("Fleet stopped"))).toBeGreaterThan(ended);
+  });
+
+  it("a restart sweeps the After Effects that exited, not the one that replaces it", async () => {
+    const rec = recorder();
+    const rig = await makeRig({ count: 1, endLeftoverEngines: rec.fn });
+    const [p1] = rig.ports;
+    const firstStart = rig.inst(p1).startedAt as number;
+    const r = await rig.fleet.restartInstance(rig.inst(p1));
+    expect(r.ok).toBe(true);
+    expect(rec.sweeps).toHaveLength(1);
+    expect(rec.sweeps[0]).toMatchObject({ port: p1, fromMs: firstStart });
+    expect(rec.sweeps[0].toMs).toBeLessThanOrEqual(rig.inst(p1).startedAt);
+  });
+
+  it("a crash sweeps too, and the instance still restarts", async () => {
+    const rec = recorder();
+    const rig = await makeRig({ count: 1, endLeftoverEngines: rec.fn });
+    const [p1] = rig.ports;
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "restarted");
+    expect(rec.sweeps.map((s) => s.port)).toEqual([p1]);
+  });
+
+  it("a sweep that fails or reports a problem is logged, and the stop still completes", async () => {
+    const rig = await makeRig({
+      endLeftoverEngines: (port: number) => (port === rig.ports[0] ? Promise.reject(new Error("boom")) : { ended: [], problem: "could not read the process list" }),
+    });
+    await rig.fleet.stop("test");
+    expect(rig.logs.some((l) => l.includes("Port " + rig.ports[0] + ": looking for AfterFX.com engines its aerender jobs left failed: boom"))).toBe(true);
+    expect(rig.logs.some((l) => l.includes("Port " + rig.ports[1] + ": could not read the process list"))).toBe(true);
+    expect(rig.logs.some((l) => l.includes("Fleet stopped"))).toBe(true);
   });
 });

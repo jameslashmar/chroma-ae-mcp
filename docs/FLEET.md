@@ -41,6 +41,15 @@ The fleet runs in the foreground. It prints when each instance is ready, about 1
 
 Either way, the fleet stops every After Effects it started, with their CEP engines, and nothing else. If the fleet itself is ended (from Task Manager, say), Windows ends the After Effects it started too.
 
+aerender often exits and leaves its render engine (`AfterFX.com`, about 3 GB) running idle. The hidden After Effects ends that engine 10 s later, but a stop or a restart within those 10 s would leave it running: its aerender has gone, so it is no longer part of the After Effects being stopped. So whenever a hidden After Effects exits (a stop, `ae_fleet` `restart` or a crash), the fleet ends the engines that its aerender jobs left. An engine counts only when all of these hold:
+
+- its parent was the aerender of one of that instance's jobs, and that aerender is no longer running;
+- the job started while that After Effects ran;
+- the engine's command line names the job's project;
+- the engine started after the job did.
+
+A stop waits for this before the fleet exits; the console says which engine it ended. A fleet ended from Task Manager cannot do it.
+
 Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
 
 - `--stop` lists the instances that are rendering, have unsaved changes, or could not answer, and stops nothing. `--stop --force` stops them anyway: the render and the unsaved work are lost.

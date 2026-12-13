@@ -27,7 +27,8 @@
 //   gone), then carries on with the new process.
 // - fleet.json in the data folder says what runs (ports, pids, state; never the token). It is
 //   removed on exit. Ctrl+C, SIGTERM or --stop ends every After Effects it started, by its own
-//   process handle, and nothing else.
+//   process handle, and nothing else, apart from the AfterFX.com engines their aerender jobs left
+//   running: once an instance exits, those are ended too (leftoverEngines says which count).
 // - What a stop or a restart would lose is asked first. ae_fleet restart refuses without force while a render runs,
 //   a call runs, or the project has unsaved changes (or the instance cannot say). A render is After Effects' own
 //   (ae_render_queue_render, the service's renderLock) or a background aerender job of that instance's service
@@ -528,7 +529,13 @@ class Fleet {
     this.frontPort = opts.frontPort;
     // identity: { startMs, id } of this fleet process, written to fleet.json so a later reader can tell this process
     // from another one that holds the same pid after a reboot or a crash.
-    this.deps = Object.assign({ log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null, identity: null }, opts.deps || {});
+    // endLeftoverEngines(port, fromMs, toMs): see leftoverEngineSweeper; null (tests, by default) looks for none.
+    this.deps = Object.assign(
+      { log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null, identity: null, endLeftoverEngines: null },
+      opts.deps || {}
+    );
+    /** Engine sweeps still running after an instance exited (sweepEngines); stop() waits for them. */
+    this.sweeps = new Set();
     this.timing = Object.assign(
       {
         healthEveryMs: HEALTH_EVERY_MS,
@@ -708,6 +715,8 @@ class Fleet {
     const pid = inst.pid;
     inst.pid = null;
     inst.exitedAt = this.deps.now();
+    // Before a restart below sets a new start time: the window is the After Effects that just exited.
+    if (pid !== null) this.sweepEngines(inst.port, inst.startedAt, inst.exitedAt);
     inst.lastExit = { at: inst.exitedAt, code: info.code === undefined ? null : info.code, signal: info.signal || null };
     inst.busy = false;
     inst.rendering = false;
@@ -871,6 +880,31 @@ class Fleet {
     return Number.isFinite(at) && inst.startedAt !== null && at < inst.startedAt;
   }
 
+  /**
+   * After an instance's After Effects exited (a stop, a restart or a crash): ends the AfterFX.com engines that its
+   * aerender jobs left running, which taskkill /T cannot reach (leftoverEngines says why and which). fromMs..toMs is
+   * when that After Effects ran. stop() waits for the sweep.
+   */
+  sweepEngines(port, fromMs, toMs) {
+    const sweep = this.deps.endLeftoverEngines;
+    if (typeof sweep !== "function" || typeof fromMs !== "number" || typeof toMs !== "number") return;
+    const p = Promise.resolve()
+      .then(() => sweep(port, fromMs, toMs))
+      .then(
+        (r) => {
+          for (const e of (r && Array.isArray(r.ended) && r.ended) || []) {
+            this.log("Port " + port + ": ended AfterFX.com engine pid " + e.pid + ", which aerender job " + e.job_id + " left running");
+          }
+          if (r && r.problem) this.log("Port " + port + ": " + r.problem);
+        },
+        (err) => this.log("Port " + port + ": looking for AfterFX.com engines its aerender jobs left failed: " + (err && err.message ? err.message : String(err)))
+      )
+      .then(() => {
+        this.sweeps.delete(p);
+      });
+    this.sweeps.add(p);
+  }
+
   killChild(inst) {
     const child = inst.child;
     if (!child) return;
@@ -910,6 +944,8 @@ class Fleet {
     }
     await Promise.all(Array.from(this.instances.values()).map((inst) => this.waitExit(inst, 15000)));
     for (const inst of this.instances.values()) inst.state = "stopped";
+    // Engines that aerender jobs left are ended before the fleet exits: nothing else would end them.
+    if (this.sweeps.size) await Promise.all(Array.from(this.sweeps));
     // Their CEP engines exit by themselves once After Effects is gone; say so if one lingers.
     if (this.deps.processAlive && services.length) {
       await this.waitFor(() => services.every((pid) => !this.deps.processAlive(pid)), 10000);
@@ -1915,6 +1951,142 @@ function processStartMs(pid) {
   }
 }
 
+/** How much earlier than its job's recorded start an engine may have been created (clock rounding). */
+const ENGINE_START_SLACK_MS = 2000;
+
+/** A path for comparing, as a command line may write it (doubled backslashes). The same as normPath in aerender.ts. */
+function normPath(s) {
+  return String(s).toLowerCase().split("\\\\").join("/").split("\\").join("/");
+}
+
+/** The job records with an aerender pid and a project that started from fromMs to toMs. */
+function jobsInWindow(jobs, fromMs, toMs) {
+  return (Array.isArray(jobs) ? jobs : []).filter((j) => {
+    if (!isPlainObject(j) || typeof j.pid !== "number" || j.pid <= 0) return false;
+    if (typeof j.project_path !== "string" || j.project_path === "") return false;
+    const at = typeof j.started_at === "string" ? Date.parse(j.started_at) : NaN;
+    return Number.isFinite(at) && at >= fromMs && at <= toMs;
+  });
+}
+
+/**
+ * Which AfterFX.com engines the aerender jobs of one instance left running. aerender often exits and leaves its engine
+ * idle (about 3 GB). The instance's service ends such an engine 10 s later (ENGINE_EXIT_GRACE_MS in
+ * server/src/tools/ext/aerender.ts), but a stop or a restart within those 10 s ends the service first, and taskkill /T
+ * misses the engine: its aerender has exited, so it is no longer in After Effects' process tree. Left running, it also
+ * holds up the restarted instance's next aerender job, which waits 120 s for it and then fails.
+ *
+ * An engine is the instance's only when all of these hold: its parent pid is the aerender pid of one of the instance's
+ * jobs that started while that After Effects ran (fromMs to toMs); that aerender is not running any more (parentAlive
+ * false: no aerender.exe created before the engine holds the pid); its command line names the job's project; and it
+ * was created after the job started. Pure, for tests.
+ *   jobs: the records in the instance's renders/jobs.json.
+ *   engines: [{ pid, ppid, createdMs, parentAlive, command }], as listEngineProcesses reads them.
+ * Returns [{ pid, job_id }].
+ */
+function leftoverEngines(jobs, engines, fromMs, toMs) {
+  const mine = jobsInWindow(jobs, fromMs, toMs);
+  const out = [];
+  for (const e of Array.isArray(engines) ? engines : []) {
+    if (!isPlainObject(e) || e.parentAlive !== false || typeof e.pid !== "number" || e.pid <= 0) continue;
+    for (const j of mine) {
+      if (j.pid !== e.ppid) continue;
+      if (typeof e.createdMs !== "number" || e.createdMs < Date.parse(j.started_at) - ENGINE_START_SLACK_MS) continue;
+      if (!normPath(e.command || "").includes(normPath(j.project_path))) continue;
+      out.push({ pid: e.pid, job_id: String(j.job_id || "") });
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Every AfterFX.com process as { pid, ppid, createdMs, parentAlive, command }, or null when the list cannot be read.
+ * parentAlive: an aerender.exe created before the engine still holds its parent pid. Windows PowerShell 5.1, as
+ * processStartMs; asynchronous, so the front door keeps answering meanwhile.
+ */
+function listEngineProcesses() {
+  const script =
+    "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $t=[char]9; " +
+    "foreach($x in @(Get-CimInstance Win32_Process -Filter \"Name='AfterFX.com'\")){ " +
+    "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $x.ParentProcessId); $a=0; " +
+    "if($p -and $p.Name -eq 'aerender.exe' -and $p.CreationDate -le $x.CreationDate){ $a=1 }; " +
+    "'E' + $t + $x.ProcessId + $t + $x.ParentProcessId + $t + ([DateTimeOffset]$x.CreationDate).ToUnixTimeMilliseconds() + $t + $a + $t + $x.CommandLine }; " +
+    "'END'";
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const ps = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return new Promise((resolve) => {
+    childProcess.execFile(
+      ps,
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      { encoding: "utf8", windowsHide: true, timeout: 15000 },
+      (err, stdout) => resolve(err ? null : parseEngineList(stdout))
+    );
+  });
+}
+
+/** listEngineProcesses' output; null unless it ran to its END line. */
+function parseEngineList(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  if (!lines.some((l) => l.trim() === "END")) return null;
+  const out = [];
+  for (const l of lines) {
+    const f = l.split("\t");
+    if (f[0] !== "E" || f.length < 6) continue;
+    const pid = parseInt(f[1], 10);
+    const ppid = parseInt(f[2], 10);
+    const createdMs = parseInt(f[3], 10);
+    if (!Number.isFinite(pid) || !Number.isFinite(ppid)) continue;
+    out.push({ pid, ppid, createdMs: Number.isFinite(createdMs) ? createdMs : null, parentAlive: f[4] !== "0", command: f.slice(5).join("\t") });
+  }
+  return out;
+}
+
+/** Ends a process and its children (taskkill /T /F). Resolves true when taskkill reports success. */
+function killPidTree(pid) {
+  const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+  return new Promise((resolve) => {
+    childProcess.execFile(taskkill, ["/T", "/F", "/PID", String(Number(pid))], { windowsHide: true, timeout: 15000 }, (err) => resolve(!err));
+  });
+}
+
+/** The job records of a renders/jobs.json, or [] when it is missing or unreadable. */
+function readJobsFile(file) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && Array.isArray(parsed.jobs) ? parsed.jobs : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/**
+ * The Fleet's deps.endLeftoverEngines for the data folder `dir`: (port, fromMs, toMs) ends the engines that
+ * leftoverEngines picks from instances/<port>/renders/jobs.json (the instance's runtime folder, INSTANCES_DIR in
+ * server/src/instance.ts) and resolves to { ended: [{ pid, job_id }], problem }. The process list is read only when a
+ * job started in the window. Never rejects. deps (tests): { readJobs, listEngines, kill }.
+ */
+function leftoverEngineSweeper(dir, deps) {
+  const d = Object.assign({ readJobs: readJobsFile, listEngines: listEngineProcesses, kill: killPidTree }, deps || {});
+  return async (port, fromMs, toMs) => {
+    try {
+      const jobs = d.readJobs(path.join(dir, "instances", String(port), "renders", "jobs.json"));
+      if (jobsInWindow(jobs, fromMs, toMs).length === 0) return { ended: [], problem: null };
+      const engines = await d.listEngines();
+      if (!engines) return { ended: [], problem: "could not read the process list, so AfterFX.com engines its aerender jobs may have left running were not looked for" };
+      const ended = [];
+      const failed = [];
+      for (const f of leftoverEngines(jobs, engines, fromMs, toMs)) {
+        if (await d.kill(f.pid)) ended.push(f);
+        else failed.push(f.pid);
+      }
+      return { ended, problem: failed.length ? "could not end AfterFX.com engine pid " + failed.join(", ") + " left by its aerender jobs" : null };
+    } catch (e) {
+      return { ended: [], problem: "looking for AfterFX.com engines its aerender jobs left failed: " + (e && e.message ? e.message : String(e)) };
+    }
+  };
+}
+
 /** How far a recorded process start may differ from the one read now (clock rounding, not another process). */
 const START_MATCH_MS = 1000;
 /** After Effects is created just after the fleet records its start; a process created much later than that is not it. */
@@ -2124,6 +2296,7 @@ async function main(argv, x) {
       log: out,
       statusPath,
       processAlive,
+      endLeftoverEngines: leftoverEngineSweeper(dir),
       identity,
       aePath: ae.path,
       aeLabel: ae.label,
@@ -2190,7 +2363,11 @@ module.exports = {
   fleetFileState,
   instancePortsFor,
   launcherFor,
+  leftoverEngines,
+  leftoverEngineSweeper,
+  listEngineProcesses,
   makeInterruptHandler,
+  parseEngineList,
   stopRemote,
   parseArgs,
   platformError,
