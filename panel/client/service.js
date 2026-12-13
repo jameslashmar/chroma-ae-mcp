@@ -630,19 +630,21 @@
     return tokenMatches(candidate);
   }
 
-  // The proof a service gives for a /health challenge: HMAC-SHA256 of the challenge under its token, so a port holder
-  // shows it holds the token without anyone sending it. Null when no token is loaded.
+  // The proof a service gives for a /health challenge: HMAC-SHA256, under its token, of the challenge and the port the
+  // challenge arrived on, so a port holder shows it holds the token without anyone sending it. The port is part of it
+  // so a proof cannot be relayed: a program on another port that forwards the challenge to a real service gets a proof
+  // for that service's port, and the prober checks against the port it dialled. Null when no token is loaded.
   function isHealthChallenge(v) {
     return typeof v === "string" && /^[0-9a-f]{32,128}$/.test(v);
   }
 
-  function healthProof(challenge) {
-    if (!sessionToken) return null;
-    return crypto.createHmac("sha256", sessionToken).update("chroma-ae-mcp health proof v1:" + challenge).digest("hex");
+  function healthProof(challenge, port) {
+    if (!sessionToken || typeof port !== "number" || !(port > 0)) return null;
+    return crypto.createHmac("sha256", sessionToken).update("chroma-ae-mcp health proof v2:" + port + ":" + challenge).digest("hex");
   }
 
-  function proofMatches(challenge, proof) {
-    var want = healthProof(challenge);
+  function proofMatches(challenge, port, proof) {
+    var want = healthProof(challenge, port);
     if (!want || typeof proof !== "string" || proof.length !== want.length) return false;
     try {
       return crypto.timingSafeEqual(Buffer.from(proof, "utf8"), Buffer.from(want, "utf8"));
@@ -789,7 +791,8 @@
       if (req.method === "GET" && (req.url || "").split("?")[0] === "/health" && isHealthChallenge(challenge)) {
         // A service that shares the token file takes up a token another service regenerated, as for a bearer.
         if (nextFreeOn) adoptTokenFromFile();
-        var proof = healthProof(challenge);
+        // The port this request arrived on, never one the caller names (Host is the caller's to set).
+        var proof = healthProof(challenge, req.socket ? req.socket.localPort : null);
         sendJson(res, 401, {
           ok: false,
           startedBy: "service",
@@ -1135,7 +1138,7 @@
     var challenge = crypto.randomBytes(16).toString("hex");
     healthRequest(port, { "X-Chroma-Health-Challenge": challenge }, function (status, body, failed) {
       if (failed || isShuttingDown) return cb(status, body, failed);
-      var proven = status === 401 && body && typeof body === "object" && proofMatches(challenge, body.proof);
+      var proven = status === 401 && body && typeof body === "object" && proofMatches(challenge, port, body.proof);
       if (!proven) return cb(status, body, false);
       healthRequest(port, { Authorization: "Bearer " + sessionToken }, cb);
     });

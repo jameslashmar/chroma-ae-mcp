@@ -384,6 +384,44 @@ describe("service: next free port (opt-in)", () => {
     expect(readFile(path.join(portDir(base + 1), "service.log"))).toContain(`Port ${base} is in use by another program; using ${base + 1}`);
   });
 
+  // Review of #49's additions: the health proof once covered only the challenge, so a program on a candidate port
+  // could forward the challenge to the real service on another port and hand its proof back, and was then sent the
+  // token. The proof now covers the port the challenge arrived on, and the prober checks it against the port it dialled.
+  it("a program that relays the health challenge to the real service is never sent the token", async () => {
+    writeConfig({ next_free_port: true });
+    const a = boot({ aePid: 6001 });
+    await a.ready;
+    await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+    const seen: Array<Record<string, unknown>> = [];
+    await block(base + 1, (req, res) => {
+      seen.push({ ...req.headers });
+      const fwd = http.request(
+        { hostname: "127.0.0.1", port: base, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${base}` } },
+        (up) => {
+          res.writeHead(up.statusCode ?? 502, up.headers);
+          up.pipe(res);
+        }
+      );
+      fwd.on("error", () => res.end());
+      req.pipe(fwd);
+    });
+    // An unproven 401 is a holder like a service with another token: 3 tries 5 s apart, then the next port.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const b = boot({ aePid: 6002, version: "25.2", hostPath: AE2025 });
+    await b.ready;
+    for (let round = 0; round < 4 && !fs.existsSync(path.join(portDir(base + 2), "owner.json")); round++) {
+      await spin(1500, () => false);
+      vi.advanceTimersByTime(5001);
+    }
+    await spin(4000, () => fs.existsSync(path.join(portDir(base + 2), "owner.json")));
+    vi.useRealTimers();
+    expect(fs.existsSync(path.join(portDir(base + 2), "owner.json"))).toBe(true);
+    // The relay got the challenge (so the real service was asked through it) but never a token.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.some((h) => typeof h["x-chroma-health-challenge"] === "string")).toBe(true);
+    expect(seen.some((h) => h.authorization !== undefined)).toBe(false);
+  });
+
   it("a holder that never answers is given 3 tries, then the next port is taken", async () => {
     writeConfig({ next_free_port: true });
     await block(base); // accepts, never answers
