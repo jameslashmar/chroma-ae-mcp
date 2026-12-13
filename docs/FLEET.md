@@ -48,7 +48,7 @@ aerender often exits and leaves its render engine (`AfterFX.com`, about 3 GB) ru
 - the engine's command line names the job's project;
 - the engine started after the job did.
 
-A stop waits for this before the fleet exits; the console says which engine it ended. After a crash, aerender can go on rendering with no After Effects behind it. The fleet then looks again every 30 s and ends that engine once aerender finishes, and a stop takes one last look. A fleet ended from Task Manager cannot do any of this.
+A stop waits for this before the fleet exits; the console says which engine it ended. After a crash, aerender can go on rendering with no After Effects behind it. The fleet then looks again every 30 s and ends that engine once aerender finishes, and a stop takes one last look. When that After Effects exited, the fleet also removes the instance's `aerender-mirror` folder, which its service could not remove because it was ended first. It does so after the engine sweep, never while an aerender job of that instance is still running or a newer After Effects runs on the same port, and a stop waits for it; a folder that cannot be removed is named in one console line. A fleet ended from Task Manager cannot do any of this.
 
 Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch, including the seconds between two items of a batch and a job started before the panel's service last reloaded) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
 

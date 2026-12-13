@@ -25,7 +25,7 @@ import { adoptStoppedQuarantine, defaultDataDir, QuarantineStore } from "./quara
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
 import { shutdownSegment } from "./segment/worker.js";
-import { configureAerenderStore, peerJobsReader, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
+import { configureAerenderStore, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
 import { otherFolders } from "./instances.js";
 import { SettingsStore } from "./settings.js";
 import type { BackgroundRender } from "./tools/ext/aerender.js";
@@ -33,7 +33,7 @@ import { runningBackgroundRenders } from "./tools/ext/renderbatch.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
 import type { CepBridge, ToolContext } from "./tools/common.js";
 
-export { handleRpc, PanelHost, type JsonRpcResponse, type PanelEvalScriptFn };
+export { handleRpc, PanelHost, removeIdleAerenderMirror, type JsonRpcResponse, type PanelEvalScriptFn };
 
 export interface CreatePanelMcpOptions {
   evalScript: PanelEvalScriptFn;
@@ -170,6 +170,9 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   );
   // This service's aerender jobs (and the render batches beside them) live in its own folder; the peers' are read, never written.
   configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
+  // A mirror an earlier run left (it was ended while a job ran) goes now, not at the first aerender call. Only with an
+  // explicit data folder (the panel always gives one), so a bare call never reaches into the default folder.
+  if (opts.dataDir !== undefined) removeIdleAerenderMirror(runtimeDir);
   // Uncertain writes left by a service that is gone move here, so they are not forgotten.
   try {
     adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));

@@ -1,5 +1,5 @@
 import { powershellExe } from "../../win-exe.js";
-import { aerenderEnvDeps, PLAIN_ENV_VAR, type IsolationResult } from "../../aerender-env.js";
+import { aerenderEnvDeps, PLAIN_ENV_VAR, type IsolationResult, type TeardownResult } from "../../aerender-env.js";
 import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -544,23 +544,24 @@ export class AerenderJobRegistry {
   /** When an inherited record's process was last found alive (ms), so /health asks the OS at most every few seconds. */
   private readonly inheritedSeenAlive = new Map<string, number>();
 
-  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean) {
+  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean, teardownAtStart: boolean = true) {
     this.filePath = filePath;
     if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
     this.gate = new AerenderStartGate(this, gate);
     this.loadFromDisk();
     // A mirror left by a crash: removed now when no job of an earlier run could still be using it.
-    this.teardownIfIdle();
+    if (teardownAtStart) this.teardownIfIdle();
   }
 
   /**
    * Removes the CEP mirror (aerender-env.ts) when no job is running or queued, since jobs share it. After a job ends the
    * removal waits until its engine is gone too, because the engine writes its preferences through the mirror while it quits.
    * Build and teardown are synchronous, so a job that starts meanwhile gets a complete mirror.
+   * Returns what the teardown left, or null when a job holds the mirror (or the teardown could not run).
    */
-  teardownIfIdle(endedJobId?: string): void {
+  teardownIfIdle(endedJobId?: string): TeardownResult | null {
     try {
-      if (this.list().some((j) => this.holdsMirror(j))) return;
+      if (this.list().some((j) => this.holdsMirror(j))) return null;
       const res = aerenderEnvDeps.teardown({ dataDir: path.dirname(this.rendersDir) });
       if (res.left.length > 0 && endedJobId && this.jobs.has(endedJobId)) {
         this.update(endedJobId, {
@@ -568,8 +569,10 @@ export class AerenderJobRegistry {
           cep_isolation_left_note: "These were written during the render, directly into the folder mirror that aerender was started with, and were left where they are (aerender-mirror in the data folder). Nothing in them was deleted.",
         });
       }
+      return res;
     } catch {
       // never into the job
+      return null;
     }
   }
 
@@ -873,6 +876,23 @@ export function bindFailureLog(registry: AerenderJobRegistry, log: ((level: stri
   registry.failureLogBoundTo = log;
   // The tool name comes from the job record, so a batch item is not reported as ae_aerender_start.
   registry.failureSink = (rec) => log("err", formatJobFailureLine(rec.launched_by ?? "ae_aerender_start", rec.job_id, rec.error, rec));
+}
+
+/**
+ * Removes the mirror in one runtime folder (a service's own folder, or a fleet instance's instances/<port>) unless a job
+ * of that folder still runs: the same rule as the registry's (jobs.json, a "running" record whose aerender is alive).
+ * For callers that have no registry of their own: the service at its start, and the fleet once an instance's After
+ * Effects has exited. Synchronous, so the check and the removal cannot be split by a start in this process. Never throws.
+ * `held` is true when a job keeps the mirror; `left` lists what could not be removed.
+ */
+export function removeIdleAerenderMirror(dataDir: string, pidMayBeAlive?: (pid: number) => boolean): { held: boolean; left: string[] } {
+  try {
+    const registry = new AerenderJobRegistry(path.join(dataDir, "renders", "jobs.json"), undefined, pidMayBeAlive, false);
+    const res = registry.teardownIfIdle();
+    return res === null ? { held: true, left: [] } : { held: false, left: res.left };
+  } catch (err) {
+    return { held: false, left: [`${dataDir} (${err instanceof Error ? err.message : String(err)})`] };
+  }
 }
 
 /** The panel's stop path: removes the mirror when no job runs. Never creates the registry. */

@@ -23553,6 +23553,7 @@ function prepareAerenderEnv(o) {
 }
 function teardownAerenderMirror(dataDir) {
   const left = [];
+  const gone = (err) => err?.code === "ENOENT";
   try {
     const root = path11.resolve(dataDir, MIRROR_DIR_NAME);
     if (!lstatOrNull(root)) return { left };
@@ -23568,6 +23569,7 @@ function teardownAerenderMirror(dataDir) {
       try {
         kids = fs9.readdirSync(dir, { withFileTypes: true });
       } catch (err) {
+        if (gone(err)) return true;
         left.push(`${dir} (unreadable: ${err instanceof Error ? err.message : String(err)})`);
         return false;
       }
@@ -23590,6 +23592,7 @@ function teardownAerenderMirror(dataDir) {
             empty = false;
           }
         } catch (err) {
+          if (gone(err)) continue;
           left.push(`${p} (${err instanceof Error ? err.message : String(err)})`);
           empty = false;
         }
@@ -23602,7 +23605,7 @@ function teardownAerenderMirror(dataDir) {
       fs9.rmdirSync(root);
     }
   } catch (err) {
-    left.push(`${dataDir} (teardown failed: ${err instanceof Error ? err.message : String(err)})`);
+    if (!gone(err)) left.push(`${dataDir} (teardown failed: ${err instanceof Error ? err.message : String(err)})`);
   }
   return { left };
 }
@@ -29075,6 +29078,7 @@ __export(aerender_exports, {
   peerJobsReader: () => peerJobsReader,
   pidHeldByLiveJob: () => pidHeldByLiveJob,
   readLogTail: () => readLogTail,
+  removeIdleAerenderMirror: () => removeIdleAerenderMirror,
   resetCepAutostartCache: () => resetCepAutostartCache,
   resolveAerenderPath: () => resolveAerenderPath,
   rqStatusRefusal: () => rqStatusRefusal,
@@ -29343,6 +29347,15 @@ function bindFailureLog(registry2, log) {
   if (registry2.failureLogBoundTo === log && registry2.failureSink) return;
   registry2.failureLogBoundTo = log;
   registry2.failureSink = (rec) => log("err", formatJobFailureLine(rec.launched_by ?? "ae_aerender_start", rec.job_id, rec.error, rec));
+}
+function removeIdleAerenderMirror(dataDir, pidMayBeAlive) {
+  try {
+    const registry2 = new AerenderJobRegistry(path17.join(dataDir, "renders", "jobs.json"), void 0, pidMayBeAlive, false);
+    const res = registry2.teardownIfIdle();
+    return res === null ? { held: true, left: [] } : { held: false, left: res.left };
+  } catch (err) {
+    return { held: false, left: [`${dataDir} (${err instanceof Error ? err.message : String(err)})`] };
+  }
 }
 function teardownAerenderMirrorIfIdle() {
   defaultRegistry?.teardownIfIdle();
@@ -30224,21 +30237,22 @@ var init_aerender = __esm({
       inheritedGone = /* @__PURE__ */ new Set();
       /** When an inherited record's process was last found alive (ms), so /health asks the OS at most every few seconds. */
       inheritedSeenAlive = /* @__PURE__ */ new Map();
-      constructor(filePath = defaultAerenderJobsFilePath(), gate, pidMayBeAlive) {
+      constructor(filePath = defaultAerenderJobsFilePath(), gate, pidMayBeAlive, teardownAtStart = true) {
         this.filePath = filePath;
         if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
         this.gate = new AerenderStartGate(this, gate);
         this.loadFromDisk();
-        this.teardownIfIdle();
+        if (teardownAtStart) this.teardownIfIdle();
       }
       /**
        * Removes the CEP mirror (aerender-env.ts) when no job is running or queued, since jobs share it. After a job ends the
        * removal waits until its engine is gone too, because the engine writes its preferences through the mirror while it quits.
        * Build and teardown are synchronous, so a job that starts meanwhile gets a complete mirror.
+       * Returns what the teardown left, or null when a job holds the mirror (or the teardown could not run).
        */
       teardownIfIdle(endedJobId) {
         try {
-          if (this.list().some((j) => this.holdsMirror(j))) return;
+          if (this.list().some((j) => this.holdsMirror(j))) return null;
           const res = aerenderEnvDeps.teardown({ dataDir: path17.dirname(this.rendersDir) });
           if (res.left.length > 0 && endedJobId && this.jobs.has(endedJobId)) {
             this.update(endedJobId, {
@@ -30246,7 +30260,9 @@ var init_aerender = __esm({
               cep_isolation_left_note: "These were written during the render, directly into the folder mirror that aerender was started with, and were left where they are (aerender-mirror in the data folder). Nothing in them was deleted."
             });
           }
+          return res;
         } catch {
+          return null;
         }
       }
       /**
@@ -112121,7 +112137,8 @@ var panel_entry_exports = {};
 __export(panel_entry_exports, {
   PanelHost: () => PanelHost,
   createPanelMcp: () => createPanelMcp,
-  handleRpc: () => handleRpc
+  handleRpc: () => handleRpc,
+  removeIdleAerenderMirror: () => removeIdleAerenderMirror
 });
 module.exports = __toCommonJS(panel_entry_exports);
 
@@ -115431,6 +115448,7 @@ function createPanelMcp(opts) {
     path81.join(runtimeDir, "quarantine.json")
   );
   configureAerenderStore({ jobsFile: path81.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
+  if (opts.dataDir !== void 0) removeIdleAerenderMirror(runtimeDir);
   try {
     adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));
   } catch {
@@ -115691,5 +115709,6 @@ data: ${JSON.stringify(msg)}
 0 && (module.exports = {
   PanelHost,
   createPanelMcp,
-  handleRpc
+  handleRpc,
+  removeIdleAerenderMirror
 });

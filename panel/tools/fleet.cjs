@@ -535,11 +535,12 @@ class Fleet {
     // identity: { startMs, id } of this fleet process, written to fleet.json so a later reader can tell this process
     // from another one that holds the same pid after a reboot or a crash.
     // endLeftoverEngines(port, fromMs, toMs): see leftoverEngineSweeper; null (tests, by default) looks for none.
+    // removeMirror(port): see mirrorRemover; null (tests, by default) removes nothing.
     this.deps = Object.assign(
-      { log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null, identity: null, endLeftoverEngines: null },
+      { log: () => {}, now: Date.now, portFree, statusPath: null, aePath: null, aeLabel: null, identity: null, endLeftoverEngines: null, removeMirror: null },
       opts.deps || {}
     );
-    /** Engine sweeps still running after an instance exited (sweepEngines); stop() waits for them. */
+    /** Clean-ups still running after an instance exited (engine sweep, then its aerender mirror); stop() waits for them. */
     this.sweeps = new Set();
     /** Sweeps to run again because a job's aerender was still rendering: "port:fromMs" -> { timer, port, fromMs, toMs }. */
     this.resweeps = new Map();
@@ -724,7 +725,7 @@ class Fleet {
     inst.pid = null;
     inst.exitedAt = this.deps.now();
     // Before a restart below sets a new start time: the window is the After Effects that just exited.
-    if (pid !== null) this.sweepEngines(inst.port, inst.startedAt, inst.exitedAt);
+    this.sweepEngines(inst.port, pid !== null ? inst.startedAt : null, pid !== null ? inst.exitedAt : null);
     inst.lastExit = { at: inst.exitedAt, code: info.code === undefined ? null : info.code, signal: info.signal || null };
     inst.busy = false;
     inst.rendering = false;
@@ -890,16 +891,19 @@ class Fleet {
 
   /**
    * After an instance's After Effects exited (a stop, a restart or a crash): ends the AfterFX.com engines that its
-   * aerender jobs left running, which taskkill /T cannot reach (leftoverEngines says why and which). fromMs..toMs is
-   * when that After Effects ran. stop() waits for the sweep. An engine whose aerender is still rendering (r.waiting:
-   * a crash leaves aerender running) is looked for again every engineResweepMs, until that aerender has finished.
-   * again: this is such a later look.
+   * aerender jobs left running, which taskkill /T cannot reach (leftoverEngines says why and which), then removes its
+   * aerender mirror (removeMirror). The mirror goes after the sweep because an engine that is about to be ended still
+   * has it open. fromMs..toMs is when that After Effects ran (not numbers: no sweep, only the mirror). stop() waits
+   * for both. An engine whose aerender is still rendering (r.waiting: a crash leaves aerender running) is looked for
+   * again every engineResweepMs, until that aerender has finished; the mirror stays until then, and goes after the
+   * look that finds no such engine (a stop removes it after its last look, which leaves it if an aerender still runs).
+   * again: this is such a later look. Returns the tracked promise; never rejects.
    */
   sweepEngines(port, fromMs, toMs, again) {
     const sweep = this.deps.endLeftoverEngines;
-    if (typeof sweep !== "function" || typeof fromMs !== "number" || typeof toMs !== "number") return;
+    const canSweep = typeof sweep === "function" && typeof fromMs === "number" && typeof toMs === "number";
     const p = Promise.resolve()
-      .then(() => sweep(port, fromMs, toMs))
+      .then(() => (canSweep ? sweep(port, fromMs, toMs) : null))
       .then(
         (r) => {
           for (const e of (r && Array.isArray(r.ended) && r.ended) || []) {
@@ -912,17 +916,54 @@ class Fleet {
             if (!this.stopping) {
               if (!again) this.log("Port " + port + ": aerender job " + jobs + " is still rendering although its After Effects exited; its AfterFX.com engine is ended once it finishes");
               this.scheduleResweep(port, fromMs, toMs);
+              return true;
             } else if (again) {
               this.log("Port " + port + ": aerender job " + jobs + " was still rendering when the fleet stopped, so its AfterFX.com engine was not ended");
             }
           }
+          return false;
         },
-        (err) => this.log("Port " + port + ": looking for AfterFX.com engines its aerender jobs left failed: " + (err && err.message ? err.message : String(err)))
+        (err) => {
+          this.log("Port " + port + ": looking for AfterFX.com engines its aerender jobs left failed: " + (err && err.message ? err.message : String(err)));
+          return false;
+        }
       )
-      .then(() => {
+      .then((waiting) => (waiting ? undefined : this.removeMirror(port)))
+      .then((held) => {
+        // An aerender of the instance still runs (it holds the mirror): look again in a while, as for a waiting engine.
+        if (held === true && canSweep && !this.stopping) this.scheduleResweep(port, fromMs, toMs);
         this.sweeps.delete(p);
       });
     this.sweeps.add(p);
+    return p;
+  }
+
+  /**
+   * Removes the instance's aerender mirror, which the killed service could not take down. It stays when a newer After
+   * Effects runs on the port (a restart: that one may be rendering in it, and its service removes it itself later), and
+   * when an aerender of the instance still runs (removeMirror says so: resolves true then). The child check and the removal run in the same
+   * tick, and the removal is synchronous, so a start cannot fall between them. A problem is one log line; never rejects.
+   */
+  removeMirror(port) {
+    const remove = this.deps.removeMirror;
+    if (typeof remove !== "function") return Promise.resolve(false);
+    return Promise.resolve()
+      .then(() => {
+        const inst = this.instances.get(port);
+        if (inst && inst.child) return null;
+        return remove(port);
+      })
+      .then(
+        (r) => {
+          const left = r && Array.isArray(r.left) ? r.left : [];
+          if (left.length) this.log("Port " + port + ": could not remove all of aerender-mirror, left: " + left[0] + (left.length > 1 ? " (and " + (left.length - 1) + " more)" : ""));
+          return !!(r && r.held === true);
+        },
+        (err) => {
+          this.log("Port " + port + ": could not remove aerender-mirror: " + (err && err.message ? err.message : String(err)));
+          return false;
+        }
+      );
   }
 
   /** Looks for the engines of that exited After Effects again in engineResweepMs (once per port and start). */
@@ -2143,6 +2184,40 @@ function leftoverEngineSweeper(dir, deps) {
   };
 }
 
+/** The mirror folder inside an instance's runtime folder (MIRROR_DIR_NAME in server/src/aerender-env.ts). */
+const MIRROR_DIR_NAME = "aerender-mirror";
+
+/**
+ * The Fleet's deps.removeMirror for the data folder `dir`: (port) removes instances/<port>/aerender-mirror with the
+ * service's own code (removeIdleAerenderMirror in the MCP bundle the panel ships, next to this tools folder), so the
+ * rules for what the mirror made and what is left alone exist once. It leaves the mirror when a job of that
+ * instance still runs. The bundle (6 MB) is loaded only when a mirror is on disk. Resolves { held, left }; throws when
+ * the bundle cannot be loaded (the Fleet logs it). deps (tests): { exists, load }.
+ */
+function mirrorRemover(dir, deps) {
+  const d = Object.assign(
+    {
+      exists: (p) => {
+        try {
+          fs.lstatSync(p);
+          return true;
+        } catch (e) {
+          return !(e && e.code === "ENOENT");
+        }
+      },
+      load: () => require(path.join(__dirname, "..", "client", "mcp-bundle.cjs")),
+    },
+    deps || {}
+  );
+  return (port) => {
+    const folder = path.join(dir, "instances", String(port));
+    if (!d.exists(path.join(folder, MIRROR_DIR_NAME))) return { held: false, left: [] };
+    const mod = d.load();
+    if (!mod || typeof mod.removeIdleAerenderMirror !== "function") throw new Error("the MCP bundle has no removeIdleAerenderMirror");
+    return mod.removeIdleAerenderMirror(folder);
+  };
+}
+
 /** How far a recorded process start may differ from the one read now (clock rounding, not another process). */
 const START_MATCH_MS = 1000;
 /** After Effects is created just after the fleet records its start; a process created much later than that is not it. */
@@ -2353,6 +2428,7 @@ async function main(argv, x) {
       statusPath,
       processAlive,
       endLeftoverEngines: leftoverEngineSweeper(dir),
+      removeMirror: mirrorRemover(dir),
       identity,
       aePath: ae.path,
       aeLabel: ae.label,
@@ -2424,6 +2500,7 @@ module.exports = {
   stillRenderingEngines,
   listEngineProcesses,
   makeInterruptHandler,
+  mirrorRemover,
   parseEngineList,
   stopRemote,
   parseArgs,

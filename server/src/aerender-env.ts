@@ -285,6 +285,9 @@ export function prepareAerenderEnv(o: PrepareOptions): IsolationResult {
  */
 export function teardownAerenderMirror(dataDir: string): TeardownResult {
   const left: string[] = [];
+  // Another remover (the service, or the fleet after its After Effects exited) may take entries away at the same time:
+  // an entry that is gone is not a problem and does not keep its folder from being emptied.
+  const gone = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
   try {
     const root = path.resolve(dataDir, MIRROR_DIR_NAME);
     if (!lstatOrNull(root)) return { left };
@@ -301,6 +304,7 @@ export function teardownAerenderMirror(dataDir: string): TeardownResult {
       try {
         kids = fs.readdirSync(dir, { withFileTypes: true });
       } catch (err) {
+        if (gone(err)) return true;
         left.push(`${dir} (unreadable: ${err instanceof Error ? err.message : String(err)})`);
         return false;
       }
@@ -323,6 +327,7 @@ export function teardownAerenderMirror(dataDir: string): TeardownResult {
             empty = false; // the list goes last
           }
         } catch (err) {
+          if (gone(err)) continue;
           left.push(`${p} (${err instanceof Error ? err.message : String(err)})`);
           empty = false;
         }
@@ -335,7 +340,7 @@ export function teardownAerenderMirror(dataDir: string): TeardownResult {
       fs.rmdirSync(root);
     }
   } catch (err) {
-    left.push(`${dataDir} (teardown failed: ${err instanceof Error ? err.message : String(err)})`);
+    if (!gone(err)) left.push(`${dataDir} (teardown failed: ${err instanceof Error ? err.message : String(err)})`);
   }
   return { left };
 }

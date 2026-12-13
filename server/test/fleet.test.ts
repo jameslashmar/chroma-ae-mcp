@@ -300,6 +300,8 @@ interface RigOptions {
   now?: () => number;
   /** deps.endLeftoverEngines (none by default). */
   endLeftoverEngines?: (port: number, fromMs: number, toMs: number) => unknown;
+  /** deps.removeMirror (none by default). */
+  removeMirror?: (port: number) => unknown;
 }
 
 const TIMING = {
@@ -349,6 +351,7 @@ class Rig {
     if (o.portFree) deps.portFree = o.portFree;
     if (o.now) deps.now = o.now;
     if (o.endLeftoverEngines) deps.endLeftoverEngines = o.endLeftoverEngines;
+    if (o.removeMirror) deps.removeMirror = o.removeMirror;
     this.fleet = new Fleet({ frontPort: this.frontPort, instancePorts: this.ports, deps, timing: { ...TIMING, ...(o.timing || {}) } });
   }
 
@@ -2607,6 +2610,174 @@ describe("fleet: engines that aerender jobs left, once an instance exits", () =>
     await rig.fleet.stop("test");
     expect(rig.logs.some((l) => l.includes("Port " + rig.ports[0] + ": looking for AfterFX.com engines its aerender jobs left failed: boom"))).toBe(true);
     expect(rig.logs.some((l) => l.includes("Port " + rig.ports[1] + ": could not read the process list"))).toBe(true);
+    expect(rig.logs.some((l) => l.includes("Fleet stopped"))).toBe(true);
+  });
+});
+
+describe("fleet: the aerender mirror of an instance whose After Effects exited", () => {
+  function remover(result: (port: number) => unknown = () => ({ held: false, left: [] })) {
+    const calls: number[] = [];
+    const fn = (port: number) => {
+      calls.push(port);
+      return result(port);
+    };
+    return { calls, fn };
+  }
+
+  it("a stop removes every instance's mirror after its engine sweep, and waits for both", async () => {
+    const events: string[] = [];
+    let releaseSweep: () => void = () => {};
+    const sweepHeld = new Promise<void>((r) => (releaseSweep = r));
+    let releaseRemove: () => void = () => {};
+    const removeHeld = new Promise<void>((r) => (releaseRemove = r));
+    const rig = await makeRig({
+      endLeftoverEngines: async (port: number) => {
+        events.push("sweep-start " + port);
+        await sweepHeld;
+        events.push("sweep-end " + port);
+        return { ended: [], problem: null };
+      },
+      removeMirror: async (port: number) => {
+        events.push("remove " + port);
+        await removeHeld;
+        events.push("removed " + port);
+        return { held: false, left: [] };
+      },
+    });
+    const [p1, p2] = rig.ports;
+    let stopped = false;
+    const stopping = rig.fleet.stop("test").then(() => (stopped = true));
+    await until(() => events.filter((e) => e.startsWith("sweep-start")).length === 2, 4000, "both swept");
+    await sleep(60);
+    // The engines are still being ended: nothing may take the mirror away from them yet.
+    expect(events.some((e) => e.startsWith("remove"))).toBe(false);
+    releaseSweep();
+    await until(() => events.filter((e) => e.startsWith("remove ")).length === 2, 4000, "both mirrors asked to go");
+    await sleep(60);
+    expect(stopped).toBe(false); // the stop waits for the removal too
+    releaseRemove();
+    await stopping;
+    for (const p of [p1, p2]) {
+      expect(events.indexOf("sweep-end " + p)).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf("remove " + p)).toBeGreaterThan(events.indexOf("sweep-end " + p));
+      expect(events).toContain("removed " + p);
+    }
+  });
+
+  it("a crash removes the mirror, and the instance still restarts", async () => {
+    const rm = remover();
+    const rig = await makeRig({ count: 1, removeMirror: rm.fn });
+    const [p1] = rig.ports;
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "restarted");
+    expect(rm.calls).toEqual([p1]);
+  });
+
+  it("a restart does not remove the mirror while the new After Effects of that port runs, only the stop after it does", async () => {
+    // The old exit's clean-up is slow (its engine sweep is held): by the time it would remove the mirror, the new
+    // After Effects is up and may be rendering in it.
+    let releaseSweep: () => void = () => {};
+    const sweepHeld = new Promise<void>((r) => (releaseSweep = r));
+    let sweeps = 0;
+    const rm = remover();
+    const rig = await makeRig({
+      count: 1,
+      endLeftoverEngines: async () => {
+        sweeps += 1;
+        if (sweeps === 1) await sweepHeld;
+        return { ended: [], problem: null };
+      },
+      removeMirror: rm.fn,
+    });
+    const [p1] = rig.ports;
+    const r = await rig.fleet.restartInstance(rig.inst(p1));
+    expect(r.ok).toBe(true);
+    expect(rig.inst(p1).generation).toBe(2);
+    releaseSweep();
+    await sleep(100);
+    expect(rm.calls).toEqual([]);
+    await rig.fleet.stop("test");
+    // The new After Effects ended with the stop: now its mirror goes, once.
+    expect(rm.calls).toEqual([p1]);
+  });
+
+  it("a restart whose sweep is quick leaves the mirror to the new After Effects too", async () => {
+    const rm = remover();
+    const rig = await makeRig({ count: 1, removeMirror: rm.fn });
+    const [p1] = rig.ports;
+    await rig.fleet.restartInstance(rig.inst(p1));
+    await sleep(100);
+    expect(rm.calls).toEqual([]);
+    await rig.fleet.stop("test");
+    expect(rm.calls).toEqual([p1]);
+  });
+
+  it("a problem is one log line and the stop still completes", async () => {
+    const rig = await makeRig({
+      removeMirror: (port: number) => {
+        if (port === rig.ports[0]) throw new Error("access denied");
+        return { held: false, left: ["C:\\data\\a.txt", "C:\\data\\b.txt", "C:\\data\\c.txt"] };
+      },
+    });
+    await rig.fleet.stop("test");
+    const mine = rig.logs.filter((l) => l.includes("aerender-mirror"));
+    expect(mine).toHaveLength(2);
+    expect(mine.some((l) => l.includes("Port " + rig.ports[0] + ": could not remove aerender-mirror: access denied"))).toBe(true);
+    expect(mine.some((l) => l.includes("Port " + rig.ports[1] + ": could not remove all of aerender-mirror, left: C:\\data\\a.txt (and 2 more)"))).toBe(true);
+    expect(rig.logs.some((l) => l.includes("Fleet stopped"))).toBe(true);
+  });
+
+  it("after a crash the mirror stays while an aerender job still renders, and goes after the look that finds its engine gone", async () => {
+    const waiting = [{ pid: 5151, job_id: "job_late" }];
+    let looks = 0;
+    const events: string[] = [];
+    const rm = remover();
+    const rig = await makeRig({
+      count: 1,
+      timing: { engineResweepMs: 30, backoffMs: [60000] },
+      endLeftoverEngines: () => {
+        looks += 1;
+        events.push("look " + looks);
+        return looks <= 2 ? { ended: [], problem: null, waiting } : { ended: waiting, problem: null, waiting: [] };
+      },
+      removeMirror: (port: number) => {
+        events.push("remove");
+        return rm.fn(port);
+      },
+    });
+    const [p1] = rig.ports;
+    rig.fakeOn(p1).crash();
+    await until(() => rm.calls.length === 1, 4000, "mirror removed");
+    await sleep(100);
+    expect(events).toEqual(["look 1", "look 2", "look 3", "remove"]);
+    expect(rm.calls).toEqual([p1]);
+    await rig.fleet.stop("test");
+  });
+
+  it("a mirror still held by a running aerender is tried again later, and removed once it has finished", async () => {
+    let asked = 0;
+    const rig = await makeRig({
+      count: 1,
+      timing: { engineResweepMs: 30, backoffMs: [60000] },
+      endLeftoverEngines: () => ({ ended: [], problem: null, waiting: [] }),
+      removeMirror: () => {
+        asked += 1;
+        return { held: asked < 3, left: [] };
+      },
+    });
+    const [p1] = rig.ports;
+    rig.fakeOn(p1).crash();
+    await until(() => asked >= 3, 4000, "asked three times");
+    await sleep(120);
+    expect(asked).toBe(3); // no further look once it was removed
+    await rig.fleet.stop("test");
+    expect(asked).toBe(3);
+  });
+
+  it("an instance whose aerender still runs keeps its mirror without a word", async () => {
+    const rig = await makeRig({ count: 1, removeMirror: () => ({ held: true, left: [] }) });
+    await rig.fleet.stop("test");
+    expect(rig.logs.some((l) => l.includes("aerender-mirror"))).toBe(false);
     expect(rig.logs.some((l) => l.includes("Fleet stopped"))).toBe(true);
   });
 });
