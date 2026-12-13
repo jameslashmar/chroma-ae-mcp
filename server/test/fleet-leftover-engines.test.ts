@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const fleetMod = require(path.resolve(__dirname, "../../panel/tools/fleet.cjs")) as Record<string, any>;
-const { leftoverEngines, leftoverEngineSweeper, parseEngineList } = fleetMod;
+const { leftoverEngines, leftoverEngineSweeper, parseEngineList, stillRenderingEngines } = fleetMod;
 
 const T0 = Date.parse("2026-12-12T23:00:00.000Z");
 const PROJECT = "C:\\Work\\Shots\\Demo.aep";
@@ -74,6 +74,25 @@ describe("leftoverEngines: an engine counts only when every rule holds", () => {
   });
 });
 
+describe("stillRenderingEngines: by the same rules, but the aerender is still running", () => {
+  it("picks the engine of a job of this After Effects whose aerender still runs", () => {
+    expect(stillRenderingEngines([job()], [engine({ parentAlive: true })], FROM, TO)).toEqual([{ pid: 23460, job_id: "job_1" }]);
+  });
+
+  it("leaves an engine whose aerender has gone (leftoverEngines ends it), or whose parent cannot be told", () => {
+    expect(stillRenderingEngines([job()], [engine()], FROM, TO)).toEqual([]);
+    expect(stillRenderingEngines([job()], [engine({ parentAlive: null })], FROM, TO)).toEqual([]);
+  });
+
+  it("keeps every other rule: the job's window, its aerender pid, its project, and the engine created after it", () => {
+    const alive = (over: Record<string, unknown>) => engine({ parentAlive: true, ...over });
+    expect(stillRenderingEngines([job({ started_at: new Date(TO + 1).toISOString() })], [alive({})], FROM, TO)).toEqual([]);
+    expect(stillRenderingEngines([job()], [alive({ ppid: 999 })], FROM, TO)).toEqual([]);
+    expect(stillRenderingEngines([job()], [alive({ command: "AfterFX.com -project D:\\Other.aep" })], FROM, TO)).toEqual([]);
+    expect(stillRenderingEngines([job()], [alive({ createdMs: T0 })], FROM, TO)).toEqual([]);
+  });
+});
+
 describe("parseEngineList", () => {
   it("reads each engine line, keeping tabs inside the command line", () => {
     const out = "E\t23460\t46972\t1797116719000\t0\tAfterFX.com -a\tb\r\nE\t23461\t1\t1797116719001\t1\tAfterFX.com\r\nEND\r\n";
@@ -112,14 +131,14 @@ describe("leftoverEngineSweeper", () => {
 
   it("reads the instance's own job file and ends the engines its jobs left", async () => {
     const { sweep, seen } = sweeper();
-    expect(await sweep(7801, FROM, TO)).toEqual({ ended: [{ pid: 23460, job_id: "job_1" }], problem: null });
+    expect(await sweep(7801, FROM, TO)).toEqual({ ended: [{ pid: 23460, job_id: "job_1" }], problem: null, waiting: [] });
     expect(seen.files).toEqual([path.join("D:\\data", "instances", "7801", "renders", "jobs.json")]);
     expect(seen.killed).toEqual([23460]);
   });
 
   it("does not list processes when no job started while that After Effects ran", async () => {
     const { sweep, seen } = sweeper({ jobs: [job({ started_at: new Date(FROM - 60_000).toISOString() })] });
-    expect(await sweep(7801, FROM, TO)).toEqual({ ended: [], problem: null });
+    expect(await sweep(7801, FROM, TO)).toEqual({ ended: [], problem: null, waiting: [] });
     expect(seen.listed).toBe(0);
     expect((await sweeper({ jobs: [] }).sweep(7801, FROM, TO)).ended).toEqual([]);
   });
@@ -134,7 +153,14 @@ describe("leftoverEngineSweeper", () => {
 
   it("reports an engine it could not end", async () => {
     const r = await sweeper({ kill: () => false }).sweep(7801, FROM, TO);
-    expect(r).toEqual({ ended: [], problem: "could not end AfterFX.com engine pid 23460 left by its aerender jobs" });
+    expect(r).toEqual({ ended: [], problem: "could not end AfterFX.com engine pid 23460 left by its aerender jobs", waiting: [] });
+  });
+
+  // Review of #49's additions: after a crash, aerender goes on rendering, and the sweep at the exit left its engine.
+  it("does not end an engine whose aerender is still rendering, and reports it as waiting", async () => {
+    const { sweep, seen } = sweeper({ engines: [engine({ parentAlive: true })] });
+    expect(await sweep(7801, FROM, TO)).toEqual({ ended: [], problem: null, waiting: [{ pid: 23460, job_id: "job_1" }] });
+    expect(seen.killed).toEqual([]);
   });
 
   it("never rejects", async () => {

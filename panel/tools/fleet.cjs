@@ -76,6 +76,11 @@ const STABLE_MS = 60 * 1000;
 const ACTIVE_SESSION_MS = 30 * 60 * 1000;
 /** A session unseen this long is forgotten (its keys and Mcp-Session-Id stop working). */
 const FORGET_SESSION_MS = 24 * 60 * 60 * 1000;
+/**
+ * How often the engines of an exited After Effects are looked for again while one of its aerender jobs is still
+ * rendering (a crash leaves aerender running: no taskkill /T reached it), so its engine is ended once it finishes.
+ */
+const ENGINE_RESWEEP_MS = 30 * 1000;
 
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
@@ -536,6 +541,8 @@ class Fleet {
     );
     /** Engine sweeps still running after an instance exited (sweepEngines); stop() waits for them. */
     this.sweeps = new Set();
+    /** Sweeps to run again because a job's aerender was still rendering: "port:fromMs" -> { timer, port, fromMs, toMs }. */
+    this.resweeps = new Map();
     this.timing = Object.assign(
       {
         healthEveryMs: HEALTH_EVERY_MS,
@@ -550,6 +557,7 @@ class Fleet {
         activeSessionMs: ACTIVE_SESSION_MS,
         forgetSessionMs: FORGET_SESSION_MS,
         exitGraceMs: 2000,
+        engineResweepMs: ENGINE_RESWEEP_MS,
       },
       opts.timing || {}
     );
@@ -883,9 +891,11 @@ class Fleet {
   /**
    * After an instance's After Effects exited (a stop, a restart or a crash): ends the AfterFX.com engines that its
    * aerender jobs left running, which taskkill /T cannot reach (leftoverEngines says why and which). fromMs..toMs is
-   * when that After Effects ran. stop() waits for the sweep.
+   * when that After Effects ran. stop() waits for the sweep. An engine whose aerender is still rendering (r.waiting:
+   * a crash leaves aerender running) is looked for again every engineResweepMs, until that aerender has finished.
+   * again: this is such a later look.
    */
-  sweepEngines(port, fromMs, toMs) {
+  sweepEngines(port, fromMs, toMs, again) {
     const sweep = this.deps.endLeftoverEngines;
     if (typeof sweep !== "function" || typeof fromMs !== "number" || typeof toMs !== "number") return;
     const p = Promise.resolve()
@@ -896,6 +906,16 @@ class Fleet {
             this.log("Port " + port + ": ended AfterFX.com engine pid " + e.pid + ", which aerender job " + e.job_id + " left running");
           }
           if (r && r.problem) this.log("Port " + port + ": " + r.problem);
+          const waiting = (r && Array.isArray(r.waiting) && r.waiting) || [];
+          if (waiting.length) {
+            const jobs = waiting.map((w) => w.job_id).join(", ");
+            if (!this.stopping) {
+              if (!again) this.log("Port " + port + ": aerender job " + jobs + " is still rendering although its After Effects exited; its AfterFX.com engine is ended once it finishes");
+              this.scheduleResweep(port, fromMs, toMs);
+            } else if (again) {
+              this.log("Port " + port + ": aerender job " + jobs + " was still rendering when the fleet stopped, so its AfterFX.com engine was not ended");
+            }
+          }
         },
         (err) => this.log("Port " + port + ": looking for AfterFX.com engines its aerender jobs left failed: " + (err && err.message ? err.message : String(err)))
       )
@@ -903,6 +923,18 @@ class Fleet {
         this.sweeps.delete(p);
       });
     this.sweeps.add(p);
+  }
+
+  /** Looks for the engines of that exited After Effects again in engineResweepMs (once per port and start). */
+  scheduleResweep(port, fromMs, toMs) {
+    const key = port + ":" + fromMs;
+    if (this.resweeps.has(key)) return;
+    const timer = setTimeout(() => {
+      this.resweeps.delete(key);
+      if (!this.stopping) this.sweepEngines(port, fromMs, toMs, true);
+    }, this.timing.engineResweepMs);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    this.resweeps.set(key, { timer, port, fromMs, toMs });
   }
 
   killChild(inst) {
@@ -944,7 +976,13 @@ class Fleet {
     }
     await Promise.all(Array.from(this.instances.values()).map((inst) => this.waitExit(inst, 15000)));
     for (const inst of this.instances.values()) inst.state = "stopped";
-    // Engines that aerender jobs left are ended before the fleet exits: nothing else would end them.
+    // Engines that aerender jobs left are ended before the fleet exits: nothing else would end them. One last look for
+    // those whose aerender was still rendering at an earlier exit.
+    for (const r of Array.from(this.resweeps.values())) {
+      clearTimeout(r.timer);
+      this.sweepEngines(r.port, r.fromMs, r.toMs, true);
+    }
+    this.resweeps.clear();
     if (this.sweeps.size) await Promise.all(Array.from(this.sweeps));
     // Their CEP engines exit by themselves once After Effects is gone; say so if one lingers.
     if (this.deps.processAlive && services.length) {
@@ -1985,10 +2023,23 @@ function jobsInWindow(jobs, fromMs, toMs) {
  * Returns [{ pid, job_id }].
  */
 function leftoverEngines(jobs, engines, fromMs, toMs) {
+  return enginesOfJobs(jobs, engines, fromMs, toMs, false);
+}
+
+/**
+ * The engines that pass every rule of leftoverEngines but one: their job's aerender is still running (parentAlive
+ * true). After a crash, aerender goes on rendering with no After Effects behind it; once it finishes, its engine is
+ * left like any other, so the fleet looks again. Pure, for tests. Returns [{ pid, job_id }].
+ */
+function stillRenderingEngines(jobs, engines, fromMs, toMs) {
+  return enginesOfJobs(jobs, engines, fromMs, toMs, true);
+}
+
+function enginesOfJobs(jobs, engines, fromMs, toMs, parentAlive) {
   const mine = jobsInWindow(jobs, fromMs, toMs);
   const out = [];
   for (const e of Array.isArray(engines) ? engines : []) {
-    if (!isPlainObject(e) || e.parentAlive !== false || typeof e.pid !== "number" || e.pid <= 0) continue;
+    if (!isPlainObject(e) || e.parentAlive !== parentAlive || typeof e.pid !== "number" || e.pid <= 0) continue;
     for (const j of mine) {
       if (j.pid !== e.ppid) continue;
       if (typeof e.createdMs !== "number" || e.createdMs < Date.parse(j.started_at) - ENGINE_START_SLACK_MS) continue;
@@ -2063,26 +2114,31 @@ function readJobsFile(file) {
 /**
  * The Fleet's deps.endLeftoverEngines for the data folder `dir`: (port, fromMs, toMs) ends the engines that
  * leftoverEngines picks from instances/<port>/renders/jobs.json (the instance's runtime folder, INSTANCES_DIR in
- * server/src/instance.ts) and resolves to { ended: [{ pid, job_id }], problem }. The process list is read only when a
- * job started in the window. Never rejects. deps (tests): { readJobs, listEngines, kill }.
+ * server/src/instance.ts) and resolves to { ended: [{ pid, job_id }], problem, waiting }. waiting: the engines whose
+ * aerender is still rendering (stillRenderingEngines), for the fleet to look at again. The process list is read only
+ * when a job started in the window. Never rejects. deps (tests): { readJobs, listEngines, kill }.
  */
 function leftoverEngineSweeper(dir, deps) {
   const d = Object.assign({ readJobs: readJobsFile, listEngines: listEngineProcesses, kill: killPidTree }, deps || {});
   return async (port, fromMs, toMs) => {
     try {
       const jobs = d.readJobs(path.join(dir, "instances", String(port), "renders", "jobs.json"));
-      if (jobsInWindow(jobs, fromMs, toMs).length === 0) return { ended: [], problem: null };
+      if (jobsInWindow(jobs, fromMs, toMs).length === 0) return { ended: [], problem: null, waiting: [] };
       const engines = await d.listEngines();
-      if (!engines) return { ended: [], problem: "could not read the process list, so AfterFX.com engines its aerender jobs may have left running were not looked for" };
+      if (!engines) return { ended: [], problem: "could not read the process list, so AfterFX.com engines its aerender jobs may have left running were not looked for", waiting: [] };
       const ended = [];
       const failed = [];
       for (const f of leftoverEngines(jobs, engines, fromMs, toMs)) {
         if (await d.kill(f.pid)) ended.push(f);
         else failed.push(f.pid);
       }
-      return { ended, problem: failed.length ? "could not end AfterFX.com engine pid " + failed.join(", ") + " left by its aerender jobs" : null };
+      return {
+        ended,
+        problem: failed.length ? "could not end AfterFX.com engine pid " + failed.join(", ") + " left by its aerender jobs" : null,
+        waiting: stillRenderingEngines(jobs, engines, fromMs, toMs),
+      };
     } catch (e) {
-      return { ended: [], problem: "looking for AfterFX.com engines its aerender jobs left failed: " + (e && e.message ? e.message : String(e)) };
+      return { ended: [], problem: "looking for AfterFX.com engines its aerender jobs left failed: " + (e && e.message ? e.message : String(e)), waiting: [] };
     }
   };
 }
@@ -2365,6 +2421,7 @@ module.exports = {
   launcherFor,
   leftoverEngines,
   leftoverEngineSweeper,
+  stillRenderingEngines,
   listEngineProcesses,
   makeInterruptHandler,
   parseEngineList,

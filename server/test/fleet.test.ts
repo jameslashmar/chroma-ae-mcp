@@ -2559,6 +2559,47 @@ describe("fleet: engines that aerender jobs left, once an instance exits", () =>
     expect(rec.sweeps.map((s) => s.port)).toEqual([p1]);
   });
 
+  // Review of #49's additions: a crash leaves aerender rendering, and its engine was never looked for again.
+  it("after a crash, an aerender job still rendering is looked for again until it finishes, then its engine is ended", async () => {
+    const waiting = [{ pid: 5151, job_id: "job_late" }];
+    let calls = 0;
+    const rec = recorder(() => {
+      calls += 1;
+      if (calls <= 2) return { ended: [], problem: null, waiting };
+      return { ended: waiting, problem: null, waiting: [] };
+    });
+    const rig = await makeRig({ count: 1, endLeftoverEngines: rec.fn, timing: { engineResweepMs: 30 } });
+    const [p1] = rig.ports;
+    const firstStart = rig.inst(p1).startedAt as number;
+    rig.fakeOn(p1).crash();
+    await until(() => rec.sweeps.length >= 3, 4000, "swept three times");
+    await sleep(150);
+    expect(rec.sweeps).toHaveLength(3);
+    expect(new Set(rec.sweeps.map((s) => s.fromMs + ":" + s.toMs)).size).toBe(1);
+    expect(rec.sweeps[0].fromMs).toBe(firstStart);
+    expect(rig.logs.filter((l) => l.includes("aerender job job_late is still rendering although its After Effects exited"))).toHaveLength(1);
+    expect(rig.logs.some((l) => l.includes("ended AfterFX.com engine pid 5151, which aerender job job_late left running"))).toBe(true);
+    await rig.fleet.stop("test");
+  });
+
+  it("a stop takes one last look for a job still rendering, and says its engine was left", async () => {
+    let firstStart = 0;
+    const rec = recorder((s) =>
+      s.fromMs === firstStart ? { ended: [], problem: null, waiting: [{ pid: 6161, job_id: "job_long" }] } : { ended: [], problem: null, waiting: [] }
+    );
+    const rig = await makeRig({ count: 1, endLeftoverEngines: rec.fn, timing: { engineResweepMs: 60000 } });
+    const [p1] = rig.ports;
+    firstStart = rig.inst(p1).startedAt as number;
+    rig.fakeOn(p1).crash();
+    await until(() => rig.inst(p1).generation === 2 && rig.inst(p1).state === "ready", 4000, "restarted");
+    await rig.fleet.stop("test");
+    const firstWindow = rec.sweeps.filter((s) => s.fromMs === firstStart);
+    expect(firstWindow).toHaveLength(2); // at the crash, and the stop's last look
+    expect(rec.sweeps.filter((s) => s.fromMs !== firstStart)).toHaveLength(1); // the second After Effects, at the stop
+    expect(rig.logs.some((l) => l.includes("aerender job job_long was still rendering when the fleet stopped, so its AfterFX.com engine was not ended"))).toBe(true);
+    expect(rig.fleet.resweeps.size).toBe(0);
+  });
+
   it("a sweep that fails or reports a problem is logged, and the stop still completes", async () => {
     const rig = await makeRig({
       endLeftoverEngines: (port: number) => (port === rig.ports[0] ? Promise.reject(new Error("boom")) : { ended: [], problem: "could not read the process list" }),
