@@ -344,6 +344,27 @@
     return updated;
   }
 
+  // Creates the token file with its content in one step: written to a file of this process, then hard-linked to the
+  // token path (which fails if the path exists). "placed": the file is ours; "theirs": another process created it
+  // first; "unlinkable": this file system has no hard links (the caller falls back to an exclusive create).
+  function placeTokenFile(tokenPath, token) {
+    var tmp = tokenPath + ".new-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
+    try {
+      fs.writeFileSync(tmp, token, { encoding: "utf8", mode: 384, flag: "wx" });
+      try {
+        fs.linkSync(tmp, tokenPath);
+        return "placed";
+      } catch (e) {
+        if (e && e.code === "EEXIST") return "theirs";
+        return "unlinkable";
+      }
+    } catch (e) {
+      return "unlinkable";
+    } finally {
+      try { fs.unlinkSync(tmp); } catch (e) {}
+    }
+  }
+
   function initPrivateStorage(paths, onWarn) {
     var p = paths || getPaths();
     fs.mkdirSync(p.stateDir, { recursive: true, mode: 448 }); // 0o700 = 448
@@ -367,17 +388,23 @@
     }
 
     var fresh = generateToken();
-    if (!fs.existsSync(p.tokenPath)) {
-      // Two services starting together: the first to create the file wins, the other reads it.
+    // Two services starting together: the first to create the file wins, the other reads it. The token is written to a
+    // file of this process and linked into place, so the token file never exists empty: an exclusive create ("wx") is
+    // visible before its write, and a service that read it then overwrote it with its own token.
+    var placed = placeTokenFile(p.tokenPath, fresh);
+    if (placed === "theirs") {
+      var theirs = readTokenFile(p.tokenPath);
+      if (isValidToken(theirs)) return { token: theirs, reused: true };
+      // The file exists but holds no valid token (damaged or emptied by hand): replaced.
+      fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
+    } else if (placed === "unlinkable") {
       try {
         fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384, flag: "wx" });
       } catch (e) {
-        var theirs = readTokenFile(p.tokenPath);
-        if (isValidToken(theirs)) return { token: theirs, reused: true };
+        var other = readTokenFile(p.tokenPath);
+        if (isValidToken(other)) return { token: other, reused: true };
         fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 });
       }
-    } else {
-      fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
     }
     try { fs.chmodSync(p.tokenPath, 384); } catch (e) {}
     return { token: fresh, reused: false };
