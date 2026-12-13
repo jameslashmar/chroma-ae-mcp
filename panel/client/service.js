@@ -630,6 +630,27 @@
     return tokenMatches(candidate);
   }
 
+  // The proof a service gives for a /health challenge: HMAC-SHA256 of the challenge under its token, so a port holder
+  // shows it holds the token without anyone sending it. Null when no token is loaded.
+  function isHealthChallenge(v) {
+    return typeof v === "string" && /^[0-9a-f]{32,128}$/.test(v);
+  }
+
+  function healthProof(challenge) {
+    if (!sessionToken) return null;
+    return crypto.createHmac("sha256", sessionToken).update("chroma-ae-mcp health proof v1:" + challenge).digest("hex");
+  }
+
+  function proofMatches(challenge, proof) {
+    var want = healthProof(challenge);
+    if (!want || typeof proof !== "string" || proof.length !== want.length) return false;
+    try {
+      return crypto.timingSafeEqual(Buffer.from(proof, "utf8"), Buffer.from(want, "utf8"));
+    } catch (e) {
+      return false;
+    }
+  }
+
   function tokenMatches(candidate) {
     if (!sessionToken || candidate.length !== sessionToken.length) return false;
     try {
@@ -762,6 +783,21 @@
 
     // 3. Every request requires Authorization: Bearer <token>.
     if (!verifyBearerToken(headers.authorization)) {
+      // Another service asking who holds this port sends a challenge and no token: the 401 carries proof that this
+      // service holds the token (an HMAC of the challenge), and it sends its token only after checking that proof.
+      var challenge = headers["x-chroma-health-challenge"];
+      if (req.method === "GET" && (req.url || "").split("?")[0] === "/health" && isHealthChallenge(challenge)) {
+        // A service that shares the token file takes up a token another service regenerated, as for a bearer.
+        if (nextFreeOn) adoptTokenFromFile();
+        var proof = healthProof(challenge);
+        sendJson(res, 401, {
+          ok: false,
+          startedBy: "service",
+          error: { kind: "auth", message: "Missing or invalid Bearer token" },
+          proof: proof
+        });
+        return;
+      }
       log("warn", "Rejected unauthorized request to " + String(req.url));
       syncStoreTokenCopies(true);
       sendJson(res, 401, {
@@ -1091,7 +1127,21 @@
 
   // GET /health on a port with the shared token: cb(status, body, failed). failed: no answer (error or timeout).
   var healthReqs = [];
+  // GET /health of whoever holds a port. The token goes only to a holder that first proved it holds it: the first
+  // request carries a fresh challenge and no token; a Chroma service answers 401 with an HMAC of it under its token
+  // (healthProof), and only then is /health asked again with the token. Anything else (another program, an older
+  // panel, a service with another token) gets no token and its first answer is what cb sees.
   function probeHealth(port, cb) {
+    var challenge = crypto.randomBytes(16).toString("hex");
+    healthRequest(port, { "X-Chroma-Health-Challenge": challenge }, function (status, body, failed) {
+      if (failed || isShuttingDown) return cb(status, body, failed);
+      var proven = status === 401 && body && typeof body === "object" && proofMatches(challenge, body.proof);
+      if (!proven) return cb(status, body, false);
+      healthRequest(port, { Authorization: "Bearer " + sessionToken }, cb);
+    });
+  }
+
+  function healthRequest(port, extraHeaders, cb) {
     var finished = false;
     var req = null;
     function finish(status, body, failed) {
@@ -1103,7 +1153,7 @@
     }
     try {
       req = http.request(
-        { hostname: "127.0.0.1", port: port, path: "/health", method: "GET", headers: { Host: "127.0.0.1:" + port, Authorization: "Bearer " + sessionToken } },
+        { hostname: "127.0.0.1", port: port, path: "/health", method: "GET", headers: Object.assign({ Host: "127.0.0.1:" + port }, extraHeaders) },
         function (res) {
           var chunks = [];
           res.on("data", function (c) { chunks.push(c); });
@@ -1128,8 +1178,9 @@
   }
 
   // Who holds the port? Asked at most once per 5 minutes (the bind retry runs every 5 s for as long
-  // as the other After Effects lives). GET /health with the shared token: a Chroma service names its
-  // After Effects; anything else is "another program". No answer keeps the plain EADDRINUSE line.
+  // as the other After Effects lives). GET /health (probeHealth: the token only after the holder proved it holds it):
+  // a Chroma service names its After Effects; anything else is "another program". No answer keeps the plain
+  // EADDRINUSE line.
   function probePortOwner() {
     if (conflictProbeRunning || isShuttingDown) return;
     var now = Date.now();
@@ -1150,7 +1201,7 @@
           : "another After Effects (" + (body.aeVersion ? "AE " + body.aeVersion : "an older Chroma AE MCP panel") + ")";
         log("warn", "Port " + port + " is held by " + theirs + "; this After Effects " + mineLabel + " is not serving MCP");
       } else if (status === 401 && chroma) {
-        log("warn", "Port " + port + " is held by another Chroma AE MCP service that rejected this token; this After Effects " + mineLabel + " is not serving MCP");
+        log("warn", "Port " + port + " is held by another Chroma AE MCP service that does not hold this token (or is an older version); this After Effects " + mineLabel + " is not serving MCP");
       } else if (status) {
         log("warn", "Port " + port + " is used by another program (HTTP " + status + "), not by Chroma AE MCP");
       }
@@ -1323,12 +1374,22 @@
         });
         return;
       }
+      // With the option on, a port past the base one that cannot be bound for another reason (EACCES: a reserved
+      // range) is skipped like a taken one, so the service does not wait on it for ever.
+      if (nextFreeOn && !allTaken && boundPort !== basePort) {
+        log("warn", "Port 127.0.0.1:" + boundPort + " cannot be used (" + String((err && (err.code || err.message)) || "error") + "); trying the next");
+        moveToNextCandidate();
+        return;
+      }
       plainPortTaken(err);
     });
 
     // The plain path (option off, or a service that may not leave the base port): one warning,
     // the base port retried every 5 s, and a look at who holds it.
     function plainPortTaken(err) {
+      // This service stays on this port and retries it, so the lines waiting for the port to settle are written now:
+      // nothing later would (a bind error other than EADDRINUSE with the option on never reaches a bind or a walk).
+      flushBufferedLog();
       // Log a failure once, not on every 5 s retry (a second AE can hold the port for hours).
       var errKey = String((err && (err.code || err.message)) || "error");
       if (errKey !== lastBindErrorKey) {
@@ -1605,6 +1666,8 @@
       syncStoreTokenCopies(false);
     } catch (storageErr) {
       log("err", "Failed to initialize private token storage: " + storageErr.message);
+      // This service never binds, so nothing else would write the lines that wait for the port to settle.
+      flushBufferedLog();
       return;
     }
 

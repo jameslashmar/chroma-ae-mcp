@@ -259,6 +259,41 @@ describe("service: next free port (opt-in)", () => {
     expect(b.entry.handle).toBeTruthy();
   });
 
+  // Review of #49: with the option on, lines wait in a buffer until the port is settled. A bind error other than
+  // EADDRINUSE and a token storage failure settled nothing, so those lines were never written anywhere.
+  it("option on: a port past the base one that cannot be bound for another reason (EACCES) is skipped, and says so", async () => {
+    writeConfig({ next_free_port: true });
+    const a = boot({ aePid: 4101 });
+    await a.ready;
+    await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+    const realListen = http.Server.prototype.listen;
+    const spy = vi.spyOn(http.Server.prototype, "listen").mockImplementation(function (this: http.Server, ...args: any[]) {
+      if (args[0] === base + 1) {
+        process.nextTick(() => this.emit("error", Object.assign(new Error(`listen EACCES: permission denied 127.0.0.1:${base + 1}`), { code: "EACCES" })));
+        return this;
+      }
+      return (realListen as any).apply(this, args);
+    });
+    try {
+      const b = boot({ aePid: 4102, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await until(() => readFile(path.join(portDir(base + 2), "service.log")).includes("Listening on"));
+    } finally {
+      spy.mockRestore();
+    }
+    const ownLog = readFile(path.join(portDir(base + 2), "service.log"));
+    expect(ownLog).toContain(`Port 127.0.0.1:${base + 1} cannot be used (EACCES); trying the next`);
+    expect(ownLog).toContain(`Listening on http://127.0.0.1:${base + 2}`);
+  });
+
+  it("option on: a token storage failure is written to the log although the service never binds", async () => {
+    writeConfig({ next_free_port: true });
+    fs.mkdirSync(path.join(stateDir(), "token"), { recursive: true }); // a folder where the token file goes
+    boot({ aePid: 4201 });
+    await until(() => readFile(path.join(stateDir(), "service.log")).includes("Failed to initialize private token storage"));
+    expect(g.__fakeMcpOpts).toHaveLength(0);
+  });
+
   it("a holder with this service's own After Effects pid is an old listener closing: the same port is retried", async () => {
     writeConfig({ next_free_port: true });
     const old = boot({ aePid: 3001 });
