@@ -1446,11 +1446,42 @@
       }
       log("ok", "Listening on http://127.0.0.1:" + boundPort);
       writeOwnerFile();
+      // A second After Effects on this computer: Claude Code's direct entry can reach only the main port, so it
+      // is moved to the relay now. After the bind, in the background; never in a fleet instance or with the option off.
+      if (nextFreeOn && boundPort !== basePort && !common.instanceIdFrom(process.env)) upgradeClaudeCodeEntryOnce();
       // Load the MCP bundle only once this instance owns the port. Creating it starts the asset
       // watcher, which polls evalScript every 5 s while asset_watch is on in the shared
       // settings.json; an instance that never got the port must not poll or import.
       if (!isShuttingDown) getPanelMcp();
     });
+  }
+
+  // ---------- Claude Code's entry, once a second After Effects is open ----------
+  // tools/register.cjs does the work (one `claude mcp remove` and one `claude mcp add`, each with its own
+  // timeout, the old entry put back when the add fails). Once per service, and silent when there is nothing to do.
+  var claudeCodeUpgradeStarted = false;
+  function upgradeClaudeCodeEntryOnce() {
+    if (claudeCodeUpgradeStarted) return;
+    claudeCodeUpgradeStarted = true;
+    setTimeout(function () {
+      if (isShuttingDown) return;
+      var reg = null;
+      try {
+        reg = require(path.join(common.resolveExtensionDir(host), "tools", "register.cjs"));
+      } catch (e) {
+        return;
+      }
+      if (!reg || typeof reg.upgradeClaudeCodeEntry !== "function") return;
+      reg.upgradeClaudeCodeEntry({ basePort: basePort }).then(
+        function (r) {
+          if (!r || !r.message) return;
+          log(r.status === "upgraded" ? "ok" : "warn", r.message);
+        },
+        function (e) {
+          log("warn", "Claude Code's chroma-ae entry was not checked: " + (e && e.message ? e.message : String(e)));
+        }
+      );
+    }, 0);
   }
 
   // ---------- Load host/core.jsx into ExtendScript ----------

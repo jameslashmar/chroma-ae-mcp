@@ -85,6 +85,8 @@ describe("service: next free port (on by default)", () => {
     vi.useRealTimers();
     delete g.window;
     delete g.__fakeMcpOpts;
+    delete g.__upgradeCalls;
+    delete g.__upgradeAnswer;
     delete require.cache[servicePath];
     for (const k of envKeys) {
       if (savedEnv[k] === undefined) delete process.env[k];
@@ -115,6 +117,18 @@ describe("service: next free port (on by default)", () => {
   const writeConfig = (cfg: Record<string, unknown>) => {
     fs.mkdirSync(stateDir(), { recursive: true });
     fs.writeFileSync(path.join(stateDir(), "config.json"), JSON.stringify({ port: base, ...cfg }));
+  };
+  // A stand-in for tools/register.cjs in the fake extension folder: the service only calls upgradeClaudeCodeEntry,
+  // so nothing here reads ~/.claude.json or starts the claude CLI. g.__upgradeAnswer is what it resolves with
+  // (a function answer is called, "never" never resolves).
+  const installRegisterStub = () => {
+    fs.mkdirSync(path.join(extDir, "tools"), { recursive: true });
+    fs.writeFileSync(
+      path.join(extDir, "tools", "register.cjs"),
+      "module.exports = { upgradeClaudeCodeEntry: function (o) { (globalThis.__upgradeCalls = globalThis.__upgradeCalls || []).push(o);" +
+        " var a = globalThis.__upgradeAnswer; if (a === 'never') return new Promise(function () {}); return Promise.resolve(a); } };"
+    );
+    g.__upgradeCalls = [];
   };
   const AE2026 = "C:\\Program Files\\Adobe\\Adobe After Effects 2026\\Support Files";
   const AE2025 = "C:\\Program Files\\Adobe\\Adobe After Effects 2025\\Support Files";
@@ -330,6 +344,100 @@ describe("service: next free port (on by default)", () => {
     boot({ aePid: 4201 });
     await until(() => readFile(path.join(stateDir(), "service.log")).includes("Failed to initialize private token storage"));
     expect(g.__fakeMcpOpts).toHaveLength(0);
+  });
+
+  describe("Claude Code's chroma-ae entry (moved to the relay when a second After Effects binds a later port)", () => {
+    const LINE = "Claude Code now reaches every open After Effects (its chroma-ae entry goes through the relay). Start a new Claude Code session to use it.";
+
+    it("the second After Effects asks for the upgrade once, with the main port, and logs the line; the first asks for nothing", async () => {
+      writeConfig({ next_free_port: true });
+      installRegisterStub();
+      g.__upgradeAnswer = { status: "upgraded", reason: "", message: LINE };
+      const a = boot({ aePid: 1201 });
+      await a.ready;
+      await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+      await spin(100);
+      expect(g.__upgradeCalls).toEqual([]);
+      expect(readFile(path.join(stateDir(), "service.log"))).not.toContain("Claude Code");
+      const b = boot({ aePid: 1202, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await until(() => readFile(path.join(portDir(base + 1), "service.log")).includes(LINE));
+      expect(g.__upgradeCalls).toEqual([{ basePort: base }]);
+      expect(readFile(path.join(portDir(base + 1), "service.log")).split(LINE).length - 1).toBe(1);
+      expect(readFile(path.join(stateDir(), "service.log"))).not.toContain("Claude Code");
+    });
+
+    it("a failed upgrade is one warning line, and a skipped one writes nothing", async () => {
+      writeConfig({ next_free_port: true });
+      installRegisterStub();
+      const a = boot({ aePid: 1211 });
+      await a.ready;
+      await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+      g.__upgradeAnswer = { status: "failed", reason: "add_failed", message: "Claude Code's chroma-ae entry could not be switched to the relay (boom). Claude Code still reaches only the After Effects on port " + base + "." };
+      const b = boot({ aePid: 1212, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await until(() => readFile(path.join(portDir(base + 1), "service.log")).includes("could not be switched to the relay"));
+      const line = readFile(path.join(portDir(base + 1), "service.log")).split("\n").filter((l) => l.includes("could not be switched"));
+      expect(line).toHaveLength(1);
+      expect(line[0]).toContain("[WARN]");
+      expect(g.__upgradeCalls).toHaveLength(1);
+    });
+
+    it("a skipped upgrade (no entry, already the relay) logs nothing", async () => {
+      writeConfig({ next_free_port: true });
+      installRegisterStub();
+      g.__upgradeAnswer = { status: "skipped", reason: "no_entry", message: "" };
+      const a = boot({ aePid: 1221 });
+      await a.ready;
+      await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+      const b = boot({ aePid: 1222, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await until(() => g.__upgradeCalls.length === 1);
+      await spin(100);
+      expect(readFile(path.join(portDir(base + 1), "service.log"))).not.toContain("Claude Code");
+    });
+
+    it("does not hold up the start: a register helper that never answers still leaves the service listening", async () => {
+      writeConfig({ next_free_port: true });
+      installRegisterStub();
+      g.__upgradeAnswer = "never";
+      const a = boot({ aePid: 1231 });
+      await a.ready;
+      await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+      const b = boot({ aePid: 1232, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await until(() => g.__upgradeCalls.length === 1);
+      expect((await getHealth(base + 1)).status).toBe(200);
+      expect(g.__fakeMcpOpts).toHaveLength(2);
+    });
+
+    it("option off, or the port set by the environment: the second never binds and nothing is asked", async () => {
+      writeConfig({ next_free_port: false });
+      installRegisterStub();
+      g.__upgradeAnswer = { status: "upgraded", reason: "", message: LINE };
+      const a = boot({ aePid: 1241 });
+      await a.ready;
+      await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const b = boot({ aePid: 1242, version: "25.2", hostPath: AE2025 });
+      await b.ready;
+      await spin(4000, () => readFile(path.join(stateDir(), "service.log")).includes("is held by"));
+      vi.advanceTimersByTime(5001);
+      await spin(500);
+      vi.useRealTimers();
+      expect(g.__upgradeCalls).toEqual([]);
+      expect(fs.existsSync(path.join(stateDir(), "ports"))).toBe(false);
+    });
+
+    it("a fleet instance asks for nothing", async () => {
+      installRegisterStub();
+      g.__upgradeAnswer = { status: "upgraded", reason: "", message: LINE };
+      const f = boot({ aePid: 1251, fleet: true });
+      await f.ready;
+      await until(() => g.__fakeMcpOpts.length === 1);
+      await spin(100);
+      expect(g.__upgradeCalls).toEqual([]);
+    });
   });
 
   it("a holder with this service's own After Effects pid is an old listener closing: the same port is retried", async () => {

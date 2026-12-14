@@ -108,7 +108,7 @@ describe("register.cjs config editing", () => {
     const cursor = JSON.parse(fs.readFileSync(path.join(env.home, ".cursor", "mcp.json"), "utf8"));
     expect(cursor.mcpServers["chroma-ae"]).toEqual({ command: node, args: [relayPath] });
     expect(fs.readFileSync(path.join(env.home, ".codex", "config.toml"), "utf8")).not.toContain("TOOLSET");
-    // Claude Code registration is the HTTP command, with no toolset.
+    // Claude Code goes through the relay with no toolset: it gets core there as it did over HTTP.
     expect(execs.map((e) => e.args.join(" ")).join(" | ")).not.toContain("TOOLSET");
     expect(register.setupText("claude-code", { port: 7790, token: "t" }, env).text).not.toContain("TOOLSET");
     expect(register.setupText("cursor", {}, env).text).not.toContain("TOOLSET");
@@ -205,13 +205,34 @@ describe("register.cjs config editing", () => {
     expect(js.slice(js.indexOf("function bindDesktopAction"), js.indexOf("function bindDesktopAction") + 900)).not.toMatch(/=>|\blet\b|\bconst\b|\?\./);
   });
 
-  it("registers Claude Code through its CLI with the token, replacing an old entry", async () => {
-    const { env, execs } = fakeEnv();
+  it("registers Claude Code through its CLI with the relay and no token, replacing an old entry", async () => {
+    const { env, execs, node, relayPath } = fakeEnv();
     fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
     const token = "c".repeat(64);
-    await register.setRegistered("claude-code", true, { port: 7790, token }, env);
+    const message = await register.setRegistered("claude-code", true, { port: 7790, token }, env);
     expect(execs.map((e) => e.args.slice(0, 2).join(" "))).toEqual(["mcp remove", "mcp add"]);
+    expect(execs[1].args).toEqual(["mcp", "add", "--scope", "user", "chroma-ae", "--", node, relayPath]);
+    expect(execs.map((e) => e.args.join(" ")).join(" | ")).not.toContain(token);
+    expect(message).toContain("through the relay");
+  });
+
+  it("without Node, registers Claude Code the direct way (http with the token) and says it reaches only the main port", async () => {
+    const { env, execs } = fakeEnv();
+    fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
+    const noNode = { ...env, pathEnv: env.pathEnv, dirs: { node: [], claude: [] } };
+    fs.rmSync(path.join(env.pathEnv, process.platform === "win32" ? "node.exe" : "node"));
+    const token = "c".repeat(64);
+    const message = await register.setRegistered("claude-code", true, { port: 7790, token }, noNode);
     expect(execs[1].args).toEqual(["mcp", "add", "--scope", "user", "--transport", "http", "chroma-ae", "http://127.0.0.1:7790/mcp", "--header", `Authorization: Bearer ${token}`]);
+    expect(message).toContain("Claude Code is connected directly and reaches only the After Effects on the main port.");
+  });
+
+  it("with { direct: true } keeps the http form even when Node is found (a new token for a direct entry)", async () => {
+    const { env, execs } = fakeEnv();
+    fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
+    const token = "e".repeat(64);
+    await register.setRegistered("claude-code", true, { port: 7791, token, direct: true }, env);
+    expect(execs[1].args).toEqual(["mcp", "add", "--scope", "user", "--transport", "http", "chroma-ae", "http://127.0.0.1:7791/mcp", "--header", `Authorization: Bearer ${token}`]);
   });
 
   it("explains a missing Node or Claude Code CLI, and never leaks the token in errors", async () => {
@@ -224,7 +245,7 @@ describe("register.cjs config editing", () => {
     fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
     let msg = "";
     try {
-      await register.setRegistered("claude-code", true, { port: 7790, token }, failing);
+      await register.setRegistered("claude-code", true, { port: 7790, token, direct: true }, failing);
     } catch (e) {
       msg = (e as Error).message;
     }
@@ -319,13 +340,50 @@ describe("register.cjs config editing", () => {
 });
 
 describe("register.cjs setup text (the panel's Copy button)", () => {
-  it("gives Claude Code its claude mcp add command with the token", () => {
-    const { env } = fakeEnv();
+  it("gives Claude Code a claude mcp add command for the relay, without the token", () => {
+    const { env, node, relayPath } = fakeEnv();
     const s = register.setupText("claude-code", { port: 7790, token: "abc123" }, env);
     expect(s.kind).toBe("command");
+    expect(s.via).toBe("relay");
+    expect(s.text).toBe(`claude mcp add --scope user chroma-ae -- "${node}" "${relayPath}"`);
+    expect(s.text).not.toContain("abc123");
+    expect(s.where).toBe("Paste it into a terminal, then start a new Claude Code session.");
+  });
+
+  it.each(["win32", "darwin"])("quotes the relay command's paths for %s, with spaces in the folders", (platform) => {
+    const { env, node, relayPath } = fakeEnv(platform);
+    // Folders with a space, as in "C:\\Program Files\\nodejs" or "~/Library/Application Support".
+    const spaced = path.join(env.home, "Program Files", "nodejs");
+    fs.mkdirSync(spaced, { recursive: true });
+    const nodeSpaced = path.join(spaced, platform === "win32" ? "node.exe" : "node");
+    fs.copyFileSync(node, nodeSpaced);
+    const relaySpaced = path.join(env.home, "Application Support", "ext", "tools", "stdio-relay.cjs");
+    fs.mkdirSync(path.dirname(relaySpaced), { recursive: true });
+    fs.copyFileSync(relayPath, relaySpaced);
+    // The folder goes in dirs.node (not split on ":"), so a Windows path works for the darwin shape too.
+    const moved = { ...env, platform, pathEnv: "", dirs: { node: [spaced], claude: [] }, relayPath: relaySpaced };
+    const s = register.setupText("claude-code", { port: 7790, token: "t" }, moved);
+    expect(s.text).toBe(`claude mcp add --scope user chroma-ae -- "${nodeSpaced}" "${relaySpaced}"`);
+    expect(s.text.startsWith("claude mcp add --scope user chroma-ae -- \"")).toBe(true);
+  });
+
+  it("falls back to the direct http command when Node is missing, and says in one sentence what that means", () => {
+    const { env } = fakeEnv();
+    const noNode = { ...env, pathEnv: "" };
+    const s = register.setupText("claude-code", { port: 7790, token: "abc123" }, noNode);
+    expect(s.via).toBe("direct");
     expect(s.text).toBe(
       'claude mcp add --scope user --transport http chroma-ae http://127.0.0.1:7790/mcp --header "Authorization: Bearer abc123"'
     );
+    expect(s.where).toBe(
+      "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so Claude Code is connected directly and reaches only the After Effects on the main port."
+    );
+  });
+
+  it("falls back to the direct command when the relay file is missing too", () => {
+    const { env, relayPath } = fakeEnv();
+    fs.rmSync(relayPath);
+    expect(register.setupText("claude-code", { port: 7790, token: "t" }, env).via).toBe("direct");
   });
 
   it("gives Codex a codex mcp add command for the relay, without the token", () => {
@@ -439,5 +497,215 @@ describe("Code Mode for Claude Code (the gear menu's experimental switch)", () =
       if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = saved;
     }
+  });
+});
+describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () => {
+  const LINE =
+    "Claude Code now reaches every open After Effects (its chroma-ae entry goes through the relay). Start a new Claude Code session to use it.";
+  const OLD_TOKEN = "a".repeat(64);
+  const httpEntry = (port = 7790, extra: Record<string, string> = {}) => ({
+    type: "http",
+    url: `http://127.0.0.1:${port}/mcp`,
+    headers: { Authorization: `Bearer ${OLD_TOKEN}`, ...extra },
+  });
+
+  /**
+   * A fake machine whose `claude` CLI is a stub that edits the fake ~/.claude.json the way `claude mcp` does
+   * (user scope = the top-level mcpServers). Nothing here starts a real process or touches a real config.
+   */
+  function claudeMachine(opts: { entry?: unknown; projects?: unknown; failAdd?: boolean; withClaude?: boolean; withNode?: boolean } = {}) {
+    const m = fakeEnv();
+    const { env } = m;
+    if (opts.withClaude !== false) fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
+    if (opts.withNode === false) fs.rmSync(m.node);
+    const file = path.join(env.home, ".claude.json");
+    const cfg: Record<string, unknown> = { numStartups: 3 };
+    if (opts.entry !== undefined) cfg.mcpServers = { other: { command: "x" }, "chroma-ae": opts.entry };
+    if (opts.projects !== undefined) cfg.projects = opts.projects;
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+    const calls: string[][] = [];
+    const exec = async (_f: string, args: string[]) => {
+      calls.push(args);
+      const now = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (args[1] === "remove") {
+        if (now.mcpServers) delete now.mcpServers["chroma-ae"];
+      } else if (args[1] === "add") {
+        if (opts.failAdd) return { status: 1, stdout: "", stderr: `could not add (header Bearer ${OLD_TOKEN})` };
+        const dash = args.indexOf("--");
+        const envIdx = args.indexOf("-e");
+        now.mcpServers = now.mcpServers || {};
+        now.mcpServers["chroma-ae"] = {
+          type: "stdio",
+          command: args[dash + 1],
+          args: args.slice(dash + 2),
+          env: envIdx >= 0 && envIdx < dash ? { [args[envIdx + 1].split("=")[0]]: args[envIdx + 1].split("=")[1] } : {},
+        };
+      }
+      fs.writeFileSync(file, JSON.stringify(now, null, 2));
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    return { ...m, env: { ...env, exec }, calls, file, read: () => JSON.parse(fs.readFileSync(file, "utf8")) };
+  }
+
+  it("tells a direct entry from a relay entry, and anything else from both", () => {
+    const d = register.describeClaudeCodeEntry;
+    expect(d(httpEntry(7790))).toEqual({ kind: "http", port: 7790, toolset: "" });
+    expect(d({ type: "http", url: "http://localhost:7795/mcp" })).toEqual({ kind: "http", port: 7795, toolset: "" });
+    expect(d(httpEntry(7790, { "X-Chroma-Toolset": "FULL" })).toolset).toBe("full");
+    expect(d(httpEntry(7790, { "x-chroma-toolset": "core" })).toolset).toBe("core");
+    expect(d({ type: "stdio", command: "C:\\Program Files\\nodejs\\node.exe", args: ["C:\\ext\\tools\\stdio-relay.cjs"] }).kind).toBe("relay");
+    expect(d({ type: "stdio", command: "/usr/local/bin/node", args: ["/Users/a/ext/tools/stdio-relay.cjs"], env: {} }).kind).toBe("relay");
+    expect(d({ command: "node", args: ["server/dist/index.js"] }).kind).toBe("other");
+    expect(d({ type: "http", url: "https://example.com/mcp" }).kind).toBe("other");
+    expect(d({ type: "sse", url: "http://127.0.0.1:7790/sse" }).kind).toBe("other");
+    expect(d(undefined).kind).toBe("none");
+    expect(d(null).kind).toBe("none");
+  });
+
+  it("reports which kind of entry Claude Code has in the status row", () => {
+    const direct = claudeMachine({ entry: httpEntry() });
+    expect(register.status(direct.env).find((c: any) => c.id === "claude-code")).toMatchObject({ registered: true, entry: "http" });
+    const relay = claudeMachine({ entry: { type: "stdio", command: "n", args: ["/x/stdio-relay.cjs"] } });
+    expect(register.status(relay.env).find((c: any) => c.id === "claude-code")).toMatchObject({ registered: true, entry: "relay" });
+    const none = claudeMachine();
+    expect(register.status(none.env).find((c: any) => c.id === "claude-code").entry).toBeUndefined();
+  });
+
+  it("upgrades a direct entry for the main port to the relay, once, and says so", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env);
+    expect(r).toEqual({ status: "upgraded", reason: "", message: LINE });
+    expect(m.calls).toEqual([
+      ["mcp", "remove", "chroma-ae", "--scope", "user"],
+      ["mcp", "add", "--scope", "user", "chroma-ae", "--", m.node, m.relayPath],
+    ]);
+    expect(register.claudeCodeState(m.env).kind).toBe("relay");
+    expect(m.read().mcpServers.other).toEqual({ command: "x" });
+    // A second look finds the relay entry and does nothing.
+    const again = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env);
+    expect(again).toMatchObject({ status: "skipped", reason: "already_relay" });
+    expect(m.calls).toHaveLength(2);
+  });
+
+  it("carries a full toolset header over as CHROMA_AE_MCP_TOOLSET=full, and a core one as nothing", async () => {
+    const full = claudeMachine({ entry: httpEntry(7790, { "X-Chroma-Toolset": "full" }) });
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, full.env)).status).toBe("upgraded");
+    expect(full.calls[1]).toEqual(["mcp", "add", "--scope", "user", "chroma-ae", "-e", "CHROMA_AE_MCP_TOOLSET=full", "--", full.node, full.relayPath]);
+    expect(full.read().mcpServers["chroma-ae"].env).toEqual({ CHROMA_AE_MCP_TOOLSET: "full" });
+    const core = claudeMachine({ entry: httpEntry(7790, { "X-Chroma-Toolset": "core" }) });
+    await register.upgradeClaudeCodeEntry({ basePort: 7790 }, core.env);
+    expect(core.calls[1].join(" ")).not.toContain("TOOLSET");
+  });
+
+  it("puts the old entry back and warns once when the add fails, without the old token in the message", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old, failAdd: true });
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env);
+    expect(r.status).toBe("failed");
+    expect(r.message).toContain("could not be switched to the relay");
+    expect(r.message).toContain("old registration was restored");
+    expect(r.message).toContain("still reaches only the After Effects on port 7790");
+    expect(r.message).not.toContain(OLD_TOKEN);
+    expect(m.read().mcpServers["chroma-ae"]).toEqual(old);
+    expect(m.calls.map((c) => c[1])).toEqual(["remove", "add"]);
+  });
+
+  it("does nothing when there is no entry, it is a relay entry already, or it is not the direct entry for this computer's main port", async () => {
+    const cases: Array<[string, unknown, number, string]> = [
+      ["no entry", undefined, 7790, "no_entry"],
+      ["relay", { type: "stdio", command: "n", args: ["/x/stdio-relay.cjs"] }, 7790, "already_relay"],
+      ["hand-written stdio", { type: "stdio", command: "node", args: ["server/dist/index.js"] }, 7790, "other_entry"],
+      ["remote http", { type: "http", url: "https://example.com/mcp" }, 7790, "other_entry"],
+      ["http for another port", httpEntry(7795), 7790, "other_port"],
+    ];
+    for (const [name, entry, base, reason] of cases) {
+      const m = claudeMachine({ entry });
+      const before = fs.readFileSync(m.file, "utf8");
+      const r = await register.upgradeClaudeCodeEntry({ basePort: base }, m.env);
+      expect(r, name).toMatchObject({ status: "skipped", reason, message: "" });
+      expect(m.calls, name).toEqual([]);
+      expect(fs.readFileSync(m.file, "utf8"), name).toBe(before);
+    }
+  });
+
+  it("does nothing without Node (the direct entry stays) or without the claude CLI", async () => {
+    const old = httpEntry(7790);
+    const noNode = claudeMachine({ entry: old, withNode: false });
+    expect(await register.upgradeClaudeCodeEntry({ basePort: 7790 }, noNode.env)).toMatchObject({ status: "skipped", reason: "no_node" });
+    expect(noNode.calls).toEqual([]);
+    expect(noNode.read().mcpServers["chroma-ae"]).toEqual(old);
+    const noClaude = claudeMachine({ entry: old, withClaude: false });
+    expect(await register.upgradeClaudeCodeEntry({ basePort: 7790 }, noClaude.env)).toMatchObject({ status: "skipped", reason: "no_claude" });
+    expect(noClaude.calls).toEqual([]);
+  });
+
+  it("leaves project and local scope entries alone: only the user-scope entry is read and changed", async () => {
+    const projectOnly = { "/work/a": { mcpServers: { "chroma-ae": httpEntry(7790) } } };
+    const onlyProject = claudeMachine({ projects: projectOnly });
+    const before = fs.readFileSync(onlyProject.file, "utf8");
+    expect(await register.upgradeClaudeCodeEntry({ basePort: 7790 }, onlyProject.env)).toMatchObject({ status: "skipped", reason: "no_entry" });
+    expect(onlyProject.calls).toEqual([]);
+    expect(fs.readFileSync(onlyProject.file, "utf8")).toBe(before);
+
+    const both = claudeMachine({ entry: httpEntry(7790), projects: projectOnly });
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, both.env)).status).toBe("upgraded");
+    expect(both.read().projects).toEqual(projectOnly);
+    // Every call names the user scope.
+    for (const c of both.calls) expect(c.slice(c.indexOf("--scope"), c.indexOf("--scope") + 2)).toEqual(["--scope", "user"]);
+  });
+
+  it("never rejects: a CLI that cannot run is a failed upgrade with the old entry back", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old });
+    const broken = { ...m.env, exec: async () => ({ status: null, stdout: "", stderr: "", error: new Error("spawn failed") }) };
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, broken);
+    expect(r.status).toBe("failed");
+    expect(m.read().mcpServers["chroma-ae"]).toEqual(old);
+  });
+
+  // ---- the panel's new-token handling (panel.js reregisterClaudeCode, run with stubs) ----
+  const panelSource = fs.readFileSync(path.resolve(__dirname, "../../panel/client/panel.js"), "utf8");
+  function reregisterWith(entryKind: string | undefined, registered = true, tokenOk = true) {
+    const start = panelSource.indexOf("function reregisterClaudeCode()");
+    const end = panelSource.indexOf("  // The button asks first", start);
+    const src = panelSource.slice(start, end);
+    const logs: string[] = [];
+    const setCalls: unknown[][] = [];
+    const reg = {
+      status: () => [{ id: "claude-code", registered, entry: entryKind }],
+      setRegistered: (...a: unknown[]) => {
+        setCalls.push(a);
+        return Promise.resolve("done");
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const make = new Function("loadRegister", "register", "logUi", "common", "sessionToken", "boundPort", "paths", "renderRegister", src + "; return reregisterClaudeCode;");
+    const fn = make(() => reg, reg, (_l: string, t: string) => logs.push(t), { isValidToken: () => tokenOk }, "n".repeat(64), 7790, { tokenPath: "T" }, () => {});
+    return { run: fn as () => void, logs, setCalls };
+  }
+
+  it("a new token re-registers a direct entry (kept direct), and needs nothing for a relay entry", async () => {
+    const direct = reregisterWith("http");
+    direct.run();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(direct.setCalls).toEqual([["claude-code", true, { port: 7790, token: "n".repeat(64), direct: true }]]);
+    expect(direct.logs.join("\n")).toContain("registered again with the new token");
+
+    const relay = reregisterWith("relay");
+    relay.run();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(relay.setCalls).toEqual([]);
+    expect(relay.logs.join("\n")).toContain("goes through the relay");
+
+    const none = reregisterWith(undefined, false);
+    none.run();
+    expect(none.setCalls).toEqual([]);
+    expect(none.logs).toEqual([]);
+  });
+
+  it("the new-token confirmation is true for both kinds of entry", () => {
+    expect(panelSource).toContain("A Claude Code entry that holds the token (a direct one) is registered again automatically.");
+    expect(panelSource).toContain("Entries that go through the relay (Claude Code, Claude Desktop, Cursor, Codex) need nothing.");
+    expect(panelSource).not.toContain("Claude Code's chroma-ae entry is registered again automatically.");
   });
 });
