@@ -4,6 +4,7 @@ What each release added and what it was tested on. The full notes are on each [G
 
 ## What each release added
 
+- **0.13.0** (2026-12-14): tools that check the picture and say so when it is wrong (`picture_check_failed`, `not_verified`; the write is kept), a screen insert refused when its corners are off the screen or its track is too weak or ended early, `ae_screen_draft` (a rectangle with four nulls the user seats, 200 tools), masks and paths in comp pixels with a proof image, a matte edge check, and fills measured against their surroundings. Notes: [releases/0.13.0.md](releases/0.13.0.md).
 - **0.12.0** (2026-12-14): a second After Effects on the same computer takes the next free port by default (`"next_free_port": false` turns it off), and Claude Code is registered through the relay so each chat reaches the right one; `qa/ci-live.mjs` reads the log of the service it talks to. Notes: [releases/0.12.0.md](releases/0.12.0.md).
 - **0.11.0** (2026-12-14): hidden After Effects behind one MCP for agent jobs, Windows only (`ae_fleet`, see [FLEET.md](FLEET.md)); aerender on Windows starts with any number of CEP extensions; the panel no longer shows a false "Connected" in a second After Effects, and names the open project; and an off-by-default `next_free_port` setting. Notes: [releases/0.11.0.md](releases/0.11.0.md).
 - **0.10.1** (2026-12-09): After Effects 2027 on macOS reads popups again (the main window was taken for one). Notes: [releases/0.10.1.md](releases/0.10.1.md).

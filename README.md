@@ -49,9 +49,10 @@ Claude Code, Claude Desktop, Cursor and Codex go through a small relay that need
 
 ## Status
 
-**v0.12.0, 2026-12-14** (signed ZXP on the [v0.12.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.12.0)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
+**v0.13.0** (2026-12-14; see the [releases](https://github.com/jameslashmar/chroma-ae-mcp/releases)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
 
-- **200 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,105 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **200 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,502 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **New in 0.13.0:** tools that check the picture and say so when it is wrong (`picture_check_failed`, `not_verified`), a screen insert refused when its corners are off the screen or its track is too weak, `ae_screen_draft` (a rectangle with four nulls you seat on the screen), masks in comp pixels with a proof image, and fills that are measured. [Notes](docs/releases/0.13.0.md).
 - **New in 0.12.0:** a second After Effects on the same computer takes the next free port by default (`"next_free_port": false` turns it off), and Claude Code is registered through the relay so each chat reaches the right one. [Notes](docs/releases/0.12.0.md).
 - **New in 0.11.0:** hidden After Effects behind one MCP for agent jobs ([fleet](#several-hidden-after-effects-fleet), Windows only), aerender on Windows with any number of CEP extensions, no false "Connected" in a second After Effects, and an off-by-default `next_free_port` setting. [Notes](docs/releases/0.11.0.md).
 - **Live-tested** for 0.12.0, on its final code: on Windows 11 in After Effects 27.0.1 (634 of 634 checks, 6 skipped), run on port 7791 in a second After Effects beside another After Effects on 7790. Not run: macOS, Claude Desktop, Cursor and Codex through the relay with two After Effects open, and Premiere Pro Dynamic Link with a second After Effects open. [Notes](docs/releases/0.12.0.md#tested).
