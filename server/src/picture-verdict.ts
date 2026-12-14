@@ -35,6 +35,10 @@ export interface PictureCheck {
   not_measurable?: boolean;
   /** What the check measured by, when a check has more than one way (the corner check: "key" outline, straight "edges", or "lines"). */
   method?: string;
+  /** Checks that look at many frames: how many frames could not be judged, per reason (the corner check: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered). */
+  unjudged_reasons?: Record<string, number>;
+  /** What the check measured on the reference frame when it could not judge it: one entry per corner. */
+  reference_detail?: unknown[];
 }
 
 /** What a picture check found, in the same shape for every tool. */

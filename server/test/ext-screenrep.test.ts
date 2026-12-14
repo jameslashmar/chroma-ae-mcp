@@ -2882,6 +2882,32 @@ describe("ae_screen_replace: the track gate, the user's acceptance and the corne
     expect(out.ok).toBe(true);
     expect(cornersCheck(out)).toMatchObject({ verdict: "not_verified", not_measurable: true });
   });
+
+  it("says why frames were unjudged: counts per reason, the reference frame's detail, the main reason in the sentence", async () => {
+    stored("trk_gate_12", moving(6));
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const { out } = await run(base("trk_gate_12"), fakeAeBase({ picture: wall }));
+    const c = cornersCheck(out);
+    expect(c.unjudged_reasons).toEqual({ faint_edge: 6 });
+    expect(c.reference_detail).toHaveLength(4);
+    expect(c.reference_detail[0]).toMatchObject({ corner: "UL", reason: "faint_edge" });
+    expect(c.summary).toMatch(/6 of 6 checked frames could not be judged, mostly because the edge along the screen's sides is too faint/);
+  });
+
+  it("returns a proof image of the reference frame before writing, also on a refusal: the given corners and the corners path", async () => {
+    stored("trk_gate_13", moving(6));
+    const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    const off = SCREEN.map((p) => [p[0] + 8, p[1] + 9] as Vec2);
+    const refused = await run(base("trk_gate_13", { corners: off }), fakeAe({ picture: lit }));
+    expect(refused.out.ok).toBe(false);
+    expect(refused.out.corners_proof_path).toMatch(/corners_proof_.*\.png$/);
+    expect(fs.existsSync(refused.out.corners_proof_path)).toBe(true);
+    expect(takeImages(refused.out)).toHaveLength(1);
+    expect(refused.ae.fns()).not.toContain("screenrepApply");
+    const good = await run(base("trk_gate_13"), fakeAe({ picture: lit }));
+    expect(good.out.corners_proof_path).toMatch(/corners_proof_/);
+    expect(takeImages(good.out).length).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe("ae_screen_corners: a bad quad, two rectangles and the proof image", () => {
@@ -3164,21 +3190,23 @@ describe("ae_screen_replace: the picture after the write", () => {
     patch.mockImplementation(async () => passingPatch({ contact_sheet: { path: small } }));
     const withImage = await run(base("trk_pic_8"));
     expect(withImage.out.picture.proof_path).toBe(small);
+    // The corners proof (drawn before the write) comes first, then the proof sheet.
     const parts = takeImages(withImage.out);
-    expect(parts).toHaveLength(1);
-    expect(parts[0]).toMatchObject({ type: "image", mimeType: "image/png" });
-    expect(parts[0].data.length).toBeGreaterThan(100);
+    expect(parts).toHaveLength(2);
+    expect(withImage.out.corners_proof_path).toMatch(/corners_proof_/);
+    expect(parts[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(parts[1].data.length).toBeGreaterThan(100);
     // Over 1024 px on its long edge: path only.
     const big = png(1400, 100);
     patch.mockImplementation(async () => passingPatch({ contact_sheet: { path: big } }));
     const noImage = await run(base("trk_pic_8"));
     expect(noImage.out.picture.proof_path).toBe(big);
-    expect(takeImages(noImage.out)).toEqual([]);
+    expect(takeImages(noImage.out)).toHaveLength(1);
     // A failed check carries its proof the same way.
     patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "seam", verdict: "fail", summary: "Seam." }], contact_sheet: { path: small } }));
     const failed = await run(base("trk_pic_8"));
     expect(failed.out.ok).toBe(false);
-    expect(takeImages(failed.out)).toHaveLength(1);
+    expect(takeImages(failed.out)).toHaveLength(2);
   });
 
   it("uses the before / after sheet as the proof when the patch check made none", async () => {
