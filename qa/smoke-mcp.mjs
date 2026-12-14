@@ -316,6 +316,18 @@ async function learnAskFirst() {
  * refusal asserts the refusal's own code after this gate (cornerRefusalProblems), never ask_first_draft.
  */
 /** After a failed effect check: the enabled layers above the insert (they can hide it), read from the comp. Empty text when the effect check did not fail. */
+/**
+ * When the slip check of a screen replace is not pass: what it was measured against, every sample as time:px, the insert layer's in and out, what the
+ * track covers, and the comp's duration, in one compact list (so a failed line explains itself). "" when slip passed or was not part of the answer.
+ */
+const slipNote = (r) => {
+  const slip = r?.picture?.checks?.find((c) => c?.check === "slip");
+  if (!slip || slip.verdict === "pass") return "";
+  const samples = Array.isArray(slip.samples) ? slip.samples.map((p) => `${p[0]}s:${p[1]}px`).join(" ") : "none given";
+  const cov = r?.coverage ?? {};
+  const pair = (a) => (Array.isArray(a) ? `${a[0]}-${a[1]}s` : "?");
+  return `; slip detail: against ${slip.reference ?? "?"}; samples ${samples}; insert in/out ${pair(cov.insert)}; track covers ${pair(cov.track_covers)}; plate layer ${pair(cov.plate_layer)}; comp duration ${cov.comp_duration ?? "?"}s`;
+};
 const coverNote = async (compId, r) => {
   const effect = r?.picture?.checks?.find((c) => c?.check === "effect");
   const insertId = r?.insert?.layer?.id;
@@ -945,7 +957,7 @@ async function pictureChecksStep(expect) {
     }
     return t;
   };
-  const verdictLine = (x) => `${pictureCheckLines(x.picture, 160)}${x.code ? `, code ${x.code}` : ""}${x.outcome ? `, outcome ${x.outcome}` : ""}`;
+  const verdictLine = (x) => `${pictureCheckLines(x.picture, 160)}${x.code ? `, code ${x.code}` : ""}${x.outcome ? `, outcome ${x.outcome}` : ""}${slipNote(x)}`;
   // A write goes directly above its plate, so an insert written earlier on the same screen sits above it and hides it (and the effect check is right to say so): switch the earlier ones off while the next is written.
   const setLayersEnabled = async (compId, names, on) =>
     call("ae_run_jsx", { mutates: true, label: `qa smoke: switch ${on ? "on" : "off"} the earlier inserts`, expect, code: `var c = app.project.itemByID(${compId}); var want = ${JSON.stringify(names)}; var n = 0; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); for (var k = 0; k < want.length; k++) { if (l.name === want[k]) { l.enabled = ${on ? "true" : "false"}; n++; } } } return n;` });
@@ -1109,7 +1121,7 @@ async function pictureChecksStep(expect) {
       const after = await layerCount(A);
       if (typeof layerId !== "number" || !(await layerThere(A, layerId))) problems.push("the insert layer is not in the comp");
       if (before === null || after !== before + 1) problems.push(`layer count ${before} -> ${after}`);
-      check(step("ae_screen_replace with the right corners: a picture block (pass or warn), outcome applied, the insert layer exists"), problems.length === 0, `${standInNote(r)}verdict ${r.picture?.verdict}; checks ${(r.picture?.checks ?? []).map((c) => `${c.check}:${c.verdict}`).join(" ")}; proof ${String(r.picture?.proof_path ?? "none").slice(-40)}; ${secs} s; ${problems.join("; ")}`);
+      check(step("ae_screen_replace with the right corners: a picture block (pass or warn), outcome applied, the insert layer exists"), problems.length === 0, `${standInNote(r)}verdict ${r.picture?.verdict}; checks ${(r.picture?.checks ?? []).map((c) => `${c.check}:${c.verdict}`).join(" ")}; proof ${String(r.picture?.proof_path ?? "none").slice(-40)}; ${secs} s${slipNote(r)}; ${problems.join("; ")}`);
       if (typeof layerId === "number") written = layerId;
       else writtenWhy = `the right-corners replace wrote no insert layer (${r.code ?? r.error ?? "no code"}: ${why(r).slice(0, 100)})`;
     } else {
@@ -2892,7 +2904,7 @@ async function main() {
         acceptedNote += `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
         r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
       }
-      const picLines = (x) => `picture ${x.picture?.verdict ?? "none"}: ${(x.picture?.checks ?? []).map((c) => `${c.check}=${c.verdict} (${String(c.summary).slice(0, 140)})`).join(" | ")}`;
+      const picLines = (x) => `picture ${x.picture?.verdict ?? "none"}: ${(x.picture?.checks ?? []).map((c) => `${c.check}=${c.verdict} (${String(c.summary).slice(0, 140)})`).join(" | ")}${slipNote(x)}`;
       check("ae_screen_replace (CC Power Pin)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `${acceptedNote}${picLines(r)}; pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}${await coverNote(SR, r)}`);
       await setLayersEnabled(SR, ["SR INSERT"], false);
       // LIVE-ONLY facts to read off the result: pin.param_table (CC Power Pin point names and order), pin.expansion.mode, look.levels.unit, look.blur, measured.edge.sigma_px.

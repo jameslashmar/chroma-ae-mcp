@@ -41,6 +41,10 @@ export interface PictureCheck {
   reference_frame?: { time: number; method: string; verdict: PictureVerdictName };
   /** What measured the rest of the shot when method is user_draft. */
   elsewhere_method?: string;
+  /** The slip check: what it was measured against, "ring" (the plate around the patch) or "track". */
+  reference?: string;
+  /** The slip check: every measured sample as [time, slip px]. */
+  samples?: Array<[number, number]>;
   /** What the check measured on the reference frame when it could not judge it: one entry per corner. */
   reference_detail?: unknown[];
 }

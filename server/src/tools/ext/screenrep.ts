@@ -2453,6 +2453,8 @@ interface LayerBrief {
   locked: boolean;
   enabled: boolean;
   three_d: boolean;
+  in_point?: number;
+  out_point?: number;
 }
 
 interface ItemInfo {
@@ -3400,6 +3402,54 @@ export function worstTrackTimes(track: PlanarTrack, corners: Vec2[], start: numb
   return out.sort((a, b) => a - b);
 }
 
+/** What the insert covers of the plate layer's range, and whether the layer has to be cut to the frames the track covers. */
+export interface InsertCoverage {
+  /** The plate layer's range inside the comp (its in and out points, else the whole comp). */
+  plate: [number, number];
+  /** The frames the keys cover: first key to the end of the last key's frame. */
+  covered: [number, number];
+  /** The part of the plate range with no key before and after the covered range, in seconds. */
+  missing_before_s: number;
+  missing_after_s: number;
+  missing_s: number;
+  /** More than half a frame is missing at either end: the layer is cut to `covered`. */
+  trim: boolean;
+}
+
+/**
+ * Where the insert may exist: the plate layer's range (in and out points clipped to the comp) against the frames the keys cover.
+ * Nothing is pinned by a held or extrapolated key outside the covered range, so the layer is cut there. Pure.
+ */
+export function insertCoverageSpan(o: { firstKey: number; lastKey: number; fd: number; plateIn?: number; plateOut?: number; compDuration: number }): InsertCoverage {
+  const lo = Math.max(0, typeof o.plateIn === "number" ? o.plateIn : 0);
+  const hi = Math.min(o.compDuration, typeof o.plateOut === "number" ? o.plateOut : o.compDuration);
+  const covered: [number, number] = [Math.max(lo, o.firstKey), Math.min(hi, o.lastKey + o.fd)];
+  const before = Math.max(0, covered[0] - lo);
+  const after = Math.max(0, hi - covered[1]);
+  const slack = 0.5 * o.fd + 1e-6;
+  return { plate: [lo, hi], covered, missing_before_s: r4(before), missing_after_s: r4(after), missing_s: r4(before + after), trim: before > slack || after > slack };
+}
+
+/**
+ * The coverage of the insert as a picture check: a warn when the insert layer, as written, covers less than the plate layer's range, with the sentence
+ * that says from when to when. Null when it covers all of it (to a frame). `insert` is the layer's in and out points as After Effects has them.
+ */
+export function insertCoverageCheck(o: { insert: [number, number]; plate: [number, number]; fd: number }): PictureCheck | null {
+  const slack = 0.5 * o.fd + 1e-6;
+  const before = Math.max(0, o.insert[0] - o.plate[0]);
+  const after = Math.max(0, o.plate[1] - o.insert[1]);
+  if (before <= slack && after <= slack) return null;
+  const parts: string[] = [];
+  if (before > slack) parts.push(`${r2(o.plate[0])} to ${r2(o.insert[0])} s`);
+  if (after > slack) parts.push(`${r2(o.insert[1])} to ${r2(o.plate[1])} s`);
+  return {
+    check: "coverage",
+    verdict: "warn",
+    summary: `The insert covers ${r2(o.insert[0])} to ${r2(o.insert[1])} s of the plate layer's ${r2(o.plate[0])} to ${r2(o.plate[1])} s: the track does not reach ${parts.join(" or ")}, so the old screen shows there and is not replaced.`,
+    worst_times: [r2(o.insert[0]), r2(o.insert[1])],
+  };
+}
+
 /**
  * The patch check of the insert layer over its own in and out points, with the same track (as region_track, the corners
  * as the region): 16 spread frames plus neighbour pairs near the worst track frames. Never throws: a check that could
@@ -3411,8 +3461,11 @@ async function insertPatchCheck(
 ): Promise<PictureBlock> {
   try {
     const fd = 1 / (p.fps > 0 ? p.fps : 25);
-    const start = Math.max(0, p.inOut[0]);
-    const end = Math.max(start, p.inOut[1] - fd);
+    // Only frames inside both the insert layer and the track's solved frames: the track holds its last frame beyond them, so a sample there would measure the plate moving away from a held pin.
+    const firstOk = p.frames.reduce((m, f) => Math.min(m, f.time), Infinity);
+    const lastOk = p.frames.reduce((m, f) => Math.max(m, f.time), -Infinity);
+    const start = Math.max(0, p.inOut[0], Number.isFinite(firstOk) ? firstOk : 0);
+    const end = Math.max(start, Math.min(p.inOut[1] - fd, Number.isFinite(lastOk) ? lastOk : Infinity));
     const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
     const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
     const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
@@ -3432,6 +3485,8 @@ async function insertPatchCheck(
         max_seconds: PICTURE_SECONDS,
         // Frozen grain does not apply to an insert (insertOnly): no renders are spent on it.
         grain_probes: 0,
+        // The insert is a different picture in the surface and may move against what surrounds it (a phone in front of a background): its slip is measured against the track, where the pinned picture should be.
+        slip_reference: "track",
         sheet_max_size: 1000,
         expect: p.expect,
       } as Parameters<typeof runPatchCheck>[0],
@@ -4024,7 +4079,11 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
   const lastKey = keys.times[keys.times.length - 1];
   const lead = based.frames.filter((f) => f.time < firstKey - 1e-6 && (!args.range || f.time >= args.range.start - 1e-6) && (!f.ok || !f.H));
   const trail = based.frames.filter((f) => f.time > lastKey + 1e-6 && (!args.range || f.time <= args.range.end + 1e-6) && (!f.ok || !f.H));
+  // Where the plate layer runs (its in and out points inside the comp), and what the track covers of it: the insert exists only there.
+  const planCov = insertCoverageSpan({ firstKey, lastKey, fd: 1 / (comp.fps > 0 ? comp.fps : 25), plateIn: info.plate?.in_point, plateOut: info.plate?.out_point, compDuration: comp.duration });
   const trimEnds = lead.length > 0 || trail.length > 0;
+  // The insert layer is cut to the frames the track covers whenever the plate runs beyond them (a track that stops before the comp does): held keys would pin it where the surface is not.
+  const trimToCovered = trimEnds || (planCov.trim && !args.range);
   if (trimEnds) {
     const parts: string[] = [];
     if (lead.length) parts.push(`before ${r2(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
@@ -4098,7 +4157,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
         insert: args.insert.item_id !== undefined ? { item_id: args.insert.item_id } : { layer: { index: item.from_layer!.index, id: item.from_layer!.id } },
         insert_size: insertSize,
         insert_start: plan.insertStart,
-        ...(args.range || trimEnds ? { trim_to_keys: true } : {}),
+        ...(args.range || trimToCovered ? { trim_to_keys: true } : {}),
         ...(info.plate ? { plate: { index: info.plate.index, id: info.plate.id } } : {}),
         pin: args.pin,
         expansion_pct: args.expansion_pct,
@@ -4231,11 +4290,28 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     const insertId = w.insert_layer?.id;
     const fd = 1 / (comp.fps > 0 ? comp.fps : 25);
     // The insert layer's in and out as After Effects has them; the keys' span when the read-back did not give them.
-    const inOut: [number, number] = readBack.inOut ?? (trimEnds || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan.insertStart), comp.duration]);
+    const inOut: [number, number] = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan.insertStart), comp.duration]);
     patch =
       typeof insertId === "number"
         ? await insertPatchCheck(ctx, { compId: args.comp_id, expect, insertId, inOut, fps: comp.fps, refTime, corners, expansionPct: args.expansion_pct, frames: okFrames, based })
         : { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The write returned no id for the insert layer, so its picture could not be checked." }] };
+  }
+  // What the insert layer covers of the plate layer's range, as written (its in and out points from the read-back): said in the picture block and in `coverage`.
+  {
+    const fdC = 1 / (comp.fps > 0 ? comp.fps : 25);
+    const insertRange: [number, number] = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fdC] : [Math.max(0, plan.insertStart), comp.duration]);
+    const cc = insertCoverageCheck({ insert: insertRange, plate: planCov.plate, fd: fdC });
+    const already = pictureChecks.some((c) => c.check === "coverage" || c.check === "ended_at_cut");
+    // A range the user asked for is their choice; a track that ended early is already said by the check made from it.
+    if (cc && !args.range && !already) pictureChecks.push(cc);
+    final.coverage = {
+      insert: [r4(insertRange[0]), r4(insertRange[1])],
+      plate_layer: [r4(planCov.plate[0]), r4(planCov.plate[1])],
+      track_covers: [r4(planCov.covered[0]), r4(planCov.covered[1])],
+      comp_duration: r4(comp.duration),
+      covers_all: cc === null,
+      sentence: cc ? cc.summary : `The insert covers ${r2(insertRange[0])} to ${r2(insertRange[1])} s, the plate layer's whole range (${r2(planCov.plate[0])} to ${r2(planCov.plate[1])} s).`,
+    };
   }
   const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
   if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
@@ -4300,7 +4376,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
       "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
       "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). " +
-      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
+      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. The insert layer exists only where the track covers it: when the plate layer runs longer than the track, the insert (and its reflection layer) is cut to the track's frames, nothing is pinned by held keys beyond them, and `coverage` (insert, plate_layer, track_covers, covers_all, sentence) plus a coverage warn say from when to when it covers; the old screen shows in the rest. The slip check of the insert is measured against the track (where the pinned picture should be on each frame), not against the plate around it. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
       "CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. " +
       "Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. " +
       "The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " +

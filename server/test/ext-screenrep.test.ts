@@ -44,6 +44,8 @@ import {
   snapQuad,
   sobel,
   suggestPoints,
+  insertCoverageCheck,
+  insertCoverageSpan,
   type ReplacePlan,
 } from "../src/tools/ext/screenrep.js";
 import { toGray } from "../src/tools/ext/track.js";
@@ -2566,7 +2568,9 @@ describe("ae_screen_replace", () => {
     expect(wr.trim_to_keys).toBe(true);
     // The note's own wording: /range/ alone also matches the aspect note ("range 1.6-4.1").
     expect(out.notes.join(" ")).toMatch(/cut to its range/);
-    const full = await run(base("trk_sr_11", { match_look: false, contact_sheet: false }));
+    // A track that covers the whole comp (10 frames of 0.1 s in a 1 s comp) needs no cut.
+    saveTrack(trackOf([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_sr_whole" }));
+    const full = await run(base("trk_sr_whole", { match_look: false, contact_sheet: false }));
     expect(full.ae.calls.find((c) => c.fn === "screenrepApply")!.args.trim_to_keys).toBeUndefined();
     expect(full.out.notes.join(" ")).not.toMatch(/cut to its range/);
   });
@@ -3199,9 +3203,76 @@ describe("ae_screen_replace: the picture after the write", () => {
     patch.mockImplementation(async () => passingPatch());
     const { out } = await run(base("trk_pic_1b", { range: { start: 0.2, end: 0.4 } }), ae2);
     expect(out.ok).toBe(true);
-    // The fake reports in 0 and out 1: that is what the check ran over.
+    // The fake reports in 0 and out 1, but the track's solved frames in the range start at 0.2: nothing before them is sampled.
     const a = patch.mock.calls[0][0] as Record<string, any>;
-    expect(a.start).toBe(0);
+    expect(a.start).toBeCloseTo(0.2, 9);
+  });
+
+  it("cuts the insert to the frames the track covers when the plate runs longer, and says so first (coverage)", async () => {
+    // The track covers 0 to 0.5 s (6 frames of 0.1 s); the comp, and the plate layer, run 1 s. Held keys would pin the insert where the screen is not.
+    stored("trk_cov_1");
+    patch.mockImplementation(async () => passingPatch());
+    const ae = fakeAe({ inOut: [0, 0.6] });
+    const { out } = await run(base("trk_cov_1"), ae);
+    const wr = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
+    expect(wr.trim_to_keys).toBe(true);
+    expect(out.coverage).toMatchObject({ insert: [0, 0.6], plate_layer: [0, 1], track_covers: [0, 0.6], comp_duration: 1, covers_all: false });
+    expect(out.coverage.sentence).toBe("The insert covers 0 to 0.6 s of the plate layer's 0 to 1 s: the track does not reach 0.6 to 1 s, so the old screen shows there and is not replaced.");
+    const c = out.picture.checks.find((x: Out) => x.check === "coverage");
+    expect(c).toMatchObject({ verdict: "warn", summary: out.coverage.sentence });
+    expect(out.picture.verdict).toBe("warn");
+    expect(out.report_to_user).toContain("coverage");
+    expect(out.report_to_user).toContain("The insert covers 0 to 0.6 s of the plate layer's 0 to 1 s");
+  });
+
+  it("uses the plate layer's own in and out points as the range the insert should cover", async () => {
+    stored("trk_cov_2");
+    patch.mockImplementation(async () => passingPatch());
+    const ae = fakeAe({ inOut: [0, 0.6], info: { plate: { index: 2, id: 100, name: "Plate", locked: false, enabled: true, three_d: false, in_point: 0, out_point: 0.6 } } });
+    const { out } = await run(base("trk_cov_2", { plate: { name: "Plate" } }), ae);
+    // The plate layer ends at 0.6 s: the insert covers all of it, so there is nothing to warn about and no cut.
+    expect(out.coverage).toMatchObject({ plate_layer: [0, 0.6], covers_all: true });
+    expect(ae.calls.find((c) => c.fn === "screenrepApply")!.args.trim_to_keys).toBeUndefined();
+    expect(out.picture.checks.some((x: Out) => x.check === "coverage")).toBe(false);
+  });
+
+  it("a track that covers the whole shot is written whole: no cut, covers_all", async () => {
+    patch.mockImplementation(async () => passingPatch());
+    saveTrack(trackOf([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_cov_3" }));
+    const ae = fakeAe({ inOut: [0, 1] });
+    const { out } = await run(base("trk_cov_3"), ae);
+    expect(ae.calls.find((c) => c.fn === "screenrepApply")!.args.trim_to_keys).toBeUndefined();
+    expect(out.coverage).toMatchObject({ insert: [0, 1], covers_all: true });
+  });
+
+  it("does not measure past the track: the patch check samples only inside the track's solved frames, and slip is measured against the track", async () => {
+    stored("trk_cov_4");
+    // The insert layer as read back runs to 0.6 s; the frames of the track end at 0.5 s.
+    const ae = fakeAe({ inOut: [0, 0.6] });
+    patch.mockImplementation(async () => passingPatch());
+    await run(base("trk_cov_4"), ae);
+    const a = patch.mock.calls.at(-1)![0] as Record<string, any>;
+    expect(a.slip_reference).toBe("track");
+    expect(a.end).toBeLessThanOrEqual(0.5 + 1e-9);
+    expect(Math.max(...a.times)).toBeLessThanOrEqual(0.5 + 1e-9);
+    // And with a read-back that still runs to the end of the comp, as when nothing cut the layer, the samples stop at the last solved frame all the same.
+    const wide = fakeAe({ inOut: [0, 1] });
+    await run(base("trk_cov_4"), wide);
+    const b = patch.mock.calls.at(-1)![0] as Record<string, any>;
+    expect(b.end).toBeLessThanOrEqual(0.5 + 1e-9);
+    expect(Math.max(...b.times)).toBeLessThanOrEqual(0.5 + 1e-9);
+  });
+
+  it("insertCoverageSpan and insertCoverageCheck: half a frame of slack, both ends, the sentence", () => {
+    const whole = insertCoverageSpan({ firstKey: 0, lastKey: 0.9, fd: 0.1, compDuration: 1 });
+    expect(whole).toMatchObject({ trim: false, missing_s: 0 });
+    const short = insertCoverageSpan({ firstKey: 0.2, lastKey: 0.5, fd: 0.1, plateIn: 0, plateOut: 1, compDuration: 1 });
+    expect(short).toMatchObject({ trim: true, plate: [0, 1], covered: [0.2, 0.6], missing_before_s: 0.2, missing_after_s: 0.4 });
+    expect(insertCoverageSpan({ firstKey: 0.2, lastKey: 0.5, fd: 0.1, plateIn: 0.2, plateOut: 0.6, compDuration: 1 }).trim).toBe(false);
+    // A plate layer that runs past the comp is clipped to it.
+    expect(insertCoverageSpan({ firstKey: 0, lastKey: 0.9, fd: 0.1, plateIn: -3, plateOut: 9, compDuration: 1 }).plate).toEqual([0, 1]);
+    expect(insertCoverageCheck({ insert: [0, 1], plate: [0, 1], fd: 0.1 })).toBeNull();
+    expect(insertCoverageCheck({ insert: [0.2, 0.6], plate: [0, 1], fd: 0.1 })!.summary).toContain("the track does not reach 0 to 0.2 s or 0.6 to 1 s");
   });
 
   it("samples 16 spread frames plus neighbour pairs at the worst track frames: a 5 s shot and a 20 s shot", async () => {

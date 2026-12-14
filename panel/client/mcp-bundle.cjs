@@ -76266,6 +76266,21 @@ async function resolveRegionTrack(ctx, opId, comp, input2) {
   if (rt.entries.length === 0) throw new PlanarError("bad_args", "No frame of that track is solved, so the region can't be placed.");
   return rt;
 }
+function timeOutside(t, layers, rt, frameDuration) {
+  if (layers.length > 0 && layers.every((l) => t < l.in_point - 1e-4 || t >= l.out_point - 1e-4)) {
+    const l0 = layers.reduce((a, b) => b.in_point < a.in_point ? b : a, layers[0]);
+    const l1 = layers.reduce((a, b) => b.out_point > a.out_point ? b : a, layers[0]);
+    return `the patch is not there at ${Math.round(t * 1e3) / 1e3}s (its layers run ${Math.round(l0.in_point * 1e3) / 1e3} to ${Math.round(l1.out_point * 1e3) / 1e3}s)`;
+  }
+  if (rt && rt.entries.length >= 2) {
+    const times = rt.entries.map((e) => e.time);
+    const a = Math.min(...times);
+    const b = Math.max(...times);
+    const slack = 0.5 * frameDuration + 1e-6;
+    if (t < a - slack || t > b + slack) return `the region track does not cover ${Math.round(t * 1e3) / 1e3}s (it runs ${Math.round(a * 1e3) / 1e3} to ${Math.round(b * 1e3) / 1e3}s)`;
+  }
+  return null;
+}
 function placedAt(shape, rt, t) {
   if (rt && rt.lost.some((l) => Math.abs(l - t) <= rt.tol)) return { polygon: null, reason: "the track lost the plate at this time" };
   const polygon = polygonAt(shape, rt?.entries, t);
@@ -76604,7 +76619,7 @@ function analyseFrame(inp) {
     ...grain ? { grain } : {}
   };
 }
-function slipAlongTrack(frames, patch, ring, result, scale, patchSize) {
+function slipAlongTrack(frames, patch, ring, result, scale, patchSize, reference = "ring") {
   const f0 = frames[0];
   let maxSlip = 0;
   let measured = 0;
@@ -76628,10 +76643,10 @@ function slipAlongTrack(frames, patch, ring, result, scale, patchSize) {
   for (let i = 1; i < frames.length; i++) {
     const fr = frames[i];
     const pr = residual(patch, (f) => f.composite, f0.composite, fr);
-    const rr = residual(ring, (f) => f.plate, f0.plate, fr);
-    if (pr.length >= 2 && rr.length >= 2) {
-      const dx = medianOf(pr.map((r) => r[0])) - medianOf(rr.map((r) => r[0]));
-      const dy = medianOf(pr.map((r) => r[1])) - medianOf(rr.map((r) => r[1]));
+    const rr = reference === "track" ? [] : residual(ring, (f) => f.plate, f0.plate, fr);
+    if (pr.length >= 2 && (reference === "track" || rr.length >= 2)) {
+      const dx = medianOf(pr.map((r) => r[0])) - (reference === "track" ? 0 : medianOf(rr.map((r) => r[0])));
+      const dy = medianOf(pr.map((r) => r[1])) - (reference === "track" ? 0 : medianOf(rr.map((r) => r[1])));
       const slip = Math.hypot(dx, dy) / scale;
       result.series.push({ time: fr.time, slip_px: r38(slip), patch_live: pr.length, ring_live: rr.length });
       if (slip > maxSlip) maxSlip = slip;
@@ -76640,12 +76655,13 @@ function slipAlongTrack(frames, patch, ring, result, scale, patchSize) {
       result.series.push({ time: fr.time, slip_px: null, patch_live: pr.length, ring_live: rr.length });
     }
   }
-  result.ring_model = { similarity: 0, translate: 0 };
+  if (reference === "ring") result.ring_model = { similarity: 0, translate: 0 };
   if (measured === 0) return { ...result, reason: "the features were lost in every later frame even along the region's track: check the track (ae_track_multi's expected_error_px) or sample closer frames" };
   return { ...result, status: "ok", max_slip_px: r38(maxSlip) };
 }
 function measureSlip(frames, poly0, o) {
-  const base = { status: "not_measurable", patch_features: 0, ring_features: 0, start_time: frames.length > 0 ? frames[0].time : null, series: [], max_slip_px: null };
+  const reference = o.reference ?? "ring";
+  const base = { status: "not_measurable", reference, patch_features: 0, ring_features: 0, start_time: frames.length > 0 ? frames[0].time : null, series: [], max_slip_px: null };
   if (frames.length < 2) return { ...base, reason: "fewer than two frames were rendered" };
   const f0 = frames[0];
   const { width: w, height: h } = f0.composite;
@@ -76671,10 +76687,14 @@ function measureSlip(frames, poly0, o) {
     return out;
   };
   const patch = follow(f0.composite, inner);
-  const ring = follow(f0.plate, outer);
+  const ring = reference === "track" ? [] : follow(f0.plate, outer);
   const result = { ...base, patch_features: patch.length, ring_features: ring.length };
   if (patch.length < 3) {
     return { ...result, reason: "the patch has no texture to follow (a flat or nearly flat fill, or a region too small for a pattern), so slip can't be measured; it is not 0" };
+  }
+  if (reference === "track") {
+    if (!frames.every((f) => f.motion)) return { ...result, reason: "slip against the track needs the region's track at every measured frame (region_track), and it has none there" };
+    return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize, "track");
   }
   if (ring.length < 3) return { ...result, reason: "the ring around the patch has no texture to follow, so slip can't be measured" };
   if (frames.every((f) => f.motion)) return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize);
@@ -76741,6 +76761,12 @@ function measureSlip(frames, poly0, o) {
   result.ring_model = modelFrames;
   if (measured === 0) return { ...result, reason: "the features were lost in every later frame (the shot moves more than the search distance between samples, or the frames are too far apart): sample closer frames" };
   return { ...result, status: "ok", max_slip_px: r38(maxSlip) };
+}
+function slipSummary(ok, reference, maxPx, worstTime, limitPx) {
+  if (reference === "track") {
+    return ok ? `The patch stays on the track (largest slip ${maxPx}px, limit ${limitPx}px, measured against the track: where the pinned picture should be on each frame).` : `The patch drifts off the track by up to ${maxPx}px at ${worstTime}s (limit ${limitPx}px, measured against the track: where the pinned picture should be on each frame).`;
+  }
+  return ok ? `The patch stays on the plate (largest slip ${maxPx}px, limit ${limitPx}px, measured against the plate around the patch).` : `The patch swims against the plate by up to ${maxPx}px at ${worstTime}s (limit ${limitPx}px, measured against the plate around the patch).`;
 }
 function worseOf(a, b) {
   return severity(b) > severity(a) ? b : a;
@@ -76927,8 +76953,17 @@ function judgePatch(frames, slip, o) {
       checks.push({
         check: "slip",
         verdict: verdict3,
-        summary: verdict3 === "ok" ? `The patch stays on the plate (largest slip ${slip.max_slip_px}px, limit ${t.slip_px}px).` : `The patch swims against the plate by up to ${slip.max_slip_px}px at ${worst.time}s (limit ${t.slip_px}px).`,
-        numbers: { max_slip_px: slip.max_slip_px, limit_px: t.slip_px, patch_features: slip.patch_features, ring_features: slip.ring_features, from_time: slip.start_time },
+        summary: slipSummary(verdict3 === "ok", slip.reference ?? "ring", slip.max_slip_px, worst.time, t.slip_px),
+        numbers: {
+          max_slip_px: slip.max_slip_px,
+          limit_px: t.slip_px,
+          patch_features: slip.patch_features,
+          ring_features: slip.ring_features,
+          from_time: slip.start_time,
+          reference: slip.reference ?? "ring",
+          // Every measured sample, [time, slip px], so a run says where the slip came from.
+          samples: slip.series.filter((r) => r.slip_px !== null).map((r) => [r.time, r.slip_px])
+        },
         worst_times: [worst.time],
         fixes: verdict3 === "ok" ? [] : [{ tool: "ae_track_multi", why: "Track the patch with more points (or a planar track) so it holds to the plate." }]
       });
@@ -77336,9 +77371,11 @@ async function patchCheckHandler(args, ctx) {
         if (err instanceof PlanarError) return { refuse: { ok: false, error: err.code, message: err.message, comp: { id: c.id, name: c.name, width: c.width, height: c.height } } };
         throw err;
       }
+      const stepS = c.frame_duration > 0 ? c.frame_duration : 1 / (c.frame_rate || 24);
       plan2.times.forEach((time3, ti) => {
         if (args.region) {
-          const pl = placedAt(args.region, track, time3);
+          const away = timeOutside(time3, info.layers, track, stepS);
+          const pl = away ? { polygon: null, reason: away } : placedAt(args.region, track, time3);
           polys.push(pl.polygon);
           reasons.push(pl.reason);
           feathers.push(0);
@@ -77480,7 +77517,7 @@ async function patchCheckHandler(args, ctx) {
         }
         try {
           await yieldLoop2();
-          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale });
+          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale, reference: args.slip_reference === "track" ? "track" : "ring" });
           await yieldLoop2();
         } catch (err) {
           slip = { status: "not_measurable", reason: `slip failed: ${errMessage7(err)}`, patch_features: 0, ring_features: 0, start_time: null, series: [], max_slip_px: null };
@@ -78012,7 +78049,9 @@ function pictureVerdict(result) {
       verdict: v,
       summary: String(c.summary ?? ""),
       ...Array.isArray(c.worst_times) && c.worst_times.length > 0 ? { worst_times: c.worst_times.slice(0, 5) } : {},
-      ...v === "not_verified" ? { not_measurable: true } : {}
+      ...v === "not_verified" ? { not_measurable: true } : {},
+      ...c.check === "slip" && typeof c.numbers?.reference === "string" ? { reference: String(c.numbers.reference) } : {},
+      ...c.check === "slip" && Array.isArray(c.numbers?.samples) ? { samples: c.numbers.samples.slice(0, 60) } : {}
     };
   });
   const sampled = r.sampled ?? {};
@@ -78145,6 +78184,9 @@ var init_patchcheck = __esm({
       pop_factor: external_exports.number().min(1.5).max(50).default(3).describe("A pop is a jump of patch-minus-ring brightness between neighbouring samples bigger than this many times the ring's own frame-to-frame jitter. Default 3."),
       frozen_ratio: external_exports.number().min(0.05).max(1).default(0.5).describe("Temporal noise inside the patch over the ring's, below which the grain is frozen. Default 0.5."),
       slip_px: external_exports.number().min(0.05).max(50).default(0.5).describe("Drift of the patch against the plate, in comp pixels, above which it swims. Default 0.5."),
+      slip_reference: external_exports.enum(["plate_ring", "track"]).default("plate_ring").describe(
+        "What slip is measured against. plate_ring (default): the plate's own features in the ring around the patch, as for a patch that should look like the plate there (a removal, a clean plate). track: the region_track itself, where the pinned picture should be on each frame, for an insert that is a different picture in a surface (a screen) and may move against its surroundings (a phone in front of a background); needs region_track."
+      ),
       leak_threshold: external_exports.number().min(2e-3).max(0.5).default(0.03).describe("A pixel outside the region counts as changed by the patch when a colour channel differs by more than this (0..1). Default 0.03."),
       leak_min_pixels: external_exports.number().int().min(1).max(1e5).default(16).describe("Changed pixels outside the region below which no leakage is reported (feathered edges, antialiasing). Counted in comp pixels, whatever the comp's resolution factor. Default 16."),
       drift_max: external_exports.number().min(1e-3).max(1).default(0.02).describe("Slow drift of patch-minus-ring brightness over the range (0..1, encoded or linear per `luma_space`) above which it is reported. Default 0.02."),
@@ -78244,7 +78286,7 @@ var init_patchcheck = __esm({
     patchcheckTools = [
       {
         name: "ae_patch_check",
-        description: "Checks a patch, removal or insert the way a compositor would, from rendered frames, and says which frames are worst and why. How: it duplicates the comp, switches the `patch_layers` OFF in the copy (the plate), and renders the comp and the copy at sampled frames (the first, `ref_time`, the last and every Nth, at most `max_samples` and never more than 60: two renders each, reported as 'sampled N of M frames'). The copy is removed again. Per sampled frame it measures inside the patch region (the footprint of the patch layers, using their Add-mode masks' outline when they have masks, or `region`, moved by `region_track`: homographies, or a track source such as a track_id from ae_track_multi) and in a ring around it: (1) leakage, the patch changing pixels OUTSIDE the region, with their bounding box; (2) the seam, the step across the region's outline against the texture beside it (a visible edge scores over 1.5, plain texture 1); (3) flicker, pops and slow drift of patch-minus-ring brightness over time (luma and R, G, B; a pop is a jump over 3x the ring's own jitter between neighbouring samples, and pops are not_measurable when no two samples are within 3 frames: use every_n 1 or consecutive times); (4) frozen grain, temporal noise inside over the ring's (under 0.5 is frozen), from a few neighbouring frame pairs; (5) slip, the patch drifting against the plate, from features followed inside the patch and in the ring (a flat fill is 'not measurable', not 0); (6) sharpness against the ring; and whether the patch changes anything at all. Returns a verdict per check (ok, warn, fail, not_measurable) with the numbers and the tool that fixes it (ae_patch_color_match, ae_patch_grain, ae_patch_finish, ae_track_multi), the worst frames, the per-frame series (500 rows at most; the full series as a JSON file) and a contact sheet PNG: first, reference, last and worst frames as A/B pairs, a difference view (x4) and +2 stop crops of the seam. Measurements are on 8-bit sRGB snapshots; the project's linear-blending flag is reported because it changes how the composite looks. The thresholds (seam 1.5, pop 3x, frozen 0.5, slip 0.5 px) are first guesses and are options. It writes to the project: a temporary comp named 'chroma-patchcheck-copy ...' exists for the length of the renders, in two undo groups (add the copy, remove the copy), with an automatic checkpoint first; the receipt checks the copy is gone and the original's patch layers are still on. The original comp is never changed. Refuses before the checkpoint when the region can't be placed at any sampled time, or when it fills the frame so no ring is left (region_fills_frame: give `region`). One call starts at most `max_renders` renders in `max_seconds` (default 160 and 90 s; a stale-frame retry can add one or two to the last pair, and they are counted in render_budget.used); when the budget runs out the remaining times are left unmeasured and the result says 'sampled N of M frames'. Real-time looped playback is not measured: loop-play the region once for a final look. " + AGENT_SAFETY_GUIDANCE,
+        description: "Checks a patch, removal or insert the way a compositor would, from rendered frames, and says which frames are worst and why. How: it duplicates the comp, switches the `patch_layers` OFF in the copy (the plate), and renders the comp and the copy at sampled frames (the first, `ref_time`, the last and every Nth, at most `max_samples` and never more than 60: two renders each, reported as 'sampled N of M frames'). The copy is removed again. Per sampled frame it measures inside the patch region (the footprint of the patch layers, using their Add-mode masks' outline when they have masks, or `region`, moved by `region_track`: homographies, or a track source such as a track_id from ae_track_multi) and in a ring around it: (1) leakage, the patch changing pixels OUTSIDE the region, with their bounding box; (2) the seam, the step across the region's outline against the texture beside it (a visible edge scores over 1.5, plain texture 1); (3) flicker, pops and slow drift of patch-minus-ring brightness over time (luma and R, G, B; a pop is a jump over 3x the ring's own jitter between neighbouring samples, and pops are not_measurable when no two samples are within 3 frames: use every_n 1 or consecutive times); (4) frozen grain, temporal noise inside over the ring's (under 0.5 is frozen), from a few neighbouring frame pairs; (5) slip, the patch drifting against the plate, from features followed inside the patch and in the ring (a flat fill is 'not measurable', not 0; with `slip_reference` track and a region_track it is measured against the track instead of the ring, for an insert that may move against its surroundings, and the summary names which); (6) sharpness against the ring; and whether the patch changes anything at all. Returns a verdict per check (ok, warn, fail, not_measurable) with the numbers and the tool that fixes it (ae_patch_color_match, ae_patch_grain, ae_patch_finish, ae_track_multi), the worst frames, the per-frame series (500 rows at most; the full series as a JSON file) and a contact sheet PNG: first, reference, last and worst frames as A/B pairs, a difference view (x4) and +2 stop crops of the seam. Measurements are on 8-bit sRGB snapshots; the project's linear-blending flag is reported because it changes how the composite looks. The thresholds (seam 1.5, pop 3x, frozen 0.5, slip 0.5 px) are first guesses and are options. It writes to the project: a temporary comp named 'chroma-patchcheck-copy ...' exists for the length of the renders, in two undo groups (add the copy, remove the copy), with an automatic checkpoint first; the receipt checks the copy is gone and the original's patch layers are still on. The original comp is never changed. With a given `region`, a sampled time where every patch layer is outside its in and out points, or past the frames of a region_track, is not measured (it is listed as unmeasured and counts in coverage, not in slip). Refuses before the checkpoint when the region can't be placed at any sampled time, or when it fills the frame so no ring is left (region_fills_frame: give `region`). One call starts at most `max_renders` renders in `max_seconds` (default 160 and 90 s; a stale-frame retry can add one or two to the last pair, and they are counted in render_budget.used); when the budget runs out the remaining times are left unmeasured and the result says 'sampled N of M frames'. Real-time looped playback is not measured: loop-play the region once for a final look. " + AGENT_SAFETY_GUIDANCE,
         schema: AePatchCheckSchema,
         handler: patchCheckHandler
       },
@@ -91324,11 +91366,37 @@ function worstTrackTimes(track, corners, start, end, n) {
   }
   return out.sort((a, b) => a - b);
 }
+function insertCoverageSpan(o) {
+  const lo = Math.max(0, typeof o.plateIn === "number" ? o.plateIn : 0);
+  const hi = Math.min(o.compDuration, typeof o.plateOut === "number" ? o.plateOut : o.compDuration);
+  const covered = [Math.max(lo, o.firstKey), Math.min(hi, o.lastKey + o.fd)];
+  const before = Math.max(0, covered[0] - lo);
+  const after = Math.max(0, hi - covered[1]);
+  const slack = 0.5 * o.fd + 1e-6;
+  return { plate: [lo, hi], covered, missing_before_s: r411(before), missing_after_s: r411(after), missing_s: r411(before + after), trim: before > slack || after > slack };
+}
+function insertCoverageCheck(o) {
+  const slack = 0.5 * o.fd + 1e-6;
+  const before = Math.max(0, o.insert[0] - o.plate[0]);
+  const after = Math.max(0, o.plate[1] - o.insert[1]);
+  if (before <= slack && after <= slack) return null;
+  const parts = [];
+  if (before > slack) parts.push(`${r216(o.plate[0])} to ${r216(o.insert[0])} s`);
+  if (after > slack) parts.push(`${r216(o.insert[1])} to ${r216(o.plate[1])} s`);
+  return {
+    check: "coverage",
+    verdict: "warn",
+    summary: `The insert covers ${r216(o.insert[0])} to ${r216(o.insert[1])} s of the plate layer's ${r216(o.plate[0])} to ${r216(o.plate[1])} s: the track does not reach ${parts.join(" or ")}, so the old screen shows there and is not replaced.`,
+    worst_times: [r216(o.insert[0]), r216(o.insert[1])]
+  };
+}
 async function insertPatchCheck(ctx, p) {
   try {
     const fd = 1 / (p.fps > 0 ? p.fps : 25);
-    const start = Math.max(0, p.inOut[0]);
-    const end = Math.max(start, p.inOut[1] - fd);
+    const firstOk = p.frames.reduce((m, f) => Math.min(m, f.time), Infinity);
+    const lastOk = p.frames.reduce((m, f) => Math.max(m, f.time), -Infinity);
+    const start = Math.max(0, p.inOut[0], Number.isFinite(firstOk) ? firstOk : 0);
+    const end = Math.max(start, Math.min(p.inOut[1] - fd, Number.isFinite(lastOk) ? lastOk : Infinity));
     const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD2, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
     const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
     const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
@@ -91348,6 +91416,8 @@ async function insertPatchCheck(ctx, p) {
         max_seconds: PICTURE_SECONDS,
         // Frozen grain does not apply to an insert (insertOnly): no renders are spent on it.
         grain_probes: 0,
+        // The insert is a different picture in the surface and may move against what surrounds it (a phone in front of a background): its slip is measured against the track, where the pinned picture should be.
+        slip_reference: "track",
         sheet_max_size: 1e3,
         expect: p.expect
       },
@@ -91842,7 +91912,9 @@ async function screenReplace(ctx, args, state) {
   const lastKey = keys.times[keys.times.length - 1];
   const lead = based.frames.filter((f) => f.time < firstKey - 1e-6 && (!args.range || f.time >= args.range.start - 1e-6) && (!f.ok || !f.H));
   const trail = based.frames.filter((f) => f.time > lastKey + 1e-6 && (!args.range || f.time <= args.range.end + 1e-6) && (!f.ok || !f.H));
+  const planCov = insertCoverageSpan({ firstKey, lastKey, fd: 1 / (comp.fps > 0 ? comp.fps : 25), plateIn: info.plate?.in_point, plateOut: info.plate?.out_point, compDuration: comp.duration });
   const trimEnds = lead.length > 0 || trail.length > 0;
+  const trimToCovered = trimEnds || planCov.trim && !args.range;
   if (trimEnds) {
     const parts = [];
     if (lead.length) parts.push(`before ${r216(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
@@ -91912,7 +91984,7 @@ async function screenReplace(ctx, args, state) {
         insert: args.insert.item_id !== void 0 ? { item_id: args.insert.item_id } : { layer: { index: item.from_layer.index, id: item.from_layer.id } },
         insert_size: insertSize,
         insert_start: plan2.insertStart,
-        ...args.range || trimEnds ? { trim_to_keys: true } : {},
+        ...args.range || trimToCovered ? { trim_to_keys: true } : {},
         ...info.plate ? { plate: { index: info.plate.index, id: info.plate.id } } : {},
         pin: args.pin,
         expansion_pct: args.expansion_pct,
@@ -92032,8 +92104,23 @@ async function screenReplace(ctx, args, state) {
   if (args.picture_check === "full") {
     const insertId = w.insert_layer?.id;
     const fd = 1 / (comp.fps > 0 ? comp.fps : 25);
-    const inOut = readBack.inOut ?? (trimEnds || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan2.insertStart), comp.duration]);
+    const inOut = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan2.insertStart), comp.duration]);
     patch = typeof insertId === "number" ? await insertPatchCheck(ctx, { compId: args.comp_id, expect, insertId, inOut, fps: comp.fps, refTime, corners, expansionPct: args.expansion_pct, frames: okFrames, based }) : { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The write returned no id for the insert layer, so its picture could not be checked." }] };
+  }
+  {
+    const fdC = 1 / (comp.fps > 0 ? comp.fps : 25);
+    const insertRange = readBack.inOut ?? (trimToCovered || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fdC] : [Math.max(0, plan2.insertStart), comp.duration]);
+    const cc = insertCoverageCheck({ insert: insertRange, plate: planCov.plate, fd: fdC });
+    const already = pictureChecks.some((c) => c.check === "coverage" || c.check === "ended_at_cut");
+    if (cc && !args.range && !already) pictureChecks.push(cc);
+    final.coverage = {
+      insert: [r411(insertRange[0]), r411(insertRange[1])],
+      plate_layer: [r411(planCov.plate[0]), r411(planCov.plate[1])],
+      track_covers: [r411(planCov.covered[0]), r411(planCov.covered[1])],
+      comp_duration: r411(comp.duration),
+      covers_all: cc === null,
+      sentence: cc ? cc.summary : `The insert covers ${r216(insertRange[0])} to ${r216(insertRange[1])} s, the plate layer's whole range (${r216(planCov.plate[0])} to ${r216(planCov.plate[1])} s).`
+    };
   }
   const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
   if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
@@ -92314,7 +92401,7 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. The insert layer exists only where the track covers it: when the plate layer runs longer than the track, the insert (and its reflection layer) is cut to the track's frames, nothing is pinned by held keys beyond them, and `coverage` (insert, plate_layer, track_covers, covers_all, sentence) plus a coverage warn say from when to when it covers; the old screen shows in the rest. The slip check of the insert is measured against the track (where the pinned picture should be on each frame), not against the plate around it. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           const state = {};

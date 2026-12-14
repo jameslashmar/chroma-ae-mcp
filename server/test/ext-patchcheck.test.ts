@@ -52,6 +52,7 @@ import {
   exposurePush,
   footprintPolygon,
   homographyAt,
+  timeOutside,
   judgePatch,
   measureSlip,
   patchcheckTools,
@@ -1193,6 +1194,9 @@ interface AeOpts {
   mask?: Array<[number, number]>;
   /** The patch layer's mask feather, comp pixels (the mask outline is the footprint). */
   feather?: number;
+  /** The patch layer's in and out points (default 0 and the comp's duration). */
+  layerIn?: number;
+  layerOut?: number;
 }
 
 function fakeAe(opts: AeOpts = {}) {
@@ -1217,7 +1221,7 @@ function fakeAe(opts: AeOpts = {}) {
         const layers = args.layers
           ? [
               {
-                index: 2, id: 10, name: "Patch", kind: "AVLayer", enabled: true, locked: false, guide: false, three_d: false, in_point: 0, out_point: comp.duration, parent_id: null,
+                index: 2, id: 10, name: "Patch", kind: "AVLayer", enabled: true, locked: false, guide: false, three_d: false, in_point: opts.layerIn ?? 0, out_point: opts.layerOut ?? comp.duration, parent_id: null,
                 footprints: (args.times ?? []).map((time: number) => ({
                   time,
                   visible: !opts.hidden,
@@ -2437,6 +2441,117 @@ describe("slip along the region's track", () => {
     expect(s[0]!).toBeLessThan(1.3);
     expect(s[2]!).toBeGreaterThan(2.5);
     expect(s[2]!).toBeLessThan(3.5);
+  });
+});
+
+describe("slip against the track (an insert that moves differently from its surroundings)", () => {
+  // The shot's texture: the plate around the screen pans 2 px right per frame, the screen itself (the track) pans 4 px right and 1 down per frame:
+  // a phone moving in front of a background. The composite shows the insert inside the square, moving with the track plus `drift` px right per frame.
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const W = 160;
+  const H = 120;
+  const base = new Float32Array((W + 80) * (H + 80));
+  for (let i = 0; i < base.length; i++) base[i] = rnd() * 255;
+  const tex = (x: number, y: number, o = 0) => {
+    const cx = Math.max(-38, Math.min(W + 38, x));
+    const cy = Math.max(-38, Math.min(H + 38, y));
+    let s = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += base[(Math.round(cy) + 40 + dy) * (W + 80) + (Math.round(cx) + 40 + dx + o)];
+    return s / 9;
+  };
+  const square: Pt[] = [[55, 35], [105, 35], [105, 85], [55, 85]];
+  const inSq = (x: number, y: number, k: number) => x - 4 * k >= 55 && x - 4 * k < 105 && y - k >= 35 && y - k < 85;
+  function frames(drift: number) {
+    const out = [];
+    for (let k = 0; k < 4; k++) {
+      const plate = new Float32Array(W * H);
+      const comp = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const v = tex(x - 2 * k, y);
+          plate[y * W + x] = v;
+          // The insert is a different picture (the texture mirrored) that follows the screen's track (4k, k) and then drifts.
+          comp[y * W + x] = inSq(x, y, k) ? tex(W - (x - 4 * k - drift * k), y - k, 0) : v;
+        }
+      }
+      out.push({ time: k / 25, composite: { width: W, height: H, data: comp }, plate: { width: W, height: H, data: plate }, motion: [1, 0, 4 * k, 0, 1, k, 0, 0, 1] });
+    }
+    return out;
+  }
+  const opts = { patchSize: 11, searchPx: 6, features: 8, scale: 1, gapPx: 2, ringPx: 20 };
+
+  it("against the plate ring, a correct pin on a screen that moves against its surroundings reads as swimming", () => {
+    const r = measureSlip(frames(0), square, opts);
+    expect(r.reference).toBe("ring");
+    expect(r.max_slip_px!).toBeGreaterThan(1.5);
+  });
+
+  it("against the track, the same correct pin passes", () => {
+    const r = measureSlip(frames(0), square, { ...opts, reference: "track" });
+    expect(r.status).toBe("ok");
+    expect(r.reference).toBe("track");
+    expect(r.max_slip_px!).toBeLessThan(0.3);
+  });
+
+  it("against the track, an insert that drifts 2 px over the range fails", () => {
+    const r = measureSlip(frames(2 / 3), square, { ...opts, reference: "track" });
+    expect(r.status).toBe("ok");
+    expect(r.max_slip_px!).toBeGreaterThan(1.5);
+    expect(r.max_slip_px!).toBeLessThan(2.6);
+    const j = judgePatch([metrics(0), metrics(0.04), metrics(0.08), metrics(0.12)], r, { thresholds: THRESH, fps: 25, grainRequested: false });
+    const c = j.checks.find((x) => x.check === "slip")!;
+    expect(c.verdict).toBe("fail");
+    expect(c.summary).toContain("measured against the track");
+    expect((c.numbers as any).reference).toBe("track");
+    expect((c.numbers as any).samples).toHaveLength(3);
+  });
+
+  it("against the track with no track at every frame is not measurable, never 0", () => {
+    const noMotion = frames(0).map((f) => ({ ...f, motion: undefined }));
+    const r = measureSlip(noMotion, square, { ...opts, reference: "track" });
+    expect(r.status).toBe("not_measurable");
+    expect(r.reason).toContain("track");
+  });
+
+  it("the summary of a slip against the plate names the plate around the patch", () => {
+    const ok = judgePatch([metrics(0), metrics(0.04)], okSlip, { thresholds: THRESH, fps: 25, grainRequested: false });
+    expect(ok.checks.find((x) => x.check === "slip")!.summary).toContain("measured against the plate around the patch");
+  });
+});
+
+describe("times outside the patch or the region track are not judged", () => {
+  const I: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  it("timeOutside: every layer out of its in and out points, or past the two or more frames of the track", () => {
+    const layers = [{ in_point: 0, out_point: 2.52 }];
+    expect(timeOutside(1, layers, undefined, 0.04)).toBeNull();
+    expect(timeOutside(2.76, layers, undefined, 0.04)).toContain("not there");
+    expect(timeOutside(2.52, layers, undefined, 0.04)).toContain("not there");
+    const rt = { entries: [{ time: 0, homography: I }, { time: 2.48, homography: I }], lost: [], tol: 0.02, info: {} };
+    expect(timeOutside(2.5, [], rt, 0.04)).toBeNull();
+    expect(timeOutside(2.76, [], rt, 0.04)).toContain("does not cover");
+    // A single entry is a still region, not a range.
+    expect(timeOutside(9, [], { ...rt, entries: [rt.entries[0]] }, 0.04)).toBeNull();
+  });
+
+  it("a sample past the patch layer's out point is unmeasured (coverage), and nothing is rendered for it", async () => {
+    const { ctx, calls } = fakeAe({ duration: 3, layerOut: 1, scene: { delta: 0 } });
+    const out = (await runPatchCheck({ comp_id: 1, patch_layers: [{ name: "Patch" }], expect: expectArg, region: { kind: "rect", rect: [60, 25, 140, 105] }, times: [0, 0.4, 0.8, 1.2, 2.76], max_samples: 6, grain_probes: 0, ring_px: 12, contact_sheet: false }, ctx)) as Out;
+    expect(out.sampled.frames_measured).toBe(3);
+    const late = out.unmeasured_frames.map((f: any) => f.time);
+    expect(late).toEqual([1.2, 2.76]);
+    expect(out.unmeasured_frames[0].reason).toContain("not there");
+    expect(calls.filter((c) => c.fn === "snapshotFrame").every((c) => c.args.time < 1)).toBe(true);
+    const p = pictureVerdict(out);
+    expect(p.checks.some((c) => c.check === "coverage")).toBe(true);
+  });
+
+  it("a sample past the region track's last frame is unmeasured, not judged against a held track", async () => {
+    const track = [0, 0.4, 0.8].map((time) => ({ time, homography: I }));
+    const { ctx } = fakeAe({ duration: 3, scene: { delta: 0 } });
+    const out = (await runPatchCheck({ comp_id: 1, patch_layers: [{ name: "Patch" }], expect: expectArg, region: { kind: "rect", rect: [60, 25, 140, 105] }, region_track: track, times: [0, 0.4, 0.8, 1.6, 2.76], max_samples: 6, grain_probes: 0, ring_px: 12, contact_sheet: false }, ctx)) as Out;
+    expect(out.unmeasured_frames.map((f: any) => f.time)).toEqual([1.6, 2.76]);
+    expect(out.unmeasured_frames[0].reason).toContain("does not cover");
   });
 });
 
