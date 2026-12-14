@@ -230,6 +230,8 @@
     sh.label = LABEL_COLOUR;
     sh.locked = false;
     sh.shy = false;
+    // Marked first: a failure further down still leaves a layer that the draft's remove and read find, not an orphan.
+    sh.comment = commentFor("outline", info);
     var tg = transformOf(sh);
     tg.property("ADBE Anchor Point").setValue([0, 0]);
     tg.property("ADBE Position").setValue([0, 0]);
@@ -275,7 +277,6 @@
     pathProp.setValue(shp);
     pathProp = root.property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
     pathProp.expression = outlineExpression();
-    sh.comment = commentFor("outline", info);
     return sh;
   }
 
