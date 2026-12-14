@@ -1579,6 +1579,22 @@ function finishPicture(base: Record<string, unknown>, picture: PictureBlock, o: 
   return attachImages(out, part ? [part] : []);
 }
 
+/**
+ * source "still", before it is painted: the tool rendered a frame for a person or Photoshop to paint, so nothing is
+ * filled and there is nothing to verify. ok:true with needs_fix, and a warn that says the check runs on reload.
+ */
+export function pictureNotPainted(base: Record<string, unknown>): Record<string, unknown> {
+  const picture: PictureBlock = {
+    verdict: "warn",
+    checks: [{ check: "still_not_painted", verdict: "warn", summary: "The still is not painted yet, so there is nothing filled to check. The picture check runs when you reload the painted still (action 'reload')." }],
+  };
+  return withPicture(
+    { ...base, needs_fix: true, needs_fix_reason: "frozen_or_unpainted_frame" },
+    picture,
+    "The still is rendered but not painted yet, so the removal is not done and nothing was checked. Paint it, then call ae_cleanplate_setup with action 'reload'; the picture check runs then."
+  );
+}
+
 /** picture_check "off": the user's words are needed, and the result says the picture was not measured. */
 function pictureSkipped(base: Record<string, unknown>, o: { argsReason: NeedsFixReason | null; args: AeCleanplateSetupArgs }): Record<string, unknown> {
   const nf = needsFixFrom(o.argsReason, null);
@@ -1940,7 +1956,9 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
   }
   const freezeFix = (args.source === "freeze" || args.source === "still") && args.clean_frame !== true && args.still_footage_id === undefined;
   const cloneFixed = args.source === "clone_offset" && prep.cloneFix !== null;
-  const argsReason: NeedsFixReason | null = freezeFix ? "frozen_or_unpainted_frame" : cloneFixed ? "clone_offset_does_not_clear_hole" : null;
+  // A still rendered for painting has nothing filled yet: it is never clean, whatever clean_frame says, and there is no picture to measure.
+  const stillUnpainted = args.source === "still" && args.still_footage_id === undefined;
+  const argsReason: NeedsFixReason | null = freezeFix || stillUnpainted ? "frozen_or_unpainted_frame" : cloneFixed ? "clone_offset_does_not_clear_hole" : null;
   const argsFix = argsReason !== null;
   const hostNotes = Array.isArray(w.notes) ? (w.notes as string[]) : [];
   // Ready-to-call blocks: the patch tools take their own region format (rect as corners) and the track re-based on THIS ref_time.
@@ -1970,7 +1988,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
   }
   // The picture check: after the write and with the queue released, over the patch layer's whole in/out (not the work area).
   let picture: PictureBlock | null = null;
-  if (args.picture_check !== "off") {
+  if (args.picture_check !== "off" && !stillUnpainted) {
     const fd = c.frame_duration > 0 ? c.frame_duration : 1 / prep.fps;
     const range = patchCheckRange({ inPoint: readPatch?.in_point ?? prep.trim?.start ?? c.work_area_start, outPoint: readPatch?.out_point ?? (prep.trim ? prep.trim.end + fd : c.work_area_start + c.work_area_duration), fps: prep.fps, duration: c.duration });
     picture = await patchPicture(ctx, { compId: args.comp_id, layerId: w.patch_layer?.id, expect: args.expect, range, fps: prep.fps });
@@ -2015,6 +2033,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
     receipt: w.receipt,
     ...(w.user_changed ? { user_changed: w.user_changed } : {}),
   };
+  if (picture === null && stillUnpainted) return pictureNotPainted(built);
   if (picture === null) return pictureSkipped(built, { argsReason, args });
   return finishPicture(built, picture, { action: "build", argsReason, args });
 }

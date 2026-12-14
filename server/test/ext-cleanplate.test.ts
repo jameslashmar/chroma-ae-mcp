@@ -1027,6 +1027,13 @@ describe("ae_cleanplate_setup (build)", () => {
     expect(out.temp_comp).toEqual({ copy_removed: true });
     expect(out.needs_fix).toBe(true);
     expect(out.fixes_in_order[2]).toMatch(/Photoshop/);
+    // Nothing is painted yet, so nothing is measured: ok, needs_fix with the unpainted reason, a warn that says when the check runs.
+    expect(patchCalls).toHaveLength(0);
+    expect(out.needs_fix_reason).toBe("frozen_or_unpainted_frame");
+    expect(out.picture.verdict).toBe("warn");
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["still_not_painted"]);
+    expect(out.picture.checks[0].summary).toMatch(/runs when you reload/);
+    expect(out.report_to_user).toMatch(/not painted yet/);
     // A second still of the same frame gets a new name.
     const again: any = await tool("ae_cleanplate_setup").handler(args, fakeAe({ projectPath: proj }).ctx);
     expect(again.still_path).toBe(path.join(plates, "Plate still f4 2.png"));
