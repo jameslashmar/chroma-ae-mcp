@@ -37,6 +37,10 @@ export interface PictureCheck {
   method?: string;
   /** Checks that look at many frames: how many frames could not be judged, per reason (the corner check: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered). */
   unjudged_reasons?: Record<string, number>;
+  /** The corner check when the corners are the user's draft: the reference frame, judged by the user's own seating (method user_draft). */
+  reference_frame?: { time: number; method: string; verdict: PictureVerdictName };
+  /** What measured the rest of the shot when method is user_draft. */
+  elsewhere_method?: string;
   /** What the check measured on the reference frame when it could not judge it: one entry per corner. */
   reference_detail?: unknown[];
 }

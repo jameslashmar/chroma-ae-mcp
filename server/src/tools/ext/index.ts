@@ -37,6 +37,7 @@ import { mattesTools } from "./mattes.js";
 import { patchfitTools } from "./patchfit.js";
 import { screenrepTools } from "./screenrep.js";
 import { screenfgTools } from "./screenfg.js";
+import { screendraftTools } from "./screendraft.js";
 import { trackJoinTools } from "./track-join.js";
 import { trackEdgesTools } from "./track-edges.js";
 import { photoshopTools } from "./photoshop.js";
@@ -163,6 +164,7 @@ export const extTools: ToolDefinition<any>[] = [
   ...patchfitTools,
   ...screenrepTools,
   ...screenfgTools,
+  ...screendraftTools,
   ...trackJoinTools,
   ...trackEdgesTools,
   ...photoshopTools,

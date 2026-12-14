@@ -79,13 +79,14 @@ import {
   type PlanarTrack,
   type Vec2,
 } from "./planar-math.js";
-import { blurrinessFromSigma, coverageSentence, cutSentence, endedAtCutOnly, createRenderBudget, PlanarError, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackCoverage, type TrackQuality } from "./planar.js";
+import { blurrinessFromSigma, coverageSentence, cutSentence, endedAtCutOnly, createRenderBudget, PlanarError, loadTrack, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackCoverage, type TrackQuality } from "./planar.js";
 import { insertOnly, pictureSampleTimes, pictureVerdict, runPatchCheck } from "./patchcheck.js";
 import { acceptedEcho, requireUserInstruction, withPicture, worstVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { attachImages, proofImagePart, takeImages } from "../../proof-image.js";
 import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
 import { keyStrength, sampleKey } from "./screen-track.js";
+import { DraftError, draftErrorResult, readDraftForUse } from "./screendraft-core.js";
 import { quadLines } from "./vanish.js";
 import { aspectAtFocal, fitQuadToAspect, PERSPECTIVE_CONSISTENT, rectVectors, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
@@ -1841,10 +1842,11 @@ const CornersField = z
 export const AeScreenCornersSchema = z
   .object({
     comp_id: z.number().int(),
-    corners: CornersField.describe(
-      "Rough guesses of the screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time, for example read off a snapshot. They may be a few pixels off; search_px says how far the tool looks."
+    corners: CornersField.optional().describe(
+      "Rough guesses of the screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time, for example read off a snapshot. Not needed with corners_from_draft. They may be a few pixels off; search_px says how far the tool looks."
     ),
     ref_time: z.number().min(0).optional().describe("The frame the corners are guessed on, in seconds. Default: the comp's current time if it is inside the comp, else the middle of the work area."),
+    corners_from_draft: z.boolean().default(false).describe("Take the guesses from the screen draft (ae_screen_draft) at ref_time instead of `corners`: the four nulls the user seated on the screen's corners. They are then snapped to the edges like any guesses."),
     search_px: z.number().min(2).max(100).default(24).describe("How far (comp pixels) from each guess to look for the edge and the corner. Default 24."),
     edge: z
       .enum(["auto", "key", "outer", "inner", "nearest", "lines"])
@@ -1872,7 +1874,9 @@ export const AeScreenCornersSchema = z
     max_size: z.number().int().min(320).max(3000).default(1280).describe("Long edge of the preview in pixels. Default 1280."),
     expect: ExpectSchema.optional().describe("Needed with isolate_layers."),
   })
-  .refine((v) => v.isolate_layers === undefined || v.expect !== undefined, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." });
+  .refine((v) => v.isolate_layers === undefined || v.expect !== undefined, { message: "isolate_layers writes a temporary comp: give `expect` (project_path and optionally comp_id)." })
+  .refine((v) => v.corners !== undefined || v.corners_from_draft, { message: "give corners (rough guesses) or corners_from_draft: true (the screen draft's nulls)." })
+  .refine((v) => v.corners === undefined || !v.corners_from_draft, { message: "give corners or corners_from_draft, not both." });
 
 export type AeScreenCornersArgs = z.infer<typeof AeScreenCornersSchema>;
 
@@ -1890,7 +1894,14 @@ export const AeScreenReplaceSchema = z
   .object({
     comp_id: z.number().int(),
     track: TrackSourceSchema.describe("The planar track of the screen: a stored track_id from ae_track_multi / ae_track_read, or any source ae_track_read takes. A perspective track (4+ points) follows the screen's changing angle; a similarity track only moves it flat."),
-    corners: CornersField.describe("The screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time: take them from ae_screen_corners. The track moves these."),
+    corners: CornersField.optional().describe("The screen's four corners [UL, UR, LR, LL] in comp pixels at ref_time: take them from ae_screen_corners. The track moves these. Not needed with corners_from_draft."),
+    corners_from_draft: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Take the corners from the screen draft (ae_screen_draft) at ref_time instead of `corners`: the four nulls the USER seated on the screen's corners. They count as set by the user: the corner check's entry for the reference frame says method user_draft and passes there (over the rest of the shot the tracked corners are still checked wherever a frame can be judged, and the track gate still applies). ref_time defaults to the comp's current time (where the user left the playhead), and the stored track must have been made from that frame: if its own reference frame is another, the call is refused (track_from_other_corners, nothing written) and next_steps names ae_track_multi with that time and these corners: track again from there instead of pinning a track that started from other corners. An insert of the same name already in the comp is not replaced in place and not doubled either: the call is refused (insert_exists)."
+      ),
+    keep_draft: z.boolean().default(false).describe("With corners_from_draft: keep the draft's layers after a successful write. Default false: the draft is removed (one undo group) once the insert is written and its picture check did not fail."),
     ref_time: z.number().min(0).optional().describe("The frame the corners are given on, in seconds. Default: the track's own reference frame. The track is re-based so this frame is the identity."),
     insert: InsertSchema.describe("What goes in the screen: a project item (item_id) or a layer's source."),
     name: z.string().min(1).max(190).optional().describe("Base name. The comp and layer are called '<name> INSERT' (the reflections '<name> reflections'). Default: the insert's name."),
@@ -1978,6 +1989,8 @@ export const AeScreenReplaceSchema = z
     expect: ExpectSchema,
   })
   .refine((v) => !v.reflections || v.plate !== undefined, { message: "reflections need `plate`, the layer to duplicate." })
+  .refine((v) => v.corners !== undefined || v.corners_from_draft, { message: "give corners, or corners_from_draft: true to take them from the screen draft." })
+  .refine((v) => v.corners === undefined || !v.corners_from_draft, { message: "give corners or corners_from_draft, not both." })
   .refine((v) => v.range === undefined || v.range.end >= v.range.start, { message: "range.end is before range.start." });
 
 export type AeScreenReplaceArgs = z.infer<typeof AeScreenReplaceSchema>;
@@ -1998,12 +2011,20 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   // isolate_layers writes a temporary comp, so it obeys the quarantine like every guarded write.
   if (isolate && expect) ctx.quarantine.assertClear();
 
+  let guessCorners: Vec2[] = (args.corners ?? []) as Vec2[];
+  const draftNotes: string[] = [];
   const ran = await queued(ctx, label, opId, async () => {
     const comp = await readComp(ctx, opId, args.comp_id, isolate, toolName);
     const fps = comp.fps > 0 ? comp.fps : 25;
     const guessTime = args.ref_time ?? (comp.time >= 0 && comp.time <= comp.duration ? comp.time : comp.work_area_start + comp.work_area_duration / 2);
     const refTime = clamp(snapFrame(guessTime, fps), 0, Math.max(0, comp.duration - 1 / fps));
-    const guesses = args.corners as Vec2[];
+    if (args.corners_from_draft) {
+      // The corners the user seated on the draft rectangle, read at ref_time (a read in its own evalScript, before anything else).
+      const draft = await readDraftForUse(ctx, opId, args.comp_id, refTime, toolName);
+      guessCorners = draft.corners;
+      draftNotes.push(`The guesses are the screen draft's corners at ${r2(refTime)} s (the four nulls the user seated).`, ...draft.warnings);
+    }
+    const guesses = guessCorners;
     const quadBefore = quadCheck(guesses);
     if (!quadBefore.ok) throw new PlanarError("bad_args", `The corner guesses do not make a quad: ${quadBefore.reason}. Give them in the order UL, UR, LR, LL.`);
 
@@ -2247,7 +2268,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   let previewError: string | undefined;
   if (args.preview) {
     try {
-      previewPath = writePng(framesDir, `screencorners_${opId}`, drawCornersPreview(ran.frame, [comp.width, comp.height], { guesses: args.corners as Vec2[], snapped, edges: sidesToDraw, points, maxSize: args.max_size }));
+      previewPath = writePng(framesDir, `screencorners_${opId}`, drawCornersPreview(ran.frame, [comp.width, comp.height], { guesses: guessCorners, snapped, edges: sidesToDraw, points, maxSize: args.max_size }));
     } catch (err) {
       previewError = errMessage(err);
     }
@@ -2263,7 +2284,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     return {
       index: i + 1,
       name: CORNER_NAMES[i],
-      guess: [r2((args.corners as Vec2[])[i][0]), r2((args.corners as Vec2[])[i][1])],
+      guess: [r2(guessCorners[i][0]), r2(guessCorners[i][1])],
       snapped: [r2(snapped[i][0]), r2(snapped[i][1])],
       shift_px: r2(c.shift_px / scale),
       method: c.method,
@@ -2277,7 +2298,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
     };
   });
   const lowest = Math.min(...snap.corners.map((c) => c.confidence));
-  const notes: string[] = [COLOUR_NOTE];
+  const notes: string[] = [COLOUR_NOTE, ...draftNotes];
   if (parNote) notes.push(parNote);
   if (ran.outline?.missing !== undefined && snap.corners[0].method === "key_outline") {
     const SIDE = ["top", "right", "bottom", "left"][ran.outline.missing];
@@ -3434,6 +3455,59 @@ export function cornersNotVerifiedRefusal(o: { measure: PlateMeasure | null; cor
   };
 }
 
+/** The corners are a draft the user seated, but the track was made from other corners (its reference frame is another): nothing is written. */
+export function trackFromOtherCornersRefusal(o: { storedRef: number; refTime: number; corners: Vec2[]; compId: number }): Record<string, unknown> {
+  const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
+  return {
+    ok: false,
+    code: "track_from_other_corners",
+    error: "track_from_other_corners",
+    outcome: "not_applied",
+    applied: false,
+    message: `The stored track was made from the frame at ${r2(o.storedRef)} s, with other corners, and the draft's corners are the ones at ${r2(o.refTime)} s. Pinning that track to these corners would carry its drift from the old ones into the replacement. Nothing was written: track the screen again from ${r2(o.refTime)} s with these corners.`,
+    track_ref_time: r4(o.storedRef),
+    draft_time: r4(o.refTime),
+    corners: rounded,
+    next_steps: [
+      `Track the screen again from ${r2(o.refTime)} s with the draft's corners: ae_track_multi { comp_id: ${o.compId}, region: { area: ${JSON.stringify(rounded)} }, ref_time: ${r2(o.refTime)} } (finish it with continue_track_id if it returns one).`,
+      `Then call ae_screen_replace again with that track_id, corners_from_draft: true and ref_time ${r2(o.refTime)}.`,
+    ],
+  };
+}
+
+/** An insert of the same name is already in the comp: replacing it in place is not built, and a second one is not made silently. */
+export function insertExistsRefusal(o: { name: string; layerId: number; compId: number }): Record<string, unknown> {
+  return {
+    ok: false,
+    code: "insert_exists",
+    error: "insert_exists",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: `The comp already has a layer named "${o.name}" (id ${o.layerId}). ae_screen_replace cannot update an insert in place, and it does not put a second one beside it without being told. Nothing was written.`,
+    existing_layer: { id: o.layerId, name: o.name },
+    next_steps: [
+      "Ask the user whether the old insert may go. If they agree, remove it (the layer, and its comp in the Project panel if nothing else uses it) and call again.",
+      "Or call again with another name, to put the corrected insert beside the old one on purpose.",
+    ],
+  };
+}
+
+/** The corner check when the corners are the user's draft: the reference frame passes as user_draft, the rest of the shot is as measured. */
+export function userDraftCheck(base: PictureCheck, refTime: number): PictureCheck {
+  const { not_measurable, ...rest } = base;
+  const refSentence = `At the reference frame (${r2(refTime)} s) the corners are the user's own, seated on the draft rectangle (method user_draft).`;
+  const elsewhere = not_measurable ? "No other frame of the shot could be judged against an edge, so the tracked corners are not checked elsewhere." : base.summary;
+  return {
+    ...rest,
+    verdict: not_measurable ? "pass" : base.verdict,
+    method: "user_draft",
+    ...(base.method ? { elsewhere_method: base.method } : {}),
+    reference_frame: { time: r4(refTime), method: "user_draft", verdict: "pass" },
+    summary: `${refSentence} ${elsewhere}`,
+  };
+}
+
 /** The corner check as it reads when the user accepted corners that could not be judged: a warn, not a failure to measure. */
 export function acceptedUnverifiedCheck(c: PictureCheck, refReason: UnjudgedReason | null): PictureCheck {
   const counts = c.unjudged_reasons ?? {};
@@ -3463,7 +3537,10 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
   const framesDir = defaultFramesDir();
   const label = `ae_screen_replace(${args.comp_id})`;
   const notes: string[] = [];
-  const corners = args.corners as Vec2[];
+  let corners: Vec2[] = (args.corners ?? []) as Vec2[];
+  const fromDraft = args.corners_from_draft === true;
+  let draftWarnings: string[] = [];
+  let draftLayers: Record<string, { id: number; name: string }> = {};
 
   // A flag that lets a weaker picture through is the user's to give: refused before anything is read or written.
   const loose = args as unknown as Record<string, unknown>;
@@ -3521,7 +3598,23 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     if (track.model === "perspective" && track.ref_points.length < 4) {
       throw new PlanarError("refused", `The track is a perspective track with ${track.ref_points.length} points; a perspective needs 4 or more. Track more points (ae_screen_corners suggests them) or use a similarity track.`);
     }
-    const refTime = args.ref_time ?? track.ref_time;
+    let refTime = args.ref_time ?? track.ref_time;
+    if (fromDraft) {
+      // The corners are the user's: read from the draft at ref_time (the playhead where they left it, by default).
+      const fpsD = comp.fps > 0 ? comp.fps : 25;
+      refTime = args.ref_time ?? snapFrame(comp.time >= 0 && comp.time <= comp.duration ? comp.time : track.ref_time, fpsD);
+      const draft = await readDraftForUse(ctx, opId, args.comp_id, refTime, toolName);
+      corners = draft.corners;
+      draftWarnings = draft.warnings;
+      draftLayers = draft.layers as Record<string, { id: number; name: string }>;
+      notes.push(`The corners are the screen draft's at ${r2(refTime)} s: the four nulls the user seated.`, ...draft.warnings);
+      // A track that started from other corners is not pinned: it is made again from this frame.
+      const storedRef = args.track.track_id ? (loadTrack(args.track.track_id)?.ref_time ?? track.ref_time) : track.ref_time;
+      if (Math.abs(storedRef - refTime) > 0.5 / fpsD) throw new ResultRefusal(trackFromOtherCornersRefusal({ storedRef, refTime, corners, compId: args.comp_id }));
+      const wanted = `${args.name ?? item.name} INSERT`;
+      const there = (await readComp(ctx, opId, args.comp_id, undefined, toolName)).layers.find((l) => l.name === wanted);
+      if (there) throw new ResultRefusal(insertExistsRefusal({ name: wanted, layerId: there.id, compId: args.comp_id }));
+    }
     const based = relativeTo(track, refTime);
     const refFrame = frameAt(based, refTime);
     if (!refFrame || !refFrame.ok || !refFrame.H) {
@@ -3617,7 +3710,10 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     // Corners that run with the surface's lines at the reference: an "edge" missed elsewhere is a row of windows.
     const refEntry = cc.find((x) => x.time === nearT);
     const linesAgree = refEntry?.lines_turn_deg !== undefined && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
-    const assessed = assessCorners({ frames: cc, unjudged: measure?.corners_unjudged ?? 0, unrendered: measure?.corners_unrendered ?? 0, linesAgree });
+    // The user's own corners at the reference frame are not measured against edges: that frame passes as user_draft, and the
+    // rest of the shot is checked as always.
+    const refUnjudged = fromDraft && !refEntry && nearT !== null && measure?.ref_unjudged ? 1 : 0;
+    const assessed = assessCorners({ frames: fromDraft ? cc.filter((x) => x.time !== nearT) : cc, unjudged: (measure?.corners_unjudged ?? 0) - refUnjudged, unrendered: measure?.corners_unrendered ?? 0, linesAgree });
     // The proof of the corners, before anything else can refuse: given (red) against measured (cyan), on the reference frame.
     if (measure?.ref_shot) {
       try {
@@ -3639,7 +3735,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     let cornerRefusal: PlanarError | null = null;
     // Whether the reference frame (or, by the surface's lines, the frames standing in for it) could be judged at all.
     let refJudged = false;
-    if (cc.length && nearT !== null) {
+    if (!fromDraft && cc.length && nearT !== null) {
       // The frame nearest the reference, or when it could not be checked (no outline, edge or line read there)
       // the checked frame nearest it, if most checked frames are off: on the HD facade the floors were not read at the
       // reference, the columns were, and four other frames said 17-18 px; the insert was written leaning.
@@ -3703,11 +3799,11 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     if (cornerRefusal && !args.allow_corner_offset) throw cornerRefusal;
     if (cornerRefusal) acceptedChecks.push("corners");
     // Corners that cannot be judged at the reference frame are not written in silence: the user seats them, or says they are right.
-    const unverified = !cornerRefusal && !refJudged;
+    const unverified = !cornerRefusal && !refJudged && !fromDraft;
     if (unverified && !args.allow_unverified_corners) throw new ResultRefusal(cornersNotVerifiedRefusal({ measure, corners, refTime, plate: args.plate, compId: args.comp_id }));
     if (unverified) acceptedChecks.push("unverified_corners");
     const cornersCheck = cornersPictureCheck(cornerRefusal ? { ...assessed, verdict: "refuse", reason: assessed.reason ?? "share" } : assessed, { accepted: !!cornerRefusal, outside: measure?.corners_outside ?? 0, detail: cornerRefusal ? [cornerRefusal.message.split(". ")[0] + "."] : cornerDetail, reasons: measure?.unjudged_reasons, refDetail: measure?.ref_unjudged?.detail });
-    pictureChecks.push(unverified ? acceptedUnverifiedCheck(cornersCheck, measure?.ref_unjudged?.reason ?? null) : cornersCheck);
+    pictureChecks.push(fromDraft ? userDraftCheck(cornersCheck, refTime) : unverified ? acceptedUnverifiedCheck(cornersCheck, measure?.ref_unjudged?.reason ?? null) : cornersCheck);
     let shapePoly: Vec2[] | null = null;
     if (args.shape === "track") {
       const stored = (track.tracking?.options as { outline_ref?: Vec2[] } | undefined)?.outline_ref;
@@ -4077,6 +4173,22 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
   }
   const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
   if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
+  // The draft has done its work once the insert is written and its picture did not fail: it is taken out (one undo group), unless kept.
+  if (fromDraft) {
+    const passed = picture.verdict === "pass" || picture.verdict === "warn";
+    if (passed && !args.keep_draft) {
+      try {
+        const gone = (await runGuardedWrite<Record<string, unknown>>(ctx, { toolName, label: `${label} remove the draft`, expect, compId: args.comp_id, write: { host: "screendraftRemove", args: { comp_id: args.comp_id } } })) as Record<string, unknown>;
+        final.draft = { corners_from: "draft", removed: Array.isArray(gone.removed) ? gone.removed.length : 0, kept: false };
+      } catch (err) {
+        notes.push(`The draft could not be removed: ${errMessage(err)}`);
+        final.draft = { corners_from: "draft", kept: true, layers: draftLayers };
+      }
+    } else {
+      final.draft = { corners_from: "draft", kept: true, layers: draftLayers, ...(passed ? {} : { why: "the picture check did not pass: the draft is kept so the user can seat it again" }) };
+    }
+    if (draftWarnings.length) final.draft = { ...(final.draft as Record<string, unknown>), warnings: draftWarnings };
+  }
   // What the user let through is echoed whenever they gave the flags, also when nothing needed it this time: a result
   // without `accepted` would look as if their words had been ignored.
   const given = [args.allow_corner_offset ? "corners" : null, args.allow_unverified_corners ? "unverified_corners" : null, args.allow_weak_track ? "weak_track" : null, args.picture_check === "off" ? "picture_check" : null].filter((v): v is string => v !== null);
@@ -4107,6 +4219,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
         return await screenCorners(ctx, args);
       } catch (err) {
         if (err instanceof PlanarError) return failure(err);
+        if (err instanceof DraftError) return draftErrorResult(err);
         throw err;
       }
     },
@@ -4132,6 +4245,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
         return withCornersProof(done, state.proofPath);
       } catch (err) {
         if (err instanceof ResultRefusal) return withCornersProof(err.result, state.proofPath);
+        if (err instanceof DraftError) return withCornersProof(draftErrorResult(err), state.proofPath);
         if (err instanceof PlanarError) return withCornersProof(replaceFailure(err), state.proofPath);
         throw err;
       }

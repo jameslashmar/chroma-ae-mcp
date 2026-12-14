@@ -1,0 +1,404 @@
+// panel/host/ext/screendraft.jsx
+//
+// Host functions for ae_screen_draft: a draft rectangle of four nulls the USER drags onto a screen's corners, and the
+// tool then reads the corners from where they ended up. Every name starts with "screendraft" because other groups add
+// functions to the same object.
+//
+// - screendraftCreate (guarded write): one undo group that makes, at the top of the comp, five guide layers: four
+//   2D nulls "Screen draft UL / UR / LR / LL" at the corners and one shape layer "Screen draft outline" whose closed
+//   path follows the nulls by expression, so it redraws live while the user drags. With `keys` (follow_track) the
+//   nulls get Position keyframes over the track's range. A draft that is already there is moved to the new corners
+//   (unless `replace` is false: refused, nothing changed).
+// - screendraftRead (read): the draft's layers (found by the comment each carries, not by name) with their transform
+//   chain at a time, so the server can work out where each null sits in the comp. Changes nothing.
+// - screendraftRemove (guarded write): takes the draft's five layers out again and nothing else.
+//
+// How the tool finds its own layers: every layer it makes carries the comment
+// "Chroma AE MCP: ae_screen_draft <UL|UR|LR|LL|outline>" and, after it, a JSON object with where the null was put
+// (`at`, comp px), the time and the track it follows. A layer that only has the draft's name is the user's own.
+//
+// The outline's expression (the shape layer sits at the comp origin with an identity transform, so a comp point is
+// also a point of the layer):
+//   var n = ["Screen draft UL", ...]; for each: L = thisComp.layer(n[i]); fromComp(L.toComp(L.anchorPoint));
+//   createPath(points, [], [], true)
+//
+// Rules:
+// - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
+// - Reads never change time, selection, solo, resolution or the active item.
+// - A write checks the guard first, validates everything that can fail before A.withUndo, and opens and closes the
+//   undo group in this one call. The read-back is a separate call (screendraftRead).
+
+(function (G) {
+  var A = G.__chromaAe;
+  if (!A) {
+    return;
+  }
+
+  var MARK = "Chroma AE MCP: ae_screen_draft ";
+  var ROLES = ["UL", "UR", "LR", "LL"];
+  var NAMES = { UL: "Screen draft UL", UR: "Screen draft UR", LR: "Screen draft LR", LL: "Screen draft LL", outline: "Screen draft outline" };
+  var LABEL_COLOUR = 11;
+  var STROKE_COLOUR = [1, 0.45, 0, 1];
+  var MAX_KEYS = 3000;
+
+  function fail(kind, message, extra) {
+    var e = new Error(message);
+    e.__kind = kind;
+    if (extra) {
+      if (extra.actual !== undefined) e.__actual = extra.actual;
+      if (extra.expected !== undefined) e.__expected = extra.expected;
+    }
+    throw e;
+  }
+
+  function assertGuard(expect) {
+    if (!expect || expect.project_path === undefined) {
+      fail("guard", "Mutation refused: no expect.project_path given.");
+    }
+    var g = A.checkGuard({ expect: expect });
+    if (!g.ok) {
+      fail(
+        "guard",
+        "Target guard refused mutation: the open project or comp does not match expect. Stop and re-read state.",
+        {
+          expected: expect,
+          actual: { project_path: g.project_path, comp_id: g.comp_id, comp_is_valid: g.comp_is_valid }
+        }
+      );
+    }
+  }
+
+  function isArr(v) {
+    return Object.prototype.toString.call(v) === "[object Array]";
+  }
+
+  function isNum(v) {
+    return typeof v === "number" && isFinite(v);
+  }
+
+  function requireComp(id) {
+    var item = null;
+    try {
+      item = app.project.itemByID(id);
+    } catch (e) {
+      item = null;
+    }
+    if (!item || !(item instanceof CompItem)) fail("not_found", "No composition with id " + id);
+    return item;
+  }
+
+  function findLayer(comp, sel) {
+    var i;
+    if (!sel) fail("bad_args", "layer selector missing");
+    if (sel.id !== undefined && sel.id !== null) {
+      for (i = 1; i <= comp.numLayers; i++) {
+        if (comp.layer(i).id === sel.id) return comp.layer(i);
+      }
+      fail("not_found", "No layer with id " + sel.id + " in comp " + comp.id);
+    }
+    if (sel.index !== undefined && sel.index !== null) {
+      if (sel.index < 1 || sel.index > comp.numLayers) fail("not_found", "Layer index " + sel.index + " out of range");
+      return comp.layer(sel.index);
+    }
+    if (sel.name !== undefined && sel.name !== null) {
+      var count = 0;
+      var found = null;
+      for (i = 1; i <= comp.numLayers; i++) {
+        if (comp.layer(i).name === sel.name) {
+          count++;
+          if (!found) found = comp.layer(i);
+        }
+      }
+      if (count === 0) fail("not_found", "No layer named \"" + sel.name + "\"");
+      if (count > 1) fail("bad_args", count + " layers are named \"" + sel.name + "\"; select by id or index");
+      return found;
+    }
+    fail("bad_args", "layer selector needs id, index or name");
+    return null;
+  }
+
+  // The role a layer was made for, from its comment; null for any other layer.
+  function roleOf(layer) {
+    var c = "";
+    try {
+      c = String(layer.comment);
+    } catch (e) {
+      return null;
+    }
+    if (c.indexOf(MARK) !== 0) return null;
+    var rest = c.substring(MARK.length);
+    for (var i = 0; i < ROLES.length; i++) {
+      if (rest.indexOf(ROLES[i]) === 0) return ROLES[i];
+    }
+    if (rest.indexOf("outline") === 0) return "outline";
+    return null;
+  }
+
+  // The draft's layers by role, the roles with more than one layer, and whether any layer carries the mark.
+  function findDraft(comp) {
+    var out = { layers: {}, duplicates: [], any: false };
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var l = comp.layer(i);
+      var role = roleOf(l);
+      if (role === null) continue;
+      out.any = true;
+      if (out.layers[role]) {
+        out.duplicates.push(role);
+      } else {
+        out.layers[role] = l;
+      }
+    }
+    return out;
+  }
+
+  function commentFor(role, info) {
+    return MARK + role + " " + A.stringify(info);
+  }
+
+  function transformOf(layer) {
+    return layer.property("ADBE Transform Group");
+  }
+
+  function outlineExpression() {
+    var names = [];
+    for (var i = 0; i < ROLES.length; i++) names.push("\"" + NAMES[ROLES[i]] + "\"");
+    return (
+      "var n = [" + names.join(", ") + "];\n" +
+      "var p = [];\n" +
+      "for (var i = 0; i < 4; i++) {\n" +
+      "  var L = thisComp.layer(n[i]);\n" +
+      "  p.push(fromComp(L.toComp(L.anchorPoint)));\n" +
+      "}\n" +
+      "createPath(p, [], [], true);"
+    );
+  }
+
+  function clearKeys(prop) {
+    var k = prop.numKeys;
+    while (k >= 1) {
+      prop.removeKey(k);
+      k--;
+    }
+    try {
+      if (prop.expressionEnabled) prop.expression = "";
+    } catch (e) {}
+  }
+
+  function setNullPosition(layer, point, keys, roleIndex) {
+    var pos = transformOf(layer).property("ADBE Position");
+    clearKeys(pos);
+    pos.setValue([point[0], point[1]]);
+    if (keys && isArr(keys.times) && keys.times.length > 0) {
+      var vals = [];
+      for (var i = 0; i < keys.times.length; i++) vals.push([keys.corners[i][roleIndex][0], keys.corners[i][roleIndex][1]]);
+      pos.setValuesAtTimes(keys.times, vals);
+    }
+  }
+
+  function makeNull(comp, role, point, scalePct, info, keys, roleIndex) {
+    var n = comp.layers.addNull(comp.duration);
+    n.name = NAMES[role];
+    n.guideLayer = true;
+    n.label = LABEL_COLOUR;
+    n.locked = false;
+    n.shy = false;
+    var tg = transformOf(n);
+    tg.property("ADBE Scale").setValue([scalePct, scalePct]);
+    setNullPosition(n, point, keys, roleIndex);
+    n.comment = commentFor(role, info);
+    return n;
+  }
+
+  function makeOutline(comp, points, strokeWidth, info) {
+    var sh = comp.layers.addShape();
+    sh.name = NAMES.outline;
+    sh.guideLayer = true;
+    sh.label = LABEL_COLOUR;
+    sh.locked = false;
+    sh.shy = false;
+    var tg = transformOf(sh);
+    tg.property("ADBE Anchor Point").setValue([0, 0]);
+    tg.property("ADBE Position").setValue([0, 0]);
+    tg.property("ADBE Scale").setValue([100, 100]);
+    tg.property("ADBE Rotate Z").setValue(0);
+    var root = sh.property("ADBE Root Vectors Group");
+    var grp = root.addProperty("ADBE Vector Group");
+    grp.name = "Outline";
+    var contents = grp.property("ADBE Vectors Group");
+    var path = contents.addProperty("ADBE Vector Shape - Group");
+    var stroke = contents.addProperty("ADBE Vector Graphic - Stroke");
+    stroke.property("ADBE Vector Stroke Color").setValue(STROKE_COLOUR);
+    stroke.property("ADBE Vector Stroke Width").setValue(strokeWidth);
+    // No fill: a stroked closed path only. The shape starts as the quad itself; the expression keeps it on the nulls.
+    var shp = new Shape();
+    shp.vertices = [[points[0][0], points[0][1]], [points[1][0], points[1][1]], [points[2][0], points[2][1]], [points[3][0], points[3][1]]];
+    shp.inTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+    shp.outTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+    shp.closed = true;
+    var pathProp = path.property("ADBE Vector Shape");
+    pathProp.setValue(shp);
+    pathProp.expression = outlineExpression();
+    sh.comment = commentFor("outline", info);
+    return sh;
+  }
+
+  function layerBrief(l) {
+    return { id: l.id, index: l.index, name: l.name };
+  }
+
+  function checkCorners(corners) {
+    if (!isArr(corners) || corners.length !== 4) fail("bad_args", "corners must be four [x, y] points: UL, UR, LR, LL");
+    for (var i = 0; i < 4; i++) {
+      if (!isArr(corners[i]) || corners[i].length < 2 || !isNum(corners[i][0]) || !isNum(corners[i][1])) fail("bad_args", "corner " + (i + 1) + " is not a finite [x, y] point");
+    }
+  }
+
+  A.screendraftCreate = function (args) {
+    assertGuard(args.expect);
+    var comp = requireComp(args.comp_id);
+    checkCorners(args.corners);
+    var time = isNum(args.time) ? args.time : 0;
+    if (args.plate) findLayer(comp, args.plate);
+    var keys = args.keys;
+    if (keys) {
+      if (!isArr(keys.times) || !isArr(keys.corners) || keys.times.length !== keys.corners.length) fail("bad_args", "keys.times and keys.corners must be lists of the same length");
+      if (keys.times.length > MAX_KEYS) fail("bad_args", "keys over the limit of " + MAX_KEYS + " keyframes a null");
+    }
+    var existing = findDraft(comp);
+    if (existing.any && args.replace === false) {
+      A.refuse("draft_exists", "This comp already has a screen draft. Pass replace true to move it to the new corners, or remove it first.");
+    }
+    var scalePct = Math.max(12, Math.min(60, Math.round(comp.width * 0.02)));
+    var strokeWidth = Math.max(2, Math.round(comp.width / 640));
+    var created = [];
+    var moved = [];
+    var layers = {};
+    A.withUndo("ae_screen_draft: create", function () {
+      var i;
+      for (i = 0; i < ROLES.length; i++) {
+        var role = ROLES[i];
+        var info = { at: [args.corners[i][0], args.corners[i][1]], time: time };
+        if (args.track_id) info.track = args.track_id;
+        var layer = existing.layers[role];
+        if (layer) {
+          try {
+            layer.locked = false;
+          } catch (eL) {}
+          setNullPosition(layer, args.corners[i], keys, i);
+          layer.comment = commentFor(role, info);
+          moved.push(role);
+        } else {
+          layer = makeNull(comp, role, args.corners[i], scalePct, info, keys, i);
+          created.push(role);
+        }
+        layers[role] = layer;
+      }
+      var oInfo = { time: time };
+      var outline = existing.layers.outline;
+      if (outline) {
+        try {
+          outline.locked = false;
+          var pp = outline.property("ADBE Root Vectors Group").property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
+          pp.expression = outlineExpression();
+        } catch (eO) {
+          // The outline was changed by hand beyond repair: make a new one.
+          outline.remove();
+          outline = null;
+        }
+      }
+      if (outline) {
+        outline.comment = commentFor("outline", oInfo);
+        moved.push("outline");
+      } else {
+        outline = makeOutline(comp, args.corners, strokeWidth, oInfo);
+        created.push("outline");
+      }
+      layers.outline = outline;
+    });
+    var brief = {};
+    for (var r in layers) {
+      if (layers.hasOwnProperty(r)) brief[r] = layerBrief(layers[r]);
+    }
+    return {
+      comp_id: comp.id,
+      time: time,
+      layers: brief,
+      created: created,
+      moved: moved,
+      keys: keys ? keys.times.length : 0
+    };
+  };
+
+  A.screendraftRead = function (args) {
+    var comp = requireComp(args.comp_id);
+    var time = comp.time;
+    if (isNum(args.time)) time = args.time;
+    var found = findDraft(comp);
+    var out = {
+      comp: { id: comp.id, width: comp.width, height: comp.height, duration: comp.duration, fps: comp.frameRate, time: comp.time },
+      time: time,
+      any: found.any,
+      duplicates: found.duplicates,
+      layers: {}
+    };
+    if (typeof A.compSpaceChain !== "function") fail("not_found", "compSpaceChain is not loaded, so the draft cannot be read");
+    for (var r in found.layers) {
+      if (!found.layers.hasOwnProperty(r)) continue;
+      var l = found.layers[r];
+      var rec = { id: l.id, index: l.index, name: l.name, comment: String(l.comment), guide: l.guideLayer === true, locked: l.locked === true };
+      if (r !== "outline") {
+        try {
+          var c = A.compSpaceChain({ comp_id: comp.id, layer: { id: l.id }, time: time });
+          rec.chain = c.chain;
+          rec.is_3d = c.is_3d;
+          rec.pure_2d = c.pure_2d;
+          rec.transform_animated = c.transform_animated;
+          rec.collapse = c.collapse;
+        } catch (e) {
+          rec.error = String(e && e.message ? e.message : e);
+        }
+      }
+      out.layers[r] = rec;
+    }
+    return out;
+  };
+
+  A.screendraftRemove = function (args) {
+    assertGuard(args.expect);
+    var comp = requireComp(args.comp_id);
+    // Every layer that carries the mark (a duplicate too), the outline first: its expression reads the nulls.
+    var doomed = [];
+    var i;
+    for (i = comp.numLayers; i >= 1; i--) {
+      var l = comp.layer(i);
+      var role = roleOf(l);
+      if (role !== null) doomed.push({ layer: l, role: role });
+    }
+    if (doomed.length === 0) {
+      return { comp_id: comp.id, no_op: true, removed: [] };
+    }
+    var removed = [];
+    A.withUndo("ae_screen_draft: remove", function () {
+      var j;
+      for (j = 0; j < doomed.length; j++) {
+        if (doomed[j].role === "outline") {
+          removed.push({ role: doomed[j].role, id: doomed[j].layer.id, name: doomed[j].layer.name });
+          try {
+            doomed[j].layer.locked = false;
+          } catch (e0) {}
+          doomed[j].layer.remove();
+          doomed[j].done = true;
+        }
+      }
+      for (j = 0; j < doomed.length; j++) {
+        if (doomed[j].done) continue;
+        removed.push({ role: doomed[j].role, id: doomed[j].layer.id, name: doomed[j].layer.name });
+        try {
+          doomed[j].layer.locked = false;
+        } catch (e1) {}
+        doomed[j].layer.remove();
+      }
+    });
+    return { comp_id: comp.id, removed: removed };
+  };
+})($.global);
