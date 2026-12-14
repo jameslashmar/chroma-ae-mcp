@@ -44,7 +44,7 @@ This is an internal Chroma tool, not a consumer product.
 
 ## Status
 
-**v0.11.0, released 2026-12-13** (signed ZXP on the [v0.11.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.11.0)). The panel updates itself from GitHub releases (see [Updates](#updates)).
+**v0.11.0, released 2026-12-14** (signed ZXP on the [v0.11.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.11.0)). The panel updates itself from GitHub releases (see [Updates](#updates)).
 
 - **199 tools** in all, 143 entries in the full list (21 [tool families](docs/TOOLS.md#tool-families) stand in for 77 of them). Every client gets the core list of 37 by default: 34 everyday tools plus `ae_search_tools`, `ae_get_tool_schema` and `ae_invoke_tool`, which reach the rest. All of it passes the build, 8,055 unit tests and the ExtendScript lint; CI also runs the in-panel MCP end to end on AE's own Node (17.7.2).
 - **New in 0.11.0:** hidden After Effects behind one MCP for agent jobs, Windows only (`ae_fleet`; see [Fleet](#several-hidden-after-effects-fleet)); aerender on Windows starts with any number of CEP extensions; the panel no longer shows a false "Connected" in a second After Effects and names the open project; and an off-by-default `next_free_port` setting. Notes: [docs/releases/0.11.0.md](docs/releases/0.11.0.md).
