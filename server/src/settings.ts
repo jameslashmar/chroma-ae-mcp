@@ -124,17 +124,18 @@ export interface SegmentSettings {
   python: string | null;
   /** Absolute folder for the helper's weights, job frames and logs. Null: `<data dir>/seg`. */
   root: string | null;
-  /** tiny, small, base-plus, large or a Hugging Face repo id. Null: DEFAULT_SEGMENT_MODEL (large, on every device). */
+  /** tiny, small, base-plus, large (SAM 2.1), sam3 or a Hugging Face repo id. Null: sam3 when it is installed and runs on a GPU here, else DEFAULT_SEGMENT_MODEL (large). */
   model: string | null;
   /** Whether ae_segment_setup may install (0.6 to about 5 GB). Off by default; only a person switches it on. */
   allow_install: boolean;
 }
 
-/** The SAM 2.1 sizes the helper knows by name; anything else must be a Hugging Face repo id ("owner/name"). */
-export const SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large"] as const;
+/** The models the helper knows by name (SAM 2.1 sizes, and sam3); anything else must be a Hugging Face repo id ("owner/name"). */
+export const SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large", "sam3"] as const;
 /**
- * The model of a run that names none (neither `model` nor the segment.model setting): SAM 2.1 large on every device,
- * a GPU's or a CPU's. A smaller one is faster with rougher edges, so only the caller or the setting picks it.
+ * The SAM 2.1 model of a run that names none (neither `model` nor the segment.model setting) and cannot use SAM 3: large
+ * on every device, a GPU's or a CPU's. A smaller one is faster with rougher edges, so only the caller or the setting
+ * picks it. (ae_segment picks sam3 first when it is installed and usable on a GPU here: segment.ts chooseModel.)
  */
 export const DEFAULT_SEGMENT_MODEL = "large";
 const SEGMENT_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;

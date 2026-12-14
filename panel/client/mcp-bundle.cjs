@@ -22907,7 +22907,7 @@ var init_settings = __esm({
     ];
     TASTE_CONFIDENCE = ["low", "medium", "high"];
     MAX_TASTE_RULES = 50;
-    SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large"];
+    SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large", "sam3"];
     DEFAULT_SEGMENT_MODEL = "large";
     SEGMENT_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;
     DEFAULT_SETTINGS = {
@@ -94412,6 +94412,208 @@ var init_paths2 = __esm({
   }
 });
 
+// src/segment/manifest.ts
+function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
+  const suffix = localVersion ? `+${localVersion}` : "";
+  return {
+    key,
+    file: `req-${key}.txt`,
+    platform,
+    backend,
+    device: backend === "cpu" ? "cpu" : backend === "mps" ? "mps" : "cuda",
+    python_platform: pythonPlatform,
+    torch: `${PACKAGE_VERSIONS.torch}${suffix}`,
+    torchvision: `${PACKAGE_VERSIONS.torchvision}${suffix}`,
+    index_url: PYPI_INDEX,
+    extra_index_urls: localVersion ? [`${TORCH_INDEX}/${localVersion}`] : [],
+    index_strategy: localVersion ? "unsafe-best-match" : "first-index",
+    packages,
+    download_bytes: downloadBytes,
+    disk_bytes: diskBytes,
+    deepest_path_chars: deepest
+  };
+}
+function model(name, revision, config2, weights2) {
+  const files = [config2, weights2, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR];
+  return {
+    name,
+    repo: `facebook/sam2.1-hiera-${name}`,
+    revision,
+    license: "apache-2.0",
+    files,
+    bytes: files.reduce((s, f) => s + f.bytes, 0)
+  };
+}
+function unsupportedReason(platform, arch) {
+  if (platform === "darwin" && arch === "x64") {
+    return "Intel Macs are not supported: PyTorch stopped publishing macOS x86_64 builds after torch 2.2, and this runtime needs torch 2.11 (Apple silicon is supported).";
+  }
+  if (platform === "darwin" && arch === "arm64") return null;
+  if (platform === "win32" && arch === "x64") return null;
+  if (platform === "linux" && arch === "x64") return null;
+  if (platform === "win32" && arch === "arm64") {
+    return "Windows on ARM is not supported yet: there is no lock file for it (PyTorch's Windows ARM64 builds are CPU-only and untested here).";
+  }
+  return `This platform (${platform} ${arch}) is not supported: the runtime is built for Windows x64, macOS on Apple silicon and Linux x64.`;
+}
+function platformKey(platform, arch) {
+  if (unsupportedReason(platform, arch) !== null) return null;
+  if (platform === "win32") return "win-x64";
+  if (platform === "darwin") return "mac-arm64";
+  return "linux-x64";
+}
+function lockFor(platform, backend) {
+  if (platform === "mac-arm64") return backend === "mps" ? LOCKS["mac-arm64"] : null;
+  if (backend === "mps") return null;
+  return LOCKS[`${platform === "win-x64" ? "win" : "linux"}-${backend}`];
+}
+function estimateSizes(lockSpec, models) {
+  const p = lockSpec.platform;
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes), 0);
+  const parts = {
+    uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
+    python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
+    packages: { download_bytes: lockSpec.download_bytes, disk_bytes: lockSpec.disk_bytes, lock: lockSpec.file },
+    models: { download_bytes: modelBytes, disk_bytes: modelBytes, names: models }
+  };
+  return {
+    download_bytes: parts.uv.download_bytes + parts.python.download_bytes + parts.packages.download_bytes + parts.models.download_bytes,
+    disk_bytes: parts.uv.disk_bytes + parts.python.disk_bytes + parts.packages.disk_bytes + parts.models.disk_bytes,
+    parts
+  };
+}
+function requiredFreeBytes(estimate) {
+  return Math.max(MIN_FREE_BYTES, Math.ceil(estimate.disk_bytes * 1.25));
+}
+var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, SAM3_REPO, SAM3_PAGE_URL, SAM3_REVISION, SAM3_LICENSE, SAM3_APPROX_BYTES, SAM3_ACCESS_STEPS, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
+var init_manifest2 = __esm({
+  "src/segment/manifest.ts"() {
+    "use strict";
+    UV_VERSION = "0.13.12";
+    UV_RELEASE = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}`;
+    UV_ASSETS = {
+      "win-x64": {
+        target: "x86_64-pc-windows-msvc",
+        url: `${UV_RELEASE}/uv-x86_64-pc-windows-msvc.zip`,
+        sha256: "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d",
+        bytes: 15723714,
+        archive: "zip",
+        strip: 0,
+        exe: "uv.exe",
+        disk_bytes: 33649552
+      },
+      "mac-arm64": {
+        target: "aarch64-apple-darwin",
+        url: `${UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz`,
+        sha256: "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
+        bytes: 14648604,
+        archive: "tar.gz",
+        strip: 1,
+        exe: "uv",
+        disk_bytes: 28857200
+      },
+      "linux-x64": {
+        target: "x86_64-unknown-linux-gnu",
+        url: `${UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz`,
+        sha256: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
+        bytes: 17324785,
+        archive: "tar.gz",
+        strip: 1,
+        exe: "uv",
+        disk_bytes: 39339848
+      }
+    };
+    PYTHON_VERSION = "3.12.16";
+    PYTHON_DOWNLOAD_BYTES = {
+      "win-x64": 22379892,
+      "mac-arm64": 25272624,
+      "linux-x64": 34760539
+    };
+    PYTHON_DISK_BYTES = {
+      "win-x64": 66033736,
+      "mac-arm64": 76e6,
+      "linux-x64": 105e6
+    };
+    PACKAGE_VERSIONS = {
+      torch: "2.11.0",
+      torchvision: "0.26.0",
+      transformers: "5.25.0",
+      accelerate: "1.16.0",
+      "huggingface-hub": "2.5.0",
+      numpy: "2.5.5",
+      pillow: "13.0.0"
+    };
+    PYPI_INDEX = "https://pypi.org/simple";
+    TORCH_INDEX = "https://download.pytorch.org/whl";
+    LOCKS = {
+      "win-cu128": lock("win-cu128", "win-x64", "cu128", "x86_64-pc-windows-msvc", "cu128", 45, 2823997707, 4603516223, 119),
+      "win-cu126": lock("win-cu126", "win-x64", "cu126", "x86_64-pc-windows-msvc", "cu126", 45, 2666423217, 4358839603, 119),
+      "win-cpu": lock("win-cpu", "win-x64", "cpu", "x86_64-pc-windows-msvc", "", 45, 180169579, 644745340, 119),
+      "mac-arm64": lock("mac-arm64", "mac-arm64", "mps", "aarch64-apple-darwin", "", 44, 139355e3, 545852810, 137),
+      "linux-cu128": lock("linux-cu128", "linux-x64", "cu128", "x86_64-unknown-linux-gnu", "cu128", 63, 4016967239, 7078772e3, 119),
+      "linux-cu126": lock("linux-cu126", "linux-x64", "cu126", "x86_64-unknown-linux-gnu", "cu126", 63, 3607544622, 6395659604, 119),
+      "linux-cpu": lock("linux-cpu", "linux-x64", "cpu", "x86_64-unknown-linux-gnu", "cpu", 44, 258827801, 940157917, 119)
+    };
+    CUDA_BUILDS = {
+      cu128: {
+        backend: "cu128",
+        min_compute_capability: 7.5,
+        max_compute_capability: 12.9,
+        archs: { win32: "7.5;8.0;8.6;9.0;10.0;12.0", linux: "7.5;8.0;8.6;9.0;10.0;12.0" },
+        toolkit_driver: { win32: "570.65", linux: "570.26" }
+      },
+      cu126: {
+        backend: "cu126",
+        min_compute_capability: 5,
+        max_compute_capability: 9,
+        archs: { win32: "5.0;6.0;6.1;7.0;7.5;8.0;8.6;9.0", linux: "5.0;6.0;7.0;7.5;8.0;8.6;9.0" },
+        toolkit_driver: { win32: "560.76", linux: "560.28.03" }
+      }
+    };
+    CUDA12_MIN_DRIVER_MAJOR = 525;
+    PREPROCESSOR = { path: "preprocessor_config.json", bytes: 683, git_oid: "8499e53cb79bf1786a890021550e6994b9808f39" };
+    PROCESSOR = { path: "processor_config.json", bytes: 95, git_oid: "7556f607c3581a19f545de09d8b3fc98502b9f36" };
+    VIDEO_PREPROCESSOR = { path: "video_preprocessor_config.json", bytes: 705, git_oid: "aceb9b5b612e726cea11ae4db21c0964629aac3a" };
+    MODELS = {
+      tiny: model(
+        "tiny",
+        "de431c4043854a71d8101e17995dfe596bf101a5",
+        { path: "config.json", bytes: 5695, git_oid: "e8fa1e6d6d31299bba32d2f5759c2d156c8a6bd1" },
+        { path: "model.safetensors", bytes: 155908064, sha256: "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7" }
+      ),
+      small: model(
+        "small",
+        "ee5bba1d82bb8749febdf90f45e84b687142ba03",
+        { path: "config.json", bytes: 5698, git_oid: "be32655f86eff2add48c6f0b234187ca83df32bd" },
+        { path: "model.safetensors", bytes: 184305280, sha256: "0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60" }
+      ),
+      "base-plus": model(
+        "base-plus",
+        "b7320756a13354e7530a63935656d35b2f91a290",
+        { path: "config.json", bytes: 5705, git_oid: "d533fd56f99f6111e55b12b430d73bf5717ba5d0" },
+        { path: "model.safetensors", bytes: 323476296, sha256: "2012733a0de5d03efd1bba550a2847c4551be9ef2e0d497c83074df66189f780" }
+      ),
+      large: model(
+        "large",
+        "665f8e2ad61cf5f53d65644ff27c8ee525124610",
+        { path: "config.json", bytes: 5705, git_oid: "62a1dd93657b383ec1e9bad75699747951d307c7" },
+        { path: "model.safetensors", bytes: 897897416, sha256: "dc407dce21301fd94abb395c5099b4f2c455fdc8a8f261ac3d0ea6d4cd197230" }
+      )
+    };
+    MODEL_NAMES = Object.keys(MODELS);
+    SAM3_REPO = "facebook/sam3";
+    SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
+    SAM3_REVISION = null;
+    SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" };
+    SAM3_APPROX_BYTES = 345e7;
+    SAM3_ACCESS_STEPS = "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
+    DEFAULT_MODEL = { cuda: "large", mps: "large", cpu: "large" };
+    MIN_FREE_BYTES = 8e9;
+    WIN_MAX_PATH_CHARS = 259;
+    UV_CACHE_ARCHIVE_PREFIX_CHARS = "\\archive-v0\\0123456789abcdef\\".length;
+  }
+});
+
 // src/segment/worker.ts
 function installExitHook() {
   if (exitHookInstalled) return;
@@ -95950,7 +96152,7 @@ function requestTimeoutMs(frames, again, auto, device) {
 function correctionPassFrames(objects) {
   const fixes = objects.flatMap((o) => o.prompts.slice(1).map((p) => p.frame));
   if (!fixes.length) return 0;
-  const first = Math.min(...objects.map((o) => o.prompts[0].frame));
+  const first = Math.min(...objects.filter((o) => o.prompts.length).map((o) => o.prompts[0].frame));
   const after = fixes.filter((f) => f >= first);
   const before = fixes.filter((f) => f < first);
   return (after.length ? Math.max(...after) - first + 1 : 0) + (before.length ? first - Math.min(...before) + 1 : 0);
@@ -95983,7 +96185,37 @@ function helperObjects(prompts, o) {
     }
     return out;
   };
+  const inComp = (what, b) => {
+    if (!(b.right > b.left && b.bottom > b.top)) throw new PlanarError("bad_args", `${what} needs right > left and bottom > top.`);
+    if (b.right <= 0 || b.bottom <= 0 || b.left >= o.width || b.top >= o.height) throw new PlanarError("bad_args", `${what} is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+    return [b.left, b.top, b.right, b.bottom];
+  };
+  const frameAt2 = (what, t) => {
+    const frame = Math.round(t * o.fps) - o.f0;
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `${what} at ${t} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the time.`);
+    return frame;
+  };
   return prompts.map((p, k) => {
+    if (p.text !== void 0) {
+      const text = { text: p.text.trim().replace(/\s+/g, " ") };
+      if (p.box) text.region = { box: inComp(`"${p.name}"'s box`, p.box), ...p.time !== void 0 ? { frame: frameAt2(`"${p.name}"`, p.time) } : {} };
+      if (p.min_score !== void 0) text.min_score = p.min_score;
+      const s = p.select;
+      if (s) {
+        const sel2 = { mode: s.mode };
+        if (s.n !== void 0) sel2.n = s.n;
+        if (s.point) {
+          if (s.point.x < 0 || s.point.y < 0 || s.point.x > o.width || s.point.y > o.height) throw new PlanarError("bad_args", `"${p.name}"'s select point (${s.point.x}, ${s.point.y}) is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+          sel2.point = [s.point.x, s.point.y];
+        }
+        if (s.box) sel2.box = inComp(`"${p.name}"'s select box`, s.box);
+        if (s.ids) sel2.ids = s.ids;
+        const at = s.time ?? p.time;
+        if (at !== void 0) sel2.frame = frameAt2(`"${p.name}"'s select`, at);
+        text.select = sel2;
+      }
+      return { id: k + 1, name: fileSafe2(p.name), display: p.name, prompts: [], text };
+    }
     const byFrame = /* @__PURE__ */ new Map();
     for (const q of [{ time: p.time, box: p.box, points: p.points }, ...p.more ?? []]) {
       const h = one(p.name, q);
@@ -96085,6 +96317,31 @@ async function readHost8(ctx, opId, tag, host, args) {
   const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL5} ${tag}`, mutates: false, toolName: TOOL5 });
   return res.result;
 }
+function chooseModel(asked, probe, hasText) {
+  const s3 = probe.sam3;
+  let model2;
+  let by;
+  if (asked) {
+    model2 = asked;
+    by = "asked";
+  } else if (s3?.usable && !s3.slow) {
+    model2 = "sam3";
+    by = "default: SAM 3 is installed and runs on this machine's GPU";
+  } else {
+    model2 = DEFAULT_SEGMENT_MODEL;
+    by = "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
+  }
+  if (hasText && model2 !== "sam3") {
+    const why = asked ? `you asked for the model ${asked}` : s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING;
+    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${asked ? ". Leave model out, or pass sam3." : ""} Boxes and clicks work with SAM 2.1 without it.` };
+  }
+  if (model2 === "sam3") {
+    if (!s3) return { ok: false, error: "sam3_unavailable", message: `This segmentation helper does not know SAM 3: ae_segment_setup { action: "install", reinstall: true } updates the runtime (with the user's yes), or the segment.python setting points at an older one.` };
+    if (!s3.present) return { ok: false, error: "model_missing", message: SAM3_MISSING };
+    if (s3.device_ok === false) return { ok: false, error: s3.device_code ?? "sam3_unavailable", message: `${s3.reason ?? "SAM 3 cannot run on this machine."} SAM 2.1 (boxes and clicks) still works: pass model large.` };
+  }
+  return { ok: true, model: model2, chosen_by: by };
+}
 function defaultWorkerFor(rt, ctx) {
   if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
   if (sharedWorker) void sharedWorker.stop();
@@ -96116,6 +96373,62 @@ function createSegmentTools(options = {}) {
     } catch {
     }
   }
+  async function finishText(job, m) {
+    const d = job.data;
+    const t = d.text;
+    const raw = Array.isArray(m.instances) ? m.instances : [];
+    const displayOf = (obj) => t.texts.find((x) => x.name === obj)?.display ?? obj;
+    t.found = m.text?.found ?? {};
+    t.needsChoice = Array.isArray(m.needs_choice) ? m.needs_choice : [];
+    t.instances = raw.map((i) => {
+      const display = displayOf(String(i.object));
+      return {
+        object: display,
+        instance: Number(i.instance),
+        layer: i.kept ? t.layers === "combined" ? `${d.name} SEG ${display}` : `${d.name} SEG ${display} ${i.instance}` : null,
+        kept: i.kept === true,
+        score: Number(i.score),
+        first_time: timeOf(d, i.first),
+        last_time: timeOf(d, i.last),
+        frames: Number(i.frames) || 0,
+        box: Array.isArray(i.box_first) ? i.box_first : null,
+        ...i.dropped_because ? { dropped_because: String(i.dropped_because) } : {}
+      };
+    });
+    const kept = raw.filter((i) => i.kept === true);
+    if (t.needsChoice.length) t.outcome = "needs_choice";
+    else if (!raw.length) t.outcome = "none_found";
+    else if (!kept.length) t.outcome = "none_kept";
+    if (t.outcome) return m;
+    const helperObjs = Array.isArray(m.objects) ? m.objects : [];
+    if (t.layers === "separate") {
+      d.objects = helperObjs.map((h) => {
+        const inst = kept.find((i) => i.layer_name === h.name);
+        const base = String(inst?.object ?? h.name);
+        return { id: Number(h.id), name: String(h.name), display: `${displayOf(base)} ${inst?.instance ?? h.id}`, prompts: [] };
+      });
+      return m;
+    }
+    const unions = [];
+    const layerObjs = [];
+    for (const x of t.texts) {
+      const mine = kept.filter((i) => i.object === x.name);
+      if (!mine.length) continue;
+      const sources = mine.map((i) => {
+        const h = helperObjs.find((o) => o.name === i.layer_name) ?? {};
+        const out = (Array.isArray(h.outputs) ? h.outputs : []).find((q) => q.kind === "matte_rgba");
+        return { dir: out?.dir ?? path66.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
+      });
+      const dir = path66.join(d.segDir, x.name);
+      const base = `${d.fileBase}_${x.name}`;
+      const u = await writeUnionSequence({ sources, frames: d.frames, dir, base, isCancelled: () => d.cancelRequested });
+      const id = d.objects.find((o) => o.name === x.name)?.id ?? unions.length + 1;
+      unions.push({ id, name: x.name, first: u.first, last: u.last, frames: u.frames, flag_counts: null, stretches: [], outputs: [{ kind: "matte_rgba", dir, base, files: d.frames }] });
+      layerObjs.push({ id, name: x.name, display: x.display, prompts: [] });
+    }
+    d.objects = layerObjs;
+    return { ...m, objects: [...helperObjs, ...unions] };
+  }
   function launch(job, payload) {
     const d = job.data;
     const dropFrames = () => {
@@ -96135,8 +96448,18 @@ function createSegmentTools(options = {}) {
       },
       { timeoutMs: d.timeoutMs }
     ).then(
-      (m) => {
+      async (m0) => {
         dropFrames();
+        let m = m0;
+        if (m.ok === true && d.text) {
+          try {
+            m = await finishText(job, m);
+          } catch (err) {
+            discard(job);
+            jobs2.finish(job.id, "failed", { error: { code: "failed", message: `The instances were found but their layers could not be prepared: ${errMessage16(err)}` } });
+            return;
+          }
+        }
         if (m.ok === true) {
           jobs2.finish(job.id, "done", { result: m, hold: true });
           return;
@@ -96258,6 +96581,7 @@ function createSegmentTools(options = {}) {
     });
     const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
+      ...d.text ? [`SAM 3 (the ${SAM3_LICENSE.name}, ${SAM3_LICENSE.url}) found the instances; the score is its detection score. Its flags are not calibrated: faint is not raised for it.`] : [],
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present, unless it left and came back through the frame's edge), jump (the area changes by over 35% while it hardly moves), pop_spike (the outline flickers by more than its motion explains), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run."
     ];
@@ -96271,6 +96595,7 @@ function createSegmentTools(options = {}) {
       job_id: job.id,
       name: d.name,
       model: r.model ?? d.model,
+      model_chosen: d.modelChosenBy,
       device: r.device ?? null,
       frames: d.frames,
       range: [r416(d.f0 / d.fps), r416((d.f0 + d.frames - 1) / d.fps)],
@@ -96283,14 +96608,48 @@ function createSegmentTools(options = {}) {
       ...d.estimate ? { estimate: d.estimate } : {},
       write: written,
       ...d.auto ? { auto: autoResult(d) } : {},
+      ...d.text ? { instances: d.text.instances, found: d.text.found, layers_mode: d.text.layers } : {},
       next: [
-        `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
+        d.text ? `Look at review_path: every instance the text found outlined in its own colour and labelled #id and score (kept ones solid, the others dotted and marked "(not kept)"), on frames spread over the shot. Check it is the right thing before using the layers; if not, run again with another select.` : `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
         `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
         flaggedAny ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time." : "Nothing was flagged; still check the review sheet at the object's fastest motion."
       ],
       notes
     };
     return result;
+  }
+  function textOutcome(job, t) {
+    const d = job.data;
+    const r = job.result;
+    const phrases = t.texts.map((x) => `"${x.text}"`).join(", ");
+    const base = { tool: TOOL5, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
+    if (t.outcome === "needs_choice") {
+      const n = t.instances.filter((i) => i.kept).length;
+      return {
+        ok: true,
+        state: "needs_choice",
+        needs_choice: true,
+        ...base,
+        message: `NEEDS A CHOICE: SAM 3 found ${n} instances of ${phrases} and no select was given, so nothing was written (no layers; the sequences were deleted). Look at review_path: every instance is outlined and labelled #id and score on several frames. Decide which one the shot needs, then run again (it renders and segments again, the same time) with select on that prompt: { mode: "best", n: 1 } for the highest score, { mode: "nearest", point: {x, y}, time } for the one at a spot (comp px), { mode: "inside", box, time } for the one in a box, { mode: "ids", ids: [..] } for these instances (ids repeat on the same model and frames), or { mode: "all" } to keep every one (one layer each, or layers: "combined").`,
+        next: ["Show or describe the review sheet to the user if the choice is not obvious from it: the wrong pick is the usual way a text prompt goes wrong."]
+      };
+    }
+    if (t.outcome === "none_found") {
+      return {
+        ok: false,
+        state: "done",
+        error: "no_instances",
+        ...base,
+        message: `SAM 3 found nothing for ${phrases} in these frames. A text prompt works for things with a common name that are in view: try another word ("hand", "person", "screen"), a frame range where it shows, or draw a box or clicks for it (SAM 3 or SAM 2.1). Nothing was written.`
+      };
+    }
+    return {
+      ok: false,
+      state: "done",
+      error: "no_instances_kept",
+      ...base,
+      message: `SAM 3 found instances of ${phrases}, but min_score, the box or select kept none of them (see instances: dropped_because, and review_path, which outlines every candidate). Nothing was written. Loosen the choice and run again.`
+    };
   }
   async function respond2(job, args, ctx, extra2 = {}) {
     const d = job.data;
@@ -96314,6 +96673,12 @@ function createSegmentTools(options = {}) {
       return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra2 };
     }
     if (d.final) return { ...d.final, already_written: true };
+    if (d.text?.outcome) {
+      const res = textOutcome(job, d.text);
+      discard(job);
+      jobs2.release(job.id);
+      return { ...res, ...extra2 };
+    }
     if (!d.writing) {
       if (d.cancelRequested) {
         discard(job);
@@ -96350,8 +96715,11 @@ function createSegmentTools(options = {}) {
     } catch (err) {
       return startFailure(err, rt.runtime);
     }
-    const model2 = args.model ?? ctx.settings?.get().segment.model ?? DEFAULT_SEGMENT_MODEL;
-    if (SEGMENT_MODEL_NAMES.includes(model2) && probe.models && probe.models[model2] === false) {
+    const hasText = (prompts ?? []).some((p) => p.text !== void 0);
+    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText);
+    if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
+    const model2 = chosen.model;
+    if (model2 !== "sam3" && SEGMENT_MODEL_NAMES.includes(model2) && probe.models && probe.models[model2] === false) {
       const have = Object.entries(probe.models).filter(([, v]) => v).map(([k]) => k);
       return {
         ok: false,
@@ -96468,7 +96836,8 @@ function createSegmentTools(options = {}) {
       model: model2,
       // Prompts are comp px; the helper scales them to the frames when AE rendered another size.
       size: [prep.width, prep.height],
-      objects: prep.objects.map((o) => ({ id: o.id, name: o.name, prompts: o.prompts })),
+      objects: prep.objects.map((o) => o.text ? { id: o.id, name: o.name, text: o.text.text, ...o.text.region ? { region: o.text.region } : {}, ...o.text.select ? { select: o.text.select } : {}, ...o.text.min_score !== void 0 ? { min_score: o.text.min_score } : {} } : { id: o.id, name: o.name, prompts: o.prompts }),
+      ...hasText ? { max_instances: args.max_instances ?? 8 } : {},
       outputs: [{ kind: "matte_rgba", dir: path66.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
       // the helper cleans by default
       ...args.clean === false ? { clean: false } : {},
@@ -96495,6 +96864,7 @@ function createSegmentTools(options = {}) {
         segDir,
         plates: prep.plates,
         model: model2,
+        modelChosenBy: chosen.chosen_by,
         estimate: probe.device === "cpu" ? cpuEstimate(model2, n, correctionPassFrames(prep.objects), prep.auto !== null) : null,
         render: renderInfo,
         worker,
@@ -96504,7 +96874,8 @@ function createSegmentTools(options = {}) {
         final: null,
         timeoutMs: requestTimeoutMs(n, correctionPassFrames(prep.objects), prep.auto !== null, probe.device),
         writeMaybeApplied: false,
-        auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null
+        auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null,
+        text: hasText ? { layers: args.layers ?? "separate", texts: prep.objects.map((o) => ({ name: o.name, display: o.display, text: o.text?.text ?? "" })), outcome: null, instances: [], found: {}, needsChoice: [] } : null
       },
       jobId
     );
@@ -96516,7 +96887,7 @@ function createSegmentTools(options = {}) {
   return [
     {
       name: TOOL5,
-      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " + AGENT_SAFETY_GUIDANCE,
+      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 needs a Hugging Face account with access approved by Meta, a login on the computer and ae_segment_setup install with models [\"sam3\"] (only the person can do the first two; status says where it stands), and an NVIDIA GPU as far as is known (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. A smaller SAM 2.1 model (tiny, small, base-plus) is faster with rougher edges: only when the user asks for it. " + AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,
       handler: async (args, ctx) => {
         try {
@@ -96554,7 +96925,7 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs71, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
+var fs71, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
@@ -96566,6 +96937,7 @@ var init_segment = __esm({
     init_receipts();
     init_jobs();
     init_paths2();
+    init_manifest2();
     init_worker();
     init_settings();
     init_common();
@@ -96581,7 +96953,7 @@ var init_segment = __esm({
     KEEP_JOBS = 5;
     MATTE_LO = 0.05;
     MATTE_HI = 0.35;
-    CPU_S_PER_FRAME = { large: 8.9, tiny: 3.4 };
+    CPU_S_PER_FRAME = { large: 8.9, tiny: 3.4, sam3: 8.9 };
     GPU_DEADLINE_S_PER_FRAME = 3;
     MIN_REQUEST_MS = 15 * 6e4;
     MAX_REQUEST_MS = 6 * 36e5;
@@ -96600,9 +96972,20 @@ var init_segment = __esm({
       box: BoxSchema2.optional(),
       points: external_exports.array(PointSchema).max(10).optional().describe("Clicks that refine the mask the track has on that frame: one background click alone cuts a leak off.")
     });
+    SelectSchema = external_exports.object({
+      mode: external_exports.enum(["all", "best", "nearest", "inside", "ids"]).describe("all: every instance. best: the n with the highest scores. nearest: the n whose mask is nearest `point` at `time`. inside: the n most inside `box` at `time` (only instances whose centre is in it). ids: the instances with these ids (ids of an earlier run of the same call: the same model and frames give the same ids)."),
+      n: external_exports.number().int().min(1).max(16).optional().describe("best, nearest, inside: how many to keep. Default 1."),
+      point: external_exports.object({ x: external_exports.number(), y: external_exports.number() }).optional().describe("nearest: a point on the thing wanted (comp px)."),
+      box: BoxSchema2.optional().describe("inside: a box round the thing wanted (comp px)."),
+      time: external_exports.number().min(0).optional().describe("The frame point or box are drawn on, comp seconds. Default: the prompt's time, else the run's first frame."),
+      ids: external_exports.array(external_exports.number().int().min(0)).min(1).max(16).optional().describe("ids: the instance ids to keep.")
+    }).describe("Which of the instances a text prompt finds to keep. Leave it out when you do not know: with several instances found the result is needs_choice and nothing is written.");
     PromptSchema = external_exports.object({
       name: external_exports.string().min(1).max(40).describe("The object's name: its layer is '<name> SEG <this>'. Unique in the call."),
-      time: external_exports.number().min(0).describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen."),
+      text: external_exports.string().min(1).max(120).optional().describe('SAM 3 only: a short noun phrase for a thing that has a name ("the hand", "phone screen"). SAM 3 finds every instance of it in the shot and tracks each: one matte per instance you keep. Instead of a box or clicks (a `box` here only limits where instances are accepted: those whose centre is inside it at `time`).'),
+      select: SelectSchema.optional(),
+      min_score: external_exports.number().min(0).max(1).optional().describe("text: drop instances scored below this (0 to 1)."),
+      time: external_exports.number().min(0).optional().describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen. Needed unless this is a text prompt."),
       box: BoxSchema2.optional(),
       points: external_exports.array(PointSchema).max(10).optional().describe("Up to 10 clicks; with a box they refine it (a background click inside the box cuts out what is not the object)."),
       more: external_exports.array(MoreSchema).max(8).optional().describe(
@@ -96616,7 +96999,9 @@ var init_segment = __esm({
       start: external_exports.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
       end: external_exports.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
       hide_layers: external_exports.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
-      model: external_exports.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
+      model: external_exports.string().min(1).max(100).optional().describe("sam3 (Meta's SAM 3: boxes, clicks and text prompts), tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting; else sam3 when it is installed and runs on this machine's GPU; else SAM 2.1 large. A smaller SAM 2.1 model is faster with rougher edges: only when the user asks for it. A text prompt needs sam3."),
+      layers: external_exports.enum(["separate", "combined"]).optional().describe("Text prompts: 'separate' (default): one SEG layer per kept instance, '<name> SEG <object> <instance id>', so each can be used or left out on its own; 'combined': one layer per text object, the union of its kept instances."),
+      max_instances: external_exports.number().int().min(1).max(16).optional().describe("Text prompts: the most instances tracked at once, all phrases together. Default 8."),
       name: external_exports.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
       replace_existing: external_exports.boolean().optional().describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them). Default false. With job_id it overrides the run's own setting for the write (a write that failed because layers of that name are in the comp is retried with it true)."),
       wait_s: external_exports.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
@@ -96639,11 +97024,30 @@ var init_segment = __esm({
       }
       if (v.start !== void 0 && v.end !== void 0 && v.end < v.start) issue2("end is before start.", ["end"]);
       const seen = /* @__PURE__ */ new Set();
+      const texts = (v.prompts ?? []).filter((p) => p.text !== void 0).length;
+      if (texts > 0 && texts !== (v.prompts ?? []).length) issue2("Text prompts and box or click prompts go in separate calls: SAM 3 runs them as different jobs.", ["prompts"]);
+      if (texts > 0 && v.from_occluders !== void 0) issue2("from_occluders prompts the objects itself: give it no text prompts.", ["from_occluders"]);
+      if (texts === 0 && (v.layers !== void 0 || v.max_instances !== void 0)) issue2("layers and max_instances belong to text prompts.", ["layers"]);
+      const seenText = /* @__PURE__ */ new Set();
       (v.prompts ?? []).forEach((p, k) => {
         const key = fileSafe2(p.name).toLowerCase();
         if (seen.has(key)) issue2(`Two objects are named "${p.name}" (or the same once made safe for a file name).`, ["prompts", k, "name"]);
         seen.add(key);
-        if (!hasPrompt(p)) issue2(`"${p.name}" needs a box or at least one point labelled 'object'.`, ["prompts", k]);
+        if (p.text !== void 0) {
+          const t = p.text.trim().replace(/\s+/g, " ").toLowerCase();
+          if (!t) issue2(`"${p.name}": text is empty.`, ["prompts", k, "text"]);
+          if (seenText.has(t)) issue2(`Two objects have the text "${p.text}".`, ["prompts", k, "text"]);
+          seenText.add(t);
+          if ((p.points ?? []).length || (p.more ?? []).length) issue2(`"${p.name}" is a text prompt: points and more belong to box and click prompts. A box only limits where instances are accepted; select chooses among them.`, ["prompts", k]);
+          const s = p.select;
+          if (s?.mode === "nearest" && !s.point) issue2(`"${p.name}": select mode nearest needs select.point.`, ["prompts", k, "select"]);
+          if (s?.mode === "inside" && !s.box) issue2(`"${p.name}": select mode inside needs select.box.`, ["prompts", k, "select"]);
+          if (s?.mode === "ids" && !s.ids) issue2(`"${p.name}": select mode ids needs select.ids.`, ["prompts", k, "select"]);
+          return;
+        }
+        if (p.select !== void 0 || p.min_score !== void 0) issue2(`"${p.name}": select and min_score belong to text prompts.`, ["prompts", k]);
+        if (p.time === void 0) issue2(`"${p.name}" needs time: the frame its box and points are drawn on.`, ["prompts", k, "time"]);
+        if (!hasPrompt(p)) issue2(`"${p.name}" needs a box or at least one point labelled 'object', or a text (SAM 3).`, ["prompts", k]);
         (p.more ?? []).forEach((m, j) => {
           if (m.box === void 0 && !(m.points ?? []).length) issue2(`"${p.name}" more[${j}] needs a box or at least one point.`, ["prompts", k, "more", j]);
         });
@@ -96655,210 +97059,9 @@ var init_segment = __esm({
       const s = p.replace(/\\/g, "/");
       return process.platform === "win32" ? s.toLowerCase() : s;
     };
+    SAM3_MISSING = `SAM 3 is not installed (its weights are not in the model cache). ae_segment_setup { action: "status" } says which step is missing: ${SAM3_ACCESS_STEPS} Only the person can do those; then ae_segment_setup { action: "install", models: ["sam3"] } with the user's yes in the chat.`;
     sharedWorker = null;
     segmentTools = createSegmentTools();
-  }
-});
-
-// src/segment/manifest.ts
-function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
-  const suffix = localVersion ? `+${localVersion}` : "";
-  return {
-    key,
-    file: `req-${key}.txt`,
-    platform,
-    backend,
-    device: backend === "cpu" ? "cpu" : backend === "mps" ? "mps" : "cuda",
-    python_platform: pythonPlatform,
-    torch: `${PACKAGE_VERSIONS.torch}${suffix}`,
-    torchvision: `${PACKAGE_VERSIONS.torchvision}${suffix}`,
-    index_url: PYPI_INDEX,
-    extra_index_urls: localVersion ? [`${TORCH_INDEX}/${localVersion}`] : [],
-    index_strategy: localVersion ? "unsafe-best-match" : "first-index",
-    packages,
-    download_bytes: downloadBytes,
-    disk_bytes: diskBytes,
-    deepest_path_chars: deepest
-  };
-}
-function model(name, revision, config2, weights2) {
-  const files = [config2, weights2, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR];
-  return {
-    name,
-    repo: `facebook/sam2.1-hiera-${name}`,
-    revision,
-    license: "apache-2.0",
-    files,
-    bytes: files.reduce((s, f) => s + f.bytes, 0)
-  };
-}
-function unsupportedReason(platform, arch) {
-  if (platform === "darwin" && arch === "x64") {
-    return "Intel Macs are not supported: PyTorch stopped publishing macOS x86_64 builds after torch 2.2, and this runtime needs torch 2.11 (Apple silicon is supported).";
-  }
-  if (platform === "darwin" && arch === "arm64") return null;
-  if (platform === "win32" && arch === "x64") return null;
-  if (platform === "linux" && arch === "x64") return null;
-  if (platform === "win32" && arch === "arm64") {
-    return "Windows on ARM is not supported yet: there is no lock file for it (PyTorch's Windows ARM64 builds are CPU-only and untested here).";
-  }
-  return `This platform (${platform} ${arch}) is not supported: the runtime is built for Windows x64, macOS on Apple silicon and Linux x64.`;
-}
-function platformKey(platform, arch) {
-  if (unsupportedReason(platform, arch) !== null) return null;
-  if (platform === "win32") return "win-x64";
-  if (platform === "darwin") return "mac-arm64";
-  return "linux-x64";
-}
-function lockFor(platform, backend) {
-  if (platform === "mac-arm64") return backend === "mps" ? LOCKS["mac-arm64"] : null;
-  if (backend === "mps") return null;
-  return LOCKS[`${platform === "win-x64" ? "win" : "linux"}-${backend}`];
-}
-function estimateSizes(lockSpec, models) {
-  const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes), 0);
-  const parts = {
-    uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
-    python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
-    packages: { download_bytes: lockSpec.download_bytes, disk_bytes: lockSpec.disk_bytes, lock: lockSpec.file },
-    models: { download_bytes: modelBytes, disk_bytes: modelBytes, names: models }
-  };
-  return {
-    download_bytes: parts.uv.download_bytes + parts.python.download_bytes + parts.packages.download_bytes + parts.models.download_bytes,
-    disk_bytes: parts.uv.disk_bytes + parts.python.disk_bytes + parts.packages.disk_bytes + parts.models.disk_bytes,
-    parts
-  };
-}
-function requiredFreeBytes(estimate) {
-  return Math.max(MIN_FREE_BYTES, Math.ceil(estimate.disk_bytes * 1.25));
-}
-var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, SAM3_REPO, SAM3_PAGE_URL, SAM3_REVISION, SAM3_LICENSE, SAM3_APPROX_BYTES, SAM3_ACCESS_STEPS, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
-var init_manifest2 = __esm({
-  "src/segment/manifest.ts"() {
-    "use strict";
-    UV_VERSION = "0.13.12";
-    UV_RELEASE = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}`;
-    UV_ASSETS = {
-      "win-x64": {
-        target: "x86_64-pc-windows-msvc",
-        url: `${UV_RELEASE}/uv-x86_64-pc-windows-msvc.zip`,
-        sha256: "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d",
-        bytes: 15723714,
-        archive: "zip",
-        strip: 0,
-        exe: "uv.exe",
-        disk_bytes: 33649552
-      },
-      "mac-arm64": {
-        target: "aarch64-apple-darwin",
-        url: `${UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz`,
-        sha256: "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
-        bytes: 14648604,
-        archive: "tar.gz",
-        strip: 1,
-        exe: "uv",
-        disk_bytes: 28857200
-      },
-      "linux-x64": {
-        target: "x86_64-unknown-linux-gnu",
-        url: `${UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz`,
-        sha256: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
-        bytes: 17324785,
-        archive: "tar.gz",
-        strip: 1,
-        exe: "uv",
-        disk_bytes: 39339848
-      }
-    };
-    PYTHON_VERSION = "3.12.16";
-    PYTHON_DOWNLOAD_BYTES = {
-      "win-x64": 22379892,
-      "mac-arm64": 25272624,
-      "linux-x64": 34760539
-    };
-    PYTHON_DISK_BYTES = {
-      "win-x64": 66033736,
-      "mac-arm64": 76e6,
-      "linux-x64": 105e6
-    };
-    PACKAGE_VERSIONS = {
-      torch: "2.11.0",
-      torchvision: "0.26.0",
-      transformers: "5.25.0",
-      accelerate: "1.16.0",
-      "huggingface-hub": "2.5.0",
-      numpy: "2.5.5",
-      pillow: "13.0.0"
-    };
-    PYPI_INDEX = "https://pypi.org/simple";
-    TORCH_INDEX = "https://download.pytorch.org/whl";
-    LOCKS = {
-      "win-cu128": lock("win-cu128", "win-x64", "cu128", "x86_64-pc-windows-msvc", "cu128", 45, 2823997707, 4603516223, 119),
-      "win-cu126": lock("win-cu126", "win-x64", "cu126", "x86_64-pc-windows-msvc", "cu126", 45, 2666423217, 4358839603, 119),
-      "win-cpu": lock("win-cpu", "win-x64", "cpu", "x86_64-pc-windows-msvc", "", 45, 180169579, 644745340, 119),
-      "mac-arm64": lock("mac-arm64", "mac-arm64", "mps", "aarch64-apple-darwin", "", 44, 139355e3, 545852810, 137),
-      "linux-cu128": lock("linux-cu128", "linux-x64", "cu128", "x86_64-unknown-linux-gnu", "cu128", 63, 4016967239, 7078772e3, 119),
-      "linux-cu126": lock("linux-cu126", "linux-x64", "cu126", "x86_64-unknown-linux-gnu", "cu126", 63, 3607544622, 6395659604, 119),
-      "linux-cpu": lock("linux-cpu", "linux-x64", "cpu", "x86_64-unknown-linux-gnu", "cpu", 44, 258827801, 940157917, 119)
-    };
-    CUDA_BUILDS = {
-      cu128: {
-        backend: "cu128",
-        min_compute_capability: 7.5,
-        max_compute_capability: 12.9,
-        archs: { win32: "7.5;8.0;8.6;9.0;10.0;12.0", linux: "7.5;8.0;8.6;9.0;10.0;12.0" },
-        toolkit_driver: { win32: "570.65", linux: "570.26" }
-      },
-      cu126: {
-        backend: "cu126",
-        min_compute_capability: 5,
-        max_compute_capability: 9,
-        archs: { win32: "5.0;6.0;6.1;7.0;7.5;8.0;8.6;9.0", linux: "5.0;6.0;7.0;7.5;8.0;8.6;9.0" },
-        toolkit_driver: { win32: "560.76", linux: "560.28.03" }
-      }
-    };
-    CUDA12_MIN_DRIVER_MAJOR = 525;
-    PREPROCESSOR = { path: "preprocessor_config.json", bytes: 683, git_oid: "8499e53cb79bf1786a890021550e6994b9808f39" };
-    PROCESSOR = { path: "processor_config.json", bytes: 95, git_oid: "7556f607c3581a19f545de09d8b3fc98502b9f36" };
-    VIDEO_PREPROCESSOR = { path: "video_preprocessor_config.json", bytes: 705, git_oid: "aceb9b5b612e726cea11ae4db21c0964629aac3a" };
-    MODELS = {
-      tiny: model(
-        "tiny",
-        "de431c4043854a71d8101e17995dfe596bf101a5",
-        { path: "config.json", bytes: 5695, git_oid: "e8fa1e6d6d31299bba32d2f5759c2d156c8a6bd1" },
-        { path: "model.safetensors", bytes: 155908064, sha256: "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7" }
-      ),
-      small: model(
-        "small",
-        "ee5bba1d82bb8749febdf90f45e84b687142ba03",
-        { path: "config.json", bytes: 5698, git_oid: "be32655f86eff2add48c6f0b234187ca83df32bd" },
-        { path: "model.safetensors", bytes: 184305280, sha256: "0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60" }
-      ),
-      "base-plus": model(
-        "base-plus",
-        "b7320756a13354e7530a63935656d35b2f91a290",
-        { path: "config.json", bytes: 5705, git_oid: "d533fd56f99f6111e55b12b430d73bf5717ba5d0" },
-        { path: "model.safetensors", bytes: 323476296, sha256: "2012733a0de5d03efd1bba550a2847c4551be9ef2e0d497c83074df66189f780" }
-      ),
-      large: model(
-        "large",
-        "665f8e2ad61cf5f53d65644ff27c8ee525124610",
-        { path: "config.json", bytes: 5705, git_oid: "62a1dd93657b383ec1e9bad75699747951d307c7" },
-        { path: "model.safetensors", bytes: 897897416, sha256: "dc407dce21301fd94abb395c5099b4f2c455fdc8a8f261ac3d0ea6d4cd197230" }
-      )
-    };
-    MODEL_NAMES = Object.keys(MODELS);
-    SAM3_REPO = "facebook/sam3";
-    SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
-    SAM3_REVISION = null;
-    SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" };
-    SAM3_APPROX_BYTES = 345e7;
-    SAM3_ACCESS_STEPS = "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
-    DEFAULT_MODEL = { cuda: "large", mps: "large", cpu: "large" };
-    MIN_FREE_BYTES = 8e9;
-    WIN_MAX_PATH_CHARS = 259;
-    UV_CACHE_ARCHIVE_PREFIX_CHARS = "\\archive-v0\\0123456789abcdef\\".length;
   }
 });
 
@@ -100188,7 +100391,7 @@ async function runUiWrite(ctx, spec) {
     throw err;
   }
 }
-var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey4, labelOf, viewTools;
+var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema2, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey4, labelOf, viewTools;
 var init_view = __esm({
   "src/tools/ext/view.ts"() {
     "use strict";
@@ -100231,7 +100434,7 @@ var init_view = __esm({
       time: external_exports.number().optional().describe("Comp time in seconds."),
       frame: external_exports.number().int().min(0).optional().describe("Frame number counted from the comp's start (frame 0 is time 0).")
     }).refine((t) => t.time === void 0 !== (t.frame === void 0), { message: "Give exactly one of time or frame." }).describe("Park the comp's current time. Snapped to a frame and clamped to the comp (the reply says when it was clamped).");
-    SelectSchema = external_exports.object({
+    SelectSchema2 = external_exports.object({
       layers: external_exports.array(LayerSelectorSchema).max(500).optional().describe("Layers of comp_id to select (id, index or name). An empty list with deselect_others clears the layer selection."),
       properties: external_exports.array(external_exports.object({ layer: LayerSelectorSchema, path: ViewPathSchema })).max(100).optional().describe("Properties or property groups to select."),
       keys: external_exports.array(
@@ -100286,7 +100489,7 @@ var init_view = __esm({
       comp_id: external_exports.number().int().optional().describe("The comp that time, layer / property / key selection and the state report apply to. Also the comp the target guard checks."),
       open: OpenSchema.optional().describe("Open an item. This takes focus (as clicking it would); without `open` and `focus` the tool never does."),
       time: TimeSchema.optional(),
-      select: SelectSchema.optional(),
+      select: SelectSchema2.optional(),
       viewer_options: ViewerOptionsSchema.optional().describe("Viewer settings on the active viewer. Needs a viewer: AE may report none while a panel has focus."),
       restore: ViewStateSchema.optional().describe(
         "The `previous_state` an earlier ae_view reply returned. Puts back the comp time, the layer / property / key / item selection and the view options, and reopens the previous active item in a viewer only if it is no longer the active one (that takes focus). Parts that no longer exist (a deleted comp, layer or item) are skipped and listed in `skipped`; the comp is not guarded unless expect.comp_id is given. Use it alone, with expect (and focus)."
