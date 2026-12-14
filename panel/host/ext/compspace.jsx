@@ -16,7 +16,7 @@
 // camera). Eight numbers describe it, so it is fitted from four probe points (the corners of a
 // box around the input) and then applied to every vertex and every tangent end here in
 // ExtendScript. The fit is checked against After Effects at up to 8 of the real input points
-// (fromComp, FIT_TOLERANCE_PX) and every checked point is converted back with toComp and must land
+// (fromComp, or fromCompToSurface for a 3D layer, FIT_TOLERANCE_PX) and every checked point is converted back with toComp and must land
 // within ROUND_TRIP_TOLERANCE_PX of the input. That is at most 4 + 8 + 8 = 20 expression
 // evaluations in two probe batches, whatever the vertex count: the same for 4, 16 or 60 vertices
 // (one expression per vertex and handle would be 12, 48 or 180 for the points alone, and as many
@@ -247,11 +247,17 @@
     return String(Number(v));
   }
 
-  function probeExpression(layerIndex, probe) {
+  // A 3D layer: fromComp gives the point of the layer's own 3D space that lies behind the comp point, which is not the
+  // point of its surface seen at that place; fromCompToSurface projects the comp point along the camera onto the
+  // layer's surface (z = 0), the inverse of toComp for a point on the surface. A 2D layer has no depth: fromComp.
+  function probeExpression(layerIndex, probe, threeD) {
     var fn = "fromComp";
+    if (threeD === true) fn = "fromCompToSurface";
     if (probe.op === "to") fn = "toComp";
     return "var L = thisComp.layer(" + layerIndex + "); var r = L." + fn + "([" + num(probe.p[0]) + ", " + num(probe.p[1]) + "]); [r[0], r[1]];";
   }
+
+  A.compSpaceProbeExpression = probeExpression;
 
   // probes: [{ op: "from" | "to", p: [x, y] }] -> [[x, y], ...] read at `time`. Inside the caller's undo group.
   // The unverified lines are the null, the Point Controls and the expressions: they run only in After Effects.
@@ -264,12 +270,13 @@
       nl.name = PROBE_NAME;
       try { nl.startTime = 0; } catch (e0) {}
       var layerIndex = layer.index;
+      var threeD = isThreeD(layer);
       var i;
       for (i = 0; i < probes.length; i++) {
         var fx = nl.property("ADBE Effect Parade");
         fx.addProperty("ADBE Point Control");
         var ctl = nl.property("ADBE Effect Parade").property(i + 1).property(1);
-        ctl.expression = probeExpression(layerIndex, probes[i]);
+        ctl.expression = probeExpression(layerIndex, probes[i], threeD);
       }
       for (i = 0; i < probes.length; i++) {
         var prop = nl.property("ADBE Effect Parade").property(i + 1).property(1);

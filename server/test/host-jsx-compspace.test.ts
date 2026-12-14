@@ -402,3 +402,14 @@ describe("the real probe", () => {
     expect(comp.stack).toHaveLength(before);
   });
 });
+
+describe("the probe's expressions", () => {
+  it("a 3D layer is probed with fromCompToSurface (the camera ray onto its surface), a 2D layer with fromComp, the way back with toComp", () => {
+    const { A } = plateOnTransformedLayer();
+    const from = { op: "from", p: [10, 20] };
+    expect(A.compSpaceProbeExpression(3, from, true)).toMatch(/layer\(3\).*L\.fromCompToSurface\(\[10, 20\]\)/);
+    expect(A.compSpaceProbeExpression(3, from, false)).toMatch(/layer\(3\).*L\.fromComp\(\[10, 20\]\)/);
+    expect(A.compSpaceProbeExpression(3, from, false)).not.toMatch(/fromCompToSurface/);
+    expect(A.compSpaceProbeExpression(3, { op: "to", p: [1, 2] }, true)).toMatch(/\.toComp\(\[1, 2\]\)/);
+  });
+});
