@@ -83,3 +83,35 @@ describe("live evidence check", () => {
     expect([...toolNamesIn('x name: "ae_a_b", y name: "ae_c" name: "other"')]).toEqual(["ae_a_b", "ae_c"]);
   });
 });
+
+describe("qa/evidence-text.mjs", () => {
+  it("keeps paths, project names and user names out of a stop reason", async () => {
+    // @ts-expect-error plain .mjs script without types
+    const { cleanEvidenceText } = await import("../../qa/evidence-text.mjs");
+    const guard = (p: string) => `Refusing to run QA harness: open project "${p}" (numItems=0) is neither unsaved-and-empty nor under "/_work/qa"`;
+    const leaks = ["C:\\Users\\Jo Doe\\Documents\\Acme Spot v3.aep", "Jo Doe", "Acme Spot", "/Users/jodoe/Movies/Acme Spot v3.aep", "jodoe", "Acme", ".aep", "_work"];
+    for (const p of ["C:\\Users\\Jo Doe\\Documents\\Acme Spot v3.aep", "/Users/jodoe/Movies/Acme Spot v3.aep", "Acme Spot v3.aep"]) {
+      const out = cleanEvidenceText(guard(p));
+      for (const leak of leaks) expect(out).not.toContain(leak);
+      expect(out).toMatch(/^Refusing to run QA harness: the open project is not a QA scratch project/);
+    }
+    for (const text of [
+      "could not open C:\\Users\\Jo Doe\\Desktop\\Acme Spot v3.aep: file locked",
+      "no such file /Users/jodoe/Movies/Acme Spot v3.aep (ENOENT)",
+      "failed on 'Acme Spot v3.aep' at step 4",
+      "bad path \\\\server\\share\\jodoe\\x.mov",
+    ]) {
+      const out = cleanEvidenceText(text);
+      for (const leak of ["Jo Doe", "jodoe", "Acme", ".aep", ".mov", "Users", "server"]) expect(out).not.toContain(leak);
+      expect(out).toContain("<path>");
+    }
+  });
+
+  it("leaves ordinary text alone and keeps the length limit", async () => {
+    // @ts-expect-error plain .mjs script without types
+    const { cleanEvidenceText } = await import("../../qa/evidence-text.mjs");
+    expect(cleanEvidenceText("opt-in: set CHROMA_SMOKE_RENDER_IN_AE=1 (After Effects is busy)")).toBe("opt-in: set CHROMA_SMOKE_RENDER_IN_AE=1 (After Effects is busy)");
+    expect(cleanEvidenceText(null)).toBe("");
+    expect(cleanEvidenceText("x".repeat(500), 200)).toHaveLength(200);
+  });
+});
