@@ -77140,7 +77140,15 @@ function pictureVerdict(result) {
   if (typeof proof === "string" && proof) block.proof_path = proof;
   return block;
 }
-var crypto19, fs54, path52, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r43, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, toPicture, patchcheckTools;
+function structuralOnly(picture) {
+  const structural = picture.checks.filter((c) => STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check");
+  const pending = picture.checks.filter((c) => !(STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check"));
+  const out = { ...picture, checks: structural, verdict: overallVerdict(structural) };
+  if (picture.verdict === "not_verified" && out.verdict !== "fail" && out.verdict !== "not_verified") out.verdict = "not_verified";
+  if (pending.length > 0) out.pending_finish = pending;
+  return out;
+}
+var crypto19, fs54, path52, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r43, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, STRUCTURAL_CHECKS, toPicture, patchcheckTools;
 var init_patchcheck = __esm({
   "src/tools/ext/patchcheck.ts"() {
     "use strict";
@@ -77309,6 +77317,7 @@ var init_patchcheck = __esm({
       [160, 160, 255, 255],
       [255, 255, 255, 255]
     ];
+    STRUCTURAL_CHECKS = /* @__PURE__ */ new Set(["leakage", "effect", "slip", "pops", "coverage"]);
     toPicture = (v) => v === "ok" ? "pass" : v === "not_measurable" ? "not_verified" : v;
     patchcheckTools = [
       {
@@ -79121,6 +79130,43 @@ var init_stabilize = __esm({
   }
 });
 
+// src/proof-image.ts
+function proofImagePart(pngPath) {
+  try {
+    if (typeof pngPath !== "string" || pngPath.length === 0) return null;
+    const stat = fs58.statSync(pngPath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > PROOF_IMAGE_MAX_BYTES) return null;
+    const bytes = fs58.readFileSync(pngPath);
+    if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE2)) return null;
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (width === 0 || height === 0 || Math.max(width, height) > PROOF_IMAGE_MAX_EDGE) return null;
+    return { type: "image", data: bytes.toString("base64"), mimeType: "image/png" };
+  } catch {
+    return null;
+  }
+}
+function attachImages(result, parts) {
+  const valid = parts.filter((p) => p && p.type === "image" && typeof p.data === "string" && p.data.length > 0).slice(0, MAX_IMAGE_PARTS);
+  if (valid.length > 0) attached.set(result, valid);
+  return result;
+}
+function takeImages(result) {
+  return result && typeof result === "object" ? attached.get(result) ?? [] : [];
+}
+var fs58, PROOF_IMAGE_MAX_EDGE, PROOF_IMAGE_MAX_BYTES, MAX_IMAGE_PARTS, PNG_SIGNATURE2, attached;
+var init_proof_image = __esm({
+  "src/proof-image.ts"() {
+    "use strict";
+    fs58 = __toESM(require("node:fs"), 1);
+    PROOF_IMAGE_MAX_EDGE = 1024;
+    PROOF_IMAGE_MAX_BYTES = 300 * 1024;
+    MAX_IMAGE_PARTS = 4;
+    PNG_SIGNATURE2 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    attached = /* @__PURE__ */ new WeakMap();
+  }
+});
+
 // src/tools/ext/cleanplate.ts
 function toSpec(r) {
   if ("rect" in r) {
@@ -79490,9 +79536,9 @@ function drawSheet(tiles, o) {
   return sheet;
 }
 function writeSheetFile(dir, tag, sheet) {
-  fs58.mkdirSync(dir, { recursive: true });
+  fs59.mkdirSync(dir, { recursive: true });
   const file2 = path54.join(dir, `cleanplate_${tag}.png`);
-  fs58.writeFileSync(file2, encodePng(sheet));
+  fs59.writeFileSync(file2, encodePng(sheet));
   return file2;
 }
 async function queued4(ctx, label2, opId, fn) {
@@ -79557,7 +79603,7 @@ async function pickCore(ctx, args, opId, info, renderCompId, track, regionTime, 
     try {
       return decodePngFile(s.path);
     } finally {
-      fs58.rmSync(s.path, { force: true });
+      fs59.rmSync(s.path, { force: true });
     }
   };
   for (let i = 0; i < plan2.times.length; i++) {
@@ -79709,7 +79755,7 @@ async function pick3(ctx, args) {
   const toolName = "ae_cleanplate_pick";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs58.mkdirSync(framesDir, { recursive: true });
+  fs59.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName}(${args.comp_id})`;
   checkRegion(args.region);
   if (args.start !== void 0 && args.end !== void 0 && args.end < args.start) throw badArgs3("end is before start.");
@@ -79838,8 +79884,8 @@ function tempMismatch(temp) {
 function uniqueStillPath(dir, plateName, frame) {
   const base = `${sanitize3(plateName)} still f${frame}`;
   let file2 = path54.join(dir, `${base}.png`);
-  for (let n = 2; fs58.existsSync(file2) && n < 1e3; n++) file2 = path54.join(dir, `${base} ${n}.png`);
-  if (fs58.existsSync(file2)) throw new PlanarError("refused", `Every name '${base} N.png' up to 999 is taken in ${dir}; nothing was overwritten. Move or delete old stills there.`);
+  for (let n = 2; fs59.existsSync(file2) && n < 1e3; n++) file2 = path54.join(dir, `${base} ${n}.png`);
+  if (fs59.existsSync(file2)) throw new PlanarError("refused", `Every name '${base} N.png' up to 999 is taken in ${dir}; nothing was overwritten. Move or delete old stills there.`);
   return file2;
 }
 function planSetup(a) {
@@ -79898,7 +79944,7 @@ async function renderTiles(ctx, opId, tag, compId, times, framesDir, toolName) {
       const fit = fitWithin(png.width, png.height, 720);
       out.push({ time: times[i], image: resizeArea(png, fit.width, fit.height) });
     } finally {
-      fs58.rmSync(s.path, { force: true });
+      fs59.rmSync(s.path, { force: true });
     }
     await yieldLoop4();
   }
@@ -79990,11 +80036,79 @@ function needsFixList(args, cloneFix = null) {
     "Use source 'clone_offset' instead (a live clone from a clean part of the shot or a clean frame)."
   ];
 }
+function patchCheckRange(o) {
+  const fd = 1 / (o.fps > 0 ? o.fps : 25);
+  const start = Math.max(0, o.inPoint);
+  const last = Math.min(o.outPoint, o.duration > 0 ? o.duration : o.outPoint) - fd;
+  return [r46(start), r46(Math.max(start, last))];
+}
+function needsFixFrom(argsReason, picture) {
+  const measured = picture !== null && (picture.verdict === "fail" || picture.verdict === "not_verified");
+  const reasons = [];
+  if (argsReason) reasons.push(argsReason);
+  if (measured) reasons.push("picture_check");
+  return { needs_fix: reasons.length > 0, reason: reasons.length > 0 ? reasons.join(",") : null };
+}
+function cleanplateReport(picture, o) {
+  const range = picture.range ? ` over ${r210(picture.range[0])}-${r210(picture.range[1])} s` : "";
+  const frames = picture.frames_checked !== void 0 ? ` (${picture.frames_checked} frames)` : "";
+  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
+  const where = o.action === "reload" ? "after the reload" : "on the patch";
+  const still = o.argsFix ? " The patch is still flagged needs_fix: it may show the object, so the removal is not done." : "";
+  if (picture.verdict === "pass") {
+    return `No leak, slip or pop was measured ${where}${range}${frames}; this does not show the object is gone, so look at the proof sheet.${still}${picture.pending_finish ? " Seam, grain and flicker are judged after ae_patch_color_match, ae_patch_grain and ae_patch_finish." : ""}`;
+  }
+  if (picture.verdict === "warn") {
+    return `The patch check ${where}${range}${frames} found a warning: ${first ? first.summary : "see picture.checks"}. No fail was measured; look at the proof sheet.${still}`;
+  }
+  if (picture.verdict === "fail") {
+    return `The patch is in the project but the picture check failed ${where}${range}${frames}: ${first ? first.summary : "see picture.checks"}. Fix it or undo through the checkpoint; do not report the removal as done.`;
+  }
+  return `The patch is in the project but its picture could not be verified ${where}${range}${frames}: ${first ? first.summary : "see picture.checks"}. Do not report the removal as done; look at the proof sheet or check again with ae_patch_check.`;
+}
+async function patchPicture(ctx, o) {
+  if (typeof o.layerId !== "number") {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The patch layer was not found, so its picture was not checked. Run ae_patch_check on it." }] };
+  }
+  try {
+    const times = pictureSampleTimes({ start: o.range[0], end: o.range[1], fps: o.fps, spread: PICTURE_SPREAD, neighbourAt: [o.range[0], (o.range[0] + o.range[1]) / 2] });
+    const res = await cleanplateDeps.runPatchCheck(
+      { comp_id: o.compId, patch_layers: [{ id: o.layerId }], expect: o.expect, times, max_samples: Math.min(60, Math.max(2, times.length)), max_seconds: PICTURE_CHECK_MAX_SECONDS },
+      ctx
+    );
+    return structuralOnly(pictureVerdict(res));
+  } catch (err) {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check could not run: ${errMessage8(err).slice(0, 200)}` }] };
+  }
+}
+function finishPicture(base, picture, o) {
+  const nf = needsFixFrom(o.argsReason, picture);
+  const proof = picture.proof_path;
+  const pictureOnly = nf.needs_fix && o.argsReason === null;
+  const extra2 = pictureOnly ? {
+    needs_fix_message: "The picture check did not pass (see picture.checks and the proof sheet). Do not report the removal as done until it is fixed or the user has seen it.",
+    fixes_in_order: ["Look at picture.proof_path and the failing checks.", "Fix the cause (a leak or slip: the mask, expansion or track; a gap in the range: the patch layer's in/out or the track), then run ae_patch_check on the patch layer again.", "Or undo the patch through the checkpoint in `undo`."]
+  } : {};
+  const out = withPicture({ ...base, ...extra2, needs_fix: nf.needs_fix, ...nf.reason ? { needs_fix_reason: nf.reason } : {} }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }));
+  const part2 = proofImagePart(proof);
+  return attachImages(out, part2 ? [part2] : []);
+}
+function pictureSkipped(base, o) {
+  const nf = needsFixFrom(o.argsReason, null);
+  return {
+    ...base,
+    needs_fix: nf.needs_fix,
+    ...nf.reason ? { needs_fix_reason: nf.reason } : {},
+    picture_check: "off",
+    accepted: acceptedEcho(["picture_check"], o.args),
+    report_to_user: "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch."
+  };
+}
 async function setupBuild(ctx, args) {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs58.mkdirSync(framesDir, { recursive: true });
+  fs59.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName}(${args.comp_id})`;
   const regionList = args.regions ?? (args.region ? [args.region] : []);
   regionList.forEach((r, i) => checkRegion(r, regionList.length > 1 ? `regions[${i}]` : "region"));
@@ -80147,15 +80261,15 @@ async function setupBuild(ctx, args) {
       sessionFields = await noteBeforeWrite(ctx, note);
       let made = "";
       try {
-        fs58.mkdirSync(dir, { recursive: true });
+        fs59.mkdirSync(dir, { recursive: true });
         const iso2 = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: [{ index: plate.index, id: plate.id }], expect: expectGuard, toolName, note }, async (copyId) => {
           const s = await captureCompFrame({ ctx, opId, compId: copyId, time: refTime, frameIndex: 0, framesDir, toolName });
           try {
             const target = uniqueStillPath(dir, plate.name, Math.round(refTime * fps));
-            fs58.copyFileSync(s.path, target, fs58.constants.COPYFILE_EXCL);
+            fs59.copyFileSync(s.path, target, fs59.constants.COPYFILE_EXCL);
             made = target;
           } finally {
-            fs58.rmSync(s.path, { force: true });
+            fs59.rmSync(s.path, { force: true });
           }
         });
         isolate = iso2.temp;
@@ -80163,7 +80277,7 @@ async function setupBuild(ctx, args) {
         stillPath = made;
         const png = decodePngFile(stillPath);
         if (png.width !== c2.width || png.height !== c2.height) {
-          fs58.rmSync(stillPath, { force: true });
+          fs59.rmSync(stillPath, { force: true });
           throw new PlanarError("refused", `The rendered still is ${png.width}x${png.height} and the comp is ${c2.width}x${c2.height}: the comp's resolution is not Full. Nothing was imported.`);
         }
         if (!keepOriginalCopy(stillPath)) local.push("The still's copy as rendered could not be made fresh (an older hidden copy is held open): the reload will not compare the painted file with it.");
@@ -80171,7 +80285,7 @@ async function setupBuild(ctx, args) {
         const temp = err.plateTemp ?? isolate;
         if (!temp) throw err;
         if (!isolate) await noteWritten(ctx, note);
-        if (made && fs58.existsSync(made) && !stillPath) fs58.rmSync(made, { force: true });
+        if (made && fs59.existsSync(made) && !stillPath) fs59.rmSync(made, { force: true });
         return {
           failure: {
             error: err instanceof PlanarError ? err.code : "failed",
@@ -80298,7 +80412,10 @@ async function setupBuild(ctx, args) {
       trimOk ? `The patch layer is trimmed to the keyed span (${r210(readPatch?.in_point ?? 0)}-${r210(readPatch?.out_point ?? 0)} s, confirmed by the read-back).` : `The trim of the patch layer to the keyed span (${r210(trimExpect.start)}-${r210(trimExpect.end)} s) was NOT confirmed by the read-back: AE holds the last key over the uncovered stretch until you trim the layer's in and out points to that span yourself.`
     );
   }
-  const needsFix = (args.source === "freeze" || args.source === "still") && args.clean_frame !== true && args.still_footage_id === void 0 || args.source === "clone_offset" && prep.cloneFix !== null;
+  const freezeFix = (args.source === "freeze" || args.source === "still") && args.clean_frame !== true && args.still_footage_id === void 0;
+  const cloneFixed = args.source === "clone_offset" && prep.cloneFix !== null;
+  const argsReason = freezeFix ? "frozen_or_unpainted_frame" : cloneFixed ? "clone_offset_does_not_clear_hole" : null;
+  const argsFix = argsReason !== null;
   const hostNotes = Array.isArray(w.notes) ? w.notes : [];
   const patchRegions = regionList.map(toSpec);
   const patchLayerId = w.patch_layer?.id;
@@ -80322,7 +80439,13 @@ async function setupBuild(ctx, args) {
       `${patchRegions.length} regions: ae_patch_color_match, ae_patch_grain and ae_patch_finish take one region at a time. next_steps carries the first; the rest are in patch_regions (repeat those three calls with each). ae_patch_check runs once: it carries no region and reads every mask of the patch layer.`
     );
   }
-  return {
+  let picture = null;
+  if (args.picture_check !== "off") {
+    const fd = c.frame_duration > 0 ? c.frame_duration : 1 / prep.fps;
+    const range = patchCheckRange({ inPoint: readPatch?.in_point ?? prep.trim?.start ?? c.work_area_start, outPoint: readPatch?.out_point ?? (prep.trim ? prep.trim.end + fd : c.work_area_start + c.work_area_duration), fps: prep.fps, duration: c.duration });
+    picture = await patchPicture(ctx, { compId: args.comp_id, layerId: w.patch_layer?.id, expect: args.expect, range, fps: prep.fps });
+  }
+  const built2 = {
     ok: true,
     op_id: w.op_id,
     applied: true,
@@ -80336,8 +80459,7 @@ async function setupBuild(ctx, args) {
     ...w.imported_item ? { imported_item: w.imported_item } : {},
     ...prep.stillPath ? { still_path: prep.stillPath } : {},
     ...w.holdout ? { holdout: w.holdout } : {},
-    needs_fix: needsFix,
-    ...needsFix ? {
+    ...argsFix ? {
       needs_fix_message: args.source === "clone_offset" ? prep.cloneFix === "time" ? "The clone is shifted in time only, so it shows the object again wherever the object is in the hole on the offset frame. Do not report the removal as done until you have checked that frame (then pass clean_frame: true) or rebuilt with a spatial offset that clears the hole." : "The clone's offset is smaller than the hole plus the mask rim, so the patch still contains the object. Do not report the removal as done: rebuild with an offset of at least the hole's size plus the rim." : "The patch still shows the object: a frozen frame is not a fix by itself. Do not report the removal as done until the hole is cleaned.",
       fixes_in_order: needsFixList(args, prep.cloneFix)
     } : {},
@@ -80352,6 +80474,8 @@ async function setupBuild(ctx, args) {
     receipt: w.receipt,
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
+  if (picture === null) return pictureSkipped(built2, { argsReason, args });
+  return finishPicture(built2, picture, { action: "build", argsReason, args });
 }
 function originalCopyPath(stillPath) {
   return path54.join(path54.dirname(stillPath), `.chroma-original-${path54.basename(stillPath)}`);
@@ -80363,16 +80487,16 @@ function keepOriginalCopy(stillPath) {
   const copy = originalCopyPath(stillPath);
   const marker = staleCopyMarker(stillPath);
   try {
-    fs58.rmSync(marker, { force: true });
-    fs58.rmSync(copy, { force: true });
-    fs58.copyFileSync(stillPath, copy, fs58.constants.COPYFILE_EXCL);
+    fs59.rmSync(marker, { force: true });
+    fs59.rmSync(copy, { force: true });
+    fs59.copyFileSync(stillPath, copy, fs59.constants.COPYFILE_EXCL);
     return true;
   } catch {
     try {
-      fs58.rmSync(copy, { force: true });
+      fs59.rmSync(copy, { force: true });
     } catch {
       try {
-        fs58.writeFileSync(marker, "stale");
+        fs59.writeFileSync(marker, "stale");
       } catch {
       }
     }
@@ -80462,17 +80586,28 @@ function checkPaintedStill(orig, painted) {
     findings
   };
 }
+function pickPatchLayer(layers, o) {
+  const ok = (l) => l && typeof l.id === "number" ? { id: l.id, inPoint: l.inPoint, outPoint: l.outPoint } : null;
+  const sel2 = o.patch_layer;
+  if (sel2) return ok(layers.find((l) => sel2.id !== void 0 && l.id === sel2.id || sel2.id === void 0 && sel2.index !== void 0 && l.index === sel2.index || sel2.id === void 0 && sel2.index === void 0 && l.name === sel2.name));
+  if (o.patch_comp_id !== void 0) {
+    const bySource = layers.filter((l) => l.sourceId === o.patch_comp_id);
+    if (bySource.length > 0) return ok(bySource[0]);
+  }
+  const byName2 = layers.filter((l) => typeof l.name === "string" && / PATCH f\d+/.test(l.name));
+  return byName2.length === 1 ? ok(byName2[0]) : null;
+}
 async function setupReload(ctx, args) {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs58.mkdirSync(framesDir, { recursive: true });
+  fs59.mkdirSync(framesDir, { recursive: true });
   const label2 = `${toolName} reload(${args.comp_id})`;
   const expectGuard = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
   const prep = await queued4(ctx, `${label2} prepare`, opId, async () => {
     const info = await readHost3(ctx, opId, "read", "cleanplateRead", { comp_id: args.comp_id }, toolName);
-    const fps = info.comp.fps > 0 ? info.comp.fps : 25;
-    const times = sheetTimes({ ref: args.ref_time ?? info.comp.work_area_start, first: info.comp.work_area_start, last: info.comp.work_area_start + info.comp.work_area_duration - 1 / fps, fps });
+    const fps2 = info.comp.fps > 0 ? info.comp.fps : 25;
+    const times = sheetTimes({ ref: args.ref_time ?? info.comp.work_area_start, first: info.comp.work_area_start, last: info.comp.work_area_start + info.comp.work_area_duration - 1 / fps2, fps: fps2 });
     let before = [];
     let err;
     try {
@@ -80519,9 +80654,9 @@ async function setupReload(ctx, args) {
   const w = result;
   let painted = { verdict: "not_checked", findings: [] };
   const stillFile = w.footage?.path;
-  if (stillFile && fs58.existsSync(staleCopyMarker(stillFile))) {
+  if (stillFile && fs59.existsSync(staleCopyMarker(stillFile))) {
     painted.findings.push("The copy of the still as rendered is an older one that could not be replaced (it was held open), so the painted file was not compared.");
-  } else if (stillFile && fs58.existsSync(originalCopyPath(stillFile)) && fs58.existsSync(stillFile)) {
+  } else if (stillFile && fs59.existsSync(originalCopyPath(stillFile)) && fs59.existsSync(stillFile)) {
     try {
       painted = checkPaintedStill(decodePngFile(originalCopyPath(stillFile)), decodePngFile(stillFile));
     } catch (e) {
@@ -80530,7 +80665,7 @@ async function setupReload(ctx, args) {
   } else {
     painted.findings.push("There is no copy of the still as rendered (it was made before this check existed, or placed with still_footage_id), so the painted file was not compared.");
   }
-  return {
+  const base = {
     ok: true,
     op_id: w.op_id,
     applied: true,
@@ -80545,22 +80680,39 @@ async function setupReload(ctx, args) {
     receipt: w.receipt,
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
+  if (args.picture_check === "off") return pictureSkipped(base, { argsReason: null, args });
+  const comp = prep.info.comp;
+  let layer = null;
+  try {
+    const stack = await queued4(ctx, `${label2} find patch`, opId, () => readHost3(ctx, opId, "stack", "layerStack", { comp_id: args.comp_id }, toolName));
+    layer = pickPatchLayer(stack?.layers ?? [], { patch_layer: args.patch_layer, patch_comp_id: args.patch_comp_id });
+  } catch {
+    layer = null;
+  }
+  const fps = comp.fps > 0 ? comp.fps : 25;
+  const range = patchCheckRange({ inPoint: layer?.inPoint ?? comp.work_area_start, outPoint: layer?.outPoint ?? comp.work_area_start + comp.work_area_duration, fps, duration: comp.duration });
+  let picture = await patchPicture(ctx, { compId: args.comp_id, layerId: layer?.id, expect: args.expect, range, fps });
+  if (!layer) picture = { ...picture, checks: [{ check: "patch_check", verdict: "not_verified", summary: "The patch layer was not found in the comp (give `patch_layer`), so its picture was not checked. Run ae_patch_check on it." }] };
+  return finishPicture(base, picture, { action: "reload", argsReason: null, args });
 }
-var fs58, path54, r210, r46, errMessage8, yieldLoop4, failOut, badArgs3, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, CHAIN_NOTE, cleanplateTools;
+var fs59, path54, r210, r46, errMessage8, yieldLoop4, failOut, badArgs3, OUT_CAP2, MAX_CLONE_FRAMES, MAX_CLONE_POINTS, MAX_MASK_PX, MAX_REGIONS, SHEET_TILE, KAPPA, MIN_COVERAGE, CLEAN_SCALE, OCCLUDED_BELOW, CLEAN_FROM, snapFrame2, RegionTimeField, AeCleanplatePickSchema, OffsetSchema, AeCleanplateSetupSchema, sanitize3, cleanplateDeps, PICTURE_CHECK_MAX_SECONDS, PICTURE_SPREAD, CHAIN_NOTE, cleanplateTools;
 var init_cleanplate = __esm({
   "src/tools/ext/cleanplate.ts"() {
     "use strict";
-    fs58 = __toESM(require("node:fs"), 1);
+    fs59 = __toESM(require("node:fs"), 1);
     path54 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
+    init_picture_verdict();
+    init_proof_image();
     init_queue();
     init_receipts();
     init_common();
     init_mutate();
     init_render();
     init_frames();
+    init_patchcheck();
     init_planar_math();
     init_planar();
     init_png_utils();
@@ -80632,9 +80784,15 @@ var init_cleanplate = __esm({
       range: external_exports.object({ start: external_exports.number().min(0), end: external_exports.number().min(0) }).optional().describe("build: write track keys only for frames in this range (seconds). Needed when the track has more than 3000 frames (1000 for clone_offset)."),
       footage_id: external_exports.number().int().optional().describe("reload: the footage item to reload."),
       patch_comp_id: external_exports.number().int().optional().describe("reload: a patch precomp; the first still image (file footage with a still source) in it is reloaded. A freeze or clone patch holds the plate's movie, not a still, and is refused."),
+      patch_layer: LayerSelectorSchema.optional().describe("reload: the patch layer in comp_id whose picture is checked after the reload. Default: the layer that shows `patch_comp_id`, or the one layer in the comp named '... PATCH f<frame>'."),
+      picture_check: external_exports.enum(["full", "off"]).default("full").describe("full (default): after the write, measure the patch layer over its whole in/out (leak, slip, pops, uncovered frames; the finishing checks are listed as pending_finish at setup) and put the verdict in `picture`. off: skip it; needs `user_instruction`."),
+      user_instruction: external_exports.string().max(1e3).optional().describe("The user's own words, required with picture_check 'off'."),
       expect: ExpectSchema
     }).refine((v) => v.action !== "build" || v.plate !== void 0, { message: "build needs `plate`." }).refine((v) => v.action !== "build" || v.ref_time !== void 0, { message: "build needs `ref_time`." }).refine((v) => v.action !== "build" || [v.region, v.regions].filter((x) => x !== void 0).length === 1, { message: "build needs exactly one of `region` or `regions`." }).refine((v) => v.action !== "reload" || [v.footage_id, v.patch_comp_id].filter((x) => x !== void 0).length === 1, { message: "reload needs exactly one of `footage_id` or `patch_comp_id`." }).refine((v) => v.still_footage_id === void 0 || v.source === "still", { message: "still_footage_id belongs to source 'still'." }).refine((v) => v.source === "clone_offset" === (v.offset !== void 0) || v.action === "reload", { message: "offset is needed for source 'clone_offset' and belongs to it only." }).refine((v) => v.source !== "clone_offset" || v.offset === void 0 || v.offset.dx !== 0 || v.offset.dy !== 0 || v.offset.frames !== 0, { message: "offset moves nothing: give dx, dy or frames." });
     sanitize3 = (s) => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "plate";
+    cleanplateDeps = { runPatchCheck };
+    PICTURE_CHECK_MAX_SECONDS = 120;
+    PICTURE_SPREAD = 16;
     CHAIN_NOTE = "The chain for removing something: 1) ae_snapshot_frame to look. 2) ae_track_multi on the isolated plate with auto_points around the object (exclude = the object's region) and a provisional ref_time, continue_track_id until done (ae_track_read when the user tracked in AE or Mocha AE). 3) ae_cleanplate_pick: the recommended ref_time and clone sources. 4) Clean pixels for the hole: a clean frame of a moving occluder -> source freeze with clean_frame; a static object -> ae_inpaint_plate, or source still + the user paints it + action reload, or clone_offset; a wire or blemish on a hard move -> ae_stabilize_roundtrip, then patch in the work comp. 5) ae_cleanplate_setup. 6) ae_patch_color_match, ae_patch_grain, ae_patch_finish. 7) ae_patch_check; fix what it reports and check again; loop-play the region. Alternative at 4-5 when AE's own fill is wanted: ae_caf_prep. ";
     cleanplateTools = [
       {
@@ -80652,10 +80810,12 @@ var init_cleanplate = __esm({
       },
       {
         name: "ae_cleanplate_setup",
-        description: "Build the patch rig for a removal in one undo step. `source`: freeze (the plate duplicated with a time remap and one hold key at ref_time, frame blending off), still (the isolated plate rendered at ref_time to a PNG in 'Chroma/MCP/<project> plates/' in the saved project's folder and imported, so it can be painted in Photoshop and reloaded; or `still_footage_id`), clone_offset (the plate duplicated and shifted by `offset` in space and/or frames: a live clone; with a track it follows the shot's whole motion through a Corner Pin on the plate copy, so a clone from other frames of a turning or zooming shot lands in place). The source goes into a comp-size patch precomp '<plate> PATCH f<frame>' (identity transform, so layer space = comp space), where paint, solids or a cleaned PNG can be added. In the shot comp the patch layer sits directly above the plate with a mask from `region` / `regions` (up to 16 Add masks), expansion at least half the feather (enforced), feather default 2% of the diagonal, bicubic sampling, and is tracked back from ref_time: translate/similarity tracks key the transform (motion blur on), affine/perspective add a Corner Pin; the mask rides the pin. `holdout` is an inverted alpha track matte (AE 23+) so the patch never covers something crossing in front. A freeze or still shows the object unless the frame is clean in the hole: the result has needs_fix: true with the fixes in order (ae_inpaint_plate into the PATCH precomp, Clone Stamp in the PATCH precomp, paint the PNG and `action: 'reload'`, or clone_offset); never report the removal done while needs_fix is true. Say `clean_frame: true` when the frozen frame is clean. ref_time is snapped to the frame grid and must be inside the plate's in/out. A freeze bakes the plate copy's keyed or expression-driven effect parameters (Corner Pin, CC Power Pin, Transform ...) and Opacity to their value at ref_time (a stabilize rig's Corner Pin and 'Show Stabilized Plate' switch would otherwise warp or hide the frozen frame); a clone keeps its effects. Where the track (or range) does not cover the plate's in/out, the patch layer is trimmed to the keyed span and the uncovered ranges are returned (AE would otherwise hold the last key): continue the track or re-track. What is NOT measured: whether the frozen or cloned pixels are clean (needs_fix says so; a clone_offset whose spatial offset does not clear the hole plus the mask rim is flagged unless clean_frame: true), and rotation, zoom or perspective of a tracked clone. next_steps are ready-to-call argument blocks for the patch tools, with your track source as you gave it (ae_patch_check gets no region: it reads the footprint from the patch layer's masks, which includes the expansion and half the feather). The patch layer's trim is reported as confirmed only when a separate read-back shows its in/out points at the keyed span (patch_trimmed, trim_confirmed). Renders the reference, first and last frame before the write and again after it (a separate evalScript) and returns a before/after contact sheet. Locked and 3D plates, a locked holdout, plates with separated X/Y Position (freeze, clone), parented plates (freeze, clone), a ref_time past the comp's end and an unsaved project (still) are refused. A still is an 8-bit sRGB PNG: in 16/32 bpc or linear projects prefer freeze. action 'reload' reloads a painted still (FootageItem.mainSource.reload(), no dialog; not an undo step), re-renders the sheet, and compares the painted file with the still as it was rendered (`painted_check`: a different size, a colour shift everywhere from a colour profile, the whole picture moved, and where the paint is), because any of those makes the patch differ from the plate outside the hole. For a steady shot pass the work comp from ae_stabilize_roundtrip as comp_id and omit `track`; its plate copy must be visible (not a hidden or guide layer), or the still and the before/after sheets render empty. " + CHAIN_NOTE + AGENT_SAFETY_GUIDANCE,
+        description: "Build the patch rig for a removal in one undo step. `source`: freeze (the plate duplicated with a time remap and one hold key at ref_time, frame blending off), still (the isolated plate rendered at ref_time to a PNG in 'Chroma/MCP/<project> plates/' in the saved project's folder and imported, so it can be painted in Photoshop and reloaded; or `still_footage_id`), clone_offset (the plate duplicated and shifted by `offset` in space and/or frames: a live clone; with a track it follows the shot's whole motion through a Corner Pin on the plate copy, so a clone from other frames of a turning or zooming shot lands in place). The source goes into a comp-size patch precomp '<plate> PATCH f<frame>' (identity transform, so layer space = comp space), where paint, solids or a cleaned PNG can be added. In the shot comp the patch layer sits directly above the plate with a mask from `region` / `regions` (up to 16 Add masks), expansion at least half the feather (enforced), feather default 2% of the diagonal, bicubic sampling, and is tracked back from ref_time: translate/similarity tracks key the transform (motion blur on), affine/perspective add a Corner Pin; the mask rides the pin. `holdout` is an inverted alpha track matte (AE 23+) so the patch never covers something crossing in front. A freeze or still shows the object unless the frame is clean in the hole: the result has needs_fix: true with the fixes in order (ae_inpaint_plate into the PATCH precomp, Clone Stamp in the PATCH precomp, paint the PNG and `action: 'reload'`, or clone_offset); never report the removal done while needs_fix is true. Say `clean_frame: true` when the frozen frame is clean. ref_time is snapped to the frame grid and must be inside the plate's in/out. A freeze bakes the plate copy's keyed or expression-driven effect parameters (Corner Pin, CC Power Pin, Transform ...) and Opacity to their value at ref_time (a stabilize rig's Corner Pin and 'Show Stabilized Plate' switch would otherwise warp or hide the frozen frame); a clone keeps its effects. Where the track (or range) does not cover the plate's in/out, the patch layer is trimmed to the keyed span and the uncovered ranges are returned (AE would otherwise hold the last key): continue the track or re-track. What is NOT measured: whether the frozen or cloned pixels are clean (needs_fix says so; a clone_offset whose spatial offset does not clear the hole plus the mask rim is flagged unless clean_frame: true), and rotation, zoom or perspective of a tracked clone. next_steps are ready-to-call argument blocks for the patch tools, with your track source as you gave it (ae_patch_check gets no region: it reads the footprint from the patch layer's masks, which includes the expansion and half the feather). The patch layer's trim is reported as confirmed only when a separate read-back shows its in/out points at the keyed span (patch_trimmed, trim_confirmed). After the write (and after a reload) the patch layer is checked over its whole in/out, not the work area: leak outside the hole, slip against the plate, pops, frames with no patch. The answer carries `picture` (verdict, checks, proof_path, and the finishing checks seam, grain, flicker, drift and sharpness under `pending_finish`: they are judged after ae_patch_color_match, ae_patch_grain and ae_patch_finish, not now) and `report_to_user`; the proof sheet is also returned as an image. A failed or unverified picture gives ok:false, code picture_check_failed, with the patch kept (undo through `undo.checkpoint`): do not retry, fix it or tell the user. needs_fix is true when the arguments say the patch still shows the object OR the picture is fail or not_verified (needs_fix_reason says which); clean_frame: true cannot clear a measured fail. A pass means no leak, slip or pop was measured, NOT that the object is gone: look at the sheet. `picture_check: 'off'` skips it and needs `user_instruction` with the user's words. Renders the reference, first and last frame before the write and again after it (a separate evalScript) and returns a before/after contact sheet. Locked and 3D plates, a locked holdout, plates with separated X/Y Position (freeze, clone), parented plates (freeze, clone), a ref_time past the comp's end and an unsaved project (still) are refused. A still is an 8-bit sRGB PNG: in 16/32 bpc or linear projects prefer freeze. action 'reload' reloads a painted still (FootageItem.mainSource.reload(), no dialog; not an undo step), re-renders the sheet, and compares the painted file with the still as it was rendered (`painted_check`: a different size, a colour shift everywhere from a colour profile, the whole picture moved, and where the paint is), because any of those makes the patch differ from the plate outside the hole. For a steady shot pass the work comp from ae_stabilize_roundtrip as comp_id and omit `track`; its plate copy must be visible (not a hidden or guide layer), or the still and the before/after sheets render empty. " + CHAIN_NOTE + AGENT_SAFETY_GUIDANCE,
         schema: AeCleanplateSetupSchema,
         handler: async (args, ctx) => {
           try {
+            const refused = requireUserInstruction(args, "picture_check", (v) => v === "off");
+            if (refused) return refused;
             return args.action === "reload" ? await setupReload(ctx, args) : await setupBuild(ctx, args);
           } catch (err) {
             if (err instanceof PlanarError) return failOut(err);
@@ -81433,7 +81593,7 @@ function safeName(name) {
 }
 function uniquePath(dir, stem2, ext2) {
   let target = path55.join(dir, `${stem2}${ext2}`);
-  for (let n = 2; fs59.existsSync(target); n++) target = path55.join(dir, `${stem2}_${n}${ext2}`);
+  for (let n = 2; fs60.existsSync(target); n++) target = path55.join(dir, `${stem2}_${n}${ext2}`);
   return target;
 }
 function planSamples3(o) {
@@ -81644,7 +81804,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
     budget.spend();
     const png = decodePngFile(snapped.path);
     try {
-      fs59.rmSync(snapped.path, { force: true });
+      fs60.rmSync(snapped.path, { force: true });
     } catch {
     }
     await yieldLoop5();
@@ -81716,15 +81876,15 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
   }
   const finish2 = async () => {
     const fill = await fillFromGathered(fillInput, gathered);
-    fs59.mkdirSync(folder, { recursive: true });
+    fs60.mkdirSync(folder, { recursive: true });
     const stem2 = `${safeName(plate.name)}_f${frame}_inpaint`;
     const pngPath = uniquePath(folder, stem2, ".png");
-    fs59.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
+    fs60.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
     let previewPath = null;
     if (args.preview) {
       try {
         previewPath = uniquePath(folder, `${stem2}_preview`, ".png");
-        fs59.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
+        fs60.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
       } catch (err) {
         previewPath = null;
         notes.push(`The preview could not be written: ${errMessage9(err)}`);
@@ -81761,7 +81921,6 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
         );
       }
     }
-    if (s.temporal_low_confidence_share > 0.1) notes.push(`${r211(s.temporal_low_confidence_share * 100)}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track. Check the track or shrink the range.`);
     if (s.unfilled_share > 0) notes.push(`${r211(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
     notes.push(...fill.notes);
     const report2 = {
@@ -81843,16 +82002,38 @@ function inpaintMismatches(beforeRaw, afterRaw, written, placed, want) {
   }
   return m;
 }
-var fs59, path55, import_pngjs5, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, inpaintTools;
+function inpaintPicture(lowConfidenceShare, previewPath) {
+  const pct3 = Math.round(lowConfidenceShare * 1e3) / 10;
+  const v = lowConfidenceShare > INPAINT_LOW_CONFIDENCE_FAIL ? "fail" : lowConfidenceShare > INPAINT_LOW_CONFIDENCE_WARN ? "warn" : "pass";
+  const check2 = {
+    check: "low_confidence",
+    verdict: v,
+    summary: v === "pass" ? `${pct3}% of the hole is temporal but low confidence (warn above ${INPAINT_LOW_CONFIDENCE_WARN * 100}%).` : `${pct3}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track (${v === "fail" ? "fail" : "warn"} above ${(v === "fail" ? INPAINT_LOW_CONFIDENCE_FAIL : INPAINT_LOW_CONFIDENCE_WARN) * 100}%). Check the track or shrink the range.`
+  };
+  return { verdict: v, checks: [check2], ...previewPath ? { proof_path: previewPath } : {} };
+}
+function withInpaintPicture(result, built2) {
+  const filled = built2.report.filled;
+  const preview = typeof built2.report.preview_path === "string" ? built2.report.preview_path : null;
+  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview);
+  const c = picture.checks[0];
+  const report2 = picture.verdict === "pass" ? "The clean plate was made in Node (not Generative Fill) and imported; the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done." : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.summary} Do not report the removal as done without looking at the preview.`;
+  const out = withPicture(result, picture, report2);
+  const part2 = proofImagePart(picture.proof_path);
+  return attachImages(out, part2 ? [part2] : []);
+}
+var fs60, path55, import_pngjs5, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, inpaintTools;
 var init_inpaint = __esm({
   "src/tools/ext/inpaint.ts"() {
     "use strict";
-    fs59 = __toESM(require("node:fs"), 1);
+    fs60 = __toESM(require("node:fs"), 1);
     path55 = __toESM(require("node:path"), 1);
     import_pngjs5 = __toESM(require_png(), 1);
     init_zod();
     init_host();
     init_jsx();
+    init_picture_verdict();
+    init_proof_image();
     init_queue();
     init_common();
     init_mutate();
@@ -81913,10 +82094,12 @@ var init_inpaint = __esm({
     };
     SAMPLE_MEMORY_BUDGET = 512 * 1024 * 1024;
     PATCH_NAME = /(^|[\s_.-])patch($|[\s_.-])/i;
+    INPAINT_LOW_CONFIDENCE_WARN = 0.1;
+    INPAINT_LOW_CONFIDENCE_FAIL = 0.3;
     inpaintTools = [
       {
         name: "ae_inpaint_plate",
-        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
+        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The low-confidence share is also a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
         schema: AeInpaintPlateSchema,
         handler: async (args, ctx) => {
           ctx.quarantine.assertClear();
@@ -81968,7 +82151,8 @@ var init_inpaint = __esm({
               }),
               present: (_before, _after, w) => ({ item: w.item, layer: w.layer, placed_in: w.placed_in, mode: w.mode, masks: w.masks, png_path: w.png_path })
             });
-            return { ...applied, ...mergeSession(state.sessionFields, applied), fill: built2.report, ...built2.placementWhy ? { placement_why: built2.placementWhy } : {} };
+            const done = { ...applied, ...mergeSession(state.sessionFields, applied), fill: built2.report, ...built2.placementWhy ? { placement_why: built2.placementWhy } : {} };
+            return withInpaintPicture(done, built2);
           } catch (err) {
             const unsure = err instanceof BridgeError && err.kind === "timeout";
             const code = err instanceof BridgeError ? err.kind : err instanceof PlanarError || err instanceof InpaintError ? err.code : "failed";
@@ -83558,7 +83742,7 @@ function makeSnap(ctx, opId, toolName, framesDir, budget, pick6) {
     try {
       return decodePngFile(s.path);
     } finally {
-      fs60.rmSync(s.path, { force: true });
+      fs61.rmSync(s.path, { force: true });
     }
   };
 }
@@ -83599,7 +83783,7 @@ async function runPlate(ctx, spec) {
     const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
     const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
-    fs60.mkdirSync(framesDir, { recursive: true });
+    fs61.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget({ maxRenders: spec.maxRenders, maxSeconds: spec.maxSeconds });
     let bodyError = null;
     let value = null;
@@ -83669,7 +83853,7 @@ async function compLease(ctx, toolName, label2, compId, budgetOpts, fn) {
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
   return queued7(ctx, label2, opId, async () => {
-    fs60.mkdirSync(framesDir, { recursive: true });
+    fs61.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget(budgetOpts);
     const snap = makeSnap(ctx, opId, toolName, framesDir, budget, () => compId);
     return fn((time3) => snap("comp", time3), opId);
@@ -83703,9 +83887,9 @@ function regionPolygon2(region) {
   return regionToPolygon(region);
 }
 function writePng(framesDir, tag, compId, png) {
-  fs60.mkdirSync(framesDir, { recursive: true });
+  fs61.mkdirSync(framesDir, { recursive: true });
   const file2 = path56.join(framesDir, `${tag}_c${compId}_${crypto20.randomBytes(4).toString("hex")}.png`);
-  fs60.writeFileSync(file2, encodePng(png));
+  fs61.writeFileSync(file2, encodePng(png));
   return file2;
 }
 function stateDir() {
@@ -83714,14 +83898,14 @@ function stateDir() {
 function saveState(id, state) {
   if (!STATE_ID.test(id)) throw new Error(`Bad continue id "${id}"`);
   const dir = stateDir();
-  fs60.mkdirSync(dir, { recursive: true });
+  fs61.mkdirSync(dir, { recursive: true });
   const file2 = path56.join(dir, `${id}.json`);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs60.writeFileSync(tmp, JSON.stringify(state));
-  fs60.renameSync(tmp, file2);
+  fs61.writeFileSync(tmp, JSON.stringify(state));
+  fs61.renameSync(tmp, file2);
   try {
-    const entries2 = fs60.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs60.statSync(path56.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(KEEP_STATES)) fs60.rmSync(path56.join(dir, old.n), { force: true });
+    const entries2 = fs61.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs61.statSync(path56.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(KEEP_STATES)) fs61.rmSync(path56.join(dir, old.n), { force: true });
   } catch {
   }
   return file2;
@@ -83729,7 +83913,7 @@ function saveState(id, state) {
 function loadState(id) {
   if (!STATE_ID.test(id)) return null;
   try {
-    return JSON.parse(fs60.readFileSync(path56.join(stateDir(), `${id}.json`), "utf8"));
+    return JSON.parse(fs61.readFileSync(path56.join(stateDir(), `${id}.json`), "utf8"));
   } catch {
     return null;
   }
@@ -84971,12 +85155,12 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto20, fs60, path56, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, KEY_SHARE, CLIP_HI, FACE_CHROMA, CHANNEL_KEYS, r4e, fail6, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto20, fs61, path56, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r212, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, KEY_SHARE, CLIP_HI, FACE_CHROMA, CHANNEL_KEYS, r4e, fail6, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
     crypto20 = __toESM(require("node:crypto"), 1);
-    fs60 = __toESM(require("node:fs"), 1);
+    fs61 = __toESM(require("node:fs"), 1);
     path56 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -85180,43 +85364,6 @@ var init_patchfit = __esm({
         }
       }
     ];
-  }
-});
-
-// src/proof-image.ts
-function proofImagePart(pngPath) {
-  try {
-    if (typeof pngPath !== "string" || pngPath.length === 0) return null;
-    const stat = fs61.statSync(pngPath);
-    if (!stat.isFile() || stat.size === 0 || stat.size > PROOF_IMAGE_MAX_BYTES) return null;
-    const bytes = fs61.readFileSync(pngPath);
-    if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE2)) return null;
-    const width = bytes.readUInt32BE(16);
-    const height = bytes.readUInt32BE(20);
-    if (width === 0 || height === 0 || Math.max(width, height) > PROOF_IMAGE_MAX_EDGE) return null;
-    return { type: "image", data: bytes.toString("base64"), mimeType: "image/png" };
-  } catch {
-    return null;
-  }
-}
-function attachImages(result, parts) {
-  const valid = parts.filter((p) => p && p.type === "image" && typeof p.data === "string" && p.data.length > 0).slice(0, MAX_IMAGE_PARTS);
-  if (valid.length > 0) attached.set(result, valid);
-  return result;
-}
-function takeImages(result) {
-  return result && typeof result === "object" ? attached.get(result) ?? [] : [];
-}
-var fs61, PROOF_IMAGE_MAX_EDGE, PROOF_IMAGE_MAX_BYTES, MAX_IMAGE_PARTS, PNG_SIGNATURE2, attached;
-var init_proof_image = __esm({
-  "src/proof-image.ts"() {
-    "use strict";
-    fs61 = __toESM(require("node:fs"), 1);
-    PROOF_IMAGE_MAX_EDGE = 1024;
-    PROOF_IMAGE_MAX_BYTES = 300 * 1024;
-    MAX_IMAGE_PARTS = 4;
-    PNG_SIGNATURE2 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-    attached = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -87458,7 +87605,7 @@ async function insertPatchCheck(ctx, p) {
     const fd = 1 / (p.fps > 0 ? p.fps : 25);
     const start = Math.max(0, p.inOut[0]);
     const end = Math.max(start, p.inOut[1] - fd);
-    const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
+    const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD2, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
     const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
     const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
     const regionTrack = inside.filter((_, i) => i % stride === 0 || i === inside.length - 1).slice(0, MAX_REGION_TRACK).map((f) => ({ time: f.time, homography: f.H.slice() }));
@@ -88007,7 +88154,7 @@ async function screenReplace(ctx, args) {
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
-var fs62, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, ResultRefusal, PICTURE_SPREAD, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
+var fs62, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, ResultRefusal, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -88208,7 +88355,7 @@ var init_screenrep = __esm({
       }
       result;
     };
-    PICTURE_SPREAD = 16;
+    PICTURE_SPREAD2 = 16;
     PICTURE_PAIRS = 4;
     PICTURE_SECONDS = 120;
     MAX_REGION_TRACK = 1e3;
@@ -88858,10 +89005,10 @@ function likeFound(frames, key, out, places, minSeen) {
     cb /= bb;
     return normalised(xs.map((x, k) => x - mean3 - ca * pts[k][0] - cb * pts[k][1]));
   };
-  const lumaOf2 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const lumaOf3 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
   const tLuma = (a, b) => {
     const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
-    return lumaOf2([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
+    return lumaOf3([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
   };
   const looks = [pts.map(([a, b]) => tLuma(a, b)), pts.map(([a, b]) => tLuma(b, -a))].map(flat);
   let tScreen = 0;
@@ -88877,7 +89024,7 @@ function likeFound(frames, key, out, places, minSeen) {
       const rgb = p ? sampleRgb(img, p[0] - 0.5, p[1] - 0.5) : null;
       if (!rgb) return -1;
       if (excessOf(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, key.dom) >= 0.5 * key.excess) screen++;
-      got.push(lumaOf2(rgb));
+      got.push(lumaOf3(rgb));
     }
     if (screen > tScreen + PLAIN_LIKE_SCREEN * pts.length) return -1;
     const g = flat(got);
@@ -92299,6 +92446,258 @@ function fsCode(e) {
   const c = e?.code;
   return typeof c === "string" ? c : "an error";
 }
+function boxMean2(g, w, h, r) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += g[y * w + Math.min(w - 1, Math.max(0, x + k))];
+      tmp[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x];
+      out[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  return out;
+}
+function grainOf(g, mean3, region) {
+  let n = 0;
+  let sum = 0;
+  for (let i = 0; i < region.length; i++) {
+    if (!region[i]) continue;
+    const d = g[i] - mean3[i];
+    sum += d * d;
+    n++;
+  }
+  return n < FILL_MIN_PIXELS ? null : Math.sqrt(sum / n);
+}
+function measureFill(before, after, hole) {
+  const w = after.width;
+  const h = after.height;
+  if (before.width !== w || before.height !== h || hole.length !== w * h) throw new Error("the still changed size");
+  const gb4 = lumaOf2(before);
+  const ga = lumaOf2(after);
+  const holePx = countOf(hole);
+  let seamSum = 0;
+  let seamN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      if (x > 0 && !hole[i - 1]) seamSum += Math.abs(ga[i] - ga[i - 1]), seamN++;
+      if (x < w - 1 && !hole[i + 1]) seamSum += Math.abs(ga[i] - ga[i + 1]), seamN++;
+      if (y > 0 && !hole[i - w]) seamSum += Math.abs(ga[i] - ga[i - w]), seamN++;
+      if (y < h - 1 && !hole[i + w]) seamSum += Math.abs(ga[i] - ga[i + w]), seamN++;
+    }
+  }
+  const band = minus(growSelection(hole, w, h, FILL_REF_FAR_PX), growSelection(hole, w, h, FILL_REF_NEAR_PX));
+  let refSum = 0;
+  let refN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!band[i]) continue;
+      if (x < w - 1 && band[i + 1]) refSum += Math.abs(ga[i] - ga[i + 1]), refN++;
+      if (y < h - 1 && band[i + w]) refSum += Math.abs(ga[i] - ga[i + w]), refN++;
+    }
+  }
+  const seam = seamN > 0 ? seamSum / seamN : 0;
+  const ref3 = refN > 0 ? refSum / refN : 0;
+  const ring = minus(growSelection(hole, w, h, FILL_RING_FAR_PX), growSelection(hole, w, h, FILL_RING_NEAR_PX));
+  let colour = null;
+  const ringPx = countOf(ring);
+  if (ringPx >= FILL_MIN_PIXELS && holePx >= FILL_MIN_PIXELS) {
+    const fm = [0, 0, 0];
+    const rm = [0, 0, 0];
+    for (let i = 0; i < hole.length; i++) {
+      for (let c = 0; c < 3; c++) {
+        if (hole[i]) fm[c] += after.data[i * 4 + c];
+        if (ring[i]) rm[c] += after.data[i * 4 + c];
+      }
+    }
+    colour = (Math.abs(fm[0] / holePx - rm[0] / ringPx) + Math.abs(fm[1] / holePx - rm[1] / ringPx) + Math.abs(fm[2] / holePx - rm[2] / ringPx)) / 3;
+  }
+  const mean3 = boxMean2(ga, w, h, 1);
+  let fillRegion = eroded(hole, w, h);
+  if (countOf(fillRegion) < FILL_MIN_PIXELS) fillRegion = hole;
+  let ringRegion = eroded(ring, w, h);
+  if (countOf(ringRegion) < FILL_MIN_PIXELS) ringRegion = ring;
+  const fillGrain = grainOf(ga, mean3, fillRegion);
+  const ringGrain = grainOf(ga, mean3, ringRegion);
+  const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
+  const hb = boxMean2(gb4, w, h, 4);
+  const ha = boxMean2(ga, w, h, 4);
+  let n = 0;
+  let sb = 0;
+  let sa = 0;
+  let changed = 0;
+  for (let i = 0; i < hole.length; i++) {
+    if (!hole[i]) continue;
+    n++;
+    sb += gb4[i] - hb[i];
+    sa += ga[i] - ha[i];
+    const dr = Math.max(Math.abs(after.data[i * 4] - before.data[i * 4]), Math.abs(after.data[i * 4 + 1] - before.data[i * 4 + 1]), Math.abs(after.data[i * 4 + 2] - before.data[i * 4 + 2]));
+    if (dr > FILL_CHANGED_LEVELS) changed++;
+  }
+  let corr = null;
+  if (n >= FILL_MIN_PIXELS) {
+    const mb2 = sb / n;
+    const ma = sa / n;
+    let cov = 0;
+    let vb = 0;
+    let va = 0;
+    for (let i = 0; i < hole.length; i++) {
+      if (!hole[i]) continue;
+      const db = gb4[i] - hb[i] - mb2;
+      const da = ga[i] - ha[i] - ma;
+      cov += db * da;
+      vb += db * db;
+      va += da * da;
+    }
+    if (Math.sqrt(vb / n) >= 1 && va > 0) corr = cov / Math.sqrt(vb * va);
+    else if (Math.sqrt(vb / n) >= 1 && va === 0) corr = 0;
+  }
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    hole_px: holePx,
+    seam_levels: r314(seam),
+    reference_levels: r314(ref3),
+    seam_ratio: r314(seam / Math.max(ref3, FILL_SEAM_REF_FLOOR)),
+    colour_diff_levels: colour === null ? null : r314(colour),
+    fill_grain: fillGrain === null ? null : r314(fillGrain),
+    ring_grain: ringGrain === null ? null : r314(ringGrain),
+    grain_ratio: grainRatio === null ? null : r314(grainRatio),
+    original_correlation: corr === null ? null : r314(corr),
+    changed_share: n > 0 ? r314(changed / n) : 0
+  };
+}
+function fillChecks(m) {
+  const checks = [];
+  const unmeasurable = (check2, summary3) => ({ check: check2, verdict: "not_verified", summary: summary3, not_measurable: true });
+  if (m.hole_px < FILL_MIN_PIXELS) {
+    checks.push(unmeasurable("seam", "The filled region is too small to measure a seam."));
+  } else {
+    const v = m.seam_levels < FILL_SEAM_MIN_LEVELS ? "pass" : m.seam_ratio > FILL_SEAM_FAIL_RATIO ? "fail" : m.seam_ratio > FILL_SEAM_WARN_RATIO ? "warn" : "pass";
+    checks.push({ check: "seam", verdict: v, summary: `The change across the fill's boundary is ${m.seam_levels} levels against ${m.reference_levels} levels between neighbouring pixels just outside it (ratio ${m.seam_ratio}${v === "pass" ? "" : `, limit ${v === "fail" ? FILL_SEAM_FAIL_RATIO : FILL_SEAM_WARN_RATIO}`}).` });
+  }
+  if (m.colour_diff_levels === null) {
+    checks.push(unmeasurable("colour", "There is no ring round the fill to compare its colour with."));
+  } else {
+    const v = m.colour_diff_levels > FILL_COLOUR_FAIL_LEVELS ? "fail" : m.colour_diff_levels > FILL_COLOUR_WARN_LEVELS ? "warn" : "pass";
+    checks.push({ check: "colour", verdict: v, summary: `The fill's mean colour is ${m.colour_diff_levels} levels from the ring round it (warn above ${FILL_COLOUR_WARN_LEVELS}, fail above ${FILL_COLOUR_FAIL_LEVELS}).` });
+  }
+  if (m.grain_ratio === null) {
+    checks.push(unmeasurable("grain", m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure grain."));
+  } else {
+    const g = m.grain_ratio;
+    const v = g < FILL_GRAIN_LOW_FAIL || g > FILL_GRAIN_HIGH_FAIL ? "fail" : g < FILL_GRAIN_LOW_WARN || g > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
+    checks.push({ check: "grain", verdict: v, summary: `The fill's grain is ${g} times the surroundings' (${m.fill_grain} against ${m.ring_grain} levels)${v === "pass" ? "" : g < 1 ? ": too flat for this plate" : ": busier than this plate"}.` });
+  }
+  if (m.changed_share < FILL_MIN_CHANGED_SHARE) {
+    checks.push({ check: "original_remains", verdict: "fail", summary: `Only ${Math.round(m.changed_share * 100)}% of the hole changed: the original object is still there.` });
+  } else if (m.original_correlation === null) {
+    checks.push({ check: "original_remains", verdict: "pass", summary: `${Math.round(m.changed_share * 100)}% of the hole changed; the original had no detail inside it to compare.` });
+  } else {
+    const c = m.original_correlation;
+    const v = c >= FILL_ORIGINAL_FAIL_CORR ? "fail" : c >= FILL_ORIGINAL_WARN_CORR ? "warn" : "pass";
+    checks.push({ check: "original_remains", verdict: v, summary: `The fill's detail matches the original object's by ${c} (fail at ${FILL_ORIGINAL_FAIL_CORR}, warn at ${FILL_ORIGINAL_WARN_CORR}); ${Math.round(m.changed_share * 100)}% of the hole changed${v === "pass" ? "" : ": the object is still mostly in place"}.` });
+  }
+  return checks;
+}
+function fillPicture(m, proofPath) {
+  const checks = fillChecks(m);
+  return { verdict: overallVerdict(checks), checks, ...proofPath ? { proof_path: proofPath } : {} };
+}
+function writeFillProof(before, after, hole, outPath) {
+  const w = after.width;
+  const h = after.height;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!hole[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) {
+    x0 = 0;
+    y0 = 0;
+    x1 = w - 1;
+    y1 = h - 1;
+  }
+  const margin = Math.max(24, Math.round(0.5 * Math.max(x1 - x0 + 1, y1 - y0 + 1)));
+  const cx0 = Math.max(0, x0 - margin);
+  const cy0 = Math.max(0, y0 - margin);
+  const cx1 = Math.min(w, x1 + 1 + margin);
+  const cy1 = Math.min(h, y1 + 1 + margin);
+  const cw = cx1 - cx0;
+  const ch = cy1 - cy0;
+  const outlined = new import_pngjs8.PNG({ width: w, height: h });
+  Buffer.from(after.data.buffer, after.data.byteOffset, w * h * 4).copy(outlined.data);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !hole[i - 1] || !hole[i + 1] || !hole[i - w] || !hole[i + w];
+      if (edge) outlined.data.set([255, 0, 255, 255], i * 4);
+    }
+  }
+  const TILE = 330;
+  const tiles = [before, after, outlined].map((img) => {
+    const crop = cropImage(img, cx0, cy0, cw, ch);
+    const up = Math.min(4, Math.floor(TILE / Math.max(cw, ch)));
+    if (up >= 2) return scaleNearest(crop, cw * up, ch * up);
+    const k = Math.min(1, TILE / Math.max(cw, ch));
+    return resizeArea(crop, Math.max(1, Math.round(cw * k)), Math.max(1, Math.round(ch * k)));
+  });
+  const gap = 6;
+  const label2 = 14;
+  const tw = tiles[0].width;
+  const th = tiles[0].height;
+  const sheet = createCanvas(tw * 3 + gap * 4, th + label2 + gap * 2, [24, 24, 24, 255]);
+  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+  tiles.forEach((t, i) => {
+    blit(sheet, t, gap + i * (tw + gap), gap + label2);
+    drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);
+  });
+  fs66.writeFileSync(outPath, encodePng(sheet));
+  return outPath;
+}
+function measuredFill(result, before, file2, mask, px, backup) {
+  let picture;
+  try {
+    const after = import_pngjs8.PNG.sync.read(fs66.readFileSync(file2));
+    const hole = holeOf(mask);
+    const measure2 = measureFill(before, after, hole);
+    let proof;
+    try {
+      proof = writeFillProof(before, after, hole, `${file2.replace(/\.png$/i, "")}.fill_check.png`);
+    } catch {
+      proof = void 0;
+    }
+    picture = fillPicture(measure2, proof);
+    result.fill_measure = measure2;
+  } catch (e) {
+    picture = { verdict: "not_verified", checks: [{ check: "fill_measure", verdict: "not_verified", summary: `The filled still could not be measured: ${e instanceof Error ? e.message : String(e)}` }] };
+  }
+  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
+  const head3 = `Photoshop's Content-Aware Fill (not Generative Fill) filled ${px} px of the still`;
+  const report2 = picture.verdict === "pass" ? `${head3}; measured on the still: no visible seam, the fill's colour and grain match the surroundings and the original object's detail is gone from the hole. Look at the proof image before calling the removal done.` : picture.verdict === "warn" ? `${head3}; the measurement found a warning: ${first ? first.summary : "see picture.checks"} Look at the proof image.` : `${head3}, but the measurement did not pass: ${first ? first.summary : "see picture.checks"} The original is kept at ${backup}; do not report the removal as done.`;
+  const out = withPicture(result, picture, report2);
+  if (out.ok === false) out.message = `The still was filled (Photoshop's Content-Aware Fill) and its original is kept at ${backup}, but the measurement of the fill did not pass. Do not report the removal as done: tell the user what report_to_user says, then fill again with other polygons or paint the still, or stop.`;
+  const part2 = proofImagePart(picture.proof_path);
+  return attachImages(out, part2 ? [part2] : []);
+}
 async function photoshopFill(_ctx, args) {
   const file2 = path60.resolve(args.file);
   if (!fs66.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
@@ -92385,16 +92784,19 @@ async function photoshopFill(_ctx, args) {
         seconds
       };
     }
-    return {
+    const result = {
       ok: true,
       file: file2,
       backup,
+      fill_kind: FILL_KIND,
       filled_px: px,
       selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
       photoshop: done.version ?? null,
       seconds,
+      undo: { backup_file: backup },
       next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
     };
+    return measuredFill(result, png, file2, mask, px, backup);
   } finally {
     try {
       fs66.rmSync(work, { recursive: true, force: true });
@@ -92402,7 +92804,7 @@ async function photoshopFill(_ctx, args) {
     }
   }
 }
-var import_node_child_process3, fs66, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, photoshopTools;
+var import_node_child_process3, fs66, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, FILL_RING_NEAR_PX, FILL_RING_FAR_PX, FILL_REF_NEAR_PX, FILL_REF_FAR_PX, FILL_SEAM_WARN_RATIO, FILL_SEAM_FAIL_RATIO, FILL_SEAM_REF_FLOOR, FILL_SEAM_MIN_LEVELS, FILL_COLOUR_WARN_LEVELS, FILL_COLOUR_FAIL_LEVELS, FILL_GRAIN_LOW_WARN, FILL_GRAIN_LOW_FAIL, FILL_GRAIN_HIGH_WARN, FILL_GRAIN_HIGH_FAIL, FILL_GRAIN_MIN_RING_LEVELS, FILL_ORIGINAL_FAIL_CORR, FILL_ORIGINAL_WARN_CORR, FILL_MIN_CHANGED_SHARE, FILL_CHANGED_LEVELS, FILL_MIN_PIXELS, lumaOf2, countOf, minus, invert, eroded, holeOf, FILL_KIND, photoshopTools;
 var init_photoshop = __esm({
   "src/tools/ext/photoshop.ts"() {
     "use strict";
@@ -92412,7 +92814,10 @@ var init_photoshop = __esm({
     path60 = __toESM(require("node:path"), 1);
     import_pngjs8 = __toESM(require_png(), 1);
     init_zod();
+    init_picture_verdict();
+    init_proof_image();
     init_win_exe();
+    init_png_utils();
     init_region_math();
     init_screenfg_math();
     r217 = (v) => Math.round(v * 100) / 100;
@@ -92429,10 +92834,58 @@ var init_photoshop = __esm({
       user_confirmed: external_exports.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
       timeout_seconds: external_exports.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240.")
     });
+    FILL_RING_NEAR_PX = 3;
+    FILL_RING_FAR_PX = 16;
+    FILL_REF_NEAR_PX = 4;
+    FILL_REF_FAR_PX = 10;
+    FILL_SEAM_WARN_RATIO = 1.8;
+    FILL_SEAM_FAIL_RATIO = 3.5;
+    FILL_SEAM_REF_FLOOR = 1.5;
+    FILL_SEAM_MIN_LEVELS = 4;
+    FILL_COLOUR_WARN_LEVELS = 12;
+    FILL_COLOUR_FAIL_LEVELS = 28;
+    FILL_GRAIN_LOW_WARN = 0.6;
+    FILL_GRAIN_LOW_FAIL = 0.35;
+    FILL_GRAIN_HIGH_WARN = 1.8;
+    FILL_GRAIN_HIGH_FAIL = 3;
+    FILL_GRAIN_MIN_RING_LEVELS = 1;
+    FILL_ORIGINAL_FAIL_CORR = 0.85;
+    FILL_ORIGINAL_WARN_CORR = 0.6;
+    FILL_MIN_CHANGED_SHARE = 0.2;
+    FILL_CHANGED_LEVELS = 3;
+    FILL_MIN_PIXELS = 16;
+    lumaOf2 = (img) => {
+      const n = img.width * img.height;
+      const g = new Float32Array(n);
+      for (let i = 0; i < n; i++) g[i] = 0.2126 * img.data[i * 4] + 0.7152 * img.data[i * 4 + 1] + 0.0722 * img.data[i * 4 + 2];
+      return g;
+    };
+    countOf = (m) => {
+      let n = 0;
+      for (let i = 0; i < m.length; i++) if (m[i]) n++;
+      return n;
+    };
+    minus = (a, b) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) if (a[i] && !b[i]) o[i] = 1;
+      return o;
+    };
+    invert = (a) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) o[i] = a[i] ? 0 : 1;
+      return o;
+    };
+    eroded = (region, w, h) => minus(region, growSelection(invert(region), w, h, 1));
+    holeOf = (mask) => {
+      const o = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) if (mask[i]) o[i] = 1;
+      return o;
+    };
+    FILL_KIND = "content_aware";
     photoshopTools = [
       {
         name: "ae_photoshop_fill",
-        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). The result says fill_kind: \"content_aware\". After the fill comes back it is measured on the returned still, in Node: the seam along the hole's boundary against the plate's own pixel-to-pixel change just outside it, the fill's mean colour and grain against a ring round it, and how much of the original object's detail is still inside the hole. The answer carries `picture` (verdict, checks, proof_path) and `report_to_user`, and the proof (before, after, after with the hole outlined) is also returned as an image; a failed or unverified measurement gives ok:false, code picture_check_failed with the filled still kept and its original at `backup` (undo.backup_file): do not report the removal as done. A pass means the numbers were fine, not that it looks right: look at the proof. The limits are first guesses. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
         schema: AePhotoshopFillSchema,
         handler: async (args, ctx) => photoshopFill(ctx, args)
       }

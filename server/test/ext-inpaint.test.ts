@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
+import { takeImages } from "../src/proof-image.js";
 import type { ToolContext } from "../src/tools/common.js";
 import {
   CLS,
@@ -33,7 +34,10 @@ import { getSessionTracker, installSessionTracking, resetSessionTracking } from 
 import {
   AeInpaintPlateSchema,
   confidenceImage,
+  INPAINT_LOW_CONFIDENCE_FAIL,
+  INPAINT_LOW_CONFIDENCE_WARN,
   inpaintMismatches,
+  inpaintPicture,
   inpaintTools,
   planPlacement,
   planSamples,
@@ -878,6 +882,15 @@ describe("ae_inpaint_plate against a fake bridge", () => {
     expect(out.fill.plate_copy).toMatchObject({ copy_id: COPY_ID, removed: true });
     expect(out.fill.notes.join(" ")).toMatch(/16 bpc/);
     expect(out.fill.notes.join(" ")).toMatch(/locked off/);
+    // The picture: the low-confidence share is a check, the keys come first, the preview goes out as an image, nothing says generative.
+    expect(out.ok).toBe(true);
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["low_confidence"]);
+    expect(out.picture.verdict).toBe("pass");
+    expect(out.picture.proof_path).toBe(out.fill.preview_path);
+    expect(Object.keys(out).slice(0, 5)).toEqual(["ok", "outcome", "applied", "picture", "report_to_user"]);
+    expect(out.report_to_user).toMatch(/not Generative Fill/);
+    expect(out.fill.notes.join(" ")).not.toMatch(/low confidence/);
+    expect(takeImages(out).length).toBeLessThanOrEqual(1);
     // The still: in 'Chroma/MCP/<project> plates/', named after the plate and frame, with the hole filled.
     const folder = path.join(tmpDirs[0], "Chroma", "MCP", "shot plates");
     expect(path.dirname(out.fill.png_path)).toBe(folder);
@@ -1292,5 +1305,22 @@ describe("inpaint.jsx", () => {
     expect(undo.begun).toBe(1);
     expect(undo.ended).toBe(1);
     expect(A.inpaintState({ png_path: png, place_comp_id: null }).imported).toHaveLength(0);
+  });
+});
+
+describe("inpaintPicture", () => {
+  it("passes up to 10% low confidence, warns above it, fails above 30%, and keeps the preview as the proof", () => {
+    expect(INPAINT_LOW_CONFIDENCE_WARN).toBe(0.1);
+    expect(INPAINT_LOW_CONFIDENCE_FAIL).toBe(0.3);
+    expect(inpaintPicture(0, null).verdict).toBe("pass");
+    expect(inpaintPicture(0.1, null).verdict).toBe("pass");
+    const warn = inpaintPicture(0.18, "p.png");
+    expect(warn).toMatchObject({ verdict: "warn", proof_path: "p.png" });
+    expect(warn.checks[0]).toMatchObject({ check: "low_confidence", verdict: "warn" });
+    expect(warn.checks[0].summary).toMatch(/18% of the hole is temporal but low confidence/);
+    expect(inpaintPicture(0.3, null).verdict).toBe("warn");
+    const fail = inpaintPicture(0.45, null);
+    expect(fail.verdict).toBe("fail");
+    expect(fail.proof_path).toBeUndefined();
   });
 });
