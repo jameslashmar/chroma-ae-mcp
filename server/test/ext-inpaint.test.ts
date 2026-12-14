@@ -39,6 +39,7 @@ import {
   inpaintMismatches,
   inpaintPicture,
   inpaintTools,
+  measureInpaintFill,
   planPlacement,
   planSamples,
   regionPolygon,
@@ -884,7 +885,7 @@ describe("ae_inpaint_plate against a fake bridge", () => {
     expect(out.fill.notes.join(" ")).toMatch(/locked off/);
     // The picture: the low-confidence share is a check, the keys come first, the preview goes out as an image, nothing says generative.
     expect(out.ok).toBe(true);
-    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["low_confidence"]);
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["low_confidence", "seam", "colour", "grain", "original_remains"]);
     expect(out.picture.verdict).toBe("pass");
     expect(out.picture.proof_path).toBe(out.fill.preview_path);
     expect(Object.keys(out).slice(0, 5)).toEqual(["ok", "outcome", "applied", "picture", "report_to_user"]);
@@ -1322,5 +1323,84 @@ describe("inpaintPicture", () => {
     const fail = inpaintPicture(0.45, null);
     expect(fail.verdict).toBe("fail");
     expect(fail.proof_path).toBeUndefined();
+  });
+});
+
+describe("the fill measured against its surroundings (a spatial fill has no temporal pixels)", () => {
+  const N = 140;
+  const HOLE = { x0: 50, y0: 50, x1: 90, y1: 90 };
+  /** Deterministic noise in [-1, 1). */
+  const rnd = (seed: number) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+    };
+  };
+  const inHole = (x: number, y: number) => x >= HOLE.x0 && x < HOLE.x1 && y >= HOLE.y0 && y < HOLE.y1;
+  /** A gently graded, grainy plate (grain about 7 levels). */
+  const plate = (seed: number, holeFn?: (x: number, y: number, base: number) => number): RgbaImage => {
+    const n = rnd(seed);
+    const data = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const base = 100 + x * 0.15 + y * 0.1;
+        const g = holeFn && inHole(x, y) ? holeFn(x, y, base) : base + n() * 12;
+        const v = Math.max(0, Math.min(255, Math.round(g)));
+        data.set([v, v, v, 255], (y * N + x) * 4);
+      }
+    }
+    return { width: N, height: N, data };
+  };
+  const classes = (): Uint8Array => {
+    const c = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (inHole(x, y)) c[y * N + x] = CLS.SPATIAL;
+    return c;
+  };
+  // The reference: the plate with a dark textured object in the hole.
+  const before = plate(1, (x, y) => 40 + 60 * Math.sin(x * 0.5) * Math.cos(y * 0.4));
+  const verdicts = (checks: ReturnType<typeof measureInpaintFill>) => Object.fromEntries(checks.map((c) => [c.check, c.verdict]));
+
+  it("a seamless fill of the plate's own kind passes every check, original_remains included", () => {
+    const after = plate(2);
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() });
+    expect(checks.map((c) => c.check)).toEqual(["seam", "colour", "grain", "original_remains"]);
+    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "pass", original_remains: "pass" });
+    expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
+  });
+
+  it("a flat grey fill in a grainy plate fails grain", () => {
+    const after = plate(2, (_x, _y, base) => base);
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() });
+    const grain = checks.find((c) => c.check === "grain")!;
+    expect(grain.verdict).toBe("fail");
+    expect(grain.summary).toMatch(/too flat for this plate/);
+    const pic = inpaintPicture(0, null, checks);
+    expect(pic.verdict).toBe("fail");
+    expect(pic.checks[0]).toMatchObject({ check: "low_confidence", verdict: "pass" });
+  });
+
+  it("a fill with a visible seam (a step at the hole's edge) fails the seam", () => {
+    const n = rnd(3);
+    const after = plate(2, (_x, _y, base) => base + 45 + n() * 12);
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() });
+    expect(verdicts(checks).seam).toBe("fail");
+    expect(inpaintPicture(0, null, checks).verdict).toBe("fail");
+  });
+
+  it("a hole left as it was fails original_remains; low confidence still counts beside the new checks", () => {
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: before, classes: classes() });
+    expect(verdicts(checks).original_remains).toBe("fail");
+    const warn = inpaintPicture(0.18, null, measureInpaintFill({ refCrop: before, fillCrop: plate(2), classes: classes() }));
+    expect(warn.verdict).toBe("warn");
+  });
+
+  it("a measure that cannot be made is one not_verified check that does not count on its own", () => {
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: { width: 3, height: 3, data: new Uint8Array(36) }, classes: classes() });
+    expect(checks).toEqual([expect.objectContaining({ check: "fill_measure", verdict: "not_verified", not_measurable: true })]);
+    expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
   });
 });

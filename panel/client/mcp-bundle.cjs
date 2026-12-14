@@ -82461,6 +82461,2161 @@ var init_inpaint_math = __esm({
   }
 });
 
+// src/tools/ext/screenfg-math.ts
+function excessOf(r, g, b, dom) {
+  return dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
+}
+function quantile2(sorted, q) {
+  if (sorted.length === 0) return NaN;
+  const pos = Math.min(sorted.length - 1, Math.max(0, q * (sorted.length - 1)));
+  const lo = Math.floor(pos);
+  const hi = Math.min(sorted.length - 1, lo + 1);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+function sortedOf(values) {
+  const a = Float32Array.from(values);
+  a.sort();
+  return a;
+}
+function maskFromAlpha(img, threshold = 128) {
+  const n = img.width * img.height;
+  const m = new Uint8Array(n);
+  for (let i = 0; i < n; i++) m[i] = img.data[i * 4 + 3] >= threshold ? 1 : 0;
+  return m;
+}
+function alphaOf2(img) {
+  const n = img.width * img.height;
+  const a = new Float32Array(n);
+  for (let i = 0; i < n; i++) a[i] = img.data[i * 4 + 3] / 255;
+  return a;
+}
+function erode(mask, w, h, r) {
+  if (r <= 0) return mask.slice();
+  return minMax(mask, w, h, Math.round(r), true);
+}
+function dilate(mask, w, h, r) {
+  if (r <= 0) return mask.slice();
+  return minMax(mask, w, h, Math.round(r), false);
+}
+function minMax(mask, w, h, r, isMin) {
+  const tmp = new Uint8Array(w * h);
+  const out = new Uint8Array(w * h);
+  const win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    let count = 0;
+    const row = y * w;
+    for (let x = -r; x <= r; x++) if (x >= 0 && x < w) count += mask[row + x];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
+      const add = x + r + 1;
+      const drop = x - r;
+      if (add < w) count += mask[row + add];
+      if (drop >= 0) count -= mask[row + drop];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let count = 0;
+    for (let y = -r; y <= r; y++) if (y >= 0 && y < h) count += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
+      const add = y + r + 1;
+      const drop = y - r;
+      if (add < h) count += tmp[add * w + x];
+      if (drop >= 0) count -= tmp[drop * w + x];
+    }
+  }
+  return out;
+}
+function screenColourInside(frames, step3 = 2) {
+  const votes = [0, 0, 0];
+  let insideCount = 0;
+  for (const { img, inside } of frames) {
+    const d = img.data;
+    for (let y = 0; y < img.height; y += step3) {
+      for (let x = 0; x < img.width; x += step3) {
+        const i = y * img.width + x;
+        if (!inside[i]) continue;
+        insideCount++;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const mx = Math.max(r, g, b);
+        if (mx - Math.min(r, g, b) < 0.15) continue;
+        votes[mx === g ? 1 : mx === b ? 2 : 0]++;
+      }
+    }
+  }
+  if (insideCount === 0) return null;
+  const dom = votes[1] >= votes[2] ? 1 : 2;
+  if (votes[0] > votes[dom]) return null;
+  const ex = [];
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  for (const { img, inside } of frames) {
+    const d = img.data;
+    for (let y = 0; y < img.height; y += step3) {
+      for (let x = 0; x < img.width; x += step3) {
+        const i = y * img.width + x;
+        if (!inside[i]) continue;
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const e = excessOf(r, g, b, dom);
+        if (e <= 0.08) continue;
+        ex.push(e);
+        rs.push(r);
+        gs.push(g);
+        bs.push(b);
+      }
+    }
+  }
+  const coverage = ex.length / insideCount;
+  if (ex.length === 0 || coverage < 0.25) return null;
+  const p90 = quantile2(sortedOf(ex), 0.9);
+  const keepR = [];
+  const keepG = [];
+  const keepB = [];
+  for (let k = 0; k < ex.length; k++) {
+    if (ex[k] >= 0.6 * p90) {
+      keepR.push(rs[k]);
+      keepG.push(gs[k]);
+      keepB.push(bs[k]);
+    }
+  }
+  const rgb = [quantile2(sortedOf(keepR), 0.5), quantile2(sortedOf(keepG), 0.5), quantile2(sortedOf(keepB), 0.5)];
+  const excess = excessOf(rgb[0], rgb[1], rgb[2], dom);
+  if (!(excess >= 0.1)) return null;
+  return { rgb, dom, excess, pixels: keepR.length, coverage };
+}
+function hueSat(r, g, b) {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const d = mx - mn;
+  let h = 0;
+  if (d > 1e-6) {
+    if (mx === r) h = (g - b) / d % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { hue: h, sat: mx > 1e-6 ? d / mx : 0, val: mx };
+}
+function hueDist(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+function keyHue(key) {
+  return hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+}
+function blobsOf(mask, w, h) {
+  const seen = new Uint8Array(mask.length);
+  const out = [];
+  const stack = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || seen[i]) continue;
+    const blob = [];
+    stack.push(i);
+    seen[i] = 1;
+    while (stack.length) {
+      const j = stack.pop();
+      blob.push(j);
+      const x = j % w;
+      const y = (j - x) / w;
+      const near11 = [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1];
+      for (const k of near11) {
+        if (k >= 0 && mask[k] && !seen[k]) {
+          seen[k] = 1;
+          stack.push(k);
+        }
+      }
+    }
+    out.push(blob);
+  }
+  return out;
+}
+function enclosedByScreen(blob, img, key, near11, ringSeen, id, inside, share = RING_SCREEN_SHARE) {
+  const { width: w, height: h, data: d } = img;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_FROM + 1; dy <= RING_FROM - 1; dy++) {
+      for (let dx = -RING_FROM + 1; dx <= RING_FROM - 1; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X >= 0 && Y >= 0 && X < w && Y < h) near11[Y * w + X] = id;
+      }
+    }
+  }
+  let ring = 0;
+  let screen = 0;
+  for (const j of blob) {
+    const x = j % w;
+    const y = (j - x) / w;
+    for (let dy = -RING_TO; dy <= RING_TO; dy++) {
+      for (let dx = -RING_TO; dx <= RING_TO; dx++) {
+        const X = x + dx;
+        const Y = y + dy;
+        if (X < 0 || Y < 0 || X >= w || Y >= h) {
+          if (!inside) ring++;
+          continue;
+        }
+        const k = Y * w + X;
+        if (near11[k] === id || ringSeen[k] === id) continue;
+        if (inside && !inside[k]) continue;
+        ringSeen[k] = id;
+        ring++;
+        if (excessOf(d[k * 4] / 255, d[k * 4 + 1] / 255, d[k * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      }
+    }
+  }
+  return ring > 0 && screen >= share * ring;
+}
+function findMarkers(frames, key) {
+  const kh = keyHue(key);
+  const perFrame = [];
+  const bins = new Array(36).fill(0);
+  for (const { img, inside } of frames) {
+    const { width: w, height: h, data: d } = img;
+    const hue2 = new Float32Array(w * h);
+    const cand = new Uint8Array(w * h);
+    let area = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      area++;
+      const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
+      hue2[i] = c.hue;
+      if (c.sat >= MARKER_MIN_SAT && c.val >= 0.15 && hueDist(c.hue, kh) >= MARKER_MIN_HUE_FROM_KEY) cand[i] = 1;
+    }
+    const near11 = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    const small = blobsOf(cand, w, h).filter((b) => b.length >= 12 && b.length <= 0.03 * area && enclosedByScreen(b, img, key, near11, ringSeen, ++id));
+    for (const b of small) for (const j of b) bins[Math.floor(hue2[j] / 10) % 36]++;
+    perFrame.push({ img, hue: hue2, cand, small });
+  }
+  let mode = 0;
+  for (let b = 1; b < 36; b++) if (bins[b] > bins[mode]) mode = b;
+  if (bins[mode] === 0) return null;
+  const centre2 = mode * 10 + 5;
+  let blobs = 0;
+  let kept = 0;
+  let all = 0;
+  let multi = false;
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const hs = [];
+  for (const f of perFrame) {
+    const d = f.img.data;
+    for (let i = 0; i < f.cand.length; i++) if (f.cand[i] && hueDist(f.hue[i], centre2) <= MARKER_HUE_HALF) all++;
+    let inFrame = 0;
+    for (const blob of f.small) {
+      const own2 = blob.filter((j) => hueDist(f.hue[j], centre2) <= MARKER_HUE_HALF);
+      if (own2.length < 0.6 * blob.length) continue;
+      inFrame++;
+      kept += own2.length;
+      for (const j of own2) {
+        rs.push(d[j * 4] / 255);
+        gs.push(d[j * 4 + 1] / 255);
+        bs.push(d[j * 4 + 2] / 255);
+        hs.push(f.hue[j]);
+      }
+    }
+    blobs += inFrame;
+    if (inFrame >= 2) multi = true;
+  }
+  if (!multi || kept < 0.7 * all) return null;
+  const med = (v) => quantile2(sortedOf(v), 0.5);
+  const rgb = [med(rs), med(gs), med(bs)];
+  const hue = hueSat(rgb[0], rgb[1], rgb[2]).hue;
+  const spread2 = quantile2(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
+  return { rgb, hue: round26(hue), spread_deg: round26(spread2), blobs, px: kept };
+}
+function markerTone(blob, cand, d) {
+  let n = 0;
+  let dark = 0;
+  let light = 0;
+  for (const j of blob) {
+    if (!cand[j]) continue;
+    n++;
+    const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]) / 255;
+    if (v < 0.3) dark++;
+    else if (v > 0.6) light++;
+  }
+  if (n === 0) return null;
+  if (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) return "checker";
+  return dark >= PLAIN_ALL_DARK_SHARE * n ? "dark" : null;
+}
+function isPlain(r, g, b) {
+  return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
+}
+function unitToQuad(quad) {
+  if (quad.length !== 4) return null;
+  const sol = solveModel(
+    "perspective",
+    [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1]
+    ],
+    quad
+  );
+  return sol ? sol.H : null;
+}
+function findPlainMarkers(frames, key, given) {
+  const found = [];
+  if (given?.length) {
+    for (const g of given) {
+      const axs2 = frames.map(({ toFrame }) => unitScale(toFrame, [g.u, g.v])).filter((x) => !!x).map((x) => x[0] / x[1]);
+      found.push({ u: g.u, v: g.v, r: g.r, frames: frames.map((_, i) => i), ax: axs2.length ? axs2 : [1] });
+    }
+  }
+  const besideSomething = [];
+  frames.forEach(({ img, inside, toFrame }, fi) => {
+    if (given?.length) return;
+    const { width: w, height: h, data: d } = img;
+    const toUnit = invertH(toFrame);
+    if (!toUnit) return;
+    let area = 0;
+    for (let i = 0; i < w * h; i++) if (inside[i]) area++;
+    const away = erode(inside, w, h, PLAIN_EDGE_PX);
+    const bySat = new Uint8Array(w * h);
+    const byDark = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const r = d[i * 4] / 255;
+      const g = d[i * 4 + 1] / 255;
+      const b = d[i * 4 + 2] / 255;
+      if (excessOf(r, g, b, key.dom) >= 0.3 * key.excess) continue;
+      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT) bySat[i] = 1;
+      if (away[i] && isPlain(r, g, b)) byDark[i] = 1;
+    }
+    const near11 = new Int32Array(w * h);
+    const ringSeen = new Int32Array(w * h);
+    let id = 0;
+    for (const [cand, twoTone] of [
+      [bySat, false],
+      [byDark, true]
+    ]) {
+      const joined = dilate(cand, w, h, PLAIN_JOIN_PX);
+      for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
+      for (const blob of blobsOf(joined, w, h)) {
+        if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
+        const tone = twoTone ? markerTone(blob, cand, d) : "plain";
+        if (!tone) continue;
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        for (const j of blob) {
+          if (!cand[j]) continue;
+          sx += j % w;
+          sy += Math.floor(j / w);
+          n++;
+        }
+        if (n < 12) continue;
+        const cx = sx / n + 0.5;
+        const cy = sy / n + 0.5;
+        if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id, inside, PLAIN_RING_SHARE)) {
+          const at = applyH(toUnit, [cx, cy]);
+          if (at) besideSomething.push({ fi, u: at[0], v: at[1] });
+          continue;
+        }
+        const reach = [];
+        for (const j of blob) if (cand[j]) reach.push(Math.hypot(j % w + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
+        reach.sort((p, q) => p - q);
+        const p95 = reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))];
+        const cap2 = tone === "dark" ? 2.2 * reach[reach.length >> 1] + 0.5 : 2 * Math.sqrt(n / Math.PI);
+        const rPx = Math.min(p95 * 1.05 + 0.5, cap2);
+        const c = applyH(toUnit, [cx, cy]);
+        const scale = c ? unitScale(toFrame, c) : null;
+        if (!c || !scale) continue;
+        const r = rPx / scale[1];
+        const axHere = scale[0] / scale[1];
+        const same = found.find((m) => Math.hypot((m.u - c[0]) * axHere, m.v - c[1]) < Math.max(m.r, r));
+        if (same) {
+          const k = same.frames.length;
+          same.u = (same.u * k + c[0]) / (k + 1);
+          same.v = (same.v * k + c[1]) / (k + 1);
+          same.r = Math.max(same.r, r);
+          same.ax.push(axHere);
+          if (!same.frames.includes(fi)) same.frames.push(fi);
+        } else found.push({ u: c[0], v: c[1], r, frames: [fi], ax: [axHere] });
+      }
+    }
+  });
+  const minSeen = frames.length >= 3 ? 2 : 1;
+  const axs = found.filter((m) => m.frames.length >= minSeen).flatMap((m) => m.ax);
+  const axAll = (axs.length ? axs : found.flatMap((m) => m.ax)).sort((a, b) => a - b);
+  const ax = axAll.length ? axAll[axAll.length >> 1] : 1;
+  const sizes = found.filter((m) => m.frames.length >= minSeen).map((m) => m.r).sort((p, q) => p - q);
+  const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
+  const contradicted = (m) => {
+    let contra = 0;
+    frames.forEach(({ img, toFrame }, fi) => {
+      if (m.frames.includes(fi)) return;
+      const { width: w, height: h, data: d } = img;
+      let n = 0;
+      let screen = 0;
+      for (const rr of [0, 0.25, 0.5, 0.7]) {
+        for (let k = 0; k < (rr === 0 ? 1 : 8); k++) {
+          const a = 2 * Math.PI * k / 8;
+          const p = applyH(toFrame, [m.u + rr * m.r * Math.cos(a) / ax, m.v + rr * m.r * Math.sin(a)]);
+          if (!p) continue;
+          const x = Math.floor(p[0]);
+          const y = Math.floor(p[1]);
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          const i = y * w + x;
+          n++;
+          if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+        }
+      }
+      if (n >= 12 && screen >= PLAIN_CLEAN_SHARE * n) contra++;
+    });
+    return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
+  };
+  const lookOf = (m, reach = PLAIN_ALIGN_PX) => {
+    const disc = { u: m.u, v: m.v, r: m.r, ax };
+    const seenOn = m.frames.map((fi) => frames[fi]);
+    const first = cleanPatch(disc, seenOn, null, key);
+    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch, reach));
+    const look = shifts.some(([x, y]) => x !== 0 || y !== 0) ? cleanPatch(disc, seenOn, shifts, key) : first;
+    return { ...disc, seen: m.frames.length, patch: look.patch, known: look.known, fringe: look.fringe, hold: new Uint8Array(0) };
+  };
+  const swollen = (m) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
+  for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
+  const givenLook = (m) => {
+    const r0 = m.r;
+    const first = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    let look = first;
+    for (let k = 0; k < 3; k++) {
+      const far = printReach(look, key);
+      if (far <= 1 || m.r * far > PLAIN_GIVEN_GROW * r0) break;
+      m.r *= far;
+      look = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
+    }
+    if (look !== first && !printOf(look, key).clear) {
+      m.r = r0;
+      look = first;
+    }
+    return { ...look, reach: PLAIN_GIVEN_ALIGN_PX };
+  };
+  const out = given?.length ? found.map(givenLook) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
+  if (!given?.length) {
+    for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
+  }
+  const prints = out.map((m) => printOf(m, key));
+  const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
+  const kept = out.filter((_, i) => prints[i].clear || clearOne);
+  kept.forEach((m) => {
+    const i = out.indexOf(m);
+    const rimPx = Math.max(1, Math.ceil(PLAIN_RIM_PX / patchScale(m, frames)));
+    const print = prints[i].clear ? prints[i].mask : clearOne.p.mask;
+    m.hold = holdOf(m, print, rimPx);
+  });
+  return kept;
+}
+function discDist(m, q) {
+  return Math.hypot((q[0] - m.u) * m.ax, q[1] - m.v);
+}
+function unitScale(toFrame, c) {
+  const e = 1e-3;
+  const pu = [applyH(toFrame, [c[0] - e, c[1]]), applyH(toFrame, [c[0] + e, c[1]])];
+  const pv = [applyH(toFrame, [c[0], c[1] - e]), applyH(toFrame, [c[0], c[1] + e])];
+  if (pu.some((p) => !p) || pv.some((p) => !p)) return null;
+  const su = Math.hypot(pu[1][0] - pu[0][0], pu[1][1] - pu[0][1]) / (2 * e);
+  const sv = Math.hypot(pv[1][0] - pv[0][0], pv[1][1] - pv[0][1]) / (2 * e);
+  return su > 0 && sv > 0 ? [su, sv] : null;
+}
+function likeFound(frames, key, out, places, minSeen) {
+  if (!out.length || !places.length) return [];
+  const t = out.reduce((a, b) => b.seen > a.seen ? b : a);
+  const r = t.r;
+  const ax = t.ax;
+  const pts = [];
+  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) if (i * i + j * j <= 81) pts.push([i / 10, j / 10]);
+  const aa = pts.reduce((x, p) => x + p[0] * p[0], 0);
+  const bb = pts.reduce((x, p) => x + p[1] * p[1], 0);
+  const flat = (xs) => {
+    const mean3 = xs.reduce((x, y) => x + y, 0) / xs.length;
+    let ca = 0;
+    let cb = 0;
+    for (let k = 0; k < xs.length; k++) {
+      ca += xs[k] * pts[k][0];
+      cb += xs[k] * pts[k][1];
+    }
+    ca /= aa;
+    cb /= bb;
+    return normalised(xs.map((x, k) => x - mean3 - ca * pts[k][0] - cb * pts[k][1]));
+  };
+  const lumaOf3 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const tLuma = (a, b) => {
+    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
+    return lumaOf3([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
+  };
+  const looks = [pts.map(([a, b]) => tLuma(a, b)), pts.map(([a, b]) => tLuma(b, -a))].map(flat);
+  let tScreen = 0;
+  for (const [a, b] of pts) {
+    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
+    if (excessOf(patchAt2(t.patch, pu, pv, 0) / 255, patchAt2(t.patch, pu, pv, 1) / 255, patchAt2(t.patch, pu, pv, 2) / 255, key.dom) >= 0.5 * key.excess) tScreen++;
+  }
+  const score = (img, toFrame, u, v) => {
+    const got = [];
+    let screen = 0;
+    for (const [a, b] of pts) {
+      const p = applyH(toFrame, [u + a * r / ax, v + b * r]);
+      const rgb = p ? sampleRgb(img, p[0] - 0.5, p[1] - 0.5) : null;
+      if (!rgb) return -1;
+      if (excessOf(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, key.dom) >= 0.5 * key.excess) screen++;
+      got.push(lumaOf3(rgb));
+    }
+    if (screen > tScreen + PLAIN_LIKE_SCREEN * pts.length) return -1;
+    const g = flat(got);
+    if (!g) return -1;
+    let best = -1;
+    for (const l of looks) {
+      if (!l) continue;
+      let dot = 0;
+      for (let k = 0; k < g.length; k++) dot += g[k] * l[k];
+      best = Math.max(best, dot);
+    }
+    return best;
+  };
+  const hits = [];
+  for (const c of places) {
+    if (out.some((m) => discDist(m, [c.u, c.v]) < 1.5 * Math.max(m.r, r))) continue;
+    const { img, toFrame } = frames[c.fi];
+    let best = { s: -1, u: c.u, v: c.v };
+    for (let i = -10; i <= 10; i++) {
+      for (let j = -10; j <= 10; j++) {
+        const u = c.u + 0.15 * i * r / ax;
+        const v = c.v + 0.15 * j * r;
+        const s = score(img, toFrame, u, v);
+        if (s > best.s) best = { s, u, v };
+      }
+    }
+    const coarse = best;
+    for (let i = -4; i <= 4; i++) {
+      for (let j = -4; j <= 4; j++) {
+        const u = coarse.u + 0.0375 * i * r / ax;
+        const v = coarse.v + 0.0375 * j * r;
+        const s = score(img, toFrame, u, v);
+        if (s > best.s) best = { s, u, v };
+      }
+    }
+    if (best.s >= PLAIN_LIKE_NCC) hits.push({ fi: c.fi, u: best.u, v: best.v });
+  }
+  const res = [];
+  for (const h of hits) {
+    if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
+    const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
+    const fs88 = [...new Set(here.map((x) => x.fi))];
+    if (fs88.length < minSeen) continue;
+    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs88, ax: [ax] });
+  }
+  return res;
+}
+function normalised(xs) {
+  const mean3 = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const d = xs.map((x) => x - mean3);
+  const len = Math.sqrt(d.reduce((a, b) => a + b * b, 0));
+  return len > 1e-6 ? d.map((x) => x / len) : null;
+}
+function cleanPatch(m, frames, shifts, key) {
+  const n = PLAIN_PATCH * PLAIN_PATCH;
+  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+  const stacks = Array.from({ length: n }, () => []);
+  frames.forEach(({ img, toFrame }, k) => {
+    const [sx, sy] = shifts ? shifts[k] : [0, 0];
+    for (let py = 0; py < PLAIN_PATCH; py++) {
+      for (let px = 0; px < PLAIN_PATCH; px++) {
+        const p = applyH(toFrame, patchToUnit(m, px, py));
+        if (!p) continue;
+        const rgb = sampleRgb(img, p[0] + sx - 0.5, p[1] + sy - 0.5);
+        if (rgb) stacks[py * PLAIN_PATCH + px].push(rgb);
+      }
+    }
+  });
+  const patch = new Uint8Array(n * 3);
+  const known = new Uint8Array(n);
+  const ring = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    let got = stacks[k];
+    known[k] = got.length ? 1 : 0;
+    const q = patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH));
+    if (discDist(m, q) > PLAIN_HOLD * m.r) {
+      ring[k] = 1;
+      const screen = got.filter(([r, g, b]) => excessOf(r / 255, g / 255, b / 255, key.dom) >= 0.3 * key.excess);
+      if (screen.length) got = screen;
+      else known[k] = 0;
+    } else {
+      const plain2 = got.filter(([r, g, b]) => !isOwnColour(r / 255, g / 255, b / 255, keyHue2));
+      if (plain2.length) got = plain2;
+    }
+    for (let c = 0; c < 3; c++) {
+      const v = got.map((x) => x[c]).sort((a, b) => a - b);
+      patch[k * 3 + c] = v.length ? Math.round(v[v.length >> 1]) : 0;
+    }
+  }
+  const win = Math.min(16, Math.max(2, Math.ceil(PLAIN_FRINGE_PX / patchScale(m, frames))));
+  const edges = printEdges(patch, key, win);
+  for (let k = 0; k < n; k++) {
+    if (ring[k] || !known[k] || edges[k]) continue;
+    if (isOwnColour(patch[k * 3] / 255, patch[k * 3 + 1] / 255, patch[k * 3 + 2] / 255, keyHue2)) known[k] = 0;
+  }
+  return { patch, known, fringe: edges };
+}
+function patchScale(m, frames) {
+  const per = frames.map(({ toFrame }) => {
+    const reach = PLAIN_PATCH_REACH * m.r;
+    const ends = [
+      [m.u - reach / m.ax, m.v],
+      [m.u + reach / m.ax, m.v],
+      [m.u, m.v - reach],
+      [m.u, m.v + reach]
+    ].map((p) => applyH(toFrame, p));
+    if (ends.some((p) => !p)) return Infinity;
+    return Math.min(Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]), Math.hypot(ends[3][0] - ends[2][0], ends[3][1] - ends[2][1])) / PLAIN_PATCH;
+  }).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  return per.length ? per[per.length >> 1] : 1;
+}
+function printOf(m, key) {
+  const n = PLAIN_PATCH;
+  const non = new Uint8Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const q = patchToUnit(m, k % n, Math.floor(k / n));
+    if (q[0] < 0 || q[0] > 1 || q[1] < 0 || q[1] > 1) continue;
+    if (excessOf(m.patch[k * 3] / 255, m.patch[k * 3 + 1] / 255, m.patch[k * 3 + 2] / 255, key.dom) < 0.5 * key.excess) non[k] = 1;
+  }
+  const mask = new Uint8Array(n * n);
+  let clear = true;
+  for (const blob of blobsOf(non, n, n)) {
+    const dist2 = blob.map((k) => discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) / m.r);
+    if (!dist2.some((d) => d <= PLAIN_PRINT_IN)) continue;
+    for (const k of blob) mask[k] = 1;
+    if (dist2.some((d) => d > PLAIN_PRINT_OUT)) clear = false;
+  }
+  return { mask, clear };
+}
+function printReach(m, key) {
+  const { mask } = printOf(m, key);
+  let far = 0;
+  for (let k = 0; k < PLAIN_PATCH * PLAIN_PATCH; k++) if (mask[k]) far = Math.max(far, discDist(m, patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH))) / m.r);
+  return far;
+}
+function holdOf(m, print, rimPx) {
+  const n = PLAIN_PATCH;
+  const grown = dilate(print, n, n, rimPx);
+  for (let k = 0; k < n * n; k++) if (grown[k] && discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) > PLAIN_HOLD * m.r) grown[k] = 0;
+  return grown;
+}
+function isOwnColour(r, g, b, keyHue2) {
+  const hs = hueSat(r, g, b);
+  return !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
+}
+function patchAt2(patch, pu, pv, c) {
+  const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
+  const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
+  const fx = Math.min(1, Math.max(0, pu - pu0));
+  const fy = Math.min(1, Math.max(0, pv - pv0));
+  const at = (a, b) => patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
+  return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+}
+function printEdges(patch, key, win) {
+  const n = PLAIN_PATCH;
+  const tone = new Uint8Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const r = patch[k * 3] / 255;
+    const g = patch[k * 3 + 1] / 255;
+    const b = patch[k * 3 + 2] / 255;
+    if (excessOf(r, g, b, key.dom) >= 0.5 * key.excess) tone[k] = 3;
+    else if (isPlain(r, g, b)) {
+      const v = Math.max(r, g, b);
+      if (v < 0.3) tone[k] = 1;
+      else if (v > 0.6) tone[k] = 2;
+    }
+  }
+  const out = new Uint8Array(n * n);
+  const sum = new Float64Array(12);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      sum.fill(0);
+      for (let v = Math.max(0, y - win); v <= Math.min(n - 1, y + win); v++) {
+        for (let u = Math.max(0, x - win); u <= Math.min(n - 1, x + win); u++) {
+          const k = v * n + u;
+          const t = tone[k];
+          if (!t) continue;
+          sum[t * 3] += patch[k * 3];
+          sum[t * 3 + 1] += patch[k * 3 + 1];
+          sum[t * 3 + 2] += patch[k * 3 + 2];
+          sum[t - 1] += 1;
+        }
+      }
+      const means = [];
+      for (let t = 1; t <= 3; t++) if (sum[t - 1] > 0) means.push([sum[t * 3] / sum[t - 1], sum[t * 3 + 1] / sum[t - 1], sum[t * 3 + 2] / sum[t - 1]]);
+      const p = [patch[(y * n + x) * 3], patch[(y * n + x) * 3 + 1], patch[(y * n + x) * 3 + 2]];
+      let near11 = false;
+      for (let a = 0; a < means.length && !near11; a++) {
+        for (let b = a + 1; b < means.length && !near11; b++) near11 = segmentDist(p, means[a], means[b]) <= PLAIN_FRINGE_DIST;
+      }
+      if (near11) out[y * n + x] = 1;
+    }
+  }
+  return out;
+}
+function segmentDist(p, a, b) {
+  let ab = 0;
+  let ap = 0;
+  for (let c = 0; c < 3; c++) {
+    ab += (b[c] - a[c]) ** 2;
+    ap += (p[c] - a[c]) * (b[c] - a[c]);
+  }
+  const t = ab > 0 ? Math.min(1, Math.max(0, ap / ab)) : 0;
+  let d = 0;
+  for (let c = 0; c < 3; c++) d += (p[c] - (a[c] + t * (b[c] - a[c]))) ** 2;
+  return Math.sqrt(d);
+}
+function unitToPatch(m, q) {
+  const span = 2 * PLAIN_PATCH_REACH * m.r;
+  return [((q[0] - m.u) * m.ax / span + 0.5) * PLAIN_PATCH - 0.5, ((q[1] - m.v) / span + 0.5) * PLAIN_PATCH - 0.5];
+}
+function diskBox(m, toFrame, reach, w, h, sx = 0, sy = 0) {
+  const du = reach * m.r / m.ax;
+  const dv = reach * m.r;
+  const corners = [
+    [m.u - du, m.v - dv],
+    [m.u + du, m.v - dv],
+    [m.u - du, m.v + dv],
+    [m.u + du, m.v + dv]
+  ].map((p) => applyH(toFrame, p));
+  if (corners.some((p) => p === null)) return null;
+  const xs = corners.map((p) => p[0] + sx);
+  const ys = corners.map((p) => p[1] + sy);
+  return [
+    Math.max(0, Math.floor(Math.min(...xs)) - 1),
+    Math.min(w - 1, Math.ceil(Math.max(...xs)) + 1),
+    Math.max(0, Math.floor(Math.min(...ys)) - 1),
+    Math.min(h - 1, Math.ceil(Math.max(...ys)) + 1)
+  ];
+}
+function markerShift(img, toFrame, m, patch, reachPx = PLAIN_ALIGN_PX) {
+  const { width: w, height: h, data: d } = img;
+  const toUnit = invertH(toFrame);
+  const box = toUnit ? diskBox(m, toFrame, PLAIN_ALIGN_DISK, w, h) : null;
+  if (!toUnit || !box) return [0, 0];
+  const [x0, x1, y0, y1] = box;
+  const xs = [];
+  const ys = [];
+  const refs = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const q = applyH(toUnit, [x + 0.5, y + 0.5]);
+      if (!q || discDist(m, q) > PLAIN_ALIGN_DISK * m.r) continue;
+      const [pu, pv] = unitToPatch(m, q);
+      xs.push(x);
+      ys.push(y);
+      refs.push(patchAt2(patch, pu, pv, 0), patchAt2(patch, pu, pv, 1), patchAt2(patch, pu, pv, 2));
+    }
+  }
+  if (xs.length < 12) return [0, 0];
+  const cost = (dx, dy) => {
+    let sum = 0;
+    let n = 0;
+    for (let k = 0; k < xs.length; k++) {
+      const X = xs[k] + dx;
+      const Y = ys[k] + dy;
+      if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+      const i = (Y * w + X) * 4;
+      const e = Math.max(Math.abs(d[i] - refs[k * 3]), Math.abs(d[i + 1] - refs[k * 3 + 1]), Math.abs(d[i + 2] - refs[k * 3 + 2]));
+      sum += Math.min(PLAIN_ALIGN_CAP, e);
+      n++;
+    }
+    return n >= 0.8 * xs.length ? sum / n : Infinity;
+  };
+  const none = cost(0, 0);
+  let best = [0, 0];
+  let bestCost = none;
+  for (let dy = -reachPx; dy <= reachPx; dy++) {
+    for (let dx = -reachPx; dx <= reachPx; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const c = cost(dx, dy);
+      if (c < bestCost) {
+        bestCost = c;
+        best = [dx, dy];
+      }
+    }
+  }
+  return bestCost <= (1 - PLAIN_ALIGN_GAIN) * none ? best : [0, 0];
+}
+function patchToUnit(m, px, py) {
+  const span = 2 * PLAIN_PATCH_REACH * m.r;
+  return [m.u + ((px + 0.5) / PLAIN_PATCH - 0.5) * span / m.ax, m.v + ((py + 0.5) / PLAIN_PATCH - 0.5) * span];
+}
+function sampleRgb(img, x, y) {
+  const { width: w, height: h, data: d } = img;
+  if (!(x >= 0 && y >= 0 && x <= w - 1 && y <= h - 1)) return null;
+  const x0 = Math.min(w - 2, Math.floor(x));
+  const y0 = Math.min(h - 2, Math.floor(y));
+  const fx = x - x0;
+  const fy = y - y0;
+  const out = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const a = d[(y0 * w + x0) * 4 + c];
+    const b = d[(y0 * w + x0 + 1) * 4 + c];
+    const e = d[((y0 + 1) * w + x0) * 4 + c];
+    const f = d[((y0 + 1) * w + x0 + 1) * 4 + c];
+    out[c] = (a * (1 - fx) + b * fx) * (1 - fy) + (e * (1 - fx) + f * fx) * fy;
+  }
+  return out;
+}
+function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
+  const { width: w, height: h, data: d } = img;
+  const alpha = new Uint8Array(w * h);
+  const front = new Uint8Array(w * h);
+  const zone = new Uint8Array(w * h);
+  let zoneMin = Infinity;
+  const byFringe = new Uint8Array(w * h);
+  const speckable = new Uint8Array(w * h);
+  const greyIn = new Uint8Array(w * h);
+  const band = new Uint8Array(w * h);
+  const toUnit = invertH(toFrame);
+  const shifts = [];
+  let kept = 0;
+  if (!toUnit) return { alpha, px: 0, kept, shifts };
+  const openUnit = shutter ? invertH(shutter.open) : null;
+  const closeUnit = shutter ? invertH(shutter.close) : null;
+  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
+  for (const m of markers) {
+    const [sx, sy] = markerShift(img, toFrame, m, m.patch, m.reach ?? PLAIN_ALIGN_PX);
+    shifts.push([sx, sy]);
+    const edges = m.fringe;
+    const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
+    if (!sharpBox) continue;
+    const boxes = [sharpBox, ...shutter && openUnit && closeUnit ? [diskBox(m, shutter.open, PLAIN_DISK, w, h, sx, sy), diskBox(m, shutter.close, PLAIN_DISK, w, h, sx, sy)] : []].filter((b) => !!b);
+    const [x0, x1, y0, y1] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[1])), Math.min(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+    let zoneHere = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
+        if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
+        if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
+        const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+        if (!q0) continue;
+        let q = q0;
+        let path84 = null;
+        if (openUnit && closeUnit) {
+          const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
+          if (qa && qb) {
+            const pa = unitToPatch(m, qa);
+            const pb = unitToPatch(m, qb);
+            if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
+              path84 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+                const s = k / (PLAIN_SMEAR_SAMPLES - 1);
+                return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
+              });
+              q = path84.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path84[0]);
+            }
+          }
+        }
+        const rr = discDist(m, q);
+        if (rr > PLAIN_DISK * m.r) continue;
+        const [pu, pv] = unitToPatch(m, q);
+        const i = y * w + x;
+        let best = Infinity;
+        if (path84) {
+          const pp = path84.map((pq) => unitToPatch(m, pq));
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) {
+                let acc = 0;
+                for (const [a, b2] of pp) acc += patchAt2(m.patch, a + ou, b2 + ov, c);
+                worst = Math.max(worst, Math.abs(d[i * 4 + c] - acc / pp.length));
+              }
+              best = Math.min(best, worst);
+            }
+          }
+        } else {
+          for (const ou of PLAIN_SLACK) {
+            for (const ov of PLAIN_SLACK) {
+              let worst = 0;
+              for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt2(m.patch, pu + ou, pv + ov, c)));
+              best = Math.min(best, worst);
+            }
+          }
+        }
+        const r = d[i * 4] / 255;
+        const g = d[i * 4 + 1] / 255;
+        const b = d[i * 4 + 2] / 255;
+        const screenish = excessOf(r, g, b, key.dom) >= 0.5 * key.excess;
+        const hs = hueSat(r, g, b);
+        const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
+        const pe = Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pv))) * PLAIN_PATCH + Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pu)));
+        const marker = best <= PLAIN_MATCH && m.known[pe] === 1 && (!ownColour || edges[pe] === 1);
+        const inZone = rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1;
+        if (inZone && !zone[i]) {
+          zone[i] = 1;
+          zoneHere++;
+        }
+        if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
+        if (inZone && !ownColour) greyIn[i] = 1;
+        if (marker && inZone) {
+          alpha[i] = 255;
+          if (ownColour) byFringe[i] = 1;
+        } else if (!marker && !screenish) front[i] = 1;
+      }
+    }
+    if (zoneHere > 0) zoneMin = Math.min(zoneMin, zoneHere);
+  }
+  const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  const insideMax = Math.max(4, PLAIN_INSIDE_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
+  for (const blob of blobsOf(front, w, h)) {
+    const speck = blob.length <= speckMax && blob.every((i) => zone[i] && speckable[i]);
+    const inside = blob.length <= insideMax && blob.every((i) => zone[i] && greyIn[i]);
+    if (!speck && !inside) continue;
+    for (const i of blob) {
+      front[i] = 0;
+      alpha[i] = 255;
+    }
+  }
+  const queue2 = [];
+  const seedColour = [];
+  const colourOf = new Int32Array(w * h).fill(-1);
+  for (const blob of blobsOf(front, w, h)) {
+    let out = 0;
+    const off = [[], [], []];
+    for (const i of blob) {
+      if (!zone[i] && !band[i]) {
+        out++;
+        for (let c = 0; c < 3; c++) off[c].push(d[i * 4 + c]);
+      }
+    }
+    if (out < PLAIN_SEED_OUT_PX) continue;
+    const med = off.map((v) => {
+      v.sort((a2, b2) => a2 - b2);
+      return v[v.length >> 1];
+    });
+    const ci = seedColour.push(med) - 1;
+    for (const i of blob) {
+      if (!zone[i]) continue;
+      queue2.push(i);
+      colourOf[i] = ci;
+    }
+  }
+  for (let qi = 0; qi < queue2.length; qi++) {
+    const p = queue2[qi];
+    const x = p % w;
+    const col = seedColour[colourOf[p]];
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
+      let step3 = 0;
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
+        far = Math.max(far, Math.abs(d[q * 4 + c] - col[c]));
+      }
+      if (step3 > PLAIN_SMOOTH_STEP || far > PLAIN_SEED_COLOUR) continue;
+      front[q] = 1;
+      alpha[q] = 0;
+      colourOf[q] = colourOf[p];
+      kept++;
+      queue2.push(q);
+    }
+  }
+  const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
+  for (let i = 0; i < w * h; i++) {
+    if (byFringe[i] && alpha[i] && nearFront[i]) {
+      alpha[i] = 0;
+      kept++;
+    }
+  }
+  const guard = dilate(front, w, h, 1);
+  let px = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (alpha[i] && guard[i]) {
+      alpha[i] = 0;
+      kept++;
+    }
+    if (alpha[i]) px++;
+  }
+  return { alpha, px, kept, shifts };
+}
+function plainMarkerPaint(img, alpha, key) {
+  const { width: w, height: h, data: d } = img;
+  const out = new Uint8Array(w * h * 4);
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let i = 0; i < w * h; i++) {
+    if (!alpha[i]) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return out;
+  const M = 12;
+  x0 = Math.max(0, x0 - M);
+  y0 = Math.max(0, y0 - M);
+  x1 = Math.min(w - 1, x1 + M);
+  y1 = Math.min(h - 1, y1 + M);
+  const near11 = dilate(alpha, w, h, PAINT_CLEAR_PX);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const l0 = { w: bw, h: bh, c: new Float32Array(bw * bh * 3), k: new Float32Array(bw * bh) };
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (near11[i]) continue;
+      const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+      const k = Math.min(1, Math.max(0, (e - PAINT_FROM) / (PAINT_FULL - PAINT_FROM)));
+      if (k <= 0) continue;
+      const j = y * bw + x;
+      l0.k[j] = k;
+      for (let c = 0; c < 3; c++) l0.c[j * 3 + c] = d[i * 4 + c] * k;
+    }
+  }
+  const levels = [l0];
+  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
+    const f = levels[levels.length - 1];
+    const cw = Math.ceil(f.w / 2);
+    const ch = Math.ceil(f.h / 2);
+    const g = { w: cw, h: ch, c: new Float32Array(cw * ch * 3), k: new Float32Array(cw * ch) };
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const t = (y >> 1) * cw + (x >> 1);
+        g.k[t] += f.k[j];
+        for (let c = 0; c < 3; c++) g.c[t * 3 + c] += f.c[j * 3 + c];
+      }
+    }
+    levels.push(g);
+  }
+  for (const l of levels) {
+    for (let j = 0; j < l.w * l.h; j++) {
+      const k = l.k[j];
+      if (k > 0) for (let c = 0; c < 3; c++) l.c[j * 3 + c] /= k;
+      l.k[j] = Math.min(1, k);
+    }
+  }
+  const top = levels[levels.length - 1];
+  if (top.k[0] <= 0) {
+    for (let c = 0; c < 3; c++) top.c[c] = key.rgb[c] * 255;
+    top.k[0] = 1;
+  }
+  for (let li = levels.length - 2; li >= 0; li--) {
+    const f = levels[li];
+    const g = levels[li + 1];
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const j = y * f.w + x;
+        const k = f.k[j];
+        if (k >= 1) continue;
+        const gx = Math.min(g.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
+        const gy = Math.min(g.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
+        const ax = Math.floor(gx);
+        const ay = Math.floor(gy);
+        const bx = Math.min(g.w - 1, ax + 1);
+        const by = Math.min(g.h - 1, ay + 1);
+        const fx = gx - ax;
+        const fy = gy - ay;
+        for (let c = 0; c < 3; c++) {
+          const v = (g.c[(ay * g.w + ax) * 3 + c] * (1 - fx) + g.c[(ay * g.w + bx) * 3 + c] * fx) * (1 - fy) + (g.c[(by * g.w + ax) * 3 + c] * (1 - fx) + g.c[(by * g.w + bx) * 3 + c] * fx) * fy;
+          f.c[j * 3 + c] = f.c[j * 3 + c] * k + v * (1 - k);
+        }
+        f.k[j] = 1;
+      }
+    }
+  }
+  const unknown2 = new Uint8Array(bw * bh);
+  const good = new Uint8Array(bw * bh);
+  const cur = new Float32Array(bw * bh * 3);
+  const list3 = [];
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      const j = y * bw + x;
+      if (near11[i]) {
+        unknown2[j] = 1;
+        list3.push(j);
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
+      } else {
+        const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
+        if (e >= PAINT_FROM) good[j] = 1;
+        for (let c = 0; c < 3; c++) cur[j * 3 + c] = d[i * 4 + c];
+      }
+    }
+  }
+  const OMEGA = 1.85;
+  for (let it = 0; it < PAINT_ITERATIONS; it++) {
+    let moved = 0;
+    for (const j of list3) {
+      const x = j % bw;
+      const y = (j - x) / bw;
+      let n = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const q of [x > 0 ? j - 1 : -1, x < bw - 1 ? j + 1 : -1, y > 0 ? j - bw : -1, y < bh - 1 ? j + bw : -1]) {
+        if (q < 0 || !(unknown2[q] || good[q])) continue;
+        r += cur[q * 3];
+        g += cur[q * 3 + 1];
+        b += cur[q * 3 + 2];
+        n++;
+      }
+      if (!n) continue;
+      const dr = r / n - cur[j * 3];
+      const dg = g / n - cur[j * 3 + 1];
+      const db = b / n - cur[j * 3 + 2];
+      cur[j * 3] += OMEGA * dr;
+      cur[j * 3 + 1] += OMEGA * dg;
+      cur[j * 3 + 2] += OMEGA * db;
+      moved = Math.max(moved, Math.abs(dr), Math.abs(dg), Math.abs(db));
+    }
+    if (moved < 0.25) break;
+  }
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = (y + y0) * w + x + x0;
+      if (!alpha[i]) continue;
+      const j = y * bw + x;
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(Math.min(255, Math.max(0, cur[j * 3 + c])));
+      out[i * 4 + 3] = alpha[i];
+    }
+  }
+  return out;
+}
+function markerMask(img, inside, mk) {
+  const n = img.width * img.height;
+  const m = new Uint8Array(n);
+  const d = img.data;
+  for (let i = 0; i < n; i++) {
+    if (!inside[i]) continue;
+    const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
+    if (c.sat >= 0.25 && hueDist(c.hue, mk.hue) <= mk.spread_deg + 8) m[i] = 1;
+  }
+  return m;
+}
+function classify(img, inside, key, erodePx = 3, markers = null) {
+  const n = img.width * img.height;
+  const s = new Uint8Array(n);
+  const f = new Uint8Array(n);
+  const d = img.data;
+  const mk = markers ? dilate(markerMask(img, inside, markers), img.width, img.height, 2) : null;
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || mk && mk[i]) continue;
+    const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom);
+    if (e >= 0.6 * key.excess) s[i] = 1;
+    else if (e <= 0.15 * key.excess) f[i] = 1;
+  }
+  return { screen: erode(s, img.width, img.height, Math.max(1, erodePx - 1)), fg: erode(f, img.width, img.height, erodePx) };
+}
+function clipsFrom(samples) {
+  const sv = [];
+  const fv = [];
+  for (const s of samples) {
+    for (let i = 0; i < s.alpha.length; i++) {
+      if (s.screen[i]) sv.push(s.alpha[i]);
+      else if (s.fg[i]) fv.push(s.alpha[i]);
+    }
+  }
+  const sp = sv.length ? quantile2(sortedOf(sv), 0.995) : null;
+  const fp = fv.length ? quantile2(sortedOf(fv), 5e-3) : null;
+  const black = sp === null ? 0 : clamp4(round12(sp * 100 + 2), 0, 50);
+  const white = fp === null || fv.length < MIN_FG_PX ? null : clamp4(round12(fp * 100 - 2), Math.min(100, black + 20), 100);
+  return { black, white, screen_px: sv.length, fg_px: fv.length, screen_alpha_p995: sp === null ? null : round43(sp), fg_alpha_p005: fp === null ? null : round43(fp) };
+}
+function clipAlpha(raw, black, white) {
+  const lo = black / 100;
+  const span = Math.max(1e-3, white / 100 - lo);
+  const out = new Float32Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = clamp4((raw[i] - lo) / span, 0, 1);
+  return out;
+}
+function boxPass(src, w, h, r) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  const win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[row + clamp4(k, 0, w - 1)];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / win;
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += tmp[clamp4(k, 0, h - 1) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = sum / win;
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
+}
+function boxBlur32(src, w, h, r) {
+  const rr = Math.max(0, Math.round(r));
+  if (rr === 0) return src.slice();
+  return boxPass(boxPass(boxPass(src, w, h, rr), w, h, rr), w, h, rr);
+}
+function wrapMapOf(alpha, w, h, r) {
+  const inv = new Float32Array(alpha.length);
+  for (let i = 0; i < alpha.length; i++) inv[i] = 1 - alpha[i];
+  const b = boxBlur32(inv, w, h, r);
+  for (let i = 0; i < b.length; i++) b[i] *= alpha[i];
+  return b;
+}
+function windowMean(v, m, w, h, r) {
+  const W = w + 1;
+  const sv = new Float64Array(W * (h + 1));
+  const sc = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rv = 0;
+    let rc = 0;
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (m[i]) {
+        rv += v[i];
+        rc += 1;
+      }
+      sv[(y + 1) * W + x + 1] = sv[y * W + x + 1] + rv;
+      sc[(y + 1) * W + x + 1] = sc[y * W + x + 1] + rc;
+    }
+  }
+  const mean3 = new Float32Array(w * h);
+  const count = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w, x + r + 1);
+      const c = sc[y1 * W + x1] - sc[y0 * W + x1] - sc[y1 * W + x0] + sc[y0 * W + x0];
+      const s = sv[y1 * W + x1] - sv[y0 * W + x1] - sv[y1 * W + x0] + sv[y0 * W + x0];
+      count[y * w + x] = c;
+      mean3[y * w + x] = c > 0 ? s / c : 0;
+    }
+  }
+  return { mean: mean3, count };
+}
+function screenShare(img, alpha, inside, W, key, r) {
+  const { width: w, height: h, data: d } = img;
+  const n = w * h;
+  const e = new Float32Array(n);
+  const L = new Float32Array(n);
+  const chroma = new Float32Array(n);
+  const core2 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const R = d[i * 4] / 255;
+    const G = d[i * 4 + 1] / 255;
+    const B = d[i * 4 + 2] / 255;
+    e[i] = excessOf(R, G, B, key.dom);
+    L[i] = (R + G + B) / 3;
+    chroma[i] = L[i] > 1e-3 ? e[i] / L[i] : 0;
+    core2[i] = alpha[i] >= 0.999 && W[i] < 5e-3 && inside[i] && L[i] > 0.05 ? 1 : 0;
+  }
+  const base = windowMean(chroma, core2, w, h, 3 * r + 15);
+  const LS = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
+  const k = new Float32Array(n);
+  const ok = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!inside[i] || alpha[i] <= 0.5 || W[i] <= 0.01 || base.count[i] < 10) continue;
+    const den = key.excess - base.mean[i] * LS;
+    if (!(den > 0.02)) continue;
+    k[i] = (e[i] - base.mean[i] * L[i]) / den;
+    ok[i] = 1;
+  }
+  return { k, ok };
+}
+function fitWrap(frames, key, radii) {
+  const per = [];
+  for (const r of radii) {
+    let sxy = 0;
+    let sxx = 0;
+    let syy = 0;
+    let sy = 0;
+    let n = 0;
+    for (const f of frames) {
+      const { width: w, height: h } = f.plate;
+      const W = wrapMapOf(f.alpha, w, h, r);
+      const share = screenShare(f.plate, f.alpha, f.inside, W, key, r);
+      for (let i = 0; i < w * h; i++) {
+        if (!share.ok[i]) continue;
+        const x = W[i];
+        const y = share.k[i];
+        sxy += x * y;
+        sxx += x * x;
+        syy += y * y;
+        sy += y;
+        n++;
+      }
+    }
+    if (n === 0 || sxx <= 0) continue;
+    const k = sxy / sxx;
+    const res = syy - 2 * k * sxy + k * k * sxx;
+    per.push({ radius: r, strength: k, r2: syy > 0 ? 1 - res / syy : 0, rim_px: n, sy: sy / n });
+  }
+  if (per.length === 0) return null;
+  const reachable = per.filter((p) => p.strength <= MAX_WRAP_FIT);
+  const pool = reachable.length ? reachable : [per.reduce((a, b) => b.radius > a.radius ? b : a)];
+  const best = pool.reduce((a, b) => b.r2 > a.r2 ? b : a);
+  return {
+    strength: round43(clamp4(best.strength, 0, 1)),
+    radius: best.radius,
+    r2: round43(best.r2),
+    rim_px: best.rim_px,
+    unclamped: round43(best.strength),
+    rim_screen_pct: round26(best.sy * 100),
+    per_radius: per.map((p) => ({ radius: p.radius, strength: round43(p.strength), r2: round43(p.r2), rim_px: p.rim_px }))
+  };
+}
+function swapCheck(plate, comp, alpha, inside, key, r) {
+  const { width: w, height: h } = plate;
+  const n = w * h;
+  const W = wrapMapOf(alpha, w, h, r);
+  const share = screenShare(plate, alpha, inside, W, key, r);
+  const outside2 = new Uint8Array(n);
+  for (let i = 0; i < n; i++) outside2[i] = inside[i] && alpha[i] < 0.02 ? 1 : 0;
+  const ch = [0, 1, 2].map((c) => {
+    const v = new Float32Array(n);
+    for (let i = 0; i < n; i++) v[i] = comp.data[i * 4 + c] / 255;
+    return windowMean(v, outside2, w, h, 3 * r + 15);
+  });
+  let num5 = 0;
+  let den = 0;
+  let ks = 0;
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    if (!share.ok[i] || ch[0].count[i] < 10) continue;
+    const k = share.k[i];
+    let dv = 0;
+    let vv = 0;
+    for (let c = 0; c < 3; c++) {
+      const v = k * (ch[c].mean[i] - key.rgb[c]);
+      const d = (comp.data[i * 4 + c] - plate.data[i * 4 + c]) / 255;
+      dv += d * v;
+      vv += v * v;
+    }
+    num5 += dv;
+    den += vv;
+    ks += k;
+    m++;
+  }
+  if (m === 0 || den <= 0) return null;
+  return { plate_share_pct: round26(ks / m * 100), swapped_pct: round26(num5 / den * 100), px: m };
+}
+function keyQuality(samples) {
+  let fgN = 0;
+  let fgThin = 0;
+  let shift = 0;
+  let shiftN = 0;
+  const sv = [];
+  for (const s of samples) {
+    const pd = s.plate.data;
+    const kd = s.keyed.data;
+    const n = s.plate.width * s.plate.height;
+    for (let i = 0; i < n; i++) {
+      const a = kd[i * 4 + 3] / 255;
+      if (s.screen[i]) sv.push(a);
+      else if (s.fg[i]) {
+        fgN++;
+        if (a < 0.98) fgThin++;
+        else {
+          shift += (Math.abs(kd[i * 4] - pd[i * 4]) + Math.abs(kd[i * 4 + 1] - pd[i * 4 + 1]) + Math.abs(kd[i * 4 + 2] - pd[i * 4 + 2])) / 3;
+          shiftN++;
+        }
+      }
+    }
+  }
+  return {
+    fg_see_through_pct: fgN ? round26(fgThin / fgN * 100) : null,
+    screen_left_p999: sv.length ? round43(quantile2(sortedOf(sv), 0.999)) : null,
+    fg_colour_shift_levels: shiftN ? round26(shift / shiftN) : null,
+    fg_px: fgN,
+    screen_px: sv.length
+  };
+}
+function cornerSpeed(frames, par) {
+  const v = [];
+  const at = [];
+  for (let k = 1; k < frames.length; k++) {
+    const a = frames[k - 1].corners;
+    const b = frames[k].corners;
+    if (a.length !== b.length || a.length === 0) continue;
+    let m = 0;
+    for (let c = 0; c < a.length; c++) m = Math.max(m, Math.hypot((b[c][0] - a[c][0]) * par, b[c][1] - a[c][1]));
+    v.push(m);
+    at.push(frames[k].time);
+  }
+  if (v.length === 0) return { median: 0, p90: 0, max: 0, at: null, frames: 0 };
+  const s = sortedOf(v);
+  let iMax = 0;
+  for (let k = 1; k < v.length; k++) if (v[k] > v[iMax]) iMax = k;
+  return { median: round26(quantile2(s, 0.5)), p90: round26(quantile2(s, 0.9)), max: round26(v[iMax]), at: round43(at[iMax]), frames: v.length };
+}
+function edgeBox(alpha, inside, w, h, minSide) {
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (!inside[i] || alpha[i] < 0.5) continue;
+      if (alpha[i - 1] < 0.5 || alpha[i + 1] < 0.5 || alpha[i - w] < 0.5 || alpha[i + w] < 0.5) {
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  const size = Math.min(Math.max(minSide, x1 - x0 + 1, y1 - y0 + 1), w, h);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  return { x: clamp4(Math.round(cx - size / 2), 0, w - size), y: clamp4(Math.round(cy - size / 2), 0, h - size), size };
+}
+function cropImage3(img, x, y, cw, ch) {
+  const data = new Uint8Array(cw * ch * 4);
+  for (let yy = 0; yy < ch; yy++) {
+    const src = ((y + yy) * img.width + x) * 4;
+    data.set(img.data.subarray(src, src + cw * 4), yy * cw * 4);
+  }
+  return { width: cw, height: ch, data };
+}
+function resizeMask(mask, w, h, tw, th) {
+  if (w === tw && h === th) return mask;
+  const out = new Uint8Array(tw * th);
+  for (let y = 0; y < th; y++) {
+    const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / th));
+    for (let x = 0; x < tw; x++) out[y * tw + x] = mask[sy * w + Math.min(w - 1, Math.floor((x + 0.5) * w / tw))];
+  }
+  return out;
+}
+function clamp4(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+function round12(v) {
+  return Math.round(v * 10) / 10;
+}
+function round26(v) {
+  return Math.round(v * 100) / 100;
+}
+function round43(v) {
+  return Math.round(v * 1e4) / 1e4;
+}
+var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_GIVEN_GROW, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
+var init_screenfg_math = __esm({
+  "src/tools/ext/screenfg-math.ts"() {
+    "use strict";
+    init_planar_math();
+    MARKER_MIN_SAT = 0.35;
+    MARKER_MIN_HUE_FROM_KEY = 60;
+    MARKER_HUE_HALF = 25;
+    RING_FROM = 3;
+    RING_TO = 5;
+    RING_SCREEN_SHARE = 0.75;
+    PLAIN_MAX_SAT = 0.22;
+    PLAIN_MAX_AREA_SHARE = 0.06;
+    PLAIN_CLEAN_SHARE = 0.7;
+    PLAIN_CONTRA_MIN = 2;
+    PLAIN_CONTRA_SHARE = 0.5;
+    PLAIN_MIN_SIZE_SHARE = 0.5;
+    PLAIN_MAX_SIZE_SHARE = 1.6;
+    PLAIN_HUE_SLACK = 45;
+    PLAIN_JOIN_PX = 3;
+    PLAIN_RING_SHARE = 0.75;
+    PLAIN_MAX_CHROMA = 0.12;
+    PLAIN_EDGE_PX = 3;
+    PLAIN_TWO_TONE_SHARE = 0.15;
+    PLAIN_ALL_DARK_SHARE = 0.8;
+    PLAIN_PATCH = 128;
+    PLAIN_PATCH_REACH = 1.6;
+    PLAIN_DISK = 1.3;
+    PLAIN_MATCH = 42;
+    PLAIN_HOLD = 1.1;
+    PLAIN_PRINT_IN = 0.9;
+    PLAIN_PRINT_OUT = 1.3;
+    PLAIN_RIM_PX = 4;
+    PLAIN_SPECK_SHARE = 0.02;
+    PLAIN_INSIDE_SHARE = 0.25;
+    PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
+    PLAIN_ALIGN_PX = 6;
+    PLAIN_GIVEN_ALIGN_PX = 16;
+    PLAIN_GIVEN_GROW = 2.5;
+    PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
+    PLAIN_ALIGN_GAIN = 0.05;
+    PLAIN_ALIGN_DISK = 1.15;
+    PLAIN_FRINGE_DIST = 50;
+    PLAIN_SMOOTH_STEP = 8;
+    PLAIN_EDGE_BAND = 0.015;
+    PLAIN_SEED_OUT_PX = 12;
+    PLAIN_SEED_COLOUR = 48;
+    PLAIN_SMEAR_MIN = 3;
+    PLAIN_SMEAR_SAMPLES = 9;
+    PLAIN_FRINGE_GUARD_PX = 3;
+    PLAIN_FRINGE_PX = 3;
+    PLAIN_LIKE_NCC = 0.7;
+    PLAIN_LIKE_SCREEN = 0.1;
+    PAINT_FROM = 0.15;
+    PAINT_FULL = 0.6;
+    PAINT_CLEAR_PX = 3;
+    PAINT_ITERATIONS = 400;
+    MIN_FG_PX = 300;
+    MAX_WRAP_FIT = 1.1;
+  }
+});
+
+// src/tools/ext/photoshop.ts
+function fillMask(img, a) {
+  const { width: w, height: h } = img;
+  const inside = new Uint8Array(w * h);
+  for (const poly of a.polygons) {
+    const m = rasterizePolygon(w, h, poly, 0);
+    for (let i = 0; i < w * h; i++) if (m[i] >= 0.5) inside[i] = 1;
+  }
+  let sel2 = inside;
+  if (a.colour) {
+    const want = hueSat(a.colour.rgb[0] / 255, a.colour.rgb[1] / 255, a.colour.rgb[2] / 255).hue;
+    sel2 = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      if (!inside[i]) continue;
+      const hs = hueSat(img.data[i * 4] / 255, img.data[i * 4 + 1] / 255, img.data[i * 4 + 2] / 255);
+      let dh = Math.abs(hs.hue - want) % 360;
+      if (dh > 180) dh = 360 - dh;
+      if (hs.sat >= a.colour.min_saturation && dh <= a.colour.hue_deg) sel2[i] = 1;
+    }
+  }
+  const g = Math.round(a.grow_px);
+  const mask = new Uint8Array(w * h);
+  let px = 0;
+  if (g === 0) {
+    for (let i = 0; i < w * h; i++) if (sel2[i]) mask[i] = 255;
+  } else {
+    const grown = growSelection(sel2, w, h, g);
+    for (let i = 0; i < w * h; i++) if (grown[i]) mask[i] = 255;
+  }
+  for (let i = 0; i < w * h; i++) if (mask[i]) px++;
+  return { mask, px };
+}
+function growSelection(sel2, w, h, g) {
+  const INF = 1e20;
+  const d = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) d[i] = sel2[i] ? 0 : INF;
+  const n = Math.max(w, h);
+  const f = new Float64Array(n);
+  const out1 = new Float64Array(n);
+  const v = new Int32Array(n);
+  const z2 = new Float64Array(n + 1);
+  const pass = (len) => {
+    let k = 0;
+    v[0] = 0;
+    z2[0] = -INF;
+    z2[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s;
+      for (; ; ) {
+        const p = v[k];
+        s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
+        if (s <= z2[k] && k > 0) k--;
+        else break;
+      }
+      if (s <= z2[k]) {
+        v[0] = q;
+        z2[0] = -INF;
+        z2[1] = INF;
+        continue;
+      }
+      k++;
+      v[k] = q;
+      z2[k] = s;
+      z2[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) {
+      while (z2[k + 1] < q) k++;
+      out1[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = d[y * w + x];
+    pass(h);
+    for (let y = 0; y < h; y++) d[y * w + x] = out1[y];
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = d[y * w + x];
+    pass(w);
+    for (let x = 0; x < w; x++) d[y * w + x] = out1[x];
+  }
+  const out = new Uint8Array(w * h);
+  const r2g = g * g;
+  for (let i = 0; i < w * h; i++) if (d[i] <= r2g) out[i] = 1;
+  return out;
+}
+function backUpStill(file2) {
+  const bytes = fs61.readFileSync(file2);
+  const base = file2.replace(/\.png$/i, "");
+  for (let n = 1; n < 1e4; n++) {
+    const cand = n === 1 ? `${base}.before_fill.png` : `${base}.before_fill-${n}.png`;
+    try {
+      fs61.writeFileSync(cand, bytes, { flag: "wx" });
+      return cand;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+    try {
+      if (fs61.readFileSync(cand).equals(bytes)) return cand;
+    } catch {
+    }
+  }
+  throw new Error("too many .before_fill backups beside the still");
+}
+function fillScript(job) {
+  const q = (s) => JSON.stringify(s.split(path57.sep).join("/")).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  return `#target photoshop
+(function () {
+  // A JSON string. A control character (a CR or a TAB in an error text) becomes a space: raw, it breaks the JSON.
+  function str(s) {
+    s = String(s);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === "\\\\" || c === '"') out += "\\\\" + c;
+      else if (s.charCodeAt(i) < 32) out += " ";
+      else out += c;
+    }
+    return '"' + out + '"';
+  }
+  var res = { ok: false, error: "", open: false };
+  var prev = app.displayDialogs;
+  app.displayDialogs = DialogModes.NO;
+  var doc = null, mdoc = null;
+  // The user's own still open in Photoshop (maybe with unsaved work) is left as it is: the fill reaches only the file.
+  try {
+    var still = new File(${q(job.still)}).fsName.toLowerCase();
+    for (var k = 0; k < app.documents.length; k++) {
+      var p = "";
+      try { p = app.documents[k].fullName.fsName.toLowerCase(); } catch (e1) { p = ""; }
+      if (p === still) res.open = true;
+    }
+  } catch (e4) {}
+  if (res.open) {
+    res.error = "the still is open in Photoshop";
+  } else {
+    try {
+      mdoc = app.open(new File(${q(job.mask)}));
+      if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
+      doc = app.open(new File(${q(job.input)}));
+      if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
+      app.activeDocument = doc;
+      doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
+      var d = new ActionDescriptor();
+      d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
+      d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
+      d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
+      d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
+      executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
+      doc.selection.deselect();
+      // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
+      try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
+      var opts = new PNGSaveOptions();
+      opts.compression = 1;
+      doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
+      res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
+    } catch (e) {
+      res = { ok: false, error: String(e) + " (line " + e.line + ")", open: false };
+    }
+  }
+  // Only the copy and the mask, both opened above from the work folder.
+  try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+  try { if (mdoc) mdoc.close(SaveOptions.DONOTSAVECHANGES); } catch (e3) {}
+  app.displayDialogs = prev;
+  var f = new File(${q(job.done)});
+  f.encoding = "UTF-8";
+  f.open("w");
+  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"open_in_photoshop":' + String(res.open === true) + ',"error":' + str(res.error) + "}");
+  f.close();
+})();
+`;
+}
+function run(cmd, args, timeoutMs) {
+  return new Promise((resolve15) => {
+    (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error62, stdout, stderr) => {
+      resolve15({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
+    });
+  });
+}
+async function photoshopThere() {
+  if (process.platform === "win32") {
+    const r = await run("reg", ["query", "HKCR\\Photoshop.Application"], 15e3);
+    return r.code === 0;
+  }
+  if (process.platform === "darwin") {
+    const r = await run("mdfind", ["kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'"], 15e3);
+    return r.out.trim().length > 0;
+  }
+  return false;
+}
+function fsCode(e) {
+  const c = e?.code;
+  return typeof c === "string" ? c : "an error";
+}
+function boxMean2(g, w, h, r) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += g[y * w + Math.min(w - 1, Math.max(0, x + k))];
+      tmp[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x];
+      out[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  return out;
+}
+function grainOf(g, mean3, region) {
+  let n = 0;
+  let sum = 0;
+  for (let i = 0; i < region.length; i++) {
+    if (!region[i]) continue;
+    const d = g[i] - mean3[i];
+    sum += d * d;
+    n++;
+  }
+  return n < FILL_MIN_PIXELS ? null : Math.sqrt(sum / n);
+}
+function measureFill(before, after, hole) {
+  const w = after.width;
+  const h = after.height;
+  if (before.width !== w || before.height !== h || hole.length !== w * h) throw new Error("the still changed size");
+  const gb4 = lumaOf(before);
+  const ga = lumaOf(after);
+  const holePx = countOf(hole);
+  let seamSum = 0;
+  let seamN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      if (x > 0 && !hole[i - 1]) seamSum += Math.abs(ga[i] - ga[i - 1]), seamN++;
+      if (x < w - 1 && !hole[i + 1]) seamSum += Math.abs(ga[i] - ga[i + 1]), seamN++;
+      if (y > 0 && !hole[i - w]) seamSum += Math.abs(ga[i] - ga[i - w]), seamN++;
+      if (y < h - 1 && !hole[i + w]) seamSum += Math.abs(ga[i] - ga[i + w]), seamN++;
+    }
+  }
+  const band = minus(growSelection(hole, w, h, FILL_REF_FAR_PX), growSelection(hole, w, h, FILL_REF_NEAR_PX));
+  let refSum = 0;
+  let refN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!band[i]) continue;
+      if (x < w - 1 && band[i + 1]) refSum += Math.abs(ga[i] - ga[i + 1]), refN++;
+      if (y < h - 1 && band[i + w]) refSum += Math.abs(ga[i] - ga[i + w]), refN++;
+    }
+  }
+  const seam = seamN > 0 ? seamSum / seamN : 0;
+  const ref3 = refN > 0 ? refSum / refN : 0;
+  const ring = minus(growSelection(hole, w, h, FILL_RING_FAR_PX), growSelection(hole, w, h, FILL_RING_NEAR_PX));
+  let colour = null;
+  const ringPx = countOf(ring);
+  if (ringPx >= FILL_MIN_PIXELS && holePx >= FILL_MIN_PIXELS) {
+    const fm = [0, 0, 0];
+    const rm = [0, 0, 0];
+    for (let i = 0; i < hole.length; i++) {
+      for (let c = 0; c < 3; c++) {
+        if (hole[i]) fm[c] += after.data[i * 4 + c];
+        if (ring[i]) rm[c] += after.data[i * 4 + c];
+      }
+    }
+    colour = (Math.abs(fm[0] / holePx - rm[0] / ringPx) + Math.abs(fm[1] / holePx - rm[1] / ringPx) + Math.abs(fm[2] / holePx - rm[2] / ringPx)) / 3;
+  }
+  const mean3 = boxMean2(ga, w, h, 1);
+  let fillRegion = eroded(hole, w, h);
+  if (countOf(fillRegion) < FILL_MIN_PIXELS) fillRegion = hole;
+  let ringRegion = eroded(ring, w, h);
+  if (countOf(ringRegion) < FILL_MIN_PIXELS) ringRegion = ring;
+  const fillGrain = grainOf(ga, mean3, fillRegion);
+  const ringGrain = grainOf(ga, mean3, ringRegion);
+  const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
+  const hb = boxMean2(gb4, w, h, 4);
+  const ha = boxMean2(ga, w, h, 4);
+  let n = 0;
+  let sb = 0;
+  let sa = 0;
+  let changed = 0;
+  for (let i = 0; i < hole.length; i++) {
+    if (!hole[i]) continue;
+    n++;
+    sb += gb4[i] - hb[i];
+    sa += ga[i] - ha[i];
+    const dr = Math.max(Math.abs(after.data[i * 4] - before.data[i * 4]), Math.abs(after.data[i * 4 + 1] - before.data[i * 4 + 1]), Math.abs(after.data[i * 4 + 2] - before.data[i * 4 + 2]));
+    if (dr > FILL_CHANGED_LEVELS) changed++;
+  }
+  let corr = null;
+  if (n >= FILL_MIN_PIXELS) {
+    const mb2 = sb / n;
+    const ma = sa / n;
+    let cov = 0;
+    let vb = 0;
+    let va = 0;
+    for (let i = 0; i < hole.length; i++) {
+      if (!hole[i]) continue;
+      const db = gb4[i] - hb[i] - mb2;
+      const da = ga[i] - ha[i] - ma;
+      cov += db * da;
+      vb += db * db;
+      va += da * da;
+    }
+    if (Math.sqrt(vb / n) >= 1 && va > 0) corr = cov / Math.sqrt(vb * va);
+    else if (Math.sqrt(vb / n) >= 1 && va === 0) corr = 0;
+  }
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    hole_px: holePx,
+    seam_levels: r314(seam),
+    reference_levels: r314(ref3),
+    seam_ratio: r314(seam / Math.max(ref3, FILL_SEAM_REF_FLOOR)),
+    colour_diff_levels: colour === null ? null : r314(colour),
+    fill_grain: fillGrain === null ? null : r314(fillGrain),
+    ring_grain: ringGrain === null ? null : r314(ringGrain),
+    grain_ratio: grainRatio === null ? null : r314(grainRatio),
+    original_correlation: corr === null ? null : r314(corr),
+    changed_share: n > 0 ? r314(changed / n) : 0
+  };
+}
+function fillChecks(m) {
+  const checks = [];
+  const unmeasurable = (check2, summary3) => ({ check: check2, verdict: "not_verified", summary: summary3, not_measurable: true });
+  if (m.hole_px < FILL_MIN_PIXELS) {
+    checks.push(unmeasurable("seam", "The filled region is too small to measure a seam."));
+  } else {
+    const v = m.seam_levels < FILL_SEAM_MIN_LEVELS ? "pass" : m.seam_ratio > FILL_SEAM_FAIL_RATIO ? "fail" : m.seam_ratio > FILL_SEAM_WARN_RATIO ? "warn" : "pass";
+    checks.push({ check: "seam", verdict: v, summary: `The change across the fill's boundary is ${m.seam_levels} levels against ${m.reference_levels} levels between neighbouring pixels just outside it (ratio ${m.seam_ratio}${v === "pass" ? "" : `, limit ${v === "fail" ? FILL_SEAM_FAIL_RATIO : FILL_SEAM_WARN_RATIO}`}).` });
+  }
+  if (m.colour_diff_levels === null) {
+    checks.push(unmeasurable("colour", "There is no ring round the fill to compare its colour with."));
+  } else {
+    const v = m.colour_diff_levels > FILL_COLOUR_FAIL_LEVELS ? "fail" : m.colour_diff_levels > FILL_COLOUR_WARN_LEVELS ? "warn" : "pass";
+    checks.push({ check: "colour", verdict: v, summary: `The fill's mean colour is ${m.colour_diff_levels} levels from the ring round it (warn above ${FILL_COLOUR_WARN_LEVELS}, fail above ${FILL_COLOUR_FAIL_LEVELS}).` });
+  }
+  if (m.grain_ratio === null) {
+    checks.push(unmeasurable("grain", m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure grain."));
+  } else {
+    const g = m.grain_ratio;
+    const v = g < FILL_GRAIN_LOW_FAIL || g > FILL_GRAIN_HIGH_FAIL ? "fail" : g < FILL_GRAIN_LOW_WARN || g > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
+    checks.push({ check: "grain", verdict: v, summary: `The fill's grain is ${g} times the surroundings' (${m.fill_grain} against ${m.ring_grain} levels)${v === "pass" ? "" : g < 1 ? ": too flat for this plate" : ": busier than this plate"}.` });
+  }
+  if (m.changed_share < FILL_MIN_CHANGED_SHARE) {
+    checks.push({ check: "original_remains", verdict: "fail", summary: `Only ${Math.round(m.changed_share * 100)}% of the hole changed: the original object is still there.` });
+  } else if (m.original_correlation === null) {
+    checks.push({ check: "original_remains", verdict: "pass", summary: `${Math.round(m.changed_share * 100)}% of the hole changed; the original had no detail inside it to compare.` });
+  } else {
+    const c = m.original_correlation;
+    const v = c >= FILL_ORIGINAL_FAIL_CORR ? "fail" : c >= FILL_ORIGINAL_WARN_CORR ? "warn" : "pass";
+    checks.push({ check: "original_remains", verdict: v, summary: `The fill's detail matches the original object's by ${c} (fail at ${FILL_ORIGINAL_FAIL_CORR}, warn at ${FILL_ORIGINAL_WARN_CORR}); ${Math.round(m.changed_share * 100)}% of the hole changed${v === "pass" ? "" : ": the object is still mostly in place"}.` });
+  }
+  return checks;
+}
+function fillPicture(m, proofPath) {
+  const checks = fillChecks(m);
+  return { verdict: overallVerdict(checks), checks, ...proofPath ? { proof_path: proofPath } : {} };
+}
+function writeFillProof(before, after, hole, outPath) {
+  const w = after.width;
+  const h = after.height;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!hole[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) {
+    x0 = 0;
+    y0 = 0;
+    x1 = w - 1;
+    y1 = h - 1;
+  }
+  const margin = Math.max(24, Math.round(0.5 * Math.max(x1 - x0 + 1, y1 - y0 + 1)));
+  const cx0 = Math.max(0, x0 - margin);
+  const cy0 = Math.max(0, y0 - margin);
+  const cx1 = Math.min(w, x1 + 1 + margin);
+  const cy1 = Math.min(h, y1 + 1 + margin);
+  const cw = cx1 - cx0;
+  const ch = cy1 - cy0;
+  const outlined = new import_pngjs6.PNG({ width: w, height: h });
+  Buffer.from(after.data.buffer, after.data.byteOffset, w * h * 4).copy(outlined.data);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !hole[i - 1] || !hole[i + 1] || !hole[i - w] || !hole[i + w];
+      if (edge) outlined.data.set([255, 0, 255, 255], i * 4);
+    }
+  }
+  const TILE = 330;
+  const tiles = [before, after, outlined].map((img) => {
+    const crop = cropImage(img, cx0, cy0, cw, ch);
+    const up = Math.min(4, Math.floor(TILE / Math.max(cw, ch)));
+    if (up >= 2) return scaleNearest(crop, cw * up, ch * up);
+    const k = Math.min(1, TILE / Math.max(cw, ch));
+    return resizeArea(crop, Math.max(1, Math.round(cw * k)), Math.max(1, Math.round(ch * k)));
+  });
+  const gap = 6;
+  const label2 = 14;
+  const tw = tiles[0].width;
+  const th = tiles[0].height;
+  const sheet = createCanvas(tw * 3 + gap * 4, th + label2 + gap * 2, [24, 24, 24, 255]);
+  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+  tiles.forEach((t, i) => {
+    blit(sheet, t, gap + i * (tw + gap), gap + label2);
+    drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);
+  });
+  fs61.writeFileSync(outPath, encodePng(sheet));
+  return outPath;
+}
+function measuredFill(result, before, file2, mask, px, backup) {
+  let picture;
+  try {
+    const after = import_pngjs6.PNG.sync.read(fs61.readFileSync(file2));
+    const hole = holeOf(mask);
+    const measure2 = measureFill(before, after, hole);
+    let proof;
+    try {
+      proof = writeFillProof(before, after, hole, `${file2.replace(/\.png$/i, "")}.fill_check.png`);
+    } catch {
+      proof = void 0;
+    }
+    picture = fillPicture(measure2, proof);
+    result.fill_measure = measure2;
+  } catch (e) {
+    picture = { verdict: "not_verified", checks: [{ check: "fill_measure", verdict: "not_verified", summary: `The filled still could not be measured: ${e instanceof Error ? e.message : String(e)}` }] };
+  }
+  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
+  const head3 = `Photoshop's Content-Aware Fill (not Generative Fill) filled ${px} px of the still`;
+  const report2 = picture.verdict === "pass" ? `${head3}; measured on the still: no visible seam, the fill's colour and grain match the surroundings and the original object's detail is gone from the hole. Look at the proof image before calling the removal done.` : picture.verdict === "warn" ? `${head3}; the measurement found a warning: ${first ? first.summary : "see picture.checks"} Look at the proof image.` : `${head3}, but the measurement did not pass: ${first ? first.summary : "see picture.checks"} The original is kept at ${backup}; do not report the removal as done.`;
+  const out = withPicture(result, picture, report2);
+  if (out.ok === false) out.message = `The still was filled (Photoshop's Content-Aware Fill) and its original is kept at ${backup}, but the measurement of the fill did not pass. Do not report the removal as done: tell the user what report_to_user says, then fill again with other polygons or paint the still, or stop.`;
+  const part2 = proofImagePart(picture.proof_path);
+  return attachImages(out, part2 ? [part2] : []);
+}
+async function photoshopFill(_ctx, args) {
+  const file2 = path57.resolve(args.file);
+  if (!fs61.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
+  if (path57.extname(file2).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
+  if (!await photoshopThere()) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
+  const png = import_pngjs6.PNG.sync.read(fs61.readFileSync(file2));
+  const { mask, px } = fillMask(png, args);
+  if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
+  const work = fs61.mkdtempSync(path57.join(os5.tmpdir(), "chroma-psfill-"));
+  try {
+    const maskPath = path57.join(work, "mask.png");
+    const mpng = new import_pngjs6.PNG({ width: png.width, height: png.height });
+    for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
+    fs61.writeFileSync(maskPath, import_pngjs6.PNG.sync.write(mpng));
+    const inputPath = path57.join(work, "still.png");
+    fs61.copyFileSync(file2, inputPath);
+    const outPath = path57.join(work, "filled.png");
+    const donePath = path57.join(work, "done.json");
+    const jsxPath = path57.join(work, "fill.jsx");
+    fs61.writeFileSync(jsxPath, fillScript({ still: file2, input: inputPath, mask: maskPath, output: outPath, done: donePath }), "utf8");
+    const t0 = Date.now();
+    const timeoutMs = args.timeout_seconds * 1e3;
+    let ran;
+    if (process.platform === "win32") {
+      const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
+      ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
+    } else {
+      ran = await run(
+        "osascript",
+        [
+          "-e",
+          `with timeout of ${Math.ceil(args.timeout_seconds)} seconds`,
+          "-e",
+          `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`,
+          "-e",
+          "end timeout"
+        ],
+        timeoutMs
+      );
+    }
+    const seconds = r212((Date.now() - t0) / 1e3);
+    let done = null;
+    try {
+      done = JSON.parse(fs61.readFileSync(donePath, "utf8"));
+    } catch {
+      done = null;
+    }
+    if (done?.open_in_photoshop === true) {
+      return {
+        ok: false,
+        error: "still_open_in_photoshop",
+        message: `The still is open in Photoshop (${path57.basename(file2)}), maybe with unsaved work, so it was left alone: ask the user to save it there if it has changes the fill should keep, close it, then call again. Nothing was changed.`,
+        seconds
+      };
+    }
+    if (!done || !done.ok || !fs61.existsSync(outPath)) {
+      return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
+    }
+    let backup;
+    try {
+      backup = backUpStill(file2);
+    } catch (e) {
+      return {
+        ok: false,
+        error: "backup_failed",
+        message: `Photoshop filled the copy, but the original could not be kept beside the still (${fsCode(e)}), so the still was NOT replaced: it is as it was, and no backup was made. Photoshop's result was removed with its work folder. Call again once the still's folder is writable.`,
+        seconds
+      };
+    }
+    const incoming = `${file2}.chroma-fill-tmp`;
+    try {
+      fs61.copyFileSync(outPath, incoming);
+      fs61.renameSync(incoming, file2);
+    } catch (e) {
+      try {
+        fs61.rmSync(incoming, { force: true });
+      } catch {
+      }
+      return {
+        ok: false,
+        error: "write_failed",
+        message: `Photoshop filled the copy, but the filled still could not be put in place (${fsCode(e)}), so the still was NOT replaced: it is as it was. Its original is also kept at ${backup}. Photoshop's result was removed with its work folder. Call again.`,
+        backup,
+        seconds
+      };
+    }
+    const result = {
+      ok: true,
+      file: file2,
+      backup,
+      fill_kind: FILL_KIND,
+      filled_px: px,
+      selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
+      photoshop: done.version ?? null,
+      seconds,
+      undo: { backup_file: backup },
+      next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
+    };
+    return measuredFill(result, png, file2, mask, px, backup);
+  } finally {
+    try {
+      fs61.rmSync(work, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+var import_node_child_process3, fs61, os5, path57, import_pngjs6, r212, Point2, AePhotoshopFillSchema, FILL_RING_NEAR_PX, FILL_RING_FAR_PX, FILL_REF_NEAR_PX, FILL_REF_FAR_PX, FILL_SEAM_WARN_RATIO, FILL_SEAM_FAIL_RATIO, FILL_SEAM_REF_FLOOR, FILL_SEAM_MIN_LEVELS, FILL_COLOUR_WARN_LEVELS, FILL_COLOUR_FAIL_LEVELS, FILL_GRAIN_LOW_WARN, FILL_GRAIN_LOW_FAIL, FILL_GRAIN_HIGH_WARN, FILL_GRAIN_HIGH_FAIL, FILL_GRAIN_MIN_RING_LEVELS, FILL_ORIGINAL_FAIL_CORR, FILL_ORIGINAL_WARN_CORR, FILL_MIN_CHANGED_SHARE, FILL_CHANGED_LEVELS, FILL_MIN_PIXELS, lumaOf, countOf, minus, invert, eroded, holeOf, FILL_KIND, photoshopTools;
+var init_photoshop = __esm({
+  "src/tools/ext/photoshop.ts"() {
+    "use strict";
+    import_node_child_process3 = require("node:child_process");
+    fs61 = __toESM(require("node:fs"), 1);
+    os5 = __toESM(require("node:os"), 1);
+    path57 = __toESM(require("node:path"), 1);
+    import_pngjs6 = __toESM(require_png(), 1);
+    init_zod();
+    init_picture_verdict();
+    init_proof_image();
+    init_win_exe();
+    init_png_utils();
+    init_region_math();
+    init_screenfg_math();
+    r212 = (v) => Math.round(v * 100) / 100;
+    Point2 = external_exports.array(external_exports.number().finite()).length(2);
+    AePhotoshopFillSchema = external_exports.object({
+      file: external_exports.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken)."),
+      polygons: external_exports.array(external_exports.array(Point2).min(3)).min(1).max(20).describe("Where to fill, in the still's own px (a comp-sized still: comp px at its frame). Their union is the selection, unless colour narrows it."),
+      colour: external_exports.object({
+        rgb: external_exports.array(external_exports.number().min(0).max(255)).length(3).describe("The colour to take out, 0-255 (a neon's lit tube, a logo)."),
+        hue_deg: external_exports.number().min(1).max(90).default(25).describe("How far in hue a pixel may be and still be that colour. Default 25."),
+        min_saturation: external_exports.number().min(0).max(1).default(0.25).describe("The least saturation (HSV) such a pixel has. Default 0.25.")
+      }).optional().describe("Only the pixels of this colour inside the polygons are filled (grown by grow_px to take their glow and edge), so the surface round them is kept for Photoshop to sample from."),
+      grow_px: external_exports.number().min(0).max(60).default(4).describe("How far the selection grows, px: a lit tube's glow on the board round it, an antialiased edge. Default 4."),
+      user_confirmed: external_exports.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
+      timeout_seconds: external_exports.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240.")
+    });
+    FILL_RING_NEAR_PX = 3;
+    FILL_RING_FAR_PX = 16;
+    FILL_REF_NEAR_PX = 4;
+    FILL_REF_FAR_PX = 10;
+    FILL_SEAM_WARN_RATIO = 1.8;
+    FILL_SEAM_FAIL_RATIO = 3.5;
+    FILL_SEAM_REF_FLOOR = 1.5;
+    FILL_SEAM_MIN_LEVELS = 4;
+    FILL_COLOUR_WARN_LEVELS = 12;
+    FILL_COLOUR_FAIL_LEVELS = 28;
+    FILL_GRAIN_LOW_WARN = 0.6;
+    FILL_GRAIN_LOW_FAIL = 0.35;
+    FILL_GRAIN_HIGH_WARN = 1.8;
+    FILL_GRAIN_HIGH_FAIL = 3;
+    FILL_GRAIN_MIN_RING_LEVELS = 1;
+    FILL_ORIGINAL_FAIL_CORR = 0.85;
+    FILL_ORIGINAL_WARN_CORR = 0.6;
+    FILL_MIN_CHANGED_SHARE = 0.2;
+    FILL_CHANGED_LEVELS = 3;
+    FILL_MIN_PIXELS = 16;
+    lumaOf = (img) => {
+      const n = img.width * img.height;
+      const g = new Float32Array(n);
+      for (let i = 0; i < n; i++) g[i] = 0.2126 * img.data[i * 4] + 0.7152 * img.data[i * 4 + 1] + 0.0722 * img.data[i * 4 + 2];
+      return g;
+    };
+    countOf = (m) => {
+      let n = 0;
+      for (let i = 0; i < m.length; i++) if (m[i]) n++;
+      return n;
+    };
+    minus = (a, b) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) if (a[i] && !b[i]) o[i] = 1;
+      return o;
+    };
+    invert = (a) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) o[i] = a[i] ? 0 : 1;
+      return o;
+    };
+    eroded = (region, w, h) => minus(region, growSelection(invert(region), w, h, 1));
+    holeOf = (mask) => {
+      const o = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) if (mask[i]) o[i] = 1;
+      return o;
+    };
+    FILL_KIND = "content_aware";
+    photoshopTools = [
+      {
+        name: "ae_photoshop_fill",
+        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). The result says fill_kind: \"content_aware\". After the fill comes back it is measured on the returned still, in Node: the seam along the hole's boundary against the plate's own pixel-to-pixel change just outside it, the fill's mean colour and grain against a ring round it, and how much of the original object's detail is still inside the hole. The answer carries `picture` (verdict, checks, proof_path) and `report_to_user`, and the proof (before, after, after with the hole outlined) is also returned as an image; a failed or unverified measurement gives ok:false, code picture_check_failed with the filled still kept and its original at `backup` (undo.backup_file): do not report the removal as done. A pass means the numbers were fine, not that it looks right: look at the proof. The limits are first guesses. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+        schema: AePhotoshopFillSchema,
+        handler: async (args, ctx) => photoshopFill(ctx, args)
+      }
+    ];
+  }
+});
+
 // src/tools/ext/inpaint.ts
 function regionPolygon(r) {
   let spec;
@@ -82483,8 +84638,8 @@ function safeName(name) {
   return (s || "plate").slice(0, 60);
 }
 function uniquePath(dir, stem2, ext2) {
-  let target = path57.join(dir, `${stem2}${ext2}`);
-  for (let n = 2; fs61.existsSync(target); n++) target = path57.join(dir, `${stem2}_${n}${ext2}`);
+  let target = path58.join(dir, `${stem2}${ext2}`);
+  for (let n = 2; fs62.existsSync(target); n++) target = path58.join(dir, `${stem2}_${n}${ext2}`);
   return target;
 }
 function planSamples3(o) {
@@ -82519,7 +84674,7 @@ async function queued5(ctx, label2, opId, fn) {
   }
 }
 function toPng(img) {
-  const png = new import_pngjs6.PNG({ width: img.width, height: img.height });
+  const png = new import_pngjs7.PNG({ width: img.width, height: img.height });
   Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength).copy(png.data);
   return png;
 }
@@ -82621,7 +84776,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
   const lastTime = Math.max(0, comp.duration - comp.frame_duration);
   const holeCheck = prepareHole(comp.width, comp.height, comp, polys, args.grow_px, 2, 24);
   if (holeCheck.share > MAX_HOLE_SHARE) {
-    return { refused: refuse("refused", `The hole covers ${r212(holeCheck.share * 100)}% of the frame; the limit is ${MAX_HOLE_SHARE * 100}%. Fill it in parts.`) };
+    return { refused: refuse("refused", `The hole covers ${r213(holeCheck.share * 100)}% of the frame; the limit is ${MAX_HOLE_SHARE * 100}%. Fill it in parts.`) };
   }
   let track = null;
   let refTime = args.ref_time;
@@ -82695,7 +84850,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
     budget.spend();
     const png = decodePngFile(snapped.path);
     try {
-      fs61.rmSync(snapped.path, { force: true });
+      fs62.rmSync(snapped.path, { force: true });
     } catch {
     }
     await yieldLoop5();
@@ -82767,15 +84922,15 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
   }
   const finish2 = async () => {
     const fill = await fillFromGathered(fillInput, gathered);
-    fs61.mkdirSync(folder, { recursive: true });
+    fs62.mkdirSync(folder, { recursive: true });
     const stem2 = `${safeName(plate.name)}_f${frame}_inpaint`;
     const pngPath = uniquePath(folder, stem2, ".png");
-    fs61.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
+    fs62.writeFileSync(pngPath, encodePng(toPng(fill.image)), { flag: "wx" });
     let previewPath = null;
     if (args.preview) {
       try {
         previewPath = uniquePath(folder, `${stem2}_preview`, ".png");
-        fs61.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
+        fs62.writeFileSync(previewPath, encodePng(previewSheet(fill)), { flag: "wx" });
       } catch (err) {
         previewPath = null;
         notes.push(`The preview could not be written: ${errMessage9(err)}`);
@@ -82801,18 +84956,18 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
       let rest;
       if (args.method === "temporal") rest = "The hole is left unfilled (method temporal): use method auto for a spatial fill.";
       else if (noTemporal) rest = "Everything is spatial. Keep the hole small and thin, or use the patch fill.";
-      else rest = `${r212(s.spatial_share * 100)}% of the hole goes to the spatial fill, so keep the hole small and thin, or use the patch fill.`;
+      else rest = `${r213(s.spatial_share * 100)}% of the hole goes to the spatial fill, so keep the hole small and thin, or use the patch fill.`;
       if (noTemporal) {
         notes.push(
           "No hole pixel was filled from the sampled frames: either none showed the background there (a static object on a locked-off or purely panning shot is never revealed)" + (args.object_moves ? "" : `, or the samples looked like the object (${grainHint})`) + `. ${rest}`
         );
       } else {
         notes.push(
-          `${r212(s.unrevealed_share * 100)}% of the hole was judged to be the object in the sampled frames and got no background from them: either the background is never revealed there, or the samples looked like the object (${grainHint}). ${rest}`
+          `${r213(s.unrevealed_share * 100)}% of the hole was judged to be the object in the sampled frames and got no background from them: either the background is never revealed there, or the samples looked like the object (${grainHint}). ${rest}`
         );
       }
     }
-    if (s.unfilled_share > 0) notes.push(`${r212(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
+    if (s.unfilled_share > 0) notes.push(`${r213(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
     notes.push(...fill.notes);
     const report2 = {
       png_path: pngPath,
@@ -82853,7 +85008,7 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
       confidence_legend: "green temporal, red low-confidence temporal, yellow spatial, magenta unfilled",
       notes
     };
-    return { pngPath, frame, report: report2, placement, placementWhy, stillSize: [fill.image.width, fill.image.height] };
+    return { pngPath, frame, report: report2, placement, placementWhy, stillSize: [fill.image.width, fill.image.height], fillChecks: measureInpaintFill(fill) };
   };
   return { finish: finish2 };
 }
@@ -82893,7 +85048,16 @@ function inpaintMismatches(beforeRaw, afterRaw, written, placed, want) {
   }
   return m;
 }
-function inpaintPicture(lowConfidenceShare, previewPath) {
+function measureInpaintFill(res) {
+  try {
+    const hole = new Uint8Array(res.classes.length);
+    for (let i = 0; i < hole.length; i++) if (res.classes[i] !== CLS.OUTSIDE) hole[i] = 1;
+    return fillChecks(measureFill(res.refCrop, res.fillCrop, hole));
+  } catch (err) {
+    return [{ check: "fill_measure", verdict: "not_verified", summary: `The fill could not be measured against its surroundings: ${errMessage9(err)}`, not_measurable: true }];
+  }
+}
+function inpaintPicture(lowConfidenceShare, previewPath, measured = []) {
   const pct3 = Math.round(lowConfidenceShare * 1e3) / 10;
   const v = lowConfidenceShare > INPAINT_LOW_CONFIDENCE_FAIL ? "fail" : lowConfidenceShare > INPAINT_LOW_CONFIDENCE_WARN ? "warn" : "pass";
   const check2 = {
@@ -82901,25 +85065,27 @@ function inpaintPicture(lowConfidenceShare, previewPath) {
     verdict: v,
     summary: v === "pass" ? `${pct3}% of the hole is temporal but low confidence (warn above ${INPAINT_LOW_CONFIDENCE_WARN * 100}%).` : `${pct3}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track (${v === "fail" ? "fail" : "warn"} above ${(v === "fail" ? INPAINT_LOW_CONFIDENCE_FAIL : INPAINT_LOW_CONFIDENCE_WARN) * 100}%). Check the track or shrink the range.`
   };
-  return { verdict: v, checks: [check2], ...previewPath ? { proof_path: previewPath } : {} };
+  const checks = [check2, ...measured];
+  return { verdict: overallVerdict(checks), checks, ...previewPath ? { proof_path: previewPath } : {} };
 }
 function withInpaintPicture(result, built2) {
   const filled = built2.report.filled;
   const preview = typeof built2.report.preview_path === "string" ? built2.report.preview_path : null;
-  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview);
-  const c = picture.checks[0];
-  const report2 = picture.verdict === "pass" ? "The clean plate was made in Node (not Generative Fill) and imported; the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done." : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.summary} Do not report the removal as done without looking at the preview.`;
+  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview, built2.fillChecks ?? []);
+  const worst = (v) => picture.checks.find((x) => x.verdict === v && x.not_measurable !== true);
+  const c = worst("fail") ?? worst("warn") ?? worst("not_verified") ?? picture.checks[0];
+  const report2 = picture.verdict === "pass" ? "The clean plate was made in Node (not Generative Fill) and imported; the fill's seam, colour and grain match its surroundings and the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done." : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.check}: ${c.summary} Do not report the removal as done without looking at the preview.`;
   const out = withPicture(result, picture, report2);
   const part2 = proofImagePart(picture.proof_path);
   return attachImages(out, part2 ? [part2] : []);
 }
-var fs61, path57, import_pngjs6, PlaceSchema, AeInpaintPlateSchema, r212, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, inpaintTools;
+var fs62, path58, import_pngjs7, PlaceSchema, AeInpaintPlateSchema, r213, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, inpaintTools;
 var init_inpaint = __esm({
   "src/tools/ext/inpaint.ts"() {
     "use strict";
-    fs61 = __toESM(require("node:fs"), 1);
-    path57 = __toESM(require("node:path"), 1);
-    import_pngjs6 = __toESM(require_png(), 1);
+    fs62 = __toESM(require("node:fs"), 1);
+    path58 = __toESM(require("node:path"), 1);
+    import_pngjs7 = __toESM(require_png(), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -82935,6 +85101,7 @@ var init_inpaint = __esm({
     init_planar();
     init_png_utils();
     init_region_math();
+    init_photoshop();
     init_session();
     init_write_runner();
     PlaceSchema = external_exports.object({
@@ -82973,7 +85140,7 @@ var init_inpaint = __esm({
       preview: external_exports.boolean().default(true).describe("Write a preview PNG next to the still: the reference crop, the fill, and the confidence map (green temporal, yellow spatial, red low-confidence temporal, magenta unfilled). Default true."),
       expect: ExpectSchema
     });
-    r212 = (v) => Math.round(v * 100) / 100;
+    r213 = (v) => Math.round(v * 100) / 100;
     errMessage9 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop5 = () => new Promise((r) => setImmediate(r));
     refuse = (code, message) => ({ ok: false, error: code, message });
@@ -82990,7 +85157,7 @@ var init_inpaint = __esm({
     inpaintTools = [
       {
         name: "ae_inpaint_plate",
-        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The low-confidence share is also a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
+        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The fill is also measured against its surroundings (seam, colour, grain, and whether the original object is still there: the same checks and limits as ae_photoshop_fill), so a purely spatial fill, which has no low-confidence pixels, is judged too. The low-confidence share is a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
         schema: AeInpaintPlateSchema,
         handler: async (args, ctx) => {
           ctx.quarantine.assertClear();
@@ -84225,8 +86392,8 @@ function decimateKeys2(times, series, tols) {
   return [...keep].sort((x, y) => x - y);
 }
 function levelsFromGainOffset(gain, offset) {
-  const g0 = clamp4(gain, 0.05, 20);
-  const o0 = clamp4(offset, -1, 1);
+  const g0 = clamp5(gain, 0.05, 20);
+  const o0 = clamp5(offset, -1, 1);
   let clamped = g0 !== gain || o0 !== offset;
   const g = g0;
   const o = o0;
@@ -84248,13 +86415,13 @@ function levelsFromGainOffset(gain, offset) {
   }
   if (inWhite - inBlack < 1e-4) {
     clamped = true;
-    return { inBlack: 0, inWhite: 1, outBlack: clamp4(o, 0, 1), outWhite: clamp4(o, 0, 1), clamped };
+    return { inBlack: 0, inWhite: 1, outBlack: clamp5(o, 0, 1), outWhite: clamp5(o, 0, 1), clamped };
   }
   return { inBlack, inWhite, outBlack, outWhite: Math.min(1, outWhite), clamped };
 }
 function exposureFromGainOffset(gain, offset) {
-  const g = clamp4(gain, 0.05, 20);
-  const o = clamp4(offset, -1, 1);
+  const g = clamp5(gain, 0.05, 20);
+  const o = clamp5(offset, -1, 1);
   return { exposure: Math.log2(g), offset: o, clamped: g !== gain || o !== offset };
 }
 function exposureLinearFromGainOffset(gain, offset) {
@@ -84351,7 +86518,7 @@ function insideKeyOf(ref3, set3) {
   }
   if (best) return best;
   const lum2 = [];
-  for (const k of set3.idx) lum2.push(lumaOf(ref3.data[k * 4], ref3.data[k * 4 + 1], ref3.data[k * 4 + 2]));
+  for (const k of set3.idx) lum2.push(lumaOf2(ref3.data[k * 4], ref3.data[k * 4 + 1], ref3.data[k * 4 + 2]));
   if (lum2.length < 30) return null;
   lum2.sort((p, q) => p - q);
   const level = lum2[Math.floor(lum2.length * (1 - FACE_SHARE))];
@@ -84383,13 +86550,13 @@ function fitInside(ref3, frame, set3, H, scale, key, o) {
     const g0 = ref3.data[k * 4 + 1];
     const b0 = ref3.data[k * 4 + 2];
     if (!face && excessIn(r0, g0, b0, dom) < 0.5 * key.excess) continue;
-    const l0 = lumaOf(r0, g0, b0);
+    const l0 = lumaOf2(r0, g0, b0);
     if (l0 < 8 || l0 > 250) continue;
     if (face && l0 < (key.level ?? 0)) continue;
     const r15 = w[k * 4];
     const g1 = w[k * 4 + 1];
     const b1 = w[k * 4 + 2];
-    const l1 = lumaOf(r15, g1, b1);
+    const l1 = lumaOf2(r15, g1, b1);
     if (!face) {
       if (l1 < 4 || excessIn(r15, g1, b1, dom) * l0 < 0.5 * excessIn(r0, g0, b0, dom) * l1) continue;
     }
@@ -84415,9 +86582,9 @@ function insideRatio(refImg, img, set3, H, scale) {
   const w = warped.img.data;
   for (const k of set3.idx) {
     if (!warped.valid[k]) continue;
-    const l0 = lumaOf(refImg.data[k * 4], refImg.data[k * 4 + 1], refImg.data[k * 4 + 2]);
+    const l0 = lumaOf2(refImg.data[k * 4], refImg.data[k * 4 + 1], refImg.data[k * 4 + 2]);
     if (l0 < 8 || l0 > 250) continue;
-    ratios.push(lumaOf(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
+    ratios.push(lumaOf2(w[k * 4], w[k * 4 + 1], w[k * 4 + 2]) / l0);
   }
   if (ratios.length < 30) return null;
   ratios.sort((a, b) => a - b);
@@ -84535,25 +86702,25 @@ function alongCurve(x, xs, ys) {
   return ys[ys.length - 1];
 }
 function grainToneFactor(gray) {
-  return clamp4(1 + 1.98 * (0.5 - clamp4(gray, 0, 1)), 0.1, 2);
+  return clamp5(1 + 1.98 * (0.5 - clamp5(gray, 0, 1)), 0.1, 2);
 }
 function grainIntensityFor(sigma, size = 1, gray = 0.5) {
   const per = alongCurve(size, ADD_GRAIN_CURVE.map((c) => c.size), ADD_GRAIN_CURVE.map((c) => c.sigmaPerIntensity)) * grainToneFactor(gray);
-  return r49(clamp4(sigma / per, 0.02, 10));
+  return r49(clamp5(sigma / per, 0.02, 10));
 }
 function grainSizeFor(lag1) {
   if (lag1 === null || !Number.isFinite(lag1)) return null;
   return r311(alongCurve(lag1, ADD_GRAIN_CURVE.map((c) => c.lag1), ADD_GRAIN_CURVE.map((c) => c.size)));
 }
 function nextGrainIntensity(current, measured, target) {
-  const ratio = measured > 1e-3 ? clamp4(target / measured, 0.25, 4) : 4;
-  return r49(clamp4(current * ratio, 0.01, 20));
+  const ratio = measured > 1e-3 ? clamp5(target / measured, 0.25, 4) : 4;
+  return r49(clamp5(current * ratio, 0.01, 20));
 }
 function blurLengthPx(speedPxPerFrame, shutterAngle) {
   return speedPxPerFrame * (shutterAngle / 360);
 }
 function featherFor(score, seamMax, currentFeather, currentExpansion, maxFeather) {
-  const feather = clamp4(Math.ceil(Math.max(currentFeather, 0) + (score - seamMax) * 4 + 1), 1, maxFeather);
+  const feather = clamp5(Math.ceil(Math.max(currentFeather, 0) + (score - seamMax) * 4 + 1), 1, maxFeather);
   return { feather, expansion: Math.max(currentExpansion, feather / 2) };
 }
 function hAt(track, t) {
@@ -84633,7 +86800,7 @@ function makeSnap(ctx, opId, toolName, framesDir, budget, pick6) {
     try {
       return decodePngFile(s.path);
     } finally {
-      fs62.rmSync(s.path, { force: true });
+      fs63.rmSync(s.path, { force: true });
     }
   };
 }
@@ -84674,7 +86841,7 @@ async function runPlate(ctx, spec) {
     const checkpoint = await autoCheckpoint(ctx, guard, spec.toolName);
     const note = { opId, toolName: spec.toolName, label: spec.label, expect, checkpoint: checkpoint?.path ?? null };
     const sessionFields = await noteBeforeWrite(ctx, note);
-    fs62.mkdirSync(framesDir, { recursive: true });
+    fs63.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget({ maxRenders: spec.maxRenders, maxSeconds: spec.maxSeconds });
     let bodyError = null;
     let value = null;
@@ -84744,7 +86911,7 @@ async function compLease(ctx, toolName, label2, compId, budgetOpts, fn) {
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
   return queued7(ctx, label2, opId, async () => {
-    fs62.mkdirSync(framesDir, { recursive: true });
+    fs63.mkdirSync(framesDir, { recursive: true });
     const budget = createRenderBudget(budgetOpts);
     const snap = makeSnap(ctx, opId, toolName, framesDir, budget, () => compId);
     return fn((time3) => snap("comp", time3), opId);
@@ -84778,25 +86945,25 @@ function regionPolygon2(region) {
   return regionToPolygon(region);
 }
 function writePng(framesDir, tag, compId, png) {
-  fs62.mkdirSync(framesDir, { recursive: true });
-  const file2 = path58.join(framesDir, `${tag}_c${compId}_${crypto20.randomBytes(4).toString("hex")}.png`);
-  fs62.writeFileSync(file2, encodePng(png));
+  fs63.mkdirSync(framesDir, { recursive: true });
+  const file2 = path59.join(framesDir, `${tag}_c${compId}_${crypto20.randomBytes(4).toString("hex")}.png`);
+  fs63.writeFileSync(file2, encodePng(png));
   return file2;
 }
 function stateDir() {
-  return path58.join(path58.dirname(defaultFramesDir()), "patchfit");
+  return path59.join(path59.dirname(defaultFramesDir()), "patchfit");
 }
 function saveState(id, state) {
   if (!STATE_ID.test(id)) throw new Error(`Bad continue id "${id}"`);
   const dir = stateDir();
-  fs62.mkdirSync(dir, { recursive: true });
-  const file2 = path58.join(dir, `${id}.json`);
+  fs63.mkdirSync(dir, { recursive: true });
+  const file2 = path59.join(dir, `${id}.json`);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs62.writeFileSync(tmp, JSON.stringify(state));
-  fs62.renameSync(tmp, file2);
+  fs63.writeFileSync(tmp, JSON.stringify(state));
+  fs63.renameSync(tmp, file2);
   try {
-    const entries2 = fs62.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs62.statSync(path58.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(KEEP_STATES)) fs62.rmSync(path58.join(dir, old.n), { force: true });
+    const entries2 = fs63.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => ({ n, t: fs63.statSync(path59.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(KEEP_STATES)) fs63.rmSync(path59.join(dir, old.n), { force: true });
   } catch {
   }
   return file2;
@@ -84804,7 +86971,7 @@ function saveState(id, state) {
 function loadState(id) {
   if (!STATE_ID.test(id)) return null;
   try {
-    return JSON.parse(fs62.readFileSync(path58.join(stateDir(), `${id}.json`), "utf8"));
+    return JSON.parse(fs63.readFileSync(path59.join(stateDir(), `${id}.json`), "utf8"));
   } catch {
     return null;
   }
@@ -85194,7 +87361,7 @@ async function finishColor(ctx, args, run2, body, tail, o) {
   const unmeasured = st.times.map((t, i) => ({ t, f: st.fits[i] })).filter((x) => !x.f || !x.f.ok);
   const inside = st.measure === "inside";
   const ik = body.insideKey;
-  const insideKeyField = ik ? { inside_key: ik.dom === 0 ? { reading: "face", level: r213(ik.level ?? 0), share: ik.share ?? null } : { reading: "key", colour: ik.dom === 1 ? "green" : "blue", excess: r213(ik.excess), share: ik.share === void 0 ? null : r311(ik.share) } } : {};
+  const insideKeyField = ik ? { inside_key: ik.dom === 0 ? { reading: "face", level: r214(ik.level ?? 0), share: ik.share ?? null } : { reading: "key", colour: ik.dom === 1 ? "green" : "blue", excess: r214(ik.excess), share: ik.share === void 0 ? null : r311(ik.share) } } : {};
   if (!curves) {
     return {
       ...header,
@@ -85206,7 +87373,7 @@ async function finishColor(ctx, args, run2, body, tail, o) {
       unmeasured: evenly(unmeasured.map((x) => ({ time: r49(x.t), reason: x.f?.reason ?? "not measured" })), 50).items
     };
   }
-  if (ik && ik.dom === 0) notes.push(`measure 'inside': no green or blue key colour covers a fifth of the region at ref_time, so its brightest ${Math.round(FACE_SHARE * 100)}% (luma ${r213(ik.level ?? 0)} and up) was read as the surface's own face. If the region is a key screen's box, give its corners.`);
+  if (ik && ik.dom === 0) notes.push(`measure 'inside': no green or blue key colour covers a fifth of the region at ref_time, so its brightest ${Math.round(FACE_SHARE * 100)}% (luma ${r214(ik.level ?? 0)} and up) was read as the surface's own face. If the region is a key screen's box, give its corners.`);
   const clippedTimes = st.times.filter((_, i) => st.fits[i]?.ok && st.fits[i]?.clipped);
   if (clippedTimes.length) notes.push(`The surface clips at ${clippedTimes.length} frame(s) (${evenly(clippedTimes.map(r49), 12).items.join(", ")} s): every pixel read there is at the top of the frame's range, so the gain there is the most the frame can show (a lower bound), and the insert may stay too dark.`);
   const mode = o.effectMode;
@@ -85517,7 +87684,7 @@ async function grainHandler(args, ctx) {
     ...tail
   };
   if (ringSigma < args.min_sigma) {
-    notes.push(`The plate is clean: its grain sigma is ${r213(ringSigma)} of 255, under min_sigma ${args.min_sigma}, so no grain was added.`);
+    notes.push(`The plate is clean: its grain sigma is ${r214(ringSigma)} of 255, under min_sigma ${args.min_sigma}, so no grain was added.`);
     return { ...header, grain_added: false, notes };
   }
   if (patchSigma > ringSigma * 1.3 && args.degrain === "none") {
@@ -85673,7 +87840,7 @@ async function grainHandler(args, ctx) {
   if (tuneFailure) notes.push(tuneFailure);
   if (!converged && rounds.length > 0) notes.push(`The patch's ${tuneTemporal ? "temporal (moving) grain" : "sigma"} did not reach the plate's within ${args.tolerance * 100}% in ${args.rounds} tuning round(s); run again with a start intensity, or raise rounds.`);
   if (tuneTemporal && sigmaMean(patchNow) > ringSigma * 1.3) {
-    notes.push(`The patch's total spatial grain (sigma ${r213(sigmaMean(patchNow))}) is above the plate's (${r213(ringSigma)}) because its own frozen grain stays under the new moving grain. Run again with degrain 'median' or 'remove_grain' to remove the excess.`);
+    notes.push(`The patch's total spatial grain (sigma ${r214(sigmaMean(patchNow))}) is above the plate's (${r214(ringSigma)}) because its own frozen grain stays under the new moving grain. Run again with degrain 'median' or 'remove_grain' to remove the excess.`);
   }
   const previewPath = preview(compAfter);
   return {
@@ -85892,13 +88059,13 @@ async function finishHandler(args, ctx) {
       patch_edge_sigma_px: body.patchSpread.sigma === null ? null : r311(body.patchSpread.sigma),
       patch_edges: body.patchSpread.edges,
       ring_edge_sigma_px: body.ringSpread.map((x) => ({ time: r49(x.time), sigma: x.sigma === null ? null : r311(x.sigma), edges: x.edges })),
-      patch_detail: r213(body.patchEnergy),
-      ring_detail: body.ringEnergy.map((x) => ({ time: r49(x.time), energy: r213(x.energy) })),
+      patch_detail: r214(body.patchEnergy),
+      ring_detail: body.ringEnergy.map((x) => ({ time: r49(x.time), energy: r214(x.energy) })),
       sigma_px: sig.map((x) => ({ time: r49(x.time), sigma: r311(x.sigma) })),
       sigma_layer_px: sigLayer.map((x, i) => ({ time: r49(sig[i].time), sigma: r311(x) })),
       layer_scale: r311(ls.scale),
       ...own2 ? { existing_blurriness_at_ref: oldBlurriness === null ? null : r311(oldBlurriness), existing_sigma_px: r311(oldSigma) } : {},
-      blurriness: blurrinessAt.map(r213),
+      blurriness: blurrinessAt.map(r214),
       note: "Blurriness is estimated as 2.5 x sigma until calibrated live; the read-back shows what was set."
     };
     if (sig.length > 0 && Math.max(...sigLayer) > 0.15 / ls.scale) {
@@ -85914,7 +88081,7 @@ async function finishHandler(args, ctx) {
     } else if (body.patchSpread.sigma === null || !body.ringSpread.some((x) => x.sigma !== null)) {
       const why = body.patchSpread.sigma === null ? `the patch has no clean edge to read its blur from (${body.patchSpread.edges} found)` : "the plate round the patch has no clean edge to read its blur from (a smooth or glossy surface, or texture only)";
       const reach = spreadReachPx(body.grabScale) / body.grabScale;
-      if (body.grabScale < 0.99 && reach > spreadReachPx(1) + 0.5) notes.push(`The comp renders at less than Full resolution (grabs at ${r213(body.grabScale)}x), so an edge needs about ${Math.round(reach)} comp px of surface each side to be read (${spreadReachPx(1)} at Full): at Full resolution more edges may be read.`);
+      if (body.grabScale < 0.99 && reach > spreadReachPx(1) + 0.5) notes.push(`The comp renders at less than Full resolution (grabs at ${r214(body.grabScale)}x), so an edge needs about ${Math.round(reach)} comp px of surface each side to be read (${spreadReachPx(1)} at Full): at Full resolution more edges may be read.`);
       report2.sharpness = { ...report2.sharpness, result: `No blur: ${why}.` };
       notes.push(`No sharpness blur was added: ${why}; texture alone cannot tell blur from a smoother surface. Look at it, or give the blur by hand.`);
     } else {
@@ -85922,11 +88089,11 @@ async function finishHandler(args, ctx) {
     }
   }
   if (args.edge) {
-    report2.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r49(x.time), score: r213(x.score) })), worst: r213(body.worstSeam), limit: args.seam_max };
+    report2.edge = { layer_scale: r311(ls.scale), seam: body.seam.map((x) => ({ time: r49(x.time), score: r214(x.score) })), worst: r214(body.worstSeam), limit: args.seam_max };
     if (body.worstSeam > args.seam_max) {
       const masks = info.layer.masks;
       if (masks.length === 0) {
-        notes.push(`The seam scores ${r213(body.worstSeam)} (limit ${args.seam_max}) but the patch layer has no masks to feather: mask the patch, or blend it with a feathered matte.`);
+        notes.push(`The seam scores ${r214(body.worstSeam)} (limit ${args.seam_max}) but the patch layer has no masks to feather: mask the patch, or blend it with a feathered matte.`);
       } else {
         const open2 = masks.filter((mk) => !mk.feather_keyed && !mk.expansion_keyed);
         const keyed = masks.filter((mk) => mk.feather_keyed || mk.expansion_keyed);
@@ -85939,7 +88106,7 @@ async function finishHandler(args, ctx) {
               const curF = Array.isArray(mk.feather) ? Math.max(mk.feather[0] ?? 0, mk.feather[1] ?? 0) : typeof mk.feather === "number" ? mk.feather : 0;
               const ms = ls.scale;
               const fe = featherFor(body.worstSeam, args.seam_max, curF * ms, (mk.expansion ?? 0) * ms, args.max_feather);
-              return { index: mk.index, feather: r213(fe.feather / ms), expansion: r213(fe.expansion / ms) };
+              return { index: mk.index, feather: r214(fe.feather / ms), expansion: r214(fe.expansion / ms) };
             })
           };
         }
@@ -85951,7 +88118,7 @@ async function finishHandler(args, ctx) {
       report2.motion_blur = { result: "No track given: the motion of the shot is unknown, so motion blur is not matched." };
     } else {
       const lens = prepSpeeds.map((v) => blurLengthPx(v, shutter));
-      const stats = { shutter_angle: shutter, max_px: r213(lens.length ? Math.max(...lens) : 0), p95_px: r213(percentile2(lens, 0.95)), median_px: r213(median9(lens)), frames: lens.length };
+      const stats = { shutter_angle: shutter, max_px: r214(lens.length ? Math.max(...lens) : 0), p95_px: r214(percentile2(lens, 0.95)), median_px: r214(median9(lens)), frames: lens.length };
       report2.motion_blur = {
         ...stats,
         mover: info.layer.pinned ? "pin effect" : "layer transform",
@@ -86046,13 +88213,13 @@ async function finishHandler(args, ctx) {
   }
   return result;
 }
-var crypto20, fs62, path58, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r213, r311, r49, errMessage11, yieldLoop6, clamp4, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf, excessIn, FACE_SHARE, KEY_SHARE, CLIP_HI, FACE_CHROMA, CHANNEL_KEYS, r4e, fail6, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
+var crypto20, fs63, path59, COLOR_EFFECT_NAME, BLUR_EFFECT_NAME, GRAIN_EFFECT_NAME, MAX_FRAMES2, OUT_CAP3, MAX_PLATE_LAYERS, KEEP_STATES, EIGHT_BIT_HALF, ADD_GRAIN_CURVE, r214, r311, r49, errMessage11, yieldLoop6, clamp5, median9, mean, ENCODED_TO_LINEAR_EXPONENT, scalePoly2, LOST_REASON, lumaOf2, excessIn, FACE_SHARE, KEY_SHARE, CLIP_HI, FACE_CHROMA, CHANNEL_KEYS, r4e, fail6, BLOCKED_NOTE3, STATE_ID, LayerSel, PATCH_LAYER_TEXT, HIDE_TEXT, REGION_TEXT, TRACK_TEXT, REF_TEXT, renderFields, AePatchColorMatchSchema, AePatchGrainSchema, AePatchFinishSchema, MAX_RENDER_RETRIES, meanAbsOf, ERODE_PX, sigmaMean, percentile2, patchfitTools;
 var init_patchfit = __esm({
   "src/tools/ext/patchfit.ts"() {
     "use strict";
     crypto20 = __toESM(require("node:crypto"), 1);
-    fs62 = __toESM(require("node:fs"), 1);
-    path58 = __toESM(require("node:path"), 1);
+    fs63 = __toESM(require("node:fs"), 1);
+    path59 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -86086,12 +88253,12 @@ var init_patchfit = __esm({
       { size: 1.5, sigmaPerIntensity: 3.75, lag1: 0.841 },
       { size: 2, sigmaPerIntensity: 4.94, lag1: 0.907 }
     ];
-    r213 = (v) => Math.round(v * 100) / 100;
+    r214 = (v) => Math.round(v * 100) / 100;
     r311 = (v) => Math.round(v * 1e3) / 1e3;
     r49 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage11 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop6 = () => new Promise((r) => setImmediate(r));
-    clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    clamp5 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     median9 = (a) => {
       if (a.length === 0) return 0;
       const s = Float64Array.from(a).sort();
@@ -86102,7 +88269,7 @@ var init_patchfit = __esm({
     ENCODED_TO_LINEAR_EXPONENT = 2.2;
     scalePoly2 = (poly, s) => poly.map((p) => [p[0] * s, p[1] * s]);
     LOST_REASON = "the track lost the plate at this time";
-    lumaOf = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    lumaOf2 = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
     excessIn = (r, g, b, dom) => dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
     FACE_SHARE = 0.4;
     KEY_SHARE = 0.2;
@@ -86683,7 +88850,7 @@ function snapQuad(gray, guesses, o) {
       if (competing > 0.3) confidence *= 0.65;
       if (Math.hypot(snapped[0] - g[0], snapped[1] - g[1]) > o.searchPx) confidence *= 0.7;
     } else if (method === "corner_response") {
-      confidence = clamp5(0.15 + 0.2 * Math.min(1, (cornerScore ?? 0) / 600), 0, 0.35);
+      confidence = clamp6(0.15 + 0.2 * Math.min(1, (cornerScore ?? 0) / 600), 0, 0.35);
     }
     const patch = extractPatch(gray, snapped[0], snapped[1], o.patchSize);
     const std = patch ? makeTemplate2(patch).std : null;
@@ -86700,7 +88867,7 @@ function snapQuad(gray, guesses, o) {
       corner_agrees: agrees,
       template_std: std,
       trackable: std !== null && std >= 3,
-      confidence: r214(clamp5(confidence, 0, 1))
+      confidence: r215(clamp6(confidence, 0, 1))
     };
   });
   return { corners, sides };
@@ -86833,7 +89000,7 @@ function keyQuadFit(strength, guesses, opts = {}) {
     }
     const line = pts.length >= KEY_QUAD_MIN_RAYS && bestIn.length >= Math.max(KEY_QUAD_MIN_RAYS, minShare * pts.length) ? fitLine(bestIn, KEY_QUAD_TOL) : null;
     lines.push(line);
-    sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r214(line.rms) : null });
+    sides.push({ found: pts.length, inliers: bestIn.length, rms_px: line ? r215(line.rms) : null });
   }
   const absent = lines.map((l, i) => l ? -1 : i).filter((i) => i >= 0);
   if (absent.length > 1) return { corners: null, sides, lines };
@@ -86856,7 +89023,7 @@ function keyQuadFit(strength, guesses, opts = {}) {
 }
 function sideEdgeBand(quad, scale = 1) {
   const shortest = Math.min(...quad.map((p, i) => Math.hypot(quad[(i + 1) % 4][0] - p[0], quad[(i + 1) % 4][1] - p[1])));
-  return clamp5(SIDE_EDGE_BAND * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
+  return clamp6(SIDE_EDGE_BAND * shortest, SIDE_EDGE_BAND_MIN * scale, SIDE_EDGE_BAND_MAX * scale);
 }
 function quadSideEdges(gray, quad, band) {
   const gr = sobel2(gray);
@@ -86875,7 +89042,7 @@ function quadSideEdges(gray, quad, band) {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let n = len > 0 ? [(b[1] - a[1]) / len, -(b[0] - a[0]) / len] : [0, 0];
     if (((a[0] + b[0]) / 2 - cx) * n[0] + ((a[1] + b[1]) / 2 - cy) * n[1] < 0) n = [-n[0], -n[1]];
-    const none = (reason, own2 = 0, strength = 0) => ({ status: "none", reason, own: r214(own2), strength: r214(strength), offsets: [0, 0], line: null });
+    const none = (reason, own2 = 0, strength = 0) => ({ status: "none", reason, own: r215(own2), strength: r215(strength), offsets: [0, 0], line: null });
     if (len < 16) {
       sides.push(none("faint"));
       continue;
@@ -86958,7 +89125,7 @@ function quadSideEdges(gray, quad, band) {
       const ll = Math.hypot(q[0] - p[0], q[1] - p[1]);
       return { c: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], dir: [(q[0] - p[0]) / ll, (q[1] - p[1]) / ll], inliers: K, total: K, rms: 0 };
     };
-    const out = { own: r214(ownS), strength: r214(topS), offsets: [r214(edge.da), r214(edge.db)] };
+    const out = { own: r215(ownS), strength: r215(topS), offsets: [r215(edge.da), r215(edge.db)] };
     const rival = peaks.some((c) => Math.abs(c.da - edge.da) > SIDE_EDGE_APART && Math.abs(c.db - edge.db) > SIDE_EDGE_APART && c.s >= SIDE_EDGE_RIVAL * edge.s);
     if (far(edge) <= SIDE_EDGE_ON_PX) {
       sides.push({ status: "on_edge", ...out, line: lineOf2(edge), ...rival ? { rival: true } : {} });
@@ -86975,10 +89142,10 @@ function quadSideEdges(gray, quad, band) {
     const next = sides[k];
     if (prev.line && next.line) {
       const m = intersectLines(prev.line, next.line);
-      if (m) return { at: [r214(m[0]), r214(m[1])], off_px: r214(Math.hypot(m[0] - p[0], m[1] - p[1])) };
+      if (m) return { at: [r215(m[0]), r215(m[1])], off_px: r215(Math.hypot(m[0] - p[0], m[1] - p[1])) };
     }
     const known = [prev.status !== "none" ? Math.abs(prev.offsets[1]) : null, next.status !== "none" ? Math.abs(next.offsets[0]) : null].filter((v) => v !== null);
-    return { at: null, off_px: known.length ? r214(Math.max(...known)) : null };
+    return { at: null, off_px: known.length ? r215(Math.max(...known)) : null };
   });
   const on = sides.filter((s) => s.status === "on_edge").length;
   const clear = sides.filter((s) => s.status !== "none").length;
@@ -86988,7 +89155,7 @@ function planCornerTimes(o) {
   const all = o.times;
   if (all.length === 0) return [];
   const span = all[all.length - 1] - all[0];
-  const n = Math.min(all.length, clamp5(Math.ceil(span / Math.max(0.05, o.everyS)), CORNER_FRAMES_MIN, CORNER_FRAMES_MAX));
+  const n = Math.min(all.length, clamp6(Math.ceil(span / Math.max(0.05, o.everyS)), CORNER_FRAMES_MIN, CORNER_FRAMES_MAX));
   const picked = /* @__PURE__ */ new Set();
   for (let k = 0; k < n; k++) {
     const target = n === 1 ? all[0] : all[0] + span * k / (n - 1);
@@ -87122,28 +89289,28 @@ function quadMetrics(c) {
     ok: chk.ok,
     ...chk.reason ? { reason: chk.reason } : {},
     area_px: polygonArea2(c),
-    edge_lengths_px: c.map((p, i) => r214(Math.hypot(c[(i + 1) % 4][0] - p[0], c[(i + 1) % 4][1] - p[1])))
+    edge_lengths_px: c.map((p, i) => r215(Math.hypot(c[(i + 1) % 4][0] - p[0], c[(i + 1) % 4][1] - p[1])))
   };
 }
 function cornersProblem(corners, width, height) {
   const q = quadMetrics(corners);
   if (!q.ok) return `the snapped corners do not make a convex quad (${q.reason ?? "self-intersecting or folded"})`;
   const share = q.area_px / Math.max(1, width * height);
-  if (share < MIN_QUAD_AREA_SHARE) return `the snapped quad covers ${r214(q.area_px)} px2, under ${MIN_QUAD_AREA_SHARE * 100}% of the comp`;
+  if (share < MIN_QUAD_AREA_SHARE) return `the snapped quad covers ${r215(q.area_px)} px2, under ${MIN_QUAD_AREA_SHARE * 100}% of the comp`;
   const shortest = Math.min(...q.edge_lengths_px);
-  if (shortest < MIN_QUAD_EDGE_PX) return `the snapped quad has a side of ${r214(shortest)} px, under ${MIN_QUAD_EDGE_PX} px`;
+  if (shortest < MIN_QUAD_EDGE_PX) return `the snapped quad has a side of ${r215(shortest)} px, under ${MIN_QUAD_EDGE_PX} px`;
   return null;
 }
 function competingRectangles(outer, inner, scale) {
   const apart = outer.map((c, i) => Math.hypot(c.snapped[0] - inner[i].snapped[0], c.snapped[1] - inner[i].snapped[1]) / scale);
   const lines = outer.every((c) => c.method === "edge_intersection") && inner.every((c) => c.method === "edge_intersection");
-  if (!lines) return { two: false, apart_px: apart.map(r214) };
+  if (!lines) return { two: false, apart_px: apart.map(r215) };
   const o = outer.map((c) => c.snapped);
   const n = inner.map((c) => c.snapped);
   const convex = quadCheck(o).ok && quadCheck(n).ok;
   const inside = n.every((p) => insideConvex(o, p));
   const far = apart.filter((d) => d >= RIVAL_RECT_APART_PX).length >= 3;
-  return { two: convex && inside && far, apart_px: apart.map(r214) };
+  return { two: convex && inside && far, apart_px: apart.map(r215) };
 }
 function expandQuad(q, pct3) {
   if (!(pct3 !== 0)) return q.map((p) => [p[0], p[1]]);
@@ -87217,7 +89384,7 @@ function suggestPoints(gray, quadComp, o) {
   const feats = goodFeatures(boxBlurGray(gray, 1), mask, { count: o.count, minDistancePx: minDist, patchSize: patchImg });
   return feats.map((f) => {
     const p = [(f.x + 0.5) / o.scale, (f.y + 0.5) / o.scale];
-    return { x: r214(p[0]), y: r214(p[1]), score: r214(f.score), contrast: r214(f.std), zone: insideConvex(quadComp, p) ? "inside" : "bezel" };
+    return { x: r215(p[0]), y: r215(p[1]), score: r215(f.score), contrast: r215(f.std), zone: insideConvex(quadComp, p) ? "inside" : "bezel" };
   });
 }
 function lumaQuantiles(img, mask, qs, opts = {}) {
@@ -87326,7 +89493,7 @@ function quadEdgeSigma(gray, quadImg, scale) {
   const lo = mean2(ok.slice(0, 3).map((k) => avg[k]));
   const hi = mean2(ok.slice(-3).map((k) => avg[k]));
   const contrast = hi - lo;
-  if (contrast < 6) return { sigma_px: null, sigma_measured_px: null, contrast: r214(contrast), samples: used, reason: "the step is under 6 gray levels, too faint to read a softness from" };
+  if (contrast < 6) return { sigma_px: null, sigma_measured_px: null, contrast: r215(contrast), samples: used, reason: "the step is under 6 gray levels, too faint to read a softness from" };
   const norm5 = ok.map((k) => (avg[k] - lo) / contrast);
   const cross = (level) => {
     for (let i = 1; i < ok.length; i++) {
@@ -87339,24 +89506,24 @@ function quadEdgeSigma(gray, quadImg, scale) {
   };
   const d10 = cross(0.1);
   const d90 = cross(0.9);
-  if (d10 === null || d90 === null || d90 <= d10) return { sigma_px: null, sigma_measured_px: null, contrast: r214(contrast), samples: used, reason: "the averaged profile is not a clean step" };
+  if (d10 === null || d90 === null || d90 <= d10) return { sigma_px: null, sigma_measured_px: null, contrast: r215(contrast), samples: used, reason: "the averaged profile is not a clean step" };
   const sigmaImg = (d90 - d10) * step3 / 2.563;
   const measured = sigmaImg / scale;
   const sampling = 0.289 / scale;
-  return { sigma_px: r312(Math.sqrt(Math.max(0, measured * measured - sampling * sampling))), sigma_measured_px: r312(measured), contrast: r214(contrast), samples: used };
+  return { sigma_px: r312(Math.sqrt(Math.max(0, measured * measured - sampling * sampling))), sigma_measured_px: r312(measured), contrast: r215(contrast), samples: used };
 }
 function planLevels(m) {
   const notes = [];
-  let outBlack = clamp5(m.plateBlack, 0, 1);
+  let outBlack = clamp6(m.plateBlack, 0, 1);
   if (outBlack > 0.5) {
     outBlack = 0.5;
     notes.push(`The plate's measured screen black (${r312(m.plateBlack)}) is over 0.5, which is a picture, not a black level: Output Black was capped at 0.5.`);
   }
-  let inBlack = clamp5(m.insertBlack, 0, 0.5);
-  let inWhite = clamp5(m.insertWhite, 0, 1);
+  let inBlack = clamp6(m.insertBlack, 0, 0.5);
+  let inWhite = clamp6(m.insertWhite, 0, 1);
   if (inWhite < inBlack + 0.25) inWhite = 1;
   let outWhite = 1;
-  if (m.whiteMode === "match") outWhite = clamp5(m.plateWhite, outBlack + 0.25, 1);
+  if (m.whiteMode === "match") outWhite = clamp6(m.plateWhite, outBlack + 0.25, 1);
   const conv = (v) => m.linear ? srgbToLinear(v) : v;
   const plan2 = { in_black: conv(inBlack), in_white: conv(inWhite), out_black: conv(outBlack), out_white: conv(outWhite) };
   if (m.linear) notes.push("The working space is linearized: the sRGB-encoded measurements were converted to linear light for Levels.");
@@ -87382,7 +89549,7 @@ function insertCompSize(src, aspect, fit) {
     h = src.height;
     w = h * aspect;
   }
-  return [clamp5(Math.round(w), 4, 3e4), clamp5(Math.round(h), 4, 3e4)];
+  return [clamp6(Math.round(w), 4, 3e4), clamp6(Math.round(h), 4, 3e4)];
 }
 function extrapolateExits(frames, quad, compSize, fps, maxFrames) {
   const out = frames.map((f) => ({ ...f }));
@@ -87450,8 +89617,8 @@ function shapeMaskOf(poly, insertSize, corners, expansionPct, growPx) {
   const c = [poly.reduce((s2, p) => s2 + p[0], 0) / poly.length, poly.reduce((s2, p) => s2 + p[1], 0) / poly.length];
   const J = jacobianAt(Gi, c);
   const s = J ? Math.sqrt(Math.abs(J[0] * J[3] - J[1] * J[2])) : 1;
-  const grow2 = r214(growPx * s);
-  return { vertices: verts.map((p) => [r214(p[0]), r214(p[1])]), expansion: grow2, feather: grow2 };
+  const grow2 = r215(growPx * s);
+  return { vertices: verts.map((p) => [r215(p[0]), r215(p[1])]), expansion: grow2, feather: grow2 };
 }
 function insertLayerMatrix(insertSize, compSize, compPar = 1) {
   const anchor2 = [insertSize[0] / 2, insertSize[1] / 2];
@@ -87509,18 +89676,18 @@ function buildInsertKeys(a) {
       continue;
     }
     times.push(f.time);
-    exact.ul.push(round26(ex[0]));
-    exact.ur.push(round26(ex[1]));
-    exact.lr.push(round26(ex[2]));
-    exact.ll.push(round26(ex[3]));
-    expanded.ul.push(round26(gx[0]));
-    expanded.ur.push(round26(gx[1]));
-    expanded.lr.push(round26(gx[2]));
-    expanded.ll.push(round26(gx[3]));
+    exact.ul.push(round27(ex[0]));
+    exact.ur.push(round27(ex[1]));
+    exact.lr.push(round27(ex[2]));
+    exact.ll.push(round27(ex[3]));
+    expanded.ul.push(round27(gx[0]));
+    expanded.ur.push(round27(gx[1]));
+    expanded.lr.push(round27(gx[2]));
+    expanded.ll.push(round27(gx[3]));
     if (dec) {
-      tr.position.push(round26(dec.position));
+      tr.position.push(round27(dec.position));
       tr.rotation.push(dec.rotation_deg);
-      tr.scale.push(round26(dec.scale_pct));
+      tr.scale.push(round27(dec.scale_pct));
     }
   }
   return {
@@ -87529,7 +89696,7 @@ function buildInsertKeys(a) {
     expanded,
     ...a.transform ? { transform: { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r410), scale: tr.scale } } : {},
     skipped,
-    max_fit_px: r214(maxFit)
+    max_fit_px: r215(maxFit)
   };
 }
 function nearestOk(ok, t) {
@@ -87636,7 +89803,7 @@ function drawBeforeAfterSheet(before, after, maxTile) {
   const tiles = (shots, tag) => shots.slice(0, cols).map((s) => {
     const fit = fitWithin(s.image.width, s.image.height, maxTile);
     const img = resizeArea(s.image, fit.width, fit.height);
-    drawLabel(img, `${tag} ${s.label} ${r214(s.time)} S`.toUpperCase(), 3, 3, 1, [16, 16, 16, 255], YELLOW2, 2);
+    drawLabel(img, `${tag} ${s.label} ${r215(s.time)} S`.toUpperCase(), 3, 3, 1, [16, 16, 16, 255], YELLOW2, 2);
     return img;
   });
   const top = tiles(before, "before");
@@ -87655,9 +89822,9 @@ function drawBeforeAfterSheet(before, after, maxTile) {
   return sheet;
 }
 function writePng2(framesDir, tag, png) {
-  fs63.mkdirSync(framesDir, { recursive: true });
-  const file2 = path59.join(framesDir, `${tag}.png`);
-  fs63.writeFileSync(file2, encodePng(png));
+  fs64.mkdirSync(framesDir, { recursive: true });
+  const file2 = path60.join(framesDir, `${tag}.png`);
+  fs64.writeFileSync(file2, encodePng(png));
   return file2;
 }
 async function queued8(ctx, label2, opId, fn) {
@@ -87696,14 +89863,14 @@ async function renderFrame(ctx, opId, compId, time3, index2, framesDir, toolName
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
-    fs63.rmSync(s.path, { force: true });
+    fs64.rmSync(s.path, { force: true });
   }
 }
 async function screenCorners(ctx, args) {
   const toolName = "ae_screen_corners";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs63.mkdirSync(framesDir, { recursive: true });
+  fs64.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_screen_corners(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -87713,7 +89880,7 @@ async function screenCorners(ctx, args) {
     const comp2 = await readComp3(ctx, opId, args.comp_id, isolate, toolName);
     const fps = comp2.fps > 0 ? comp2.fps : 25;
     const guessTime = args.ref_time ?? (comp2.time >= 0 && comp2.time <= comp2.duration ? comp2.time : comp2.work_area_start + comp2.work_area_duration / 2);
-    const refTime = clamp5(snapFrame3(guessTime, fps), 0, Math.max(0, comp2.duration - 1 / fps));
+    const refTime = clamp6(snapFrame3(guessTime, fps), 0, Math.max(0, comp2.duration - 1 / fps));
     const guesses = args.corners;
     const quadBefore = quadCheck(guesses);
     if (!quadBefore.ok) throw new PlanarError("bad_args", `The corner guesses do not make a quad: ${quadBefore.reason}. Give them in the order UL, UR, LR, LL.`);
@@ -87793,7 +89960,7 @@ async function screenCorners(ctx, args) {
         edgeUsed2 = lines2?.aligned ? "lines" : "lines (no two line families on the surface: the guesses are kept)";
         snap3.corners = snap3.corners.map((c, i) => {
           const p = lines2?.aligned ? lines2.aligned[i] : c.guess;
-          return { ...c, snapped: p, method: lines2?.aligned ? "surface_lines" : "unchanged", shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]), confidence: lines2?.aligned ? r214(Math.min(0.9, 0.4 + 0.5 * Math.min(lines2.across.support, lines2.down.support))) : 0.1 };
+          return { ...c, snapped: p, method: lines2?.aligned ? "surface_lines" : "unchanged", shift_px: Math.hypot(p[0] - c.guess[0], p[1] - c.guess[1]), confidence: lines2?.aligned ? r215(Math.min(0.9, 0.4 + 0.5 * Math.min(lines2.across.support, lines2.down.support))) : 0.1 };
         });
       }
       let outline2 = null;
@@ -87814,7 +89981,7 @@ async function screenCorners(ctx, args) {
               competing_share: 0,
               template_std: std,
               trackable: std !== null && std >= 3,
-              confidence: r214(clamp5(0.55 + 0.4 * Math.min(1, share / 0.9) - 0.1 * Math.max(0, rms - 1), 0, 0.97))
+              confidence: r215(clamp6(0.55 + 0.4 * Math.min(1, share / 0.9) - 0.1 * Math.max(0, rms - 1), 0, 0.97))
             };
           });
         }
@@ -87829,7 +89996,7 @@ async function screenCorners(ctx, args) {
         const based = relativeTo(trackData, refTime);
         const refFrame = frameAt(based, refTime);
         if (!refFrame || !refFrame.ok || !refFrame.H) {
-          trackNote2 = `The track has no solved motion at ${r214(refTime)} s, so the corners could not be followed; pass a ref_time inside the track.`;
+          trackNote2 = `The track has no solved motion at ${r215(refTime)} s, so the corners could not be followed; pass a ref_time inside the track.`;
         } else {
           excursions3 = cornerExcursions(based, quadCheck(snapped3).ok ? snapped3 : guesses, [comp2.width, comp2.height]);
           if (quads3.length) {
@@ -87903,7 +90070,7 @@ async function screenCorners(ctx, args) {
             focal_from: free.focal_source === "frames" ? "frames" : "focal_mm",
             on_surface_was: r312(was),
             on_surface_now: r312(args.insert_aspect),
-            corners_moved_px: from.map((p, i) => r214(Math.hypot(p[0] - next[i][0], p[1] - next[i][1])))
+            corners_moved_px: from.map((p, i) => r215(Math.hypot(p[0] - next[i][0], p[1] - next[i][1])))
           };
           snapped = next;
         }
@@ -87940,19 +90107,19 @@ async function screenCorners(ctx, args) {
     if (c.method === "corner_response") notes2.push("Only a corner response was found here (the side's edge was too weak or too short to fit), so the position is less exact.");
     if (c.method === "unchanged") notes2.push("Neither an edge nor a corner was found within the search radius: the guess is unchanged.");
     if (c.competing_share > 0.3) notes2.push(`Two strong parallel edges compete on this corner's sides (${Math.round(c.competing_share * 100)}% of the scan lines); "${args.edge}" picked one. Check the preview.`);
-    if (!c.trackable) notes2.push(c.template_std === null ? "Too close to the frame's border to hold a tracking pattern." : `Template contrast ${r214(c.template_std)} gray levels is under 3: this corner will not track well; use the suggested points.`);
+    if (!c.trackable) notes2.push(c.template_std === null ? "Too close to the frame's border to hold a tracking pattern." : `Template contrast ${r215(c.template_std)} gray levels is under 3: this corner will not track well; use the suggested points.`);
     if (c.shift_px / scale > args.search_px) notes2.push("The snapped corner is further than search_px from the guess.");
     return {
       index: i + 1,
       name: CORNER_NAMES2[i],
-      guess: [r214(args.corners[i][0]), r214(args.corners[i][1])],
-      snapped: [r214(snapped[i][0]), r214(snapped[i][1])],
-      shift_px: r214(c.shift_px / scale),
+      guess: [r215(args.corners[i][0]), r215(args.corners[i][1])],
+      snapped: [r215(snapped[i][0]), r215(snapped[i][1])],
+      shift_px: r215(c.shift_px / scale),
       method: c.method,
-      edge_strength: c.edge_strength === null ? null : r214(c.edge_strength),
+      edge_strength: c.edge_strength === null ? null : r215(c.edge_strength),
       competing_edges: c.competing_share > 0.3,
       trackable: c.trackable,
-      template_contrast: c.template_std === null ? null : r214(c.template_std),
+      template_contrast: c.template_std === null ? null : r215(c.template_std),
       corner_agrees: c.corner_agrees,
       confidence: c.confidence,
       ...notes2.length ? { notes: notes2 } : {}
@@ -87967,8 +90134,8 @@ async function screenCorners(ctx, args) {
   }
   const linesOut = ran.lines ? (() => {
     const L = ran.lines;
-    const aligned = L.aligned ? L.aligned.map((p) => [r214((p[0] + 0.5) / scale), r214((p[1] + 0.5) / scale)]) : null;
-    const off = aligned ? aligned.map((p, i) => r214(Math.hypot(p[0] - snapped[i][0], p[1] - snapped[i][1]))) : null;
+    const aligned = L.aligned ? L.aligned.map((p) => [r215((p[0] + 0.5) / scale), r215((p[1] + 0.5) / scale)]) : null;
+    const off = aligned ? aligned.map((p, i) => r215(Math.hypot(p[0] - snapped[i][0], p[1] - snapped[i][1]))) : null;
     return { families: { across: L.across ? L.across.support : null, down: L.down ? L.down.support : null }, ...L.turn_deg ? { turn_deg: L.turn_deg } : {}, ...aligned ? { aligned, corners_off_px: off } : {} };
   })() : null;
   if (linesOut?.corners_off_px && args.edge !== "lines" && Math.max(...linesOut.corners_off_px) > CORNER_OFF_PX2 && snap.corners.filter((c) => c.method === "edge_intersection" || c.method === "key_outline").length < 2) {
@@ -88000,16 +90167,16 @@ async function screenCorners(ctx, args) {
     notes.push(`The frames do not tell the lens, so how tall the region is on the surface is not known: ${o["16mm"]} wide for 1 high at 16 mm (full-frame equivalent), ${o["24mm"]} at 24 mm, ${o["35mm"]} at 35 mm, ${o["50mm"]} at 50 mm, against the insert's ${r312(args.insert_aspect)}. Give focal_mm (most drones 24 mm) to make it the insert's shape on the surface.`);
   }
   if (ran.outline && !ran.outline.corners) notes.push(`The key screen's outline did not give four sides (outline points on a line per side: ${ran.outline.sides.map((x) => `${x.inliers}/${x.found}`).join(", ")}): the corners come from the scan near the guesses. Check the preview, or guess again on a frame where the screen's edges are clear.`);
-  if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r214(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
+  if (excursions && excursions.frames_outside > 0) notes.push(`A corner leaves the frame on ${excursions.frames_outside} of ${excursions.frames_checked} frames (first at ${r215(excursions.first_outside_time ?? 0)} s): the track must extrapolate there; ae_track_multi keeps following the points that stay in.`);
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
   if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (previewError) notes.push(`The preview could not be written: ${previewError}`);
   const rival = ran.rival;
   const quadProblem = cornersProblem(snapped, comp.width, comp.height);
-  const asRows = (q) => q.map((p) => [r214(p[0]), r214(p[1])]);
+  const asRows = (q) => q.map((p) => [r215(p[0]), r215(p[1])]);
   const candidates = rival ? [
-    { id: "inner", chosen: true, corners: asRows(snapped), area_px: r214(polygonArea2(snapped)), what: "the display's own edge (innermost ridge on every side)" },
-    { id: "outer", chosen: false, corners: asRows(rival.corners), area_px: r214(polygonArea2(rival.corners)), what: "the body or bezel edge (outermost ridge on every side)" }
+    { id: "inner", chosen: true, corners: asRows(snapped), area_px: r215(polygonArea2(snapped)), what: "the display's own edge (innermost ridge on every side)" },
+    { id: "outer", chosen: false, corners: asRows(rival.corners), area_px: r215(polygonArea2(rival.corners)), what: "the body or bezel edge (outermost ridge on every side)" }
   ] : null;
   if (rival) {
     notes.push(`Two strong rectangles lie inside the search area: a display's own edge and a body or bezel edge outside it. The INNER one was taken, because a screen is the picture inside its frame; both are in candidates and drawn in proof_path (green chosen, orange the other). If the outer one is the surface to replace (a sign's whole board, a poster's frame), run again with edge: "outer".`);
@@ -88041,7 +90208,7 @@ async function screenCorners(ctx, args) {
     image_scale: r312(scale),
     edge_used: ran.edgeUsed,
     corners: cornerRows,
-    corners_snapped: snapped.map((p) => [r214(p[0]), r214(p[1])]),
+    corners_snapped: snapped.map((p) => [r215(p[0]), r215(p[1])]),
     quad: { ...quad, convex: quad.ok },
     aspect: est ? {
       estimate: r312(est.aspect),
@@ -88214,7 +90381,7 @@ function snapCornerFrame(gray, quad, scale, t) {
   if (!quadCheck(measured).ok) return null;
   const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
   const sides = per.map((_, i) => Math.max(per[i], per[(i + 1) % 4]) > CORNER_OFF_PX2 ? "off" : "on_edge");
-  return { time: r410(t), source: "edges", max_px: r214(Math.max(...per)), per_corner: per.map(r214), measured: measured.map((m) => [r214(m[0]), r214(m[1])]), sides };
+  return { time: r410(t), source: "edges", max_px: r215(Math.max(...per)), per_corner: per.map(r215), measured: measured.map((m) => [r215(m[0]), r215(m[1])]), sides };
 }
 function cornerFrameAt(image, quad, scale, t, isRef2) {
   const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
@@ -88224,19 +90391,19 @@ function cornerFrameAt(image, quad, scale, t, isRef2) {
     if (!fit?.corners) return { entry: null, noEdges: false };
     const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
     const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
-    return { entry: { time: r410(t), source: "outline", max_px: r214(Math.max(...per)), per_corner: per.map(r214), measured: measured.map((m) => [r214(m[0]), r214(m[1])]) }, noEdges: false };
+    return { entry: { time: r410(t), source: "outline", max_px: r215(Math.max(...per)), per_corner: per.map(r215), measured: measured.map((m) => [r215(m[0]), r215(m[1])]) }, noEdges: false };
   }
   const gray = toGray(image);
   const se = quadSideEdges(gray, quadImg, sideEdgeBand(quadImg, scale));
   if (se.judged) {
-    const per = se.corners.map((c) => c.off_px === null ? null : r214(c.off_px / scale));
+    const per = se.corners.map((c) => c.off_px === null ? null : r215(c.off_px / scale));
     const known = per.filter((v) => v !== null);
     let linesPx;
     let linesTurn;
     if (isRef2 && known.length && Math.max(...known) > CORNER_OFF_PX2) {
       const L2 = quadLines(gray, quadImg);
       if (L2.aligned) {
-        linesPx = r214(Math.max(...L2.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - quad[k][0], (p[1] + 0.5) / scale - quad[k][1]))));
+        linesPx = r215(Math.max(...L2.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - quad[k][0], (p[1] + 0.5) / scale - quad[k][1]))));
         linesTurn = Math.max(...L2.turn_deg);
       }
     }
@@ -88246,7 +90413,7 @@ function cornerFrameAt(image, quad, scale, t, isRef2) {
         source: "edges",
         max_px: known.length ? Math.max(...known) : 0,
         per_corner: per,
-        measured: se.corners.map((c) => c.at ? [r214((c.at[0] + 0.5) / scale), r214((c.at[1] + 0.5) / scale)] : null),
+        measured: se.corners.map((c) => c.at ? [r215((c.at[0] + 0.5) / scale), r215((c.at[1] + 0.5) / scale)] : null),
         sides: se.sides.map((x) => x.status === "none" ? `none (${x.reason})` : x.status),
         ...linesPx !== void 0 ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}
       },
@@ -88258,8 +90425,8 @@ function cornerFrameAt(image, quad, scale, t, isRef2) {
   const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
   const L = outlined ? null : quadLines(gray, quadImg);
   if (L?.aligned) {
-    const al = L.aligned.map((p) => [r214((p[0] + 0.5) / scale), r214((p[1] + 0.5) / scale)]);
-    const per = al.map((p, k) => r214(Math.hypot(p[0] - quad[k][0], p[1] - quad[k][1])));
+    const al = L.aligned.map((p) => [r215((p[0] + 0.5) / scale), r215((p[1] + 0.5) / scale)]);
+    const per = al.map((p, k) => r215(Math.hypot(p[0] - quad[k][0], p[1] - quad[k][1])));
     return { entry: { time: r410(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) }, noEdges: true };
   }
   return { entry: null, noEdges: true };
@@ -88297,12 +90464,12 @@ async function measureLook(ctx, p) {
     const t = p.times[i];
     const wantCorner = cornerSet.has(t);
     if (out.blocked) {
-      out.skipped.push(`${r214(t)} s: not rendered, AE stopped responding`);
+      out.skipped.push(`${r215(t)} s: not rendered, AE stopped responding`);
       if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
     if (budget.exhausted()) {
-      out.skipped.push(`${r214(t)} s: render budget reached`);
+      out.skipped.push(`${r215(t)} s: render budget reached`);
       if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
@@ -88317,13 +90484,13 @@ async function measureLook(ctx, p) {
       if (!wantCorner && !wantMeasure) continue;
       const fr = frameAt(p.based, t);
       if (!fr || !fr.H) {
-        if (wantMeasure) out.skipped.push(`${r214(t)} s: the track has no motion here`);
+        if (wantMeasure) out.skipped.push(`${r215(t)} s: the track has no motion here`);
         if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
       const quad = p.corners.map((c) => applyH(fr.H, c));
       if (quad.some((q) => q === null)) {
-        if (wantMeasure) out.skipped.push(`${r214(t)} s: a corner is behind the plane`);
+        if (wantMeasure) out.skipped.push(`${r215(t)} s: a corner is behind the plane`);
         if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
@@ -88345,7 +90512,7 @@ async function measureLook(ctx, p) {
       const stats = lumaQuantiles(snap.image, mask, [0.02, 0.5, 0.95, 0.98]);
       const share = stats.pixels / Math.max(1, polygonArea2(poly));
       if (share < 0.5) {
-        out.skipped.push(`${r214(t)} s: under half of the screen is inside the frame`);
+        out.skipped.push(`${r215(t)} s: under half of the screen is inside the frame`);
         continue;
       }
       p02s.push(stats.values[0]);
@@ -88363,7 +90530,7 @@ async function measureLook(ctx, p) {
     } catch (err) {
       if (isAeBlocked4(err)) out.blocked = true;
       if (!rendered && wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
-      out.skipped.push(`${r214(t)} s: ${errMessage12(err)}`);
+      out.skipped.push(`${r215(t)} s: ${errMessage12(err)}`);
     }
   }
   out.frames_measured = p02s.length;
@@ -88378,7 +90545,7 @@ async function measureLook(ctx, p) {
     const dur = p.insertItem.duration;
     const first = p.times[0];
     const last = p.times[p.times.length - 1];
-    const at = [first, (first + last) / 2, last].map((t) => clamp5(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
+    const at = [first, (first + last) / 2, last].map((t) => clamp6(t - p.insertStart, 0, Math.max(0, dur - 1e-3)));
     const blacks = [];
     const whites = [];
     for (let i = 0; i < at.length && !budget.exhausted(); i++) {
@@ -88393,7 +90560,7 @@ async function measureLook(ctx, p) {
         }
       } catch (err) {
         if (isAeBlocked4(err)) break;
-        out.skipped.push(`insert at ${r214(at[i])} s: ${errMessage12(err)}`);
+        out.skipped.push(`insert at ${r215(at[i])} s: ${errMessage12(err)}`);
       }
     }
     if (blacks.length > 0) out.insert = { black: median10(blacks), white: median10(whites), frames: blacks.length, source: "measured" };
@@ -88424,9 +90591,9 @@ function endedEarlyRefusal(row, c, others) {
     ...others.length ? { also_over: others.map((r) => ({ check: r.check, measured: r.measured, limit: r.refuse_limit, unit: r.unit })) } : {},
     needs_user: true,
     message: `The track ended before the shot did: ${coverageSentence(c)} An insert written from it would stop where the track stops. Nothing was written.`,
-    report_to_user: `The screen would be missed for the last ${r214(c.missing_s)} s (${r214(c.missing_share * 100)}%) of the shot: the track only covers ${r214(c.covered[0])}-${r214(c.covered[1])} s. Nothing was written.`,
+    report_to_user: `The screen would be missed for the last ${r215(c.missing_s)} s (${r215(c.missing_share * 100)}%) of the shot: the track only covers ${r215(c.covered[0])}-${r215(c.covered[1])} s. Nothing was written.`,
     next_steps: [
-      `Track again from a reference frame after ${r214(c.covered[1])} s (ae_track_multi with a ref_time inside the missing part) and join the two tracks with ae_track_join, then call ae_screen_replace again.`,
+      `Track again from a reference frame after ${r215(c.covered[1])} s (ae_track_multi with a ref_time inside the missing part) and join the two tracks with ae_track_join, then call ae_screen_replace again.`,
       "Or shorten the range on purpose: pass range {start, end} inside the covered part, if the user wants the insert only there.",
       "Or tell the user what is missing and ask whether to go on with the shorter insert: only if they agree, call again with allow_weak_track: true and user_instruction set to their words."
     ]
@@ -88472,7 +90639,7 @@ function coveragePictureCheck(tq, accepted) {
   return {
     check: "coverage",
     verdict: "warn",
-    summary: `The insert covers ${r214(c.covered[0])}-${r214(c.covered[1])} s of the shot${lost ? ", the rest is not replaced" : ""}. ${coverageSentence(c)}${lost && accepted ? " The user accepted this." : ""}`,
+    summary: `The insert covers ${r215(c.covered[0])}-${r215(c.covered[1])} s of the shot${lost ? ", the rest is not replaced" : ""}. ${coverageSentence(c)}${lost && accepted ? " The user accepted this." : ""}`,
     worst_times: [c.covered[0], c.covered[1]]
   };
 }
@@ -88497,7 +90664,7 @@ function cornersPictureCheck(a, o) {
   const tail = extra2 ? ` ${extra2}` : "";
   const via = a.method === "key" ? "the key screen's outline" : a.method === "edges" ? "the straight edges of its sides" : a.method === "lines" ? "the surface's own lines" : null;
   const withMethod = (c) => a.method ? { ...c, method: a.method } : c;
-  const overText = a.worst ? `${a.over.length} of ${a.judged} judged frames have a corner more than ${CORNER_OFF_PX2} px off the surface's own edge (worst ${a.worst.max_px} px at ${r214(a.worst.time)} s).` : "";
+  const overText = a.worst ? `${a.over.length} of ${a.judged} judged frames have a corner more than ${CORNER_OFF_PX2} px off the surface's own edge (worst ${a.worst.max_px} px at ${r215(a.worst.time)} s).` : "";
   if (a.verdict === "refuse") {
     const why = a.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX2} px off`;
     const parts = [overText ? `${overText.replace(/\.$/, "")} (${why}).` : "", ...o.detail ?? [], ...o.outside > 0 ? [extraOutside(o.outside)] : [], o.accepted ? "The user accepted these corners." : ""].filter((x) => x);
@@ -88529,12 +90696,12 @@ function mergePicture(o) {
 }
 function screenReport(picture, checkpoint) {
   const worstOf2 = (v) => picture.checks.find((c2) => c2.verdict === v && c2.not_measurable !== true) ?? picture.checks.find((c2) => c2.verdict === v);
-  const where = (c2) => c2?.worst_times?.length ? ` (at ${c2.worst_times.map(r214).join(", ")} s)` : "";
+  const where = (c2) => c2?.worst_times?.length ? ` (at ${c2.worst_times.map(r215).join(", ")} s)` : "";
   const first = (s) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
   const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
   const cov = picture.checks.find((c2) => c2.check === "coverage" || c2.check === "ended_at_cut");
   const covText = cov ? ` ${first(cov.summary)}.` : "";
-  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r214(picture.range[0])}-${r214(picture.range[1])} s)` : ""}.${covText}`;
+  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r215(picture.range[0])}-${r215(picture.range[1])} s)` : ""}.${covText}`;
   if (picture.verdict === "warn") {
     const c2 = worstOf2("warn");
     return `Screen replaced; the picture check passed with a warning${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${c2?.check === "coverage" || c2?.check === "ended_at_cut" ? "" : covText}`;
@@ -88660,10 +90827,10 @@ async function screenReplace(ctx, args) {
     const based2 = relativeTo(track, refTime2);
     const refFrame = frameAt(based2, refTime2);
     if (!refFrame || !refFrame.ok || !refFrame.H) {
-      throw new PlanarError("bad_args", `The track has no solved motion at ${r214(refTime2)} s, so that cannot be the frame the corners were taken on. Pass a ref_time where the track is ok.`);
+      throw new PlanarError("bad_args", `The track has no solved motion at ${r215(refTime2)} s, so that cannot be the frame the corners were taken on. Pass a ref_time where the track is ok.`);
     }
     const qc = quadCheck(corners);
-    if (!qc.ok) throw new PlanarError("bad_args", `The corners do not make a quad at ${r214(refTime2)} s: ${qc.reason}. Give them in the order UL, UR, LR, LL (ae_screen_corners returns them so).`);
+    if (!qc.ok) throw new PlanarError("bad_args", `The corners do not make a quad at ${r215(refTime2)} s: ${qc.reason}. Give them in the order UL, UR, LR, LL (ae_screen_corners returns them so).`);
     const half = 0.5 / (based2.fps || 25);
     const inRange2 = based2.frames.filter((f) => !args.range || f.time >= args.range.start - half && f.time <= args.range.end + half);
     const okFrames2 = inRange2.filter((f) => f.ok && f.H !== null);
@@ -88705,7 +90872,7 @@ async function screenReplace(ctx, args) {
     const planned = needMeasure ? planSampleTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, sheet: sheet2.map((s) => s.time), maxSamples: args.max_samples, maxRenders: args.max_renders }) : { times: sheet2.map((s) => s.time).slice(0, args.max_renders), trimmed: sheet2.length > args.max_renders };
     const keep = /* @__PURE__ */ new Map();
     for (const s of sheet2) keep.set(s.time, null);
-    fs63.mkdirSync(framesDir, { recursive: true });
+    fs64.mkdirSync(framesDir, { recursive: true });
     const cornerTimes = planCornerTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, everyS: args.check_every_s });
     const allTimes = [.../* @__PURE__ */ new Set([...planned.times, ...cornerTimes])].sort((a, b) => a - b);
     let measure3 = null;
@@ -88751,28 +90918,28 @@ async function screenReplace(ctx, args) {
         const atRef = near11.measured.map((p) => Hi && p ? applyH(Hi, p) : null);
         const per = near11.per_corner.map((v) => v === null ? "-" : String(v)).join(", ");
         if (near11.source === "outline") {
-          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r214(p[0]), r214(p[1])]) : null;
+          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r215(p[0]), r215(p[1])]) : null;
           cornerRefusal = new PlanarError(
             "refused",
-            `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r214(near11.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r214(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline.` : "Snap them again with ae_screen_corners, which fits the screen's own outline.") + ACCEPT
+            `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r215(near11.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r215(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline.` : "Snap them again with ae_screen_corners, which fits the screen's own outline.") + ACCEPT
           );
         } else if (near11.source === "lines") {
           const SIDES = ["top", "right", "bottom", "left"];
-          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r214(p[0]), r214(p[1])]) : null;
+          const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r215(p[0]), r215(p[1])]) : null;
           cornerRefusal = new PlanarError(
             "refused",
-            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near11.max_px} px at ${r214(near11.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near11.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` + (suggest ? `Corners that run with the surface at ref_time ${r214(refTime2)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too).` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface.') + ACCEPT
+            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near11.max_px} px at ${r215(near11.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near11.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` + (suggest ? `Corners that run with the surface at ref_time ${r215(refTime2)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too).` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface.') + ACCEPT
           );
         } else {
           const SIDES = ["top", "right", "bottom", "left"];
           const sides = (near11.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
           if (near11.lines_turn_deg !== void 0 && near11.lines_turn_deg <= LINES_AGREE_DEG) {
-            cornerDetail.push(`At ${r214(near11.time)} s the corners are up to ${near11.max_px} px off the nearest straight edges (${sides}), but they run with the surface's own lines (no side turns more than ${r214(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+            cornerDetail.push(`At ${r215(near11.time)} s the corners are up to ${near11.max_px} px off the nearest straight edges (${sides}), but they run with the surface's own lines (no side turns more than ${r215(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
           } else {
-            const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r214(p[0])}, ${r214(p[1])}]` : null).filter((v) => v !== null);
+            const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r215(p[0])}, ${r215(p[1])}]` : null).filter((v) => v !== null);
             cornerRefusal = new PlanarError(
               "refused",
-              `The corners are up to ${near11.max_px} px off the surface's own straight edges at ${r214(near11.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` + (known.length ? `Where those edges meet at ref_time ${r214(refTime2)} s: ${known.join(", ")}. ` : "") + "Snap the corners again with ae_screen_corners and check them on its preview. If the edge measured is not the one meant (a frame's outer edge, a bezel's), the user may still want the corners as given." + ACCEPT
+              `The corners are up to ${near11.max_px} px off the surface's own straight edges at ${r215(near11.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` + (known.length ? `Where those edges meet at ref_time ${r215(refTime2)} s: ${known.join(", ")}. ` : "") + "Snap the corners again with ae_screen_corners and check them on its preview. If the edge measured is not the one meant (a frame's outer edge, a bezel's), the user may still want the corners as given." + ACCEPT
             );
           }
         }
@@ -88786,7 +90953,7 @@ async function screenReplace(ctx, args) {
       const why = assessed.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX2} px off`;
       cornerRefusal = new PlanarError(
         "refused",
-        `On ${assessed.over.length} of ${assessed.judged} judged frames the pinned corners are more than ${CORNER_OFF_PX2} px off the surface's own ${surface} (worst ${worst.max_px} px at ${r214(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}; ${why}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). A better track, or ae_occluder_matte to keep what covers it in front of the insert.` + ACCEPT
+        `On ${assessed.over.length} of ${assessed.judged} judged frames the pinned corners are more than ${CORNER_OFF_PX2} px off the surface's own ${surface} (worst ${worst.max_px} px at ${r215(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}; ${why}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). A better track, or ae_occluder_matte to keep what covers it in front of the insert.` + ACCEPT
       );
     }
     if (cornerRefusal && !args.allow_corner_offset) throw cornerRefusal;
@@ -88800,7 +90967,7 @@ async function screenReplace(ctx, args) {
       }
       const at = frameAt(track, refTime2);
       const moved = at && at.ok && at.H ? stored.map((p) => applyH(at.H, p)) : null;
-      if (!moved || moved.some((p) => p === null)) throw new PlanarError("bad_args", `The track cannot carry its outline to ref_time ${r214(refTime2)} s (not solved there).`);
+      if (!moved || moved.some((p) => p === null)) throw new PlanarError("bad_args", `The track cannot carry its outline to ref_time ${r215(refTime2)} s (not solved there).`);
       shapePoly2 = moved;
     } else if (args.shape) {
       shapePoly2 = args.shape.polygon;
@@ -88890,7 +91057,7 @@ async function screenReplace(ctx, args) {
   if (args.reflections) {
     let threshold = args.reflection_threshold;
     if (threshold === void 0) {
-      if (measure2?.p95 !== null && measure2?.p95 !== void 0) threshold = clamp5(measure2.p95 + 0.03, 0, 0.98);
+      if (measure2?.p95 !== null && measure2?.p95 !== void 0) threshold = clamp6(measure2.p95 + 0.03, 0, 0.98);
       else {
         threshold = 0.85;
         notes.push("The old screen could not be measured, so the reflection threshold is a default 0.85; set reflection_threshold.");
@@ -88905,7 +91072,7 @@ async function screenReplace(ctx, args) {
     shape = shapeMaskOf(shapePoly, insertSize, corners, args.expansion_pct, args.shape_grow_px * Math.max(1, comp.height / 1080));
     if (!shape) throw new PlanarError("bad_args", "The shape could not be carried into the insert's own pixels (part of it lies past the screen's horizon in perspective).");
     notes.push(
-      `The insert is masked to the screen's own outline (${shape.vertices.length} points${args.shape === "track" ? ", traced by the outline track" : ""}), grown ${r214(args.shape_grow_px * Math.max(1, comp.height / 1080))} px and feathered as much (${shape.expansion} in the insert's own pixels), so nothing round the screen shows the insert; the key decides the last pixels.`
+      `The insert is masked to the screen's own outline (${shape.vertices.length} points${args.shape === "track" ? ", traced by the outline track" : ""}), grown ${r215(args.shape_grow_px * Math.max(1, comp.height / 1080))} px and feathered as much (${shape.expansion} in the insert's own pixels), so nothing round the screen shows the insert; the key decides the last pixels.`
     );
   }
   const keys = buildInsertKeys({
@@ -88928,10 +91095,10 @@ async function screenReplace(ctx, args) {
   const trimEnds = lead.length > 0 || trail.length > 0;
   if (trimEnds) {
     const parts = [];
-    if (lead.length) parts.push(`before ${r214(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
-    if (trail.length) parts.push(`after ${r214(lastKey)} s (${trail.length} frame${trail.length === 1 ? "" : "s"})`);
+    if (lead.length) parts.push(`before ${r215(firstKey)} s (${lead.length} frame${lead.length === 1 ? "" : "s"})`);
+    if (trail.length) parts.push(`after ${r215(lastKey)} s (${trail.length} frame${trail.length === 1 ? "" : "s"})`);
     notes.push(
-      `The track did not solve the screen ${parts.join(" or ")}, so the insert layer is cut to its keys (${r214(firstKey)}-${r214(lastKey)} s) and the plate shows there instead of an insert held where the surface is not. Track those frames (a bigger area on the same plane, or ae_track_multi with continue_track_id) and write them with \`range\`, or extend the layer by hand if holding is right.`
+      `The track did not solve the screen ${parts.join(" or ")}, so the insert layer is cut to its keys (${r215(firstKey)}-${r215(lastKey)} s) and the plate shows there instead of an insert held where the surface is not. Track those frames (a bigger area on the same plane, or ae_track_multi with continue_track_id) and write them with \`range\`, or extend the layer by hand if holding is right.`
     );
   }
   if (args.motion_blur === "transform_pin" && based.model !== "translate" && based.model !== "similarity") {
@@ -88940,10 +91107,10 @@ async function screenReplace(ctx, args) {
   if (args.motion_blur === "none") notes.push("Corner Pin and CC Power Pin animation gets no layer motion blur: pass motion_blur transform_pin or force if the shot has motion blur.");
   if (item.kind === "footage" && item.duration > 0) {
     const lastKey2 = keys.times[keys.times.length - 1];
-    if ((args.insert_start ?? 0) + item.duration < lastKey2) notes.push(`The insert is ${r214(item.duration)} s long and ends before the last key (${r214(lastKey2)} s): the screen goes empty after it. Loop or extend it.`);
+    if ((args.insert_start ?? 0) + item.duration < lastKey2) notes.push(`The insert is ${r215(item.duration)} s long and ends before the last key (${r215(lastKey2)} s): the screen goes empty after it. Loop or extend it.`);
   }
-  if ((args.insert_start ?? 0) > keys.times[0] + 1e-6) notes.push(`insert_start (${r214(args.insert_start ?? 0)} s) is after the first key (${r214(keys.times[0])} s): the old screen shows until then, because the insert layer starts at insert_start.`);
-  if (args.range) notes.push(`This call made its own insert comp and layer, cut to its range (${r214(keys.times[0])}-${r214(keys.times[keys.times.length - 1])} s). Existing insert layers are not extended, so a further range makes another layer and the old screen shows in any gap.`);
+  if ((args.insert_start ?? 0) > keys.times[0] + 1e-6) notes.push(`insert_start (${r215(args.insert_start ?? 0)} s) is after the first key (${r215(keys.times[0])} s): the old screen shows until then, because the insert layer starts at insert_start.`);
+  if (args.range) notes.push(`This call made its own insert comp and layer, cut to its range (${r215(keys.times[0])}-${r215(keys.times[keys.times.length - 1])} s). Existing insert layers are not extended, so a further range makes another layer and the old screen shows in any gap.`);
   const plan2 = {
     name,
     pin: args.pin,
@@ -89126,12 +91293,12 @@ async function screenReplace(ctx, args) {
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
-var fs63, path59, r214, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, ResultRefusal, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
+var fs64, path60, r215, r312, r410, clamp6, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round27, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, Point3, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, ResultRefusal, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
-    fs63 = __toESM(require("node:fs"), 1);
-    path59 = __toESM(require("node:path"), 1);
+    fs64 = __toESM(require("node:fs"), 1);
+    path60 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -89156,10 +91323,10 @@ var init_screenrep = __esm({
     init_write_runner();
     init_edges();
     init_edges();
-    r214 = (v) => Math.round(v * 100) / 100;
+    r215 = (v) => Math.round(v * 100) / 100;
     r312 = (v) => Math.round(v * 1e3) / 1e3;
     r410 = (v) => Math.round(v * 1e4) / 1e4;
-    clamp5 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    clamp6 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     errMessage12 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop7 = () => new Promise((r) => setImmediate(r));
     failure2 = (e) => ({ ok: false, error: e.code, message: e.message });
@@ -89227,15 +91394,15 @@ var init_screenrep = __esm({
     WHITE_NEAR = 0.85;
     WHITE_NEUTRAL = 0.18;
     WHITE_SHARE_MIN = 0.15;
-    round26 = (v) => [r410(v[0]), r410(v[1])];
+    round27 = (v) => [r410(v[0]), r410(v[1])];
     SHAPE_MASK_NAME = "Screen shape";
     RED3 = [255, 60, 60, 255];
     GREEN3 = [80, 255, 120, 255];
     YELLOW2 = [255, 214, 0, 255];
     CYAN = [0, 220, 255, 255];
     ORANGE = [255, 150, 0, 255];
-    Point2 = external_exports.array(external_exports.number().finite()).length(2);
-    CornersField = external_exports.array(Point2).length(4).describe("The screen's four corners [UL, UR, LR, LL] in comp pixels (x right, y down, the comp's top-left is [0, 0]) at ref_time, in that order: upper left, upper right, lower right, lower left.");
+    Point3 = external_exports.array(external_exports.number().finite()).length(2);
+    CornersField = external_exports.array(Point3).length(4).describe("The screen's four corners [UL, UR, LR, LL] in comp pixels (x right, y down, the comp's top-left is [0, 0]) at ref_time, in that order: upper left, upper right, lower right, lower left.");
     AeScreenCornersSchema = external_exports.object({
       comp_id: external_exports.number().int(),
       corners: CornersField.describe(
@@ -89372,7 +91539,7 @@ var init_screenrep = __esm({
 
 // src/tools/ext/import-lut.ts
 function rampPng() {
-  const png = new import_pngjs7.PNG({ width: 256, height: ROWS });
+  const png = new import_pngjs8.PNG({ width: 256, height: ROWS });
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < 256; x++) {
       const o = (y * 256 + x) * 4;
@@ -89443,13 +91610,13 @@ async function mutate(env, tag, host, args) {
 async function measureImportLut(env) {
   const known = cache2.get(env.key);
   if (known) return { lut: known, measured: true };
-  const file2 = path60.join(env.framesDir, `import_probe_${Date.now().toString(36)}.png`);
+  const file2 = path61.join(env.framesDir, `import_probe_${Date.now().toString(36)}.png`);
   let made = null;
   let leftover;
   let out = { lut: identityLut(), measured: false };
   try {
-    fs64.mkdirSync(env.framesDir, { recursive: true });
-    fs64.writeFileSync(file2, import_pngjs7.PNG.sync.write(rampPng()));
+    fs65.mkdirSync(env.framesDir, { recursive: true });
+    fs65.writeFileSync(file2, import_pngjs8.PNG.sync.write(rampPng()));
     made = await mutate(env, "probe", "occluderProbeBegin", { file: file2, expect: env.expect });
     if (!made || typeof made.comp_id !== "number") throw new Error("AE returned no probe comp");
     const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: made.comp_id, time: 0, frameIndex: 900001, framesDir: env.framesDir, toolName: env.toolName });
@@ -89457,7 +91624,7 @@ async function measureImportLut(env) {
     try {
       img = decodePngFile(shot.path);
     } finally {
-      fs64.rmSync(shot.path, { force: true });
+      fs65.rmSync(shot.path, { force: true });
     }
     const lut = lutFromRender(img);
     cache2.set(env.key, lut);
@@ -89472,1536 +91639,22 @@ async function measureImportLut(env) {
         leftover = `The probe comp "_chroma_import_probe_comp" (id ${made.comp_id}) and its image were not removed: ${err instanceof Error ? err.message : String(err)}. Delete them in the Project panel.`;
       }
     }
-    fs64.rmSync(file2, { force: true });
+    fs65.rmSync(file2, { force: true });
   }
   return leftover ? { ...out, leftover } : out;
 }
-var fs64, path60, import_pngjs7, ROWS, cache2;
+var fs65, path61, import_pngjs8, ROWS, cache2;
 var init_import_lut = __esm({
   "src/tools/ext/import-lut.ts"() {
     "use strict";
-    fs64 = __toESM(require("node:fs"), 1);
-    path60 = __toESM(require("node:path"), 1);
-    import_pngjs7 = __toESM(require_png(), 1);
+    fs65 = __toESM(require("node:fs"), 1);
+    path61 = __toESM(require("node:path"), 1);
+    import_pngjs8 = __toESM(require_png(), 1);
     init_jsx();
     init_frames();
     init_session();
     ROWS = 4;
     cache2 = /* @__PURE__ */ new Map();
-  }
-});
-
-// src/tools/ext/screenfg-math.ts
-function excessOf(r, g, b, dom) {
-  return dom === 1 ? g - Math.max(r, b) : b - Math.max(r, g);
-}
-function quantile2(sorted, q) {
-  if (sorted.length === 0) return NaN;
-  const pos = Math.min(sorted.length - 1, Math.max(0, q * (sorted.length - 1)));
-  const lo = Math.floor(pos);
-  const hi = Math.min(sorted.length - 1, lo + 1);
-  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
-}
-function sortedOf(values) {
-  const a = Float32Array.from(values);
-  a.sort();
-  return a;
-}
-function maskFromAlpha(img, threshold = 128) {
-  const n = img.width * img.height;
-  const m = new Uint8Array(n);
-  for (let i = 0; i < n; i++) m[i] = img.data[i * 4 + 3] >= threshold ? 1 : 0;
-  return m;
-}
-function alphaOf2(img) {
-  const n = img.width * img.height;
-  const a = new Float32Array(n);
-  for (let i = 0; i < n; i++) a[i] = img.data[i * 4 + 3] / 255;
-  return a;
-}
-function erode(mask, w, h, r) {
-  if (r <= 0) return mask.slice();
-  return minMax(mask, w, h, Math.round(r), true);
-}
-function dilate(mask, w, h, r) {
-  if (r <= 0) return mask.slice();
-  return minMax(mask, w, h, Math.round(r), false);
-}
-function minMax(mask, w, h, r, isMin) {
-  const tmp = new Uint8Array(w * h);
-  const out = new Uint8Array(w * h);
-  const win = 2 * r + 1;
-  for (let y = 0; y < h; y++) {
-    let count = 0;
-    const row = y * w;
-    for (let x = -r; x <= r; x++) if (x >= 0 && x < w) count += mask[row + x];
-    for (let x = 0; x < w; x++) {
-      tmp[row + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
-      const add = x + r + 1;
-      const drop = x - r;
-      if (add < w) count += mask[row + add];
-      if (drop >= 0) count -= mask[row + drop];
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let count = 0;
-    for (let y = -r; y <= r; y++) if (y >= 0 && y < h) count += tmp[y * w + x];
-    for (let y = 0; y < h; y++) {
-      out[y * w + x] = isMin ? count === win ? 1 : 0 : count > 0 ? 1 : 0;
-      const add = y + r + 1;
-      const drop = y - r;
-      if (add < h) count += tmp[add * w + x];
-      if (drop >= 0) count -= tmp[drop * w + x];
-    }
-  }
-  return out;
-}
-function screenColourInside(frames, step3 = 2) {
-  const votes = [0, 0, 0];
-  let insideCount = 0;
-  for (const { img, inside } of frames) {
-    const d = img.data;
-    for (let y = 0; y < img.height; y += step3) {
-      for (let x = 0; x < img.width; x += step3) {
-        const i = y * img.width + x;
-        if (!inside[i]) continue;
-        insideCount++;
-        const r = d[i * 4] / 255;
-        const g = d[i * 4 + 1] / 255;
-        const b = d[i * 4 + 2] / 255;
-        const mx = Math.max(r, g, b);
-        if (mx - Math.min(r, g, b) < 0.15) continue;
-        votes[mx === g ? 1 : mx === b ? 2 : 0]++;
-      }
-    }
-  }
-  if (insideCount === 0) return null;
-  const dom = votes[1] >= votes[2] ? 1 : 2;
-  if (votes[0] > votes[dom]) return null;
-  const ex = [];
-  const rs = [];
-  const gs = [];
-  const bs = [];
-  for (const { img, inside } of frames) {
-    const d = img.data;
-    for (let y = 0; y < img.height; y += step3) {
-      for (let x = 0; x < img.width; x += step3) {
-        const i = y * img.width + x;
-        if (!inside[i]) continue;
-        const r = d[i * 4] / 255;
-        const g = d[i * 4 + 1] / 255;
-        const b = d[i * 4 + 2] / 255;
-        const e = excessOf(r, g, b, dom);
-        if (e <= 0.08) continue;
-        ex.push(e);
-        rs.push(r);
-        gs.push(g);
-        bs.push(b);
-      }
-    }
-  }
-  const coverage = ex.length / insideCount;
-  if (ex.length === 0 || coverage < 0.25) return null;
-  const p90 = quantile2(sortedOf(ex), 0.9);
-  const keepR = [];
-  const keepG = [];
-  const keepB = [];
-  for (let k = 0; k < ex.length; k++) {
-    if (ex[k] >= 0.6 * p90) {
-      keepR.push(rs[k]);
-      keepG.push(gs[k]);
-      keepB.push(bs[k]);
-    }
-  }
-  const rgb = [quantile2(sortedOf(keepR), 0.5), quantile2(sortedOf(keepG), 0.5), quantile2(sortedOf(keepB), 0.5)];
-  const excess = excessOf(rgb[0], rgb[1], rgb[2], dom);
-  if (!(excess >= 0.1)) return null;
-  return { rgb, dom, excess, pixels: keepR.length, coverage };
-}
-function hueSat(r, g, b) {
-  const mx = Math.max(r, g, b);
-  const mn = Math.min(r, g, b);
-  const d = mx - mn;
-  let h = 0;
-  if (d > 1e-6) {
-    if (mx === r) h = (g - b) / d % 6;
-    else if (mx === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  return { hue: h, sat: mx > 1e-6 ? d / mx : 0, val: mx };
-}
-function hueDist(a, b) {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
-function keyHue(key) {
-  return hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
-}
-function blobsOf(mask, w, h) {
-  const seen = new Uint8Array(mask.length);
-  const out = [];
-  const stack = [];
-  for (let i = 0; i < mask.length; i++) {
-    if (!mask[i] || seen[i]) continue;
-    const blob = [];
-    stack.push(i);
-    seen[i] = 1;
-    while (stack.length) {
-      const j = stack.pop();
-      blob.push(j);
-      const x = j % w;
-      const y = (j - x) / w;
-      const near11 = [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1];
-      for (const k of near11) {
-        if (k >= 0 && mask[k] && !seen[k]) {
-          seen[k] = 1;
-          stack.push(k);
-        }
-      }
-    }
-    out.push(blob);
-  }
-  return out;
-}
-function enclosedByScreen(blob, img, key, near11, ringSeen, id, inside, share = RING_SCREEN_SHARE) {
-  const { width: w, height: h, data: d } = img;
-  for (const j of blob) {
-    const x = j % w;
-    const y = (j - x) / w;
-    for (let dy = -RING_FROM + 1; dy <= RING_FROM - 1; dy++) {
-      for (let dx = -RING_FROM + 1; dx <= RING_FROM - 1; dx++) {
-        const X = x + dx;
-        const Y = y + dy;
-        if (X >= 0 && Y >= 0 && X < w && Y < h) near11[Y * w + X] = id;
-      }
-    }
-  }
-  let ring = 0;
-  let screen = 0;
-  for (const j of blob) {
-    const x = j % w;
-    const y = (j - x) / w;
-    for (let dy = -RING_TO; dy <= RING_TO; dy++) {
-      for (let dx = -RING_TO; dx <= RING_TO; dx++) {
-        const X = x + dx;
-        const Y = y + dy;
-        if (X < 0 || Y < 0 || X >= w || Y >= h) {
-          if (!inside) ring++;
-          continue;
-        }
-        const k = Y * w + X;
-        if (near11[k] === id || ringSeen[k] === id) continue;
-        if (inside && !inside[k]) continue;
-        ringSeen[k] = id;
-        ring++;
-        if (excessOf(d[k * 4] / 255, d[k * 4 + 1] / 255, d[k * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
-      }
-    }
-  }
-  return ring > 0 && screen >= share * ring;
-}
-function findMarkers(frames, key) {
-  const kh = keyHue(key);
-  const perFrame = [];
-  const bins = new Array(36).fill(0);
-  for (const { img, inside } of frames) {
-    const { width: w, height: h, data: d } = img;
-    const hue2 = new Float32Array(w * h);
-    const cand = new Uint8Array(w * h);
-    let area = 0;
-    for (let i = 0; i < w * h; i++) {
-      if (!inside[i]) continue;
-      area++;
-      const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
-      hue2[i] = c.hue;
-      if (c.sat >= MARKER_MIN_SAT && c.val >= 0.15 && hueDist(c.hue, kh) >= MARKER_MIN_HUE_FROM_KEY) cand[i] = 1;
-    }
-    const near11 = new Int32Array(w * h);
-    const ringSeen = new Int32Array(w * h);
-    let id = 0;
-    const small = blobsOf(cand, w, h).filter((b) => b.length >= 12 && b.length <= 0.03 * area && enclosedByScreen(b, img, key, near11, ringSeen, ++id));
-    for (const b of small) for (const j of b) bins[Math.floor(hue2[j] / 10) % 36]++;
-    perFrame.push({ img, hue: hue2, cand, small });
-  }
-  let mode = 0;
-  for (let b = 1; b < 36; b++) if (bins[b] > bins[mode]) mode = b;
-  if (bins[mode] === 0) return null;
-  const centre2 = mode * 10 + 5;
-  let blobs = 0;
-  let kept = 0;
-  let all = 0;
-  let multi = false;
-  const rs = [];
-  const gs = [];
-  const bs = [];
-  const hs = [];
-  for (const f of perFrame) {
-    const d = f.img.data;
-    for (let i = 0; i < f.cand.length; i++) if (f.cand[i] && hueDist(f.hue[i], centre2) <= MARKER_HUE_HALF) all++;
-    let inFrame = 0;
-    for (const blob of f.small) {
-      const own2 = blob.filter((j) => hueDist(f.hue[j], centre2) <= MARKER_HUE_HALF);
-      if (own2.length < 0.6 * blob.length) continue;
-      inFrame++;
-      kept += own2.length;
-      for (const j of own2) {
-        rs.push(d[j * 4] / 255);
-        gs.push(d[j * 4 + 1] / 255);
-        bs.push(d[j * 4 + 2] / 255);
-        hs.push(f.hue[j]);
-      }
-    }
-    blobs += inFrame;
-    if (inFrame >= 2) multi = true;
-  }
-  if (!multi || kept < 0.7 * all) return null;
-  const med = (v) => quantile2(sortedOf(v), 0.5);
-  const rgb = [med(rs), med(gs), med(bs)];
-  const hue = hueSat(rgb[0], rgb[1], rgb[2]).hue;
-  const spread2 = quantile2(sortedOf(hs.map((x) => hueDist(x, hue))), 0.95);
-  return { rgb, hue: round27(hue), spread_deg: round27(spread2), blobs, px: kept };
-}
-function markerTone(blob, cand, d) {
-  let n = 0;
-  let dark = 0;
-  let light = 0;
-  for (const j of blob) {
-    if (!cand[j]) continue;
-    n++;
-    const v = Math.max(d[j * 4], d[j * 4 + 1], d[j * 4 + 2]) / 255;
-    if (v < 0.3) dark++;
-    else if (v > 0.6) light++;
-  }
-  if (n === 0) return null;
-  if (dark >= PLAIN_TWO_TONE_SHARE * n && light >= PLAIN_TWO_TONE_SHARE * n) return "checker";
-  return dark >= PLAIN_ALL_DARK_SHARE * n ? "dark" : null;
-}
-function isPlain(r, g, b) {
-  return hueSat(r, g, b).sat < PLAIN_MAX_SAT || Math.max(r, g, b) - Math.min(r, g, b) < PLAIN_MAX_CHROMA;
-}
-function unitToQuad(quad) {
-  if (quad.length !== 4) return null;
-  const sol = solveModel(
-    "perspective",
-    [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1]
-    ],
-    quad
-  );
-  return sol ? sol.H : null;
-}
-function findPlainMarkers(frames, key, given) {
-  const found = [];
-  if (given?.length) {
-    for (const g of given) {
-      const axs2 = frames.map(({ toFrame }) => unitScale(toFrame, [g.u, g.v])).filter((x) => !!x).map((x) => x[0] / x[1]);
-      found.push({ u: g.u, v: g.v, r: g.r, frames: frames.map((_, i) => i), ax: axs2.length ? axs2 : [1] });
-    }
-  }
-  const besideSomething = [];
-  frames.forEach(({ img, inside, toFrame }, fi) => {
-    if (given?.length) return;
-    const { width: w, height: h, data: d } = img;
-    const toUnit = invertH(toFrame);
-    if (!toUnit) return;
-    let area = 0;
-    for (let i = 0; i < w * h; i++) if (inside[i]) area++;
-    const away = erode(inside, w, h, PLAIN_EDGE_PX);
-    const bySat = new Uint8Array(w * h);
-    const byDark = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      if (!inside[i]) continue;
-      const r = d[i * 4] / 255;
-      const g = d[i * 4 + 1] / 255;
-      const b = d[i * 4 + 2] / 255;
-      if (excessOf(r, g, b, key.dom) >= 0.3 * key.excess) continue;
-      if (hueSat(r, g, b).sat < PLAIN_MAX_SAT) bySat[i] = 1;
-      if (away[i] && isPlain(r, g, b)) byDark[i] = 1;
-    }
-    const near11 = new Int32Array(w * h);
-    const ringSeen = new Int32Array(w * h);
-    let id = 0;
-    for (const [cand, twoTone] of [
-      [bySat, false],
-      [byDark, true]
-    ]) {
-      const joined = dilate(cand, w, h, PLAIN_JOIN_PX);
-      for (let i = 0; i < w * h; i++) if (!inside[i]) joined[i] = 0;
-      for (const blob of blobsOf(joined, w, h)) {
-        if (blob.length < 12 || blob.length > PLAIN_MAX_AREA_SHARE * area) continue;
-        const tone = twoTone ? markerTone(blob, cand, d) : "plain";
-        if (!tone) continue;
-        let sx = 0;
-        let sy = 0;
-        let n = 0;
-        for (const j of blob) {
-          if (!cand[j]) continue;
-          sx += j % w;
-          sy += Math.floor(j / w);
-          n++;
-        }
-        if (n < 12) continue;
-        const cx = sx / n + 0.5;
-        const cy = sy / n + 0.5;
-        if (!enclosedByScreen(blob, img, key, near11, ringSeen, ++id, inside, PLAIN_RING_SHARE)) {
-          const at = applyH(toUnit, [cx, cy]);
-          if (at) besideSomething.push({ fi, u: at[0], v: at[1] });
-          continue;
-        }
-        const reach = [];
-        for (const j of blob) if (cand[j]) reach.push(Math.hypot(j % w + 0.5 - cx, Math.floor(j / w) + 0.5 - cy));
-        reach.sort((p, q) => p - q);
-        const p95 = reach[Math.min(reach.length - 1, Math.floor(0.95 * reach.length))];
-        const cap2 = tone === "dark" ? 2.2 * reach[reach.length >> 1] + 0.5 : 2 * Math.sqrt(n / Math.PI);
-        const rPx = Math.min(p95 * 1.05 + 0.5, cap2);
-        const c = applyH(toUnit, [cx, cy]);
-        const scale = c ? unitScale(toFrame, c) : null;
-        if (!c || !scale) continue;
-        const r = rPx / scale[1];
-        const axHere = scale[0] / scale[1];
-        const same = found.find((m) => Math.hypot((m.u - c[0]) * axHere, m.v - c[1]) < Math.max(m.r, r));
-        if (same) {
-          const k = same.frames.length;
-          same.u = (same.u * k + c[0]) / (k + 1);
-          same.v = (same.v * k + c[1]) / (k + 1);
-          same.r = Math.max(same.r, r);
-          same.ax.push(axHere);
-          if (!same.frames.includes(fi)) same.frames.push(fi);
-        } else found.push({ u: c[0], v: c[1], r, frames: [fi], ax: [axHere] });
-      }
-    }
-  });
-  const minSeen = frames.length >= 3 ? 2 : 1;
-  const axs = found.filter((m) => m.frames.length >= minSeen).flatMap((m) => m.ax);
-  const axAll = (axs.length ? axs : found.flatMap((m) => m.ax)).sort((a, b) => a - b);
-  const ax = axAll.length ? axAll[axAll.length >> 1] : 1;
-  const sizes = found.filter((m) => m.frames.length >= minSeen).map((m) => m.r).sort((p, q) => p - q);
-  const typical = sizes.length >= 3 ? sizes[sizes.length >> 1] : 0;
-  const contradicted = (m) => {
-    let contra = 0;
-    frames.forEach(({ img, toFrame }, fi) => {
-      if (m.frames.includes(fi)) return;
-      const { width: w, height: h, data: d } = img;
-      let n = 0;
-      let screen = 0;
-      for (const rr of [0, 0.25, 0.5, 0.7]) {
-        for (let k = 0; k < (rr === 0 ? 1 : 8); k++) {
-          const a = 2 * Math.PI * k / 8;
-          const p = applyH(toFrame, [m.u + rr * m.r * Math.cos(a) / ax, m.v + rr * m.r * Math.sin(a)]);
-          if (!p) continue;
-          const x = Math.floor(p[0]);
-          const y = Math.floor(p[1]);
-          if (x < 0 || y < 0 || x >= w || y >= h) continue;
-          const i = y * w + x;
-          n++;
-          if (excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) >= 0.5 * key.excess) screen++;
-        }
-      }
-      if (n >= 12 && screen >= PLAIN_CLEAN_SHARE * n) contra++;
-    });
-    return contra >= Math.min(PLAIN_CONTRA_MIN, frames.length - m.frames.length) && contra >= PLAIN_CONTRA_SHARE * m.frames.length;
-  };
-  const lookOf = (m, reach = PLAIN_ALIGN_PX) => {
-    const disc = { u: m.u, v: m.v, r: m.r, ax };
-    const seenOn = m.frames.map((fi) => frames[fi]);
-    const first = cleanPatch(disc, seenOn, null, key);
-    const shifts = seenOn.map(({ img, toFrame }) => markerShift(img, toFrame, disc, first.patch, reach));
-    const look = shifts.some(([x, y]) => x !== 0 || y !== 0) ? cleanPatch(disc, seenOn, shifts, key) : first;
-    return { ...disc, seen: m.frames.length, patch: look.patch, known: look.known, fringe: look.fringe, hold: new Uint8Array(0) };
-  };
-  const swollen = (m) => typical > 0 && m.r > PLAIN_MAX_SIZE_SHARE * typical;
-  for (const m of found) if (m.frames.length >= minSeen && swollen(m)) for (const fi of m.frames) besideSomething.push({ fi, u: m.u, v: m.v });
-  const givenLook = (m) => {
-    const r0 = m.r;
-    const first = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
-    let look = first;
-    for (let k = 0; k < 3; k++) {
-      const far = printReach(look, key);
-      if (far <= 1 || m.r * far > PLAIN_GIVEN_GROW * r0) break;
-      m.r *= far;
-      look = lookOf(m, PLAIN_GIVEN_ALIGN_PX);
-    }
-    if (look !== first && !printOf(look, key).clear) {
-      m.r = r0;
-      look = first;
-    }
-    return { ...look, reach: PLAIN_GIVEN_ALIGN_PX };
-  };
-  const out = given?.length ? found.map(givenLook) : found.filter((m) => m.frames.length >= minSeen && m.r >= PLAIN_MIN_SIZE_SHARE * typical && !swollen(m) && !contradicted(m)).map(lookOf);
-  if (!given?.length) {
-    for (const m of likeFound(frames, key, out, besideSomething, minSeen)) if (!contradicted(m)) out.push(lookOf(m));
-  }
-  const prints = out.map((m) => printOf(m, key));
-  const clearOne = out.map((m, i) => ({ m, p: prints[i] })).filter((x) => x.p.clear).sort((a, b) => b.m.seen - a.m.seen)[0];
-  const kept = out.filter((_, i) => prints[i].clear || clearOne);
-  kept.forEach((m) => {
-    const i = out.indexOf(m);
-    const rimPx = Math.max(1, Math.ceil(PLAIN_RIM_PX / patchScale(m, frames)));
-    const print = prints[i].clear ? prints[i].mask : clearOne.p.mask;
-    m.hold = holdOf(m, print, rimPx);
-  });
-  return kept;
-}
-function discDist(m, q) {
-  return Math.hypot((q[0] - m.u) * m.ax, q[1] - m.v);
-}
-function unitScale(toFrame, c) {
-  const e = 1e-3;
-  const pu = [applyH(toFrame, [c[0] - e, c[1]]), applyH(toFrame, [c[0] + e, c[1]])];
-  const pv = [applyH(toFrame, [c[0], c[1] - e]), applyH(toFrame, [c[0], c[1] + e])];
-  if (pu.some((p) => !p) || pv.some((p) => !p)) return null;
-  const su = Math.hypot(pu[1][0] - pu[0][0], pu[1][1] - pu[0][1]) / (2 * e);
-  const sv = Math.hypot(pv[1][0] - pv[0][0], pv[1][1] - pv[0][1]) / (2 * e);
-  return su > 0 && sv > 0 ? [su, sv] : null;
-}
-function likeFound(frames, key, out, places, minSeen) {
-  if (!out.length || !places.length) return [];
-  const t = out.reduce((a, b) => b.seen > a.seen ? b : a);
-  const r = t.r;
-  const ax = t.ax;
-  const pts = [];
-  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) if (i * i + j * j <= 81) pts.push([i / 10, j / 10]);
-  const aa = pts.reduce((x, p) => x + p[0] * p[0], 0);
-  const bb = pts.reduce((x, p) => x + p[1] * p[1], 0);
-  const flat = (xs) => {
-    const mean3 = xs.reduce((x, y) => x + y, 0) / xs.length;
-    let ca = 0;
-    let cb = 0;
-    for (let k = 0; k < xs.length; k++) {
-      ca += xs[k] * pts[k][0];
-      cb += xs[k] * pts[k][1];
-    }
-    ca /= aa;
-    cb /= bb;
-    return normalised(xs.map((x, k) => x - mean3 - ca * pts[k][0] - cb * pts[k][1]));
-  };
-  const lumaOf3 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-  const tLuma = (a, b) => {
-    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
-    return lumaOf3([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
-  };
-  const looks = [pts.map(([a, b]) => tLuma(a, b)), pts.map(([a, b]) => tLuma(b, -a))].map(flat);
-  let tScreen = 0;
-  for (const [a, b] of pts) {
-    const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
-    if (excessOf(patchAt2(t.patch, pu, pv, 0) / 255, patchAt2(t.patch, pu, pv, 1) / 255, patchAt2(t.patch, pu, pv, 2) / 255, key.dom) >= 0.5 * key.excess) tScreen++;
-  }
-  const score = (img, toFrame, u, v) => {
-    const got = [];
-    let screen = 0;
-    for (const [a, b] of pts) {
-      const p = applyH(toFrame, [u + a * r / ax, v + b * r]);
-      const rgb = p ? sampleRgb(img, p[0] - 0.5, p[1] - 0.5) : null;
-      if (!rgb) return -1;
-      if (excessOf(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, key.dom) >= 0.5 * key.excess) screen++;
-      got.push(lumaOf3(rgb));
-    }
-    if (screen > tScreen + PLAIN_LIKE_SCREEN * pts.length) return -1;
-    const g = flat(got);
-    if (!g) return -1;
-    let best = -1;
-    for (const l of looks) {
-      if (!l) continue;
-      let dot = 0;
-      for (let k = 0; k < g.length; k++) dot += g[k] * l[k];
-      best = Math.max(best, dot);
-    }
-    return best;
-  };
-  const hits = [];
-  for (const c of places) {
-    if (out.some((m) => discDist(m, [c.u, c.v]) < 1.5 * Math.max(m.r, r))) continue;
-    const { img, toFrame } = frames[c.fi];
-    let best = { s: -1, u: c.u, v: c.v };
-    for (let i = -10; i <= 10; i++) {
-      for (let j = -10; j <= 10; j++) {
-        const u = c.u + 0.15 * i * r / ax;
-        const v = c.v + 0.15 * j * r;
-        const s = score(img, toFrame, u, v);
-        if (s > best.s) best = { s, u, v };
-      }
-    }
-    const coarse = best;
-    for (let i = -4; i <= 4; i++) {
-      for (let j = -4; j <= 4; j++) {
-        const u = coarse.u + 0.0375 * i * r / ax;
-        const v = coarse.v + 0.0375 * j * r;
-        const s = score(img, toFrame, u, v);
-        if (s > best.s) best = { s, u, v };
-      }
-    }
-    if (best.s >= PLAIN_LIKE_NCC) hits.push({ fi: c.fi, u: best.u, v: best.v });
-  }
-  const res = [];
-  for (const h of hits) {
-    if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
-    const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
-    const fs88 = [...new Set(here.map((x) => x.fi))];
-    if (fs88.length < minSeen) continue;
-    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs88, ax: [ax] });
-  }
-  return res;
-}
-function normalised(xs) {
-  const mean3 = xs.reduce((a, b) => a + b, 0) / xs.length;
-  const d = xs.map((x) => x - mean3);
-  const len = Math.sqrt(d.reduce((a, b) => a + b * b, 0));
-  return len > 1e-6 ? d.map((x) => x / len) : null;
-}
-function cleanPatch(m, frames, shifts, key) {
-  const n = PLAIN_PATCH * PLAIN_PATCH;
-  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
-  const stacks = Array.from({ length: n }, () => []);
-  frames.forEach(({ img, toFrame }, k) => {
-    const [sx, sy] = shifts ? shifts[k] : [0, 0];
-    for (let py = 0; py < PLAIN_PATCH; py++) {
-      for (let px = 0; px < PLAIN_PATCH; px++) {
-        const p = applyH(toFrame, patchToUnit(m, px, py));
-        if (!p) continue;
-        const rgb = sampleRgb(img, p[0] + sx - 0.5, p[1] + sy - 0.5);
-        if (rgb) stacks[py * PLAIN_PATCH + px].push(rgb);
-      }
-    }
-  });
-  const patch = new Uint8Array(n * 3);
-  const known = new Uint8Array(n);
-  const ring = new Uint8Array(n);
-  for (let k = 0; k < n; k++) {
-    let got = stacks[k];
-    known[k] = got.length ? 1 : 0;
-    const q = patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH));
-    if (discDist(m, q) > PLAIN_HOLD * m.r) {
-      ring[k] = 1;
-      const screen = got.filter(([r, g, b]) => excessOf(r / 255, g / 255, b / 255, key.dom) >= 0.3 * key.excess);
-      if (screen.length) got = screen;
-      else known[k] = 0;
-    } else {
-      const plain2 = got.filter(([r, g, b]) => !isOwnColour(r / 255, g / 255, b / 255, keyHue2));
-      if (plain2.length) got = plain2;
-    }
-    for (let c = 0; c < 3; c++) {
-      const v = got.map((x) => x[c]).sort((a, b) => a - b);
-      patch[k * 3 + c] = v.length ? Math.round(v[v.length >> 1]) : 0;
-    }
-  }
-  const win = Math.min(16, Math.max(2, Math.ceil(PLAIN_FRINGE_PX / patchScale(m, frames))));
-  const edges = printEdges(patch, key, win);
-  for (let k = 0; k < n; k++) {
-    if (ring[k] || !known[k] || edges[k]) continue;
-    if (isOwnColour(patch[k * 3] / 255, patch[k * 3 + 1] / 255, patch[k * 3 + 2] / 255, keyHue2)) known[k] = 0;
-  }
-  return { patch, known, fringe: edges };
-}
-function patchScale(m, frames) {
-  const per = frames.map(({ toFrame }) => {
-    const reach = PLAIN_PATCH_REACH * m.r;
-    const ends = [
-      [m.u - reach / m.ax, m.v],
-      [m.u + reach / m.ax, m.v],
-      [m.u, m.v - reach],
-      [m.u, m.v + reach]
-    ].map((p) => applyH(toFrame, p));
-    if (ends.some((p) => !p)) return Infinity;
-    return Math.min(Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]), Math.hypot(ends[3][0] - ends[2][0], ends[3][1] - ends[2][1])) / PLAIN_PATCH;
-  }).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
-  return per.length ? per[per.length >> 1] : 1;
-}
-function printOf(m, key) {
-  const n = PLAIN_PATCH;
-  const non = new Uint8Array(n * n);
-  for (let k = 0; k < n * n; k++) {
-    const q = patchToUnit(m, k % n, Math.floor(k / n));
-    if (q[0] < 0 || q[0] > 1 || q[1] < 0 || q[1] > 1) continue;
-    if (excessOf(m.patch[k * 3] / 255, m.patch[k * 3 + 1] / 255, m.patch[k * 3 + 2] / 255, key.dom) < 0.5 * key.excess) non[k] = 1;
-  }
-  const mask = new Uint8Array(n * n);
-  let clear = true;
-  for (const blob of blobsOf(non, n, n)) {
-    const dist2 = blob.map((k) => discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) / m.r);
-    if (!dist2.some((d) => d <= PLAIN_PRINT_IN)) continue;
-    for (const k of blob) mask[k] = 1;
-    if (dist2.some((d) => d > PLAIN_PRINT_OUT)) clear = false;
-  }
-  return { mask, clear };
-}
-function printReach(m, key) {
-  const { mask } = printOf(m, key);
-  let far = 0;
-  for (let k = 0; k < PLAIN_PATCH * PLAIN_PATCH; k++) if (mask[k]) far = Math.max(far, discDist(m, patchToUnit(m, k % PLAIN_PATCH, Math.floor(k / PLAIN_PATCH))) / m.r);
-  return far;
-}
-function holdOf(m, print, rimPx) {
-  const n = PLAIN_PATCH;
-  const grown = dilate(print, n, n, rimPx);
-  for (let k = 0; k < n * n; k++) if (grown[k] && discDist(m, patchToUnit(m, k % n, Math.floor(k / n))) > PLAIN_HOLD * m.r) grown[k] = 0;
-  return grown;
-}
-function isOwnColour(r, g, b, keyHue2) {
-  const hs = hueSat(r, g, b);
-  return !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
-}
-function patchAt2(patch, pu, pv, c) {
-  const pu0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pu)));
-  const pv0 = Math.min(PLAIN_PATCH - 2, Math.max(0, Math.floor(pv)));
-  const fx = Math.min(1, Math.max(0, pu - pu0));
-  const fy = Math.min(1, Math.max(0, pv - pv0));
-  const at = (a, b) => patch[((pv0 + b) * PLAIN_PATCH + pu0 + a) * 3 + c];
-  return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
-}
-function printEdges(patch, key, win) {
-  const n = PLAIN_PATCH;
-  const tone = new Uint8Array(n * n);
-  for (let k = 0; k < n * n; k++) {
-    const r = patch[k * 3] / 255;
-    const g = patch[k * 3 + 1] / 255;
-    const b = patch[k * 3 + 2] / 255;
-    if (excessOf(r, g, b, key.dom) >= 0.5 * key.excess) tone[k] = 3;
-    else if (isPlain(r, g, b)) {
-      const v = Math.max(r, g, b);
-      if (v < 0.3) tone[k] = 1;
-      else if (v > 0.6) tone[k] = 2;
-    }
-  }
-  const out = new Uint8Array(n * n);
-  const sum = new Float64Array(12);
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      sum.fill(0);
-      for (let v = Math.max(0, y - win); v <= Math.min(n - 1, y + win); v++) {
-        for (let u = Math.max(0, x - win); u <= Math.min(n - 1, x + win); u++) {
-          const k = v * n + u;
-          const t = tone[k];
-          if (!t) continue;
-          sum[t * 3] += patch[k * 3];
-          sum[t * 3 + 1] += patch[k * 3 + 1];
-          sum[t * 3 + 2] += patch[k * 3 + 2];
-          sum[t - 1] += 1;
-        }
-      }
-      const means = [];
-      for (let t = 1; t <= 3; t++) if (sum[t - 1] > 0) means.push([sum[t * 3] / sum[t - 1], sum[t * 3 + 1] / sum[t - 1], sum[t * 3 + 2] / sum[t - 1]]);
-      const p = [patch[(y * n + x) * 3], patch[(y * n + x) * 3 + 1], patch[(y * n + x) * 3 + 2]];
-      let near11 = false;
-      for (let a = 0; a < means.length && !near11; a++) {
-        for (let b = a + 1; b < means.length && !near11; b++) near11 = segmentDist(p, means[a], means[b]) <= PLAIN_FRINGE_DIST;
-      }
-      if (near11) out[y * n + x] = 1;
-    }
-  }
-  return out;
-}
-function segmentDist(p, a, b) {
-  let ab = 0;
-  let ap = 0;
-  for (let c = 0; c < 3; c++) {
-    ab += (b[c] - a[c]) ** 2;
-    ap += (p[c] - a[c]) * (b[c] - a[c]);
-  }
-  const t = ab > 0 ? Math.min(1, Math.max(0, ap / ab)) : 0;
-  let d = 0;
-  for (let c = 0; c < 3; c++) d += (p[c] - (a[c] + t * (b[c] - a[c]))) ** 2;
-  return Math.sqrt(d);
-}
-function unitToPatch(m, q) {
-  const span = 2 * PLAIN_PATCH_REACH * m.r;
-  return [((q[0] - m.u) * m.ax / span + 0.5) * PLAIN_PATCH - 0.5, ((q[1] - m.v) / span + 0.5) * PLAIN_PATCH - 0.5];
-}
-function diskBox(m, toFrame, reach, w, h, sx = 0, sy = 0) {
-  const du = reach * m.r / m.ax;
-  const dv = reach * m.r;
-  const corners = [
-    [m.u - du, m.v - dv],
-    [m.u + du, m.v - dv],
-    [m.u - du, m.v + dv],
-    [m.u + du, m.v + dv]
-  ].map((p) => applyH(toFrame, p));
-  if (corners.some((p) => p === null)) return null;
-  const xs = corners.map((p) => p[0] + sx);
-  const ys = corners.map((p) => p[1] + sy);
-  return [
-    Math.max(0, Math.floor(Math.min(...xs)) - 1),
-    Math.min(w - 1, Math.ceil(Math.max(...xs)) + 1),
-    Math.max(0, Math.floor(Math.min(...ys)) - 1),
-    Math.min(h - 1, Math.ceil(Math.max(...ys)) + 1)
-  ];
-}
-function markerShift(img, toFrame, m, patch, reachPx = PLAIN_ALIGN_PX) {
-  const { width: w, height: h, data: d } = img;
-  const toUnit = invertH(toFrame);
-  const box = toUnit ? diskBox(m, toFrame, PLAIN_ALIGN_DISK, w, h) : null;
-  if (!toUnit || !box) return [0, 0];
-  const [x0, x1, y0, y1] = box;
-  const xs = [];
-  const ys = [];
-  const refs = [];
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const q = applyH(toUnit, [x + 0.5, y + 0.5]);
-      if (!q || discDist(m, q) > PLAIN_ALIGN_DISK * m.r) continue;
-      const [pu, pv] = unitToPatch(m, q);
-      xs.push(x);
-      ys.push(y);
-      refs.push(patchAt2(patch, pu, pv, 0), patchAt2(patch, pu, pv, 1), patchAt2(patch, pu, pv, 2));
-    }
-  }
-  if (xs.length < 12) return [0, 0];
-  const cost = (dx, dy) => {
-    let sum = 0;
-    let n = 0;
-    for (let k = 0; k < xs.length; k++) {
-      const X = xs[k] + dx;
-      const Y = ys[k] + dy;
-      if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
-      const i = (Y * w + X) * 4;
-      const e = Math.max(Math.abs(d[i] - refs[k * 3]), Math.abs(d[i + 1] - refs[k * 3 + 1]), Math.abs(d[i + 2] - refs[k * 3 + 2]));
-      sum += Math.min(PLAIN_ALIGN_CAP, e);
-      n++;
-    }
-    return n >= 0.8 * xs.length ? sum / n : Infinity;
-  };
-  const none = cost(0, 0);
-  let best = [0, 0];
-  let bestCost = none;
-  for (let dy = -reachPx; dy <= reachPx; dy++) {
-    for (let dx = -reachPx; dx <= reachPx; dx++) {
-      if (dx === 0 && dy === 0) continue;
-      const c = cost(dx, dy);
-      if (c < bestCost) {
-        bestCost = c;
-        best = [dx, dy];
-      }
-    }
-  }
-  return bestCost <= (1 - PLAIN_ALIGN_GAIN) * none ? best : [0, 0];
-}
-function patchToUnit(m, px, py) {
-  const span = 2 * PLAIN_PATCH_REACH * m.r;
-  return [m.u + ((px + 0.5) / PLAIN_PATCH - 0.5) * span / m.ax, m.v + ((py + 0.5) / PLAIN_PATCH - 0.5) * span];
-}
-function sampleRgb(img, x, y) {
-  const { width: w, height: h, data: d } = img;
-  if (!(x >= 0 && y >= 0 && x <= w - 1 && y <= h - 1)) return null;
-  const x0 = Math.min(w - 2, Math.floor(x));
-  const y0 = Math.min(h - 2, Math.floor(y));
-  const fx = x - x0;
-  const fy = y - y0;
-  const out = [0, 0, 0];
-  for (let c = 0; c < 3; c++) {
-    const a = d[(y0 * w + x0) * 4 + c];
-    const b = d[(y0 * w + x0 + 1) * 4 + c];
-    const e = d[((y0 + 1) * w + x0) * 4 + c];
-    const f = d[((y0 + 1) * w + x0 + 1) * 4 + c];
-    out[c] = (a * (1 - fx) + b * fx) * (1 - fy) + (e * (1 - fx) + f * fx) * fy;
-  }
-  return out;
-}
-function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
-  const { width: w, height: h, data: d } = img;
-  const alpha = new Uint8Array(w * h);
-  const front = new Uint8Array(w * h);
-  const zone = new Uint8Array(w * h);
-  let zoneMin = Infinity;
-  const byFringe = new Uint8Array(w * h);
-  const speckable = new Uint8Array(w * h);
-  const greyIn = new Uint8Array(w * h);
-  const band = new Uint8Array(w * h);
-  const toUnit = invertH(toFrame);
-  const shifts = [];
-  let kept = 0;
-  if (!toUnit) return { alpha, px: 0, kept, shifts };
-  const openUnit = shutter ? invertH(shutter.open) : null;
-  const closeUnit = shutter ? invertH(shutter.close) : null;
-  const keyHue2 = hueSat(key.rgb[0], key.rgb[1], key.rgb[2]).hue;
-  for (const m of markers) {
-    const [sx, sy] = markerShift(img, toFrame, m, m.patch, m.reach ?? PLAIN_ALIGN_PX);
-    shifts.push([sx, sy]);
-    const edges = m.fringe;
-    const sharpBox = diskBox(m, toFrame, PLAIN_DISK, w, h, sx, sy);
-    if (!sharpBox) continue;
-    const boxes = [sharpBox, ...shutter && openUnit && closeUnit ? [diskBox(m, shutter.open, PLAIN_DISK, w, h, sx, sy), diskBox(m, shutter.close, PLAIN_DISK, w, h, sx, sy)] : []].filter((b) => !!b);
-    const [x0, x1, y0, y1] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[1])), Math.min(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
-    let zoneHere = 0;
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const onScreen = applyH(toUnit, [x + 0.5, y + 0.5]);
-        if (!onScreen || onScreen[0] < 0 || onScreen[0] > 1 || onScreen[1] < 0 || onScreen[1] > 1) continue;
-        if (Math.min(onScreen[0], 1 - onScreen[0], onScreen[1], 1 - onScreen[1]) < PLAIN_EDGE_BAND) band[y * w + x] = 1;
-        const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
-        if (!q0) continue;
-        let q = q0;
-        let path84 = null;
-        if (openUnit && closeUnit) {
-          const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
-          const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
-          if (qa && qb) {
-            const pa = unitToPatch(m, qa);
-            const pb = unitToPatch(m, qb);
-            if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
-              path84 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
-                const s = k / (PLAIN_SMEAR_SAMPLES - 1);
-                return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
-              });
-              q = path84.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path84[0]);
-            }
-          }
-        }
-        const rr = discDist(m, q);
-        if (rr > PLAIN_DISK * m.r) continue;
-        const [pu, pv] = unitToPatch(m, q);
-        const i = y * w + x;
-        let best = Infinity;
-        if (path84) {
-          const pp = path84.map((pq) => unitToPatch(m, pq));
-          for (const ou of PLAIN_SLACK) {
-            for (const ov of PLAIN_SLACK) {
-              let worst = 0;
-              for (let c = 0; c < 3; c++) {
-                let acc = 0;
-                for (const [a, b2] of pp) acc += patchAt2(m.patch, a + ou, b2 + ov, c);
-                worst = Math.max(worst, Math.abs(d[i * 4 + c] - acc / pp.length));
-              }
-              best = Math.min(best, worst);
-            }
-          }
-        } else {
-          for (const ou of PLAIN_SLACK) {
-            for (const ov of PLAIN_SLACK) {
-              let worst = 0;
-              for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(d[i * 4 + c] - patchAt2(m.patch, pu + ou, pv + ov, c)));
-              best = Math.min(best, worst);
-            }
-          }
-        }
-        const r = d[i * 4] / 255;
-        const g = d[i * 4 + 1] / 255;
-        const b = d[i * 4 + 2] / 255;
-        const screenish = excessOf(r, g, b, key.dom) >= 0.5 * key.excess;
-        const hs = hueSat(r, g, b);
-        const ownColour = !isPlain(r, g, b) && hs.sat >= 0.25 && hueDist(hs.hue, keyHue2) > PLAIN_HUE_SLACK;
-        const pe = Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pv))) * PLAIN_PATCH + Math.min(PLAIN_PATCH - 1, Math.max(0, Math.round(pu)));
-        const marker = best <= PLAIN_MATCH && m.known[pe] === 1 && (!ownColour || edges[pe] === 1);
-        const inZone = rr <= PLAIN_HOLD * m.r && m.hold[pe] === 1;
-        if (inZone && !zone[i]) {
-          zone[i] = 1;
-          zoneHere++;
-        }
-        if (inZone && m.known[pe] === 1 && !ownColour && best <= 2 * PLAIN_MATCH) speckable[i] = 1;
-        if (inZone && !ownColour) greyIn[i] = 1;
-        if (marker && inZone) {
-          alpha[i] = 255;
-          if (ownColour) byFringe[i] = 1;
-        } else if (!marker && !screenish) front[i] = 1;
-      }
-    }
-    if (zoneHere > 0) zoneMin = Math.min(zoneMin, zoneHere);
-  }
-  const speckMax = Math.max(4, PLAIN_SPECK_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
-  const insideMax = Math.max(4, PLAIN_INSIDE_SHARE * (Number.isFinite(zoneMin) ? zoneMin : 0));
-  for (const blob of blobsOf(front, w, h)) {
-    const speck = blob.length <= speckMax && blob.every((i) => zone[i] && speckable[i]);
-    const inside = blob.length <= insideMax && blob.every((i) => zone[i] && greyIn[i]);
-    if (!speck && !inside) continue;
-    for (const i of blob) {
-      front[i] = 0;
-      alpha[i] = 255;
-    }
-  }
-  const queue2 = [];
-  const seedColour = [];
-  const colourOf = new Int32Array(w * h).fill(-1);
-  for (const blob of blobsOf(front, w, h)) {
-    let out = 0;
-    const off = [[], [], []];
-    for (const i of blob) {
-      if (!zone[i] && !band[i]) {
-        out++;
-        for (let c = 0; c < 3; c++) off[c].push(d[i * 4 + c]);
-      }
-    }
-    if (out < PLAIN_SEED_OUT_PX) continue;
-    const med = off.map((v) => {
-      v.sort((a2, b2) => a2 - b2);
-      return v[v.length >> 1];
-    });
-    const ci = seedColour.push(med) - 1;
-    for (const i of blob) {
-      if (!zone[i]) continue;
-      queue2.push(i);
-      colourOf[i] = ci;
-    }
-  }
-  for (let qi = 0; qi < queue2.length; qi++) {
-    const p = queue2[qi];
-    const x = p % w;
-    const col = seedColour[colourOf[p]];
-    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
-      if (q < 0 || q >= w * h || !alpha[q] || front[q]) continue;
-      let step3 = 0;
-      let far = 0;
-      for (let c = 0; c < 3; c++) {
-        step3 = Math.max(step3, Math.abs(d[p * 4 + c] - d[q * 4 + c]));
-        far = Math.max(far, Math.abs(d[q * 4 + c] - col[c]));
-      }
-      if (step3 > PLAIN_SMOOTH_STEP || far > PLAIN_SEED_COLOUR) continue;
-      front[q] = 1;
-      alpha[q] = 0;
-      colourOf[q] = colourOf[p];
-      kept++;
-      queue2.push(q);
-    }
-  }
-  const nearFront = dilate(front, w, h, PLAIN_FRINGE_GUARD_PX);
-  for (let i = 0; i < w * h; i++) {
-    if (byFringe[i] && alpha[i] && nearFront[i]) {
-      alpha[i] = 0;
-      kept++;
-    }
-  }
-  const guard = dilate(front, w, h, 1);
-  let px = 0;
-  for (let i = 0; i < w * h; i++) {
-    if (alpha[i] && guard[i]) {
-      alpha[i] = 0;
-      kept++;
-    }
-    if (alpha[i]) px++;
-  }
-  return { alpha, px, kept, shifts };
-}
-function plainMarkerPaint(img, alpha, key) {
-  const { width: w, height: h, data: d } = img;
-  const out = new Uint8Array(w * h * 4);
-  let x0 = w;
-  let y0 = h;
-  let x1 = -1;
-  let y1 = -1;
-  for (let i = 0; i < w * h; i++) {
-    if (!alpha[i]) continue;
-    const x = i % w;
-    const y = (i - x) / w;
-    if (x < x0) x0 = x;
-    if (x > x1) x1 = x;
-    if (y < y0) y0 = y;
-    if (y > y1) y1 = y;
-  }
-  if (x1 < 0) return out;
-  const M = 12;
-  x0 = Math.max(0, x0 - M);
-  y0 = Math.max(0, y0 - M);
-  x1 = Math.min(w - 1, x1 + M);
-  y1 = Math.min(h - 1, y1 + M);
-  const near11 = dilate(alpha, w, h, PAINT_CLEAR_PX);
-  const bw = x1 - x0 + 1;
-  const bh = y1 - y0 + 1;
-  const l0 = { w: bw, h: bh, c: new Float32Array(bw * bh * 3), k: new Float32Array(bw * bh) };
-  for (let y = 0; y < bh; y++) {
-    for (let x = 0; x < bw; x++) {
-      const i = (y + y0) * w + x + x0;
-      if (near11[i]) continue;
-      const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
-      const k = Math.min(1, Math.max(0, (e - PAINT_FROM) / (PAINT_FULL - PAINT_FROM)));
-      if (k <= 0) continue;
-      const j = y * bw + x;
-      l0.k[j] = k;
-      for (let c = 0; c < 3; c++) l0.c[j * 3 + c] = d[i * 4 + c] * k;
-    }
-  }
-  const levels = [l0];
-  while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
-    const f = levels[levels.length - 1];
-    const cw = Math.ceil(f.w / 2);
-    const ch = Math.ceil(f.h / 2);
-    const g = { w: cw, h: ch, c: new Float32Array(cw * ch * 3), k: new Float32Array(cw * ch) };
-    for (let y = 0; y < f.h; y++) {
-      for (let x = 0; x < f.w; x++) {
-        const j = y * f.w + x;
-        const t = (y >> 1) * cw + (x >> 1);
-        g.k[t] += f.k[j];
-        for (let c = 0; c < 3; c++) g.c[t * 3 + c] += f.c[j * 3 + c];
-      }
-    }
-    levels.push(g);
-  }
-  for (const l of levels) {
-    for (let j = 0; j < l.w * l.h; j++) {
-      const k = l.k[j];
-      if (k > 0) for (let c = 0; c < 3; c++) l.c[j * 3 + c] /= k;
-      l.k[j] = Math.min(1, k);
-    }
-  }
-  const top = levels[levels.length - 1];
-  if (top.k[0] <= 0) {
-    for (let c = 0; c < 3; c++) top.c[c] = key.rgb[c] * 255;
-    top.k[0] = 1;
-  }
-  for (let li = levels.length - 2; li >= 0; li--) {
-    const f = levels[li];
-    const g = levels[li + 1];
-    for (let y = 0; y < f.h; y++) {
-      for (let x = 0; x < f.w; x++) {
-        const j = y * f.w + x;
-        const k = f.k[j];
-        if (k >= 1) continue;
-        const gx = Math.min(g.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
-        const gy = Math.min(g.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
-        const ax = Math.floor(gx);
-        const ay = Math.floor(gy);
-        const bx = Math.min(g.w - 1, ax + 1);
-        const by = Math.min(g.h - 1, ay + 1);
-        const fx = gx - ax;
-        const fy = gy - ay;
-        for (let c = 0; c < 3; c++) {
-          const v = (g.c[(ay * g.w + ax) * 3 + c] * (1 - fx) + g.c[(ay * g.w + bx) * 3 + c] * fx) * (1 - fy) + (g.c[(by * g.w + ax) * 3 + c] * (1 - fx) + g.c[(by * g.w + bx) * 3 + c] * fx) * fy;
-          f.c[j * 3 + c] = f.c[j * 3 + c] * k + v * (1 - k);
-        }
-        f.k[j] = 1;
-      }
-    }
-  }
-  const unknown2 = new Uint8Array(bw * bh);
-  const good = new Uint8Array(bw * bh);
-  const cur = new Float32Array(bw * bh * 3);
-  const list3 = [];
-  for (let y = 0; y < bh; y++) {
-    for (let x = 0; x < bw; x++) {
-      const i = (y + y0) * w + x + x0;
-      const j = y * bw + x;
-      if (near11[i]) {
-        unknown2[j] = 1;
-        list3.push(j);
-        for (let c = 0; c < 3; c++) cur[j * 3 + c] = l0.c[j * 3 + c];
-      } else {
-        const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom) / key.excess;
-        if (e >= PAINT_FROM) good[j] = 1;
-        for (let c = 0; c < 3; c++) cur[j * 3 + c] = d[i * 4 + c];
-      }
-    }
-  }
-  const OMEGA = 1.85;
-  for (let it = 0; it < PAINT_ITERATIONS; it++) {
-    let moved = 0;
-    for (const j of list3) {
-      const x = j % bw;
-      const y = (j - x) / bw;
-      let n = 0;
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      for (const q of [x > 0 ? j - 1 : -1, x < bw - 1 ? j + 1 : -1, y > 0 ? j - bw : -1, y < bh - 1 ? j + bw : -1]) {
-        if (q < 0 || !(unknown2[q] || good[q])) continue;
-        r += cur[q * 3];
-        g += cur[q * 3 + 1];
-        b += cur[q * 3 + 2];
-        n++;
-      }
-      if (!n) continue;
-      const dr = r / n - cur[j * 3];
-      const dg = g / n - cur[j * 3 + 1];
-      const db = b / n - cur[j * 3 + 2];
-      cur[j * 3] += OMEGA * dr;
-      cur[j * 3 + 1] += OMEGA * dg;
-      cur[j * 3 + 2] += OMEGA * db;
-      moved = Math.max(moved, Math.abs(dr), Math.abs(dg), Math.abs(db));
-    }
-    if (moved < 0.25) break;
-  }
-  for (let y = 0; y < bh; y++) {
-    for (let x = 0; x < bw; x++) {
-      const i = (y + y0) * w + x + x0;
-      if (!alpha[i]) continue;
-      const j = y * bw + x;
-      for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(Math.min(255, Math.max(0, cur[j * 3 + c])));
-      out[i * 4 + 3] = alpha[i];
-    }
-  }
-  return out;
-}
-function markerMask(img, inside, mk) {
-  const n = img.width * img.height;
-  const m = new Uint8Array(n);
-  const d = img.data;
-  for (let i = 0; i < n; i++) {
-    if (!inside[i]) continue;
-    const c = hueSat(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255);
-    if (c.sat >= 0.25 && hueDist(c.hue, mk.hue) <= mk.spread_deg + 8) m[i] = 1;
-  }
-  return m;
-}
-function classify(img, inside, key, erodePx = 3, markers = null) {
-  const n = img.width * img.height;
-  const s = new Uint8Array(n);
-  const f = new Uint8Array(n);
-  const d = img.data;
-  const mk = markers ? dilate(markerMask(img, inside, markers), img.width, img.height, 2) : null;
-  for (let i = 0; i < n; i++) {
-    if (!inside[i] || mk && mk[i]) continue;
-    const e = excessOf(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, key.dom);
-    if (e >= 0.6 * key.excess) s[i] = 1;
-    else if (e <= 0.15 * key.excess) f[i] = 1;
-  }
-  return { screen: erode(s, img.width, img.height, Math.max(1, erodePx - 1)), fg: erode(f, img.width, img.height, erodePx) };
-}
-function clipsFrom(samples) {
-  const sv = [];
-  const fv = [];
-  for (const s of samples) {
-    for (let i = 0; i < s.alpha.length; i++) {
-      if (s.screen[i]) sv.push(s.alpha[i]);
-      else if (s.fg[i]) fv.push(s.alpha[i]);
-    }
-  }
-  const sp = sv.length ? quantile2(sortedOf(sv), 0.995) : null;
-  const fp = fv.length ? quantile2(sortedOf(fv), 5e-3) : null;
-  const black = sp === null ? 0 : clamp6(round12(sp * 100 + 2), 0, 50);
-  const white = fp === null || fv.length < MIN_FG_PX ? null : clamp6(round12(fp * 100 - 2), Math.min(100, black + 20), 100);
-  return { black, white, screen_px: sv.length, fg_px: fv.length, screen_alpha_p995: sp === null ? null : round43(sp), fg_alpha_p005: fp === null ? null : round43(fp) };
-}
-function clipAlpha(raw, black, white) {
-  const lo = black / 100;
-  const span = Math.max(1e-3, white / 100 - lo);
-  const out = new Float32Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = clamp6((raw[i] - lo) / span, 0, 1);
-  return out;
-}
-function boxPass(src, w, h, r) {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-  const win = 2 * r + 1;
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    let sum = 0;
-    for (let k = -r; k <= r; k++) sum += src[row + clamp6(k, 0, w - 1)];
-    for (let x = 0; x < w; x++) {
-      tmp[row + x] = sum / win;
-      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let sum = 0;
-    for (let k = -r; k <= r; k++) sum += tmp[clamp6(k, 0, h - 1) * w + x];
-    for (let y = 0; y < h; y++) {
-      out[y * w + x] = sum / win;
-      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
-    }
-  }
-  return out;
-}
-function boxBlur32(src, w, h, r) {
-  const rr = Math.max(0, Math.round(r));
-  if (rr === 0) return src.slice();
-  return boxPass(boxPass(boxPass(src, w, h, rr), w, h, rr), w, h, rr);
-}
-function wrapMapOf(alpha, w, h, r) {
-  const inv = new Float32Array(alpha.length);
-  for (let i = 0; i < alpha.length; i++) inv[i] = 1 - alpha[i];
-  const b = boxBlur32(inv, w, h, r);
-  for (let i = 0; i < b.length; i++) b[i] *= alpha[i];
-  return b;
-}
-function windowMean(v, m, w, h, r) {
-  const W = w + 1;
-  const sv = new Float64Array(W * (h + 1));
-  const sc = new Float64Array(W * (h + 1));
-  for (let y = 0; y < h; y++) {
-    let rv = 0;
-    let rc = 0;
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (m[i]) {
-        rv += v[i];
-        rc += 1;
-      }
-      sv[(y + 1) * W + x + 1] = sv[y * W + x + 1] + rv;
-      sc[(y + 1) * W + x + 1] = sc[y * W + x + 1] + rc;
-    }
-  }
-  const mean3 = new Float32Array(w * h);
-  const count = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const y0 = Math.max(0, y - r);
-    const y1 = Math.min(h, y + r + 1);
-    for (let x = 0; x < w; x++) {
-      const x0 = Math.max(0, x - r);
-      const x1 = Math.min(w, x + r + 1);
-      const c = sc[y1 * W + x1] - sc[y0 * W + x1] - sc[y1 * W + x0] + sc[y0 * W + x0];
-      const s = sv[y1 * W + x1] - sv[y0 * W + x1] - sv[y1 * W + x0] + sv[y0 * W + x0];
-      count[y * w + x] = c;
-      mean3[y * w + x] = c > 0 ? s / c : 0;
-    }
-  }
-  return { mean: mean3, count };
-}
-function screenShare(img, alpha, inside, W, key, r) {
-  const { width: w, height: h, data: d } = img;
-  const n = w * h;
-  const e = new Float32Array(n);
-  const L = new Float32Array(n);
-  const chroma = new Float32Array(n);
-  const core2 = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    const R = d[i * 4] / 255;
-    const G = d[i * 4 + 1] / 255;
-    const B = d[i * 4 + 2] / 255;
-    e[i] = excessOf(R, G, B, key.dom);
-    L[i] = (R + G + B) / 3;
-    chroma[i] = L[i] > 1e-3 ? e[i] / L[i] : 0;
-    core2[i] = alpha[i] >= 0.999 && W[i] < 5e-3 && inside[i] && L[i] > 0.05 ? 1 : 0;
-  }
-  const base = windowMean(chroma, core2, w, h, 3 * r + 15);
-  const LS = (key.rgb[0] + key.rgb[1] + key.rgb[2]) / 3;
-  const k = new Float32Array(n);
-  const ok = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    if (!inside[i] || alpha[i] <= 0.5 || W[i] <= 0.01 || base.count[i] < 10) continue;
-    const den = key.excess - base.mean[i] * LS;
-    if (!(den > 0.02)) continue;
-    k[i] = (e[i] - base.mean[i] * L[i]) / den;
-    ok[i] = 1;
-  }
-  return { k, ok };
-}
-function fitWrap(frames, key, radii) {
-  const per = [];
-  for (const r of radii) {
-    let sxy = 0;
-    let sxx = 0;
-    let syy = 0;
-    let sy = 0;
-    let n = 0;
-    for (const f of frames) {
-      const { width: w, height: h } = f.plate;
-      const W = wrapMapOf(f.alpha, w, h, r);
-      const share = screenShare(f.plate, f.alpha, f.inside, W, key, r);
-      for (let i = 0; i < w * h; i++) {
-        if (!share.ok[i]) continue;
-        const x = W[i];
-        const y = share.k[i];
-        sxy += x * y;
-        sxx += x * x;
-        syy += y * y;
-        sy += y;
-        n++;
-      }
-    }
-    if (n === 0 || sxx <= 0) continue;
-    const k = sxy / sxx;
-    const res = syy - 2 * k * sxy + k * k * sxx;
-    per.push({ radius: r, strength: k, r2: syy > 0 ? 1 - res / syy : 0, rim_px: n, sy: sy / n });
-  }
-  if (per.length === 0) return null;
-  const reachable = per.filter((p) => p.strength <= MAX_WRAP_FIT);
-  const pool = reachable.length ? reachable : [per.reduce((a, b) => b.radius > a.radius ? b : a)];
-  const best = pool.reduce((a, b) => b.r2 > a.r2 ? b : a);
-  return {
-    strength: round43(clamp6(best.strength, 0, 1)),
-    radius: best.radius,
-    r2: round43(best.r2),
-    rim_px: best.rim_px,
-    unclamped: round43(best.strength),
-    rim_screen_pct: round27(best.sy * 100),
-    per_radius: per.map((p) => ({ radius: p.radius, strength: round43(p.strength), r2: round43(p.r2), rim_px: p.rim_px }))
-  };
-}
-function swapCheck(plate, comp, alpha, inside, key, r) {
-  const { width: w, height: h } = plate;
-  const n = w * h;
-  const W = wrapMapOf(alpha, w, h, r);
-  const share = screenShare(plate, alpha, inside, W, key, r);
-  const outside2 = new Uint8Array(n);
-  for (let i = 0; i < n; i++) outside2[i] = inside[i] && alpha[i] < 0.02 ? 1 : 0;
-  const ch = [0, 1, 2].map((c) => {
-    const v = new Float32Array(n);
-    for (let i = 0; i < n; i++) v[i] = comp.data[i * 4 + c] / 255;
-    return windowMean(v, outside2, w, h, 3 * r + 15);
-  });
-  let num5 = 0;
-  let den = 0;
-  let ks = 0;
-  let m = 0;
-  for (let i = 0; i < n; i++) {
-    if (!share.ok[i] || ch[0].count[i] < 10) continue;
-    const k = share.k[i];
-    let dv = 0;
-    let vv = 0;
-    for (let c = 0; c < 3; c++) {
-      const v = k * (ch[c].mean[i] - key.rgb[c]);
-      const d = (comp.data[i * 4 + c] - plate.data[i * 4 + c]) / 255;
-      dv += d * v;
-      vv += v * v;
-    }
-    num5 += dv;
-    den += vv;
-    ks += k;
-    m++;
-  }
-  if (m === 0 || den <= 0) return null;
-  return { plate_share_pct: round27(ks / m * 100), swapped_pct: round27(num5 / den * 100), px: m };
-}
-function keyQuality(samples) {
-  let fgN = 0;
-  let fgThin = 0;
-  let shift = 0;
-  let shiftN = 0;
-  const sv = [];
-  for (const s of samples) {
-    const pd = s.plate.data;
-    const kd = s.keyed.data;
-    const n = s.plate.width * s.plate.height;
-    for (let i = 0; i < n; i++) {
-      const a = kd[i * 4 + 3] / 255;
-      if (s.screen[i]) sv.push(a);
-      else if (s.fg[i]) {
-        fgN++;
-        if (a < 0.98) fgThin++;
-        else {
-          shift += (Math.abs(kd[i * 4] - pd[i * 4]) + Math.abs(kd[i * 4 + 1] - pd[i * 4 + 1]) + Math.abs(kd[i * 4 + 2] - pd[i * 4 + 2])) / 3;
-          shiftN++;
-        }
-      }
-    }
-  }
-  return {
-    fg_see_through_pct: fgN ? round27(fgThin / fgN * 100) : null,
-    screen_left_p999: sv.length ? round43(quantile2(sortedOf(sv), 0.999)) : null,
-    fg_colour_shift_levels: shiftN ? round27(shift / shiftN) : null,
-    fg_px: fgN,
-    screen_px: sv.length
-  };
-}
-function cornerSpeed(frames, par) {
-  const v = [];
-  const at = [];
-  for (let k = 1; k < frames.length; k++) {
-    const a = frames[k - 1].corners;
-    const b = frames[k].corners;
-    if (a.length !== b.length || a.length === 0) continue;
-    let m = 0;
-    for (let c = 0; c < a.length; c++) m = Math.max(m, Math.hypot((b[c][0] - a[c][0]) * par, b[c][1] - a[c][1]));
-    v.push(m);
-    at.push(frames[k].time);
-  }
-  if (v.length === 0) return { median: 0, p90: 0, max: 0, at: null, frames: 0 };
-  const s = sortedOf(v);
-  let iMax = 0;
-  for (let k = 1; k < v.length; k++) if (v[k] > v[iMax]) iMax = k;
-  return { median: round27(quantile2(s, 0.5)), p90: round27(quantile2(s, 0.9)), max: round27(v[iMax]), at: round43(at[iMax]), frames: v.length };
-}
-function edgeBox(alpha, inside, w, h, minSide) {
-  let x0 = w;
-  let y0 = h;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      if (!inside[i] || alpha[i] < 0.5) continue;
-      if (alpha[i - 1] < 0.5 || alpha[i + 1] < 0.5 || alpha[i - w] < 0.5 || alpha[i + w] < 0.5) {
-        if (x < x0) x0 = x;
-        if (y < y0) y0 = y;
-        if (x > x1) x1 = x;
-        if (y > y1) y1 = y;
-      }
-    }
-  }
-  if (x1 < 0) return null;
-  const size = Math.min(Math.max(minSide, x1 - x0 + 1, y1 - y0 + 1), w, h);
-  const cx = (x0 + x1) / 2;
-  const cy = (y0 + y1) / 2;
-  return { x: clamp6(Math.round(cx - size / 2), 0, w - size), y: clamp6(Math.round(cy - size / 2), 0, h - size), size };
-}
-function cropImage3(img, x, y, cw, ch) {
-  const data = new Uint8Array(cw * ch * 4);
-  for (let yy = 0; yy < ch; yy++) {
-    const src = ((y + yy) * img.width + x) * 4;
-    data.set(img.data.subarray(src, src + cw * 4), yy * cw * 4);
-  }
-  return { width: cw, height: ch, data };
-}
-function resizeMask(mask, w, h, tw, th) {
-  if (w === tw && h === th) return mask;
-  const out = new Uint8Array(tw * th);
-  for (let y = 0; y < th; y++) {
-    const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / th));
-    for (let x = 0; x < tw; x++) out[y * tw + x] = mask[sy * w + Math.min(w - 1, Math.floor((x + 0.5) * w / tw))];
-  }
-  return out;
-}
-function clamp6(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-function round12(v) {
-  return Math.round(v * 10) / 10;
-}
-function round27(v) {
-  return Math.round(v * 100) / 100;
-}
-function round43(v) {
-  return Math.round(v * 1e4) / 1e4;
-}
-var MARKER_MIN_SAT, MARKER_MIN_HUE_FROM_KEY, MARKER_HUE_HALF, RING_FROM, RING_TO, RING_SCREEN_SHARE, PLAIN_MAX_SAT, PLAIN_MAX_AREA_SHARE, PLAIN_CLEAN_SHARE, PLAIN_CONTRA_MIN, PLAIN_CONTRA_SHARE, PLAIN_MIN_SIZE_SHARE, PLAIN_MAX_SIZE_SHARE, PLAIN_HUE_SLACK, PLAIN_JOIN_PX, PLAIN_RING_SHARE, PLAIN_MAX_CHROMA, PLAIN_EDGE_PX, PLAIN_TWO_TONE_SHARE, PLAIN_ALL_DARK_SHARE, PLAIN_PATCH, PLAIN_PATCH_REACH, PLAIN_DISK, PLAIN_MATCH, PLAIN_HOLD, PLAIN_PRINT_IN, PLAIN_PRINT_OUT, PLAIN_RIM_PX, PLAIN_SPECK_SHARE, PLAIN_INSIDE_SHARE, PLAIN_SLACK, PLAIN_ALIGN_PX, PLAIN_GIVEN_ALIGN_PX, PLAIN_GIVEN_GROW, PLAIN_ALIGN_CAP, PLAIN_ALIGN_GAIN, PLAIN_ALIGN_DISK, PLAIN_FRINGE_DIST, PLAIN_SMOOTH_STEP, PLAIN_EDGE_BAND, PLAIN_SEED_OUT_PX, PLAIN_SEED_COLOUR, PLAIN_SMEAR_MIN, PLAIN_SMEAR_SAMPLES, PLAIN_FRINGE_GUARD_PX, PLAIN_FRINGE_PX, PLAIN_LIKE_NCC, PLAIN_LIKE_SCREEN, PAINT_FROM, PAINT_FULL, PAINT_CLEAR_PX, PAINT_ITERATIONS, MIN_FG_PX, MAX_WRAP_FIT;
-var init_screenfg_math = __esm({
-  "src/tools/ext/screenfg-math.ts"() {
-    "use strict";
-    init_planar_math();
-    MARKER_MIN_SAT = 0.35;
-    MARKER_MIN_HUE_FROM_KEY = 60;
-    MARKER_HUE_HALF = 25;
-    RING_FROM = 3;
-    RING_TO = 5;
-    RING_SCREEN_SHARE = 0.75;
-    PLAIN_MAX_SAT = 0.22;
-    PLAIN_MAX_AREA_SHARE = 0.06;
-    PLAIN_CLEAN_SHARE = 0.7;
-    PLAIN_CONTRA_MIN = 2;
-    PLAIN_CONTRA_SHARE = 0.5;
-    PLAIN_MIN_SIZE_SHARE = 0.5;
-    PLAIN_MAX_SIZE_SHARE = 1.6;
-    PLAIN_HUE_SLACK = 45;
-    PLAIN_JOIN_PX = 3;
-    PLAIN_RING_SHARE = 0.75;
-    PLAIN_MAX_CHROMA = 0.12;
-    PLAIN_EDGE_PX = 3;
-    PLAIN_TWO_TONE_SHARE = 0.15;
-    PLAIN_ALL_DARK_SHARE = 0.8;
-    PLAIN_PATCH = 128;
-    PLAIN_PATCH_REACH = 1.6;
-    PLAIN_DISK = 1.3;
-    PLAIN_MATCH = 42;
-    PLAIN_HOLD = 1.1;
-    PLAIN_PRINT_IN = 0.9;
-    PLAIN_PRINT_OUT = 1.3;
-    PLAIN_RIM_PX = 4;
-    PLAIN_SPECK_SHARE = 0.02;
-    PLAIN_INSIDE_SHARE = 0.25;
-    PLAIN_SLACK = [-1.5, -0.75, 0, 0.75, 1.5];
-    PLAIN_ALIGN_PX = 6;
-    PLAIN_GIVEN_ALIGN_PX = 16;
-    PLAIN_GIVEN_GROW = 2.5;
-    PLAIN_ALIGN_CAP = 2 * PLAIN_MATCH;
-    PLAIN_ALIGN_GAIN = 0.05;
-    PLAIN_ALIGN_DISK = 1.15;
-    PLAIN_FRINGE_DIST = 50;
-    PLAIN_SMOOTH_STEP = 8;
-    PLAIN_EDGE_BAND = 0.015;
-    PLAIN_SEED_OUT_PX = 12;
-    PLAIN_SEED_COLOUR = 48;
-    PLAIN_SMEAR_MIN = 3;
-    PLAIN_SMEAR_SAMPLES = 9;
-    PLAIN_FRINGE_GUARD_PX = 3;
-    PLAIN_FRINGE_PX = 3;
-    PLAIN_LIKE_NCC = 0.7;
-    PLAIN_LIKE_SCREEN = 0.1;
-    PAINT_FROM = 0.15;
-    PAINT_FULL = 0.6;
-    PAINT_CLEAR_PX = 3;
-    PAINT_ITERATIONS = 400;
-    MIN_FG_PX = 300;
-    MAX_WRAP_FIT = 1.1;
   }
 });
 
@@ -91035,15 +91688,15 @@ async function renderImage(ctx, opId, compId, time3, index2, framesDir) {
   try {
     return decodePngFile(s.path);
   } finally {
-    fs65.rmSync(s.path, { force: true });
+    fs66.rmSync(s.path, { force: true });
   }
 }
 function newFolder(parent, name) {
-  fs65.mkdirSync(parent, { recursive: true });
+  fs66.mkdirSync(parent, { recursive: true });
   for (let n = 1; n <= 1e4; n++) {
-    const d = path61.join(parent, n === 1 ? name : `${name} ${n}`);
+    const d = path62.join(parent, n === 1 ? name : `${name} ${n}`);
     try {
-      fs65.mkdirSync(d);
+      fs66.mkdirSync(d);
       return d;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -91075,17 +91728,17 @@ function planInsertMb(mode, info, speed) {
     const phase = f.phase ?? 0;
     const off = f.override !== 1 || Math.abs(phase - centred) > 0.5 || f.angle !== null && Math.abs(f.angle - angle) > 0.5;
     if (!off) return { set: null, note: null };
-    const lead = speed.max > 0 && f.override === 1 ? r215(Math.abs(phase + (f.angle ?? angle) / 2) / 360 * speed.max) : null;
+    const lead = speed.max > 0 && f.override === 1 ? r216(Math.abs(phase + (f.angle ?? angle) / 2) / 360 * speed.max) : null;
     return {
       set: { angle, phase: centred },
-      note: `CC Force Motion Blur on the insert had shutter phase ${r215(phase)} (angle ${f.angle ?? "?"}): its blur reached ${phase > centred ? "ahead of" : "behind"} the frame` + (lead !== null ? `, so the insert's blur sat up to ${lead} px off the plate's at the fastest frame` : "") + `. It now uses the comp's angle (${r215(angle)}) centred on the frame (phase ${r215(centred)}), because the track follows the middle of the plate's blur.`
+      note: `CC Force Motion Blur on the insert had shutter phase ${r216(phase)} (angle ${f.angle ?? "?"}): its blur reached ${phase > centred ? "ahead of" : "behind"} the frame` + (lead !== null ? `, so the insert's blur sat up to ${lead} px off the plate's at the fastest frame` : "") + `. It now uses the comp's angle (${r216(angle)}) centred on the frame (phase ${r216(centred)}), because the track follows the middle of the plate's blur.`
     };
   }
   if (info.insert.motion_blur && info.comp.motion_blur) {
     if (info.comp.shutter_phase !== null && Math.abs(info.comp.shutter_phase - centred) > 0.5) {
       return {
         set: null,
-        note: `The insert uses layer motion blur with the comp's shutter phase ${r215(info.comp.shutter_phase)}; for a tracked insert it should be centred (${r215(centred)}). The comp setting was left alone because it changes every layer's blur.`
+        note: `The insert uses layer motion blur with the comp's shutter phase ${r216(info.comp.shutter_phase)}; for a tracked insert it should be centred (${r216(centred)}). The comp setting was left alone because it changes every layer's blur.`
       };
     }
     return { set: null, note: null };
@@ -91093,7 +91746,7 @@ function planInsertMb(mode, info, speed) {
   if (speed.max > MB_SPEED_PX) {
     return {
       set: { angle, phase: centred },
-      note: `The screen moves up to ${r215(speed.max)} px a frame${speed.at !== null ? ` (at ${r215(speed.at)} s)` : ""} and the insert had no motion blur (a camera blurs anything that moves that fast): CC Force Motion Blur was added at the comp's angle (${r215(angle)}), centred on the frame (phase ${r215(centred)}).`
+      note: `The screen moves up to ${r216(speed.max)} px a frame${speed.at !== null ? ` (at ${r216(speed.at)} s)` : ""} and the insert had no motion blur (a camera blurs anything that moves that fast): CC Force Motion Blur was added at the comp's angle (${r216(angle)}), centred on the frame (phase ${r216(centred)}).`
     };
   }
   return { set: null, note: null };
@@ -91195,9 +91848,9 @@ async function plainMarkerPass(p) {
   const dir = newFolder(plates, `${base} markers`);
   const files = [];
   const dropOwn = () => {
-    for (const f of files) fs65.rmSync(f, { force: true });
+    for (const f of files) fs66.rmSync(f, { force: true });
     try {
-      fs65.rmdirSync(dir);
+      fs66.rmdirSync(dir);
     } catch {
     }
   };
@@ -91221,7 +91874,7 @@ async function plainMarkerPass(p) {
         }
         const H = p.toFrameAt(t, img);
         const ho = H ? plainMarkerHoldout(img, H, p.plain, p.key, p.shutterAt ? p.shutterAt(t, img) : null) : null;
-        const png = new import_pngjs8.PNG({ width: img.width, height: img.height });
+        const png = new import_pngjs9.PNG({ width: img.width, height: img.height });
         if (ho) {
           const paint = plainMarkerPaint(img, ho.alpha, p.key);
           if (inv) {
@@ -91229,9 +91882,9 @@ async function plainMarkerPass(p) {
           }
           png.data.set(paint);
         }
-        const file2 = path61.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
+        const file2 = path62.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
         files.push(file2);
-        fs65.writeFileSync(file2, encodePng(png));
+        fs66.writeFileSync(file2, encodePng(png));
         if (ho) {
           px += ho.px;
           kept += ho.kept;
@@ -91334,9 +91987,9 @@ function partsDrift(info) {
   if (src !== void 0 && src !== null && copies.some((c) => c.source_id !== null && c.source_id !== src)) stale.push("they were copied from another source than it shows now");
   const tol = 0.5 / (info.comp.fps > 0 ? info.comp.fps : 25);
   const off = copies.find((c) => Math.abs(c.in_point - info.insert.in_point) > tol || Math.abs(c.out_point - info.insert.out_point) > tol);
-  if (off) stale.push(`it runs ${r215(info.insert.in_point)}-${r215(info.insert.out_point)} s, its copies ${r215(off.in_point)}-${r215(off.out_point)} s`);
+  if (off) stale.push(`it runs ${r216(info.insert.in_point)}-${r216(info.insert.out_point)} s, its copies ${r216(off.in_point)}-${r216(off.out_point)} s`);
   const moved = Math.max(0, ...copies.map((c) => c.pin_px ?? 0));
-  if (moved > 0.5) stale.push(`its pin corners or Position moved by up to ${r215(moved)} px`);
+  if (moved > 0.5) stale.push(`its pin corners or Position moved by up to ${r216(moved)} px`);
   return { owner: info.existing.owner ?? null, stale };
 }
 function partsFromExisting(ex, insert) {
@@ -91435,7 +92088,7 @@ async function screenForeground(ctx, args) {
   const lightRadius = args.light_radius_px ?? Math.max(2, Math.round(8 * scale));
   const radii = args.wrap_radius_px !== void 0 ? [args.wrap_radius_px] : [...new Set([2, 3, 4, 6].map((r) => Math.max(1, Math.round(r * scale))))];
   const times = planTimes(args.times, { start: Math.max(0, info.insert.in_point), end: Math.min(comp.duration, info.insert.out_point) }, comp.fps, args.max_samples);
-  if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r215(info.insert.in_point)}-${r215(info.insert.out_point)} s).`);
+  if (times.length === 0) throw new PlanarError("bad_args", `None of the times falls inside the insert layer's span (${r216(info.insert.in_point)}-${r216(info.insert.out_point)} s).`);
   const srcPar = info.insert.source_pixel_aspect > 0 ? info.insert.source_pixel_aspect : 1;
   const quadAt = (fr) => pinQuad(fr, info.insert, srcPar, par);
   const speed = cornerSpeed(
@@ -91448,7 +92101,7 @@ async function screenForeground(ctx, args) {
   const grow2 = args.grow_px ?? Math.max(2, Math.round(6 * scale), Math.ceil(blurHalf + 2 * scale));
   if (mb2.note) notes.push(mb2.note);
   const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
-  fs65.mkdirSync(framesDir, { recursive: true });
+  fs66.mkdirSync(framesDir, { recursive: true });
   const receipts = [];
   let checkpoint = null;
   let parts;
@@ -91561,7 +92214,7 @@ async function screenForeground(ctx, args) {
           if (area.width !== plate.width || area.height !== plate.height) mask = resizeMask(mask, area.width, area.height, plate.width, plate.height);
           const box = maskBox(mask, plate.width, plate.height, 0);
           if (!box) {
-            skipped.push(`${r215(t)} s: the insert is not on screen`);
+            skipped.push(`${r216(t)} s: the insert is not on screen`);
             continue;
           }
           const s2 = plate.height / comp.height;
@@ -91569,7 +92222,7 @@ async function screenForeground(ctx, args) {
           frames.push({ time: t, plate, inside: erode(mask, plate.width, plate.height, inset2) });
         } catch (err) {
           if (isAeBlocked5(err)) throw err;
-          skipped.push(`${r215(t)} s: ${errMessage13(err)}`);
+          skipped.push(`${r216(t)} s: ${errMessage13(err)}`);
         }
       }
     });
@@ -91599,7 +92252,7 @@ async function screenForeground(ctx, args) {
     const markerPlan = markers ? { from: markers.rgb, to: key.rgb, hue_tolerance: r313(Math.min(0.25, Math.max(0.04, (markers.spread_deg + 8) / 180))), softness: 0.3 } : null;
     if (markers) {
       notes.push(
-        `Tracking markers on the screen${markers.blobs ? ` (${markers.blobs} blob(s) over the measured frames)` : ""}: their colour (hue ${r215(markers.hue)} degrees, within ${r215(markers.spread_deg)}) is changed to the key colour before Keylight, so they key out with the screen. Anything in front of the screen in that colour keys out too: pass markers "off", or their colour with a narrower hue_tolerance_deg.`
+        `Tracking markers on the screen${markers.blobs ? ` (${markers.blobs} blob(s) over the measured frames)` : ""}: their colour (hue ${r216(markers.hue)} degrees, within ${r216(markers.spread_deg)}) is changed to the key colour before Keylight, so they key out with the screen. Anything in front of the screen in that colour keys out too: pass markers "off", or their colour with a narrower hue_tolerance_deg.`
       );
     }
     const pinFrames = info.insert.frames;
@@ -91655,7 +92308,7 @@ async function screenForeground(ctx, args) {
         if (plain2.length < given.at.length) {
           notes.push(`${given.at.length - plain2.length} of the ${given.at.length} marker(s) given by place were left out: each one's print runs on past where a marker reaches, even followed out to ${PLAIN_GIVEN_GROW} times radius_px (${given.radius_px} px), so it was taken for something joined to it (the bezel, a glare), or the place is off the screen. They stay in the key: give radius_px as how far each reaches from its centre (a cross's arm tip, a square checker's corner), a little over.`);
         }
-      } else notes.push(`The insert has no pins at ${r215(t0)} s: the markers given by place could not be put on the screen.`);
+      } else notes.push(`The insert has no pins at ${r216(t0)} s: the markers given by place could not be put on the screen.`);
     }
     if (plain2.length) {
       const plainStarted = Date.now();
@@ -91757,11 +92410,11 @@ async function screenForeground(ctx, args) {
       }
     }
     if (comp.linear_blending === true && strength > 0) {
-      notes.push(`The project blends colours at 1.0 gamma: the wrap's strength (${r215(strength)}) was fitted on the plate's display values, but AE subtracts the old screen and adds the new one in linear light, so the edge is not swapped as measured (old screen left on a light edge, too much taken from a dark one), and check.edge.swapped_pct does not show it reliably. Look at the sheet, and set \`wrap\` by hand if the edge is off.`);
+      notes.push(`The project blends colours at 1.0 gamma: the wrap's strength (${r216(strength)}) was fitted on the plate's display values, but AE subtracts the old screen and adds the new one in linear light, so the edge is not swapped as measured (old screen left on a light edge, too much taken from a dark one), and check.edge.swapped_pct does not show it reliably. Look at the sheet, and set \`wrap\` by hand if the edge is off.`);
     }
     const plan3 = {
       keylight: clipsGiven ? void 0 : { clip_black: clipBlack, clip_white: clipWhite },
-      wrap: { opacity: r215(strength * 100), colour: key.rgb, map_radius: mapRadius, light_radius: lightRadius }
+      wrap: { opacity: r216(strength * 100), colour: key.rgb, map_radius: mapRadius, light_radius: lightRadius }
     };
     const res3 = await runGuardedWrite(ctx, {
       toolName: TOOL3,
@@ -91788,7 +92441,7 @@ async function screenForeground(ctx, args) {
           finals.push({ i, keyed, comp: out });
         } catch (err) {
           if (isAeBlocked5(err)) break;
-          skipped.push(`check at ${r215(used[i].time)} s: ${errMessage13(err)}`);
+          skipped.push(`check at ${r216(used[i].time)} s: ${errMessage13(err)}`);
         }
       }
     });
@@ -91812,7 +92465,7 @@ async function screenForeground(ctx, args) {
           if (f.keyed.data[i * 4 + 3] > 127) left++;
         }
       }
-      markersLeft = n ? r215(left / n * 100) : null;
+      markersLeft = n ? r216(left / n * 100) : null;
       if (markersLeft !== null && markersLeft > 5) notes.push(`${markersLeft}% of the markers' pixels still show over the insert: give their colour with a wider hue_tolerance_deg.`);
     }
     const s = used[0].plate.height / comp.height;
@@ -91839,8 +92492,8 @@ async function screenForeground(ctx, args) {
       }
       const png = drawBeforeAfterSheet(before, after, args.max_size);
       if (png) {
-        sheetPath = path61.join(framesDir, `screenforeground_${opId}.png`);
-        fs65.writeFileSync(sheetPath, encodePng(png));
+        sheetPath = path62.join(framesDir, `screenforeground_${opId}.png`);
+        fs66.writeFileSync(sheetPath, encodePng(png));
       } else notes.push("No frame showed a subject's edge inside the screen, so no sheet was made.");
     }
     if (skipped.length) notes.push(`Not measured: ${skipped.slice(0, 5).join("; ")}${skipped.length > 5 ? ` (+${skipped.length - 5})` : ""}.`);
@@ -91862,7 +92515,7 @@ async function screenForeground(ctx, args) {
         measured: clipPlan,
         replace_method: "Source (the subject keeps the plate's colour where the clip made it solid)",
         plain_markers: plainOut,
-        markers: markers ? { colour_8bit: markers.rgb.map((v) => Math.round(v * 255)), hue_deg: r215(markers.hue), spread_deg: r215(markers.spread_deg), blobs: markers.blobs, hue_tolerance: markerPlan?.hue_tolerance ?? null, left_pct: markersLeft } : null
+        markers: markers ? { colour_8bit: markers.rgb.map((v) => Math.round(v * 255)), hue_deg: r216(markers.hue), spread_deg: r216(markers.spread_deg), blobs: markers.blobs, hue_tolerance: markerPlan?.hue_tolerance ?? null, left_pct: markersLeft } : null
       },
       wrap: { strength: r411(strength), map_radius_px: mapRadius, light_radius_px: lightRadius, fit: wrapFit },
       insert_motion_blur: { set: mb2.set, speed_px_per_frame: speed },
@@ -91878,13 +92531,13 @@ async function screenForeground(ctx, args) {
     return stopped(err instanceof PlanarError ? err.code : "failed", `Stopped after the parts were made: ${errMessage13(err)}`);
   }
 }
-var fs65, path61, import_pngjs8, TOOL3, r215, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
+var fs66, path62, import_pngjs9, TOOL3, r216, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
 var init_screenfg = __esm({
   "src/tools/ext/screenfg.ts"() {
     "use strict";
-    fs65 = __toESM(require("node:fs"), 1);
-    path61 = __toESM(require("node:path"), 1);
-    import_pngjs8 = __toESM(require_png(), 1);
+    fs66 = __toESM(require("node:fs"), 1);
+    path62 = __toESM(require("node:path"), 1);
+    import_pngjs9 = __toESM(require_png(), 1);
     init_zod();
     init_host();
     init_jsx();
@@ -91902,7 +92555,7 @@ var init_screenfg = __esm({
     init_screenrep();
     init_write_runner();
     TOOL3 = "ae_screen_foreground";
-    r215 = (v) => Math.round(v * 100) / 100;
+    r216 = (v) => Math.round(v * 100) / 100;
     r313 = (v) => Math.round(v * 1e3) / 1e3;
     r411 = (v) => Math.round(v * 1e4) / 1e4;
     failure3 = (e) => ({ ok: false, error: e.code, message: e.message });
@@ -92049,10 +92702,10 @@ function joinTracks(base, add, opts) {
   }
   const med = median11(dis.map((d) => d.px));
   if (med > opts.limitPx) {
-    const worst2 = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => `${r216(d.k / fps)} s: ${r216(d.px)} px`);
+    const worst2 = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => `${r217(d.k / fps)} s: ${r217(d.px)} px`);
     throw new PlanarError(
       "refused",
-      `The two tracks disagree on the frames both solved: they put the base's corners a median ${r216(med)} px apart (limit ${r216(opts.limitPx)}; worst ${worst2.join(", ")}). One of them is off there: check both on their previews, or track the surface again with a reference nearer the shared frames.`
+      `The two tracks disagree on the frames both solved: they put the base's corners a median ${r217(med)} px apart (limit ${r217(opts.limitPx)}; worst ${worst2.join(", ")}). One of them is off there: check both on their previews, or track the surface again with a reference nearer the shared frames.`
     );
   }
   const all = [.../* @__PURE__ */ new Set([...bAt.keys(), ...aAt.keys()])].sort((a, b) => a - b);
@@ -92113,7 +92766,7 @@ function joinTracks(base, add, opts) {
     if (s) blended++;
     out.push(s ? { ...fb, time: time3, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time: time3 });
   }
-  const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r412(d.k / fps), px: r216(d.px) }));
+  const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r412(d.k / fps), px: r217(d.px) }));
   const sharedSize = median11(shared.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
   const sizes = (keys, H) => keys.map((k) => sizeIn(H(k), quad)).filter((v) => v !== null);
   const addOnly = all.filter((k) => source.get(k) === "add");
@@ -92125,7 +92778,7 @@ function joinTracks(base, add, opts) {
     G,
     report: {
       shared_frames: shared.length,
-      disagreement_px: { median: r216(med), max: r216(Math.max(...dis.map((d) => d.px))), worst },
+      disagreement_px: { median: r217(med), max: r217(Math.max(...dis.map((d) => d.px))), worst },
       frames: {
         base: [...source.values()].filter((v) => v === "base").length,
         add_only: [...source.values()].filter((v) => v === "add").length,
@@ -92133,7 +92786,7 @@ function joinTracks(base, add, opts) {
         blended
       },
       seams: [...new Set(seams)].sort((a, b) => a - b).map((k) => r412(k / fps)),
-      carried: { ratio_add: r216(ratioAdd), carried_px: r216(ratioAdd * med), ratio_swapped: r216(ratioSwap), swapped_px: r216(ratioSwap * med) }
+      carried: { ratio_add: r217(ratioAdd), carried_px: r217(ratioAdd * med), ratio_swapped: r217(ratioSwap), swapped_px: r217(ratioSwap * med) }
     }
   };
 }
@@ -92179,7 +92832,7 @@ async function trackJoin(ctx, args) {
     );
   }
   if (report2.frames.neither > 0) notes.push(`${report2.frames.neither} frame(s) in the range neither track solved: they stay not ok, and AE interpolates across them when the track is written.`);
-  if (nearSeam.length) notes.push(`The path check flags ${nearSeam.length} frame(s) next to a seam (${nearSeam.map((f) => `${r216(f.frame / fps)} s: ${r216(f.px)} px`).join(", ")}): look at them on the written insert.`);
+  if (nearSeam.length) notes.push(`The path check flags ${nearSeam.length} frame(s) next to a seam (${nearSeam.map((f) => `${r217(f.frame / fps)} s: ${r217(f.px)} px`).join(", ")}): look at them on the written insert.`);
   return {
     ok: true,
     track_id: joined.track_id,
@@ -92191,12 +92844,12 @@ async function trackJoin(ctx, args) {
     first_time: joined.frames.length ? joined.frames[0].time : null,
     last_time: joined.frames.length ? joined.frames[joined.frames.length - 1].time : null,
     join: report2,
-    ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r412(f.frame / fps), kind: f.kind, px: r216(f.px), limit_px: r216(f.limit_px) })) } } : {},
+    ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r412(f.frame / fps), kind: f.kind, px: r217(f.px), limit_px: r217(f.limit_px) })) } } : {},
     notes,
     next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time. Foreground parts already built on the insert are copies of it as it was: remove them (ae_screen_foreground remove: true) and build them again; an ae_occluder_matte made with the old track is made again (replace_existing)."
   };
 }
-var r216, r412, failure4, AeTrackJoinSchema, trackJoinTools;
+var r217, r412, failure4, AeTrackJoinSchema, trackJoinTools;
 var init_track_join = __esm({
   "src/tools/ext/track-join.ts"() {
     "use strict";
@@ -92204,7 +92857,7 @@ var init_track_join = __esm({
     init_path_check();
     init_planar_math();
     init_planar();
-    r216 = (v) => Math.round(v * 100) / 100;
+    r217 = (v) => Math.round(v * 100) / 100;
     r412 = (v) => Math.round(v * 1e4) / 1e4;
     failure4 = (e) => ({ ok: false, error: e.code, message: e.message });
     AeTrackJoinSchema = external_exports.object({
@@ -92818,7 +93471,7 @@ async function trackEdges(ctx, args) {
   const toolName = "ae_track_edges";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs66.mkdirSync(framesDir, { recursive: true });
+  fs67.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_track_edges(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -92834,13 +93487,13 @@ async function trackEdges(ctx, args) {
     const refTime = Math.round((args.ref_time ?? src.ref_time) * fps) / fps;
     const based = relativeTo(src, refTime);
     const ref3 = based.frames.find((f) => Math.abs(f.time - refTime) < 0.5 / fps);
-    if (!ref3 || !ref3.ok) throw new PlanarError("bad_args", `The track has no solved frame at ref_time ${r217(refTime)} s.`);
+    if (!ref3 || !ref3.ok) throw new PlanarError("bad_args", `The track has no solved frame at ref_time ${r218(refTime)} s.`);
     const corners = args.corners;
     const solved = based.frames.filter((f) => f.ok && f.H);
     const frameT = (t) => Math.round(t * fps) / fps;
     const start = frameT(Math.max(0, args.start ?? solved[0].time));
     const end = frameT(Math.min(comp.duration - 1 / fps, args.end ?? solved[solved.length - 1].time));
-    if (end < start) throw new PlanarError("bad_args", `end (${r217(end)} s) is before start (${r217(start)} s).`);
+    if (end < start) throw new PlanarError("bad_args", `end (${r218(end)} s) is before start (${r218(start)} s).`);
     const predAt = (t) => {
       const f = based.frames.find((x) => Math.abs(x.time - t) < 0.5 / fps);
       if (!f || !f.ok || !f.H) return null;
@@ -92850,7 +93503,7 @@ async function trackEdges(ctx, args) {
     const times = [];
     for (let n = Math.round(start * fps); n <= Math.round(end * fps); n++) times.push(n / fps);
     const solvedIn = times.filter((t) => predAt(t) !== null);
-    if (!solvedIn.length) throw new PlanarError("bad_args", `The track solved no frame between ${r217(start)} and ${r217(end)} s.`);
+    if (!solvedIn.length) throw new PlanarError("bad_args", `The track solved no frame between ${r218(start)} and ${r218(end)} s.`);
     const gapPred = /* @__PURE__ */ new Map();
     for (const t of times) {
       if (t <= solvedIn[0] || t >= solvedIn[solvedIn.length - 1] || predAt(t) !== null) continue;
@@ -92892,7 +93545,7 @@ async function trackEdges(ctx, args) {
       const one = async (t, pred, gate, followed) => {
         if (budget.exhausted()) {
           budgetHit = true;
-          skipped.push(`${r217(t)} s: render budget reached`);
+          skipped.push(`${r218(t)} s: render budget reached`);
           return null;
         }
         let image;
@@ -92900,7 +93553,7 @@ async function trackEdges(ctx, args) {
           image = (await renderFrame(ctx, opId, renderId, t, index2++, framesDir, toolName)).image;
         } catch (err) {
           if (/timed out|not responding|busy/i.test(errMessage14(err))) blocked = true;
-          skipped.push(`${r217(t)} s: ${errMessage14(err)}`);
+          skipped.push(`${r218(t)} s: ${errMessage14(err)}`);
           return null;
         }
         budget.spend();
@@ -92963,7 +93616,7 @@ async function trackEdges(ctx, args) {
         if (!list3.length) return;
         const onTrack2 = rows2.filter((r) => !r.followed).sort((p, q) => p.time - q.time);
         if (onTrack2.length < 2) {
-          stops.push(`not followed from ${r217(dir > 0 ? list3[0] : list3[0])} s: fewer than two tracked frames were measured`);
+          stops.push(`not followed from ${r218(dir > 0 ? list3[0] : list3[0])} s: fewer than two tracked frames were measured`);
           return;
         }
         const sm = smoothCorrections(onTrack2, args.smooth_frames);
@@ -92975,13 +93628,13 @@ async function trackEdges(ctx, args) {
           if (blocked) break;
           if (budget.exhausted()) {
             budgetHit = true;
-            stops.push(`${r217(t)} s: render budget reached`);
+            stops.push(`${r218(t)} s: render budget reached`);
             break;
           }
           const k = (t - b.t) / (b.t - a.t);
           const pred = b.q.map((p, i) => [p[0] + (p[0] - a.q[i][0]) * k, p[1] + (p[1] - a.q[i][1]) * k]);
           if (shownShare(pred, comp.width, comp.height) < FOLLOW_MIN_SHOWN) {
-            stops.push(`${r217(t)} s: the surface is out of the frame`);
+            stops.push(`${r218(t)} s: the surface is out of the frame`);
             break;
           }
           const r = await one(t, pred, FOLLOW_GATE_GAIN * Math.max(EDGE_GATE_MIN, EDGE_GATE_SHARE * diag(pred)), true);
@@ -93016,7 +93669,7 @@ async function trackEdges(ctx, args) {
             r.how = "predicted";
             blind++;
             if (blind > FOLLOW_BLIND) {
-              stops.push(`${r217(t)} s: no side of the surface measured on ${blind} frames running`);
+              stops.push(`${r218(t)} s: no side of the surface measured on ${blind} frames running`);
               break;
             }
           }
@@ -93102,7 +93755,7 @@ async function trackEdges(ctx, args) {
     saveTrack(out);
     const moved = [...final.entries()].map(([t, g]) => {
       const pred = g.row.pred;
-      const per = g.quad.map((p, k) => r217(dist(p, pred[k])));
+      const per = g.quad.map((p, k) => r218(dist(p, pred[k])));
       return { time: t, max_px: Math.max(...per), per_corner: per, sides: g.row.sides, followed: g.row.followed, how: g.row.how };
     });
     moved.sort((p, q) => p.time - q.time);
@@ -93113,7 +93766,7 @@ async function trackEdges(ctx, args) {
     if (trackedMoves.length && worst.max_px > 1) {
       const over = trackedMoves.filter((m) => m.max_px > 1);
       notes.push(
-        `On ${over.length} of ${trackedMoves.length} tracked frames a corner moved more than 1 px onto the surface's own sides (worst ${worst.max_px} px at ${r217(worst.time)} s, ${CORNER_NAMES3.map((n, k) => `${n} ${worst.per_corner[k]}`).join(", ")}): the track's quad had left the surface's outline there.`
+        `On ${over.length} of ${trackedMoves.length} tracked frames a corner moved more than 1 px onto the surface's own sides (worst ${worst.max_px} px at ${r218(worst.time)} s, ${CORNER_NAMES3.map((n, k) => `${n} ${worst.per_corner[k]}`).join(", ")}): the track's quad had left the surface's outline there.`
       );
     }
     if (followedN) {
@@ -93124,10 +93777,10 @@ async function trackEdges(ctx, args) {
     if (gaps.length) notes.push(`${gaps.length} frame(s) the track did not solve, between frames it did, were put on their own sides${gaps.some((r) => r.how === "markers") ? ` (${gaps.filter((r) => r.how === "markers").length} on sides and markers)` : ""}, not smoothed with their neighbours.`);
     const unmeasured = rows.filter((r) => !r.followed && r.from.every((v) => v === 0)).length;
     if (unmeasured) notes.push(`${unmeasured} tracked frame(s) had no side of the surface clear enough to measure: there the track is kept as it was.`);
-    const resume = missed.length ? r217(missed[0]) : null;
+    const resume = missed.length ? r218(missed[0]) : null;
     if (missed.length) {
       notes.unshift(
-        `${missed.length} of ${tracked.length} tracked frames were not measured (${r217(missed[0])}-${r217(missed[missed.length - 1])} s): ${why}. There the saved track is the source's, uncorrected, and the corners jump where the corrections stop. Before ae_screen_replace, call ae_track_edges again on this track_id with the returned corners and ref_time and start ${resume} (or raise max_renders / max_seconds).`
+        `${missed.length} of ${tracked.length} tracked frames were not measured (${r218(missed[0])}-${r218(missed[missed.length - 1])} s): ${why}. There the saved track is the source's, uncorrected, and the corners jump where the corrections stop. Before ae_screen_replace, call ae_track_edges again on this track_id with the returned corners and ref_time and start ${resume} (or raise max_renders / max_seconds).`
       );
     } else if (blocked) {
       notes.unshift(`${why}; the surface was not followed past that frame.`);
@@ -93140,8 +93793,8 @@ async function trackEdges(ctx, args) {
       source_track: src.track_id,
       ref_time: r413(refTime),
       // The corners to pin with this track at ref_time: the given ones put on the surface's sides there.
-      corners: refCorners.map((p) => [r217(p[0]), r217(p[1])]),
-      corners_moved_px: r217(Math.max(...refCorners.map((p, k) => dist(p, corners[k])))),
+      corners: refCorners.map((p) => [r218(p[0]), r218(p[1])]),
+      corners_moved_px: r218(Math.max(...refCorners.map((p, k) => dist(p, corners[k])))),
       kind: rows.length ? rows[0].sides.some((s) => s === "outline") ? "outline" : "edges" : null,
       frames_measured: rows.length,
       frames_followed: followedN,
@@ -93160,11 +93813,11 @@ async function trackEdges(ctx, args) {
     };
   });
 }
-var fs66, r217, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
+var fs67, r218, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point4, AeTrackEdgesSchema, trackEdgesTools;
 var init_track_edges = __esm({
   "src/tools/ext/track-edges.ts"() {
     "use strict";
-    fs66 = __toESM(require("node:fs"), 1);
+    fs67 = __toESM(require("node:fs"), 1);
     init_zod();
     init_common();
     init_mutate();
@@ -93177,7 +93830,7 @@ var init_track_edges = __esm({
     init_screen_track();
     init_session();
     init_track();
-    r217 = (v) => Math.round(v * 100) / 100;
+    r218 = (v) => Math.round(v * 100) / 100;
     r413 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage14 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop8 = () => new Promise((r) => setImmediate(r));
@@ -93193,11 +93846,11 @@ var init_track_edges = __esm({
     SMOOTH_HOLD_PX = 2;
     MARKER_FIT_RMS = 6;
     SMOOTH_MEDIAN_HALF = 3;
-    Point3 = external_exports.array(external_exports.number().finite()).length(2);
+    Point4 = external_exports.array(external_exports.number().finite()).length(2);
     AeTrackEdgesSchema = external_exports.object({
       comp_id: external_exports.number().int(),
       track: TrackSourceSchema.describe("The planar track of the surface (ae_track_multi): it predicts the quad on each frame."),
-      corners: external_exports.array(Point3).length(4).describe("The surface's four corners [UL, UR, LR, LL] in comp px at ref_time (from ae_screen_corners): the quad whose sides are measured."),
+      corners: external_exports.array(Point4).length(4).describe("The surface's four corners [UL, UR, LR, LL] in comp px at ref_time (from ae_screen_corners): the quad whose sides are measured."),
       ref_time: external_exports.number().min(0).optional().describe("The frame the corners are on, in seconds. Default: the track's reference frame."),
       start: external_exports.number().min(0).optional().describe("First frame to measure, in seconds. Default: the track's first solved frame. Before it, with follow, the surface is followed back by its sides."),
       end: external_exports.number().min(0).optional().describe("Last frame, in seconds. Default: the track's last solved frame. Past it, with follow, the surface is followed by its sides (a screen lifted away out of the frame)."),
@@ -93222,647 +93875,6 @@ var init_track_edges = __esm({
             throw err;
           }
         }
-      }
-    ];
-  }
-});
-
-// src/tools/ext/photoshop.ts
-function fillMask(img, a) {
-  const { width: w, height: h } = img;
-  const inside = new Uint8Array(w * h);
-  for (const poly of a.polygons) {
-    const m = rasterizePolygon(w, h, poly, 0);
-    for (let i = 0; i < w * h; i++) if (m[i] >= 0.5) inside[i] = 1;
-  }
-  let sel2 = inside;
-  if (a.colour) {
-    const want = hueSat(a.colour.rgb[0] / 255, a.colour.rgb[1] / 255, a.colour.rgb[2] / 255).hue;
-    sel2 = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      if (!inside[i]) continue;
-      const hs = hueSat(img.data[i * 4] / 255, img.data[i * 4 + 1] / 255, img.data[i * 4 + 2] / 255);
-      let dh = Math.abs(hs.hue - want) % 360;
-      if (dh > 180) dh = 360 - dh;
-      if (hs.sat >= a.colour.min_saturation && dh <= a.colour.hue_deg) sel2[i] = 1;
-    }
-  }
-  const g = Math.round(a.grow_px);
-  const mask = new Uint8Array(w * h);
-  let px = 0;
-  if (g === 0) {
-    for (let i = 0; i < w * h; i++) if (sel2[i]) mask[i] = 255;
-  } else {
-    const grown = growSelection(sel2, w, h, g);
-    for (let i = 0; i < w * h; i++) if (grown[i]) mask[i] = 255;
-  }
-  for (let i = 0; i < w * h; i++) if (mask[i]) px++;
-  return { mask, px };
-}
-function growSelection(sel2, w, h, g) {
-  const INF = 1e20;
-  const d = new Float64Array(w * h);
-  for (let i = 0; i < w * h; i++) d[i] = sel2[i] ? 0 : INF;
-  const n = Math.max(w, h);
-  const f = new Float64Array(n);
-  const out1 = new Float64Array(n);
-  const v = new Int32Array(n);
-  const z2 = new Float64Array(n + 1);
-  const pass = (len) => {
-    let k = 0;
-    v[0] = 0;
-    z2[0] = -INF;
-    z2[1] = INF;
-    for (let q = 1; q < len; q++) {
-      let s;
-      for (; ; ) {
-        const p = v[k];
-        s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
-        if (s <= z2[k] && k > 0) k--;
-        else break;
-      }
-      if (s <= z2[k]) {
-        v[0] = q;
-        z2[0] = -INF;
-        z2[1] = INF;
-        continue;
-      }
-      k++;
-      v[k] = q;
-      z2[k] = s;
-      z2[k + 1] = INF;
-    }
-    k = 0;
-    for (let q = 0; q < len; q++) {
-      while (z2[k + 1] < q) k++;
-      out1[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
-    }
-  };
-  for (let x = 0; x < w; x++) {
-    for (let y = 0; y < h; y++) f[y] = d[y * w + x];
-    pass(h);
-    for (let y = 0; y < h; y++) d[y * w + x] = out1[y];
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) f[x] = d[y * w + x];
-    pass(w);
-    for (let x = 0; x < w; x++) d[y * w + x] = out1[x];
-  }
-  const out = new Uint8Array(w * h);
-  const r2g = g * g;
-  for (let i = 0; i < w * h; i++) if (d[i] <= r2g) out[i] = 1;
-  return out;
-}
-function backUpStill(file2) {
-  const bytes = fs67.readFileSync(file2);
-  const base = file2.replace(/\.png$/i, "");
-  for (let n = 1; n < 1e4; n++) {
-    const cand = n === 1 ? `${base}.before_fill.png` : `${base}.before_fill-${n}.png`;
-    try {
-      fs67.writeFileSync(cand, bytes, { flag: "wx" });
-      return cand;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-    }
-    try {
-      if (fs67.readFileSync(cand).equals(bytes)) return cand;
-    } catch {
-    }
-  }
-  throw new Error("too many .before_fill backups beside the still");
-}
-function fillScript(job) {
-  const q = (s) => JSON.stringify(s.split(path62.sep).join("/")).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-  return `#target photoshop
-(function () {
-  // A JSON string. A control character (a CR or a TAB in an error text) becomes a space: raw, it breaks the JSON.
-  function str(s) {
-    s = String(s);
-    var out = "";
-    for (var i = 0; i < s.length; i++) {
-      var c = s.charAt(i);
-      if (c === "\\\\" || c === '"') out += "\\\\" + c;
-      else if (s.charCodeAt(i) < 32) out += " ";
-      else out += c;
-    }
-    return '"' + out + '"';
-  }
-  var res = { ok: false, error: "", open: false };
-  var prev = app.displayDialogs;
-  app.displayDialogs = DialogModes.NO;
-  var doc = null, mdoc = null;
-  // The user's own still open in Photoshop (maybe with unsaved work) is left as it is: the fill reaches only the file.
-  try {
-    var still = new File(${q(job.still)}).fsName.toLowerCase();
-    for (var k = 0; k < app.documents.length; k++) {
-      var p = "";
-      try { p = app.documents[k].fullName.fsName.toLowerCase(); } catch (e1) { p = ""; }
-      if (p === still) res.open = true;
-    }
-  } catch (e4) {}
-  if (res.open) {
-    res.error = "the still is open in Photoshop";
-  } else {
-    try {
-      mdoc = app.open(new File(${q(job.mask)}));
-      if (mdoc.mode !== DocumentMode.GRAYSCALE) mdoc.changeMode(ChangeMode.GRAYSCALE);
-      doc = app.open(new File(${q(job.input)}));
-      if (doc.width.as("px") !== mdoc.width.as("px") || doc.height.as("px") !== mdoc.height.as("px")) throw new Error("the mask is not the still's size");
-      app.activeDocument = doc;
-      doc.selection.load(mdoc.channels[0], SelectionType.REPLACE, false);
-      var d = new ActionDescriptor();
-      d.putEnumerated(charIDToTypeID("Usng"), charIDToTypeID("FlCn"), stringIDToTypeID("contentAware"));
-      d.putBoolean(stringIDToTypeID("contentAwareColorAdaptationFill"), true);
-      d.putUnitDouble(charIDToTypeID("Opct"), charIDToTypeID("#Prc"), 100);
-      d.putEnumerated(charIDToTypeID("Md  "), charIDToTypeID("BlnM"), charIDToTypeID("Nrml"));
-      executeAction(charIDToTypeID("Fl  "), d, DialogModes.NO);
-      doc.selection.deselect();
-      // Saved untagged, as AE rendered it: an embedded profile would make AE read the colours otherwise.
-      try { doc.colorProfileType = ColorProfile.NONE; } catch (e0) {}
-      var opts = new PNGSaveOptions();
-      opts.compression = 1;
-      doc.saveAs(new File(${q(job.output)}), opts, true, Extension.LOWERCASE);
-      res = { ok: true, width: doc.width.as("px"), height: doc.height.as("px"), version: app.version };
-    } catch (e) {
-      res = { ok: false, error: String(e) + " (line " + e.line + ")", open: false };
-    }
-  }
-  // Only the copy and the mask, both opened above from the work folder.
-  try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
-  try { if (mdoc) mdoc.close(SaveOptions.DONOTSAVECHANGES); } catch (e3) {}
-  app.displayDialogs = prev;
-  var f = new File(${q(job.done)});
-  f.encoding = "UTF-8";
-  f.open("w");
-  f.write(res.ok ? '{"ok":true,"width":' + res.width + ',"height":' + res.height + ',"version":' + str(res.version) + "}" : '{"ok":false,"open_in_photoshop":' + String(res.open === true) + ',"error":' + str(res.error) + "}");
-  f.close();
-})();
-`;
-}
-function run(cmd, args, timeoutMs) {
-  return new Promise((resolve15) => {
-    (0, import_node_child_process3.execFile)(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1 << 20 }, (error62, stdout, stderr) => {
-      resolve15({ code: error62 ? error62.code ?? 1 : 0, out: String(stdout), err: String(stderr || (error62 ? error62.message : "")) });
-    });
-  });
-}
-async function photoshopThere() {
-  if (process.platform === "win32") {
-    const r = await run("reg", ["query", "HKCR\\Photoshop.Application"], 15e3);
-    return r.code === 0;
-  }
-  if (process.platform === "darwin") {
-    const r = await run("mdfind", ["kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'"], 15e3);
-    return r.out.trim().length > 0;
-  }
-  return false;
-}
-function fsCode(e) {
-  const c = e?.code;
-  return typeof c === "string" ? c : "an error";
-}
-function boxMean2(g, w, h, r) {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let sum = 0;
-      for (let k = -r; k <= r; k++) sum += g[y * w + Math.min(w - 1, Math.max(0, x + k))];
-      tmp[y * w + x] = sum / (2 * r + 1);
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let sum = 0;
-      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x];
-      out[y * w + x] = sum / (2 * r + 1);
-    }
-  }
-  return out;
-}
-function grainOf(g, mean3, region) {
-  let n = 0;
-  let sum = 0;
-  for (let i = 0; i < region.length; i++) {
-    if (!region[i]) continue;
-    const d = g[i] - mean3[i];
-    sum += d * d;
-    n++;
-  }
-  return n < FILL_MIN_PIXELS ? null : Math.sqrt(sum / n);
-}
-function measureFill(before, after, hole) {
-  const w = after.width;
-  const h = after.height;
-  if (before.width !== w || before.height !== h || hole.length !== w * h) throw new Error("the still changed size");
-  const gb4 = lumaOf2(before);
-  const ga = lumaOf2(after);
-  const holePx = countOf(hole);
-  let seamSum = 0;
-  let seamN = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!hole[i]) continue;
-      if (x > 0 && !hole[i - 1]) seamSum += Math.abs(ga[i] - ga[i - 1]), seamN++;
-      if (x < w - 1 && !hole[i + 1]) seamSum += Math.abs(ga[i] - ga[i + 1]), seamN++;
-      if (y > 0 && !hole[i - w]) seamSum += Math.abs(ga[i] - ga[i - w]), seamN++;
-      if (y < h - 1 && !hole[i + w]) seamSum += Math.abs(ga[i] - ga[i + w]), seamN++;
-    }
-  }
-  const band = minus(growSelection(hole, w, h, FILL_REF_FAR_PX), growSelection(hole, w, h, FILL_REF_NEAR_PX));
-  let refSum = 0;
-  let refN = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!band[i]) continue;
-      if (x < w - 1 && band[i + 1]) refSum += Math.abs(ga[i] - ga[i + 1]), refN++;
-      if (y < h - 1 && band[i + w]) refSum += Math.abs(ga[i] - ga[i + w]), refN++;
-    }
-  }
-  const seam = seamN > 0 ? seamSum / seamN : 0;
-  const ref3 = refN > 0 ? refSum / refN : 0;
-  const ring = minus(growSelection(hole, w, h, FILL_RING_FAR_PX), growSelection(hole, w, h, FILL_RING_NEAR_PX));
-  let colour = null;
-  const ringPx = countOf(ring);
-  if (ringPx >= FILL_MIN_PIXELS && holePx >= FILL_MIN_PIXELS) {
-    const fm = [0, 0, 0];
-    const rm = [0, 0, 0];
-    for (let i = 0; i < hole.length; i++) {
-      for (let c = 0; c < 3; c++) {
-        if (hole[i]) fm[c] += after.data[i * 4 + c];
-        if (ring[i]) rm[c] += after.data[i * 4 + c];
-      }
-    }
-    colour = (Math.abs(fm[0] / holePx - rm[0] / ringPx) + Math.abs(fm[1] / holePx - rm[1] / ringPx) + Math.abs(fm[2] / holePx - rm[2] / ringPx)) / 3;
-  }
-  const mean3 = boxMean2(ga, w, h, 1);
-  let fillRegion = eroded(hole, w, h);
-  if (countOf(fillRegion) < FILL_MIN_PIXELS) fillRegion = hole;
-  let ringRegion = eroded(ring, w, h);
-  if (countOf(ringRegion) < FILL_MIN_PIXELS) ringRegion = ring;
-  const fillGrain = grainOf(ga, mean3, fillRegion);
-  const ringGrain = grainOf(ga, mean3, ringRegion);
-  const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
-  const hb = boxMean2(gb4, w, h, 4);
-  const ha = boxMean2(ga, w, h, 4);
-  let n = 0;
-  let sb = 0;
-  let sa = 0;
-  let changed = 0;
-  for (let i = 0; i < hole.length; i++) {
-    if (!hole[i]) continue;
-    n++;
-    sb += gb4[i] - hb[i];
-    sa += ga[i] - ha[i];
-    const dr = Math.max(Math.abs(after.data[i * 4] - before.data[i * 4]), Math.abs(after.data[i * 4 + 1] - before.data[i * 4 + 1]), Math.abs(after.data[i * 4 + 2] - before.data[i * 4 + 2]));
-    if (dr > FILL_CHANGED_LEVELS) changed++;
-  }
-  let corr = null;
-  if (n >= FILL_MIN_PIXELS) {
-    const mb2 = sb / n;
-    const ma = sa / n;
-    let cov = 0;
-    let vb = 0;
-    let va = 0;
-    for (let i = 0; i < hole.length; i++) {
-      if (!hole[i]) continue;
-      const db = gb4[i] - hb[i] - mb2;
-      const da = ga[i] - ha[i] - ma;
-      cov += db * da;
-      vb += db * db;
-      va += da * da;
-    }
-    if (Math.sqrt(vb / n) >= 1 && va > 0) corr = cov / Math.sqrt(vb * va);
-    else if (Math.sqrt(vb / n) >= 1 && va === 0) corr = 0;
-  }
-  const r314 = (v) => Math.round(v * 1e3) / 1e3;
-  return {
-    hole_px: holePx,
-    seam_levels: r314(seam),
-    reference_levels: r314(ref3),
-    seam_ratio: r314(seam / Math.max(ref3, FILL_SEAM_REF_FLOOR)),
-    colour_diff_levels: colour === null ? null : r314(colour),
-    fill_grain: fillGrain === null ? null : r314(fillGrain),
-    ring_grain: ringGrain === null ? null : r314(ringGrain),
-    grain_ratio: grainRatio === null ? null : r314(grainRatio),
-    original_correlation: corr === null ? null : r314(corr),
-    changed_share: n > 0 ? r314(changed / n) : 0
-  };
-}
-function fillChecks(m) {
-  const checks = [];
-  const unmeasurable = (check2, summary3) => ({ check: check2, verdict: "not_verified", summary: summary3, not_measurable: true });
-  if (m.hole_px < FILL_MIN_PIXELS) {
-    checks.push(unmeasurable("seam", "The filled region is too small to measure a seam."));
-  } else {
-    const v = m.seam_levels < FILL_SEAM_MIN_LEVELS ? "pass" : m.seam_ratio > FILL_SEAM_FAIL_RATIO ? "fail" : m.seam_ratio > FILL_SEAM_WARN_RATIO ? "warn" : "pass";
-    checks.push({ check: "seam", verdict: v, summary: `The change across the fill's boundary is ${m.seam_levels} levels against ${m.reference_levels} levels between neighbouring pixels just outside it (ratio ${m.seam_ratio}${v === "pass" ? "" : `, limit ${v === "fail" ? FILL_SEAM_FAIL_RATIO : FILL_SEAM_WARN_RATIO}`}).` });
-  }
-  if (m.colour_diff_levels === null) {
-    checks.push(unmeasurable("colour", "There is no ring round the fill to compare its colour with."));
-  } else {
-    const v = m.colour_diff_levels > FILL_COLOUR_FAIL_LEVELS ? "fail" : m.colour_diff_levels > FILL_COLOUR_WARN_LEVELS ? "warn" : "pass";
-    checks.push({ check: "colour", verdict: v, summary: `The fill's mean colour is ${m.colour_diff_levels} levels from the ring round it (warn above ${FILL_COLOUR_WARN_LEVELS}, fail above ${FILL_COLOUR_FAIL_LEVELS}).` });
-  }
-  if (m.grain_ratio === null) {
-    checks.push(unmeasurable("grain", m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure grain."));
-  } else {
-    const g = m.grain_ratio;
-    const v = g < FILL_GRAIN_LOW_FAIL || g > FILL_GRAIN_HIGH_FAIL ? "fail" : g < FILL_GRAIN_LOW_WARN || g > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
-    checks.push({ check: "grain", verdict: v, summary: `The fill's grain is ${g} times the surroundings' (${m.fill_grain} against ${m.ring_grain} levels)${v === "pass" ? "" : g < 1 ? ": too flat for this plate" : ": busier than this plate"}.` });
-  }
-  if (m.changed_share < FILL_MIN_CHANGED_SHARE) {
-    checks.push({ check: "original_remains", verdict: "fail", summary: `Only ${Math.round(m.changed_share * 100)}% of the hole changed: the original object is still there.` });
-  } else if (m.original_correlation === null) {
-    checks.push({ check: "original_remains", verdict: "pass", summary: `${Math.round(m.changed_share * 100)}% of the hole changed; the original had no detail inside it to compare.` });
-  } else {
-    const c = m.original_correlation;
-    const v = c >= FILL_ORIGINAL_FAIL_CORR ? "fail" : c >= FILL_ORIGINAL_WARN_CORR ? "warn" : "pass";
-    checks.push({ check: "original_remains", verdict: v, summary: `The fill's detail matches the original object's by ${c} (fail at ${FILL_ORIGINAL_FAIL_CORR}, warn at ${FILL_ORIGINAL_WARN_CORR}); ${Math.round(m.changed_share * 100)}% of the hole changed${v === "pass" ? "" : ": the object is still mostly in place"}.` });
-  }
-  return checks;
-}
-function fillPicture(m, proofPath) {
-  const checks = fillChecks(m);
-  return { verdict: overallVerdict(checks), checks, ...proofPath ? { proof_path: proofPath } : {} };
-}
-function writeFillProof(before, after, hole, outPath) {
-  const w = after.width;
-  const h = after.height;
-  let x0 = w;
-  let y0 = h;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (!hole[y * w + x]) continue;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-    }
-  }
-  if (x1 < 0) {
-    x0 = 0;
-    y0 = 0;
-    x1 = w - 1;
-    y1 = h - 1;
-  }
-  const margin = Math.max(24, Math.round(0.5 * Math.max(x1 - x0 + 1, y1 - y0 + 1)));
-  const cx0 = Math.max(0, x0 - margin);
-  const cy0 = Math.max(0, y0 - margin);
-  const cx1 = Math.min(w, x1 + 1 + margin);
-  const cy1 = Math.min(h, y1 + 1 + margin);
-  const cw = cx1 - cx0;
-  const ch = cy1 - cy0;
-  const outlined = new import_pngjs9.PNG({ width: w, height: h });
-  Buffer.from(after.data.buffer, after.data.byteOffset, w * h * 4).copy(outlined.data);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!hole[i]) continue;
-      const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !hole[i - 1] || !hole[i + 1] || !hole[i - w] || !hole[i + w];
-      if (edge) outlined.data.set([255, 0, 255, 255], i * 4);
-    }
-  }
-  const TILE = 330;
-  const tiles = [before, after, outlined].map((img) => {
-    const crop = cropImage(img, cx0, cy0, cw, ch);
-    const up = Math.min(4, Math.floor(TILE / Math.max(cw, ch)));
-    if (up >= 2) return scaleNearest(crop, cw * up, ch * up);
-    const k = Math.min(1, TILE / Math.max(cw, ch));
-    return resizeArea(crop, Math.max(1, Math.round(cw * k)), Math.max(1, Math.round(ch * k)));
-  });
-  const gap = 6;
-  const label2 = 14;
-  const tw = tiles[0].width;
-  const th = tiles[0].height;
-  const sheet = createCanvas(tw * 3 + gap * 4, th + label2 + gap * 2, [24, 24, 24, 255]);
-  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
-  tiles.forEach((t, i) => {
-    blit(sheet, t, gap + i * (tw + gap), gap + label2);
-    drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);
-  });
-  fs67.writeFileSync(outPath, encodePng(sheet));
-  return outPath;
-}
-function measuredFill(result, before, file2, mask, px, backup) {
-  let picture;
-  try {
-    const after = import_pngjs9.PNG.sync.read(fs67.readFileSync(file2));
-    const hole = holeOf(mask);
-    const measure2 = measureFill(before, after, hole);
-    let proof;
-    try {
-      proof = writeFillProof(before, after, hole, `${file2.replace(/\.png$/i, "")}.fill_check.png`);
-    } catch {
-      proof = void 0;
-    }
-    picture = fillPicture(measure2, proof);
-    result.fill_measure = measure2;
-  } catch (e) {
-    picture = { verdict: "not_verified", checks: [{ check: "fill_measure", verdict: "not_verified", summary: `The filled still could not be measured: ${e instanceof Error ? e.message : String(e)}` }] };
-  }
-  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
-  const head3 = `Photoshop's Content-Aware Fill (not Generative Fill) filled ${px} px of the still`;
-  const report2 = picture.verdict === "pass" ? `${head3}; measured on the still: no visible seam, the fill's colour and grain match the surroundings and the original object's detail is gone from the hole. Look at the proof image before calling the removal done.` : picture.verdict === "warn" ? `${head3}; the measurement found a warning: ${first ? first.summary : "see picture.checks"} Look at the proof image.` : `${head3}, but the measurement did not pass: ${first ? first.summary : "see picture.checks"} The original is kept at ${backup}; do not report the removal as done.`;
-  const out = withPicture(result, picture, report2);
-  if (out.ok === false) out.message = `The still was filled (Photoshop's Content-Aware Fill) and its original is kept at ${backup}, but the measurement of the fill did not pass. Do not report the removal as done: tell the user what report_to_user says, then fill again with other polygons or paint the still, or stop.`;
-  const part2 = proofImagePart(picture.proof_path);
-  return attachImages(out, part2 ? [part2] : []);
-}
-async function photoshopFill(_ctx, args) {
-  const file2 = path62.resolve(args.file);
-  if (!fs67.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
-  if (path62.extname(file2).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
-  if (!await photoshopThere()) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
-  const png = import_pngjs9.PNG.sync.read(fs67.readFileSync(file2));
-  const { mask, px } = fillMask(png, args);
-  if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
-  const work = fs67.mkdtempSync(path62.join(os5.tmpdir(), "chroma-psfill-"));
-  try {
-    const maskPath = path62.join(work, "mask.png");
-    const mpng = new import_pngjs9.PNG({ width: png.width, height: png.height });
-    for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
-    fs67.writeFileSync(maskPath, import_pngjs9.PNG.sync.write(mpng));
-    const inputPath = path62.join(work, "still.png");
-    fs67.copyFileSync(file2, inputPath);
-    const outPath = path62.join(work, "filled.png");
-    const donePath = path62.join(work, "done.json");
-    const jsxPath = path62.join(work, "fill.jsx");
-    fs67.writeFileSync(jsxPath, fillScript({ still: file2, input: inputPath, mask: maskPath, output: outPath, done: donePath }), "utf8");
-    const t0 = Date.now();
-    const timeoutMs = args.timeout_seconds * 1e3;
-    let ran;
-    if (process.platform === "win32") {
-      const ps = `$ErrorActionPreference = 'Stop'; $ps = New-Object -ComObject Photoshop.Application; $null = $ps.DoJavaScriptFile('${jsxPath.replace(/'/g, "''")}')`;
-      ran = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command", ps], timeoutMs);
-    } else {
-      ran = await run(
-        "osascript",
-        [
-          "-e",
-          `with timeout of ${Math.ceil(args.timeout_seconds)} seconds`,
-          "-e",
-          `tell application id "com.adobe.Photoshop" to do javascript (file (POSIX file ${JSON.stringify(jsxPath)}))`,
-          "-e",
-          "end timeout"
-        ],
-        timeoutMs
-      );
-    }
-    const seconds = r218((Date.now() - t0) / 1e3);
-    let done = null;
-    try {
-      done = JSON.parse(fs67.readFileSync(donePath, "utf8"));
-    } catch {
-      done = null;
-    }
-    if (done?.open_in_photoshop === true) {
-      return {
-        ok: false,
-        error: "still_open_in_photoshop",
-        message: `The still is open in Photoshop (${path62.basename(file2)}), maybe with unsaved work, so it was left alone: ask the user to save it there if it has changes the fill should keep, close it, then call again. Nothing was changed.`,
-        seconds
-      };
-    }
-    if (!done || !done.ok || !fs67.existsSync(outPath)) {
-      return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
-    }
-    let backup;
-    try {
-      backup = backUpStill(file2);
-    } catch (e) {
-      return {
-        ok: false,
-        error: "backup_failed",
-        message: `Photoshop filled the copy, but the original could not be kept beside the still (${fsCode(e)}), so the still was NOT replaced: it is as it was, and no backup was made. Photoshop's result was removed with its work folder. Call again once the still's folder is writable.`,
-        seconds
-      };
-    }
-    const incoming = `${file2}.chroma-fill-tmp`;
-    try {
-      fs67.copyFileSync(outPath, incoming);
-      fs67.renameSync(incoming, file2);
-    } catch (e) {
-      try {
-        fs67.rmSync(incoming, { force: true });
-      } catch {
-      }
-      return {
-        ok: false,
-        error: "write_failed",
-        message: `Photoshop filled the copy, but the filled still could not be put in place (${fsCode(e)}), so the still was NOT replaced: it is as it was. Its original is also kept at ${backup}. Photoshop's result was removed with its work folder. Call again.`,
-        backup,
-        seconds
-      };
-    }
-    const result = {
-      ok: true,
-      file: file2,
-      backup,
-      fill_kind: FILL_KIND,
-      filled_px: px,
-      selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
-      photoshop: done.version ?? null,
-      seconds,
-      undo: { backup_file: backup },
-      next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
-    };
-    return measuredFill(result, png, file2, mask, px, backup);
-  } finally {
-    try {
-      fs67.rmSync(work, { recursive: true, force: true });
-    } catch {
-    }
-  }
-}
-var import_node_child_process3, fs67, os5, path62, import_pngjs9, r218, Point4, AePhotoshopFillSchema, FILL_RING_NEAR_PX, FILL_RING_FAR_PX, FILL_REF_NEAR_PX, FILL_REF_FAR_PX, FILL_SEAM_WARN_RATIO, FILL_SEAM_FAIL_RATIO, FILL_SEAM_REF_FLOOR, FILL_SEAM_MIN_LEVELS, FILL_COLOUR_WARN_LEVELS, FILL_COLOUR_FAIL_LEVELS, FILL_GRAIN_LOW_WARN, FILL_GRAIN_LOW_FAIL, FILL_GRAIN_HIGH_WARN, FILL_GRAIN_HIGH_FAIL, FILL_GRAIN_MIN_RING_LEVELS, FILL_ORIGINAL_FAIL_CORR, FILL_ORIGINAL_WARN_CORR, FILL_MIN_CHANGED_SHARE, FILL_CHANGED_LEVELS, FILL_MIN_PIXELS, lumaOf2, countOf, minus, invert, eroded, holeOf, FILL_KIND, photoshopTools;
-var init_photoshop = __esm({
-  "src/tools/ext/photoshop.ts"() {
-    "use strict";
-    import_node_child_process3 = require("node:child_process");
-    fs67 = __toESM(require("node:fs"), 1);
-    os5 = __toESM(require("node:os"), 1);
-    path62 = __toESM(require("node:path"), 1);
-    import_pngjs9 = __toESM(require_png(), 1);
-    init_zod();
-    init_picture_verdict();
-    init_proof_image();
-    init_win_exe();
-    init_png_utils();
-    init_region_math();
-    init_screenfg_math();
-    r218 = (v) => Math.round(v * 100) / 100;
-    Point4 = external_exports.array(external_exports.number().finite()).length(2);
-    AePhotoshopFillSchema = external_exports.object({
-      file: external_exports.string().min(1).describe("The still to fill, a PNG (ae_cleanplate_setup's still_path). It is filled in place; the original is kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken)."),
-      polygons: external_exports.array(external_exports.array(Point4).min(3)).min(1).max(20).describe("Where to fill, in the still's own px (a comp-sized still: comp px at its frame). Their union is the selection, unless colour narrows it."),
-      colour: external_exports.object({
-        rgb: external_exports.array(external_exports.number().min(0).max(255)).length(3).describe("The colour to take out, 0-255 (a neon's lit tube, a logo)."),
-        hue_deg: external_exports.number().min(1).max(90).default(25).describe("How far in hue a pixel may be and still be that colour. Default 25."),
-        min_saturation: external_exports.number().min(0).max(1).default(0.25).describe("The least saturation (HSV) such a pixel has. Default 0.25.")
-      }).optional().describe("Only the pixels of this colour inside the polygons are filled (grown by grow_px to take their glow and edge), so the surface round them is kept for Photoshop to sample from."),
-      grow_px: external_exports.number().min(0).max(60).default(4).describe("How far the selection grows, px: a lit tube's glow on the board round it, an antialiased edge. Default 4."),
-      user_confirmed: external_exports.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
-      timeout_seconds: external_exports.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240.")
-    });
-    FILL_RING_NEAR_PX = 3;
-    FILL_RING_FAR_PX = 16;
-    FILL_REF_NEAR_PX = 4;
-    FILL_REF_FAR_PX = 10;
-    FILL_SEAM_WARN_RATIO = 1.8;
-    FILL_SEAM_FAIL_RATIO = 3.5;
-    FILL_SEAM_REF_FLOOR = 1.5;
-    FILL_SEAM_MIN_LEVELS = 4;
-    FILL_COLOUR_WARN_LEVELS = 12;
-    FILL_COLOUR_FAIL_LEVELS = 28;
-    FILL_GRAIN_LOW_WARN = 0.6;
-    FILL_GRAIN_LOW_FAIL = 0.35;
-    FILL_GRAIN_HIGH_WARN = 1.8;
-    FILL_GRAIN_HIGH_FAIL = 3;
-    FILL_GRAIN_MIN_RING_LEVELS = 1;
-    FILL_ORIGINAL_FAIL_CORR = 0.85;
-    FILL_ORIGINAL_WARN_CORR = 0.6;
-    FILL_MIN_CHANGED_SHARE = 0.2;
-    FILL_CHANGED_LEVELS = 3;
-    FILL_MIN_PIXELS = 16;
-    lumaOf2 = (img) => {
-      const n = img.width * img.height;
-      const g = new Float32Array(n);
-      for (let i = 0; i < n; i++) g[i] = 0.2126 * img.data[i * 4] + 0.7152 * img.data[i * 4 + 1] + 0.0722 * img.data[i * 4 + 2];
-      return g;
-    };
-    countOf = (m) => {
-      let n = 0;
-      for (let i = 0; i < m.length; i++) if (m[i]) n++;
-      return n;
-    };
-    minus = (a, b) => {
-      const o = new Uint8Array(a.length);
-      for (let i = 0; i < a.length; i++) if (a[i] && !b[i]) o[i] = 1;
-      return o;
-    };
-    invert = (a) => {
-      const o = new Uint8Array(a.length);
-      for (let i = 0; i < a.length; i++) o[i] = a[i] ? 0 : 1;
-      return o;
-    };
-    eroded = (region, w, h) => minus(region, growSelection(invert(region), w, h, 1));
-    holeOf = (mask) => {
-      const o = new Uint8Array(mask.length);
-      for (let i = 0; i < mask.length; i++) if (mask[i]) o[i] = 1;
-      return o;
-    };
-    FILL_KIND = "content_aware";
-    photoshopTools = [
-      {
-        name: "ae_photoshop_fill",
-        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). The result says fill_kind: \"content_aware\". After the fill comes back it is measured on the returned still, in Node: the seam along the hole's boundary against the plate's own pixel-to-pixel change just outside it, the fill's mean colour and grain against a ring round it, and how much of the original object's detail is still inside the hole. The answer carries `picture` (verdict, checks, proof_path) and `report_to_user`, and the proof (before, after, after with the hole outlined) is also returned as an image; a failed or unverified measurement gives ok:false, code picture_check_failed with the filled still kept and its original at `backup` (undo.backup_file): do not report the removal as done. A pass means the numbers were fine, not that it looks right: look at the proof. The limits are first guesses. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
-        schema: AePhotoshopFillSchema,
-        handler: async (args, ctx) => photoshopFill(ctx, args)
       }
     ];
   }
