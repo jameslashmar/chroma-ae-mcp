@@ -73504,7 +73504,7 @@ var init_planar = __esm({
       }
       code;
     };
-    fail3 = (e) => ({ ok: false, error: e.code, message: e.message });
+    fail3 = (e) => ({ ok: false, error: e.code, outcome: "not_applied", message: e.message });
     errMessage5 = (err) => err instanceof Error ? err.message : String(err);
     r26 = (v) => Math.round(v * 100) / 100;
     r42 = (v) => Math.round(v * 1e4) / 1e4;
@@ -113101,6 +113101,9 @@ init_instance();
 init_idempotency();
 init_registry();
 
+// src/picture-verdict.ts
+var PICTURE_CHECK_FAILED = "picture_check_failed";
+
 // src/usage-log.ts
 var fs85 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
@@ -113196,6 +113199,14 @@ function resultFailureOf(output2) {
   }
   return { kind, error: error62 };
 }
+var PICTURE_VERDICTS = /* @__PURE__ */ new Set(["pass", "warn", "fail", "not_verified"]);
+function pictureVerdictOf(output2) {
+  if (!output2 || typeof output2 !== "object" || Array.isArray(output2)) return void 0;
+  const picture = output2.picture;
+  if (!picture || typeof picture !== "object") return void 0;
+  const v = picture.verdict;
+  return typeof v === "string" && PICTURE_VERDICTS.has(v) ? v : void 0;
+}
 var prunedDirs = /* @__PURE__ */ new Set();
 var madeDirs = /* @__PURE__ */ new Set();
 var queue = [];
@@ -113260,6 +113271,7 @@ function recordUsage(ctx, entry, now = /* @__PURE__ */ new Date()) {
       if (entry.resultKind) line.result_kind = clip6(entry.resultKind, 40);
       if (entry.resultError) line.result_error = sanitizeError(entry.resultError);
     }
+    if (entry.verdict && PICTURE_VERDICTS.has(entry.verdict)) line.verdict = entry.verdict;
     if (entry.waitedMs !== void 0 && Number.isFinite(entry.waitedMs) && entry.waitedMs > 0) line.waited_ms = Math.round(entry.waitedMs);
     if (entry.resultChars !== void 0 && Number.isFinite(entry.resultChars)) line.result_chars = Math.max(0, Math.round(entry.resultChars));
     if (entry.toolset) line.toolset = clip6(entry.toolset, 10);
@@ -113400,7 +113412,7 @@ var ENVELOPE_OUTPUT_SCHEMA = {
   required: ["ok"],
   additionalProperties: true
 };
-var NOT_APPLIED_CODES = /* @__PURE__ */ new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard"]);
+var NOT_APPLIED_CODES = /* @__PURE__ */ new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction"]);
 function envelope(response, toolName) {
   const text = response.content?.[0]?.text;
   let body = null;
@@ -113438,7 +113450,7 @@ function envelope(response, toolName) {
   }
   const code = extra2.code ?? body.code;
   if (!ok && body.outcome === void 0 && isWriteTool(toolName)) {
-    if (code && NOT_APPLIED_CODES.has(code)) extra2.outcome = "not_applied";
+    if (code && NOT_APPLIED_CODES.has(code) && body.applied !== true) extra2.outcome = "not_applied";
     else if (code === "timeout" || body.kind === "timeout") extra2.outcome = "unknown";
   }
   const out = { ok, ...extra2, ...body, ...body.ok === void 0 ? {} : { ok } };
@@ -113471,12 +113483,15 @@ async function callToolOnce(toolName, rawArgs, ctx, opts = {}) {
   const started = Date.now();
   try {
     const output2 = await tool.handler(parsed.data, ctx);
-    ctx.log?.("ok", `tool ${toolName} ok (${Date.now() - started}ms)`);
+    const pictureFailed = output2?.code === PICTURE_CHECK_FAILED && output2.ok === false;
+    if (pictureFailed) ctx.log?.("err", `tool ${toolName} failed (${Date.now() - started}ms): ${PICTURE_CHECK_FAILED}`);
+    else ctx.log?.("ok", `tool ${toolName} ok (${Date.now() - started}ms)`);
     const failure5 = resultFailureOf(output2);
+    const verdict2 = pictureVerdictOf(output2);
     const waitedMs = waitedMsOf(output2);
     const response = envelope(formatToolResponse(output2), toolName);
     usage2(
-      failure5 ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure5.kind, resultError: failure5.error, waitedMs } : { ms: Date.now() - started, ok: true, waitedMs },
+      failure5 ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure5.kind, resultError: failure5.error, waitedMs, verdict: verdict2 } : { ms: Date.now() - started, ok: true, waitedMs, verdict: verdict2 },
       extra2,
       response
     );

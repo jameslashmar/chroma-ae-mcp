@@ -113,7 +113,11 @@ export class PlanarError extends Error {
   }
 }
 
-const fail = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, message: (e as Error).message });
+/**
+ * A PlanarError as a tool result. A PlanarError is thrown before anything is written, so the result
+ * says `outcome: "not_applied"` (an idempotent resend runs again once the cause is fixed).
+ */
+export const fail = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, outcome: "not_applied" as const, message: (e as Error).message });
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const r2 = (v: number): number => Math.round(v * 100) / 100;

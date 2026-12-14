@@ -205,3 +205,21 @@ describe("usage report summarize", () => {
     }
   });
 });
+
+describe("usage report picture checks", () => {
+  it("counts verdicts and prints one line", () => {
+    const s = report.summarize(
+      [
+        entry("2026-11-07", "tool_a", { verdict: "pass" }),
+        entry("2026-11-07", "tool_a", { verdict: "fail", result_ok: false, result_kind: "picture_check_failed" }),
+        entry("2026-11-07", "tool_a", { verdict: "not_verified", result_ok: false }),
+        entry("2026-11-07", "tool_a", { verdict: "bogus" }),
+        entry("2026-11-07", "tool_a"),
+      ],
+      { now: NOW }
+    );
+    expect(s.verdicts).toEqual({ pass: 1, warn: 0, fail: 1, not_verified: 1 });
+    expect(report.render(s)).toContain("Picture checks: 1 pass, 0 warn, 1 fail, 1 not verified.");
+    expect(report.render(report.summarize([entry("2026-11-07", "tool_a")], { now: NOW }))).not.toContain("Picture checks");
+  });
+});
