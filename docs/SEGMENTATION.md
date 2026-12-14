@@ -82,6 +82,86 @@ Both tools are in the search group `tracking_patching`; in the core toolset the 
 - **Cancel.** `action: "cancel"` stops the install: the program it was running is killed with everything it started. What was left is marked partial, and the next install starts clean (keeping the packages in uv's cache and the weights, which are checked again by hash). Closing After Effects or the panel during an install stops it the same way.
 - **Measured** on Windows with an RTX 3080 Ti on a fast line: torch downloaded in 52 s and the weights in 10 s. The first start of CUDA afterwards took 31 s.
 
+## SAM 3: text prompts (optional)
+
+`ae_segment` can also run SAM 3 (Meta, `facebook/sam3`, in Hugging Face transformers' own format). Its
+difference is the prompt: a short noun phrase ("the hand", "phone screen") instead of a box. It finds every
+instance of the phrase in the shot, tracks each one, and gives each a score and the frames it is on. A box
+or clicks still work with it (a SAM 3 tracker), and SAM 2.1 stays the fallback for every machine that cannot
+run or cannot get SAM 3. Whether SAM 2.1 is removed later is not decided here.
+
+**What a person has to do first, because no tool can:**
+
+1. Make a Hugging Face account (huggingface.co).
+2. Open [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3) and request access (it asks for
+   contact details and agreement to the licence). Meta approves each request by hand; it can take time.
+3. Log in on the computer, once, in a terminal: `hf auth login`. Hugging Face's own tool keeps the token.
+   This product never asks for it, reads it, prints it or stores it: it only points Hugging Face's library at
+   the login file it already made, for the download.
+4. Allow the install in the panel's settings menu and agree in the chat, as for SAM 2.1; the agent then runs
+   `ae_segment_setup` with `models: ["sam3"]`. About 3.5 GB more, beside SAM 2.1 `large`.
+
+`ae_segment_setup` checks, before it downloads anything and in this order, and refuses with a code:
+`hf_login_missing` (no login on this computer), `hf_access_missing` (logged in, no access to the repository
+yet), `sam3_revision_unset` (this build does not pin the commit of the weights to download yet: reading it needs
+access to the gated repository, which the machine this was written on did not have; a person with access sets
+`SAM3_REVISION` in `server/src/segment/manifest.ts` and the same constant in `chroma_segment.py`), then the
+size and disk checks. `status` shows the login and the access (never the token), the licence and the weights.
+A download is checked against the sizes and SHA-256 hashes Hugging Face lists for that commit.
+
+**Licence.** SAM 3 is under the SAM License: a custom Meta licence, not Apache-2.0 like SAM 2.1. Use,
+modification and distribution are allowed under its own terms, with trade-control restrictions
+([licence](https://github.com/facebookresearch/sam3/blob/main/LICENSE)). This product never redistributes the
+weights; each person downloads them under their own acceptance, and the install's summary names the licence
+and the link.
+
+**SAM 3.1 is not used.** `facebook/sam3.1` holds only Meta's own checkpoint format (`sam3.1_multiplex.pt`),
+not the transformers format this runtime loads, so it cannot be run through it.
+
+**Which machines.** Meta's README lists a CUDA GPU as a prerequisite. Measured here with randomly initialised
+weights (the real ones could not be downloaded), so these numbers say what the code path costs, not how good
+the masks are:
+
+| | resolution | model | per frame | GPU memory (peak) |
+|---|---|---|---|---|
+| RTX 4090, bf16 | 1920 x 1080 | box or clicks, 1 object | about 0.13 s through the helper | 1.3 GB |
+| RTX 4090, bf16 | 1920 x 1080 | text, 1 instance | about 0.19 s | 2.1 GB |
+| RTX 4090, bf16 | 1920 x 1080 | text, 3 instances | 0.26 s | 2.7 GB |
+| RTX 4090, bf16 | 960 x 540 | text, 1 or 3 instances | 0.16 s / 0.24 s | 2.1 GB / 2.7 GB |
+| CPU (24 threads), fp32 | 960 x 540 | box, 1 object / text, detector only | 5.7 s / 8.9 s | not applicable |
+
+The weights take 0.9 GB (box and clicks, 466 M parameters) or 1.7 GB (text, 860 M) in bf16, twice that in
+fp32. Each tracked instance adds about 3.3 MB of state per frame; above 1500 instance-frames the state is kept
+in RAM instead of the GPU. A 12 GB card therefore has room (the text model, 8 instances, a few hundred frames).
+The frames are processed one at a time: transformers' SAM 3 API takes one frame per call, so there is no
+frame batching to size. The time barely depends on the picture's size, because the model always works at
+1008 x 1008.
+
+- **NVIDIA GPU (CUDA):** runs. A GPU too small for the weights is refused with `sam3_gpu_too_small`.
+- **CPU:** runs, slowly (the numbers above); it must be asked for (`model: "sam3"`) and the answer carries an
+  estimate. It is never chosen by default.
+- **Apple GPU (MPS):** not tried (none was available), so it is refused with `sam3_device_unsupported`.
+
+**Which model a run uses.** The call's `model`, else the `segment.model` setting, else SAM 3 when it is
+installed and runs on a GPU here, else SAM 2.1 `large`. A text prompt without SAM 3 is refused with
+`text_needs_sam3` and what is missing.
+
+**Instances and choosing.** A text prompt keeps every instance the model finds, up to `max_instances` (8). `select`
+keeps all, the best n by score, the one nearest a point, the one inside a box, or named ids; a `box` on the
+prompt only limits where instances are accepted. With several instances and no `select`, the result is
+`needs_choice` and nothing is written, so the agent has to look at the review sheet (every instance outlined and
+labelled with its id and score) before a wrong one is taken. Each kept instance becomes its own layer
+(`<name> SEG <object> <id>`) or, with `layers: "combined"`, one union layer.
+
+**What is not known yet.** Nothing was run with the real weights. Untested against real output: the loading of
+`facebook/sam3` by the processors (`Sam3VideoProcessor`, `Sam3TrackerVideoProcessor`), the tokenizer files in the
+snapshot, the quality and scores of detections, whether the tracker's mask grid has the frame-edge fall-off SAM 2.1
+has (the edge carry is therefore off by default for SAM 3), the flags' thresholds (calibrated on SAM 2.1; `faint`
+is not raised for SAM 3), and the self-test's pass mark. The text model asks Hugging Face for a small kernel
+(`kernels-community/cv-utils`) at its first use; the helper runs offline, so it brings its own non-maximum
+suppression, and transformers' hole filling and sprinkle removal in new detections' masks stay off. A
+`live` script, `qa/segment-sam3-live.mjs`, checks all of this on a machine that has access.
+
 ## What it needs
 
 | This machine | torch | Default model | Speed (1280 x 1080) | On disk |
@@ -159,7 +239,7 @@ For a studio that manages its own Python, or for development:
   - **What is not an object:** prompted on a passer-by's shadow, SAM drifted onto a lit patch of the wall and held it for 150 frames with full confidence and no flag. A flag-free result is not proof; look at the review sheet, and `ae_occluder_matte`'s self-check reports a matte that covers what matches the clean surface.
 - **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, under an arm held close.
 - **Neighbours.** Two objects that touch leave a band of 2-5 px between them that is in neither matte.
-- **Prompts.** Boxes and clicks only. Text prompts ("the woman in red") need SAM 3, which is gated on Hugging Face under Meta's SAM License. It is not in this release; it may come later, with your own Hugging Face token.
+- **Prompts.** Boxes and clicks with SAM 2.1 or SAM 3; text prompts ("the woman in red") with SAM 3 only, which needs a Hugging Face account approved by Meta and is under Meta's SAM License (see above).
 - **Size of a run.** Up to 8 objects and 3000 frames. The render holds the After Effects queue for at most `max_seconds` (540 s) a call. A range that takes longer stops with `render_budget`, which says about how many frames fit in one call.
 - **The comp, not the footage.** SAM sees the comp as it renders, so switch off what covers the object (`hide_layers`). The SEG layer has the comp's size and frame rate and must stay as it was added: not moved, scaled, stretched, time-remapped, parented or 3D (`ae_occluder_matte` refuses it otherwise).
 - **A saved project.** The mattes are written beside it.
