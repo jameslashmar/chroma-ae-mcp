@@ -13,7 +13,7 @@ Set `CHROMA_AE_MCP_USAGE_LOG=off` in the service's environment to turn it off.
 - **Every call:** the time, the tool name, how long it took, whether it worked and, if not, the error kind and a short message, plus the toolset and the client name.
 - **Messages are cleaned first:** quoted names and values become `"…"`, file paths become `<path>` and long numbers become `#`.
 - **Soft failures:** a tool that returns `ok: false` without an error (many do) is logged as `result_ok: false` with its code and a cleaned message, and the report counts it as a failure.
-- **Picture checks:** a write whose picture was checked records `verdict` (`pass`, `warn`, `fail` or `not_verified`) and nothing else of the check. A `fail` or `not_verified` write comes back as `ok: false` with the code `picture_check_failed`, so it also counts as a soft failure, and the report has a line with the totals.
+- **Picture checks:** a write whose picture was checked records `verdict` (`pass`, `warn`, `fail` or `not_verified`) and nothing else of the check. A `fail` or `not_verified` write comes back as `ok: false` with the code `picture_check_failed`, so it also counts as a soft failure, and the report has a line with the totals. The panel log writes such a call as `failed: picture_check_failed`, not `ok`.
 - **`ae_run_jsx`:** the `label` you or the agent wrote, not the code (only its length).
 - **`ae_search_tools`:** the query as typed, the group, the number of hits, and the best hit's name and score.
 - **Waits:** calls that waited on purpose (`wait_seconds`) also record the wait time.
