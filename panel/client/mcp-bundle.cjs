@@ -90779,7 +90779,7 @@ function cornersPictureCheck(a, o) {
   if (a.verdict === "warn") return withMethod({ check: "corners", verdict: "warn", summary: `${overText}${tail}`, worst_times: times });
   if (a.verdict === "not_verified") {
     if (a.unrendered > 0) {
-      return { check: "corners", verdict: "not_verified", summary: `${a.unrendered} of the frames to check were not rendered (the render budget ran out, or AE did not answer), so the corners were checked on ${a.checked} frames only.${tail}`, ...times.length ? { worst_times: times } : {} };
+      return withReasons({ check: "corners", verdict: "not_verified", summary: `${a.unrendered} of the frames to check were not rendered (the render budget ran out, or AE did not answer), so the corners were checked on ${a.checked} frames only.${tail}`, ...times.length ? { worst_times: times } : {} });
     }
     const why = a.checked === 0 ? "no frame had every pinned corner inside the comp" : `${a.unjudged} of ${a.checked} checked frames could not be judged${why1 ? `, mostly because ${UNJUDGED_WORDS[why1]}` : ""}`;
     return withReasons({ check: "corners", verdict: "not_verified", not_measurable: true, summary: `The corners could not be checked against the surface: ${why}.${tail}` });
@@ -90873,6 +90873,37 @@ async function insertPatchCheck(ctx, p) {
     return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check of the insert could not be run: ${errMessage12(err)}`.slice(0, 300) }] };
   }
 }
+function cornersNotVerifiedRefusal(o) {
+  const reasons = o.measure?.unjudged_reasons ?? {};
+  const why = mainReason(UNJUDGED_REASONS.flatMap((r) => Array.from({ length: reasons[r] ?? 0 }, () => r)));
+  const ref3 = o.measure?.ref_unjudged;
+  const refWhy = ref3?.reason ?? why;
+  const words = refWhy ? UNJUDGED_WORDS[refWhy] : "no frame could be read against an edge";
+  const rounded2 = o.corners.map((p) => [r215(p[0]), r215(p[1])]);
+  return {
+    ok: false,
+    code: "corners_not_verified",
+    error: "corners_not_verified",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: `The corners could not be checked against the surface at the reference frame (${r215(o.refTime)} s): ${words}. A wrong corner would put the insert in the wrong place and look right, so nothing was written. The proof image shows the corners as given.`,
+    unjudged_reasons: reasons,
+    ...ref3 ? { reference: { time: ref3.time, reason: ref3.reason, corners: ref3.detail } } : {},
+    report_to_user: "I cannot tell from the picture whether these corners sit on the screen, so I wrote nothing. I can draw a rectangle with four nulls on the frame for you to drag onto the screen's corners, or you can tell me the corners are right as they are.",
+    next_steps: [
+      `Make a draft rectangle at these corners with ae_screen_draft (action create, comp_id ${o.compId}, ${o.plate ? `layer ${JSON.stringify(o.plate)}` : "layer: the plate"}, corners ${JSON.stringify(rounded2)}, time ${r215(o.refTime)}) and ask the user to drag its four nulls onto the screen's corners (at a frame where the picture is sharp) and to say when they sit. Then track the screen again from that frame with those corners (ae_track_multi) and call ae_screen_replace with corners_from_draft: true.`,
+      "Or, if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction set to their words."
+    ]
+  };
+}
+function acceptedUnverifiedCheck(c, refReason) {
+  const counts = c.unjudged_reasons ?? {};
+  const reason = refReason ?? mainReason(UNJUDGED_REASONS.flatMap((r) => Array.from({ length: counts[r] ?? 0 }, () => r)));
+  const words = reason ? ` (${UNJUDGED_WORDS[reason]})` : "";
+  const { not_measurable: _nm, ...rest } = c;
+  return { ...rest, verdict: "warn", summary: `The user accepted these corners although they could not be checked against the surface at the reference frame${words}. ${c.summary}` };
+}
 function withCornersProof(result, proofPath) {
   if (!proofPath) return result;
   result.corners_proof_path = proofPath;
@@ -90888,7 +90919,7 @@ async function screenReplace(ctx, args, state) {
   const notes = [];
   const corners = args.corners;
   const loose = args;
-  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
+  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_unverified_corners") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
   if (needsUser) return needsUser;
   const pictureChecks = [];
   const acceptedChecks = [];
@@ -91036,10 +91067,12 @@ async function screenReplace(ctx, args, state) {
     const cornerDetail = [];
     const ACCEPT = " Nothing was written. Only the user can accept corners off the surface: ask them, and if they agree call again with allow_corner_offset: true and user_instruction set to their words.";
     let cornerRefusal = null;
+    let refJudged = false;
     if (cc.length && nearT !== null) {
       const byLines = cc.filter((x) => x.source === "lines");
       const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX2).length >= 0.5 * byLines.length;
       const near11 = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => Math.abs(x.time - refTime2) < Math.abs(m.time - refTime2) ? x : m, byLines[0]) : void 0);
+      refJudged = near11 !== void 0;
       if (near11 && near11.max_px > CORNER_OFF_PX2) {
         const H = frameAt(based2, near11.time)?.H;
         const Hi = H ? invertH(H) : null;
@@ -91086,7 +91119,11 @@ async function screenReplace(ctx, args, state) {
     }
     if (cornerRefusal && !args.allow_corner_offset) throw cornerRefusal;
     if (cornerRefusal) acceptedChecks.push("corners");
-    pictureChecks.push(cornersPictureCheck(cornerRefusal ? { ...assessed, verdict: "refuse", reason: assessed.reason ?? "share" } : assessed, { accepted: !!cornerRefusal, outside: measure3?.corners_outside ?? 0, detail: cornerRefusal ? [cornerRefusal.message.split(". ")[0] + "."] : cornerDetail, reasons: measure3?.unjudged_reasons, refDetail: measure3?.ref_unjudged?.detail }));
+    const unverified = !cornerRefusal && !refJudged;
+    if (unverified && !args.allow_unverified_corners) throw new ResultRefusal(cornersNotVerifiedRefusal({ measure: measure3, corners, refTime: refTime2, plate: args.plate, compId: args.comp_id }));
+    if (unverified) acceptedChecks.push("unverified_corners");
+    const cornersCheck = cornersPictureCheck(cornerRefusal ? { ...assessed, verdict: "refuse", reason: assessed.reason ?? "share" } : assessed, { accepted: !!cornerRefusal, outside: measure3?.corners_outside ?? 0, detail: cornerRefusal ? [cornerRefusal.message.split(". ")[0] + "."] : cornerDetail, reasons: measure3?.unjudged_reasons, refDetail: measure3?.ref_unjudged?.detail });
+    pictureChecks.push(unverified ? acceptedUnverifiedCheck(cornersCheck, measure3?.ref_unjudged?.reason ?? null) : cornersCheck);
     let shapePoly2 = null;
     if (args.shape === "track") {
       const stored = track.tracking?.options?.outline_ref;
@@ -91415,7 +91452,7 @@ async function screenReplace(ctx, args, state) {
   }
   const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
   if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
-  const given = [args.allow_corner_offset ? "corners" : null, args.allow_weak_track ? "weak_track" : null, args.picture_check === "off" ? "picture_check" : null].filter((v) => v !== null);
+  const given = [args.allow_corner_offset ? "corners" : null, args.allow_unverified_corners ? "unverified_corners" : null, args.allow_weak_track ? "weak_track" : null, args.picture_check === "off" ? "picture_check" : null].filter((v) => v !== null);
   const acceptedAll = [.../* @__PURE__ */ new Set([...given, ...acceptedChecks])];
   if (acceptedAll.length > 0) final.accepted = acceptedEcho(acceptedAll, loose);
   const answer = withPicture(final, picture, screenReport(picture, w.checkpoint));
@@ -91570,6 +91607,9 @@ var init_screenrep = __esm({
       allow_corner_offset: external_exports.boolean().default(false).describe(
         "The corners are checked against the surface's own on frames spread over the whole shot (check_every_s): a green or blue screen's outline, or the straight edges any other surface's sides follow or snap to, as ae_screen_corners finds them (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused, nothing written, when they are more than 4 px off on the frame nearest ref_time, or elsewhere when more than 25% of the judged frames are over 4 px off or any is over 12 px (the insert would sit at the wrong angle). Only the USER can accept that: true pins to the corners as given, and needs user_instruction quoting what the user said."
       ),
+      allow_unverified_corners: external_exports.boolean().default(false).describe(
+        "When the corner check cannot judge the reference frame at all (the surface has no edge of its own it can read there: a screen as dark as its surroundings, a region on a wall, texture beside the edge) the call is refused, nothing written, code corners_not_verified, with the reasons and a proof image. The way out is ae_screen_draft: a rectangle with four nulls the USER drags onto the screen's corners, then corners_from_draft. Only if the USER says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction set to their words; the result echoes it as accepted. A reference frame that WAS judged (by the key outline, the straight edges or the surface's lines) keeps the corner rules above; this flag does not loosen them."
+      ),
       allow_weak_track: external_exports.boolean().default(false).describe(
         "The track is judged before anything is written (the share of unsolved frames, the longest stretch AE would interpolate across, the worst expected error, corner jitter, the worst corner jump) and the call is refused, nothing written, when it is too weak (code track_quality; the result's gate says which check, measured against its limit, and where in time). Only the USER can accept a weak track: true writes from it anyway, and needs user_instruction quoting what the user said."
       ),
@@ -91663,7 +91703,7 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           const state = {};
@@ -115714,7 +115754,7 @@ var ENVELOPE_OUTPUT_SCHEMA = {
   required: ["ok"],
   additionalProperties: true
 };
-var NOT_APPLIED_CODES = /* @__PURE__ */ new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction"]);
+var NOT_APPLIED_CODES = /* @__PURE__ */ new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction", "corners_not_verified"]);
 function envelope(response, toolName) {
   const text = response.content?.[0]?.text;
   let body = null;

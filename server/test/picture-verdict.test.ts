@@ -178,7 +178,7 @@ describe("a picture_check_failed result through callTool", () => {
     });
   });
 
-  it("a pre-write refusal (needs_user_instruction, track_quality, refused) is not_applied and is not remembered", async () => {
+  it("a pre-write refusal (needs_user_instruction, track_quality, corners_not_verified, refused) is not_applied and is not remembered", async () => {
     let calls = 0;
     const name = `ae_zz_refuse_${++seq}`;
     const tool: ToolDefinition<any> = {
@@ -192,13 +192,13 @@ describe("a picture_check_failed result through callTool", () => {
     };
     ALL_TOOLS.push(tool);
     try {
-      for (const code of ["needs_user_instruction", "track_quality", "refused"]) {
+      for (const code of ["needs_user_instruction", "track_quality", "refused", "corners_not_verified"]) {
         const c = ctx();
         const r = await callTool(name, { ...E, code, idempotency_key: "r-" + code }, c);
         expect(body(r)).toMatchObject({ ok: false, code, outcome: "not_applied" });
         await callTool(name, { ...E, code, idempotency_key: "r-" + code }, c);
       }
-      expect(calls).toBe(6); // a refusal is run again on a resend
+      expect(calls).toBe(8); // a refusal is run again on a resend
     } finally {
       ALL_TOOLS.splice(ALL_TOOLS.indexOf(tool), 1);
     }

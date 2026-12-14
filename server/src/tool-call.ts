@@ -188,7 +188,7 @@ export const ENVELOPE_OUTPUT_SCHEMA = {
  * planar and patch tools (planar.ts fail()); track_quality and needs_user_instruction are the gates
  * of the picture-verified tools. A result that says `applied: true` is never given not_applied.
  */
-const NOT_APPLIED_CODES = new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction"]);
+const NOT_APPLIED_CODES = new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction", "corners_not_verified"]);
 
 /**
  * One envelope for every result, added to what the tool returned (nothing is moved or renamed):

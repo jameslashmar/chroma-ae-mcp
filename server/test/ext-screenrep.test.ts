@@ -2118,16 +2118,19 @@ describe("ae_screen_replace", () => {
     // A region on a plain wall: nothing to check it against, and nothing refused.
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
     const region = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: wall }));
-    expect(region.out.ok).toBe(true);
-    expect(region.out.measured.corner_check.frames).toBe(0);
-    expect(region.out.measured.corner_check.frames_without_edges).toBeGreaterThan(0);
+    expect(region.out).toMatchObject({ ok: false, code: "corners_not_verified", outcome: "not_applied", applied: false, needs_user: true });
+    expect(region.ae.fns()).not.toContain("screenrepApply");
+    const said = await run(base("trk_sr_edges", { corners: off, allow_unverified_corners: true, user_instruction: ACCEPT }), fakeAe({ picture: wall }));
+    expect(said.out.ok).toBe(true);
+    expect(said.out.measured.corner_check.frames).toBe(0);
+    expect(said.out.measured.corner_check.frames_without_edges).toBeGreaterThan(0);
   });
 
   it("refuses a region drawn square on the screen over a facade whose columns lean, and names corners that run with them", async () => {
     storeTrack("trk_sr_facade");
     const fac = () => facade(W, H, [1, 0, 0, 0, 1, 0, 0, 0.0025, 1]);
     // A billboard's place drawn by eye, right of the middle, a rectangle on the screen.
-    const region: Vec2[] = [[180, 40], [300, 40], [300, 140], [180, 140]];
+    const region: Vec2[] = [[160, 40], [280, 40], [280, 140], [160, 140]];
     const bad = await run(base("trk_sr_facade", { corners: region }), fakeAe({ picture: fac }));
     expect(bad.out.ok).toBe(false);
     expect(bad.out.message).toMatch(/lean against the surface/);
@@ -2288,10 +2291,16 @@ describe("ae_screen_replace", () => {
 
   it("copes with renders that fail: no look, no sheet, the write still happens", async () => {
     storeTrack("trk_sr_6");
-    const { out, ae } = await run(base("trk_sr_6"), fakeAe({ failRenders: true }));
+    // Nothing could be rendered, so the corners cannot be judged: refused before writing, unless the user accepts them.
+    const refused = await run(base("trk_sr_6"), fakeAe({ failRenders: true }));
+    expect(refused.out).toMatchObject({ ok: false, code: "corners_not_verified", outcome: "not_applied" });
+    expect(refused.out.unjudged_reasons).toEqual({ not_rendered: 6 });
+    expect(refused.ae.fns()).not.toContain("screenrepApply");
+    const { out, ae } = await run(base("trk_sr_6", { allow_unverified_corners: true, user_instruction: ACCEPT }), fakeAe({ failRenders: true }));
     // The write happens and is kept; the corners could not be rendered, so the picture is not verified.
-    expect(out).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied", applied: true });
-    expect(out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "not_verified" });
+    expect(out.applied).toBe(true);
+    expect(out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "warn", unjudged_reasons: { not_rendered: 6 } });
+    expect(out.accepted).toEqual({ checks: ["unverified_corners"], user_instruction: ACCEPT });
     expect(ae.calls.find((c) => c.fn === "screenrepApply")!.args.look).toEqual({});
     expect(out.measured.frames_measured).toBe(0);
     expect(out.measured.skipped.length).toBeGreaterThan(0);
@@ -2424,7 +2433,7 @@ describe("ae_screen_replace", () => {
   it("keeps to the range when the screen is followed out of the frame at the track's end", async () => {
     // Moving left 20 px a frame, solved to 0.6 s where it reaches the frame's edge: followed out on 0.7-0.9 s.
     storeTrack("trk_sr_exit", { frames: trackOf(Array.from({ length: 10 }, (_, k) => ({ t: k / 10, H: k <= 6 ? rotH(0, 1, -20 * k, 0) : null }))).frames });
-    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true, user_instruction: ACCEPT };
+    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true, allow_unverified_corners: true, user_instruction: ACCEPT };
     const early = await run(base("trk_sr_exit", { range: { start: 0, end: 0.3 }, ...extra }));
     expect(early.out.ok).toBe(true);
     // The whole track (0-0.9 s) was written for this range before, the layer cut to it.
@@ -2875,18 +2884,43 @@ describe("ae_screen_replace: the track gate, the user's acceptance and the corne
     }
   });
 
-  it("a surface with no edge of its own is not_measurable in the picture: listed, and it does not refuse", async () => {
+  it("a surface with no edge of its own is refused as corners_not_verified; the user's words let it through as a warn", async () => {
     stored("trk_gate_11", moving(6));
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
-    const { out } = await run(base("trk_gate_11"), fakeAeBase({ picture: wall }));
-    expect(out.ok).toBe(true);
-    expect(cornersCheck(out)).toMatchObject({ verdict: "not_verified", not_measurable: true });
+    const refused = await run(base("trk_gate_11"), fakeAeBase({ picture: wall }));
+    expect(refused.out).toMatchObject({ ok: false, code: "corners_not_verified", outcome: "not_applied", applied: false, needs_user: true });
+    expect(refused.out.unjudged_reasons).toEqual({ faint_edge: 6 });
+    expect(refused.out.reference.corners).toHaveLength(4);
+    expect(refused.out.message).toMatch(/too faint/);
+    expect(refused.out.next_steps.join(" ")).toMatch(/ae_screen_draft/);
+    expect(refused.out.next_steps.join(" ")).toMatch(/allow_unverified_corners: true and user_instruction set to their words/);
+    expect(refused.out.corners_proof_path).toMatch(/corners_proof_/);
+    expect(takeImages(refused.out)).toHaveLength(1);
+    expect(refused.ae.fns()).not.toContain("screenrepApply");
+    // allow_unverified_corners alone is not enough: the user's words are needed, before anything is read.
+    const alone = await run(base("trk_gate_11", { allow_unverified_corners: true }), fakeAeBase({ picture: wall }));
+    expect(alone.out).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied" });
+    expect(alone.ae.calls).toEqual([]);
+    const said = await run(base("trk_gate_11", { allow_unverified_corners: true, user_instruction: "They sit on the screen, go on" }), fakeAeBase({ picture: wall }));
+    expect(said.out.ok).toBe(true);
+    expect(said.out.accepted).toEqual({ checks: ["unverified_corners"], user_instruction: "They sit on the screen, go on" });
+    expect(cornersCheck(said.out)).toMatchObject({ verdict: "warn", unjudged_reasons: { faint_edge: 6 } });
+    expect(cornersCheck(said.out).not_measurable).toBeUndefined();
+    expect(cornersCheck(said.out).summary).toMatch(/user accepted these corners although they could not be checked/);
+  });
+
+  it("a frame judged by the surface's lines is judged: no corners_not_verified on a facade", async () => {
+    stored("trk_gate_lines", moving(6));
+    const fac = () => facade(W, H, [1, 0, 0, 0, 1, 0, 0, 0.0025, 1]);
+    const region: Vec2[] = [[160, 40], [280, 40], [280, 140], [160, 140]];
+    const out = (await run(base("trk_gate_lines", { corners: region }), fakeAeBase({ picture: fac }))).out;
+    expect(out.code).not.toBe("corners_not_verified");
   });
 
   it("says why frames were unjudged: counts per reason, the reference frame's detail, the main reason in the sentence", async () => {
     stored("trk_gate_12", moving(6));
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
-    const { out } = await run(base("trk_gate_12"), fakeAeBase({ picture: wall }));
+    const { out } = await run(base("trk_gate_12", { allow_unverified_corners: true, user_instruction: ACCEPT }), fakeAeBase({ picture: wall }));
     const c = cornersCheck(out);
     expect(c.unjudged_reasons).toEqual({ faint_edge: 6 });
     expect(c.reference_detail).toHaveLength(4);
@@ -3133,13 +3167,13 @@ describe("ae_screen_replace: the picture after the write", () => {
     const failed = await run(base("trk_pic_5"), fakeAeBase({ picture, follow: false }));
     expect(failed.out).toMatchObject({ ok: false, code: "picture_check_failed" });
     expect(failed.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["leakage", "fail"]]);
-    // A corner check that could not be judged (a plain wall) is listed but does not by itself fail a passing picture.
+    // A corner check that could not be judged (a plain wall) is refused unless the user accepts it; accepted, it is a warn.
     patch.mockImplementation(async () => passingPatch());
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
-    const plain = await run(base("trk_pic_5"), fakeAeBase({ picture: wall }));
+    const plain = await run(base("trk_pic_5", { allow_unverified_corners: true, user_instruction: ACCEPT }), fakeAeBase({ picture: wall }));
     expect(plain.out.ok).toBe(true);
-    expect(plain.out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "not_verified", not_measurable: true });
-    expect(plain.out.picture.verdict).toBe("pass");
+    expect(plain.out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "warn" });
+    expect(plain.out.picture.verdict).toBe("warn");
   });
 
   it("picture_check quick: the corner check and track gate only, no patch check, never better than warn", async () => {
