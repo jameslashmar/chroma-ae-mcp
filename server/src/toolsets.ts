@@ -535,6 +535,8 @@ export function coreInstructions(): string {
     "- ae_invoke_tool { name, arguments }: call any tool by name, exactly like calling it directly. Put the tool's arguments under `arguments`.",
     "Start a new task with ae_plan (the request, its intent, the layers it names): the plan, and whether to ask the user first or go ahead with stated assumptions.",
     "A result can carry `popups`: what After Effects' popups said and what was pressed (or that one waits for the user). Tell the user in a line, and follow its `next`.",
+    "For a time range use ae_contact_sheet or ae_motion_review, not many ae_snapshot_frame calls.",
+    "If a result says `not_verified`, `picture_check_failed` or `needs_fix`, tell the user and stop. Do not paper it over with ae_run_jsx.",
     "Tools shown in this list can be called directly. Every tool that changes the project takes `expect` (project_path, optional comp_id); copy project_path from ae_status. Give each write a unique `idempotency_key`: a resend with it returns the first answer, not a second write.",
     "",
     "Tool groups:",
