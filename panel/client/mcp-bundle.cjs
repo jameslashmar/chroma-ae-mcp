@@ -72382,6 +72382,116 @@ function trackSummary(track, maxFrames = 500) {
     full_data: "The track file holds every frame with per-point positions and confidences."
   };
 }
+function framesInRange2(track, range) {
+  if (!range) return track.frames;
+  const half = 0.5 / (track.fps > 0 ? track.fps : 25);
+  return track.frames.filter((f) => f.time >= range.start - half && f.time <= range.end + half);
+}
+function trackQuality(track, range) {
+  const L = TRACK_QUALITY_LIMITS;
+  const fps = track.fps > 0 ? track.fps : 25;
+  const scale = Math.max(1, (track.comp_size?.[1] ?? 1080) / 1080);
+  const frames = framesInRange2(track, range);
+  const rows = [];
+  const verdictOf2 = (v, warn, refuse2) => v > refuse2 ? "refuse" : warn !== null && v > warn ? "warn" : "pass";
+  const ok = frames.filter((f) => f.ok);
+  if (frames.length > 0) {
+    const firstOk = frames.findIndex((f) => f.ok);
+    const lastOk = frames.length - 1 - [...frames].reverse().findIndex((f) => f.ok);
+    const span = firstOk < 0 ? [] : frames.slice(firstOk, lastOk + 1);
+    const bad4 = span.filter((f) => !f.ok);
+    const share = span.length ? bad4.length / span.length : 1;
+    const v1 = verdictOf2(share, L.notOkShare.warn, L.notOkShare.refuse);
+    rows.push({
+      check: "not_ok_share",
+      verdict: v1,
+      measured: r42(share),
+      unit: "share",
+      warn_limit: L.notOkShare.warn,
+      refuse_limit: L.notOkShare.refuse,
+      ...bad4.length ? { from: r42(bad4[0].time), to: r42(bad4[bad4.length - 1].time) } : {},
+      summary: span.length ? `${bad4.length} of ${span.length} frames between the first and last solved frame are not solved (${r26(share * 100)}%; over ${L.notOkShare.warn * 100}% warns, over ${L.notOkShare.refuse * 100}% refuses).` : "No frame of the track is solved here."
+    });
+    let best = null;
+    let run2 = [];
+    let seenOk = false;
+    for (const f of frames) {
+      if (f.ok) {
+        if (seenOk && run2.length > 0 && (best === null || run2.length > best.frames)) best = { frames: run2.length, from: run2[0].time, to: run2[run2.length - 1].time };
+        run2 = [];
+        seenOk = true;
+      } else {
+        run2.push(f);
+      }
+    }
+    const runS = best ? best.frames / fps : 0;
+    const v2 = verdictOf2(runS, L.interpolatedRunS.warn, L.interpolatedRunS.refuse);
+    rows.push({
+      check: "longest_interpolated_run",
+      verdict: v2,
+      measured: r42(runS),
+      unit: "s",
+      warn_limit: L.interpolatedRunS.warn,
+      refuse_limit: L.interpolatedRunS.refuse,
+      ...best ? { from: r42(best.from), to: r42(best.to) } : {},
+      summary: best ? `The insert would be interpolated across ${r26(runS)} s (${best.frames} frames) without a solved track, ${r26(best.from)}-${r26(best.to)} s.` : "No stretch of unsolved frames lies between solved ones."
+    });
+    const exp = ok.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time);
+    if (exp.length > 0) {
+      const worst = exp.reduce((w, f) => f.expected_px > w.expected_px ? f : w, exp[0]);
+      const m = worst.expected_px;
+      const v3 = verdictOf2(m, L.expectedErrorPx.warn * scale, L.expectedErrorPx.refuse * scale);
+      rows.push({
+        check: "worst_expected_error",
+        verdict: v3,
+        measured: r26(m),
+        unit: "px",
+        warn_limit: r26(L.expectedErrorPx.warn * scale),
+        refuse_limit: r26(L.expectedErrorPx.refuse * scale),
+        from: r42(worst.time),
+        to: r42(worst.time),
+        summary: `The surface is likely up to ${r26(m)} px off the true motion at ${r26(worst.time)} s (expected error).`
+      });
+    }
+  }
+  const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
+  const jitter = cornerJitter(track, quad);
+  if (jitter !== null) {
+    rows.push({
+      check: "corner_jitter",
+      verdict: verdictOf2(jitter, L.cornerJitterPx.warn, L.cornerJitterPx.refuse),
+      measured: jitter,
+      unit: "px",
+      warn_limit: L.cornerJitterPx.warn,
+      refuse_limit: L.cornerJitterPx.refuse,
+      summary: `The surface's corners shake ${jitter} px from frame to frame beyond the motion (whole track).`
+    });
+  }
+  const stored = track.tracking?.path_check;
+  let per = [];
+  if (stored?.per_corner) per = Object.values(stored.per_corner);
+  else {
+    const { res } = pathCheckOf(track);
+    if (res) per = res.per_corner.map((c) => ({ worst_jump_px: c.worst_jump_px, worst_jump_frame: c.worst_jump_frame }));
+  }
+  if (per.length > 0) {
+    const top = per.reduce((w, c) => c.worst_jump_px > w.worst_jump_px ? c : w, per[0]);
+    const limit = L.pathJumpPx.refuse * scale;
+    const at = top.worst_jump_frame !== null && top.worst_jump_frame !== void 0 ? r42(top.worst_jump_frame / fps) : void 0;
+    rows.push({
+      check: "path_jump",
+      verdict: top.worst_jump_px > limit ? "refuse" : "pass",
+      measured: r26(top.worst_jump_px),
+      unit: "px",
+      warn_limit: null,
+      refuse_limit: r26(limit),
+      ...at !== void 0 ? { from: at, to: at } : {},
+      summary: `A corner jumps up to ${r26(top.worst_jump_px)} px against its neighbours${at !== void 0 ? ` at ${r26(at)} s` : ""}.`
+    });
+  }
+  const verdict2 = rows.some((r) => r.verdict === "refuse") ? "refuse" : rows.some((r) => r.verdict === "warn") ? "warn" : "pass";
+  return { verdict: verdict2, checks: rows, frames: frames.length, frames_ok: ok.length };
+}
 function drawTrackSheet(tiles, o) {
   const maxTile = o.maxTile ?? 640;
   const drawn = tiles.map((t) => {
@@ -73471,7 +73581,7 @@ async function trackMulti(ctx, args) {
   }
   return result;
 }
-var crypto18, fs52, path51, PlanarError, fail3, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, crossingX, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
+var crypto18, fs52, path51, PlanarError, fail3, errMessage5, r26, r42, yieldLoop, TRACK_ID, KEEP_TRACKS, MAX_TRACK_FRAMES2, MAX_KEYS, trackFilePath, BLURRINESS_PER_SIGMA, blurrinessFromSigma, sigmaFromBlurriness, Point, RegionSchema, ModelEnum, TrackSourceSchema, APPLY_MODES, ApplyFields, ApplyTargetSchema, AeTrackApplySchema, AeTrackReadSchema, AeTrackMultiSchema, snapFrame, MultiTracker, maxMissesFor, SURFACE_POINT_LIMIT_PX, RegionDirection, VerifiedPoints, crossingX, CORNER_NAMES, cornerName, PATH_CHECK_NOTE, OUTLINE_KEEP_RMS, REGION_KEEP_MISMATCH, REGION_KEEP_COVERAGE, EXPECTED_ERROR_NOTE, LOWER_MODELS, TRACK_QUALITY_LIMITS, round25, sampleIdx, near5, MOTION_BLUR_NOTE, OUTLINE_SEARCH_PX, OUTLINE_WIDE_SEARCH_PX, OUTLINE_REFINE_PX, OUTLINE_SPACING_PX, OUTLINE_LIMIT_PX, OUTLINE_MIN_COVERAGE, LIVE, LIVE_MAX, emptyDirection, isBlocked, planarTools;
 var init_planar = __esm({
   "src/tools/ext/planar.ts"() {
     "use strict";
@@ -73929,6 +74039,18 @@ var init_planar = __esm({
     REGION_KEEP_COVERAGE = 0.9;
     EXPECTED_ERROR_NOTE = "expected_error_px is how far the solved surface (the quad) is likely to be from the true motion, per frame: point noise from the residuals, carried through the fit to the whole quad (on AE shots with known motion the true error was 0.7-1.0x this). rms_px only says how well the points agree with each other and runs 3-5x below the true error. expected_error_px is null for frames without spare points: give more points than the model needs (perspective 5+, similarity 3+).";
     LOWER_MODELS = { perspective: ["affine", "similarity"], affine: ["similarity"], similarity: [], translate: [] };
+    TRACK_QUALITY_LIMITS = {
+      /** Share of the range's frames that are not ok. */
+      notOkShare: { warn: 0.03, refuse: 0.1 },
+      /** The longest stretch (seconds) of not-ok frames that AE interpolates across. */
+      interpolatedRunS: { warn: 0.2, refuse: 0.5 },
+      /** The worst expected_error_px of an ok frame, px at 1080 lines. */
+      expectedErrorPx: { warn: 2, refuse: 4 },
+      /** corner_jitter_px of the whole track (px, not scaled). */
+      cornerJitterPx: { warn: 1.5, refuse: 3 },
+      /** The worst jump of a corner against its neighbours (path_check), px at 1080 lines. No warn level. */
+      pathJumpPx: { refuse: 8 }
+    };
     round25 = (v) => [r42(v[0]), r42(v[1])];
     sampleIdx = (n) => Array.from(/* @__PURE__ */ new Set([0, Math.floor((n - 1) / 2), n - 1])).filter((i) => i >= 0 && i < n);
     near5 = (a, b, tol) => Math.abs(a - b) <= tol;
@@ -75055,11 +75177,36 @@ var init_region_math = __esm({
 });
 
 // src/picture-verdict.ts
-var PICTURE_CHECK_FAILED;
+function worstVerdict(verdicts) {
+  const rank = { pass: 0, warn: 1, not_verified: 2, fail: 3 };
+  let worst = "pass";
+  for (const v of verdicts) if (rank[v] > rank[worst]) worst = v;
+  return worst;
+}
+function requireUserInstruction(args, flagName, isSet = (v) => v === true) {
+  if (!isSet(args[flagName])) return null;
+  const instruction = args.user_instruction;
+  if (typeof instruction === "string" && instruction.trim().length > 0) return null;
+  return {
+    ok: false,
+    code: NEEDS_USER_INSTRUCTION,
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: `${flagName} lets a weaker picture through, so it is only accepted together with a non-empty user_instruction that quotes what the user said. Nothing was written.`,
+    next_steps: [`Ask the user whether to accept it. If they agree, call again with ${flagName} and user_instruction set to their words.`, "Or fix the cause and call again without it."]
+  };
+}
+function acceptedEcho(checks, args) {
+  const text = typeof args.user_instruction === "string" ? args.user_instruction.trim().slice(0, 300) : "";
+  return { checks, user_instruction: text };
+}
+var PICTURE_CHECK_FAILED, NEEDS_USER_INSTRUCTION;
 var init_picture_verdict = __esm({
   "src/picture-verdict.ts"() {
     "use strict";
     PICTURE_CHECK_FAILED = "picture_check_failed";
+    NEEDS_USER_INSTRUCTION = "needs_user_instruction";
   }
 });
 
@@ -84929,6 +85076,43 @@ var init_patchfit = __esm({
   }
 });
 
+// src/proof-image.ts
+function proofImagePart(pngPath) {
+  try {
+    if (typeof pngPath !== "string" || pngPath.length === 0) return null;
+    const stat = fs61.statSync(pngPath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > PROOF_IMAGE_MAX_BYTES) return null;
+    const bytes = fs61.readFileSync(pngPath);
+    if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE2)) return null;
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (width === 0 || height === 0 || Math.max(width, height) > PROOF_IMAGE_MAX_EDGE) return null;
+    return { type: "image", data: bytes.toString("base64"), mimeType: "image/png" };
+  } catch {
+    return null;
+  }
+}
+function attachImages(result, parts) {
+  const valid = parts.filter((p) => p && p.type === "image" && typeof p.data === "string" && p.data.length > 0).slice(0, MAX_IMAGE_PARTS);
+  if (valid.length > 0) attached.set(result, valid);
+  return result;
+}
+function takeImages(result) {
+  return result && typeof result === "object" ? attached.get(result) ?? [] : [];
+}
+var fs61, PROOF_IMAGE_MAX_EDGE, PROOF_IMAGE_MAX_BYTES, MAX_IMAGE_PARTS, PNG_SIGNATURE2, attached;
+var init_proof_image = __esm({
+  "src/proof-image.ts"() {
+    "use strict";
+    fs61 = __toESM(require("node:fs"), 1);
+    PROOF_IMAGE_MAX_EDGE = 1024;
+    PROOF_IMAGE_MAX_BYTES = 300 * 1024;
+    MAX_IMAGE_PARTS = 4;
+    PNG_SIGNATURE2 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    attached = /* @__PURE__ */ new WeakMap();
+  }
+});
+
 // src/tools/ext/vanish.ts
 function edgelsRound(gray, quad) {
   const gr = sobel2(boxBlurGray(boxBlurGray(gray, 1), 1));
@@ -85174,9 +85358,9 @@ function solvePerspective2(quads, principal, frameWidth, knownAspect) {
     focal = bestF;
     source = "frames";
   } else if (knownAspect && knownAspect > 0) {
-    const fs86 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
-    if (fs86.length) {
-      focal = fs86[fs86.length >> 1];
+    const fs87 = vs.map((x) => focalForAspect(x.v, principal, knownAspect, lo, hi)).filter((f) => f !== null).sort((a, b) => a - b);
+    if (fs87.length) {
+      focal = fs87[fs87.length >> 1];
       source = "known_aspect";
     } else {
       focal = Math.max(1, frameWidth);
@@ -85655,6 +85839,35 @@ function quadSideEdges(gray, quad, band) {
   const clear = sides.filter((s) => s.status !== "none").length;
   return { sides, corners, judged: on >= SIDE_EDGE_JUDGE_ON && clear >= SIDE_EDGE_JUDGE_CLEAR };
 }
+function planCornerTimes(o) {
+  const all = o.times;
+  if (all.length === 0) return [];
+  const span = all[all.length - 1] - all[0];
+  const n = Math.min(all.length, clamp5(Math.ceil(span / Math.max(0.05, o.everyS)), CORNER_FRAMES_MIN, CORNER_FRAMES_MAX));
+  const picked = /* @__PURE__ */ new Set();
+  for (let k = 0; k < n; k++) {
+    const target = n === 1 ? all[0] : all[0] + span * k / (n - 1);
+    picked.add(all.reduce((b, v) => Math.abs(v - target) < Math.abs(b - target) ? v : b, all[0]));
+  }
+  picked.add(all.reduce((b, v) => Math.abs(v - o.refTime) < Math.abs(b - o.refTime) ? v : b, all[0]));
+  return [...picked].sort((a, b) => a - b);
+}
+function cornersInsideComp(quad, width, height) {
+  return quad.every((p) => p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height);
+}
+function assessCorners(o) {
+  const judged = o.frames.length;
+  const counted = o.frames.filter((x) => !(o.linesAgree && x.source === "edges"));
+  const over = counted.filter((x) => x.max_px > CORNER_OFF_PX2);
+  const worst = counted.length ? counted.reduce((m, x) => x.max_px > m.max_px ? x : m, counted[0]) : null;
+  const checked = judged + o.unjudged;
+  const base = { judged, over, worst, unjudged: o.unjudged, checked, unrendered: o.unrendered };
+  if (judged > 0 && over.length > CORNER_REFUSE_SHARE * judged) return { ...base, verdict: "refuse", reason: "share" };
+  if (worst && worst.max_px > CORNER_REFUSE_MAX_PX) return { ...base, verdict: "refuse", reason: "max_px" };
+  if (o.unrendered > 0 || checked === 0 || o.unjudged > CORNER_UNJUDGED_SHARE * checked) return { ...base, verdict: "not_verified", reason: null };
+  if (over.length > 0) return { ...base, verdict: "warn", reason: null };
+  return { ...base, verdict: "pass", reason: null };
+}
 function perspectiveOut(p) {
   const r314 = (v) => Math.round(v * 1e3) / 1e3;
   return {
@@ -85760,6 +85973,26 @@ function quadMetrics(c) {
     area_px: polygonArea(c),
     edge_lengths_px: c.map((p, i) => r213(Math.hypot(c[(i + 1) % 4][0] - p[0], c[(i + 1) % 4][1] - p[1])))
   };
+}
+function cornersProblem(corners, width, height) {
+  const q = quadMetrics(corners);
+  if (!q.ok) return `the snapped corners do not make a convex quad (${q.reason ?? "self-intersecting or folded"})`;
+  const share = q.area_px / Math.max(1, width * height);
+  if (share < MIN_QUAD_AREA_SHARE) return `the snapped quad covers ${r213(q.area_px)} px2, under ${MIN_QUAD_AREA_SHARE * 100}% of the comp`;
+  const shortest = Math.min(...q.edge_lengths_px);
+  if (shortest < MIN_QUAD_EDGE_PX) return `the snapped quad has a side of ${r213(shortest)} px, under ${MIN_QUAD_EDGE_PX} px`;
+  return null;
+}
+function competingRectangles(outer, inner, scale) {
+  const apart = outer.map((c, i) => Math.hypot(c.snapped[0] - inner[i].snapped[0], c.snapped[1] - inner[i].snapped[1]) / scale);
+  const lines = outer.every((c) => c.method === "edge_intersection") && inner.every((c) => c.method === "edge_intersection");
+  if (!lines) return { two: false, apart_px: apart.map(r213) };
+  const o = outer.map((c) => c.snapped);
+  const n = inner.map((c) => c.snapped);
+  const convex = quadCheck(o).ok && quadCheck(n).ok;
+  const inside = n.every((p) => insideConvex(o, p));
+  const far = apart.filter((d) => d >= RIVAL_RECT_APART_PX).length >= 3;
+  return { two: convex && inside && far, apart_px: apart.map(r213) };
 }
 function expandQuad(q, pct3) {
   if (!(pct3 !== 0)) return q.map((p) => [p[0], p[1]]);
@@ -86228,6 +86461,24 @@ function drawCornersPreview(frame, compSize, o) {
   for (const p of o.points) drawCross(img, p.x * k, p.y * k, 4, 1, CYAN);
   return img;
 }
+function drawCornersProof(frame, compSize, o) {
+  const fit = fitWithin(frame.width, frame.height, o.maxSize);
+  const img = resizeArea(frame, fit.width, fit.height);
+  const k = fit.width / compSize[0];
+  const sc = (p) => [p[0] * k, p[1] * k];
+  if (o.rival) {
+    drawPolygon(img, o.rival.corners.map(sc), 2, ORANGE);
+    const at = o.rival.corners[0];
+    drawLabel(img, o.rival.label.toUpperCase(), Math.round(at[0] * k) + 6, Math.round(at[1] * k) - 12, 1, [16, 16, 16, 255], ORANGE, 1);
+  }
+  drawPolygon(img, o.chosen.map(sc), 2, GREEN2);
+  o.chosen.forEach((p, i) => {
+    drawCross(img, p[0] * k, p[1] * k, 5, 1, GREEN2);
+    drawLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], GREEN2, 1);
+  });
+  if (o.chosenLabel) drawLabel(img, o.chosenLabel.toUpperCase(), 4, 4, 1, [16, 16, 16, 255], GREEN2, 2);
+  return img;
+}
 function drawBeforeAfterSheet(before, after, maxTile) {
   const cols = Math.min(before.length, after.length);
   if (cols === 0) return null;
@@ -86253,9 +86504,9 @@ function drawBeforeAfterSheet(before, after, maxTile) {
   return sheet;
 }
 function writePng2(framesDir, tag, png) {
-  fs61.mkdirSync(framesDir, { recursive: true });
+  fs62.mkdirSync(framesDir, { recursive: true });
   const file2 = path57.join(framesDir, `${tag}.png`);
-  fs61.writeFileSync(file2, encodePng(png));
+  fs62.writeFileSync(file2, encodePng(png));
   return file2;
 }
 async function queued8(ctx, label2, opId, fn) {
@@ -86294,14 +86545,14 @@ async function renderFrame(ctx, opId, compId, time3, index2, framesDir, toolName
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
-    fs61.rmSync(s.path, { force: true });
+    fs62.rmSync(s.path, { force: true });
   }
 }
 async function screenCorners(ctx, args) {
   const toolName = "ae_screen_corners";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs61.mkdirSync(framesDir, { recursive: true });
+  fs62.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_screen_corners(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -86376,7 +86627,16 @@ async function screenCorners(ctx, args) {
           edgeUsed2 = args.edge === "key" ? "outer (no key colour inside the guesses)" : "outer";
         }
       }
-      const snap3 = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      let snap3 = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer: args.edge === "lines" ? "nearest" : prefer, patchSize: patchImg, edgeImage });
+      let rival3 = null;
+      if (args.edge === "auto" && edgeUsed2 === "outer") {
+        const inner = snapQuad(gray, guesses.map(toImg), { searchPx: args.search_px * scale3, prefer: "inner", patchSize: patchImg });
+        if (competingRectangles(snap3.corners, inner.corners, scale3).two) {
+          rival3 = { id: "outer", corners: snap3.corners.map((c) => toComp(c.snapped)) };
+          snap3 = inner;
+          edgeUsed2 = "inner (two rectangles compete: see candidates)";
+        }
+      }
       const lines2 = edgeUsed2 === "key" ? null : quadLines(gray, guesses.map(toImg));
       if (args.edge === "lines") {
         edgeUsed2 = lines2?.aligned ? "lines" : "lines (no two line families on the surface: the guesses are kept)";
@@ -86431,7 +86691,7 @@ async function screenCorners(ctx, args) {
           }
         }
       }
-      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads3, lines: lines2 };
+      return { scale: scale3, snap: snap3, snapped: snapped3, points: points3, excursions: excursions3, trackNote: trackNote2, edgeUsed: edgeUsed2, outline: outline2, quads: quads3, lines: lines2, rival: rival3 };
     };
     let analysed;
     try {
@@ -86440,8 +86700,8 @@ async function screenCorners(ctx, args) {
       if (!temp) throw err;
       return { failure: { error: err instanceof PlanarError ? err.code : "failed", message: errMessage12(err), temp, checkpoint, sessionFields } };
     }
-    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines } = analysed;
-    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, temp, checkpoint, sessionFields };
+    const { scale: scale2, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, rival: rival2 } = analysed;
+    return { comp: comp2, refTime: frame.time, scale: scale2, frame: frame.image, snap: snap2, snapped: snapped2, points: points2, excursions: excursions2, trackNote, edgeUsed, outline, quads: quads2, lines, rival: rival2, temp, checkpoint, sessionFields };
   });
   if ("failure" in ran && ran.failure) {
     const f = ran.failure;
@@ -86593,6 +86853,22 @@ async function screenCorners(ctx, args) {
   if (excursions && excursions.frames_folded > 0) notes.push(`The quad folds or goes non-convex on ${excursions.frames_folded} frames: the track is unreliable there.`);
   if (ran.temp) notes.push("isolate_layers made a temporary copy of the comp and removed it again: two undo entries, one for each.");
   if (previewError) notes.push(`The preview could not be written: ${previewError}`);
+  const rival = ran.rival;
+  const quadProblem = cornersProblem(snapped, comp.width, comp.height);
+  const asRows = (q) => q.map((p) => [r213(p[0]), r213(p[1])]);
+  const candidates = rival ? [
+    { id: "inner", chosen: true, corners: asRows(snapped), area_px: r213(polygonArea(snapped)), what: "the display's own edge (innermost ridge on every side)" },
+    { id: "outer", chosen: false, corners: asRows(rival.corners), area_px: r213(polygonArea(rival.corners)), what: "the body or bezel edge (outermost ridge on every side)" }
+  ] : null;
+  if (rival) {
+    notes.push(`Two strong rectangles lie inside the search area: a display's own edge and a body or bezel edge outside it. The INNER one was taken, because a screen is the picture inside its frame; both are in candidates and drawn in proof_path (green chosen, orange the other). If the outer one is the surface to replace (a sign's whole board, a poster's frame), run again with edge: "outer".`);
+  }
+  let proofPath;
+  try {
+    proofPath = writePng2(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? "chosen inner" : "snapped", rival: rival ? { corners: rival.corners, label: "outer" } : null, maxSize: Math.min(args.max_size, 960) }));
+  } catch (err) {
+    notes.push(`The proof image could not be written: ${errMessage12(err)}`);
+  }
   const baseMismatches = [];
   if (ran.temp && !ran.temp.removed) {
     baseMismatches.push({
@@ -86602,8 +86878,12 @@ async function screenCorners(ctx, args) {
       message: `The temporary comp (id ${ran.temp.copy_id}) was not removed${ran.temp.error ? `: ${ran.temp.error}` : ""}. Delete it in the Project panel; its name starts with "_chroma_plate_".`
     });
   }
-  return {
-    ok: true,
+  const result = {
+    ok: quadProblem === null,
+    ...quadProblem !== null ? {
+      code: "corners_not_a_quad",
+      message: `The corners could not be snapped to a screen: ${quadProblem}. Nothing in the project was changed. Give better guesses (on a frame where the screen's edges are clear), a bigger search_px, or another edge mode; do not pass these corners to ae_screen_replace.`
+    } : {},
     ...ran.temp ? {} : { read_only: true },
     comp: { id: comp.id, name: comp.name, width: comp.width, height: comp.height },
     ref_time: r410(ran.refTime),
@@ -86628,10 +86908,14 @@ async function screenCorners(ctx, args) {
     ...excursions ? { track: excursions } : {},
     suggested_points: points,
     suggested_points_for_track_multi: points.map((p) => [p.x, p.y]),
+    ...candidates ? { candidates, edge_choice: { chosen: "inner", why: `Two rectangles compete in the search area; for a screen the inner one (the display's own edge) is taken. Pass edge: "outer" for the other.` } } : {},
     ...previewPath ? { preview_path: previewPath } : {},
+    ...proofPath ? { proof_path: proofPath } : {},
     ...ran.temp ? { temp_comp: { copy_removed: ran.temp.removed, ...ran.temp.error ? { error: ran.temp.error } : {} }, checkpoint: ran.checkpoint, receipt: buildReceipt({ before: null, after: { temp_comp: ran.temp }, customMismatches: baseMismatches }), ...ran.sessionFields } : {},
     notes
   };
+  const part2 = proofImagePart(proofPath);
+  return attachImages(result, part2 ? [part2] : []);
 }
 function replaceMismatches(plan2, beforeRaw, afterRaw, written) {
   const m = [];
@@ -86765,11 +87049,57 @@ function replaceMismatches(plan2, beforeRaw, afterRaw, written) {
   }
   return m;
 }
+function cornerFrameAt(image, quad, scale, t, isRef2) {
+  const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
+  const sk = sampleKey(image, quadImg);
+  if (sk && isKeyHue(sk.rgb)) {
+    const fit = keyQuadFit(keyStrength(image, sk, [0, 0, image.width, image.height]), quadImg);
+    if (!fit?.corners) return { entry: null, noEdges: false };
+    const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
+    const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
+    return { entry: { time: r410(t), source: "outline", max_px: r213(Math.max(...per)), per_corner: per.map(r213), measured: measured.map((m) => [r213(m[0]), r213(m[1])]) }, noEdges: false };
+  }
+  const se = quadSideEdges(toGray(image), quadImg, sideEdgeBand(quadImg, scale));
+  if (se.judged) {
+    const per = se.corners.map((c) => c.off_px === null ? null : r213(c.off_px / scale));
+    const known = per.filter((v) => v !== null);
+    let linesPx;
+    let linesTurn;
+    if (isRef2 && known.length && Math.max(...known) > CORNER_OFF_PX2) {
+      const L2 = quadLines(toGray(image), quadImg);
+      if (L2.aligned) {
+        linesPx = r213(Math.max(...L2.aligned.map((p, k) => Math.hypot((p[0] + 0.5) / scale - quad[k][0], (p[1] + 0.5) / scale - quad[k][1]))));
+        linesTurn = Math.max(...L2.turn_deg);
+      }
+    }
+    return {
+      entry: {
+        time: r410(t),
+        source: "edges",
+        max_px: known.length ? Math.max(...known) : 0,
+        per_corner: per,
+        measured: se.corners.map((c) => c.at ? [r213((c.at[0] + 0.5) / scale), r213((c.at[1] + 0.5) / scale)] : null),
+        sides: se.sides.map((x) => x.status === "none" ? `none (${x.reason})` : x.status),
+        ...linesPx !== void 0 ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}
+      },
+      noEdges: false
+    };
+  }
+  const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
+  const L = outlined ? null : quadLines(toGray(image), quadImg);
+  if (L?.aligned) {
+    const al = L.aligned.map((p) => [r213((p[0] + 0.5) / scale), r213((p[1] + 0.5) / scale)]);
+    const per = al.map((p, k) => r213(Math.hypot(p[0] - quad[k][0], p[1] - quad[k][1])));
+    return { entry: { time: r410(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) }, noEdges: true };
+  }
+  return { entry: null, noEdges: true };
+}
 async function measureLook(ctx, p) {
-  const budget = createRenderBudget({ maxRenders: p.maxRenders, maxSeconds: p.maxSeconds });
+  const maxRenders = Math.max(p.maxRenders, p.times.length + 3);
+  const budget = createRenderBudget({ maxRenders, maxSeconds: p.maxSeconds });
   const out = {
     frames_measured: 0,
-    frames_planned: p.times.length,
+    frames_planned: p.needMeasure ? p.measureTimes.length : p.times.length,
     black: null,
     white: null,
     white_share: null,
@@ -86780,8 +87110,12 @@ async function measureLook(ctx, p) {
     skipped: [],
     budget: { renders: 0, seconds: 0, max_renders: p.maxRenders, max_seconds: p.maxSeconds },
     blocked: false,
-    trimmed: p.trimmed
+    trimmed: p.trimmed,
+    corners_unrendered: 0,
+    corners_outside: 0
   };
+  const measureSet = new Set(p.needMeasure ? p.measureTimes : []);
+  const cornerSet = new Set(p.cornerTimes);
   const p02s = [];
   const p98s = [];
   const p95s = [];
@@ -86791,31 +87125,51 @@ async function measureLook(ctx, p) {
   const refNearest = p.times.reduce((b, t) => Math.abs(t - p.refTime) < Math.abs(b - p.refTime) ? t : b, p.times[0]);
   for (let i = 0; i < p.times.length; i++) {
     const t = p.times[i];
+    const wantCorner = cornerSet.has(t);
     if (out.blocked) {
       out.skipped.push(`${r213(t)} s: not rendered, AE stopped responding`);
+      if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
     if (budget.exhausted()) {
       out.skipped.push(`${r213(t)} s: render budget reached`);
+      if (wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       continue;
     }
+    let rendered = false;
     try {
       const snap = await renderFrame(ctx, p.opId, p.compId, t, i, p.framesDir, p.toolName);
+      rendered = true;
       budget.spend();
       await yieldLoop7();
       if (p.keep.has(t)) p.keep.set(t, snap.image);
-      if (!p.needMeasure) continue;
+      const wantMeasure = measureSet.has(t);
+      if (!wantCorner && !wantMeasure) continue;
       const fr = frameAt(p.based, t);
       if (!fr || !fr.H) {
-        out.skipped.push(`${r213(t)} s: the track has no motion here`);
+        if (wantMeasure) out.skipped.push(`${r213(t)} s: the track has no motion here`);
+        if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
       const quad = p.corners.map((c) => applyH(fr.H, c));
       if (quad.some((q) => q === null)) {
-        out.skipped.push(`${r213(t)} s: a corner is behind the plane`);
+        if (wantMeasure) out.skipped.push(`${r213(t)} s: a corner is behind the plane`);
+        if (wantCorner) out.corners_outside = (out.corners_outside ?? 0) + 1;
         continue;
       }
       const scale = snap.image.width / p.comp.width;
+      if (wantCorner) {
+        if (!cornersInsideComp(quad, p.comp.width, p.comp.height)) {
+          out.corners_outside = (out.corners_outside ?? 0) + 1;
+        } else {
+          (out.corner_times ??= []).push(r410(t));
+          const got = cornerFrameAt(snap.image, quad, scale, t, t === refNearest);
+          if (got.entry) (out.corner_check ??= []).push(got.entry);
+          else out.corners_unjudged = (out.corners_unjudged ?? 0) + 1;
+          if (got.noEdges) out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
+        }
+      }
+      if (!wantMeasure) continue;
       const poly = quad.map((q) => [q[0] * scale, q[1] * scale]);
       const mask = rasterizePolygon(snap.image.width, snap.image.height, poly, 0);
       const stats = lumaQuantiles(snap.image, mask, [0.02, 0.5, 0.95, 0.98]);
@@ -86830,48 +87184,7 @@ async function measureLook(ctx, p) {
       whiteShares.push(whiteShare(snap.image, mask, stats.values[3]));
       const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
       const sk = sampleKey(snap.image, quadImg);
-      if (sk && isKeyHue(sk.rgb)) {
-        keyFrames++;
-        const fit = keyQuadFit(keyStrength(snap.image, sk, [0, 0, snap.image.width, snap.image.height]), quadImg);
-        if (fit?.corners) {
-          const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
-          const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
-          (out.corner_check ??= []).push({ time: r410(t), source: "outline", max_px: r213(Math.max(...per)), per_corner: per.map(r213), measured: measured.map((m) => [r213(m[0]), r213(m[1])]) });
-        }
-      } else {
-        const se = quadSideEdges(toGray(snap.image), quadImg, sideEdgeBand(quadImg, scale));
-        if (se.judged) {
-          const per = se.corners.map((c) => c.off_px === null ? null : r213(c.off_px / scale));
-          const known = per.filter((v) => v !== null);
-          let linesPx;
-          let linesTurn;
-          if (t === refNearest && known.length && Math.max(...known) > CORNER_OFF_PX2) {
-            const L = quadLines(toGray(snap.image), quadImg);
-            if (L.aligned) {
-              linesPx = r213(Math.max(...L.aligned.map((p2, k) => Math.hypot((p2[0] + 0.5) / scale - quad[k][0], (p2[1] + 0.5) / scale - quad[k][1]))));
-              linesTurn = Math.max(...L.turn_deg);
-            }
-          }
-          (out.corner_check ??= []).push({
-            time: r410(t),
-            source: "edges",
-            max_px: known.length ? Math.max(...known) : 0,
-            per_corner: per,
-            measured: se.corners.map((c) => c.at ? [r213((c.at[0] + 0.5) / scale), r213((c.at[1] + 0.5) / scale)] : null),
-            sides: se.sides.map((x) => x.status === "none" ? `none (${x.reason})` : x.status),
-            ...linesPx !== void 0 ? { lines_px: linesPx, lines_turn_deg: linesTurn } : {}
-          });
-        } else {
-          out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
-          const outlined = se.sides.filter((x) => x.status === "on_edge" && !x.rival).length >= 2;
-          const L = outlined ? null : quadLines(toGray(snap.image), quadImg);
-          if (L?.aligned) {
-            const al = L.aligned.map((p2) => [r213((p2[0] + 0.5) / scale), r213((p2[1] + 0.5) / scale)]);
-            const per = al.map((p2, k) => r213(Math.hypot(p2[0] - quad[k][0], p2[1] - quad[k][1])));
-            (out.corner_check ??= []).push({ time: r410(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) });
-          }
-        }
-      }
+      if (sk && isKeyHue(sk.rgb)) keyFrames++;
       out.per_frame.push({ time: r410(t), p02: r410(stats.values[0]), p50: r410(stats.values[1]), p98: r410(stats.values[3]), visible_share: r312(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
@@ -86879,6 +87192,7 @@ async function measureLook(ctx, p) {
       }
     } catch (err) {
       if (isAeBlocked4(err)) out.blocked = true;
+      if (!rendered && wantCorner) out.corners_unrendered = (out.corners_unrendered ?? 0) + 1;
       out.skipped.push(`${r213(t)} s: ${errMessage12(err)}`);
     }
   }
@@ -86917,6 +87231,70 @@ async function measureLook(ctx, p) {
   out.budget = { ...budget.used, max_renders: p.maxRenders, max_seconds: p.maxSeconds };
   return out;
 }
+function trackGateRefusal(tq) {
+  const over = tq.checks.filter((r) => r.verdict === "refuse");
+  const ratio = (r) => r.measured / r.refuse_limit;
+  const worst = over.reduce((m, r) => ratio(r) > ratio(m) ? r : m, over[0]);
+  const gate = {
+    check: worst.check,
+    measured: worst.measured,
+    limit: worst.refuse_limit,
+    unit: worst.unit,
+    ...worst.unit === "s" ? { measured_s: worst.measured, limit_s: worst.refuse_limit } : {},
+    ...worst.from !== void 0 ? { from: worst.from } : {},
+    ...worst.to !== void 0 ? { to: worst.to } : {}
+  };
+  return {
+    ok: false,
+    code: "track_quality",
+    error: "track_quality",
+    outcome: "not_applied",
+    applied: false,
+    gate,
+    ...over.length > 1 ? { also_over: over.filter((r) => r !== worst).map((r) => ({ check: r.check, measured: r.measured, limit: r.refuse_limit, unit: r.unit })) } : {},
+    needs_user: true,
+    message: `The track is too weak to write from: ${worst.summary} (limit ${worst.refuse_limit} ${worst.unit === "share" ? "as a share" : worst.unit}). Nothing was written.`,
+    next_steps: [
+      "Track the weak stretch again (more points, a bigger area, or ae_track_multi with continue_track_id), then call ae_screen_replace again.",
+      "Or tell the user what is wrong and ask whether to go on with it: only if they agree, call again with allow_weak_track: true and user_instruction set to their words."
+    ]
+  };
+}
+function trackPictureCheck(tq, accepted) {
+  const hits = tq.checks.filter((r) => r.verdict !== "pass");
+  const times = hits.flatMap((r) => [r.from, r.to]).filter((t) => typeof t === "number");
+  const worstTimes = [...new Set(times)].slice(0, 5);
+  if (hits.length === 0) return { check: "track", verdict: "pass", summary: `The track is sound: ${tq.frames_ok} of ${tq.frames} frames solved, nothing over a limit.` };
+  const text = hits.map((r) => r.summary).join(" ");
+  const refused = hits.some((r) => r.verdict === "refuse");
+  return {
+    check: "track",
+    verdict: "warn",
+    summary: refused && accepted ? `${text} The user accepted this weak track.` : text,
+    ...worstTimes.length ? { worst_times: worstTimes } : {}
+  };
+}
+function cornersPictureCheck(a, o) {
+  const times = [...a.over].sort((x, y) => y.max_px - x.max_px).slice(0, 5).map((x) => x.time).sort((x, y) => x - y);
+  const extraOutside = (n) => `${n} frame${n === 1 ? "" : "s"} skipped: a pinned corner lies outside the comp.`;
+  const extra2 = [...o.outside > 0 ? [extraOutside(o.outside)] : [], ...o.detail ?? []].join(" ");
+  const tail = extra2 ? ` ${extra2}` : "";
+  const overText = a.worst ? `${a.over.length} of ${a.judged} judged frames have a corner more than ${CORNER_OFF_PX2} px off the surface's own edge (worst ${a.worst.max_px} px at ${r213(a.worst.time)} s).` : "";
+  if (a.verdict === "refuse") {
+    const why = a.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX2} px off`;
+    const parts = [overText ? `${overText.replace(/\.$/, "")} (${why}).` : "", ...o.detail ?? [], ...o.outside > 0 ? [extraOutside(o.outside)] : [], o.accepted ? "The user accepted these corners." : ""].filter((x) => x);
+    return { check: "corners", verdict: o.accepted ? "warn" : "fail", summary: parts.join(" "), ...times.length ? { worst_times: times } : {} };
+  }
+  if (a.verdict === "warn") return { check: "corners", verdict: "warn", summary: `${overText}${tail}`, worst_times: times };
+  if (a.verdict === "not_verified") {
+    if (a.unrendered > 0) {
+      return { check: "corners", verdict: "not_verified", summary: `${a.unrendered} of the frames to check were not rendered (the render budget ran out, or AE did not answer), so the corners were checked on ${a.checked} frames only.${tail}`, ...times.length ? { worst_times: times } : {} };
+    }
+    const why = a.checked === 0 ? "no frame had every pinned corner inside the comp" : `the surface has no clear edge of its own on ${a.unjudged} of ${a.checked} checked frames (a region on a wall, a hand over its edge)`;
+    return { check: "corners", verdict: "not_verified", not_measurable: true, summary: `The corners could not be checked against the surface: ${why}.${tail}` };
+  }
+  return { check: "corners", verdict: "pass", summary: `The corners are within ${CORNER_OFF_PX2} px of the surface's own edge on all ${a.judged} judged frames${a.unjudged ? ` (${a.unjudged} more had no readable edge)` : ""}.${tail}` };
+}
 async function screenReplace(ctx, args) {
   const toolName = "ae_screen_replace";
   const opId = ctx.bridge.newOpId();
@@ -86924,6 +87302,11 @@ async function screenReplace(ctx, args) {
   const label2 = `ae_screen_replace(${args.comp_id})`;
   const notes = [];
   const corners = args.corners;
+  const loose = args;
+  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track");
+  if (needsUser) return needsUser;
+  const pictureChecks = [];
+  const acceptedChecks = [];
   const prep = await queued8(ctx, label2, opId, async () => {
     ctx.quarantine.assertClear();
     await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, `${opId}_pre`);
@@ -86983,6 +87366,10 @@ async function screenReplace(ctx, args) {
     if (okFrames2.length > MAX_KEYS3) {
       throw new PlanarError("bad_args", `The track has ${okFrames2.length} frames to write, over the ${MAX_KEYS3} keys per property one call writes. Write it in ranges (range: {start, end}).`);
     }
+    const quality = trackQuality(track, args.range);
+    if (quality.verdict === "refuse" && !args.allow_weak_track) throw new ResultRefusal(trackGateRefusal(quality));
+    if (quality.verdict === "refuse") acceptedChecks.push("weak_track");
+    pictureChecks.push(trackPictureCheck(quality, args.allow_weak_track));
     if (track.model !== "perspective" && track.model !== "affine") {
       notes.push(`The track is a ${track.model} track: the screen moves without changing its shape. If the camera or the screen turns, track four points with the perspective model.`);
     }
@@ -87011,16 +87398,20 @@ async function screenReplace(ctx, args) {
     const planned = needMeasure ? planSampleTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, sheet: sheet2.map((s) => s.time), maxSamples: args.max_samples, maxRenders: args.max_renders }) : { times: sheet2.map((s) => s.time).slice(0, args.max_renders), trimmed: sheet2.length > args.max_renders };
     const keep = /* @__PURE__ */ new Map();
     for (const s of sheet2) keep.set(s.time, null);
-    fs61.mkdirSync(framesDir, { recursive: true });
+    fs62.mkdirSync(framesDir, { recursive: true });
+    const cornerTimes = planCornerTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, everyS: args.check_every_s });
+    const allTimes = [.../* @__PURE__ */ new Set([...planned.times, ...cornerTimes])].sort((a, b) => a - b);
     let measure3 = null;
-    if (planned.times.length > 0) {
+    if (allTimes.length > 0) {
       measure3 = await measureLook(ctx, {
         opId,
         compId: args.comp_id,
         comp: comp2,
         based: based2,
         corners,
-        times: planned.times,
+        times: allTimes,
+        measureTimes: planned.times,
+        cornerTimes,
         refTime: refTime2,
         keep,
         insertItem: item2,
@@ -87035,20 +87426,15 @@ async function screenReplace(ctx, args) {
       });
     }
     const cc = measure3?.corner_check ?? [];
-    const measuredTimes = measure3?.per_frame.map((f) => f.time) ?? [];
-    const nearT = measuredTimes.length ? measuredTimes.reduce((b, t) => Math.abs(t - refTime2) < Math.abs(b - refTime2) ? t : b, measuredTimes[0]) : null;
+    const checkedTimes = measure3?.corner_times ?? [];
+    const nearT = checkedTimes.length ? checkedTimes.reduce((b, t) => Math.abs(t - refTime2) < Math.abs(b - refTime2) ? t : b, checkedTimes[0]) : null;
     const refEntry = cc.find((x) => x.time === nearT);
     const linesAgree = refEntry?.lines_turn_deg !== void 0 && refEntry.lines_turn_deg <= LINES_AGREE_DEG;
-    const astray = cc.filter((x) => x.time !== nearT && x.max_px > CORNER_OFF_PX2 && !(linesAgree && x.source === "edges"));
-    if (astray.length) {
-      const worst = astray.reduce((m, x) => x.max_px > m.max_px ? x : m, astray[0]);
-      const SIDE_NAMES2 = ["top", "right", "bottom", "left"];
-      const offSides = (worst.sides ?? []).map((v, i) => v === "off" ? SIDE_NAMES2[i] : null).filter((v) => v !== null);
-      notes.push(
-        `On ${astray.length} of ${cc.length} checked frames the pinned corners are more than ${CORNER_OFF_PX2} px off the surface's own ${worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges"} (worst ${worst.max_px} px at ${r213(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). Look at those frames: a better track, or ae_occluder_matte to keep what covers it in front of the insert.`
-      );
-    }
-    if (cc.length && nearT !== null && !args.allow_corner_offset) {
+    const assessed = assessCorners({ frames: cc, unjudged: measure3?.corners_unjudged ?? 0, unrendered: measure3?.corners_unrendered ?? 0, linesAgree });
+    const cornerDetail = [];
+    const ACCEPT = " Nothing was written. Only the user can accept corners off the surface: ask them, and if they agree call again with allow_corner_offset: true and user_instruction set to their words.";
+    let cornerRefusal = null;
+    if (cc.length && nearT !== null) {
       const byLines = cc.filter((x) => x.source === "lines");
       const offMost = byLines.length >= 2 && byLines.filter((x) => x.max_px > CORNER_OFF_PX2).length >= 0.5 * byLines.length;
       const near11 = cc.find((x) => x.time === nearT) ?? (offMost ? byLines.reduce((m, x) => Math.abs(x.time - refTime2) < Math.abs(m.time - refTime2) ? x : m, byLines[0]) : void 0);
@@ -87059,31 +87445,46 @@ async function screenReplace(ctx, args) {
         const per = near11.per_corner.map((v) => v === null ? "-" : String(v)).join(", ");
         if (near11.source === "outline") {
           const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r213(p[0]), r213(p[1])]) : null;
-          throw new PlanarError(
+          cornerRefusal = new PlanarError(
             "refused",
-            `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r213(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline. ` : "Snap them again with ae_screen_corners, which fits the screen's own outline. ") + "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+            `The corners are up to ${near11.max_px} px from the key screen's own corners at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px): the insert would sit at the wrong angle. ` + (suggest ? `The screen's own corners at ref_time ${r213(refTime2)} s are ${JSON.stringify(suggest)}; ae_screen_corners finds them from the screen's outline.` : "Snap them again with ae_screen_corners, which fits the screen's own outline.") + ACCEPT
           );
-        }
-        const SIDES = ["top", "right", "bottom", "left"];
-        if (near11.source === "lines") {
+        } else if (near11.source === "lines") {
+          const SIDES = ["top", "right", "bottom", "left"];
           const suggest = atRef.every((p) => p !== null) ? atRef.map((p) => [r213(p[0]), r213(p[1])]) : null;
-          throw new PlanarError(
+          cornerRefusal = new PlanarError(
             "refused",
-            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near11.max_px} px at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near11.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` + (suggest ? `Corners that run with the surface at ref_time ${r213(refTime2)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too). ` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface. ') + "Nothing was written. Pass allow_corner_offset: true to pin to the corners as given."
+            `The corners follow no edge of the surface, and the lines on it (its floors and columns, courses, rules) run elsewhere: with each side turned through its line family's vanishing point the corners move up to ${near11.max_px} px at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; sides: ${(near11.sides ?? []).map((s2, i) => `${SIDES[i]} ${s2}`).join(", ")}). The insert would lean against the surface. ` + (suggest ? `Corners that run with the surface at ref_time ${r213(refTime2)} s: ${JSON.stringify(suggest)} (ae_screen_corners with edge: "lines" gives them too).` : 'ae_screen_corners with edge: "lines" gives corners that run with the surface.') + ACCEPT
           );
-        }
-        const sides = (near11.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
-        if (near11.lines_turn_deg !== void 0 && near11.lines_turn_deg <= LINES_AGREE_DEG) {
-          notes.push(`The corners are up to ${near11.max_px} px off the nearest straight edges at ${r213(near11.time)} s (${sides}), but they run with the surface's own lines (no side turns more than ${r213(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
         } else {
-          const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r213(p[0])}, ${r213(p[1])}]` : null).filter((v) => v !== null);
-          throw new PlanarError(
-            "refused",
-            `The corners are up to ${near11.max_px} px off the surface's own straight edges at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` + (known.length ? `Where those edges meet at ref_time ${r213(refTime2)} s: ${known.join(", ")}. ` : "") + "Snap the corners again with ae_screen_corners and check them on its preview. Nothing was written. If the edge measured is not the one meant (a frame's outer edge, a bezel's), pass allow_corner_offset: true to pin to the corners as given."
-          );
+          const SIDES = ["top", "right", "bottom", "left"];
+          const sides = (near11.sides ?? []).map((s, i) => `${SIDES[i]} ${s.replace("_", " ")}`).join(", ");
+          if (near11.lines_turn_deg !== void 0 && near11.lines_turn_deg <= LINES_AGREE_DEG) {
+            cornerDetail.push(`At ${r213(near11.time)} s the corners are up to ${near11.max_px} px off the nearest straight edges (${sides}), but they run with the surface's own lines (no side turns more than ${r213(near11.lines_turn_deg)} degrees to meet its vanishing point): those edges are taken for the surface's texture (a row of windows), and the corners are kept.`);
+          } else {
+            const known = atRef.map((p, i) => p && (near11.per_corner[i] ?? 0) > CORNER_OFF_PX2 ? `${CORNER_NAMES2[i]} [${r213(p[0])}, ${r213(p[1])}]` : null).filter((v) => v !== null);
+            cornerRefusal = new PlanarError(
+              "refused",
+              `The corners are up to ${near11.max_px} px off the surface's own straight edges at ${r213(near11.time)} s (UL, UR, LR, LL: ${per} px; "-" where neither side has a clear edge of its own; sides: ${sides}): the insert would sit at the wrong angle. ` + (known.length ? `Where those edges meet at ref_time ${r213(refTime2)} s: ${known.join(", ")}. ` : "") + "Snap the corners again with ae_screen_corners and check them on its preview. If the edge measured is not the one meant (a frame's outer edge, a bezel's), the user may still want the corners as given." + ACCEPT
+            );
+          }
         }
       }
     }
+    if (!cornerRefusal && assessed.verdict === "refuse" && assessed.worst) {
+      const worst = assessed.worst;
+      const SIDE_NAMES2 = ["top", "right", "bottom", "left"];
+      const offSides = (worst.sides ?? []).map((v, i) => v === "off" ? SIDE_NAMES2[i] : null).filter((v) => v !== null);
+      const surface = worst.source === "outline" ? "outline" : worst.source === "lines" ? "lines (their vanishing points)" : "edges";
+      const why = assessed.reason === "max_px" ? `a frame is more than ${CORNER_REFUSE_MAX_PX} px off` : `more than ${Math.round(CORNER_REFUSE_SHARE * 100)}% of the judged frames are over ${CORNER_OFF_PX2} px off`;
+      cornerRefusal = new PlanarError(
+        "refused",
+        `On ${assessed.over.length} of ${assessed.judged} judged frames the pinned corners are more than ${CORNER_OFF_PX2} px off the surface's own ${surface} (worst ${worst.max_px} px at ${r213(worst.time)} s${offSides.length ? `, the ${offSides.join(" and ")} side` : ""}; ${why}): the track leaves the surface there, or something covers that edge (a car's lip over a plate's top, a hand). A better track, or ae_occluder_matte to keep what covers it in front of the insert.` + ACCEPT
+      );
+    }
+    if (cornerRefusal && !args.allow_corner_offset) throw cornerRefusal;
+    if (cornerRefusal) acceptedChecks.push("corners");
+    pictureChecks.push(cornersPictureCheck(cornerRefusal ? { ...assessed, verdict: "refuse", reason: assessed.reason ?? "share" } : assessed, { accepted: !!cornerRefusal, outside: measure3?.corners_outside ?? 0, detail: cornerRefusal ? [cornerRefusal.message.split(". ")[0] + "."] : cornerDetail }));
     let shapePoly2 = null;
     if (args.shape === "track") {
       const stored = track.tracking?.options?.outline_ref;
@@ -87347,7 +87748,7 @@ async function screenReplace(ctx, args) {
   if (sheetError) notes.push(`The before / after sheet could not be made: ${sheetError}`);
   if (measure2?.blocked) notes.push("AE stopped responding during a measuring render (often a modal dialog); the rest was not rendered.");
   if (measure2 && measure2.frames_measured < measure2.frames_planned && args.match_look) notes.push(`Measured on ${measure2.frames_measured} of ${measure2.frames_planned} planned frames.`);
-  return {
+  const final = {
     ok: true,
     op_id: w.op_id,
     applied: true,
@@ -87397,12 +87798,16 @@ async function screenReplace(ctx, args) {
     receipt: w.receipt,
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
+  const picture = { verdict: worstVerdict(pictureChecks.filter((c) => c.not_measurable !== true).map((c) => c.verdict)), checks: pictureChecks };
+  final.picture = picture;
+  if (acceptedChecks.length > 0) final.accepted = acceptedEcho(acceptedChecks, loose);
+  return final;
 }
-var fs61, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, FOLLOW_UPS, screenrepTools;
+var fs62, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, ResultRefusal, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
-    fs61 = __toESM(require("node:fs"), 1);
+    fs62 = __toESM(require("node:fs"), 1);
     path57 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -87415,6 +87820,8 @@ var init_screenrep = __esm({
     init_frames();
     init_planar_math();
     init_planar();
+    init_picture_verdict();
+    init_proof_image();
     init_png_utils();
     init_region_math();
     init_screen_track();
@@ -87432,6 +87839,7 @@ var init_screenrep = __esm({
     errMessage12 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop7 = () => new Promise((r) => setImmediate(r));
     failure2 = (e) => ({ ok: false, error: e.code, message: e.message });
+    replaceFailure = (e) => ({ ...failure2(e), outcome: "not_applied" });
     snapFrame3 = (t, fps) => Math.round(t * fps) / fps;
     MAX_KEYS3 = 3e3;
     CORNER_NAMES2 = ["UL", "UR", "LR", "LL"];
@@ -87463,6 +87871,11 @@ var init_screenrep = __esm({
     SIDE_EDGE_BAND_MAX = 32;
     CORNER_OFF_PX2 = 4;
     LINES_AGREE_DEG = 0.75;
+    CORNER_REFUSE_SHARE = 0.25;
+    CORNER_REFUSE_MAX_PX = 12;
+    CORNER_UNJUDGED_SHARE = 0.5;
+    CORNER_FRAMES_MIN = 8;
+    CORNER_FRAMES_MAX = 24;
     PERSPECTIVE_FRAMES = 9;
     PERSPECTIVE_ASPECT_NOTE = 0.05;
     cross33 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -87484,6 +87897,9 @@ var init_screenrep = __esm({
       ["9:16", 9 / 16],
       ["9:21", 9 / 21]
     ];
+    MIN_QUAD_AREA_SHARE = 5e-4;
+    MIN_QUAD_EDGE_PX = 6;
+    RIVAL_RECT_APART_PX = 3;
     WHITE_NEAR = 0.85;
     WHITE_NEUTRAL = 0.18;
     WHITE_SHARE_MIN = 0.15;
@@ -87493,6 +87909,7 @@ var init_screenrep = __esm({
     GREEN2 = [80, 255, 120, 255];
     YELLOW = [255, 214, 0, 255];
     CYAN = [0, 220, 255, 255];
+    ORANGE = [255, 150, 0, 255];
     Point2 = external_exports.array(external_exports.number().finite()).length(2);
     CornersField = external_exports.array(Point2).length(4).describe("The screen's four corners [UL, UR, LR, LL] in comp pixels (x right, y down, the comp's top-left is [0, 0]) at ref_time, in that order: upper left, upper right, lower right, lower left.");
     AeScreenCornersSchema = external_exports.object({
@@ -87529,7 +87946,16 @@ var init_screenrep = __esm({
       name: external_exports.string().min(1).max(190).optional().describe("Base name. The comp and layer are called '<name> INSERT' (the reflections '<name> reflections'). Default: the insert's name."),
       fit: external_exports.enum(["fill", "fit"]).default("fill").describe("fill: the insert covers the whole screen and the overflow is cropped. fit: the whole insert is shown with empty bars. Either way it keeps its proportions."),
       insert_aspect: external_exports.number().min(0.1).max(10).optional().describe("The screen's real width / height (16/9 = 1.778). Default: estimated from the corners in perspective (see ae_screen_corners), which is an estimate; give it when you know the panel's ratio."),
-      allow_corner_offset: external_exports.boolean().default(false).describe("The corners are checked against the surface's own on the measured frames: a green or blue screen's outline, or the straight edges any other surface's sides follow (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused when they are more than 4 px off on the frame nearest ref_time (the insert would sit at the wrong angle). True pins to the corners as given."),
+      allow_corner_offset: external_exports.boolean().default(false).describe(
+        "The corners are checked against the surface's own on frames spread over the whole shot (check_every_s): a green or blue screen's outline, or the straight edges any other surface's sides follow (a plate, a frame, a lit screen; a region drawn on a wall or a facade follows none and is not checked). The call is refused, nothing written, when they are more than 4 px off on the frame nearest ref_time, or elsewhere when more than 25% of the judged frames are over 4 px off or any is over 12 px (the insert would sit at the wrong angle). Only the USER can accept that: true pins to the corners as given, and needs user_instruction quoting what the user said."
+      ),
+      allow_weak_track: external_exports.boolean().default(false).describe(
+        "The track is judged before anything is written (the share of unsolved frames, the longest stretch AE would interpolate across, the worst expected error, corner jitter, the worst corner jump) and the call is refused, nothing written, when it is too weak (code track_quality; the result's gate says which check, measured against its limit, and where in time). Only the USER can accept a weak track: true writes from it anyway, and needs user_instruction quoting what the user said."
+      ),
+      check_every_s: external_exports.number().min(0.1).max(10).default(0.5).describe(
+        "The corner check looks at one frame per this many seconds over the whole shot (at least 8 and at most 24 frames), whatever match_look and reflections say. Those renders come on top of max_renders, which caps the look measurement only; max_seconds still caps them all, and a cut gives not_verified, not a pass. Default 0.5."
+      ),
+      user_instruction: external_exports.string().max(2e3).optional().describe("What the user said, quoted: required with allow_corner_offset and allow_weak_track. The result echoes it as accepted."),
       insert_start: external_exports.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
       plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
       pin: external_exports.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -87557,7 +87983,7 @@ var init_screenrep = __esm({
       switch_off_source_layer: external_exports.boolean().default(true).describe("With insert.layer: switch that layer off so it does not show beside the replacement. Default true."),
       range: external_exports.object({ start: external_exports.number().min(0), end: external_exports.number().min(0) }).optional().describe("Write only the track frames in this time range (seconds). More than 3000 frames must be written in ranges. Every call builds a NEW insert comp and layer (existing ones are not extended): with a range, the new insert layer's in and out points are cut to its keys, so ranges written one after another sit side by side (the old screen shows in any gap, and between ranges the shot is not one continuous layer). Do not give one range twice."),
       max_samples: external_exports.number().int().min(1).max(24).default(8).describe("How many frames to measure the plate on. Default 8."),
-      max_renders: external_exports.number().int().min(1).max(60).default(20).describe("Most renders before the write (measurement and the sheet's before frames). Default 20."),
+      max_renders: external_exports.number().int().min(1).max(60).default(20).describe("Most renders before the write for the look measurement and the sheet's before frames. Default 20. The corner check's frames (8-24, check_every_s) come on top; max_seconds caps them all."),
       max_seconds: external_exports.number().min(5).max(300).default(90).describe("Most seconds spent rendering before the write. Default 90."),
       contact_sheet: external_exports.boolean().default(true).describe("After the write, render the first, reference, last and fastest frame again and write a before / after PNG. Default true."),
       max_size: external_exports.number().int().min(160).max(1200).default(480).describe("Long edge of one contact-sheet tile in pixels. Default 480."),
@@ -87567,14 +87993,21 @@ var init_screenrep = __esm({
     ROLES = ["ul", "ur", "ll", "lr"];
     sampleIdx3 = (n) => Array.from(/* @__PURE__ */ new Set([0, Math.floor((n - 1) / 2), n - 1])).filter((i) => i >= 0 && i < n);
     near7 = (a, b, tol) => Math.abs(a - b) <= tol;
+    ResultRefusal = class extends Error {
+      constructor(result) {
+        super(typeof result.message === "string" ? result.message : "refused");
+        this.result = result;
+      }
+      result;
+    };
     FOLLOW_UPS = [
       "Hands, fingers or objects that cross a green or blue screen: ae_screen_foreground keeps them over the insert (a measured key limited to the insert, the edge's screen light swapped for the new screen, the insert's motion blur centred). On a screen showing a picture (not a key colour) they need a roto layer of your own as a holdout (Roto Brush and Mocha have no scripting).",
-      "Match the plate's grain with ae_patch_grain, then check the result with ae_patch_check before delivering: patch_layers the insert, region_track the same track this call used, so slip (does the insert slide on the plate?) is measured along it on renders, with seam and flicker."
+      "Match the plate's grain with ae_patch_grain, then run ae_patch_check again (patch_layers the insert, region the corners, region_track the same track) to see that the picture still holds: this call already checked it once (see picture)."
     ];
     screenrepTools = [
       {
         name: "ae_screen_corners",
-        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: on a green or blue screen, its corners come from its own outline wherever the guesses are (the connected key region, each side fitted by RANSAC across its middle, so markers, a glare or a hand at the edge and the display's rounded corners do not bend it). Otherwise each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. With `track`, the corners are carried over the shot and read as fSpy reads vanishing lines (`perspective`): the lens (focal px, field of view, full-frame mm) when the frames or a known insert_aspect tell it, the surface's true width over height, and whether the corners hold as one rectangle over the shot. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
+        description: "Snap four rough corner guesses of a screen, sign or poster to its real corners, and say how far to trust them, from one rendered frame. The guesses (comp pixels at ref_time, [UL, UR, LR, LL], for example read off a snapshot) may be a few pixels off. How: on a green or blue screen, its corners come from its own outline wherever the guesses are (the connected key region, each side fitted by RANSAC across its middle, so markers, a glare or a hand at the edge and the display's rounded corners do not bend it). Otherwise each side's edge is found as a gradient ridge along the side (the outer bezel edge by default, `edge` chooses), fitted with a robust line (outliers dropped), and every corner is the intersection of its two lines, which works on rounded bezels where the corner itself has no feature; a Shi-Tomasi corner response cross-checks it and is the fallback. With `track`, the corners are carried over the shot and read as fSpy reads vanishing lines (`perspective`): the lens (focal px, field of view, full-frame mm) when the frames or a known insert_aspect tell it, the surface's true width over height, and whether the corners hold as one rectangle over the shot. Per corner: the snapped position, the shift, the edge strength, whether two parallel edges compete, whether a pattern there passes the tracker's contrast test (std of 3 gray levels), and a 0..1 confidence. For the quad: convexity, area, edge lengths, an aspect-ratio ESTIMATE with a range (one perspective view cannot give the focal length exactly: pass insert_aspect when you know the panel's ratio), and, with `track`, whether a corner leaves the frame anywhere in the shot or the quad folds. It also suggests 4-8 better tracking points on the plane, inside the screen and on the bezel (the picker of ae_track_multi's auto_points), for when the corners themselves track badly (glare, fingers): pass them as `points`. `preview_path` is the frame with the guesses (red), the snapped quad (green), the fitted edges (yellow) and the points (cyan): look at it. READ-ONLY: one render, nothing in the project is touched (not time, resolution, selection or solo). With `isolate_layers` it renders a temporary copy of the comp with only those layers on instead, so an overlay above the screen cannot fool the search: that writes to the project (two undo groups, an automatic checkpoint, a receipt) and needs `expect`. Where the search area holds two strong rectangles (a display's own edge inside, a body or bezel edge outside), edge auto takes the INNER one (a screen is the picture inside its frame) and returns both in `candidates` with `edge_choice`; pass edge outer for the other. `proof_path` is a small PNG of the chosen quad (green) and the other candidate (orange), also returned as an image: look at it. If the snapped corners are not a convex quad of sensible size the result is ok false, code corners_not_a_quad: do not use them. Measured on 8-bit sRGB snapshots. Reflections and screen content near the bezel produce false edges: with two strong edges competing the confidence drops and the notes say so.",
         schema: AeScreenCornersSchema,
         handler: async (args, ctx) => {
           try {
@@ -87587,13 +88020,14 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground), grain (ae_patch_grain) and a check (ae_patch_check). Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak) and the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says; what they found is in `picture.checks`. Corners off the surface and a weak track can only be accepted by the USER: allow_corner_offset and allow_weak_track each need user_instruction quoting what they said. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           try {
             return await screenReplace(ctx, args);
           } catch (err) {
-            if (err instanceof PlanarError) return failure2(err);
+            if (err instanceof ResultRefusal) return err.result;
+            if (err instanceof PlanarError) return replaceFailure(err);
             throw err;
           }
         }
@@ -87680,8 +88114,8 @@ async function measureImportLut(env) {
   let leftover;
   let out = { lut: identityLut(), measured: false };
   try {
-    fs62.mkdirSync(env.framesDir, { recursive: true });
-    fs62.writeFileSync(file2, import_pngjs6.PNG.sync.write(rampPng()));
+    fs63.mkdirSync(env.framesDir, { recursive: true });
+    fs63.writeFileSync(file2, import_pngjs6.PNG.sync.write(rampPng()));
     made = await mutate(env, "probe", "occluderProbeBegin", { file: file2, expect: env.expect });
     if (!made || typeof made.comp_id !== "number") throw new Error("AE returned no probe comp");
     const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: made.comp_id, time: 0, frameIndex: 900001, framesDir: env.framesDir, toolName: env.toolName });
@@ -87689,7 +88123,7 @@ async function measureImportLut(env) {
     try {
       img = decodePngFile(shot.path);
     } finally {
-      fs62.rmSync(shot.path, { force: true });
+      fs63.rmSync(shot.path, { force: true });
     }
     const lut = lutFromRender(img);
     cache2.set(env.key, lut);
@@ -87704,15 +88138,15 @@ async function measureImportLut(env) {
         leftover = `The probe comp "_chroma_import_probe_comp" (id ${made.comp_id}) and its image were not removed: ${err instanceof Error ? err.message : String(err)}. Delete them in the Project panel.`;
       }
     }
-    fs62.rmSync(file2, { force: true });
+    fs63.rmSync(file2, { force: true });
   }
   return leftover ? { ...out, leftover } : out;
 }
-var fs62, path58, import_pngjs6, ROWS, cache2;
+var fs63, path58, import_pngjs6, ROWS, cache2;
 var init_import_lut = __esm({
   "src/tools/ext/import-lut.ts"() {
     "use strict";
-    fs62 = __toESM(require("node:fs"), 1);
+    fs63 = __toESM(require("node:fs"), 1);
     path58 = __toESM(require("node:path"), 1);
     import_pngjs6 = __toESM(require_png(), 1);
     init_jsx();
@@ -88273,9 +88707,9 @@ function likeFound(frames, key, out, places, minSeen) {
   for (const h of hits) {
     if (res.some((m) => Math.hypot((m.u - h.u) * ax, m.v - h.v) < r)) continue;
     const here = hits.filter((x) => Math.hypot((x.u - h.u) * ax, x.v - h.v) < 0.25 * r);
-    const fs86 = [...new Set(here.map((x) => x.fi))];
-    if (fs86.length < minSeen) continue;
-    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs86, ax: [ax] });
+    const fs87 = [...new Set(here.map((x) => x.fi))];
+    if (fs87.length < minSeen) continue;
+    res.push({ u: here.reduce((a, x) => a + x.u, 0) / here.length, v: here.reduce((a, x) => a + x.v, 0) / here.length, r, frames: fs87, ax: [ax] });
   }
   return res;
 }
@@ -89267,15 +89701,15 @@ async function renderImage(ctx, opId, compId, time3, index2, framesDir) {
   try {
     return decodePngFile(s.path);
   } finally {
-    fs63.rmSync(s.path, { force: true });
+    fs64.rmSync(s.path, { force: true });
   }
 }
 function newFolder(parent, name) {
-  fs63.mkdirSync(parent, { recursive: true });
+  fs64.mkdirSync(parent, { recursive: true });
   for (let n = 1; n <= 1e4; n++) {
     const d = path59.join(parent, n === 1 ? name : `${name} ${n}`);
     try {
-      fs63.mkdirSync(d);
+      fs64.mkdirSync(d);
       return d;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -89427,9 +89861,9 @@ async function plainMarkerPass(p) {
   const dir = newFolder(plates, `${base} markers`);
   const files = [];
   const dropOwn = () => {
-    for (const f of files) fs63.rmSync(f, { force: true });
+    for (const f of files) fs64.rmSync(f, { force: true });
     try {
-      fs63.rmdirSync(dir);
+      fs64.rmdirSync(dir);
     } catch {
     }
   };
@@ -89463,7 +89897,7 @@ async function plainMarkerPass(p) {
         }
         const file2 = path59.join(dir, `${base}_markers_${String(i).padStart(5, "0")}.png`);
         files.push(file2);
-        fs63.writeFileSync(file2, encodePng(png));
+        fs64.writeFileSync(file2, encodePng(png));
         if (ho) {
           px += ho.px;
           kept += ho.kept;
@@ -89680,7 +90114,7 @@ async function screenForeground(ctx, args) {
   const grow2 = args.grow_px ?? Math.max(2, Math.round(6 * scale), Math.ceil(blurHalf + 2 * scale));
   if (mb2.note) notes.push(mb2.note);
   const budget = createRenderBudget({ maxRenders: args.max_renders, maxSeconds: args.max_seconds });
-  fs63.mkdirSync(framesDir, { recursive: true });
+  fs64.mkdirSync(framesDir, { recursive: true });
   const receipts = [];
   let checkpoint = null;
   let parts;
@@ -90072,7 +90506,7 @@ async function screenForeground(ctx, args) {
       const png = drawBeforeAfterSheet(before, after, args.max_size);
       if (png) {
         sheetPath = path59.join(framesDir, `screenforeground_${opId}.png`);
-        fs63.writeFileSync(sheetPath, encodePng(png));
+        fs64.writeFileSync(sheetPath, encodePng(png));
       } else notes.push("No frame showed a subject's edge inside the screen, so no sheet was made.");
     }
     if (skipped.length) notes.push(`Not measured: ${skipped.slice(0, 5).join("; ")}${skipped.length > 5 ? ` (+${skipped.length - 5})` : ""}.`);
@@ -90110,11 +90544,11 @@ async function screenForeground(ctx, args) {
     return stopped(err instanceof PlanarError ? err.code : "failed", `Stopped after the parts were made: ${errMessage13(err)}`);
   }
 }
-var fs63, path59, import_pngjs7, TOOL3, r214, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
+var fs64, path59, import_pngjs7, TOOL3, r214, r313, r411, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
 var init_screenfg = __esm({
   "src/tools/ext/screenfg.ts"() {
     "use strict";
-    fs63 = __toESM(require("node:fs"), 1);
+    fs64 = __toESM(require("node:fs"), 1);
     path59 = __toESM(require("node:path"), 1);
     import_pngjs7 = __toESM(require_png(), 1);
     init_zod();
@@ -91050,7 +91484,7 @@ async function trackEdges(ctx, args) {
   const toolName = "ae_track_edges";
   const opId = ctx.bridge.newOpId();
   const framesDir = defaultFramesDir();
-  fs64.mkdirSync(framesDir, { recursive: true });
+  fs65.mkdirSync(framesDir, { recursive: true });
   const label2 = `ae_track_edges(${args.comp_id})`;
   const isolate = args.isolate_layers;
   const expect = args.expect ? { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id } : null;
@@ -91392,11 +91826,11 @@ async function trackEdges(ctx, args) {
     };
   });
 }
-var fs64, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
+var fs65, r216, r413, errMessage14, yieldLoop8, dist, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point3, AeTrackEdgesSchema, trackEdgesTools;
 var init_track_edges = __esm({
   "src/tools/ext/track-edges.ts"() {
     "use strict";
-    fs64 = __toESM(require("node:fs"), 1);
+    fs65 = __toESM(require("node:fs"), 1);
     init_zod();
     init_common();
     init_mutate();
@@ -91546,18 +91980,18 @@ function growSelection(sel2, w, h, g) {
   return out;
 }
 function backUpStill(file2) {
-  const bytes = fs65.readFileSync(file2);
+  const bytes = fs66.readFileSync(file2);
   const base = file2.replace(/\.png$/i, "");
   for (let n = 1; n < 1e4; n++) {
     const cand = n === 1 ? `${base}.before_fill.png` : `${base}.before_fill-${n}.png`;
     try {
-      fs65.writeFileSync(cand, bytes, { flag: "wx" });
+      fs66.writeFileSync(cand, bytes, { flag: "wx" });
       return cand;
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
     try {
-      if (fs65.readFileSync(cand).equals(bytes)) return cand;
+      if (fs66.readFileSync(cand).equals(bytes)) return cand;
     } catch {
     }
   }
@@ -91655,24 +92089,24 @@ function fsCode(e) {
 }
 async function photoshopFill(_ctx, args) {
   const file2 = path60.resolve(args.file);
-  if (!fs65.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
+  if (!fs66.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
   if (path60.extname(file2).toLowerCase() !== ".png") return { ok: false, error: "bad_args", message: "The still must be a PNG (ae_cleanplate_setup's still is one)." };
   if (!await photoshopThere()) return { ok: false, error: "unavailable", message: "Photoshop is not installed here (no COM class on Windows, no app on macOS): fill with ae_inpaint_plate, or paint the still by hand and reload it." };
-  const png = import_pngjs8.PNG.sync.read(fs65.readFileSync(file2));
+  const png = import_pngjs8.PNG.sync.read(fs66.readFileSync(file2));
   const { mask, px } = fillMask(png, args);
   if (px === 0) return { ok: false, error: "bad_args", message: args.colour ? "No pixel of that colour inside the polygons: nothing to fill." : "The polygons cover no pixel of the still." };
-  const work = fs65.mkdtempSync(path60.join(os5.tmpdir(), "chroma-psfill-"));
+  const work = fs66.mkdtempSync(path60.join(os5.tmpdir(), "chroma-psfill-"));
   try {
     const maskPath = path60.join(work, "mask.png");
     const mpng = new import_pngjs8.PNG({ width: png.width, height: png.height });
     for (let i = 0; i < mask.length; i++) mpng.data.set([mask[i], mask[i], mask[i], 255], i * 4);
-    fs65.writeFileSync(maskPath, import_pngjs8.PNG.sync.write(mpng));
+    fs66.writeFileSync(maskPath, import_pngjs8.PNG.sync.write(mpng));
     const inputPath = path60.join(work, "still.png");
-    fs65.copyFileSync(file2, inputPath);
+    fs66.copyFileSync(file2, inputPath);
     const outPath = path60.join(work, "filled.png");
     const donePath = path60.join(work, "done.json");
     const jsxPath = path60.join(work, "fill.jsx");
-    fs65.writeFileSync(jsxPath, fillScript({ still: file2, input: inputPath, mask: maskPath, output: outPath, done: donePath }), "utf8");
+    fs66.writeFileSync(jsxPath, fillScript({ still: file2, input: inputPath, mask: maskPath, output: outPath, done: donePath }), "utf8");
     const t0 = Date.now();
     const timeoutMs = args.timeout_seconds * 1e3;
     let ran;
@@ -91696,7 +92130,7 @@ async function photoshopFill(_ctx, args) {
     const seconds = r217((Date.now() - t0) / 1e3);
     let done = null;
     try {
-      done = JSON.parse(fs65.readFileSync(donePath, "utf8"));
+      done = JSON.parse(fs66.readFileSync(donePath, "utf8"));
     } catch {
       done = null;
     }
@@ -91708,7 +92142,7 @@ async function photoshopFill(_ctx, args) {
         seconds
       };
     }
-    if (!done || !done.ok || !fs65.existsSync(outPath)) {
+    if (!done || !done.ok || !fs66.existsSync(outPath)) {
       return { ok: false, error: "photoshop_failed", message: `Photoshop did not fill the still${done?.error ? `: ${done.error}` : ran.err ? `: ${ran.err.trim().slice(0, 400)}` : ""}. Nothing was changed.`, seconds };
     }
     let backup;
@@ -91724,11 +92158,11 @@ async function photoshopFill(_ctx, args) {
     }
     const incoming = `${file2}.chroma-fill-tmp`;
     try {
-      fs65.copyFileSync(outPath, incoming);
-      fs65.renameSync(incoming, file2);
+      fs66.copyFileSync(outPath, incoming);
+      fs66.renameSync(incoming, file2);
     } catch (e) {
       try {
-        fs65.rmSync(incoming, { force: true });
+        fs66.rmSync(incoming, { force: true });
       } catch {
       }
       return {
@@ -91751,17 +92185,17 @@ async function photoshopFill(_ctx, args) {
     };
   } finally {
     try {
-      fs65.rmSync(work, { recursive: true, force: true });
+      fs66.rmSync(work, { recursive: true, force: true });
     } catch {
     }
   }
 }
-var import_node_child_process3, fs65, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, photoshopTools;
+var import_node_child_process3, fs66, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, photoshopTools;
 var init_photoshop = __esm({
   "src/tools/ext/photoshop.ts"() {
     "use strict";
     import_node_child_process3 = require("node:child_process");
-    fs65 = __toESM(require("node:fs"), 1);
+    fs66 = __toESM(require("node:fs"), 1);
     os5 = __toESM(require("node:os"), 1);
     path60 = __toESM(require("node:path"), 1);
     import_pngjs8 = __toESM(require_png(), 1);
@@ -93091,7 +93525,7 @@ var init_occluder_math = __esm({
 });
 
 // src/tools/ext/occluder-seg.ts
-function sequenceFiles(first, list3 = (d) => fs66.readdirSync(d)) {
+function sequenceFiles(first, list3 = (d) => fs67.readdirSync(d)) {
   const dir = path61.dirname(first);
   const base = path61.basename(first);
   const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(base);
@@ -93124,7 +93558,7 @@ function resolveSeg(read4, comp, list3) {
     if (Math.abs(l.stretch - 100) > 1e-6 || l.time_remap) throw new PlanarError("bad_args", `${what} is ${l.time_remap ? "time-remapped" : "time-stretched"}: its files are read one per comp frame from its start time. Take that off (ae_segment adds it without).`);
     if (l.three_d || l.parented || l.transform_default === false) throw new PlanarError("bad_args", `${what} is ${l.three_d ? "a 3D layer" : l.parented ? "parented" : "moved, scaled or rotated"}: its files are read in comp pixels as they are, so its transform must stay as added (ae_segment adds it so).`);
     const files = sequenceFiles(src.file, list3);
-    if (!fs66.existsSync(files.get(0))) throw new PlanarError("not_found", `${what}: its first file is not on disk (${src.file}).`);
+    if (!fs67.existsSync(files.get(0))) throw new PlanarError("not_found", `${what}: its first file is not on disk (${src.file}).`);
     const head3 = readPng(files.get(0));
     if (head3.width !== comp.width || head3.height !== comp.height) throw new PlanarError("bad_args", `${what}: its files are ${head3.width}x${head3.height}, the comp ${comp.width}x${comp.height}.`);
     if (!head3.alpha) throw new PlanarError("bad_args", `${what}: its PNGs have no alpha channel, and the matte is read from alpha (ae_segment writes RGBA: white with the matte in alpha).`);
@@ -93142,7 +93576,7 @@ function segIndexAt(src, t) {
   return i >= 0 && i < src.frames ? i : null;
 }
 function readPng(file2) {
-  const p = import_pngjs9.PNG.sync.read(fs66.readFileSync(file2));
+  const p = import_pngjs9.PNG.sync.read(fs67.readFileSync(file2));
   return { width: p.width, height: p.height, alpha: p.alpha === true, data: p.data };
 }
 function readSegAlpha(file2, w, h) {
@@ -93208,11 +93642,11 @@ function segCheck(seg, det, score, inner, w, h, k, edge = null) {
   const k2 = k * k;
   return { leakPx: sum(leak, CHECK_LEAK_PX * k2, 0), missedPx: sum(miss, CHECK_MISS_PX * k2, CHECK_MISS_STRONG) };
 }
-var fs66, path61, import_pngjs9, esc2, SegReader, CHECK_LOW, CHECK_HIGH, CHECK_LEAK_PX, CHECK_MISS_PX, CHECK_INSET_PX, CHECK_CLEAR_PX, CHECK_MISS_STRONG;
+var fs67, path61, import_pngjs9, esc2, SegReader, CHECK_LOW, CHECK_HIGH, CHECK_LEAK_PX, CHECK_MISS_PX, CHECK_INSET_PX, CHECK_CLEAR_PX, CHECK_MISS_STRONG;
 var init_occluder_seg = __esm({
   "src/tools/ext/occluder-seg.ts"() {
     "use strict";
-    fs66 = __toESM(require("node:fs"), 1);
+    fs67 = __toESM(require("node:fs"), 1);
     path61 = __toESM(require("node:path"), 1);
     import_pngjs9 = __toESM(require_png(), 1);
     init_occluder_math();
@@ -93235,7 +93669,7 @@ var init_occluder_seg = __esm({
         for (const s of this.sources) {
           const i = segIndexAt(s, t);
           const file2 = i === null ? void 0 : s.files.get(i);
-          if (!file2 || !fs66.existsSync(file2)) continue;
+          if (!file2 || !fs67.existsSync(file2)) continue;
           found = true;
           const a = readSegAlpha(file2, this.width, this.height);
           if (!alpha) alpha = a;
@@ -93499,13 +93933,13 @@ function occluderFolderName(name) {
 }
 function freshFolder(parent, base) {
   if (sanitizeCompName(base) !== base) throw new PlanarError("bad_args", `"${base}" is not a usable folder name (too long, or a Windows device name): pass another name.`);
-  fs67.mkdirSync(parent, { recursive: true });
+  fs68.mkdirSync(parent, { recursive: true });
   const home = path62.resolve(parent);
   for (let k = 1; k <= 9999; k++) {
     const dir = path62.join(home, k === 1 ? base : `${base} ${k}`);
     if (path62.dirname(dir) !== home) throw new PlanarError("bad_args", `"${base}" does not name a folder inside ${home}.`);
     try {
-      fs67.mkdirSync(dir);
+      fs68.mkdirSync(dir);
       return dir;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -93516,17 +93950,17 @@ function freshFolder(parent, base) {
 function removeOwnRun(dir, files) {
   for (const f of files) {
     try {
-      fs67.rmSync(f, { force: true });
+      fs68.rmSync(f, { force: true });
     } catch {
     }
   }
   for (const d of [path62.join(dir, EDGE_FOLDER), path62.join(dir, REFLECTION_FOLDER), dir]) {
     try {
-      fs67.rmdirSync(d);
+      fs68.rmdirSync(d);
     } catch {
     }
   }
-  return !fs67.existsSync(dir);
+  return !fs68.existsSync(dir);
 }
 function outOfTime(o) {
   const done = Math.max(1, o.samplesDone + o.framesDone);
@@ -93536,8 +93970,8 @@ function outOfTime(o) {
   const raise = o.maxSeconds < MAX_SECONDS_CAP ? `Raise max_seconds (at most ${MAX_SECONDS_CAP}), or narrow` : "Narrow";
   return `max_seconds (${o.maxSeconds} s) ran out after ${where} (${o.renders} renders, ${o.seconds} s): nothing was written. At this pace the range needs about ${need} s; about ${fit} of its ${o.frames} frames fit in one call. ${raise} start / end and do the range in parts, each with its own name (its own FG, MATTE and EDGE), or raise sample_every.`;
 }
-function movingMatte(fs86, Cl, o, seg = null) {
-  const { m, A, B, clean: cl, score: sc } = fs86;
+function movingMatte(fs87, Cl, o, seg = null) {
+  const { m, A, B, clean: cl, score: sc } = fs87;
   const { w, h } = A;
   const n = w * h;
   const { gain } = lightGain(A, B, m.inner);
@@ -93615,9 +94049,9 @@ async function occluder(ctx, args) {
   const own2 = { dir: null, files: [] };
   const writeOwn = (file2, data) => {
     try {
-      fs67.writeFileSync(file2, data, { flag: "wx" });
+      fs68.writeFileSync(file2, data, { flag: "wx" });
     } catch (err) {
-      if (err.code !== "EEXIST" && fs67.existsSync(file2)) own2.files.push(file2);
+      if (err.code !== "EEXIST" && fs68.existsSync(file2)) own2.files.push(file2);
       throw err;
     }
     own2.files.push(file2);
@@ -93757,8 +94191,8 @@ async function occluder(ctx, args) {
       own2.dir = dir;
       const edgeDir = path62.join(dir, EDGE_FOLDER);
       const reflDir = path62.join(dir, REFLECTION_FOLDER);
-      fs67.mkdirSync(edgeDir);
-      if (envelope2) fs67.mkdirSync(reflDir);
+      fs68.mkdirSync(edgeDir);
+      if (envelope2) fs68.mkdirSync(reflDir);
       const files = [];
       const edgeFiles = [];
       const reflFiles = [];
@@ -93894,7 +94328,7 @@ async function occluder(ctx, args) {
       let preview = null;
       if (best) {
         preview = path62.join(env.framesDir, `occluder_c${comp.id}_${Date.now().toString(36)}.png`);
-        fs67.writeFileSync(preview, encodePng(best.img));
+        fs68.writeFileSync(preview, encodePng(best.img));
       }
       return { dir, files, edgeFiles, reflFiles, stats, preview, lut: lutRun, fixedPx: rigid ? rigid.reduce((a, b) => a + b, 0) : null, surfacePx: ref3.region.reduce((a, b) => a + b, 0), envelope: !!envelope2 };
     }
@@ -94063,11 +94497,11 @@ function occluderMismatches(after, w, frames) {
   }
   return m;
 }
-var fs67, path62, import_pngjs10, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r218, r414, yieldLoop9, MAX_SECONDS_CAP, AeOccluderMatteSchema, interleave, planesOf, BAND_PX, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
+var fs68, path62, import_pngjs10, TOOL4, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r218, r414, yieldLoop9, MAX_SECONDS_CAP, AeOccluderMatteSchema, interleave, planesOf, BAND_PX, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
 var init_occluder = __esm({
   "src/tools/ext/occluder.ts"() {
     "use strict";
-    fs67 = __toESM(require("node:fs"), 1);
+    fs68 = __toESM(require("node:fs"), 1);
     path62 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -94306,7 +94740,7 @@ function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
   return { ...env, ...own2, ...extra2 };
 }
 function resolveRuntime(o = {}) {
-  const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
+  const exists2 = o.exists ?? ((p) => fs69.existsSync(p));
   const root = segRoot(o.settings, o.dataDir);
   const helper = o.helper !== void 0 ? o.helper : locateHelper();
   const missing = [];
@@ -94335,19 +94769,19 @@ function resolveRuntime(o = {}) {
     message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path63.join(root, "hf")} (or a segment.root whose hf/ holds them).`
   };
 }
-function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs68.rmSync(dir, { recursive: true, force: true })) {
+function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs69.rmSync(dir, { recursive: true, force: true })) {
   const dir = jobsDir(root);
   const swept = [];
   let names = [];
   try {
-    names = fs68.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+    names = fs69.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
   } catch {
     return swept;
   }
   for (const name of names) {
     const frames = path63.join(dir, name, "frames");
     try {
-      const st = fs68.lstatSync(frames);
+      const st = fs69.lstatSync(frames);
       if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
       remove(frames);
       swept.push(name);
@@ -94360,10 +94794,10 @@ function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Dat
   const dir = jobsDir(root);
   const removed = [];
   try {
-    const entries2 = fs68.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs68.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
+    const entries2 = fs69.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs69.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
     for (const old of entries2.slice(keep)) {
       if (instanceId() === null && now - newestChange(path63.join(dir, old.name), old.t) < staleMs) continue;
-      fs68.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
+      fs69.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
       removed.push(old.name);
     }
   } catch {
@@ -94375,24 +94809,24 @@ function newestChange(folder, own2) {
   let newest = own2;
   const look = (p) => {
     try {
-      newest = Math.max(newest, fs68.lstatSync(p).mtimeMs);
+      newest = Math.max(newest, fs69.lstatSync(p).mtimeMs);
     } catch {
     }
   };
   for (const dir of [folder, path63.join(folder, "frames")]) {
     look(dir);
     try {
-      for (const n of fs68.readdirSync(dir)) look(path63.join(dir, n));
+      for (const n of fs69.readdirSync(dir)) look(path63.join(dir, n));
     } catch {
     }
   }
   return newest;
 }
-var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
+var fs69, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
 var init_paths2 = __esm({
   "src/segment/paths.ts"() {
     "use strict";
-    fs68 = __toESM(require("node:fs"), 1);
+    fs69 = __toESM(require("node:fs"), 1);
     path63 = __toESM(require("node:path"), 1);
     init_quarantine();
     init_instance();
@@ -94458,7 +94892,7 @@ function segmentWorkers() {
 function modelCacheStamp(hubCache) {
   let repos;
   try {
-    repos = fs69.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
+    repos = fs70.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
   } catch {
     return "";
   }
@@ -94467,17 +94901,17 @@ function modelCacheStamp(hubCache) {
     const dir = path64.join(hubCache, repo);
     let ref3 = "";
     try {
-      ref3 = fs69.readFileSync(path64.join(dir, "refs", "main"), "utf8").trim();
+      ref3 = fs70.readFileSync(path64.join(dir, "refs", "main"), "utf8").trim();
     } catch {
     }
     let snaps = [];
     try {
-      snaps = fs69.readdirSync(path64.join(dir, "snapshots")).sort();
+      snaps = fs70.readdirSync(path64.join(dir, "snapshots")).sort();
     } catch {
     }
     const files = snaps.slice(0, 20).map((s) => {
       try {
-        return `${s}:${fs69.readdirSync(path64.join(dir, "snapshots", s)).sort().join(",")}`;
+        return `${s}:${fs70.readdirSync(path64.join(dir, "snapshots", s)).sort().join(",")}`;
       } catch {
         return s;
       }
@@ -94486,12 +94920,12 @@ function modelCacheStamp(hubCache) {
   }
   return parts.join("|");
 }
-var childProcess4, fs69, path64, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
+var childProcess4, fs70, path64, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
 var init_worker = __esm({
   "src/segment/worker.ts"() {
     "use strict";
     childProcess4 = __toESM(require("node:child_process"), 1);
-    fs69 = __toESM(require("node:fs"), 1);
+    fs70 = __toESM(require("node:fs"), 1);
     path64 = __toESM(require("node:path"), 1);
     init_paths2();
     SegmentWorkerError = class extends Error {
@@ -94666,7 +95100,7 @@ var init_worker = __esm({
         const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path64.basename(path64.dirname(p.framesDir)));
         try {
           sweepJobFrames(this.root, own2, void 0, Date.now(), (dir) => {
-            fs69.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
+            fs70.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
           });
         } catch {
         }
@@ -94683,7 +95117,7 @@ var init_worker = __esm({
         this.invalidated = false;
         let cwd;
         try {
-          fs69.mkdirSync(this.root, { recursive: true });
+          fs70.mkdirSync(this.root, { recursive: true });
           cwd = this.root;
         } catch {
           cwd = void 0;
@@ -94883,19 +95317,19 @@ var init_worker = __esm({
         if (!file2) return;
         try {
           if (this.logBytes < 0) {
-            fs69.mkdirSync(path64.dirname(file2), { recursive: true });
+            fs70.mkdirSync(path64.dirname(file2), { recursive: true });
             try {
-              this.logBytes = fs69.statSync(file2).size;
+              this.logBytes = fs70.statSync(file2).size;
             } catch {
               this.logBytes = 0;
             }
           }
           const max = this.o.logMaxBytes ?? LOG_MAX_BYTES;
           if (this.logBytes + text.length > max && this.logBytes > 0) {
-            fs69.renameSync(file2, `${file2}.1`);
+            fs70.renameSync(file2, `${file2}.1`);
             this.logBytes = 0;
           }
-          fs69.appendFileSync(file2, text);
+          fs70.appendFileSync(file2, text);
           this.logBytes += Buffer.byteLength(text);
         } catch {
         }
@@ -95661,8 +96095,8 @@ function samMaskReader(sources, W, Hc) {
     const s = sources.get(id);
     if (!s || outside(s, frame)) return null;
     const file2 = path65.join(s.dir, `${s.base}_${pad5(frame)}.png`);
-    if (!fs70.existsSync(file2)) return null;
-    const png = import_pngjs11.PNG.sync.read(fs70.readFileSync(file2));
+    if (!fs71.existsSync(file2)) return null;
+    const png = import_pngjs11.PNG.sync.read(fs71.readFileSync(file2));
     const m = new Uint8Array(W * Hc);
     if (png.width === W && png.height === Hc) {
       for (let i = 0; i < m.length; i++) m[i] = png.data[i * 4 + 3] >= 128 ? 1 : 0;
@@ -95678,14 +96112,14 @@ function samMaskReader(sources, W, Hc) {
   };
 }
 async function writeUnionSequence(o) {
-  fs70.mkdirSync(o.dir, { recursive: true });
+  fs71.mkdirSync(o.dir, { recursive: true });
   const fileOf2 = (s, i) => path65.join(s.dir, `${s.base}_${pad5(i)}.png`);
   let size = null;
   for (const s of o.sources) {
     for (let i = 0; i < o.frames && !size; i++) {
       const f = fileOf2(s, i);
-      if (fs70.existsSync(f)) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(f));
+      if (fs71.existsSync(f)) {
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(f));
         size = { width: p.width, height: p.height };
       }
     }
@@ -95707,26 +96141,26 @@ async function writeUnionSequence(o) {
   for (let i = 0; i < o.frames; i++) {
     if (o.isCancelled?.()) throw new Cancelled();
     const dest = path65.join(o.dir, `${o.base}_${pad5(i)}.png`);
-    const on = o.sources.filter((s) => !outside(s, i) && fs70.existsSync(fileOf2(s, i)));
+    const on = o.sources.filter((s) => !outside(s, i) && fs71.existsSync(fileOf2(s, i)));
     if (on.length) {
       first = first ?? i;
       last = i;
       present2++;
     }
-    if (!on.length) fs70.writeFileSync(dest, blank);
-    else if (on.length === 1) fs70.copyFileSync(fileOf2(on[0], i), dest);
+    if (!on.length) fs71.writeFileSync(dest, blank);
+    else if (on.length === 1) fs71.copyFileSync(fileOf2(on[0], i), dest);
     else {
       const png = new import_pngjs11.PNG({ width: size.width, height: size.height });
       const out = png.data;
       for (let k = 0; k < out.length; k += 4) out[k] = out[k + 1] = out[k + 2] = 255;
       for (const s of on) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(fileOf2(s, i)));
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(fileOf2(s, i)));
         decoded++;
         if (p.width !== size.width || p.height !== size.height) throw new Error(`${fileOf2(s, i)} is ${p.width}x${p.height}, the other mattes ${size.width}x${size.height}`);
         const a = p.data;
         for (let k = 3; k < out.length; k += 4) if (a[k] > out[k]) out[k] = a[k];
       }
-      fs70.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
+      fs71.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
       await (o.tick ?? yieldLoop10)();
     }
     if (i % 50 === 49) await (o.tick ?? yieldLoop10)();
@@ -95757,7 +96191,7 @@ async function runAuto(job, base, deps) {
   const { jobs: jobs2 } = deps;
   const dropFrames = () => {
     try {
-      fs70.rmSync(d.framesDir, { recursive: true, force: true });
+      fs71.rmSync(d.framesDir, { recursive: true, force: true });
     } catch {
     }
   };
@@ -95885,11 +96319,11 @@ function autoResult(d) {
     notes
   };
 }
-var fs70, path65, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs71, path65, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
-    fs70 = __toESM(require("node:fs"), 1);
+    fs71 = __toESM(require("node:fs"), 1);
     path65 = __toESM(require("node:path"), 1);
     import_pngjs11 = __toESM(require_png(), 1);
     init_zod();
@@ -96017,32 +96451,32 @@ function helperObjects(prompts, o) {
 function pngSize(file2) {
   let fd = null;
   try {
-    fd = fs71.openSync(file2, "r");
+    fd = fs72.openSync(file2, "r");
     const b = Buffer.alloc(24);
-    if (fs71.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
+    if (fs72.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
     return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   } catch {
     return null;
   } finally {
-    if (fd !== null) fs71.closeSync(fd);
+    if (fd !== null) fs72.closeSync(fd);
   }
 }
 function moveFile(from, to) {
   try {
-    fs71.renameSync(from, to);
+    fs72.renameSync(from, to);
   } catch (err) {
     if (err.code !== "EXDEV") throw err;
-    fs71.copyFileSync(from, to);
-    fs71.rmSync(from, { force: true });
+    fs72.copyFileSync(from, to);
+    fs72.rmSync(from, { force: true });
   }
 }
 function isOurs2(dir) {
-  return fs71.existsSync(path66.join(dir, MARKER));
+  return fs72.existsSync(path66.join(dir, MARKER));
 }
 function ourSegFolders(plates, base) {
   let names = [];
   try {
-    names = fs71.readdirSync(plates);
+    names = fs72.readdirSync(plates);
   } catch {
     return [];
   }
@@ -96053,7 +96487,7 @@ function earlierRunFolders(plates, base, run2, current) {
   return ourSegFolders(plates, base).filter((dir) => {
     if (normPath4(dir) === normPath4(current)) return false;
     try {
-      const m = JSON.parse(fs71.readFileSync(path66.join(dir, MARKER), "utf8"));
+      const m = JSON.parse(fs72.readFileSync(path66.join(dir, MARKER), "utf8"));
       return m.name === run2.name && m.comp_id === run2.comp_id;
     } catch {
       return false;
@@ -96063,15 +96497,15 @@ function earlierRunFolders(plates, base, run2, current) {
 function freshSegFolder(plates, base, jobId, run2) {
   for (let k = 1; k < 1e3; k++) {
     const dir = path66.join(plates, segFolderName(base, k));
-    if (fs71.existsSync(dir)) continue;
-    fs71.mkdirSync(dir, { recursive: true });
-    fs71.writeFileSync(path66.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
+    if (fs72.existsSync(dir)) continue;
+    fs72.mkdirSync(dir, { recursive: true });
+    fs72.writeFileSync(path66.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
 }
 function removeOurs(dir) {
-  if (dir && isOurs2(dir)) fs71.rmSync(dir, { recursive: true, force: true });
+  if (dir && isOurs2(dir)) fs72.rmSync(dir, { recursive: true, force: true });
 }
 function segmentMismatches(after, want) {
   const m = [];
@@ -96123,7 +96557,7 @@ function createSegmentTools(options = {}) {
   }
   function discard(job) {
     try {
-      fs71.rmSync(job.data.framesDir, { recursive: true, force: true });
+      fs72.rmSync(job.data.framesDir, { recursive: true, force: true });
       removeOurs(job.data.segDir);
     } catch {
     }
@@ -96132,7 +96566,7 @@ function createSegmentTools(options = {}) {
     const d = job.data;
     const dropFrames = () => {
       try {
-        fs71.rmSync(d.framesDir, { recursive: true, force: true });
+        fs72.rmSync(d.framesDir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96206,7 +96640,7 @@ function createSegmentTools(options = {}) {
       const base = out?.base ?? `${d.fileBase}_${o.name}`;
       return { o, h, dir, first: path66.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
     });
-    const missing = objects.filter((x) => !fs71.existsSync(x.first));
+    const missing = objects.filter((x) => !fs72.existsSync(x.first));
     if (missing.length) {
       return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The matte sequence of ${missing.map((x) => `'${x.o.display}'`).join(", ")} is not on disk (${missing[0].first}). Run again.` };
     }
@@ -96378,7 +96812,7 @@ function createSegmentTools(options = {}) {
     const label2 = `${TOOL5}(${compId})`;
     const dropRender = () => {
       try {
-        fs71.rmSync(dir, { recursive: true, force: true });
+        fs72.rmSync(dir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96426,7 +96860,7 @@ function createSegmentTools(options = {}) {
         }
       },
       body: async (env, prep2) => {
-        fs71.mkdirSync(framesDir, { recursive: true });
+        fs72.mkdirSync(framesDir, { recursive: true });
         const t0 = Date.now();
         let size = null;
         for (let i = 0; i < prep2.times.length; i++) {
@@ -96566,11 +97000,11 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs71, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
+var fs72, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
-    fs71 = __toESM(require("node:fs"), 1);
+    fs72 = __toESM(require("node:fs"), 1);
     path66 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -98350,13 +98784,13 @@ async function removeRuntime(root, opts = {}) {
   result.ok = true;
   return result;
 }
-var childProcess5, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, Limiter, WALK_CONCURRENCY, jobs;
+var childProcess5, crypto22, fs73, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, Limiter, WALK_CONCURRENCY, jobs;
 var init_install = __esm({
   "src/segment/install.ts"() {
     "use strict";
     childProcess5 = __toESM(require("node:child_process"), 1);
     crypto22 = __toESM(require("node:crypto"), 1);
-    fs72 = __toESM(require("node:fs"), 1);
+    fs73 = __toESM(require("node:fs"), 1);
     https2 = __toESM(require("node:https"), 1);
     os6 = __toESM(require("node:os"), 1);
     path67 = __toESM(require("node:path"), 1);
@@ -98404,22 +98838,22 @@ var init_install = __esm({
       }
     };
     nodeFs = {
-      existsSync: (p) => fs72.existsSync(p),
+      existsSync: (p) => fs73.existsSync(p),
       mkdir: async (p) => {
-        await fs72.promises.mkdir(p, { recursive: true });
+        await fs73.promises.mkdir(p, { recursive: true });
       },
-      readFile: (p) => fs72.promises.readFile(p),
-      writeFile: (p, d) => fs72.promises.writeFile(p, d),
-      appendFile: (p, d) => fs72.promises.appendFile(p, d),
-      rename: (a, b) => fs72.promises.rename(a, b),
-      lstat: (p) => fs72.promises.lstat(p),
-      stat: (p) => fs72.promises.stat(p),
-      readdir: (p) => fs72.promises.readdir(p),
-      unlink: (p) => fs72.promises.unlink(p),
-      rmdir: (p) => fs72.promises.rmdir(p),
-      chmod: (p, m) => fs72.promises.chmod(p, m),
-      createReadStream: (p, opts) => fs72.createReadStream(p, opts),
-      createWriteStream: (p) => fs72.createWriteStream(p)
+      readFile: (p) => fs73.promises.readFile(p),
+      writeFile: (p, d) => fs73.promises.writeFile(p, d),
+      appendFile: (p, d) => fs73.promises.appendFile(p, d),
+      rename: (a, b) => fs73.promises.rename(a, b),
+      lstat: (p) => fs73.promises.lstat(p),
+      stat: (p) => fs73.promises.stat(p),
+      readdir: (p) => fs73.promises.readdir(p),
+      unlink: (p) => fs73.promises.unlink(p),
+      rmdir: (p) => fs73.promises.rmdir(p),
+      chmod: (p, m) => fs73.promises.chmod(p, m),
+      createReadStream: (p, opts) => fs73.createReadStream(p, opts),
+      createWriteStream: (p) => fs73.createWriteStream(p)
     };
     DEFAULT_TIMEOUTS = {
       probeMs: 2e4,
@@ -102361,7 +102795,7 @@ function parseCsv(text) {
   });
 }
 function parseDataFile(filePath) {
-  const text = fs73.readFileSync(filePath, "utf8");
+  const text = fs74.readFileSync(filePath, "utf8");
   if (/\.csv$/i.test(filePath)) return parseCsv(text);
   const parsed = JSON.parse(text.replace(/^﻿/, ""));
   const rows = Array.isArray(parsed) ? parsed : parsed?.rows;
@@ -102383,7 +102817,7 @@ function cellValue(target, cell) {
   if (target === "footage") {
     const p = String(cell).trim();
     if (!path69.isAbsolute(p)) return { error: `"${p}" is not an absolute path` };
-    if (!fs73.existsSync(p)) return { error: `file not found: ${p}` };
+    if (!fs74.existsSync(p)) return { error: `file not found: ${p}` };
     return { value: p.replace(/\\/g, "/") };
   }
   if (target === "color") {
@@ -102550,11 +102984,11 @@ async function templateInfo(ctx, compId) {
   });
   return res.result;
 }
-var fs73, path69, DataMappingSchema, AeBuildFromDataSchema, dataTools;
+var fs74, path69, DataMappingSchema, AeBuildFromDataSchema, dataTools;
 var init_data = __esm({
   "src/tools/ext/data.ts"() {
     "use strict";
-    fs73 = __toESM(require("node:fs"), 1);
+    fs74 = __toESM(require("node:fs"), 1);
     path69 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -102594,7 +103028,7 @@ var init_data = __esm({
         handler: async (args, ctx) => {
           let rows;
           if (args.data_path) {
-            if (!path69.isAbsolute(args.data_path) || !fs73.existsSync(args.data_path)) {
+            if (!path69.isAbsolute(args.data_path) || !fs74.existsSync(args.data_path)) {
               return { ok: false, error: "bad_data", message: `Not an existing absolute path: ${args.data_path}` };
             }
             try {
@@ -102875,7 +103309,7 @@ function walkPresetsUnfiltered(folders, source) {
       if (depth > MAX_PRESET_DEPTH || scanned >= MAX_PRESET_FILES) return;
       let entries2;
       try {
-        entries2 = fs74.readdirSync(dir, { withFileTypes: true });
+        entries2 = fs75.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -102917,11 +103351,11 @@ function findPresets(folders, filter, source) {
   const presets = matched.map(({ matchKey, ...rest }) => rest);
   return { presets, scanned: cached3.scanned };
 }
-var fs74, path70, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
+var fs75, path70, EffectSelectorSchema, InputLayerValueSchema, EffectParamSchema, ParamsSchema, AeAddEffectSchema, AeSetEffectSchema, AeRemoveEffectSchema, AeApplyPresetSchema, AeListPresetsSchema, stackKey, LAYER_STYLE_NAMES, MAX_PRESET_FILES, MAX_PRESET_DEPTH, PRESET_CACHE_TTL_MS, presetCache, PRESET_HINT, LAYER_STYLES_HINT, effectsTools;
 var init_effects = __esm({
   "src/tools/ext/effects.ts"() {
     "use strict";
-    fs74 = __toESM(require("node:fs"), 1);
+    fs75 = __toESM(require("node:fs"), 1);
     path70 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -103091,7 +103525,7 @@ var init_effects = __esm({
         description: "Apply an animation preset (.ffx) to one layer, as Animation > Apply Animation Preset does, in one undo group guarded by `expect`. AE applies presets to the selected layers, so the target is selected alone for the call and the user's selection is restored. Presets can add effects, keyframes and expressions; the result lists the effects added (read back in a separate evalScript). This is how custom-data parameters such as Colorama's Output Cycle get in, and (best-known route, not yet probed live) how Layer Styles get onto a layer: save the layer with the style as an .ffx preset in AE, apply it here, then edit the style with ae_set_property on ['ADBE Layer Styles', '<style>/enabled', ...]. Find presets with ae_list_presets. " + AGENT_SAFETY_GUIDANCE,
         schema: AeApplyPresetSchema,
         handler: async (args, ctx) => {
-          if (!path70.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs74.existsSync(args.preset_path)) {
+          if (!path70.isAbsolute(args.preset_path) || !/\.ffx$/i.test(args.preset_path) || !fs75.existsSync(args.preset_path)) {
             return { ok: false, error: "bad_preset", message: `Not an existing absolute .ffx path: ${args.preset_path}` };
           }
           return runEffectWrite(args, ctx, {
@@ -103226,13 +103660,13 @@ function parseExrHeader(buf) {
   return { multipart, parts };
 }
 function readExrHeader(file2, maxBytes = 256 * 1024 * 1024) {
-  const fd = fs75.openSync(file2, "r");
+  const fd = fs76.openSync(file2, "r");
   try {
-    const total2 = fs75.fstatSync(fd).size;
+    const total2 = fs76.fstatSync(fd).size;
     let want = Math.min(total2, 1024 * 1024);
     for (; ; ) {
       const buf = Buffer.alloc(want);
-      const got = fs75.readSync(fd, buf, 0, want, 0);
+      const got = fs76.readSync(fd, buf, 0, want, 0);
       try {
         return parseExrHeader(buf.subarray(0, got));
       } catch (e) {
@@ -103241,7 +103675,7 @@ function readExrHeader(file2, maxBytes = 256 * 1024 * 1024) {
       }
     }
   } finally {
-    fs75.closeSync(fd);
+    fs76.closeSync(fd);
   }
 }
 function stringAttr(p, key) {
@@ -103266,17 +103700,17 @@ function parseManifest(text) {
 function readSidecar(file2, dir, cap2 = MAX_SIDECAR_BYTES) {
   let fd = null;
   try {
-    const real = fs75.realpathSync(file2);
-    if (!isInside4(fs75.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
-    fd = fs75.openSync(real, "r");
-    const st = fs75.fstatSync(fd);
+    const real = fs76.realpathSync(file2);
+    if (!isInside4(fs76.realpathSync(dir), real)) throw new Error("the sidecar manifest resolves outside the EXR's folder");
+    fd = fs76.openSync(real, "r");
+    const st = fs76.fstatSync(fd);
     if (!st.isFile()) throw new Error("the sidecar manifest is not a regular file");
     if (st.size > cap2) throw new Error(sidecarTooLarge(cap2));
     const chunks = [];
     let got = 0;
     while (got <= cap2) {
       const chunk2 = Buffer.alloc(Math.min(1024 * 1024, cap2 + 1 - got));
-      const n = fs75.readSync(fd, chunk2, 0, chunk2.length, null);
+      const n = fs76.readSync(fd, chunk2, 0, chunk2.length, null);
       if (n === 0) break;
       chunks.push(n === chunk2.length ? chunk2 : chunk2.subarray(0, n));
       got += n;
@@ -103290,7 +103724,7 @@ function readSidecar(file2, dir, cap2 = MAX_SIDECAR_BYTES) {
   } finally {
     if (fd !== null) {
       try {
-        fs75.closeSync(fd);
+        fs76.closeSync(fd);
       } catch {
       }
     }
@@ -103349,7 +103783,7 @@ function cryptomatteLayers(header, exrPath, readFile) {
   }
   return out;
 }
-function sequenceSamples(file2, isStill, list3 = (d) => fs75.readdirSync(d)) {
+function sequenceSamples(file2, isStill, list3 = (d) => fs76.readdirSync(d)) {
   if (isStill) return [file2];
   const dir = path71.dirname(file2);
   const base = path71.basename(file2);
@@ -103464,11 +103898,11 @@ function cryptomatteFfx(arb) {
   if (replaced !== 1) throw new Error(`Cryptomatte template has ${replaced} custom data values, expected 1`);
   return oneEffectPreset({ head: FFX_HEAD, matchName: CRYPTOMATTE_MATCH_NAME, tdsn: chunk("tdsn", utf8Text("Cryptomatte")), sspc: writeRiff([sspc]) });
 }
-var fs75, path71, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, FFX_HEAD, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
+var fs76, path71, ExrHeaderTruncated, EXR_MAGIC, MAX_SIDECAR_BYTES, sidecarTooLarge, MAX_CRYPTO_LAYER_NAME, CRYPTO_OUTPUT, FFX_HEAD, SSPC_TEMPLATE_B64, CRYPTOMATTE_MATCH_NAME;
 var init_cryptomatte_math = __esm({
   "src/tools/ext/cryptomatte-math.ts"() {
     "use strict";
-    fs75 = __toESM(require("node:fs"), 1);
+    fs76 = __toESM(require("node:fs"), 1);
     path71 = __toESM(require("node:path"), 1);
     init_ffx_writer();
     ExrHeaderTruncated = class extends Error {
@@ -103498,7 +103932,7 @@ function readCryptoLayers(src, read4 = (f) => cryptomatteLayers(readExrHeader(f)
   if (!/\.(exr|sxr)$/i.test(file2)) {
     return { ok: false, error: "not_exr_footage", message: `Layer "${src.layer_name}" shows ${path72.basename(file2)}, not an OpenEXR file. Cryptomatte travels in EXR renders.` };
   }
-  if (src.footage.missing || !fs76.existsSync(file2)) {
+  if (src.footage.missing || !fs77.existsSync(file2)) {
     return { ok: false, error: "footage_missing", message: `The footage file ${file2} is missing: relink it first (ae_collect_relink).` };
   }
   const samples = sequenceSamples(file2, src.footage.still);
@@ -103583,11 +104017,11 @@ function outputName(v) {
   const hit = Object.entries(CRYPTO_OUTPUT).find(([, n]) => n === v);
   return hit ? hit[0] : null;
 }
-var fs76, os7, path72, CRYPTO_OUTPUT_PARAM, DEFAULT_MAX_NAMES, AeCryptomatteListSchema, AeCryptomatteSelectSchema, cryptomatteTools;
+var fs77, os7, path72, CRYPTO_OUTPUT_PARAM, DEFAULT_MAX_NAMES, AeCryptomatteListSchema, AeCryptomatteSelectSchema, cryptomatteTools;
 var init_cryptomatte = __esm({
   "src/tools/ext/cryptomatte.ts"() {
     "use strict";
-    fs76 = __toESM(require("node:fs"), 1);
+    fs77 = __toESM(require("node:fs"), 1);
     os7 = __toESM(require("node:os"), 1);
     path72 = __toESM(require("node:path"), 1);
     init_zod();
@@ -103719,9 +104153,9 @@ var init_cryptomatte = __esm({
           const manifest = layer.manifest ? JSON.stringify(layer.manifest) : "";
           const selection2 = selectionText(names);
           const dir = path72.join(os7.tmpdir(), "chroma-ae-mcp", "cryptomatte");
-          fs76.mkdirSync(dir, { recursive: true });
+          fs77.mkdirSync(dir, { recursive: true });
           const ffxPath = path72.join(dir, `crypto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.ffx`);
-          fs76.writeFileSync(ffxPath, cryptomatteFfx(cryptomatteArb(layer.name, selection2, manifest)));
+          fs77.writeFileSync(ffxPath, cryptomatteFfx(cryptomatteArb(layer.name, selection2, manifest)));
           try {
             return await runEffectWrite(args, ctx, {
               toolName: "ae_cryptomatte_select",
@@ -103766,7 +104200,7 @@ var init_cryptomatte = __esm({
             });
           } finally {
             try {
-              fs76.rmSync(ffxPath, { force: true });
+              fs77.rmSync(ffxPath, { force: true });
             } catch {
             }
           }
@@ -104211,7 +104645,7 @@ function fontFileProblem(location, adobe) {
   if (!location) return { problem: "no_location", detail: "After Effects gives no file for this font." };
   let st;
   try {
-    st = fs77.statSync(location);
+    st = fs78.statSync(location);
   } catch (e) {
     const code = e.code ?? "";
     if (code === "ENOENT" || code === "ENOTDIR") return { problem: "missing", detail: "The file is not there (deleted, moved, or on a drive that is not connected)." };
@@ -104222,14 +104656,14 @@ function fontFileProblem(location, adobe) {
   let head3 = Buffer.alloc(0);
   let fd = null;
   try {
-    fd = fs77.openSync(location, "r");
+    fd = fs78.openSync(location, "r");
     const buf = Buffer.alloc(4);
-    const n = fs77.readSync(fd, buf, 0, 4, 0);
+    const n = fs78.readSync(fd, buf, 0, 4, 0);
     head3 = buf.subarray(0, n);
   } catch (e) {
     return { problem: "unreadable", detail: `The file cannot be read (${e.code ?? e.message}).` };
   } finally {
-    if (fd !== null) fs77.closeSync(fd);
+    if (fd !== null) fs78.closeSync(fd);
   }
   if (adobe !== true && /\.(ttf|otf|ttc|otc)$/i.test(location) && !FONT_SIGNATURES.some((sig) => head3.length === 4 && head3.equals(sig))) {
     return { problem: "not_a_font", detail: `The file does not start like a TrueType or OpenType font (first bytes ${head3.toString("hex") || "none"}).` };
@@ -104306,11 +104740,11 @@ async function checkFontFiles(ctx, budgetMs = FONT_SEARCH_BUDGET_MS) {
     note: total2 > 0 ? FONT_FILES_NOTE : "Every font file After Effects lists is there and readable. " + FONT_FILES_NOTE
   };
 }
-var fs77, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm4, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
+var fs78, AeCompTreeSchema, FontRefSchema, FONT_ACTIONS, AeFontsSchema, norm4, REPLACE_NOTES, FONT_SEARCH_BUDGET_MS, FONT_SEARCH_MAX_CHUNKS, FONT_SIGNATURES, FONT_FILES_NOTE, inventoryTools;
 var init_inventory = __esm({
   "src/tools/ext/inventory.ts"() {
     "use strict";
-    fs77 = __toESM(require("node:fs"), 1);
+    fs78 = __toESM(require("node:fs"), 1);
     init_zod();
     init_host();
     init_queue();
@@ -104611,11 +105045,11 @@ async function queued10(ctx, label2, opId, fn) {
     throw err;
   }
 }
-var fs78, path73, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
+var fs79, path73, AeKeyGreenScreenSchema, beforeFrames, beforeKey, KEYLIGHT_ARG_KEYS, keyTools;
 var init_key = __esm({
   "src/tools/ext/key.ts"() {
     "use strict";
-    fs78 = __toESM(require("node:fs"), 1);
+    fs79 = __toESM(require("node:fs"), 1);
     path73 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -104654,7 +105088,7 @@ var init_key = __esm({
         handler: async (args, ctx) => {
           const opId = ctx.bridge.newOpId();
           const framesDir = defaultFramesDir();
-          fs78.mkdirSync(framesDir, { recursive: true });
+          fs79.mkdirSync(framesDir, { recursive: true });
           const label2 = `ae_key_greenscreen(${args.comp_id})`;
           const readInfo2 = async (times, suffix) => (await ctx.bridge.evalRaw({
             id: `${opId}_${suffix}`,
@@ -104750,7 +105184,7 @@ var init_key = __esm({
             const kl = run2.info.keylight;
             const pairs2 = run2.after.map((a, i) => ({ before: run2.before[i] ? decodePngFile(run2.before[i]) : null, after: decodePngFile(a) }));
             const previewPath = path73.join(framesDir, `key_c${args.comp_id}_${opId}.png`);
-            fs78.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
+            fs79.writeFileSync(previewPath, encodePng(keyPreview(pairs2.map((p) => ({ before: p.before ?? p.after, after: p.after })))));
             const below = run2.info.layers_below_visible;
             const canMeasure = below.length === 0 && pairs2.every((p) => p.before !== null) && run2.screen !== null;
             const perFrame = canMeasure ? pairs2.map((p) => measureKey(p.before, p.after, run2.screen)) : [];
@@ -105676,7 +106110,7 @@ function removeEmptyDirs(dir, top) {
   let cur = dir;
   for (; ; ) {
     try {
-      fs79.rmdirSync(cur);
+      fs80.rmdirSync(cur);
     } catch {
       return;
     }
@@ -105826,11 +106260,11 @@ async function reduceProjectMode(args, ctx) {
     })
   });
 }
-var fs79, path74, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
+var fs80, path74, AeAlignSchema, centre, AePurgeUnusedSchema, CONSOLIDATE_NOTE, REDUCE_NOTE, AeExportMogrtSchema, AeHouseStyleCheckSchema, LOGO_WORD, BACKGROUND_NAME, LOGO_BACKING, SAFE_AREA_MAX2, PRESET_ASPECT, layoutTools;
 var init_layout = __esm({
   "src/tools/ext/layout.ts"() {
     "use strict";
-    fs79 = __toESM(require("node:fs"), 1);
+    fs80 = __toESM(require("node:fs"), 1);
     path74 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -105964,7 +106398,7 @@ var init_layout = __esm({
         handler: async (args, ctx) => {
           if (args.path !== void 0) {
             if (!path74.isAbsolute(args.path) || !/\.mogrt$/i.test(args.path)) return { ok: false, error: "bad_path", message: `Give an absolute .mogrt path: ${args.path}` };
-            if (fs79.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
+            if (fs80.existsSync(args.path) && !args.overwrite) return { ok: false, error: "exists", message: `${args.path} exists; pass overwrite to replace it.` };
           }
           ctx.quarantine.assertClear();
           const opId = ctx.bridge.newOpId();
@@ -105972,7 +106406,7 @@ var init_layout = __esm({
           try {
             return await ctx.queue.run(`ae_export_mogrt(${args.comp_id})`, async () => {
               await verifyTargetGuard(ctx, { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id }, opId);
-              const createdDir = args.path !== void 0 ? fs79.mkdirSync(path74.dirname(args.path), { recursive: true }) : void 0;
+              const createdDir = args.path !== void 0 ? fs80.mkdirSync(path74.dirname(args.path), { recursive: true }) : void 0;
               let res;
               try {
                 res = await ctx.bridge.evalRaw({
@@ -105992,7 +106426,7 @@ var init_layout = __esm({
               let file2 = null;
               if (args.path) {
                 try {
-                  const st = fs79.statSync(args.path);
+                  const st = fs80.statSync(args.path);
                   file2 = { path: args.path, size: st.size, fresh: st.mtimeMs >= started - 2e3 };
                 } catch {
                   file2 = null;
@@ -106126,12 +106560,12 @@ function cuesFromTranscript(t) {
     if (!path75.isAbsolute(t.path)) throw new TranscriptError(`Transcript path must be absolute: ${t.path}`);
     let stat;
     try {
-      stat = fs80.statSync(t.path);
+      stat = fs81.statSync(t.path);
     } catch {
       throw new TranscriptError(`No transcript at ${t.path}`);
     }
     if (stat.size > MAX_TRANSCRIPT_BYTES2) throw new TranscriptError(`Transcript is over 5 MB: ${t.path}`);
-    text = fs80.readFileSync(t.path, "utf8").replace(/^﻿/, "");
+    text = fs81.readFileSync(t.path, "utf8").replace(/^﻿/, "");
   }
   const segments = parseTranscript(text ?? "", t.format ?? detectFormat(text ?? "", t.path));
   return transcriptCues(segments, { unit: t.unit, speaker_labels: t.speaker_labels, offset: t.offset });
@@ -106328,11 +106762,11 @@ async function editMarkers(args, ctx) {
     })
   });
 }
-var fs80, path75, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
+var fs81, path75, MAX_MARKERS_PER_CALL, MAX_TRANSCRIPT_BYTES2, TIME_TOLERANCE2, SAME_KEY, READ_CLIP, READ_CLIP_SUFFIX, MarkerExtraFields, MarkerInputSchema, MarkerSetSchema, MarkerEditSchema, TranscriptInputSchema, TargetFields, AeGetMarkersSchema, AeAddMarkersSchema, AeRemoveMarkersSchema, listOf, near9, listRead, markersTools;
 var init_markers = __esm({
   "src/tools/ext/markers.ts"() {
     "use strict";
-    fs80 = __toESM(require("node:fs"), 1);
+    fs81 = __toESM(require("node:fs"), 1);
     path75 = __toESM(require("node:path"), 1);
     init_zod();
     init_transcript();
@@ -107088,7 +107522,7 @@ function rememberJob(job) {
 function readJobFile(file2) {
   let raw;
   try {
-    raw = fs81.readFileSync(file2, "utf8");
+    raw = fs82.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return { jobs: [] };
     throw e;
@@ -107098,7 +107532,7 @@ function readJobFile(file2) {
     if (parsed && Array.isArray(parsed.jobs)) return parsed;
   } catch {
   }
-  fs81.renameSync(file2, `${file2}.${Date.now()}.bak`);
+  fs82.renameSync(file2, `${file2}.${Date.now()}.bak`);
   return { jobs: [] };
 }
 function saveJob(job) {
@@ -107112,9 +107546,9 @@ function saveJob(job) {
     store.jobs.push(job);
     if (store.jobs.length > KEPT_JOBS) store.jobs = store.jobs.slice(-KEPT_JOBS);
     const tmp = `${file2}.${process.pid}.tmp`;
-    fs81.mkdirSync(path76.dirname(file2), { recursive: true });
-    fs81.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs81.renameSync(tmp, file2);
+    fs82.mkdirSync(path76.dirname(file2), { recursive: true });
+    fs82.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs82.renameSync(tmp, file2);
     return { file: file2 };
   } catch (e) {
     return { file: null, error: e.message };
@@ -107486,12 +107920,12 @@ function jobFileNotes(job, store) {
   }
   return {};
 }
-var crypto23, fs81, path76, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
+var crypto23, fs82, path76, MULTICOMP_WRITE_TOOLS, MAX_JOB_COMPS, KEPT_JOBS, TABLE_LIMIT, AeMultiCompApplySchema, LAYER_KEYS, shortMismatches, memoryJobs, activeJobs, registryLookup2, lookupTool2, sleep2, PROBE_NAME_LIMIT, call, bad3, multicompTools;
 var init_multicomp = __esm({
   "src/tools/ext/multicomp.ts"() {
     "use strict";
     crypto23 = __toESM(require("node:crypto"), 1);
-    fs81 = __toESM(require("node:fs"), 1);
+    fs82 = __toESM(require("node:fs"), 1);
     path76 = __toESM(require("node:path"), 1);
     init_project_files();
     init_zod();
@@ -107626,10 +108060,10 @@ function execText2(cmd, args, timeoutMs = 15e3) {
 }
 function pngSize2(file2) {
   try {
-    const fd = fs82.openSync(file2, "r");
+    const fd = fs83.openSync(file2, "r");
     const buf = Buffer.alloc(24);
-    fs82.readSync(fd, buf, 0, 24, 0);
-    fs82.closeSync(fd);
+    fs83.readSync(fd, buf, 0, 24, 0);
+    fs83.closeSync(fd);
     if (buf.readUInt32BE(0) !== 2303741511 || buf.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
   } catch {
@@ -107655,7 +108089,7 @@ async function captureMacMainWindow(outDir) {
     if (shot.ok && size) return { ok: true, path: out, width: size.width, height: size.height };
     lastError = shot.error ? `screencapture_failed: ${shot.error}` : "screencapture_failed";
     try {
-      fs82.rmSync(out, { force: true });
+      fs83.rmSync(out, { force: true });
     } catch {
     }
     if (attempt === 1) await new Promise((r) => setTimeout(r, 500));
@@ -107709,13 +108143,13 @@ function runPowerShellScript2(ps1Args) {
     );
   });
 }
-var import_node_child_process4, fs82, path77, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
+var import_node_child_process4, fs83, path77, CURATED_NATIVE_PANELS, runtimeOverrides2, AeListPanelsSchema, AeOpenPanelSchema, AeUiScreenshotSchema, panelsTools;
 var init_panels = __esm({
   "src/tools/ext/panels.ts"() {
     "use strict";
     init_win_exe();
     import_node_child_process4 = require("node:child_process");
-    fs82 = __toESM(require("node:fs"), 1);
+    fs83 = __toESM(require("node:fs"), 1);
     path77 = __toESM(require("node:path"), 1);
     init_zod();
     init_quarantine();
@@ -107896,7 +108330,7 @@ var init_panels = __esm({
           }
           const outDir = defaultUiDir();
           try {
-            fs82.mkdirSync(outDir, { recursive: true });
+            fs83.mkdirSync(outDir, { recursive: true });
           } catch {
           }
           if (platform === "darwin") {
@@ -108597,7 +109031,7 @@ function namePattern(name, sequence) {
 }
 function listDir(dir) {
   try {
-    return fs83.readdirSync(dir);
+    return fs84.readdirSync(dir);
   } catch {
     return [];
   }
@@ -108650,7 +109084,7 @@ function appendVersionLog(projectPath, entries2, notes) {
   let log = { entries: [] };
   let raw = null;
   try {
-    raw = fs83.readFileSync(file2, "utf8");
+    raw = fs84.readFileSync(file2, "utf8");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -108665,22 +109099,22 @@ function appendVersionLog(projectPath, entries2, notes) {
       log = parsed;
     } else {
       const aside = `${file2}.${Date.now()}.bak`;
-      fs83.renameSync(file2, aside);
+      fs84.renameSync(file2, aside);
       if (notes) notes.aside = aside;
     }
   }
   log.entries.push(...entries2);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs83.mkdirSync(path78.dirname(file2), { recursive: true });
-  fs83.writeFileSync(tmp, JSON.stringify(log, null, 2));
-  fs83.renameSync(tmp, file2);
+  fs84.mkdirSync(path78.dirname(file2), { recursive: true });
+  fs84.writeFileSync(tmp, JSON.stringify(log, null, 2));
+  fs84.renameSync(tmp, file2);
   return file2;
 }
-var fs83, path78, VERSION_RE2, escapeRe4;
+var fs84, path78, VERSION_RE2, escapeRe4;
 var init_versions2 = __esm({
   "src/versions.ts"() {
     "use strict";
-    fs83 = __toESM(require("node:fs"), 1);
+    fs84 = __toESM(require("node:fs"), 1);
     path78 = __toESM(require("node:path"), 1);
     init_project_files();
     VERSION_RE2 = /(^|[^A-Za-z0-9])([vV])(\d{1,5})(?=$|[^0-9])/g;
@@ -110515,11 +110949,11 @@ function sanitizeCheckpointLabel(label2) {
   if (/^auto-/i.test(cleaned)) cleaned = `manual-${cleaned}`;
   return cleaned;
 }
-var fs84, path79, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
+var fs85, path79, DIFF_EPSILON, COMP_SCALAR_FIELDS, LAYER_SCALAR_FIELDS, MAX_STORED_FINGERPRINTS, fingerprintStore, nextFingerprintSeq, AeCompFingerprintSchema, AeCompDiffSchema, AeCheckpointCreateSchema, AeCheckpointListSchema, AeAutoCheckpointSchema, AUTO_CHECKPOINT_TOOLS, AeCheckpointRevertSchema, receiptsTools;
 var init_receipts2 = __esm({
   "src/tools/ext/receipts.ts"() {
     "use strict";
-    fs84 = __toESM(require("node:fs"), 1);
+    fs85 = __toESM(require("node:fs"), 1);
     path79 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
@@ -110808,7 +111242,7 @@ var init_receipts2 = __esm({
                   actual: { project_path: "<unsaved>" }
                 });
               }
-              if (!fs84.existsSync(actualProjectPath)) {
+              if (!fs85.existsSync(actualProjectPath)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -110820,13 +111254,13 @@ var init_receipts2 = __esm({
               const ext2 = path79.extname(actualProjectPath) || ".aep";
               const baseName = path79.basename(actualProjectPath, ext2);
               const checkpointDir = checkpointDirFor(actualProjectPath);
-              fs84.mkdirSync(checkpointDir, { recursive: true });
+              fs85.mkdirSync(checkpointDir, { recursive: true });
               const stamp3 = formatBackupTimestamp(/* @__PURE__ */ new Date());
               const safeLabel = sanitizeCheckpointLabel(args.label);
               const checkpointFileName = `${baseName}_${stamp3}_${safeLabel}${ext2}`;
               const checkpointPath = path79.join(checkpointDir, checkpointFileName);
-              fs84.copyFileSync(actualProjectPath, checkpointPath);
-              const stat = fs84.statSync(checkpointPath);
+              fs85.copyFileSync(actualProjectPath, checkpointPath);
+              const stat = fs85.statSync(checkpointPath);
               const receipt = buildReceipt({
                 before: {
                   project_path: actualProjectPath,
@@ -110842,7 +111276,7 @@ var init_receipts2 = __esm({
                   checkpoint_exists: true
                 },
                 actualForExpected: {
-                  checkpoint_exists: fs84.existsSync(checkpointPath)
+                  checkpoint_exists: fs85.existsSync(checkpointPath)
                 }
               });
               return {
@@ -110885,7 +111319,7 @@ var init_receipts2 = __esm({
             });
           }
           const checkpointDir = checkpointDirFor(actualProjectPath);
-          const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs84.existsSync(d));
+          const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs85.existsSync(d));
           const older = legacySubfolder(actualProjectPath, "checkpoints");
           const olderField = dirs.includes(older) ? { older_checkpoint_dir: older } : {};
           if (dirs.length === 0) {
@@ -110897,11 +111331,11 @@ var init_receipts2 = __esm({
             };
           }
           const entries2 = dirs.flatMap(
-            (dir) => fs84.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep")).map((e) => ({ dir, name: e.name }))
+            (dir) => fs85.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".aep")).map((e) => ({ dir, name: e.name }))
           );
           const items = entries2.map((e) => {
             const fullPath = path79.join(e.dir, e.name);
-            const stat = fs84.statSync(fullPath);
+            const stat = fs85.statSync(fullPath);
             return {
               name: e.name,
               path: fullPath,
@@ -110955,7 +111389,7 @@ var init_receipts2 = __esm({
               ctx.quarantine.assertClear();
               const guardInfo = await verifyTargetGuard(ctx, args.expect, opId);
               const actualProjectPath = guardInfo.project_path ?? args.expect.project_path;
-              if (!fs84.existsSync(args.checkpoint_path)) {
+              if (!fs85.existsSync(args.checkpoint_path)) {
                 throw new BridgeError({
                   kind: "guard",
                   op_id: opId,
@@ -113112,20 +113546,11 @@ init_common();
 init_instance();
 init_idempotency();
 init_registry();
-
-// src/proof-image.ts
-var PROOF_IMAGE_MAX_BYTES = 300 * 1024;
-var PNG_SIGNATURE2 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-var attached = /* @__PURE__ */ new WeakMap();
-function takeImages(result) {
-  return result && typeof result === "object" ? attached.get(result) ?? [] : [];
-}
-
-// src/tool-call.ts
+init_proof_image();
 init_picture_verdict();
 
 // src/usage-log.ts
-var fs85 = __toESM(require("node:fs"), 1);
+var fs86 = __toESM(require("node:fs"), 1);
 var fsp = __toESM(require("node:fs/promises"), 1);
 var path80 = __toESM(require("node:path"), 1);
 init_common();
@@ -113238,11 +113663,11 @@ function pruneOld(dir, now) {
   try {
     const cutoff = new Date(now.getFullYear(), now.getMonth() - RETENTION_MONTHS, 1);
     const keepFrom = monthOf(cutoff);
-    for (const name of fs85.readdirSync(dir)) {
+    for (const name of fs86.readdirSync(dir)) {
       const m = /^usage-(\d{4}-\d{2})\.jsonl$/.exec(name);
       if (m && m[1] < keepFrom) {
         try {
-          fs85.unlinkSync(path80.join(dir, name));
+          fs86.unlinkSync(path80.join(dir, name));
         } catch {
         }
       }

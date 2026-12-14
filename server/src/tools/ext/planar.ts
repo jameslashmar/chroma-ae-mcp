@@ -1922,6 +1922,184 @@ export function trackSummary(track: PlanarTrack, maxFrames = 500): Record<string
   };
 }
 
+// ---------- the track gate (before a screen is written) ----------
+
+/**
+ * Limits of the track gate, FIRST VALUES TO BE TUNED ON REAL PLATES: nothing here was measured on footage
+ * yet. `warn` goes into the result's picture checks, `refuse` stops ae_screen_replace before it writes
+ * (unless the user accepts the weak track). The pixel limits are for a 1080-line comp and grow with the
+ * comp's height above that (they are not made smaller for a smaller comp: point noise does not shrink).
+ */
+export const TRACK_QUALITY_LIMITS = {
+  /** Share of the range's frames that are not ok. */
+  notOkShare: { warn: 0.03, refuse: 0.1 },
+  /** The longest stretch (seconds) of not-ok frames that AE interpolates across. */
+  interpolatedRunS: { warn: 0.2, refuse: 0.5 },
+  /** The worst expected_error_px of an ok frame, px at 1080 lines. */
+  expectedErrorPx: { warn: 2, refuse: 4 },
+  /** corner_jitter_px of the whole track (px, not scaled). */
+  cornerJitterPx: { warn: 1.5, refuse: 3 },
+  /** The worst jump of a corner against its neighbours (path_check), px at 1080 lines. No warn level. */
+  pathJumpPx: { refuse: 8 },
+} as const;
+
+export type TrackCheckName = "not_ok_share" | "longest_interpolated_run" | "worst_expected_error" | "corner_jitter" | "path_jump";
+
+/** One check of the track: what was measured, against which limits, and where in time. */
+export interface TrackCheckRow {
+  check: TrackCheckName;
+  verdict: "pass" | "warn" | "refuse";
+  measured: number;
+  unit: "share" | "s" | "px";
+  /** Null where the check has no warn level. */
+  warn_limit: number | null;
+  refuse_limit: number;
+  /** Comp times (s) where it is worst, or the stretch it covers. */
+  from?: number;
+  to?: number;
+  summary: string;
+}
+
+export interface TrackQuality {
+  /** The worst of the checks: refuse beats warn beats pass. */
+  verdict: "pass" | "warn" | "refuse";
+  checks: TrackCheckRow[];
+  frames: number;
+  frames_ok: number;
+}
+
+/** Frames inside `range` (seconds), half a frame of slack at both ends; all frames without a range. */
+function framesInRange(track: PlanarTrack, range?: { start: number; end: number }): PlanarFrame[] {
+  if (!range) return track.frames;
+  const half = 0.5 / (track.fps > 0 ? track.fps : 25);
+  return track.frames.filter((f) => f.time >= range.start - half && f.time <= range.end + half);
+}
+
+/**
+ * Whether a planar track is good enough to write a screen replacement from, before anything is written.
+ * Pure. Looks at the frames inside `range` (all of them without it): the share of frames that are not ok,
+ * the longest stretch of not-ok frames AE would interpolate across (between two ok frames), the worst
+ * expected_error_px, and from the whole track the corner jitter and the worst corner jump of path_check.
+ * Limits: TRACK_QUALITY_LIMITS, each compared with "more than". `verdict` is the worst row.
+ */
+export function trackQuality(track: PlanarTrack, range?: { start: number; end: number }): TrackQuality {
+  const L = TRACK_QUALITY_LIMITS;
+  const fps = track.fps > 0 ? track.fps : 25;
+  const scale = Math.max(1, (track.comp_size?.[1] ?? 1080) / 1080);
+  const frames = framesInRange(track, range);
+  const rows: TrackCheckRow[] = [];
+  const verdictOf = (v: number, warn: number | null, refuse: number): "pass" | "warn" | "refuse" => (v > refuse ? "refuse" : warn !== null && v > warn ? "warn" : "pass");
+  const ok = frames.filter((f) => f.ok);
+
+  if (frames.length > 0) {
+    // Share of frames that are not ok, from the first solved frame to the last: frames before and after the
+    // solved span are not interpolated (the insert is cut to its keys there; a screen leaving the frame is no weak track).
+    const firstOk = frames.findIndex((f) => f.ok);
+    const lastOk = frames.length - 1 - [...frames].reverse().findIndex((f) => f.ok);
+    const span = firstOk < 0 ? [] : frames.slice(firstOk, lastOk + 1);
+    const bad = span.filter((f) => !f.ok);
+    const share = span.length ? bad.length / span.length : 1;
+    const v1 = verdictOf(share, L.notOkShare.warn, L.notOkShare.refuse);
+    rows.push({
+      check: "not_ok_share",
+      verdict: v1,
+      measured: r4(share),
+      unit: "share",
+      warn_limit: L.notOkShare.warn,
+      refuse_limit: L.notOkShare.refuse,
+      ...(bad.length ? { from: r4(bad[0].time), to: r4(bad[bad.length - 1].time) } : {}),
+      summary: span.length ? `${bad.length} of ${span.length} frames between the first and last solved frame are not solved (${r2(share * 100)}%; over ${L.notOkShare.warn * 100}% warns, over ${L.notOkShare.refuse * 100}% refuses).` : "No frame of the track is solved here.",
+    });
+
+    // The longest stretch of not-ok frames between two ok ones: what AE interpolates across.
+    let best: { frames: number; from: number; to: number } | null = null;
+    let run: PlanarFrame[] = [];
+    let seenOk = false;
+    for (const f of frames) {
+      if (f.ok) {
+        if (seenOk && run.length > 0 && (best === null || run.length > best.frames)) best = { frames: run.length, from: run[0].time, to: run[run.length - 1].time };
+        run = [];
+        seenOk = true;
+      } else {
+        run.push(f);
+      }
+    }
+    const runS = best ? best.frames / fps : 0;
+    const v2 = verdictOf(runS, L.interpolatedRunS.warn, L.interpolatedRunS.refuse);
+    rows.push({
+      check: "longest_interpolated_run",
+      verdict: v2,
+      measured: r4(runS),
+      unit: "s",
+      warn_limit: L.interpolatedRunS.warn,
+      refuse_limit: L.interpolatedRunS.refuse,
+      ...(best ? { from: r4(best.from), to: r4(best.to) } : {}),
+      summary: best ? `The insert would be interpolated across ${r2(runS)} s (${best.frames} frames) without a solved track, ${r2(best.from)}-${r2(best.to)} s.` : "No stretch of unsolved frames lies between solved ones.",
+    });
+
+    // Worst expected error.
+    const exp = ok.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time);
+    if (exp.length > 0) {
+      const worst = exp.reduce((w, f) => ((f.expected_px as number) > (w.expected_px as number) ? f : w), exp[0]);
+      const m = worst.expected_px as number;
+      const v3 = verdictOf(m, L.expectedErrorPx.warn * scale, L.expectedErrorPx.refuse * scale);
+      rows.push({
+        check: "worst_expected_error",
+        verdict: v3,
+        measured: r2(m),
+        unit: "px",
+        warn_limit: r2(L.expectedErrorPx.warn * scale),
+        refuse_limit: r2(L.expectedErrorPx.refuse * scale),
+        from: r4(worst.time),
+        to: r4(worst.time),
+        summary: `The surface is likely up to ${r2(m)} px off the true motion at ${r2(worst.time)} s (expected error).`,
+      });
+    }
+  }
+
+  // Corner jitter, over the whole track.
+  const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
+  const jitter = cornerJitter(track, quad);
+  if (jitter !== null) {
+    rows.push({
+      check: "corner_jitter",
+      verdict: verdictOf(jitter, L.cornerJitterPx.warn, L.cornerJitterPx.refuse),
+      measured: jitter,
+      unit: "px",
+      warn_limit: L.cornerJitterPx.warn,
+      refuse_limit: L.cornerJitterPx.refuse,
+      summary: `The surface's corners shake ${jitter} px from frame to frame beyond the motion (whole track).`,
+    });
+  }
+
+  // The worst jump of a corner (path_check): the stored one, or the track's own corners checked now.
+  const stored = track.tracking?.path_check as { per_corner?: Record<string, { worst_jump_px: number; worst_jump_frame: number | null }> } | undefined;
+  let per: Array<{ worst_jump_px: number; worst_jump_frame: number | null }> = [];
+  if (stored?.per_corner) per = Object.values(stored.per_corner);
+  else {
+    const { res } = pathCheckOf(track);
+    if (res) per = res.per_corner.map((c) => ({ worst_jump_px: c.worst_jump_px, worst_jump_frame: c.worst_jump_frame }));
+  }
+  if (per.length > 0) {
+    const top = per.reduce((w, c) => (c.worst_jump_px > w.worst_jump_px ? c : w), per[0]);
+    const limit = L.pathJumpPx.refuse * scale;
+    const at = top.worst_jump_frame !== null && top.worst_jump_frame !== undefined ? r4(top.worst_jump_frame / fps) : undefined;
+    rows.push({
+      check: "path_jump",
+      verdict: top.worst_jump_px > limit ? "refuse" : "pass",
+      measured: r2(top.worst_jump_px),
+      unit: "px",
+      warn_limit: null,
+      refuse_limit: r2(limit),
+      ...(at !== undefined ? { from: at, to: at } : {}),
+      summary: `A corner jumps up to ${r2(top.worst_jump_px)} px against its neighbours${at !== undefined ? ` at ${r2(at)} s` : ""}.`,
+    });
+  }
+
+  const verdict = rows.some((r) => r.verdict === "refuse") ? "refuse" : rows.some((r) => r.verdict === "warn") ? "warn" : "pass";
+  return { verdict, checks: rows, frames: frames.length, frames_ok: ok.length };
+}
+
 interface SheetTile {
   image: RgbaImage;
   frame: PlanarFrame | null;

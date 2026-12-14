@@ -2,13 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import type { ToolContext } from "../src/tools/common.js";
 import { applyH, identityH, layerMatrix, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
+import { takeImages } from "../src/proof-image.js";
 import {
   AeScreenCornersSchema,
   AeScreenReplaceSchema,
@@ -74,6 +75,8 @@ afterEach(() => {
 
 const tool = (name: string) => [...screenrepTools, ...trackEdgesTools].find((t) => t.name === name)!;
 const expectArg = { project_path: "<unsaved>" };
+/** What the user said, for the flags that only they can give. */
+const ACCEPT = "yes, use the corners as they are";
 type Out = Record<string, any>;
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -1645,9 +1648,25 @@ interface AeOpts {
   breakAfter?: (after: any) => void;
   comp?: Record<string, unknown>;
   writeResult?: (args: any) => Record<string, unknown>;
+  /** The fake plate follows the stored test tracks (the screen moves 40 px/s right and 10 px/s down); false: one still picture. Default true. */
+  follow?: boolean;
 }
 
-function fakeAe(opts: AeOpts = {}) {
+/** The picture moved by whole pixels (edges repeat). */
+function shifted(png: PNG, dx: number, dy: number): PNG {
+  if (dx === 0 && dy === 0) return png;
+  const out = new PNG({ width: png.width, height: png.height });
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const sx = Math.min(png.width - 1, Math.max(0, x - dx));
+      const sy = Math.min(png.height - 1, Math.max(0, y - dy));
+      png.data.copy(out.data, (y * png.width + x) * 4, (sy * png.width + sx) * 4, (sy * png.width + sx) * 4 + 4);
+    }
+  }
+  return out;
+}
+
+function fakeAeBase(opts: AeOpts = {}) {
   const calls: Call[] = [];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-screenrep-q-"));
   tmpDirs.push(dir);
@@ -1685,7 +1704,7 @@ function fakeAe(opts: AeOpts = {}) {
         renders++;
         if (opts.failRenders || opts.failRenderOn?.(renders)) throw new Error(opts.failMessage ?? "render failed");
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : picture(Number(args.time))));
+        fs.writeFileSync(args.output_path, PNG.sync.write(args.comp_id === 888 ? scene(160, 90, [[-20, -20], [180, -20], [180, 110], [-20, 110]], { outside: 0, inside: (x) => 10 + x }) : opts.follow === false ? picture(Number(args.time)) : shifted(picture(Number(args.time)), Math.round(40 * Number(args.time)), Math.round(10 * Number(args.time)))));
         return ok({ path: args.output_path, time: args.time });
       }
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
@@ -1782,7 +1801,12 @@ function fakeAe(opts: AeOpts = {}) {
   return { ctx, calls, fns: () => calls.map((c) => c.fn) };
 }
 
+const fakeAe = (opts: AeOpts = {}) => fakeAeBase(opts);
+
 describe("ae_screen_corners", () => {
+  // One still frame at the asked time: the plate does not move with a track here.
+  const fakeAe = (opts: AeOpts = {}) => fakeAeBase({ follow: false, ...opts });
+
   const guesses = (): Vec2[] => [[84, 46], [236, 60], [240, 146], [80, 150]];
 
   it("snaps the guesses from one render and changes nothing in the project", async () => {
@@ -1957,7 +1981,7 @@ describe("ae_screen_replace", () => {
     const cornersAt2 = SCREEN.map((p) => applyH(at2, p) as Vec2);
     // (The fake renders the screen where it is at 0 s on every frame, so at 0.2 s the corners are off its edges: the
     // corner check would refuse them, and is not what this test is about.)
-    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true }));
+    const { out, ae } = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true, user_instruction: ACCEPT }));
     expect(out.ok).toBe(true);
     const wrote = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
     expect(wrote.shape.vertices).toHaveLength(outline.length);
@@ -1974,7 +1998,7 @@ describe("ae_screen_replace", () => {
     // The reference time given in the track source instead (the track is re-based before it is read), or in both:
     // the same mask. The outline used to stay where it was at 0 s, about 94 insert px off.
     for (const extra of [{ track: { track_id: "trk_sr_shape", ref_time: 0.2 }, ref_time: undefined }, { track: { track_id: "trk_sr_shape", ref_time: 0.2 } }]) {
-      const viaSource = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true, ...extra }));
+      const viaSource = await run(base("trk_sr_shape", { shape: "track", ref_time: 0.2, corners: cornersAt2, allow_corner_offset: true, user_instruction: ACCEPT, ...extra }));
       expect(viaSource.out.ok).toBe(true);
       const v = viaSource.ae.calls.find((c) => c.fn === "screenrepApply")!.args.shape.vertices as Vec2[];
       v.forEach((p, i) => {
@@ -2038,7 +2062,7 @@ describe("ae_screen_replace", () => {
     const named = JSON.parse(/are (\[\[.*?\]\]);/.exec(bad.out.message)![1]) as Vec2[];
     named.forEach((p, k) => expect(Math.hypot(p[0] - SCREEN[k][0], p[1] - SCREEN[k][1])).toBeLessThan(1.5));
     // Asked for, it pins to the corners as given.
-    const forced = await run(base("trk_sr_off", { corners: off, allow_corner_offset: true }), fakeAe({ picture: green }));
+    const forced = await run(base("trk_sr_off", { corners: off, allow_corner_offset: true, user_instruction: ACCEPT }), fakeAe({ picture: green }));
     expect(forced.out.ok).toBe(true);
     // The right corners pass, and the result says how close they are.
     const good = await run(base("trk_sr_off"), fakeAe({ picture: green }));
@@ -2060,16 +2084,16 @@ describe("ae_screen_replace", () => {
     // It names where the screen's top and right edges meet: its true corner.
     const ur = /UR \[([-\d.]+), ([-\d.]+)\]/.exec(bad.out.message)!;
     expect(dist([Number(ur[1]), Number(ur[2])], SCREEN[1])).toBeLessThan(1.5);
-    const forced = await run(base("trk_sr_edges", { corners: off, allow_corner_offset: true }), fakeAe({ picture: lit }));
+    const forced = await run(base("trk_sr_edges", { corners: off, allow_corner_offset: true, user_instruction: ACCEPT }), fakeAe({ picture: lit }));
     expect(forced.out.ok).toBe(true);
     const good = await run(base("trk_sr_edges"), fakeAe({ picture: lit }));
     expect(good.out.ok).toBe(true);
     const at0 = good.out.measured.corner_check.per_frame.find((x: { time: number }) => x.time === 0);
     expect(at0.source).toBe("edges");
     expect(at0.max_px).toBeLessThan(1.5);
-    // The fake shows the screen still while the track turns it: away from the reference the corners leave its edges,
-    // and the result says so (as on HD plate 08, whose top edge the track left at the shot's start).
-    expect(good.out.notes.join(" ")).toMatch(/checked frames the pinned corners are more than 4 px off the surface's own edges/);
+    // The fake plate follows the track, so the corners hold on every checked frame: a pass in the picture, no note.
+    expect(good.out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "pass" });
+    expect(good.out.notes.join(" ")).not.toMatch(/px off the surface's own/);
     // A region on a plain wall: nothing to check it against, and nothing refused.
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
     const region = await run(base("trk_sr_edges", { corners: off }), fakeAe({ picture: wall }));
@@ -2093,7 +2117,7 @@ describe("ae_screen_replace", () => {
     // Pinned to those, it passes; asked for, the square one too.
     const good = await run(base("trk_sr_facade", { corners: named }), fakeAe({ picture: fac }));
     expect(good.out.ok).toBe(true);
-    expect((await run(base("trk_sr_facade", { corners: region, allow_corner_offset: true }), fakeAe({ picture: fac }))).out.ok).toBe(true);
+    expect((await run(base("trk_sr_facade", { corners: region, allow_corner_offset: true, user_instruction: ACCEPT }), fakeAe({ picture: fac }))).out.ok).toBe(true);
     // ae_screen_corners with edge "lines" gives the same corners.
     const sc = (await tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, corners: region, ref_time: 0, edge: "lines", preview: false }), fakeAe({ picture: fac }).ctx)) as Out;
     expect(sc.ok).toBe(true);
@@ -2176,8 +2200,10 @@ describe("ae_screen_replace", () => {
     const w = ae.calls.find((c) => c.fn === "screenrepApply")!;
     expect(w.args.insert_size).toEqual([1920, 1440]);
     expect(out.aspect).toMatchObject({ used: 1.333, given: 4 / 3 });
-    // No look and no sheet: no renders at all.
-    expect(ae.fns()).not.toContain("snapshotFrame");
+    // No look and no sheet: the only renders are the corner check's, of the plate (never the insert comp).
+    const renders = ae.calls.filter((c) => c.fn === "snapshotFrame");
+    expect(renders.length).toBe(6);
+    expect(renders.every((c) => c.args.comp_id === 1)).toBe(true);
     expect(w.args.look).toEqual({});
     expect(out.sheet_path).toBeUndefined();
   });
@@ -2242,8 +2268,10 @@ describe("ae_screen_replace", () => {
   it("copes with renders that fail: no look, no sheet, the write still happens", async () => {
     storeTrack("trk_sr_6");
     const { out, ae } = await run(base("trk_sr_6"), fakeAe({ failRenders: true }));
-    expect(out.ok).toBe(true);
-    expect(out.applied).toBe(true);
+    // The write happens and is kept; the corners could not be rendered, so the picture is not verified.
+    expect(out).toMatchObject({ ok: true, applied: true });
+    expect(out.picture.verdict).toBe("not_verified");
+    expect(out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "not_verified" });
     expect(ae.calls.find((c) => c.fn === "screenrepApply")!.args.look).toEqual({});
     expect(out.measured.frames_measured).toBe(0);
     expect(out.measured.skipped.length).toBeGreaterThan(0);
@@ -2256,8 +2284,9 @@ describe("ae_screen_replace", () => {
     storeTrack("trk_sr_7");
     const { out, ae } = await run(base("trk_sr_7", { max_renders: 2, contact_sheet: false, max_samples: 6 }));
     expect(out.ok).toBe(true);
-    expect(ae.calls.filter((c) => c.fn === "snapshotFrame").length).toBeLessThanOrEqual(2 + 0);
-    expect(out.measured.budget.renders).toBeLessThanOrEqual(2);
+    // max_renders caps the look measurement; the corner check's frames (here all 6 of the track) come on top.
+    expect(ae.calls.filter((c) => c.fn === "snapshotFrame").length).toBeLessThanOrEqual(6);
+    expect(out.measured.per_frame.length).toBeLessThanOrEqual(2);
     expect(out.measured.trimmed).toBe(true);
   });
 
@@ -2375,7 +2404,7 @@ describe("ae_screen_replace", () => {
   it("keeps to the range when the screen is followed out of the frame at the track's end", async () => {
     // Moving left 20 px a frame, solved to 0.6 s where it reaches the frame's edge: followed out on 0.7-0.9 s.
     storeTrack("trk_sr_exit", { frames: trackOf(Array.from({ length: 10 }, (_, k) => ({ t: k / 10, H: k <= 6 ? rotH(0, 1, -20 * k, 0) : null }))).frames });
-    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true };
+    const extra = { match_look: false, contact_sheet: false, allow_corner_offset: true, user_instruction: ACCEPT };
     const early = await run(base("trk_sr_exit", { range: { start: 0, end: 0.3 }, ...extra }));
     expect(early.out.ok).toBe(true);
     // The whole track (0-0.9 s) was written for this range before, the layer cut to it.
@@ -2389,7 +2418,8 @@ describe("ae_screen_replace", () => {
 
   it("re-bases the track on ref_time: at that frame the insert's corners are on the screen", async () => {
     storeTrack("trk_sr_12");
-    const { ae } = await run(base("trk_sr_12", { ref_time: 0.3, match_look: false, contact_sheet: false }));
+    // (The corners are SCREEN as at 0 s, the plate shows the screen moved by 0.3 s: the corner check is not what this is about.)
+    const { ae } = await run(base("trk_sr_12", { ref_time: 0.3, match_look: false, contact_sheet: false, allow_corner_offset: true, user_instruction: ACCEPT }));
     const w = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
     const i = w.times.findIndex((t: number) => Math.abs(t - 0.3) < 1e-9);
     const identity = buildInsertKeys({ frames: [{ time: 0, ok: true, H: identityH(), points: [], confidence: [], rms_px: 0, inliers: 4 }], refCorners: SCREEN, compSize: [W, H], insertSize: w.insert_size, expansionPct: 1, transform: false });
@@ -2408,6 +2438,8 @@ describe("ae_screen_replace", () => {
 });
 
 describe("ae_track_edges", () => {
+  const fakeAe = (opts: AeOpts = {}) => fakeAeBase({ follow: false, ...opts });
+
   const lineThrough = (a: Vec2, b: Vec2) => {
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
     return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Vec2, dir: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] as Vec2, inliers: 10, total: 10, rms: 0 };
@@ -2593,5 +2625,203 @@ describe("isKeyHue", () => {
     expect(isKeyHue([230, 150, 140])).toBe(false);
     expect(isKeyHue([200, 60, 50])).toBe(false);
     expect(isKeyHue([120, 120, 125])).toBe(false);
+  });
+});
+
+// ---------- the picture checks before the write ----------
+
+describe("ae_screen_replace: the track gate, the user's acceptance and the corner check over the whole shot", () => {
+  const stored = (id: string, frames: Array<{ t: number; H: Mat3 | null }>, extra: Partial<PlanarTrack> = {}) => {
+    const t = trackOf(frames, { track_id: id, ...extra });
+    saveTrack(t);
+    return t;
+  };
+  const moving = (n: number, bad: number[] = []) => Array.from({ length: n }, (_, k) => ({ t: k / 10, H: bad.includes(k) ? null : rotH(0, 1, k * 4, k) }));
+  const base = (id: string, extra: Record<string, unknown> = {}) => ({ comp_id: 1, track: { track_id: id }, corners: SCREEN, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, max_samples: 4, match_look: false, contact_sheet: false, ...extra });
+  const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+  const cornersCheck = (out: Out) => out.picture.checks.find((c: Out) => c.check === "corners");
+
+  it("refuses a weak track before any render or write, with the gate and next steps", async () => {
+    stored("trk_gate_1", moving(10, [3, 4, 5, 6]));
+    const { out, ae } = await run(base("trk_gate_1"));
+    expect(out).toMatchObject({ ok: false, code: "track_quality", outcome: "not_applied", applied: false, needs_user: true });
+    expect(out.gate).toMatchObject({ check: "not_ok_share", measured: 0.4, limit: 0.1, unit: "share" });
+    expect(out.next_steps.length).toBeGreaterThanOrEqual(2);
+    expect(ae.fns()).not.toContain("snapshotFrame");
+    expect(ae.fns()).not.toContain("screenrepApply");
+  });
+
+  it("names the longest interpolated run with its time and seconds", async () => {
+    stored("trk_gate_2", moving(60, [20, 21, 22, 23, 24, 25]));
+    const { out } = await run(base("trk_gate_2"));
+    expect(out.code).toBe("track_quality");
+    expect(out.gate).toMatchObject({ check: "longest_interpolated_run", measured_s: 0.6, limit_s: 0.5, from: 2, to: 2.5 });
+  });
+
+  it("passes a sound track and reports it as a pass in the picture", async () => {
+    stored("trk_gate_3", moving(10));
+    const { out } = await run(base("trk_gate_3"));
+    expect(out.ok).toBe(true);
+    expect(out.picture.checks.find((c: Out) => c.check === "track")).toMatchObject({ verdict: "pass" });
+    expect(out.accepted).toBeUndefined();
+  });
+
+  it("warns on a track between the limits: the finding is a picture check, not a note", async () => {
+    stored("trk_gate_4", moving(60, [20, 21, 22]));
+    const { out } = await run(base("trk_gate_4"));
+    expect(out.ok).toBe(true);
+    const c = out.picture.checks.find((x: Out) => x.check === "track");
+    expect(c).toMatchObject({ verdict: "warn", worst_times: [2, 2.2] });
+    expect(out.picture.verdict).toBe("warn");
+  });
+
+  it("allow_weak_track alone is refused with needs_user_instruction before anything is read; with the user's words it writes and echoes them", async () => {
+    stored("trk_gate_5", moving(10, [3, 4, 5, 6]));
+    const alone = await run(base("trk_gate_5", { allow_weak_track: true }));
+    expect(alone.out).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied", needs_user: true });
+    expect(alone.ae.calls).toEqual([]);
+    const blank = await run(base("trk_gate_5", { allow_weak_track: true, user_instruction: "   " }));
+    expect(blank.out.code).toBe("needs_user_instruction");
+    const said = await run(base("trk_gate_5", { allow_weak_track: true, user_instruction: "Yes, go on with that track, I will fix it later" }));
+    expect(said.out.ok).toBe(true);
+    expect(said.ae.fns()).toContain("screenrepApply");
+    expect(said.out.accepted).toEqual({ checks: ["weak_track"], user_instruction: "Yes, go on with that track, I will fix it later" });
+    const c = said.out.picture.checks.find((x: Out) => x.check === "track");
+    expect(c.verdict).toBe("warn");
+    expect(c.summary).toMatch(/user accepted this weak track/);
+  });
+
+  it("allow_corner_offset alone is refused with needs_user_instruction; a refusal of the corners says the user has to accept it and how", async () => {
+    stored("trk_gate_6", moving(6));
+    const alone = await run(base("trk_gate_6", { allow_corner_offset: true }));
+    expect(alone.out).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied" });
+    expect(alone.ae.calls).toEqual([]);
+    // The upper right corner 7 px in: its two sides miss the screen's edges on every frame (the plate follows the track).
+    const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    const off = SCREEN.map((p, k) => (k === 1 ? ([p[0] - 5, p[1] + 5] as Vec2) : p));
+    const refused = await run(base("trk_gate_6", { corners: off }), fakeAe({ picture: lit }));
+    expect(refused.out.ok).toBe(false);
+    expect(refused.out.outcome).toBe("not_applied");
+    expect(refused.out.message).toMatch(/Only the user can accept corners off the surface/);
+    expect(refused.out.message).toMatch(/allow_corner_offset: true and user_instruction set to their words/);
+    expect(refused.out.message).not.toMatch(/Pass allow_corner_offset/);
+    expect(refused.ae.fns()).not.toContain("screenrepApply");
+    const accepted = await run(base("trk_gate_6", { corners: off, allow_corner_offset: true, user_instruction: "Pin them as they are, the plate is a mock-up" }), fakeAe({ picture: lit }));
+    expect(accepted.out.ok).toBe(true);
+    expect(accepted.out.accepted).toEqual({ checks: ["corners"], user_instruction: "Pin them as they are, the plate is a mock-up" });
+    expect(cornersCheck(accepted.out)).toMatchObject({ verdict: "warn" });
+    expect(cornersCheck(accepted.out).summary).toMatch(/user accepted these corners/);
+  });
+
+  it("checks the corners over the whole shot even with match_look and reflections off: the screen is still while the track moves", async () => {
+    stored("trk_gate_7", moving(6));
+    const still = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+    const { out, ae } = await run(base("trk_gate_7", { match_look: false, reflections: false }), fakeAeBase({ picture: still, follow: false }));
+    expect(out.ok).toBe(false);
+    expect(out.message).toMatch(/judged frames the pinned corners are more than 4 px off the surface's own edges/);
+    expect(out.message).toMatch(/more than 25% of the judged frames/);
+    expect(ae.calls.filter((c) => c.fn === "snapshotFrame").length).toBe(6);
+    expect(ae.fns()).not.toContain("screenrepApply");
+  });
+
+  it("one frame off by 8 px of six is a warning in the picture's corners check, with its time", async () => {
+    stored("trk_gate_8", moving(6));
+    const picture = (t: number) => {
+      const off = Math.abs(t - 0.2) < 1e-6;
+      return scene(W, H, SCREEN.map((p) => [p[0] + (off ? 0 : 40 * t), p[1] + (off ? 0 : 10 * t)] as Vec2), { sigma: 0.7, outside: 36, inside: content });
+    };
+    const { out } = await run(base("trk_gate_8"), fakeAeBase({ picture, follow: false }));
+    expect(out.ok).toBe(true);
+    expect(cornersCheck(out)).toMatchObject({ check: "corners", verdict: "warn", worst_times: [0.2] });
+    expect(cornersCheck(out).summary).toMatch(/1 of 6 judged frames/);
+    // Not a plain note as well.
+    expect(out.notes.join(" ")).not.toMatch(/px off the surface's own/);
+  });
+
+  it("skips frames where a corner lies outside the comp, and says so", async () => {
+    // Moving 20 px left a frame: the upper left corner leaves the comp from the sixth frame on.
+    stored("trk_gate_9", Array.from({ length: 7 }, (_, k) => ({ t: k / 10, H: rotH(0, 1, -20 * k, 0) })));
+    const picture = (t: number) => scene(W, H, SCREEN.map((p) => [p[0] - 200 * t, p[1]] as Vec2), { sigma: 0.7, outside: 36, inside: content });
+    const { out } = await run(base("trk_gate_9", { exit_frames: 0 }), fakeAeBase({ picture, follow: false }));
+    expect(out.ok).toBe(true);
+    expect(cornersCheck(out).summary).toMatch(/2 frames skipped: a pinned corner lies outside the comp/);
+    expect(cornersCheck(out).verdict).toBe("pass");
+  });
+
+  it("a budget that runs out leaves the corners not_verified, never a pass", async () => {
+    stored("trk_gate_10", moving(6));
+    let now = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 3000));
+    try {
+      const { out } = await run(base("trk_gate_10", { max_seconds: 5 }));
+      expect(cornersCheck(out)).toMatchObject({ verdict: "not_verified" });
+      expect(cornersCheck(out).not_measurable).toBeUndefined();
+      expect(cornersCheck(out).summary).toMatch(/not rendered/);
+      expect(out.picture.verdict).toBe("not_verified");
+      expect(out.applied).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a surface with no edge of its own is not_measurable in the picture: listed, and it does not refuse", async () => {
+    stored("trk_gate_11", moving(6));
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const { out } = await run(base("trk_gate_11"), fakeAeBase({ picture: wall }));
+    expect(out.ok).toBe(true);
+    expect(cornersCheck(out)).toMatchObject({ verdict: "not_verified", not_measurable: true });
+  });
+});
+
+describe("ae_screen_corners: a bad quad, two rectangles and the proof image", () => {
+  const guesses = (): Vec2[] => [[84, 46], [236, 60], [240, 146], [80, 150]];
+  const get = (args: Record<string, unknown>, ae = fakeAeBase({ follow: false })) => tool("ae_screen_corners").handler(AeScreenCornersSchema.parse({ comp_id: 1, ref_time: 0, ...args }), ae.ctx).then((o) => o as Out);
+
+  it("returns ok false, code corners_not_a_quad, when the snapped corners are not a quad of sensible size", async () => {
+    // A strip 5 px wide on a flat picture: nothing to snap to, so the guesses stay, and a 5 px side is no screen.
+    const flat = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const out = await get({ corners: [[100, 100], [105, 100], [105, 150], [100, 150]], preview: false }, fakeAeBase({ picture: flat, follow: false }));
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe("corners_not_a_quad");
+    expect(out.message).toMatch(/side of 5 px/);
+    expect(out.message).toMatch(/do not pass these corners to ae_screen_replace/);
+    expect(out.corners).toHaveLength(4);
+    expect(out.read_only).toBe(true);
+    // A normal screen is still ok.
+    expect((await get({ corners: guesses() })).ok).toBe(true);
+  });
+
+  it("with two rectangles in the search area it returns both and takes the inner one, with a proof image", async () => {
+    const two = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: () => 120, inner: { inset: 10, value: 210 } });
+    const out = await get({ corners: guesses() }, fakeAeBase({ picture: two, follow: false }));
+    expect(out.ok).toBe(true);
+    expect(out.edge_used).toMatch(/^inner/);
+    expect(out.edge_choice).toMatchObject({ chosen: "inner" });
+    expect(out.candidates.map((c: Out) => [c.id, c.chosen])).toEqual([["inner", true], ["outer", false]]);
+    // The chosen quad is the display's, ~10 px inside the body's, and the other candidate is the body's.
+    const [inner, outer] = out.candidates;
+    expect(inner.area_px).toBeLessThan(outer.area_px);
+    outer.corners.forEach((c: Vec2, i: number) => expect(dist(c, SCREEN[i])).toBeLessThan(1.5));
+    out.corners_snapped.forEach((c: Vec2, i: number) => expect(dist(c, inner.corners[i])).toBeLessThan(0.1));
+    out.corners_snapped.forEach((c: Vec2, i: number) => expect(dist(c, SCREEN[i])).toBeGreaterThan(8));
+    expect(out.notes.join(" ")).toMatch(/INNER one was taken/);
+    // The proof: a small PNG of both, also returned as an image part.
+    expect(fs.existsSync(out.proof_path)).toBe(true);
+    expect(Math.max(PNG.sync.read(fs.readFileSync(out.proof_path)).width, PNG.sync.read(fs.readFileSync(out.proof_path)).height)).toBeLessThanOrEqual(1024);
+    expect(takeImages(out)).toHaveLength(1);
+    expect(takeImages(out)[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    // edge "outer" asks for the other one and finds no competition to report.
+    const asked = await get({ corners: guesses(), edge: "outer" }, fakeAeBase({ picture: two, follow: false }));
+    expect(asked.candidates).toBeUndefined();
+    asked.corners_snapped.forEach((c: Vec2, i: number) => expect(dist(c, SCREEN[i])).toBeLessThan(1.5));
+  });
+
+  it("with one rectangle there are no candidates, and the proof of the chosen quad still comes with the result", async () => {
+    const out = await get({ corners: guesses(), preview: false });
+    expect(out.ok).toBe(true);
+    expect(out.candidates).toBeUndefined();
+    expect(out.preview_path).toBeUndefined();
+    expect(fs.existsSync(out.proof_path)).toBe(true);
+    expect(takeImages(out)).toHaveLength(1);
   });
 });

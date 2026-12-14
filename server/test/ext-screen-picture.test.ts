@@ -1,0 +1,280 @@
+import { describe, expect, it } from "vitest";
+import { identityH, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
+import { TRACK_QUALITY_LIMITS, trackQuality } from "../src/tools/ext/planar.js";
+import {
+  assessCorners,
+  competingRectangles,
+  CORNER_FRAMES_MAX,
+  CORNER_FRAMES_MIN,
+  cornersInsideComp,
+  cornersPictureCheck,
+  cornersProblem,
+  planCornerTimes,
+  trackGateRefusal,
+  trackPictureCheck,
+  type CornerFrame,
+} from "../src/tools/ext/screenrep.js";
+
+// ---------- the track gate ----------
+
+/** A track of `n` frames at `fps`, every frame ok unless `bad` says so; `expected` gives a frame's expected error. */
+function track(n: number, o: { fps?: number; bad?: number[]; expected?: Record<number, number>; height?: number; extra?: Partial<PlanarTrack> } = {}): PlanarTrack {
+  const fps = o.fps ?? 10;
+  const frames: PlanarFrame[] = Array.from({ length: n }, (_, k) => {
+    const ok = !(o.bad ?? []).includes(k);
+    return { time: k / fps, ok, H: ok ? identityH() : null, points: [], confidence: [], rms_px: 0, inliers: 4, ...(o.expected?.[k] !== undefined ? { expected_px: o.expected[k] } : {}) } as PlanarFrame;
+  });
+  return { version: 1, track_id: "trk_gate", comp_id: 1, comp_size: [1920, o.height ?? 1080], fps, ref_time: 0, model: "similarity", ref_points: [[100, 80], [200, 120]], frames, source: "test", created: "2026-01-01T00:00:00.000Z", ...o.extra };
+}
+const row = (t: ReturnType<typeof trackQuality>, name: string) => t.checks.find((c) => c.check === name)!;
+const range = (n: number, from: number): number[] => Array.from({ length: n }, (_, i) => from + i);
+
+describe("trackQuality: each limit at its boundary", () => {
+  it("passes a clean track, with every limit named", () => {
+    const q = trackQuality(track(100));
+    expect(q.verdict).toBe("pass");
+    expect(q.frames).toBe(100);
+    expect(row(q, "not_ok_share")).toMatchObject({ verdict: "pass", warn_limit: 0.03, refuse_limit: 0.1, unit: "share" });
+    expect(row(q, "longest_interpolated_run")).toMatchObject({ verdict: "pass", measured: 0, warn_limit: 0.2, refuse_limit: 0.5, unit: "s" });
+    expect(TRACK_QUALITY_LIMITS.cornerJitterPx).toEqual({ warn: 1.5, refuse: 3 });
+  });
+
+  it("share of frames that are not ok: more than 3% warns, more than 10% refuses (strictly more)", () => {
+    // 100 frames, the unsolved ones scattered so no run is long.
+    const scattered = (count: number) => Array.from({ length: count }, (_, i) => 1 + i * 8);
+    expect(row(trackQuality(track(100, { bad: scattered(3) })), "not_ok_share").verdict).toBe("pass");
+    expect(row(trackQuality(track(100, { bad: scattered(4) })), "not_ok_share").verdict).toBe("warn");
+    expect(row(trackQuality(track(100, { bad: scattered(10) })), "not_ok_share").verdict).toBe("warn");
+    const eleven = trackQuality(track(100, { bad: scattered(11) }));
+    expect(row(eleven, "not_ok_share")).toMatchObject({ verdict: "refuse", measured: 0.11 });
+    expect(eleven.verdict).toBe("refuse");
+  });
+
+  it("the share counts the span between the first and the last solved frame: a screen leaving the frame is no weak track", () => {
+    const q = trackQuality(track(50, { bad: [...range(10, 0), ...range(15, 35)] }));
+    expect(row(q, "not_ok_share")).toMatchObject({ verdict: "pass", measured: 0 });
+  });
+
+  it("longest interpolated run: more than 0.2 s warns, more than 0.5 s refuses; runs at the ends are not interpolated", () => {
+    const at = (k: number) => row(trackQuality(track(200, { fps: 10, bad: range(k, 50) })), "longest_interpolated_run");
+    expect(at(2)).toMatchObject({ verdict: "pass", measured: 0.2 });
+    expect(at(3)).toMatchObject({ verdict: "warn", measured: 0.3, from: 5, to: 5.2 });
+    expect(at(5)).toMatchObject({ verdict: "warn", measured: 0.5 });
+    const six = at(6);
+    expect(six).toMatchObject({ verdict: "refuse", measured: 0.6, from: 5, to: 5.5, refuse_limit: 0.5, unit: "s" });
+    // A long stretch at the very start or end is not between two solved frames.
+    expect(row(trackQuality(track(200, { bad: range(8, 0) })), "longest_interpolated_run")).toMatchObject({ verdict: "pass", measured: 0 });
+    expect(row(trackQuality(track(200, { bad: range(8, 192) })), "longest_interpolated_run")).toMatchObject({ verdict: "pass", measured: 0 });
+  });
+
+  it("worst expected error: more than 2 px warns and more than 4 px refuses at 1080 lines, scaled above it", () => {
+    const worst = (px: number, height = 1080) => row(trackQuality(track(40, { height, expected: { 5: 1, 20: px } })), "worst_expected_error");
+    expect(worst(2)).toMatchObject({ verdict: "pass", measured: 2 });
+    expect(worst(2.01)).toMatchObject({ verdict: "warn" });
+    expect(worst(4)).toMatchObject({ verdict: "warn" });
+    expect(worst(4.01)).toMatchObject({ verdict: "refuse", warn_limit: 2, refuse_limit: 4, from: 2, to: 2 });
+    // A 2160-line comp: limits twice as big.
+    expect(worst(4.01, 2160)).toMatchObject({ verdict: "warn", warn_limit: 4, refuse_limit: 8 });
+    expect(worst(8.01, 2160)).toMatchObject({ verdict: "refuse" });
+    // A comp under 1080 lines is not held to smaller limits than 1080's.
+    expect(worst(3, 540)).toMatchObject({ verdict: "warn", refuse_limit: 4 });
+    // The reference frame has no error of its own to count.
+    const refOnly = trackQuality(track(40, { expected: { 0: 99 } }));
+    expect(refOnly.checks.find((c) => c.check === "worst_expected_error")).toBeUndefined();
+  });
+
+  it("only the frames inside the range are judged for share, runs and expected error", () => {
+    const t = track(200, { bad: range(8, 150), expected: { 160: 9, 20: 1 } });
+    expect(trackQuality(t).verdict).toBe("refuse");
+    const early = trackQuality(t, { start: 0, end: 10 });
+    expect(early.verdict).toBe("pass");
+    expect(early.frames).toBe(101);
+    const late = trackQuality(t, { start: 14, end: 17 });
+    expect(row(late, "longest_interpolated_run").verdict).toBe("refuse");
+  });
+
+  it("corner jitter: more than 1.5 warns, more than 3 refuses (the whole track)", () => {
+    // Third differences of a corner's path are what jitter is: an alternating offset of d on every other frame.
+    const jittered = (d: number): PlanarTrack => {
+      const t = track(60);
+      t.frames.forEach((f, k) => {
+        f.H = [1, 0, k % 2 ? d : 0, 0, 1, 0, 0, 0, 1];
+      });
+      t.tracking = { quad: [[100, 80], [300, 80], [300, 200], [100, 200]] } as PlanarTrack["tracking"];
+      return t;
+    };
+    const jitter = (d: number) => row(trackQuality(jittered(d)), "corner_jitter");
+    expect(jitter(0).verdict).toBe("pass");
+    const small = jitter(0.3);
+    expect(small.measured).toBeLessThan(1.5);
+    expect(small.verdict).toBe("pass");
+    const mid = jitter(2.5);
+    expect(mid.measured).toBeGreaterThan(1.5);
+    expect(mid.measured).toBeLessThanOrEqual(3);
+    expect(mid.verdict).toBe("warn");
+    expect(jitter(4.5).verdict).toBe("refuse");
+  });
+
+  it("the worst corner jump (path_check): more than 8 px at 1080 lines refuses, with no warn level", () => {
+    const withJump = (px: number, height = 1080) =>
+      track(40, { height, extra: { tracking: { path_check: { per_corner: { UL: { worst_jump_px: 1, worst_jump_frame: 3 }, UR: { worst_jump_px: px, worst_jump_frame: 25 } } } } as unknown as PlanarTrack["tracking"] } });
+    const jump = (px: number, height?: number) => row(trackQuality(withJump(px, height)), "path_jump");
+    expect(jump(8)).toMatchObject({ verdict: "pass", measured: 8, warn_limit: null });
+    expect(jump(8.01)).toMatchObject({ verdict: "refuse", refuse_limit: 8, from: 2.5, to: 2.5 });
+    expect(jump(12, 2160)).toMatchObject({ verdict: "pass", refuse_limit: 16 });
+  });
+});
+
+describe("the refusal and the check the gate gives", () => {
+  it("names the check, the value, the limit and the time, and lets the user decide", () => {
+    const q = trackQuality(track(200, { bad: range(7, 50) }));
+    const r = trackGateRefusal(q) as Record<string, any>;
+    expect(r).toMatchObject({ ok: false, code: "track_quality", outcome: "not_applied", applied: false, needs_user: true });
+    expect(r.gate).toMatchObject({ check: "longest_interpolated_run", measured: 0.7, limit: 0.5, unit: "s", measured_s: 0.7, limit_s: 0.5, from: 5, to: 5.6 });
+    expect(r.next_steps.join(" ")).toMatch(/allow_weak_track: true and user_instruction/);
+    expect(r.message).toMatch(/Nothing was written/);
+  });
+
+  it("picks the check furthest over its limit as the gate and lists the others", () => {
+    const q = trackQuality(track(100, { bad: [...range(6, 10), ...range(6, 40), ...range(6, 70)] }));
+    const r = trackGateRefusal(q) as Record<string, any>;
+    expect(r.gate.check).toBe("not_ok_share");
+    expect(r.also_over).toEqual([expect.objectContaining({ check: "longest_interpolated_run" })]);
+  });
+
+  it("is one track check in the picture: warn with the worst times, or pass", () => {
+    expect(trackPictureCheck(trackQuality(track(100)), false)).toMatchObject({ check: "track", verdict: "pass" });
+    const warn = trackPictureCheck(trackQuality(track(200, { bad: range(3, 50) })), false);
+    expect(warn).toMatchObject({ check: "track", verdict: "warn", worst_times: [5, 5.2] });
+    const accepted = trackPictureCheck(trackQuality(track(200, { bad: range(7, 50) })), true);
+    expect(accepted.verdict).toBe("warn");
+    expect(accepted.summary).toMatch(/user accepted this weak track/);
+  });
+});
+
+// ---------- the corner check over the whole shot ----------
+
+const frame = (time: number, max_px: number, source: CornerFrame["source"] = "edges"): CornerFrame => ({ time, source, max_px, per_corner: [max_px, 0, 0, 0], measured: [null, null, null, null] });
+
+describe("planCornerTimes", () => {
+  const times = (seconds: number, fps: number) => Array.from({ length: Math.round(seconds * fps) + 1 }, (_, k) => k / fps);
+  it("a 5 s shot: one frame per 0.5 s, 10 frames, the reference among them", () => {
+    const t = planCornerTimes({ times: times(5, 24), refTime: 2.3, everyS: 0.5 });
+    expect(t).toHaveLength(11);
+    expect(t[0]).toBe(0);
+    expect(t[t.length - 1]).toBeCloseTo(5, 6);
+    expect(t.some((x) => Math.abs(x - 2.3) < 1 / 24)).toBe(true);
+  });
+  it("a 20 s shot: capped at 24 frames (and the reference)", () => {
+    const t = planCornerTimes({ times: times(20, 24), refTime: 0, everyS: 0.5 });
+    expect(t.length).toBe(CORNER_FRAMES_MAX);
+    expect(t[t.length - 1]).toBeCloseTo(20, 6);
+  });
+  it("a short shot: at least 8 frames, never more than there are", () => {
+    expect(planCornerTimes({ times: times(1, 24), refTime: 0.5, everyS: 0.5 }).length).toBeGreaterThanOrEqual(CORNER_FRAMES_MIN);
+    expect(planCornerTimes({ times: [0, 0.1, 0.2], refTime: 0, everyS: 0.5 })).toEqual([0, 0.1, 0.2]);
+    expect(planCornerTimes({ times: [], refTime: 0, everyS: 0.5 })).toEqual([]);
+  });
+  it("check_every_s changes the count between the bounds", () => {
+    expect(planCornerTimes({ times: times(20, 24), refTime: 0, everyS: 2 }).length).toBe(10);
+    expect(planCornerTimes({ times: times(20, 24), refTime: 0, everyS: 10 }).length).toBe(CORNER_FRAMES_MIN);
+  });
+});
+
+describe("assessCorners: the 25% and 12 px rules", () => {
+  const frames = (n: number, over: number, px = 5): CornerFrame[] => Array.from({ length: n }, (_, k) => frame(k / 10, k < over ? px : 1));
+  it("passes when every judged frame is within 4 px (4 itself is within)", () => {
+    expect(assessCorners({ frames: frames(8, 0), unjudged: 0, unrendered: 0 }).verdict).toBe("pass");
+    expect(assessCorners({ frames: [frame(0, 4), frame(0.1, 4)], unjudged: 0, unrendered: 0 }).verdict).toBe("pass");
+  });
+  it("warns with some frames over 4 px and refuses over 25% of the judged frames", () => {
+    expect(assessCorners({ frames: frames(8, 1), unjudged: 0, unrendered: 0 }).verdict).toBe("warn");
+    expect(assessCorners({ frames: frames(8, 2), unjudged: 0, unrendered: 0 })).toMatchObject({ verdict: "warn" });
+    const three = assessCorners({ frames: frames(8, 3), unjudged: 0, unrendered: 0 });
+    expect(three).toMatchObject({ verdict: "refuse", reason: "share", judged: 8 });
+    expect(three.over).toHaveLength(3);
+  });
+  it("refuses a single frame over 12 px, not one at 12", () => {
+    expect(assessCorners({ frames: [...frames(20, 0), frame(2, 12)], unjudged: 0, unrendered: 0 }).verdict).toBe("warn");
+    expect(assessCorners({ frames: [...frames(20, 0), frame(2, 12.01)], unjudged: 0, unrendered: 0 })).toMatchObject({ verdict: "refuse", reason: "max_px" });
+  });
+  it("unjudged frames: more than half is not_verified, half is not", () => {
+    expect(assessCorners({ frames: frames(4, 0), unjudged: 4, unrendered: 0 }).verdict).toBe("pass");
+    expect(assessCorners({ frames: frames(4, 0), unjudged: 5, unrendered: 0 }).verdict).toBe("not_verified");
+    expect(assessCorners({ frames: [], unjudged: 6, unrendered: 0 }).verdict).toBe("not_verified");
+    // Nothing to check at all (every corner outside the comp) is not a pass either.
+    expect(assessCorners({ frames: [], unjudged: 0, unrendered: 0 }).verdict).toBe("not_verified");
+  });
+  it("frames the check could not render make it not_verified, but a refusal still refuses", () => {
+    expect(assessCorners({ frames: frames(8, 0), unjudged: 0, unrendered: 2 }).verdict).toBe("not_verified");
+    expect(assessCorners({ frames: frames(8, 4), unjudged: 0, unrendered: 2 }).verdict).toBe("refuse");
+  });
+  it("where the corners run with the surface's own lines, an edges frame is texture and does not count", () => {
+    const f = frames(8, 8, 9);
+    expect(assessCorners({ frames: f, unjudged: 0, unrendered: 0 }).verdict).toBe("refuse");
+    expect(assessCorners({ frames: f, unjudged: 0, unrendered: 0, linesAgree: true }).verdict).toBe("pass");
+    expect(assessCorners({ frames: f.map((x) => ({ ...x, source: "lines" as const })), unjudged: 0, unrendered: 0, linesAgree: true }).verdict).toBe("refuse");
+  });
+  it("a corner outside the comp is not checked", () => {
+    expect(cornersInsideComp([[0, 0], [320, 0], [320, 200], [0, 200]], 320, 200)).toBe(true);
+    expect(cornersInsideComp([[-0.5, 10], [100, 10], [100, 100], [10, 100]], 320, 200)).toBe(false);
+    expect(cornersInsideComp([[10, 10], [321, 10], [100, 100], [10, 100]], 320, 200)).toBe(false);
+  });
+});
+
+describe("the corners as a picture check", () => {
+  it("passes, warns with times, and is a warn (accepted) when the user accepted a refusal", () => {
+    const pass = assessCorners({ frames: [frame(0, 1), frame(0.5, 2)], unjudged: 1, unrendered: 0 });
+    expect(cornersPictureCheck(pass, { accepted: false, outside: 0 })).toMatchObject({ check: "corners", verdict: "pass" });
+    const warn = assessCorners({ frames: [frame(0, 1), frame(0.5, 6), frame(1, 1), frame(1.5, 1), frame(2, 1)], unjudged: 0, unrendered: 0 });
+    const w = cornersPictureCheck(warn, { accepted: false, outside: 2 });
+    expect(w).toMatchObject({ check: "corners", verdict: "warn", worst_times: [0.5] });
+    expect(w.summary).toMatch(/1 of 5 judged frames/);
+    expect(w.summary).toMatch(/2 frames skipped: a pinned corner lies outside the comp/);
+    const refuse = assessCorners({ frames: [frame(0, 9), frame(0.5, 9)], unjudged: 0, unrendered: 0 });
+    expect(cornersPictureCheck(refuse, { accepted: true, outside: 0 })).toMatchObject({ verdict: "warn" });
+    expect(cornersPictureCheck(refuse, { accepted: true, outside: 0 }).summary).toMatch(/user accepted these corners/);
+  });
+  it("not_verified: unjudged frames are not_measurable (listed, not counted), frames not rendered are", () => {
+    const unjudged = cornersPictureCheck(assessCorners({ frames: [], unjudged: 7, unrendered: 0 }), { accepted: false, outside: 0 });
+    expect(unjudged).toMatchObject({ verdict: "not_verified", not_measurable: true });
+    const cut = cornersPictureCheck(assessCorners({ frames: [frame(0, 1)], unjudged: 0, unrendered: 5 }), { accepted: false, outside: 0 });
+    expect(cut.verdict).toBe("not_verified");
+    expect(cut.not_measurable).toBeUndefined();
+    expect(cut.summary).toMatch(/5 of the frames to check were not rendered/);
+  });
+});
+
+// ---------- the corners tool: size and two rectangles ----------
+
+describe("cornersProblem", () => {
+  const quad = (s: number): Vec2[] => [[100, 100], [100 + s, 100], [100 + s, 100 + s], [100, 100 + s]];
+  it("accepts a convex quad of sensible size", () => {
+    expect(cornersProblem(quad(100), 320, 200)).toBeNull();
+  });
+  it("refuses a crossed or folded quad, a tiny one and one with a very short side", () => {
+    expect(cornersProblem([[100, 100], [200, 200], [200, 100], [100, 200]], 320, 200)).toMatch(/do not make a convex quad/);
+    expect(cornersProblem(quad(40), 3200, 2000)).toMatch(/under 0\.05% of the comp/);
+    expect(cornersProblem([[100, 100], [300, 100], [300, 105], [100, 105]], 1000, 500)).toMatch(/side of 5 px/);
+  });
+});
+
+describe("competingRectangles", () => {
+  const snap = (pts: Vec2[], method = "edge_intersection") => pts.map((p, i) => ({ index: i, guess: p, snapped: p, method, shift_px: 0, edge_strength: 10, competing_share: 0.5, line_share: 1, corner_score: 1, corner_agrees: true, template_std: 10, trackable: true, confidence: 0.8 })) as any[];
+  const outer: Vec2[] = [[80, 50], [240, 50], [240, 150], [80, 150]];
+  const inner: Vec2[] = [[90, 60], [230, 60], [230, 140], [90, 140]];
+  it("two rectangles: the inner one inside the outer, 3 or more corners apart", () => {
+    expect(competingRectangles(snap(outer), snap(inner), 1)).toMatchObject({ two: true });
+  });
+  it("one rectangle seen twice, an inner that is not inside, or corners found by response only: not two", () => {
+    expect(competingRectangles(snap(outer), snap(outer), 1).two).toBe(false);
+    expect(competingRectangles(snap(outer), snap(inner.map((p) => [p[0] + 40, p[1]] as Vec2)), 1).two).toBe(false);
+    expect(competingRectangles(snap(outer), snap(inner, "corner_response"), 1).two).toBe(false);
+    // Only one corner apart (a rounded corner): not two.
+    expect(competingRectangles(snap(outer), snap([[90, 60], [240, 50], [240, 150], [80, 150]]), 1).two).toBe(false);
+  });
+  it("measures the distance in comp px, whatever the image scale", () => {
+    // 8 image px apart at scale 4 is 2 comp px: under 3.
+    expect(competingRectangles(snap(outer), snap(outer.map((p, i) => [p[0] + (i % 2 ? -8 : 8), p[1] + (i < 2 ? 8 : -8)] as Vec2)), 4).two).toBe(false);
+  });
+});
