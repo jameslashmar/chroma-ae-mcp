@@ -848,7 +848,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
 
   async function writeRun(job: RunJob, args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const d = job.data;
-    const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string };
+    const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string; vram_peak_gb?: number | null };
     const helperObjs = Array.isArray(r.objects) ? r.objects : [];
     const layerObjs = [...d.objects, ...autoLayerObjects(d.auto)];
     const objects = layerObjs.map((o) => {
@@ -945,6 +945,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       model: r.model ?? d.model,
       model_chosen: d.modelChosenBy,
       device: r.device ?? null,
+      ...(typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}),
       frames: d.frames,
       range: [r4(d.f0 / d.fps), r4((d.f0 + d.frames - 1) / d.fps)],
       objects: outObjects,
@@ -974,9 +975,9 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
   /** A text run that ends without layers: the caller must choose, nothing was found, or nothing was kept. */
   function textOutcome(job: RunJob, t: TextRun): Record<string, unknown> {
     const d = job.data;
-    const r = job.result as WorkerMessage & { review_path?: string | null; timing?: Record<string, unknown>; device?: string };
+    const r = job.result as WorkerMessage & { review_path?: string | null; timing?: Record<string, unknown>; device?: string; vram_peak_gb?: number | null };
     const phrases = t.texts.map((x) => `"${x.text}"`).join(", ");
-    const base = { tool: TOOL, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
+    const base = { tool: TOOL, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, ...(typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}), frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
     if (t.outcome === "needs_choice") {
       const n = t.instances.filter((i) => i.kept).length;
       return {

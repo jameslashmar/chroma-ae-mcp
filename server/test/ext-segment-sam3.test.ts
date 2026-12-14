@@ -100,6 +100,7 @@ class FakeSam3Worker implements SegmentWorkerLike {
       ok: true,
       model: j.model,
       device: "cuda",
+      vram_peak_gb: 2.1,
       frames: n,
       objects,
       ...(text ? { instances, needs_choice: this.needsChoice, text: { found, kept: objects.length, model: "sam3" } } : {}),
@@ -292,6 +293,7 @@ describe("ae_segment with a text prompt", () => {
     const out = (await tool.handler(argsFor(p.aep, { prompts: [{ ...TEXT, select: { mode: "best" }, min_score: 0.5 }], max_instances: 4 }), ae.ctx)) as Out;
     expect(out).toMatchObject({ ok: true, state: "written", model: "sam3" });
     expect(out.model_chosen).toMatch(/SAM 3 is installed/);
+    expect(out.vram_peak_gb).toBe(2.1);
     const job = worker.calls[0];
     expect(job.model).toBe("sam3");
     expect(job.max_instances).toBe(4);
@@ -349,6 +351,7 @@ describe("ae_segment with a text prompt", () => {
     expect(out.message).toMatch(/mode: "best", n: 1/);
     expect(out.message).toMatch(/mode: "nearest", point/);
     expect(out.instances).toHaveLength(2);
+    expect(out.vram_peak_gb).toBe(2.1);
     expect(out.instances[0]).toMatchObject({ instance: 0, score: 0.93 });
     expect(out.review_path).toMatch(/review\.png$/);
     expect(ae.fns()).not.toContain("segmentApply");

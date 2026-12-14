@@ -96597,6 +96597,7 @@ function createSegmentTools(options = {}) {
       model: r.model ?? d.model,
       model_chosen: d.modelChosenBy,
       device: r.device ?? null,
+      ...typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {},
       frames: d.frames,
       range: [r416(d.f0 / d.fps), r416((d.f0 + d.frames - 1) / d.fps)],
       objects: outObjects,
@@ -96622,7 +96623,7 @@ function createSegmentTools(options = {}) {
     const d = job.data;
     const r = job.result;
     const phrases = t.texts.map((x) => `"${x.text}"`).join(", ");
-    const base = { tool: TOOL5, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
+    const base = { tool: TOOL5, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, ...typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}, frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
     if (t.outcome === "needs_choice") {
       const n = t.instances.filter((i) => i.kept).length;
       return {
