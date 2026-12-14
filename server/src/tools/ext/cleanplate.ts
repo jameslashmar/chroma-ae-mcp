@@ -864,7 +864,7 @@ export const AeCleanplateSetupSchema = z
       .enum(["full", "off"])
       .default("full")
       .describe("full (default): after the write, measure the patch layer over its whole in/out (leak, slip, pops, uncovered frames; the finishing checks are listed as pending_finish at setup) and put the verdict in `picture`. off: skip it; needs `user_instruction`."),
-    user_instruction: z.string().max(1000).optional().describe("The user's own words, required with picture_check 'off'."),
+    user_instruction: z.string().max(2000).optional().describe("The user's own words, required with picture_check 'off'."),
     expect: ExpectSchema,
   })
   .refine((v) => v.action !== "build" || v.plate !== undefined, { message: "build needs `plate`." })
@@ -1571,6 +1571,10 @@ function finishPicture(base: Record<string, unknown>, picture: PictureBlock, o: 
       }
     : {};
   const out = withPicture({ ...base, ...extra, needs_fix: nf.needs_fix, ...(nf.reason ? { needs_fix_reason: nf.reason } : {}) }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }));
+  // A reload re-reads the painted file; it is not an undo step, so the failed message must not promise one.
+  if (o.action === "reload" && out.ok === false) {
+    out.message = "The painted still was reloaded and stays in the project (a reload is not an undo step), but the picture check did not pass. Do not retry the reload as it is. Tell the user what report_to_user says, then repaint the still and reload again, or stop.";
+  }
   const part = proofImagePart(proof);
   return attachImages(out, part ? [part] : []);
 }
@@ -1578,14 +1582,21 @@ function finishPicture(base: Record<string, unknown>, picture: PictureBlock, o: 
 /** picture_check "off": the user's words are needed, and the result says the picture was not measured. */
 function pictureSkipped(base: Record<string, unknown>, o: { argsReason: NeedsFixReason | null; args: AeCleanplateSetupArgs }): Record<string, unknown> {
   const nf = needsFixFrom(o.argsReason, null);
-  return {
-    ...base,
-    needs_fix: nf.needs_fix,
-    ...(nf.reason ? { needs_fix_reason: nf.reason } : {}),
-    picture_check: "off",
-    accepted: acceptedEcho(["picture_check"], o.args as unknown as Record<string, unknown>),
-    report_to_user: "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch.",
+  const picture: PictureBlock = {
+    verdict: "warn",
+    checks: [{ check: "picture_check", verdict: "warn", summary: "The picture check was switched off on the user's instruction: no leak, slip or pop was measured on this patch, so this verdict is not a measurement." }],
   };
+  return withPicture(
+    {
+      ...base,
+      needs_fix: nf.needs_fix,
+      ...(nf.reason ? { needs_fix_reason: nf.reason } : {}),
+      picture_check: "off",
+      accepted: acceptedEcho(["picture_check"], o.args as unknown as Record<string, unknown>),
+    },
+    picture,
+    "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch."
+  );
 }
 
 async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promise<Record<string, unknown>> {

@@ -1126,7 +1126,9 @@ describe("ae_cleanplate_setup: the picture check", () => {
     expect(fns()).toEqual([]);
     const off: any = await run({ picture_check: "off", user_instruction: "skip the check, I will look myself", clean_frame: true });
     expect(off.ok).toBe(true);
-    expect(off.picture).toBeUndefined();
+    expect(off.picture.verdict).toBe("warn");
+    expect(off.picture.checks[0].check).toBe("picture_check");
+    expect(typeof off.report_to_user).toBe("string");
     expect(off.accepted).toEqual({ checks: ["picture_check"], user_instruction: "skip the check, I will look myself" });
     expect(patchCalls).toHaveLength(0);
     expect(off.needs_fix).toBe(false);
@@ -1178,6 +1180,7 @@ describe("ae_cleanplate_setup: the picture check", () => {
     patchAnswer = () => patchResult([["slip", "fail"]]);
     const bad = await reload({ footage_id: 55 }, { stack });
     expect(bad).toMatchObject({ ok: false, code: "picture_check_failed", needs_fix: true, needs_fix_reason: "picture_check", reloaded: true });
+    expect(bad.message).toMatch(/not an undo step/);
 
     patchCalls.length = 0;
     const lost = await reload({ footage_id: 55 }, {});

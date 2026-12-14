@@ -80829,19 +80829,29 @@ function finishPicture(base, picture, o) {
     fixes_in_order: ["Look at picture.proof_path and the failing checks.", "Fix the cause (a leak or slip: the mask, expansion or track; a gap in the range: the patch layer's in/out or the track), then run ae_patch_check on the patch layer again.", "Or undo the patch through the checkpoint in `undo`."]
   } : {};
   const out = withPicture({ ...base, ...extra2, needs_fix: nf.needs_fix, ...nf.reason ? { needs_fix_reason: nf.reason } : {} }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }));
+  if (o.action === "reload" && out.ok === false) {
+    out.message = "The painted still was reloaded and stays in the project (a reload is not an undo step), but the picture check did not pass. Do not retry the reload as it is. Tell the user what report_to_user says, then repaint the still and reload again, or stop.";
+  }
   const part2 = proofImagePart(proof);
   return attachImages(out, part2 ? [part2] : []);
 }
 function pictureSkipped(base, o) {
   const nf = needsFixFrom(o.argsReason, null);
-  return {
-    ...base,
-    needs_fix: nf.needs_fix,
-    ...nf.reason ? { needs_fix_reason: nf.reason } : {},
-    picture_check: "off",
-    accepted: acceptedEcho(["picture_check"], o.args),
-    report_to_user: "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch."
+  const picture = {
+    verdict: "warn",
+    checks: [{ check: "picture_check", verdict: "warn", summary: "The picture check was switched off on the user's instruction: no leak, slip or pop was measured on this patch, so this verdict is not a measurement." }]
   };
+  return withPicture(
+    {
+      ...base,
+      needs_fix: nf.needs_fix,
+      ...nf.reason ? { needs_fix_reason: nf.reason } : {},
+      picture_check: "off",
+      accepted: acceptedEcho(["picture_check"], o.args)
+    },
+    picture,
+    "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch."
+  );
 }
 async function setupBuild(ctx, args) {
   const toolName = "ae_cleanplate_setup";
@@ -81525,7 +81535,7 @@ var init_cleanplate = __esm({
       patch_comp_id: external_exports.number().int().optional().describe("reload: a patch precomp; the first still image (file footage with a still source) in it is reloaded. A freeze or clone patch holds the plate's movie, not a still, and is refused."),
       patch_layer: LayerSelectorSchema.optional().describe("reload: the patch layer in comp_id whose picture is checked after the reload. Default: the layer that shows `patch_comp_id`, or the one layer in the comp named '... PATCH f<frame>'."),
       picture_check: external_exports.enum(["full", "off"]).default("full").describe("full (default): after the write, measure the patch layer over its whole in/out (leak, slip, pops, uncovered frames; the finishing checks are listed as pending_finish at setup) and put the verdict in `picture`. off: skip it; needs `user_instruction`."),
-      user_instruction: external_exports.string().max(1e3).optional().describe("The user's own words, required with picture_check 'off'."),
+      user_instruction: external_exports.string().max(2e3).optional().describe("The user's own words, required with picture_check 'off'."),
       expect: ExpectSchema
     }).refine((v) => v.action !== "build" || v.plate !== void 0, { message: "build needs `plate`." }).refine((v) => v.action !== "build" || v.ref_time !== void 0, { message: "build needs `ref_time`." }).refine((v) => v.action !== "build" || [v.region, v.regions].filter((x) => x !== void 0).length === 1, { message: "build needs exactly one of `region` or `regions`." }).refine((v) => v.action !== "reload" || [v.footage_id, v.patch_comp_id].filter((x) => x !== void 0).length === 1, { message: "reload needs exactly one of `footage_id` or `patch_comp_id`." }).refine((v) => v.still_footage_id === void 0 || v.source === "still", { message: "still_footage_id belongs to source 'still'." }).refine((v) => v.source === "clone_offset" === (v.offset !== void 0) || v.action === "reload", { message: "offset is needed for source 'clone_offset' and belongs to it only." }).refine((v) => v.source !== "clone_offset" || v.offset === void 0 || v.offset.dx !== 0 || v.offset.dy !== 0 || v.offset.frames !== 0, { message: "offset moves nothing: give dx, dy or frames." });
     sanitize3 = (s) => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "plate";
