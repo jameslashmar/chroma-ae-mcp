@@ -10,7 +10,7 @@ import {
   type CepExtensionInfo,
   type ToolDefinition,
 } from "../common.js";
-import { aePidArgs, locateDialogsPs1Script, locateToolScript, parsePs1JsonOutput } from "./dialogs.js";
+import { aePidArgs, locateDialogsPs1Script, locateToolScript, ownAePid, parsePs1JsonOutput } from "./dialogs.js";
 
 export const CURATED_NATIVE_PANELS = [
   "Align",
@@ -157,7 +157,7 @@ async function captureMacMainWindow(outDir: string): Promise<Record<string, unkn
   // started just then fails with "could not create image from window" (seen once in a live smoke run).
   let lastError = "screencapture_failed";
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const found = await execText("osascript", ["-l", "JavaScript", script, "main"]);
+    const found = await execText("osascript", ["-l", "JavaScript", script, "main", ...(ownAePid() ? [String(ownAePid())] : [])]);
     if (!found.ok) return { ok: false, error: found.error ?? "osascript_exec_failed" };
     const info = parsePs1JsonOutput<{ ok: boolean; error?: string; can_record?: boolean; locked?: boolean; asleep?: boolean; window?: { window_id: number; onscreen: boolean } }>(found.stdout);
     if (info.locked === true || info.asleep === true) return { ok: false, error: "screen_locked_or_asleep" };

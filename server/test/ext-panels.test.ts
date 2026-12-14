@@ -1,6 +1,7 @@
 import * as os from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ToolContext } from "../src/tools/common.js";
+import { setOwnAePidSource } from "../src/tools/ext/dialogs.js";
 import { panelsTools, resetPanelsTestOverrides, setPanelsTestOverrides } from "../src/tools/ext/panels.js";
 
 const tool = (name: string) => panelsTools.find((t) => t.name === name)!;
@@ -38,7 +39,27 @@ describe("ext/panels", () => {
   });
 
   describe("ae_ui_screenshot", () => {
-    afterEach(() => resetPanelsTestOverrides());
+    afterEach(() => {
+      resetPanelsTestOverrides();
+      setOwnAePidSource(null);
+    });
+
+    it("Windows: passes -AePid exactly once when the AE process id is known", async () => {
+      setOwnAePidSource(() => 4242);
+      let seen: string[] = [];
+      setPanelsTestOverrides({
+        platform: "win32",
+        uiDir: os.tmpdir(),
+        ps1Runner: async (args: string[]) => {
+          seen = args;
+          return JSON.stringify({ ok: true, path: "C:/ui/ae_main_1.png", width: 1, height: 1 });
+        },
+      });
+      await tool("ae_ui_screenshot").handler({}, baseCtx);
+      expect(seen.filter((a) => a === "-AePid")).toHaveLength(1);
+      expect(seen[seen.indexOf("-AePid") + 1]).toBe("4242");
+      expect(seen.slice(0, 2)).toEqual(["-Mode", "screenshot-main"]);
+    });
 
     it("asks for the window to be restored when AE is minimized, instead of returning a title-bar stub", async () => {
       setPanelsTestOverrides({

@@ -319,6 +319,36 @@ export function getCurrentInFlightOp(): string | null {
 }
 
 /**
+ * The After Effects process of this service (serviceInfo().instance.ae_pid). Every popup call is scoped to it, so a
+ * second After Effects on the machine is never listed, watched or answered. Unknown (null): as before, every AfterFX.
+ */
+let aePidSource: () => number | null = () => null;
+
+export function setOwnAePidSource(fn: (() => number | null) | null): void {
+  aePidSource = fn ?? (() => null);
+}
+
+/** The pid from a serviceInfo() answer, or null. */
+export function aePidOf(info: Record<string, unknown> | undefined): number | null {
+  const inst = info && typeof info === "object" ? (info.instance as { ae_pid?: unknown } | undefined) : undefined;
+  return inst && typeof inst.ae_pid === "number" && inst.ae_pid > 0 ? inst.ae_pid : null;
+}
+
+export function ownAePid(): number | null {
+  try {
+    const v = aePidSource();
+    return typeof v === "number" && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** ["-AePid", "<pid>"] when this service's After Effects is known, else nothing. */
+export function aePidArgs(pid: number | null = ownAePid()): string[] {
+  return pid ? ["-AePid", String(pid)] : [];
+}
+
+/**
  * Test helper to configure runtime overrides (platform, runner, directory, clock).
  */
 export function setDialogsTestOverrides(
@@ -334,15 +364,16 @@ export function resetDialogsState(): void {
   inFlightOps.length = 0;
   seenDialogs.clear();
   runtimeOverrides = {};
-  ownAePid = null;
+  aePidSource = () => null;
 }
 
-/** The After Effects this service belongs to (several can run on one machine: a fleet). Null: not known, every AfterFX is watched. */
-let ownAePid: number | null = null;
-
-/** Scopes popup reading and answering to one After Effects process; null or a non-positive number: not known (today's behaviour). */
+/**
+ * Scopes popup reading and answering to one After Effects process (a fixed pid); null or a non-positive number: not
+ * known (today's behaviour). The service normally feeds the pid through setOwnAePidSource instead.
+ */
 export function setDialogsAePid(pid: number | null | undefined): void {
-  ownAePid = typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+  const fixed = typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+  aePidSource = fixed === null ? () => null : () => fixed;
 }
 
 /**
@@ -351,20 +382,15 @@ export function setDialogsAePid(pid: number | null | undefined): void {
  * person's own After Effects and the other instances, and could press their buttons.
  */
 export function dialogsUnscopedInFleet(): boolean {
-  return ownAePid === null && instanceId() !== null;
+  return ownAePid() === null && instanceId() !== null;
 }
 
 export const UNSCOPED_IN_FLEET =
   "This is a hidden instance of a Chroma AE fleet that does not know its own After Effects process, so it does not read or answer popups " +
   "(a look without it would find the user's own After Effects and the other instances). If a popup seems to block it, a restart of this instance (ae_fleet, action restart) is the way out, but it needs force: true, it loses any unsaved work in this After Effects, and it is the user's decision: ask them first.";
 
-/** `-AePid <pid>` for ae-dialogs.ps1 when the After Effects is known, else nothing. */
-export function aePidArgs(pid: number | null = ownAePid): string[] {
-  return pid !== null && pid > 0 ? ["-AePid", String(pid)] : [];
-}
-
 /** The arguments of the long-running `ae-dialogs.ps1 -Mode watch`. */
-export function watchSpawnArgs(scriptPath: string, parentPid: number, intervalMs: number, aePid: number | null = ownAePid): string[] {
+export function watchSpawnArgs(scriptPath: string, parentPid: number, intervalMs: number, aePid: number | null = ownAePid()): string[] {
   return ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Mode", "watch", "-ParentPid", String(parentPid), "-IntervalMs", String(intervalMs), ...aePidArgs(aePid)];
 }
 
@@ -1041,8 +1067,11 @@ async function listDialogsInternal(opts: {
     };
   }
 
+  // Before any look at all (any platform): an unscoped fleet instance never reads another After Effects' popups.
+  if (dialogsUnscopedInFleet()) return { ok: false, error: "fleet_instance_unscoped", message: UNSCOPED_IN_FLEET };
+
   if (currentPlatform() === "darwin") {
-    const macParsed = parsePs1JsonOutput<Ps1ListOutput>(await runMacScript(["list"]));
+    const macParsed = parsePs1JsonOutput<Ps1ListOutput>(await runMacScript(["list", ...(ownAePid() ? [String(ownAePid())] : [])]));
     if (!macParsed.ok) {
       return { ok: false, error: macParsed.error || "dialog_list_failed" };
     }
@@ -1053,7 +1082,6 @@ async function listDialogsInternal(opts: {
     };
   }
 
-  if (dialogsUnscopedInFleet()) return { ok: false, error: "fleet_instance_unscoped", message: UNSCOPED_IN_FLEET };
   const psArgs = ["-Mode", "list", ...aePidArgs()];
   if (opts.screenshots) {
     const dir = defaultDialogsDir();
@@ -1432,14 +1460,15 @@ export async function respondToDialog(args: z.infer<typeof AeDialogRespondSchema
   }
   let parsed: Ps1RespondOutput | Record<string, unknown>;
   let shown: EnrichedDialog | null = null;
+  // Before any press (any platform): an unscoped fleet instance never presses another After Effects' buttons.
+  if (dialogsUnscopedInFleet()) {
+    return { ok: false, error: "fleet_instance_unscoped", message: `"${args.button}" was NOT pressed: ${UNSCOPED_IN_FLEET}`, handle: args.handle, button: args.button };
+  }
   if (currentPlatform() === "darwin") {
     // The title and the start of the text guard against another window having taken this index.
-    const rawStdout = await runMacScript(["respond", String(args.handle), args.button, args.check ?? "", meta?.title ?? "", (meta?.text ?? "").slice(0, 200)]);
+    const rawStdout = await runMacScript(["respond", String(args.handle), args.button, args.check ?? "", meta?.title ?? "", (meta?.text ?? "").slice(0, 200), ...(ownAePid() ? [String(ownAePid())] : [])]);
     parsed = parsePs1JsonOutput<Ps1RespondOutput>(rawStdout);
   } else {
-    if (dialogsUnscopedInFleet()) {
-      return { ok: false, error: "fleet_instance_unscoped", message: `"${args.button}" was NOT pressed: ${UNSCOPED_IN_FLEET}`, handle: args.handle, button: args.button };
-    }
     const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button, ...aePidArgs()];
     let early: Record<string, unknown> | null = null;
     const refuse = (error: string, message: string, extra: Record<string, unknown> = {}) => {

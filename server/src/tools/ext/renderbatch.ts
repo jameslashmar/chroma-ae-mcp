@@ -42,7 +42,8 @@ import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
 import { QueueWaitError } from "../../queue.js";
-import { AGENT_SAFETY_GUIDANCE, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
+import { AGENT_SAFETY_GUIDANCE, ExpectSchema, runtimeDirOf, type ToolContext, type ToolDefinition } from "../common.js";
+import { foreignJobNote, foreignJobState, otherFolders, readJsonCached } from "../../instances.js";
 import { verifyTargetGuard } from "../mutate.js";
 import {
   AllowManyCepExtensionsSchema,
@@ -58,8 +59,10 @@ import {
   parseAerenderProgress,
   readLogTail,
   resolveAerenderPath,
+  runningAerenderJobs,
   selectRqItem,
   type AerenderJobRecord,
+  type BackgroundRender,
   type AerenderJobRegistry,
   type RqItemRead,
   type SpawnLike,
@@ -1109,9 +1112,28 @@ function refreshRunning(item: BatchItem, job: AerenderJobRecord, now: number, st
   if (!item.stalled) item.stall_noted = false;
 }
 
+/** Every runner that has driven a batch in this process (normally one), for runningBackgroundRenders. */
+const liveRunners = new Set<BatchRunner>();
+
+/**
+ * The background renders of this server for its /health (backgroundRenders): the aerender jobs, plus each render batch
+ * it drives that has no aerender running at this moment. A batch starts its next item on its next tick (every 5 s,
+ * after a free-space check), so between two items no job runs although the batch has not finished, and a fleet must
+ * not restart or stop the instance then. A batch shows here until its runner has seen the last item end.
+ */
+export function runningBackgroundRenders(): BackgroundRender[] {
+  const out: BackgroundRender[] = runningAerenderJobs();
+  for (const r of liveRunners) {
+    for (const b of r.betweenItems()) out.push({ job_id: null, batch_id: b.batch_id, launched_by: "ae_render_batch", phase: "between_items" });
+  }
+  return out;
+}
+
 export class BatchRunner {
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly busy = new Set<string>();
+  /** Batches this runner was asked to drive (begin) and has not yet seen leave "running". */
+  private readonly driven = new Set<string>();
 
   constructor(
     private readonly store: BatchStore,
@@ -1123,8 +1145,25 @@ export class BatchRunner {
     return this.timers.has(id) || this.busy.has(id);
   }
 
+  /**
+   * The batches this process drives that are still running but have no aerender job running right now: between two
+   * items, starting the next one, waiting for a slot, or about to see that the last one ended.
+   */
+  betweenItems(): BatchRecord[] {
+    const out: BatchRecord[] = [];
+    for (const id of this.driven) {
+      const b = this.store.get(id);
+      if (!b || b.state !== "running") continue;
+      const rendering = b.items.some((i) => typeof i.job_id === "string" && this.deps.registry.get(i.job_id)?.state === "running");
+      if (!rendering) out.push(b);
+    }
+    return out;
+  }
+
   /** Marks the batch as driven by this process, ticks once now, and keeps ticking. */
   async begin(id: string): Promise<BatchRecord | undefined> {
+    liveRunners.add(this);
+    this.driven.add(id);
     if (this.opts.autoTick && !this.timers.has(id)) {
       const t = setInterval(() => {
         this.tick(id).catch(() => {});
@@ -1139,6 +1178,7 @@ export class BatchRunner {
     const t = this.timers.get(id);
     if (t) clearInterval(t);
     this.timers.delete(id);
+    this.driven.delete(id);
   }
 
   async tick(id: string): Promise<BatchRecord | undefined> {
@@ -1479,6 +1519,46 @@ export class BatchRunner {
 /** The frame count a sequence item must reach: only when -s/-e fixed the range (for 'template' the count is a guess). */
 function expectedFrames(item: BatchItem): number | null {
   return item.start_frame !== undefined && isSequencePath(item.output_path) ? item.frames : null;
+}
+
+/** A batch another service keeps (renders/batches/<id>/batch.json of its folder), read-only. */
+export function foreignBatch(ctx: ToolContext | undefined, batchId: string): { batch: BatchRecord; port: number | null; live: boolean } | null {
+  if (!ctx || !BATCH_ID_RE.test(batchId)) return null;
+  for (const f of otherFolders(ctx.peers, runtimeDirOf(ctx))) {
+    const b = readJsonCached<BatchRecord>(path.join(f.dir, "renders", "batches", batchId, "batch.json"));
+    if (b && b.batch_id === batchId && Array.isArray(b.items)) return { batch: b, port: f.port, live: f.live };
+  }
+  return null;
+}
+
+function foreignBatchView(f: { batch: BatchRecord; port: number | null; live: boolean }) {
+  const b = f.batch;
+  const st = foreignJobState(b.state, f.live);
+  return {
+    ok: true,
+    read_only: true,
+    batch_id: b.batch_id,
+    state: st.state,
+    ...(st.last_saved_state ? { last_saved_state: st.last_saved_state } : {}),
+    created_at: b.created_at,
+    finished_at: b.finished_at,
+    project_path: b.project_path,
+    output_dir: b.output_dir,
+    counts: countStates(b.items),
+    items: b.items.slice(0, MAX_ITEMS).map(itemView),
+    belongs_to: { port: f.port, project_path: b.project_path, service_running: f.live },
+    note: foreignJobNote(f.port, b.project_path, st.gone, "batch"),
+  };
+}
+
+function foreignBatchRefusal(f: { batch: BatchRecord; port: number | null; live: boolean }, action: string) {
+  return {
+    ok: false,
+    error: "belongs_to_other_service",
+    applied: false,
+    belongs_to: { port: f.port, project_path: f.batch.project_path, service_running: f.live },
+    message: `Not ${action}: batch ${f.batch.batch_id} belongs to the After Effects served on port ${f.port ?? "unknown"} (project ${f.batch.project_path}). Use the tools of that service; this one does not change it.`,
+  };
 }
 
 // ---------- views ----------
@@ -1896,13 +1976,17 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         "State of a render batch: per-item state, percent, output size and error, counts, an ETA (running items' progress plus seconds-per-frame of the finished ones), stall warnings, notices, and whether this server is still driving the batch (runner_active; false after a panel restart: call ae_render_batch_resume). " +
         "Without batch_id it lists recent batches. Read-only: nothing is started, cancelled or changed.",
       schema: AeRenderBatchStatusSchema,
-      handler: async (args: AeRenderBatchStatusArgs) => {
+      handler: async (args: AeRenderBatchStatusArgs, ctx?: ToolContext) => {
         const store = getStore();
         if (!args.batch_id) {
           return { ok: true, batches: store.list(20).map(batchSummary) };
         }
         const stored = store.get(args.batch_id);
-        if (!stored) return { ok: false, error: "not_found", message: `No render batch "${args.batch_id}".` };
+        if (!stored) {
+          const other = foreignBatch(ctx, args.batch_id);
+          if (other) return foreignBatchView(other);
+          return { ok: false, error: "not_found", message: `No render batch "${args.batch_id}".` };
+        }
         const t = now();
         // A copy: refreshing progress for the view must not touch the stored record.
         const b = JSON.parse(JSON.stringify(stored)) as BatchRecord;
@@ -1968,7 +2052,11 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         const opId = ctx.bridge.newOpId();
         const store = getStore();
         const batch = store.get(args.batch_id);
-        if (!batch) return { ok: false, error: "not_found", applied: false, message: `No render batch "${args.batch_id}".` };
+        if (!batch) {
+          const other = foreignBatch(ctx, args.batch_id);
+          if (other) return foreignBatchRefusal(other, "resumed");
+          return { ok: false, error: "not_found", applied: false, message: `No render batch "${args.batch_id}".` };
+        }
         try {
           await ctx.queue.run("ae_render_batch_resume", async () => {
             ctx.quarantine.assertClear();
@@ -2036,10 +2124,14 @@ export function createRenderbatch(options: RenderbatchOptions = {}) {
         "Cancel a render batch: terminates its running aerender processes (those items become cancelled) and ends the batch; an item whose process cannot be identified is not killed and stays running (see notices; resume refuses until it is gone); renders already finished are kept and ae_render_batch_resume can pick the rest up later. Does not change the After Effects project. " +
         AGENT_SAFETY_GUIDANCE,
       schema: AeRenderBatchCancelSchema,
-      handler: async (args: AeRenderBatchCancelArgs) => {
+      handler: async (args: AeRenderBatchCancelArgs, ctx?: ToolContext) => {
         const store = getStore();
         const b = store.get(args.batch_id);
-        if (!b) return { ok: false, error: "not_found", message: `No render batch "${args.batch_id}".` };
+        if (!b) {
+          const other = foreignBatch(ctx, args.batch_id);
+          if (other) return { ...foreignBatchRefusal(other, "cancelled"), cancelled: false };
+          return { ok: false, error: "not_found", message: `No render batch "${args.batch_id}".` };
+        }
         if (b.state !== "running") return { ok: true, batch_id: b.batch_id, state: b.state, already_finished: true, counts: countStates(b.items) };
         getRunner().cancel(b);
         const unconfirmed = b.items.filter((i) => i.state === "running").map((i) => ({ index: i.index, job_id: i.job_id }));

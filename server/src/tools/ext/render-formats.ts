@@ -69,7 +69,10 @@ export function rememberCatalog(cat: FormatCatalog, dataDir?: string): void {
     }
     all[cat.ae_version] = cat;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(all, null, 1), "utf8");
+    // Written whole and renamed in: another service reading the shared file never sees half of it.
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 1), "utf8");
+    fs.renameSync(tmp, file);
   } catch {
     // The memory copy still serves this session.
   }

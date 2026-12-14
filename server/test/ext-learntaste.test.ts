@@ -21,7 +21,9 @@ import {
   emptyLedger,
   hasOvershoot,
   learntasteTools,
+  ledgerPath,
   loadLedger,
+  saveLedger,
   marginShare,
   median,
   recordEvidence,
@@ -601,6 +603,58 @@ describe("ae_taste_baseline / ae_learn_taste / ae_taste_rules", () => {
     const second: any = await tool("ae_taste_baseline").handler(AeTasteBaselineSchema.parse({ comp_id: comp.id }), ctx);
     expect(second.baseline_id).not.toBe(first.baseline_id);
     expect(loadLedger(second.ledger_path).baselines).toHaveLength(1);
+  });
+
+  it("a review keeps what another service saved to the ledger while the comp was being read", async () => {
+    const { A, comp, project } = scene();
+    const titles = ["One", "Two", "Three"].map((n) => animatedTitle(A, comp, n, [500, 300]));
+    const { ctx } = flow(project, A);
+    const base: any = await tool("ae_taste_baseline").handler(AeTasteBaselineSchema.parse({ comp_id: comp.id }), ctx);
+    for (const t of titles) t.outPoint = 3;
+    // Another service saves a baseline of its own while this review waits for After Effects (the second read).
+    const file = ledgerPath(ctx);
+    const orig = (A as any).learntasteRead;
+    let reads = 0;
+    (A as any).learntasteRead = (a: unknown) => {
+      const r = orig(a);
+      if (++reads === 2) {
+        const theirs = loadLedger(file);
+        theirs.baselines.push({ ...theirs.baselines[0], id: "base_theirs", key: "c:/other.aep|9" });
+        saveLedger(file, theirs);
+      }
+      return r;
+    };
+    const out: any = await tool("ae_learn_taste").handler(AeLearnTasteSchema.parse({ comp_id: comp.id }), ctx);
+    expect(out).toMatchObject({ ok: true, recorded: true });
+    const after = loadLedger(file);
+    expect(after.baselines.map((b) => b.id).sort()).toEqual([base.baseline_id, "base_theirs"].sort());
+    expect(after.baselines.find((b) => b.id === base.baseline_id)?.reviewed_at).toBeTruthy();
+    expect(Object.keys(after.evidence).length).toBeGreaterThan(0);
+  });
+
+  it("a review whose baseline another service replaced meanwhile records nothing", async () => {
+    const { A, comp, project } = scene();
+    const titles = ["One", "Two"].map((n) => animatedTitle(A, comp, n, [500, 300]));
+    const { ctx } = flow(project, A);
+    await tool("ae_taste_baseline").handler(AeTasteBaselineSchema.parse({ comp_id: comp.id }), ctx);
+    for (const t of titles) t.outPoint = 3;
+    const file = ledgerPath(ctx);
+    const orig = (A as any).learntasteRead;
+    let reads = 0;
+    (A as any).learntasteRead = (a: unknown) => {
+      const r = orig(a);
+      if (++reads === 2) {
+        const theirs = loadLedger(file);
+        theirs.baselines = theirs.baselines.map((b) => ({ ...b, id: "base_replaced" }));
+        saveLedger(file, theirs);
+      }
+      return r;
+    };
+    const out: any = await tool("ae_learn_taste").handler(AeLearnTasteSchema.parse({ comp_id: comp.id }), ctx);
+    expect(out).toMatchObject({ ok: false, error: "baseline_changed" });
+    const after = loadLedger(file);
+    expect(after.baselines.map((b) => b.id)).toEqual(["base_replaced"]);
+    expect(after.evidence).toEqual({});
   });
 
   it("ae_taste_rules says so when the server has no settings store", async () => {

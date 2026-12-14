@@ -41,7 +41,16 @@ The fleet runs in the foreground. It prints when each instance is ready, about 1
 
 Either way, the fleet stops every After Effects it started, with their CEP engines, and nothing else. If the fleet itself is ended (from Task Manager, say), Windows ends the After Effects it started too.
 
-Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
+aerender often exits and leaves its render engine (`AfterFX.com`, about 3 GB) running idle. The hidden After Effects ends that engine 10 s later, but a stop or a restart within those 10 s would leave it running: its aerender has gone, so it is no longer part of the After Effects being stopped. So whenever a hidden After Effects exits (a stop, `ae_fleet` `restart` or a crash), the fleet ends the engines that its aerender jobs left. An engine counts only when all of these hold:
+
+- its parent was the aerender of one of that instance's jobs, and that aerender is no longer running;
+- the job started while that After Effects ran;
+- the engine's command line names the job's project;
+- the engine started after the job did.
+
+A stop waits for this before the fleet exits; the console says which engine it ended. After a crash, aerender can go on rendering with no After Effects behind it. The fleet then looks again every 30 s and ends that engine once aerender finishes, and a stop takes one last look. When that After Effects exited, the fleet also removes the instance's `aerender-mirror` folder, which its service could not remove because it was ended first. It does so after the engine sweep, never while an aerender job of that instance is still running or a newer After Effects runs on the same port, and a stop waits for it; a folder that cannot be removed is named in one console line. A fleet ended from Task Manager cannot do any of this.
+
+Before Ctrl+C and `--stop` stop anything, the fleet asks each hidden After Effects whether a render is running (a render queue render, or an aerender job started by `ae_aerender_start` or a render batch, including the seconds between two items of a batch and a job started before the panel's service last reloaded) and whether its project has unsaved changes (the same `ae_status` read an agent would do).
 
 - `--stop` lists the instances that are rendering, have unsaved changes, or could not answer, and stops nothing. `--stop --force` stops them anyway: the render and the unsaved work are lost.
 - Ctrl+C with such instances prints which ones and does not stop. Press Ctrl+C again within 10 s to stop them anyway. Ctrl+C with nothing rendering and nothing unsaved stops at once.
@@ -82,7 +91,7 @@ The fleet adds `ae_fleet` to the tool list. It has three actions.
 - `list` takes a fresh look at every ready instance first (an instance that does not answer in time shows its last known state), then shows: port, pid, After Effects version, whether it is busy, whether a render is running (`rendering`), how many sessions it has, and which one is yours. It shows `shared: true` for a session named only by its client name. It also warns about an instance that does not read popups (`popups_read: false`): restart that instance to get them back.
 - `use` with `port` moves this session to another instance. The other instance has a different project, so ids from before mean nothing there.
 - `restart` with `port` (default: your own instance) restarts a stuck instance and answers once the new one is ready, about 13 s. Before it kills anything it takes a fresh look at the instance, and without `force: true` it refuses with:
-  - `rendering`: a render queue render or an aerender job is running. A restart ends it and loses its output.
+  - `rendering`: a render queue render or an aerender job is running, or a render batch is between two items. A restart ends it and loses its output.
   - `busy`: a call is running, or the instance did not answer `/health` just now.
   - `unsaved_changes`: the project has unsaved changes (the reply names it), or the instance could not say within a few seconds.
   - `in_use`: another session uses that instance (see Sessions for who counts).
@@ -117,6 +126,7 @@ A hidden After Effects showed no popups at all in tests (After Effects 26.3). Ev
 
 - `fleet.json` in the data folder (`%LOCALAPPDATA%\chroma-ae-mcp`) lists the ports, pids, states, whether each instance is rendering and whether it reads popups while the fleet runs, with the fleet's own pid, process start time and random id. It never holds the token. The fleet removes it on exit.
 - Each hidden After Effects keeps its own runtime files in `%LOCALAPPDATA%\chroma-ae-mcp\instances\<port>\`: `service.log`, `owner.json`, `quarantine.json`, session state and render job records.
+- An instance never takes another port: if the `next_free_port` option is on in `config.json`, it is ignored in an instance, which keeps retrying the port it was given. Instances are not siblings of your own After Effects either: the services of a person's After Effects (the base port and `ports\<port>\`) never look in `instances\`, and an instance looks in no other folder.
 - The token, settings, saved skills and other user content stay shared.
 - Watching a folder for new assets (`ae_import_assets` with watch) is kept per instance. It is never written to the shared settings.
 - The segmentation runtime is shared. Install or remove it from your own After Effects, not from a fleet instance. See [SEGMENTATION.md](SEGMENTATION.md).

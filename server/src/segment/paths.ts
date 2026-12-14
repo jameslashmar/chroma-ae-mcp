@@ -243,9 +243,11 @@ export function sweepJobFrames(
 
 /**
  * Keeps the newest `keep` job folders (their stats.json and review.png) and deletes the rest, never `except`; frames
- * left over in the kept ones go too (sweepJobFrames). Only folders named like our job ids are touched.
+ * left over in the kept ones go too (sweepJobFrames). A folder changed less than `staleMs` ago may belong to a run
+ * another service is doing now: it is spared, but still counts towards `keep` (not in a fleet instance, whose jobs
+ * folder is its own). Only folders named like our job ids are touched.
  */
-export function pruneJobs(root: string, keep: number, except: string[] = [], staleMs: number = STALE_FRAMES_MS): string[] {
+export function pruneJobs(root: string, keep: number, except: string[] = [], staleMs: number = STALE_FRAMES_MS, now: number = Date.now()): string[] {
   const dir = jobsDir(root);
   const removed: string[] = [];
   try {
@@ -255,12 +257,35 @@ export function pruneJobs(root: string, keep: number, except: string[] = [], sta
       .map((e) => ({ name: e.name, t: fs.statSync(path.join(dir, e.name)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     for (const old of entries.slice(keep)) {
+      // A fleet instance has its own jobs folder (jobsDir, inst-<id>): nobody else runs in it, so nothing is spared.
+      if (instanceId() === null && now - newestChange(path.join(dir, old.name), old.t) < staleMs) continue;
       fs.rmSync(path.join(dir, old.name), { recursive: true, force: true });
       removed.push(old.name);
     }
   } catch {
     // housekeeping only
   }
-  sweepJobFrames(root, except, staleMs);
+  sweepJobFrames(root, except, staleMs, now);
   return removed;
+}
+
+/** The newest mtime of a job folder, its files, its frames/ and the frames in it (a run writes there without touching the folder). */
+function newestChange(folder: string, own: number): number {
+  let newest = own;
+  const look = (p: string) => {
+    try {
+      newest = Math.max(newest, fs.lstatSync(p).mtimeMs);
+    } catch {
+      // gone meanwhile
+    }
+  };
+  for (const dir of [folder, path.join(folder, "frames")]) {
+    look(dir);
+    try {
+      for (const n of fs.readdirSync(dir)) look(path.join(dir, n));
+    } catch {
+      // missing or unreadable: what was seen stands
+    }
+  }
+  return newest;
 }

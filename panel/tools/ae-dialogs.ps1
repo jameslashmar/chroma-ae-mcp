@@ -308,8 +308,11 @@ function Add-ButtonBandOcr($Ocr, [string]$PngPath, [int]$Height) {
             if ($ParentPid -gt 0 -and $null -eq (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { exit 0 }
             if (((Get-Date) - $pidCheckedAt).TotalSeconds -ge 5) {
                 if ($AePid -gt 0) {
-                    # A fleet instance: only this service's own After Effects.
+                    # Only this After Effects (a fleet instance, or a second After Effects of a person); when it is gone
+                    # or is not AfterFX, nothing is watched (never another process).
                     $aePids = @($AePid)
+                    $aeLive = Get-Process -Id $AePid -ErrorAction SilentlyContinue
+                    if ($null -eq $aeLive -or $aeLive.ProcessName -ne "AfterFX") { $aePids = @() }
                 } else {
                     $aePids = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
                 }
@@ -341,7 +344,9 @@ function Add-ButtonBandOcr($Ocr, [string]$PngPath, [int]$Height) {
     if ($Mode -eq "list") {
         $targetPids = @()
         if ($AePid -gt 0) {
-            $targetPids = @($AePid)
+            # A pid that is gone (or is not After Effects) is "not running", never a fall back to another process.
+            $aeProc = Get-Process -Id $AePid -ErrorAction SilentlyContinue
+            if ($null -ne $aeProc -and $aeProc.ProcessName -eq "AfterFX") { $targetPids = @($AePid) }
         } else {
             $procs = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue)
             foreach ($p in $procs) {
@@ -720,10 +725,15 @@ public class ChromaPost {
             Write-JsonOut @{ ok = $false; error = "dialog_gone" }
             exit 0
         }
-
+        # With -AePid the window must belong to that After Effects, never another one: it is the window's own
+        # process or the process of its owner window, as list (GetProcessTopWindows) finds them. The pid must
+        # still be a running AfterFX; it never falls back to another process.
         if ($AePid -gt 0) {
-            # Several After Effects on this machine (a fleet): only a window of this service's own one is answered.
-            # As list finds them (GetProcessTopWindows): the window's own process, or the process of its owner window.
+            $aeProc = Get-Process -Id $AePid -ErrorAction SilentlyContinue
+            if ($null -eq $aeProc -or $aeProc.ProcessName -ne "AfterFX") {
+                Write-JsonOut @{ ok = $false; error = "ae_not_running" }
+                exit 0
+            }
             [uint32]$winPid = 0
             $null = [ChromaWin32]::GetWindowThreadProcessId($hwndPtr, [ref]$winPid)
             [uint32]$ownerWinPid = 0
@@ -963,7 +973,8 @@ public class ChromaPost {
     if ($Mode -eq "screenshot-main") {
         $targetPids = @()
         if ($AePid -gt 0) {
-            $targetPids = @($AePid)
+            $aeProc = Get-Process -Id $AePid -ErrorAction SilentlyContinue
+            if ($null -ne $aeProc -and $aeProc.ProcessName -eq "AfterFX") { $targetPids = @($AePid) }
         } else {
             $procs = @(Get-Process -Name "AfterFX" -ErrorAction SilentlyContinue)
             foreach ($p in $procs) {

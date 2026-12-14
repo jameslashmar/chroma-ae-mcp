@@ -2,8 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { AskStore } from "./asks.js";
 import { AssetWatcher } from "./tools/ext/assets.js";
 import { writeDiagnostics } from "./tools/ext/diagnostics.js";
-import { describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, setDialogsAePid, startDialogWatch } from "./tools/ext/dialogs.js";
-import { isHeadless } from "./instance.js";
+import { aePidOf, describeBlockingDialogs, listDialogsForWatcher, markShown, respondToDialog, setOwnAePidSource, startDialogWatch } from "./tools/ext/dialogs.js";
+import { instanceId, isHeadless } from "./instance.js";
 import { clientRequestChannel } from "./call-context.js";
 import {
   classifyRequest,
@@ -20,28 +20,38 @@ import * as path from "node:path";
 import { handleRpc, type JsonRpcResponse } from "./mcp-rpc.js";
 import { CLIENT_HEADER, parseToolset, TOOLSET_HEADER } from "./toolsets.js";
 import { PanelHost, type PanelEvalScriptFn } from "./panel-host.js";
-import { defaultDataDir, QuarantineStore } from "./quarantine.js";
+import type { PeersFn } from "./instances.js";
+import { adoptStoppedQuarantine, defaultDataDir, QuarantineStore } from "./quarantine.js";
 import { SingleWriterQueue } from "./queue.js";
 import { renderGate, renderGateMessage, type RenderGateInfo } from "./render-gate.js";
 import { shutdownSegment } from "./segment/worker.js";
-import { teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
+import { configureAerenderStore, getDefaultAerenderRegistry, peerJobsReader, removeIdleAerenderMirror, teardownAerenderMirrorIfIdle } from "./tools/ext/aerender.js";
+import { otherFolders } from "./instances.js";
 import { SettingsStore } from "./settings.js";
-import { runningAerenderJobs } from "./tools/ext/aerender.js";
+import type { BackgroundRender } from "./tools/ext/aerender.js";
+import { runningBackgroundRenders } from "./tools/ext/renderbatch.js";
 import { installSessionBridgeHook, installSessionTracking } from "./tools/ext/session.js";
 import type { CepBridge, ToolContext } from "./tools/common.js";
 
-export { handleRpc, PanelHost, type JsonRpcResponse, type PanelEvalScriptFn };
+export { handleRpc, PanelHost, removeIdleAerenderMirror, type JsonRpcResponse, type PanelEvalScriptFn };
 
 export interface CreatePanelMcpOptions {
   evalScript: PanelEvalScriptFn;
   dataDir?: string;
   /**
-   * Where files about this one running After Effects go (instance.ts runtimeDataDir): the service passes
-   * `<dataDir>/instances/<id>` in a fleet instance. Unset: dataDir (a single After Effects, unchanged).
+   * Where this service's own files go (default dataDir): the one folder for session state, in-flight ops,
+   * quarantine, aerender and render-queue job records, render batches and segment jobs. The service passes
+   * `<dataDir>/instances/<id>` in a fleet instance, `<dataDir>/ports/<port>` for a service that walked to
+   * another port, else dataDir. The files it shares with the others stay in dataDir.
    */
   runtimeDir?: string;
   /** The pid of the After Effects process this service runs in, when the service found it (null: unknown). */
   aePid?: number | null;
+  /**
+   * The other service folders of dataDir (panel/client/common.js listServiceFolders): the root and ports/* only.
+   * Absent: no sharing. Ignored in a fleet instance (instance.ts instanceId): a fleet instance is nobody's peer.
+   */
+  peers?: PeersFn;
   log?: (level: string, msg: string) => void;
   cep?: CepBridge;
   /** Start the asset watcher's timer (default true; tests turn it off). */
@@ -136,11 +146,12 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   /** The user's way out of a render gate that will not lift (the panel's button). Returns the cleared gate, or null when it was open. */
   clearRenderLock: () => RenderGateInfo | null;
   /**
-   * The background aerender jobs this server is running (ae_aerender_start, render batches). They hold no evalScript and no
-   * render gate, so After Effects still answers; service.js reports them on /health so a fleet does not restart or stop
-   * the instance under them. Empty when none run.
+   * The background aerender jobs this server is running (ae_aerender_start, render batches), and each render batch it drives
+   * that is between two items (job_id null, batch_id set). They hold no evalScript and no render gate, so After Effects
+   * still answers; service.js reports them on /health so a fleet does not restart or stop the instance under them. Empty
+   * when none run.
    */
-  backgroundRenders: () => Array<{ job_id: string; launched_by: string; phase: string | null }>;
+  backgroundRenders: () => BackgroundRender[];
   /** The panel's "Ask first" button (GET / POST /admin/plan): whether ae_plan asks the user before a task. */
   planSettings: () => { ask_first: boolean };
   setAskFirst: (on: boolean) => { ask_first: boolean };
@@ -149,12 +160,31 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   setAllowSegmentInstall: (on: boolean) => { allow_install: boolean };
 } {
   const resolvedDataDir = opts.dataDir ?? defaultDataDir();
-  // Files about this one running After Effects (quarantine, session state): its own folder in a fleet instance.
+  // Files about this one running After Effects (quarantine, session state, job records): its own folder.
   const runtimeDir = opts.runtimeDir ?? resolvedDataDir;
+  // A fleet instance is nobody's peer: it scans no sibling folders and takes over nobody's files.
+  const peers: PeersFn | undefined = instanceId() !== null ? undefined : opts.peers;
   const queue = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
     path.join(runtimeDir, "quarantine.json")
   );
+  // This service's aerender jobs (and the render batches beside them) live in its own folder; the peers' are read, never written.
+  configureAerenderStore({ jobsFile: path.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : undefined });
+  // A mirror an earlier run left (it was ended while a job ran) goes now, not at the first aerender call. Only with an
+  // explicit data folder (the panel always gives one), so a bare call never reaches into the default folder.
+  if (opts.dataDir !== undefined) {
+    removeIdleAerenderMirror(runtimeDir);
+    // The job registry is made now, not at the first aerender call: a job an earlier run of this service left rendering
+    // (a reload mid-render) then counts on /health (backgroundRenders) from the start, so the fleet refuses a restart
+    // or a stop without force under it. It only reads jobs.json.
+    getDefaultAerenderRegistry();
+  }
+  // Uncertain writes left by a service that is gone move here, so they are not forgotten.
+  try {
+    adoptStoppedQuarantine(quarantine, otherFolders(peers, runtimeDir));
+  } catch {
+    // Bookkeeping only.
+  }
   const host = new PanelHost({
     evalScript: opts.evalScript,
     queue,
@@ -167,10 +197,15 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
     queue,
     quarantine,
     cep: opts.cep,
-    settings: new SettingsStore(path.join(resolvedDataDir, "settings.json")),
+    // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
+    // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
+    settings: new SettingsStore(path.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path.resolve(runtimeDir) !== path.resolve(resolvedDataDir),
+    }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
     ...(opts.runtimeDir ? { runtimeDir: opts.runtimeDir } : {}),
+    peers,
     serviceInfo: opts.serviceInfo,
     log: opts.log,
   };
@@ -185,7 +220,9 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   // so a write cut short by an AE crash is reported rather than retried.
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: runtimeDir, quarantine });
+      // The render jobs it lists are this service's own: the file configureAerenderStore gave the registry (a service on
+      // another port keeps it in ports/<port>/; the default path only knows fleet instances).
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);
@@ -197,8 +234,11 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
   const assetWatcher = new AssetWatcher(ctx, { log });
   if (opts.watchAssets !== false) assetWatcher.start();
 
-  // Several After Effects on one machine (a fleet): popups are read and answered for this service's own one only.
-  setDialogsAePid(typeof opts.aePid === "number" && opts.aePid > 0 ? opts.aePid : null);
+  // Popups are read, watched and answered only in this service's After Effects (null: every AfterFX, as before).
+  // The pid comes from the service's own instance info (found by the Dynamic Link check, which can finish after
+  // this call), else from the fixed aePid option. One mechanism: dialogs.ts ownAePid().
+  const fixedAePid = typeof opts.aePid === "number" && opts.aePid > 0 ? opts.aePid : null;
+  setOwnAePidSource(() => aePidOf(opts.serviceInfo?.()) ?? fixedAePid);
   const popups = new PopupCenter({
     headless: isHeadless(),
     list: listDialogsForWatcher,
@@ -438,7 +478,7 @@ export function createPanelMcp(opts: CreatePanelMcpOptions): {
       return info ? { info, message: renderGateMessage(info) } : null;
     },
     clearRenderLock: () => renderGate.clear(),
-    backgroundRenders: () => runningAerenderJobs(),
+    backgroundRenders: () => runningBackgroundRenders(),
     planSettings: () => ({ ask_first: (ctx.settings as SettingsStore).get().plan.ask_first }),
     setAskFirst: (on: boolean) => ({ ask_first: (ctx.settings as SettingsStore).updatePlan({ ask_first: on }).plan.ask_first }),
     segmentSettings: () => {

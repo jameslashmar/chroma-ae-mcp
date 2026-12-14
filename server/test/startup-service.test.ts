@@ -49,6 +49,13 @@ describe("buildInstanceInfo (pure)", () => {
     expect(common.buildInstanceInfo(null, null, 1, { stateDir: "x" }).ae_label).toBeNull();
   });
 
+  it("carries the After Effects pid next to the service pid, no key while it is unknown", () => {
+    const known = common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { pid: 4242, aePid: 59548 });
+    expect(known).toMatchObject({ pid: 4242, ae_pid: 59548 });
+    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { pid: 4242 }).ae_pid).toBeUndefined();
+    expect(common.buildInstanceInfo({}, null, 1, { stateDir: "x" }, { aePid: null as unknown as undefined }).ae_pid).toBeUndefined();
+  });
+
   it("labels from paths and versions", () => {
     expect(common.aeLabelFromPath("C:\\Program Files\\Adobe\\Adobe After Effects 2025\\x")).toBe("2025");
     expect(common.aeLabelFromPath("nothing")).toBeNull();
@@ -247,18 +254,27 @@ describe("service: which After Effects owns the port", () => {
     expect(readLog()).toContain(`Port ${port} is used by another program (HTTP 404), not by Chroma AE MCP`);
   });
 
-  it("says a service that answers 401 is another Chroma AE MCP service with a different token", async () => {
+  it("says a service that answers 401 without proof is another Chroma AE MCP service, and never sends it the token", async () => {
     const port = 47934;
-    const blocker = http.createServer((_req, res) => {
+    const seen: Array<{ auth: string | undefined; challenge: string | undefined }> = [];
+    const blocker = http.createServer((req, res) => {
+      seen.push({ auth: req.headers.authorization, challenge: req.headers["x-chroma-health-challenge"] as string | undefined });
       res.statusCode = 401;
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ ok: false, error: { kind: "auth", message: "Missing or invalid Bearer token" } }));
+      res.end(JSON.stringify({ ok: false, error: { kind: "auth", message: "Missing or invalid Bearer token" }, proof: "0".repeat(64) }));
     });
     blockers.push(blocker);
     await new Promise<void>((r) => blocker.listen(port, "127.0.0.1", () => r()));
     await startService({ port, appVersion: "26.0", hostPath: AE2026 });
-    await until(() => readLog().includes("rejected this token"));
-    expect(readLog()).toContain("is held by another Chroma AE MCP service that rejected this token");
+    await until(() => readLog().includes("does not hold this token"));
+    expect(readLog()).toContain("is held by another Chroma AE MCP service that does not hold this token (or is an older version)");
+    // Review of #49: the probe sent the bearer token to whatever held the port. Now it sends a challenge, and the token
+    // only to a holder whose answer proves it already holds it.
+    expect(seen.length).toBeGreaterThan(0);
+    for (const r of seen) {
+      expect(r.auth).toBeUndefined();
+      expect(r.challenge).toMatch(/^[0-9a-f]{32}$/);
+    }
   });
 
   it("keeps the plain EADDRINUSE line and adds nothing when the port holder never answers", async () => {

@@ -64,8 +64,9 @@
   }
 
   // Who this service is, for /health, owner.json and ae_diagnostics. Pure. env: getHostEnvironment()'s
-  // result; hostPath: getHostPath() (may be null). The pid is the service's own process (the CEP engine
-  // that runs this extension), not AfterFX.exe: it is an instance id. No user or machine names.
+  // result; hostPath: getHostPath() (may be null). pid is the service's own process (the CEP engine
+  // that runs this extension), an instance id. ae_pid is the After Effects process above it, from
+  // decideDynamicLink (null when unknown). No user or machine names.
   function buildInstanceInfo(env, hostPath, port, paths, extra) {
     var e = env && typeof env === "object" ? env : {};
     var x = extra && typeof extra === "object" ? extra : {};
@@ -81,6 +82,8 @@
       port: port,
       state_dir: paths && paths.stateDir ? paths.stateDir : null
     };
+    // Known only once the Dynamic Link check has found the After Effects process above this service.
+    if (typeof x.aePid === "number") info.ae_pid = x.aePid;
     // Only a fleet instance adds these two; a person's own After Effects reports exactly what it always did.
     var fleetId = instanceIdFrom(process.env);
     if (fleetId) {
@@ -216,6 +219,9 @@
     var rDir = id ? path.join(sDir, INSTANCES_DIR, id) : sDir;
     return {
       stateDir: sDir,
+      // Where this service's own files live: instances/<id> in a fleet instance, stateDir/ports/<port> for a
+      // service that took a port other than the configured one (service.js adoptPortFolder), else stateDir.
+      // The one folder every reader uses (session state, quarantine, job records, owner.json, service.log).
       runtimeDir: rDir,
       instanceId: id,
       framesDir: path.join(sDir, "frames"),
@@ -338,6 +344,27 @@
     return updated;
   }
 
+  // Creates the token file with its content in one step: written to a file of this process, then hard-linked to the
+  // token path (which fails if the path exists). "placed": the file is ours; "theirs": another process created it
+  // first; "unlinkable": this file system has no hard links (the caller falls back to an exclusive create).
+  function placeTokenFile(tokenPath, token) {
+    var tmp = tokenPath + ".new-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
+    try {
+      fs.writeFileSync(tmp, token, { encoding: "utf8", mode: 384, flag: "wx" });
+      try {
+        fs.linkSync(tmp, tokenPath);
+        return "placed";
+      } catch (e) {
+        if (e && e.code === "EEXIST") return "theirs";
+        return "unlinkable";
+      }
+    } catch (e) {
+      return "unlinkable";
+    } finally {
+      try { fs.unlinkSync(tmp); } catch (e) {}
+    }
+  }
+
   function initPrivateStorage(paths, onWarn) {
     var p = paths || getPaths();
     fs.mkdirSync(p.stateDir, { recursive: true, mode: 448 }); // 0o700 = 448
@@ -361,7 +388,24 @@
     }
 
     var fresh = generateToken();
-    fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
+    // Two services starting together: the first to create the file wins, the other reads it. The token is written to a
+    // file of this process and linked into place, so the token file never exists empty: an exclusive create ("wx") is
+    // visible before its write, and a service that read it then overwrote it with its own token.
+    var placed = placeTokenFile(p.tokenPath, fresh);
+    if (placed === "theirs") {
+      var theirs = readTokenFile(p.tokenPath);
+      if (isValidToken(theirs)) return { token: theirs, reused: true };
+      // The file exists but holds no valid token (damaged or emptied by hand): replaced.
+      fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 }); // 0o600 = 384
+    } else if (placed === "unlinkable") {
+      try {
+        fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384, flag: "wx" });
+      } catch (e) {
+        var other = readTokenFile(p.tokenPath);
+        if (isValidToken(other)) return { token: other, reused: true };
+        fs.writeFileSync(p.tokenPath, fresh, { encoding: "utf8", mode: 384 });
+      }
+    }
     try { fs.chmodSync(p.tokenPath, 384); } catch (e) {}
     return { token: fresh, reused: false };
   }
@@ -395,6 +439,98 @@
       }
     } catch (e) {}
     return DEFAULT_PORT;
+  }
+
+  // Opt-in: when another After Effects holds the port, take the next free one. Only an exact true in
+  // config.json ("next_free_port") turns it on; settings.json is not used because SettingsStore rewrites it.
+  var PORT_CANDIDATES = 10;
+  // A fleet instance (instanceIdFrom) never walks: it binds the port it was given and keeps retrying it.
+  function readNextFreePort(configPath, env) {
+    if (instanceIdFrom(env || process.env)) return false;
+    try {
+      var cfgFile = configPath || getPaths().configPath;
+      if (cfgFile && fs.existsSync(cfgFile)) {
+        var cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+        return !!cfg && cfg.next_free_port === true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function portFolder(stateDir, basePort, port) {
+    return port === basePort ? stateDir : path.join(stateDir, "ports", String(port));
+  }
+
+  function pidIsAlive(pid) {
+    if (typeof pid !== "number" || !(pid > 0)) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return !!e && e.code === "EPERM";
+    }
+  }
+
+  function readOwnerFile(dir) {
+    try {
+      var o = JSON.parse(fs.readFileSync(path.join(dir, "owner.json"), "utf8"));
+      return o && o.instance && typeof o.instance === "object" ? o.instance : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // The service folders of this state dir: the root (the configured port) and ports/<n> for n within the
+  // 10 candidates. One cheap existsSync when there is no ports/ folder. opts: { basePort, selfDir,
+  // isPidAlive }. Each entry: { dir, port, root, owner (the instance block of owner.json or null),
+  // live (owner.json names a running service pid), self }. Never throws.
+  function listServiceFolders(stateDir, opts) {
+    var o = opts || {};
+    var alive = typeof o.isPidAlive === "function" ? o.isPidAlive : pidIsAlive;
+    var base = typeof o.basePort === "number" ? o.basePort : null;
+    var out = [];
+    function entry(dir, port, root) {
+      var inst = readOwnerFile(dir);
+      return {
+        dir: dir,
+        port: typeof port === "number" ? port : (inst && typeof inst.port === "number" ? inst.port : null),
+        root: root,
+        owner: inst,
+        live: !!inst && typeof inst.pid === "number" && alive(inst.pid),
+        self: !!o.selfDir && path.resolve(dir) === path.resolve(o.selfDir)
+      };
+    }
+    try {
+      var portsDir = path.join(stateDir, "ports");
+      var hasPorts = fs.existsSync(portsDir);
+      // onlyIfPorts: callers that want the other services skip all disk work when no ports/ folder exists.
+      if (o.onlyIfPorts && !hasPorts) return out;
+      out.push(entry(stateDir, base, true));
+      if (!hasPorts) return out;
+      var nums = [];
+      fs.readdirSync(portsDir).forEach(function (n) {
+        if (!/^\d+$/.test(n)) return;
+        var v = parseInt(n, 10);
+        if (v < 1 || v > 65535) return;
+        if (base !== null && (v <= base || v >= base + PORT_CANDIDATES)) return;
+        nums.push(v);
+      });
+      nums.sort(function (a, b) { return a - b; });
+      nums.slice(0, PORT_CANDIDATES - 1).forEach(function (v) {
+        out.push(entry(path.join(portsDir, String(v)), v, false));
+      });
+    } catch (e) {}
+    return out;
+  }
+
+  // Which service folder (if any) belongs to this After Effects process.
+  function findOwnFolder(stateDir, aePid, opts) {
+    if (typeof aePid !== "number") return null;
+    var list = listServiceFolders(stateDir, opts);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].owner && list[i].owner.ae_pid === aePid && list[i].live) return list[i];
+    }
+    return null;
   }
 
   // ---------- Setup command & clipboard helpers ----------
@@ -462,8 +598,8 @@
   }
 
   // ---------- Service log formatting, rotation & parsing ----------
-  function formatLogLine(level, msg) {
-    var ts = new Date().toISOString().substring(11, 19);
+  function formatLogLine(level, msg, at) {
+    var ts = (at instanceof Date ? at : new Date()).toISOString().substring(11, 19);
     var normLevel = typeof level === "string" ? level.trim().toLowerCase() : "";
     if (normLevel === "ok" || normLevel === "warn" || normLevel === "err") {
       return "[" + ts + "] [" + normLevel.toUpperCase() + "] " + String(msg || "");
@@ -509,8 +645,8 @@
     } catch (e) {}
   }
 
-  function appendServiceLog(logPath, level, msg, maxBytes) {
-    var line = formatLogLine(level, msg);
+  function appendServiceLog(logPath, level, msg, maxBytes, at) {
+    var line = formatLogLine(level, msg, at);
     var payload = line + "\n";
     try {
       var dir = path.dirname(logPath);
@@ -954,7 +1090,7 @@
   // How a fleet instance asks again when the lookup itself failed (see checkDynamicLinkLaunch).
   var DL_RETRY = { tries: 3, pauseMs: 2000 };
 
-  // cb({ dynamicLink, reason, error?, aePid?, attempts? }). Fails open: an error or an unreadable table is not Dynamic Link.
+  // cb({ dynamicLink, reason, error?, aePid?, attempts? }). Fails open: an error or an unreadable table is not Dynamic Link, so the service starts (mayLeaveBasePort keeps such a service on the base port).
   // retry ({ tries, pauseMs, wait? }, a fleet instance only): when the lookup fails (an error or the timeout) and
   // finds no After Effects, it is asked again up to `tries` more times after pauseMs, and the pid found by a later
   // try is used. A lookup that answered cleanly is final, with an After Effects or without one. It is one
@@ -983,12 +1119,68 @@
     attempt();
   }
 
+  // May a service whose base port is taken move on to the next port (the next_free_port option)?
+  // Only when its own After Effects was positively identified: the Dynamic Link check ran, gave no
+  // error, said this is not a Dynamic Link copy, and found the After Effects process. Pure.
+  // dlResult: the checkDynamicLinkLaunch result, or null/undefined when no check ran (guard
+  // overridden, no CEP). Anything less than that stays on the base port, like the option off.
+  function mayLeaveBasePort(dlResult) {
+    if (!dlResult || typeof dlResult !== "object") return false;
+    if (dlResult.error) return false;
+    if (dlResult.dynamicLink !== false) return false;
+    return typeof dlResult.aePid === "number";
+  }
+
+  function samePath(a, b) {
+    var norm = function (x) { return String(x || "").split("\\").join("/").replace(/\/+$/, "").toLowerCase(); };
+    return norm(a) === norm(b);
+  }
+
+  // Does the service that answered /health (its instance block) belong to another After Effects
+  // than this panel's? Pure. own: { aePid, hostPath }, both may be null/undefined. When both
+  // After Effects pids are known they decide (two copies of one version share an install folder);
+  // otherwise the install folders do; when either is unknown, "same".
+  function isOtherInstance(inst, own) {
+    if (!inst || typeof inst !== "object") return false;
+    var mine = own && typeof own === "object" ? own : {};
+    if (typeof inst.ae_pid === "number" && typeof mine.aePid === "number") {
+      return inst.ae_pid !== mine.aePid;
+    }
+    if (!inst.host_path || !mine.hostPath) return false;
+    return !samePath(inst.host_path, mine.hostPath);
+  }
+
+  // The open project, read by the panel with its own evalScript. ES3, no write, no undo group.
+  // Answers "F:<fsName>" for a saved project, "N:" for one never saved, "E:" on any error.
+  var PROJECT_SCRIPT =
+    "(function(){try{var f=app.project.file;if(f){return 'F:'+f.fsName;}return 'N:';}catch(e){return 'E:';}})()";
+  var PROJECT_UNTITLED = "Untitled project";
+
+  // PROJECT_SCRIPT's answer -> { name, path } (path null for an unsaved project), or null when it
+  // cannot be read (error, no answer, anything unexpected). Handles / and \ paths.
+  function parseProjectReply(raw) {
+    if (typeof raw !== "string") return null;
+    if (raw === "N:") return { name: PROJECT_UNTITLED, path: null };
+    if (raw.indexOf("F:") !== 0) return null;
+    var full = raw.slice(2);
+    if (!full) return null;
+    var cut = Math.max(full.lastIndexOf("/"), full.lastIndexOf("\\"));
+    var name = full.slice(cut + 1);
+    if (!name) return null;
+    return { name: name, path: full };
+  }
+
   var api = {
     DL_CHECK_TIMEOUT_MS: DL_CHECK_TIMEOUT_MS,
     isAeProcessName: isAeProcessName,
     isDynamicLinkParentName: isDynamicLinkParentName,
     parseProcessRows: parseProcessRows,
     decideDynamicLink: decideDynamicLink,
+    mayLeaveBasePort: mayLeaveBasePort,
+    isOtherInstance: isOtherInstance,
+    PROJECT_SCRIPT: PROJECT_SCRIPT,
+    PROJECT_UNTITLED: PROJECT_UNTITLED,
+    parseProjectReply: parseProjectReply,
     readProcessChain: readProcessChain,
     checkDynamicLinkLaunch: checkDynamicLinkLaunch,
     DL_RETRY: DL_RETRY,
@@ -1027,6 +1219,13 @@
     readTokenFile: readTokenFile,
     initPrivateStorage: initPrivateStorage,
     resolvePort: resolvePort,
+    readNextFreePort: readNextFreePort,
+    PORT_CANDIDATES: PORT_CANDIDATES,
+    portFolder: portFolder,
+    pidIsAlive: pidIsAlive,
+    readOwnerFile: readOwnerFile,
+    listServiceFolders: listServiceFolders,
+    findOwnFolder: findOwnFolder,
     maskToken: maskToken,
     buildSetupCommand: buildSetupCommand,
     copyViaHiddenTextarea: copyViaHiddenTextarea,

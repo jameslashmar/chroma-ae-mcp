@@ -48,6 +48,18 @@
 //     (resultType, serverInfo in _meta, ttlMs 0, cacheScope): server/discover is built in, the lists,
 //     prompts/get, resources/read, skills/list and skills/get come from the caches, and the
 //     validation errors (-32022, -32602, -32601) mirror the panel. Legacy requests are unchanged.
+// - Routing between several After Effects. Only when config.json has "next_free_port": true and
+//   CHROMA_AE_MCP_PORT is unset; otherwise none of it runs. Services then live in <stateDir> (the configured
+//   port) and <stateDir>/ports/<port>, each folder with an owner.json (panel/client/common.js lists them).
+//   * Client "claude-code" (one relay per chat): the relay keeps one binding, found by the call's
+//     expect.project_path, the chat's folder, or ae_status's `project` argument; if it cannot tell, the call
+//     is answered with the list of open projects and nothing is sent. A closed service is replaced only
+//     when the same project was reopened or After Effects was restarted.
+//   * Any other client (one relay for several chats): no binding; each call names its project with
+//     `project` (or expect.project_path).
+//   Calls that don't touch After Effects, and everything that is not a tool call, go to the bound or the
+//   first live service. A tool call is never sent twice: only a refused connection (nothing sent) is retried
+//   once, on the next live service.
 "use strict";
 
 const crypto = require("crypto");
@@ -161,6 +173,21 @@ let clientName = "";
 let clientElicits = false;
 let toolsetDecided = false;
 const TOKEN_PATH = path.join(dataDir(), "token");
+
+// Routing between several After Effects (see the header). null = off: the one port, as always. Without
+// "next_free_port" in config.json nothing but that file is read.
+const ROUTING = (function initRouting() {
+  if ((process.env.CHROMA_AE_MCP_PORT || "").trim() !== "") return null;
+  try {
+    const configPath = path.join(dataDir(), "config.json");
+    if (fs.readFileSync(configPath, "utf8").indexOf("next_free_port") < 0) return null;
+    const common = require("../client/common.js");
+    if (!common.readNextFreePort(configPath)) return null;
+    return { common, stateDir: dataDir(), base: common.resolvePort(configPath) };
+  } catch {
+    return null;
+  }
+})();
 
 // Keep in step with server/src/mcp-rpc.ts.
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -302,14 +329,16 @@ function readToken() {
 }
 
 // modern: the modernInfo() of the request in bodyText, or null/undefined for everything else.
-function post(bodyText, modern) {
+// port: the service's port; routing off, always PORT.
+function post(bodyText, modern, port) {
   const token = readToken();
+  if (port === undefined) port = ROUTING ? plainPort(null) : PORT;
   const client = modern && modern.client ? modern.client : clientName;
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
         host: "127.0.0.1",
-        port: PORT,
+        port,
         path: "/mcp",
         method: "POST",
         headers: Object.assign(
@@ -346,6 +375,8 @@ function post(bodyText, modern) {
           // Progress notifications go out as they arrive; the result is handled below like a JSON reply.
           let buf = "";
           let final = "";
+          // Relay ids given to this call's requests from the service, dropped when the stream ends.
+          const mine = [];
           res.setEncoding("utf8");
           res.on("data", (c) => {
             buf += c;
@@ -367,11 +398,22 @@ function post(bodyText, modern) {
               }
               // Notifications (progress) and the panel's own requests (elicitation/create) go to the client now;
               // the call's result is the reply handled below.
-              if (msg && typeof msg === "object" && !Array.isArray(msg) && (msg.id === undefined || typeof msg.method === "string")) send(msg);
-              else final = data;
+              if (msg && typeof msg === "object" && !Array.isArray(msg) && (msg.id === undefined || typeof msg.method === "string")) {
+                if (ROUTING && typeof msg.method === "string" && msg.id !== undefined) {
+                  // Two services may use the same request id: the client gets a unique one.
+                  const rid = "relay-req-" + ++elicitSeq;
+                  elicitMap.set(rid, { port, id: msg.id });
+                  mine.push(rid);
+                  msg = Object.assign({}, msg, { id: rid });
+                }
+                send(msg);
+              } else final = data;
             }
           });
-          res.on("end", () => resolve({ status: res.statusCode || 0, text: final, token }));
+          res.on("end", () => {
+            for (const rid of mine) elicitMap.delete(rid);
+            resolve({ status: res.statusCode || 0, text: final, token });
+          });
           res.on("error", reject);
           return;
         }
@@ -383,7 +425,12 @@ function post(bodyText, modern) {
         res.on("error", reject);
       }
     );
-    req.on("error", (err) => reject(new PanelUnavailable(NOT_RUNNING + " (" + err.message + ")")));
+    req.on("error", (err) => {
+      const e = new PanelUnavailable(NOT_RUNNING + " (" + err.message + ")");
+      // A refused connection: nothing was sent, so a routed call may try another service.
+      e.notSent = err.code === "ECONNREFUSED";
+      reject(e);
+    });
     req.end(bodyText);
   });
 }
@@ -691,7 +738,7 @@ function modernOfflineReply(msg, params, reason) {
     }
     case "tools/list": {
       const tools = cachedToolList();
-      return tools ? modernResult(id, { tools }, "private") : rpcError(id, -32603, reason);
+      return tools ? modernResult(id, { tools: ROUTING ? decorateTools(tools, sharedMode(msg)) : tools }, "private") : rpcError(id, -32603, reason);
     }
     case "prompts/list":
       return modernResult(id, { prompts: readListCache("prompts") || [] }, "public");
@@ -785,7 +832,7 @@ function offlineReply(msg, reason) {
           log("no core tools cache yet; answering tools/list from the full cache until AE has served the core list once");
         }
       }
-      if (list) return { jsonrpc: "2.0", id, result: { [key]: list } };
+      if (list) return { jsonrpc: "2.0", id, result: { [key]: ROUTING && key === "tools" ? decorateTools(list, sharedMode(msg)) : list } };
       // Before the panel has ever been reached, an empty list beats an error for these two.
       if (key !== "tools") return { jsonrpc: "2.0", id, result: { [key]: [] } };
       return { jsonrpc: "2.0", id, error: { code: -32000, message: reason } };
@@ -837,14 +884,14 @@ function involvesToolCall(message) {
   return list.some((m) => m && typeof m === "object" && hasId(m) && m.method === "tools/call");
 }
 
-async function reasonFor(message, fallback) {
+async function reasonFor(message, fallback, port) {
   if (!involvesToolCall(message)) return fallback;
   if (String(process.env.CHROMA_AE_MCP_DIAGNOSE || "").trim().toLowerCase() === "off") return fallback;
   let timer;
   try {
     const diag = require("./relay-diagnose.cjs");
     const res = await Promise.race([
-      diag.diagnose({ port: PORT, dataDir: dataDir() }),
+      diag.diagnose({ port: port === undefined ? PORT : port, dataDir: dataDir() }),
       new Promise((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error("diagnosis timed out")), DIAGNOSE_BUDGET_MS);
       }),
@@ -860,11 +907,741 @@ async function reasonFor(message, fallback) {
   }
 }
 
+// ---------- Routing between several After Effects ----------
+// Only with ROUTING on (see the header). Per-chat mode ("claude-code") keeps one binding; shared mode (any
+// other client) names the project on each call.
+
+const ROUTE_STATUS_MS = (() => {
+  const n = Number.parseInt(process.env.CHROMA_AE_MCP_ROUTE_STATUS_MS || "", 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 5000) : 5000;
+})();
+// A project read younger than this is trusted for matching in shared mode.
+const PROJECT_FRESH_MS = (() => {
+  const n = Number.parseInt(process.env.CHROMA_AE_MCP_ROUTE_FRESH_MS || "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 10000;
+})();
+const PROJECT_DESC_CHAT = "Which open project this chat works in. Only needed when a reply asks for it.";
+const PROJECT_DESC_SHARED = "Which open project this call is for. Needed only when a reply asks for it; then pass it on every call in this chat.";
+// These two never touch After Effects.
+const NO_AE_TOOLS = ["ae_search_tools", "ae_get_tool_schema"];
+// A call that may open, save as or close a project: the cached project of its service is stale after it.
+const CHANGES_PROJECT = /save|session|run_jsx|skill_run|revert|collect|open|close|new_project|relink|version|import|replace/i;
+
+// { port, ae_pid, project_path, label, boundAt, lastOkAt, notice } (per-chat mode only)
+let binding = null;
+// service key -> { path, at }: the open project last read from each After Effects.
+const projectCache = new Map();
+// relay-made id of a service's request (elicitation/create) -> { port, id } of the service that asked
+const elicitMap = new Map();
+let elicitSeq = 0;
+// tools/call request key -> { port (null while the routing decision is pending), cancelled }
+const inflight = new Map();
+const callKey = (id) => typeof id + ":" + id;
+// projects already announced after a match by expect alone (shared mode)
+const announced = new Set();
+// tools whose own schema already has a `project` property: left alone
+const ownProject = new Set();
+let ownProjectFromFull = false;
+let routeId = 0;
+let decideChain = Promise.resolve();
+
+function sharedMode(message) {
+  const m = modernInfo(message);
+  const name = m && m.client ? m.client : clientName;
+  return name !== "claude-code";
+}
+
+function noteOwnProject(tools) {
+  for (const t of tools) {
+    if (t && typeof t.name === "string" && isPlainObject(t.inputSchema) && isPlainObject(t.inputSchema.properties) && "project" in t.inputSchema.properties) {
+      ownProject.add(t.name);
+    }
+  }
+}
+
+function ownsProject(name) {
+  if (!ownProjectFromFull) {
+    ownProjectFromFull = true;
+    const full = readFullToolsCache();
+    if (full) noteOwnProject(full);
+  }
+  return ownProject.has(name);
+}
+
+// The tool list with the optional `project` property added: ae_status only (per-chat), or every tool that
+// touches After Effects and ae_invoke_tool (shared).
+function decorateTools(tools, shared) {
+  return tools.map((t) => {
+    if (!t || typeof t.name !== "string") return t;
+    if (shared ? NO_AE_TOOLS.indexOf(t.name) >= 0 : t.name !== "ae_status") return t;
+    const schema = isPlainObject(t.inputSchema) ? t.inputSchema : { type: "object" };
+    const props = isPlainObject(schema.properties) ? schema.properties : {};
+    if ("project" in props) return t;
+    const property = { type: "string", description: shared ? PROJECT_DESC_SHARED : PROJECT_DESC_CHAT };
+    return Object.assign({}, t, { inputSchema: Object.assign({}, schema, { properties: Object.assign({}, props, { project: property }) }) });
+  });
+}
+
+// Mirrors normalizeGuardPath() in server/src/jsx.ts.
+function normGuard(p) {
+  const t = String(p).trim();
+  if (t === "<unsaved>") return t;
+  let n = t.replace(/\\/g, "/");
+  if (n.length > 1 && n.endsWith("/")) n = n.slice(0, -1);
+  return process.platform === "win32" ? n.toLowerCase() : n;
+}
+
+function sameProject(a, b) {
+  return normGuard(a) === normGuard(b);
+}
+
+function realPath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+// The chat's folder for the folder rule, or null when it says nothing (a drive root, the home folder or
+// an ancestor of it, the relay's own folder).
+function chatFolder() {
+  let cwd;
+  try {
+    cwd = realPath(process.cwd());
+  } catch {
+    return null;
+  }
+  if (path.parse(cwd).root === cwd) return null;
+  const c = normGuard(cwd);
+  const home = normGuard(realPath(os.homedir()));
+  if (c === home || home.startsWith(c + "/")) return null;
+  const here = normGuard(realPath(__dirname));
+  if (c === here || c.startsWith(here + "/")) return null;
+  return cwd;
+}
+
+function insideFolder(dir, file) {
+  const d = normGuard(dir);
+  return normGuard(file).startsWith(d.endsWith("/") ? d : d + "/");
+}
+
+function baseName(p) {
+  const s = String(p).replace(/\\/g, "/");
+  return s.slice(s.lastIndexOf("/") + 1);
+}
+
+function parentName(p) {
+  const parts = String(p).replace(/\\/g, "/").split("/");
+  return parts.length >= 2 ? parts[parts.length - 2] : "";
+}
+
+// "After Effects 2026" from owner.json's ae_label ("2026", "Beta", ...).
+function aeName(label) {
+  if (!label) return "After Effects";
+  return /^after effects/i.test(label) ? label : "After Effects " + label;
+}
+
+function startedText(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "unknown" : d.toISOString().slice(11, 19) + " UTC";
+}
+
+function svcKey(svc) {
+  return svc.ae_pid !== null ? "ae" + svc.ae_pid : "port" + svc.port;
+}
+
+// Live services: folders whose owner.json names a running pid (the configured port first). exclude: a port
+// to leave out (one that just refused the connection).
+function liveServices(exclude) {
+  const out = [];
+  let list = [];
+  try {
+    list = ROUTING.common.listServiceFolders(ROUTING.stateDir, { basePort: ROUTING.base });
+  } catch {
+    return out;
+  }
+  for (const f of list) {
+    if (!f.live || !f.owner || typeof f.port !== "number" || f.port === exclude) continue;
+    out.push({
+      port: f.port,
+      ae_pid: typeof f.owner.ae_pid === "number" ? f.owner.ae_pid : null,
+      started_at: f.owner.started_at,
+      ae_label: typeof f.owner.ae_label === "string" ? f.owner.ae_label : "",
+    });
+  }
+  return out;
+}
+
+// Where a message that binds nothing goes: the bound service, else the first live one, else the base port.
+function plainPort(exclude) {
+  const live = liveServices(exclude);
+  if (binding && live.some((s) => s.port === binding.port)) return binding.port;
+  return live.length ? live[0].port : ROUTING.base;
+}
+
+// Gives every item a unique label: the file name; then the parent folder before it; then the start time.
+function assignLabels(items) {
+  const base = items.map((it) => {
+    if (it.path === "<unsaved>") return "Untitled project";
+    if (it.path) return baseName(it.path);
+    return aeName(it.aeLabel) + " (busy)";
+  });
+  const dups = (arr) => arr.map((l) => arr.filter((x) => x === l).length > 1);
+  let labels = base.slice();
+  let d = dups(labels);
+  labels = labels.map((l, i) => (d[i] && items[i].path && items[i].path !== "<unsaved>" && parentName(items[i].path) ? parentName(items[i].path) + "/" + base[i] : l));
+  d = dups(labels);
+  labels = labels.map((l, i) => (d[i] ? l + " (started " + startedText(items[i].startedAt) + ")" : l));
+  d = dups(labels);
+  labels = labels.map((l, i) => (d[i] ? l + " #" + (i + 1) : l));
+  items.forEach((it, i) => {
+    it.label = labels[i];
+    it.fileName = it.path && it.path !== "<unsaved>" ? baseName(it.path) : labels[i];
+    it.stem = it.fileName.replace(/\.[^.]*$/, "");
+  });
+}
+
+function buildItems(live) {
+  const items = live.map((svc) => {
+    const e = projectCache.get(svcKey(svc));
+    return { svc, path: e ? e.path : null, startedAt: svc.started_at, aeLabel: svc.ae_label };
+  });
+  assignLabels(items);
+  return items;
+}
+
+// The `project` argument against the items: the label, the full path, the file name with or without its
+// extension; else a unique part of the name. An item, "ambiguous" or null.
+function matchProject(arg, items) {
+  const q = arg.trim().toLowerCase();
+  const qp = normGuard(arg).toLowerCase();
+  const exact = items.filter(
+    (it) =>
+      it.label.toLowerCase() === q ||
+      (it.path && normGuard(it.path).toLowerCase() === qp) ||
+      it.fileName.toLowerCase() === q ||
+      it.stem.toLowerCase() === q
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return "ambiguous";
+  const part = items.filter((it) => it.label.toLowerCase().includes(q) || it.fileName.toLowerCase().includes(q));
+  if (part.length === 1) return part[0];
+  return part.length > 1 ? "ambiguous" : null;
+}
+
+function parseToolJson(result) {
+  try {
+    const o = JSON.parse(result.content[0].text);
+    return isPlainObject(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+// ae_status on one service, at most ROUTE_STATUS_MS: its parsed reply, or null. A late reply is left to
+// finish on its own (the request is not aborted).
+async function askStatus(svc) {
+  const msg = { jsonrpc: "2.0", id: "relay-route-" + ++routeId, method: "tools/call", params: { name: "ae_status", arguments: {} } };
+  const work = post(JSON.stringify(msg), null, svc.port).then((res) => parseToolJson(JSON.parse(res.text).result));
+  work.catch(() => {});
+  let timer;
+  try {
+    return await Promise.race([work, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ROUTE_STATUS_MS); })]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshProject(svc) {
+  const st = await askStatus(svc);
+  if (st && st.ae_answered !== false && typeof st.project_path === "string") {
+    projectCache.set(svcKey(svc), { path: st.project_path || "<unsaved>", at: Date.now() });
+    return true;
+  }
+  return false;
+}
+
+// The open project of each live service. A read is made for the ones with none or older than
+// PROJECT_FRESH_MS (all of them with force). allFresh: every one was read just now.
+async function projectItems(live, force) {
+  const now = Date.now();
+  const need = live.filter((svc) => {
+    const e = projectCache.get(svcKey(svc));
+    return force || !e || now - e.at > PROJECT_FRESH_MS;
+  });
+  if (need.length) await Promise.all(need.map(refreshProject));
+  return { items: buildItems(live), allFresh: need.length === live.length };
+}
+
+// The items from the cache, whatever its age; a service never read is read now.
+async function cachedItems(live) {
+  const never = live.filter((s) => !projectCache.has(svcKey(s)));
+  if (never.length) await Promise.all(never.map(refreshProject));
+  return buildItems(live);
+}
+
+// Matches on the cache first. A match whose own entry is old is read again alone and must still match;
+// the other services are read only when nothing (or more than one) matches, or one was never read.
+// resolve(items) gives { kind: "ok", item, ... } or another kind. Returns { items, r }.
+async function resolveCached(live, resolve) {
+  const readNow = new Set();
+  const read = async (list) => {
+    list.forEach((s) => readNow.add(svcKey(s)));
+    await Promise.all(list.map(refreshProject));
+  };
+  const never = live.filter((s) => !projectCache.has(svcKey(s)));
+  if (never.length) await read(never);
+  let items = buildItems(live);
+  let r = resolve(items);
+  if (r.kind === "ok") {
+    const svc = r.item.svc;
+    const e = projectCache.get(svcKey(svc));
+    if (readNow.has(svcKey(svc)) || (e && Date.now() - e.at <= PROJECT_FRESH_MS)) return { items, r };
+    await read([svc]);
+    items = buildItems(live);
+    const r2 = resolve(items);
+    if (r2.kind === "ok" && r2.item.svc === svc) return { items, r: r2 };
+    r = r2;
+  }
+  const rest = live.filter((s) => !readNow.has(svcKey(s)));
+  if (rest.length) {
+    await read(rest);
+    items = buildItems(live);
+    r = resolve(items);
+  }
+  return { items, r };
+}
+
+// The tool call of a message when it touches After Effects (ae_search_tools and ae_get_tool_schema, also
+// inside ae_invoke_tool, do not), else null. { name, args, wrapped }
+function aeCallOf(message) {
+  if (!isPlainObject(message) || message.method !== "tools/call" || !hasId(message)) return null;
+  const p = isPlainObject(message.params) ? message.params : {};
+  let name = p.name;
+  let args = isPlainObject(p.arguments) ? p.arguments : {};
+  let wrapped = false;
+  if (name === "ae_invoke_tool") {
+    wrapped = true;
+    name = args.name;
+    args = isPlainObject(args.arguments) ? args.arguments : {};
+  }
+  if (typeof name !== "string" || !name || NO_AE_TOOLS.indexOf(name) >= 0) return null;
+  return { name, args, wrapped };
+}
+
+function stringArg(o) {
+  return isPlainObject(o) && typeof o.project === "string" && o.project.trim() ? o.project.trim() : "";
+}
+
+function projectArgOf(eff, outer, shared) {
+  if (!shared) return eff.name === "ae_status" ? stringArg(eff.args) : "";
+  if (ownsProject(eff.name)) return "";
+  return stringArg(eff.args) || (eff.wrapped ? stringArg(outer) : "");
+}
+
+function hasOwn(o, k) {
+  return isPlainObject(o) && Object.prototype.hasOwnProperty.call(o, k);
+}
+
+// The message without the relay's `project` argument (everywhere it may stand).
+function stripProject(message, eff, outer, shared) {
+  let inner = false;
+  let top = false;
+  if (shared) {
+    if (!ownsProject(eff.name)) {
+      inner = hasOwn(eff.args, "project");
+      top = eff.wrapped && hasOwn(outer, "project");
+    }
+  } else if (eff.name === "ae_status") {
+    inner = hasOwn(eff.args, "project");
+  }
+  if (!inner && !top) return message;
+  const copy = JSON.parse(JSON.stringify(message));
+  const co = copy.params.arguments;
+  if (inner) delete (eff.wrapped ? co.arguments : co).project;
+  if (top) delete co.project;
+  return copy;
+}
+
+// A tool result as the service would shape it (legacy, or modern for a 2026-07-28 request).
+function toolReply(message, payload, isError) {
+  const result = { content: [{ type: "text", text: JSON.stringify(payload) }] };
+  if (isError) result.isError = true;
+  const m = modernInfo(message);
+  if (m && MODERN_PROTOCOL_VERSIONS.indexOf(m.version) >= 0) return modernResult(message.id, result);
+  return { jsonrpc: "2.0", id: message.id, result };
+}
+
+// o: { shared, asked (the project that matched nothing or several), closed (label of a closed one) }
+function listPayload(items, o) {
+  const names = items.map((it) => it.label).join("; ");
+  let lead;
+  if (o.asked) lead = '"' + o.asked + '" does not name exactly one open project, so nothing was run.';
+  else if (o.closed) lead = 'The After Effects this chat worked in ("' + o.closed + '") has closed, so nothing was run.';
+  else if (o.shared) lead = "This call did not say which project it is for, so nothing was run.";
+  else lead = "Several projects are open and this chat is not tied to one, so nothing was run.";
+  const how = o.shared
+    ? 'pass project: "<name>" on this call and on every After Effects call in this chat'
+    : 'call ae_status with that project (project: "<name>")';
+  const after = o.shared ? "then pass their answer as project on every call" : "then call ae_status with their answer as project and go on";
+  const message =
+    lead + " Open projects: " + names + ". If the user's message or this conversation names one of them, " + how +
+    " and go on without asking. Otherwise ask the user one short question with the project names, " + after + ".";
+  return {
+    ok: false,
+    error: "choose_project",
+    nothing_ran: true,
+    open_projects: items.map((it) => Object.assign({ project: it.label }, it.path ? { path: it.path } : { busy: true })),
+    message,
+  };
+}
+
+function noticeFor(why, label, previous) {
+  const lead = 'This chat now works in "' + label + '"';
+  let reason;
+  if (why === "folder") reason = "its project file is inside this chat's folder";
+  else if (why === "expect") reason = "the call named that project";
+  else if (why === "reopened") reason = "the same project was reopened in another After Effects";
+  else if (why === "restarted") reason = "the After Effects it worked in" + (previous ? ' ("' + previous + '")' : "") + " was restarted";
+  else return null;
+  return lead + ": " + reason + ". Tell the user in one line.";
+}
+
+function bindTo(item, why, previous) {
+  binding = {
+    port: item.svc.port,
+    ae_pid: item.svc.ae_pid,
+    project_path: item.path,
+    label: item.label,
+    boundAt: Date.now(),
+    lastOkAt: 0,
+    lostAt: 0,
+    notice: noticeFor(why, item.label, previous),
+  };
+}
+
+function bindSingle(svc) {
+  const e = projectCache.get(svcKey(svc));
+  binding = {
+    port: svc.port,
+    ae_pid: svc.ae_pid,
+    project_path: e ? e.path : null,
+    label: e ? (e.path === "<unsaved>" ? "Untitled project" : baseName(e.path)) : aeName(svc.ae_label),
+    boundAt: Date.now(),
+    lastOkAt: 0,
+    lostAt: 0,
+    notice: null,
+  };
+}
+
+// Shared mode: the item the call is for. { kind: "ok", item, by } | { kind: "conflict", a, b } | { kind: "none" }
+function resolveShared(items, projectArg, expectPath) {
+  let byProject = null;
+  let byExpect = null;
+  if (projectArg) {
+    const m = matchProject(projectArg, items);
+    if (!m || m === "ambiguous") return { kind: "none" };
+    byProject = m;
+  }
+  if (expectPath) {
+    const m = items.filter((it) => it.path && sameProject(expectPath, it.path));
+    if (m.length === 1) byExpect = m[0];
+  }
+  if (byProject && byExpect && byProject !== byExpect) return { kind: "conflict", a: byProject, b: byExpect };
+  if (byProject) return { kind: "ok", item: byProject, by: "project" };
+  if (byExpect) return { kind: "ok", item: byExpect, by: "expect" };
+  return { kind: "none" };
+}
+
+// The routing decision for a call that touches After Effects: { port, bodyText, ... } to send, or
+// { answer } to reply with and send nothing.
+async function decideCall(message, eff, exclude) {
+  if (process.env.CHROMA_AE_MCP_ROUTE_TEST_THROW) throw new Error("routing test failure");
+  const shared = sharedMode(message);
+  const outer = message.params.arguments;
+  const live = liveServices(exclude);
+  const projectArg = projectArgOf(eff, outer, shared);
+  const expectPath = isPlainObject(eff.args.expect) && typeof eff.args.expect.project_path === "string" && eff.args.expect.project_path.trim() ? eff.args.expect.project_path : "";
+  const bodyText = JSON.stringify(stripProject(message, eff, outer, shared));
+  const isError = eff.name !== "ae_status";
+  const answer = (payload, err) => ({ answer: toolReply(message, payload, err === undefined ? isError : err) });
+  const changes = CHANGES_PROJECT.test(eff.name);
+  const forward = (svc, extra) => {
+    const key = svcKey(svc);
+    if (changes) {
+      const e = projectCache.get(key);
+      if (e) e.at = 0;
+    }
+    return Object.assign({ port: svc.port, bodyText, eff, invalidateKey: changes ? key : null }, extra || {});
+  };
+
+  if (shared) {
+    if (!live.length) return { port: ROUTING.base, bodyText, eff };
+    if (live.length === 1 && !projectArg) return forward(live[0]);
+    if (!projectArg && !expectPath) return answer(listPayload(await cachedItems(live), { shared: true }));
+    const got = await resolveCached(live, (items) => resolveShared(items, projectArg, expectPath));
+    const r = got.r;
+    if (r.kind === "ok") {
+      let notice = null;
+      const key = r.item.path ? normGuard(r.item.path) : "";
+      if (r.by === "expect" && live.length > 1 && key && !announced.has(key)) {
+        announced.add(key);
+        notice = 'This call went to "' + r.item.label + '": its expect.project_path named that project. Tell the user in one line.';
+      }
+      return forward(r.item.svc, { notice });
+    }
+    if (r.kind === "conflict") {
+      return answer({
+        ok: false,
+        error: "project_conflict",
+        nothing_ran: true,
+        message:
+          'The call names two projects: project "' + projectArg + '" is "' + r.a.label + '" and expect.project_path is "' + r.b.label +
+          '", which are open in different After Effects, so nothing was run. Pass one project.',
+      });
+    }
+    return answer(listPayload(got.items, { shared: true, asked: projectArg }));
+  }
+
+  // Per-chat mode.
+  if (projectArg && live.length) {
+    const got = await resolveCached(live, (items) => {
+      const m = matchProject(projectArg, items);
+      return m && m !== "ambiguous" ? { kind: "ok", item: m } : { kind: "none" };
+    });
+    if (got.r.kind === "ok") {
+      bindTo(got.r.item, "explicit");
+      return forward(got.r.item.svc);
+    }
+    return answer(listPayload(got.items, { asked: projectArg }));
+  }
+  if (binding) {
+    const cur = live.find((s) => s.port === binding.port && s.ae_pid === binding.ae_pid);
+    if (cur) return chatBound(cur, live, expectPath, forward, answer);
+    return chatGone(live, bodyText, eff, forward, answer);
+  }
+  if (!live.length) return { port: ROUTING.base, bodyText, eff };
+  if (live.length === 1) {
+    bindSingle(live[0]);
+    return forward(live[0]);
+  }
+  const got = await projectItems(live, true);
+  let pick = null;
+  let why = "";
+  if (expectPath) {
+    const m = got.items.filter((it) => it.path && sameProject(expectPath, it.path));
+    if (m.length === 1) {
+      pick = m[0];
+      why = "expect";
+    }
+  }
+  if (!pick) {
+    const folder = chatFolder();
+    if (folder) {
+      const m = got.items.filter((it) => it.path && it.path !== "<unsaved>" && insideFolder(folder, it.path));
+      if (m.length === 1) {
+        pick = m[0];
+        why = "folder";
+      }
+    }
+  }
+  if (pick) {
+    bindTo(pick, why);
+    return forward(pick.svc);
+  }
+  return answer(listPayload(got.items, {}));
+}
+
+// Rule 1: the bound service is still there.
+async function chatBound(cur, live, expectPath, forward, answer) {
+  if (expectPath) {
+    const known = (svc) => {
+      const e = projectCache.get(svcKey(svc));
+      return e ? e.path : null;
+    };
+    const mine = () => known(cur);
+    if (mine() === null || !sameProject(expectPath, mine())) {
+      const unknown = live.filter((s) => known(s) === null);
+      if (unknown.length) await Promise.all(unknown.map(refreshProject));
+      if (mine() === null || !sameProject(expectPath, mine())) {
+        const hits = live.filter((s) => s !== cur && known(s) !== null && sameProject(expectPath, known(s)));
+        if (hits.length === 1) {
+          const items = buildItems(live);
+          const here = items.find((it) => it.svc === cur);
+          const there = items.find((it) => it.svc === hits[0]);
+          return answer({
+            ok: false,
+            error: "other_project",
+            nothing_ran: true,
+            message:
+              'This chat works in "' + here.label + '". The call is for "' + there.label + '", which is open in another After Effects, so nothing was run. ' +
+              'To work in "' + there.label + '", call ae_status with project: "' + there.label + '", then repeat the call.',
+          }, true);
+        }
+      }
+    }
+  }
+  return forward(cur);
+}
+
+// Rule 4: the bound service is gone.
+async function chatGone(live, bodyText, eff, forward, answer) {
+  const old = binding;
+  if (!live.length) {
+    // The moment none was live: a restart is a service that started after it.
+    if (!old.lostAt) old.lostAt = Date.now();
+    return { port: old.port, bodyText, eff };
+  }
+  const got = await projectItems(live, true);
+  if (old.project_path && old.project_path !== "<unsaved>") {
+    const m = got.items.filter((it) => it.path && sameProject(old.project_path, it.path));
+    if (m.length === 1) {
+      bindTo(m[0], "reopened");
+      return forward(m[0].svc);
+    }
+  }
+  if (live.length === 1 && old.lostAt) {
+    const started = Date.parse(live[0].started_at);
+    if (Number.isFinite(started) && started > old.lostAt) {
+      bindTo(got.items[0], "restarted", old.label);
+      return forward(live[0]);
+    }
+  }
+  return answer(listPayload(got.items, { closed: old.label }));
+}
+
+// A batch with a call that touches After Effects is routed only when it cannot be wrong: one live service
+// and no `project` in it. Otherwise every request in it is answered with an error and nothing is sent.
+function routeBatch(batch, exclude, plain) {
+  const calls = batch.filter((m) => aeCallOf(m));
+  if (!calls.length) return plain();
+  const named = calls.some((m) => {
+    const args = isPlainObject(m.params) ? m.params.arguments : null;
+    return hasOwn(args, "project") || (isPlainObject(args) && hasOwn(args.arguments, "project"));
+  });
+  if (liveServices(exclude).length <= 1 && !named) return plain();
+  const answers = batch
+    .filter((m) => isPlainObject(m) && hasId(m))
+    .map((m) => rpcError(m.id, -32600, "A batch with a call that touches After Effects can't be routed here. Send the calls one at a time. Nothing was run."));
+  return { answers };
+}
+
+// What to send for one message: { port, bodyText, eff?, notice?, invalidateKey? }, { answer } or { answers }.
+function routeMessage(message, exclude) {
+  const plain = () => ({ port: plainPort(exclude), bodyText: JSON.stringify(message) });
+  if (Array.isArray(message)) return Promise.resolve(routeBatch(message, exclude, plain));
+  const eff = aeCallOf(message);
+  if (!eff) return Promise.resolve(plain());
+  // Decisions run one after another, so parallel first calls choose once.
+  const run = () => decideCall(message, eff, exclude).catch((err) => {
+    // A call that touches After Effects is never sent on a guess.
+    log("routing failed: " + (err && err.stack ? err.stack : String(err)));
+    return {
+      answer: toolReply(
+        message,
+        { ok: false, error: "routing_failed", nothing_ran: true, message: "The relay could not tell which After Effects this call is for, so nothing was run." },
+        true
+      ),
+    };
+  });
+  const p = decideChain.then(run, run);
+  decideChain = p.then(() => {}, () => {});
+  return p;
+}
+
+// Bookkeeping after a service answered: last reply time, the open project, a pending notice.
+function afterReply(route, port, body) {
+  if (binding && port === binding.port) binding.lastOkAt = Date.now();
+  const eff = route.eff;
+  if (!eff) return;
+  if (route.invalidateKey) {
+    const e = projectCache.get(route.invalidateKey);
+    if (e) e.at = 0;
+  }
+  if (eff.name === "ae_status" && body && body.result) {
+    const st = parseToolJson(body.result);
+    if (st && st.ae_answered !== false && typeof st.project_path === "string") {
+      const p = st.project_path || "<unsaved>";
+      const svc = liveServices(null).find((s) => s.port === port);
+      if (svc) projectCache.set(svcKey(svc), { path: p, at: Date.now() });
+      if (binding && binding.port === port) {
+        binding.project_path = p;
+        binding.label = p === "<unsaved>" ? "Untitled project" : baseName(p);
+      }
+    }
+  }
+  const own = !!route.notice;
+  const notice = route.notice || (binding && port === binding.port ? binding.notice : null);
+  if (notice && body && body.result && Array.isArray(body.result.content)) {
+    body.result.content.push({ type: "text", text: notice });
+    if (own) route.notice = null;
+    else binding.notice = null;
+  }
+}
+
+// A notifications/cancelled goes to the service that runs the call, or the one that sent the request it names.
+// A call still waiting for its routing decision is stopped there instead, and gets no reply.
+async function handleCancel(message) {
+  const rid = isPlainObject(message.params) ? message.params.requestId : undefined;
+  let out = message;
+  let port;
+  const asked = rid !== undefined ? elicitMap.get(String(rid)) : undefined;
+  if (asked) {
+    port = asked.port;
+    out = Object.assign({}, message, { params: Object.assign({}, message.params, { requestId: asked.id }) });
+  } else {
+    const entry = typeof rid === "string" || typeof rid === "number" ? inflight.get(callKey(rid)) : undefined;
+    if (entry && entry.port === null) {
+      entry.cancelled = true;
+      return;
+    }
+    port = entry ? entry.port : plainPort(null);
+  }
+  try {
+    await post(JSON.stringify(out), undefined, port);
+  } catch (err) {
+    log("could not pass a cancel to the panel: " + (err && err.message ? err.message : String(err)));
+  }
+}
+
 async function relay(message) {
+  let key = null;
+  let entry = null;
+  if (ROUTING && isPlainObject(message)) {
+    if (message.method === "notifications/cancelled" && !hasId(message)) return handleCancel(message);
+    if (message.method === "tools/call" && hasId(message)) {
+      key = callKey(message.id);
+      entry = { port: null, cancelled: false };
+      inflight.set(key, entry);
+    }
+  }
+  try {
+    await relayMessage(message, entry);
+  } finally {
+    if (key !== null && inflight.get(key) === entry) inflight.delete(key);
+  }
+}
+
+async function relayMessage(message, entry) {
   // The client's answer to a request the panel sent (elicitation/create): pass it on; there is nothing to reply.
   if (message && typeof message === "object" && !Array.isArray(message) && message.method === undefined && ("result" in message || "error" in message)) {
+    let answerPort;
+    let answer = message;
+    if (ROUTING) {
+      const asked = elicitMap.get(String(message.id));
+      if (asked) {
+        elicitMap.delete(String(message.id));
+        answerPort = asked.port;
+        answer = Object.assign({}, message, { id: asked.id });
+      } else {
+        answerPort = plainPort(null);
+      }
+    }
     try {
-      await post(JSON.stringify(message));
+      await post(JSON.stringify(answer), undefined, answerPort);
     } catch (err) {
       log("could not pass a client answer to the panel: " + (err && err.message ? err.message : String(err)));
     }
@@ -872,12 +1649,40 @@ async function relay(message) {
   }
   const modern = modernInfo(message);
   let res;
-  try {
-    res = await post(JSON.stringify(message), modern);
-  } catch (err) {
-    if (!(err instanceof PanelUnavailable)) throw err;
-    replyOffline(message, await reasonFor(message, err.message));
-    return;
+  let route = null;
+  let port = PORT;
+  let text = JSON.stringify(message);
+  let exclude = null;
+  for (;;) {
+    if (ROUTING) {
+      route = await routeMessage(message, exclude);
+      // Cancelled while waiting for the decision: nothing is sent and nothing is answered.
+      if (entry && entry.cancelled) return;
+      if (route.answer) {
+        send(route.answer);
+        return;
+      }
+      if (route.answers) {
+        for (const a of route.answers) send(a);
+        return;
+      }
+      port = route.port;
+      text = route.bodyText;
+      if (entry) entry.port = port;
+    }
+    try {
+      res = await post(text, modern, port);
+      break;
+    } catch (err) {
+      if (!(err instanceof PanelUnavailable)) throw err;
+      // Nothing was sent to a refused connection: the next live service may take it, once.
+      if (ROUTING && err.notSent && exclude === null) {
+        exclude = port;
+        continue;
+      }
+      replyOffline(message, await reasonFor(message, err.message, port));
+      return;
+    }
   }
   let storeCopies = [];
   if (res.status === 401) {
@@ -891,10 +1696,10 @@ async function relay(message) {
       try { after = readToken(); } catch {}
       if (after && after !== res.token) {
         try {
-          res = await post(JSON.stringify(message), modern);
+          res = await post(text, modern, port);
         } catch (err) {
           if (!(err instanceof PanelUnavailable)) throw err;
-          replyOffline(message, await reasonFor(message, err.message));
+          replyOffline(message, await reasonFor(message, err.message, port));
           return;
         }
       }
@@ -915,7 +1720,8 @@ async function relay(message) {
         "The Chroma AE MCP panel rejected the token in " + TOKEN_PATH +
           ". Another After Effects, or an old Chroma service, may hold the port with a different token. " +
           "Quit After Effects, make sure no AfterFX.exe is left in Task Manager, and start it again. " +
-          'Running node "' + path.join(__dirname, "relay-diagnose.cjs") + '" tells which.'
+          'Running node "' + path.join(__dirname, "relay-diagnose.cjs") + '" tells which.',
+        port
       )
     );
     return;
@@ -963,7 +1769,16 @@ async function relay(message) {
   ) {
     writeInstructionsCache(body.result.instructions);
   }
-  send(body);
+  let reply = body;
+  if (ROUTING) {
+    afterReply(route, port, body);
+    // The cache above holds the list as the panel served it; the client gets it with `project` added.
+    if (listKey === "tools" && body.result && Array.isArray(body.result.tools)) {
+      noteOwnProject(body.result.tools);
+      reply = Object.assign({}, body, { result: Object.assign({}, body.result, { tools: decorateTools(body.result.tools, sharedMode(message)) }) });
+    }
+  }
+  send(reply);
   // After the reply, so the client never waits on it; the process stays up until it is written.
   if (listKey === "prompts" || listKey === "resources") await runPrefetch(prefetchContents);
   if (modern && message.method === "skills/list" && body.result && Array.isArray(body.result.skills)) {

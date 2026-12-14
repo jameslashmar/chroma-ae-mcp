@@ -162,7 +162,7 @@ describe("segment paths", () => {
     for (let i = 0; i < 8; i++) {
       const d = jobDir(root, `seg_${i}`);
       fs.mkdirSync(d, { recursive: true });
-      const t = new Date(Date.now() - (10 - i) * 60_000);
+      const t = new Date(Date.now() - (300 - i) * 60_000);
       fs.utimesSync(d, t, t);
     }
     fs.mkdirSync(path.join(root, "jobs", "not-ours"));
@@ -170,6 +170,34 @@ describe("segment paths", () => {
     expect(removed.sort()).toEqual(["seg_1", "seg_2", "seg_3", "seg_4"]);
     expect(fs.readdirSync(path.join(root, "jobs")).sort()).toEqual(["not-ours", "seg_0", "seg_5", "seg_6", "seg_7"]);
     expect(pruneJobs(path.join(root, "missing"), 3)).toEqual([]);
+  });
+
+  it("spares a job folder changed less than staleMs ago (another service may be running it), which still counts towards keep", () => {
+    const root = tmp("root");
+    const age = (dir: string, minAgo: number) => {
+      const t = new Date(Date.now() - minAgo * 60_000);
+      fs.utimesSync(dir, t, t);
+    };
+    // seg_0..seg_5: newest first is seg_5. Every folder looks old, but seg_1's frames/ changed 5 minutes ago
+    // and so did a file in seg_2's frames/ (a run writes there without touching the job folder).
+    for (let i = 0; i < 6; i++) {
+      const d = jobDir(root, `seg_${i}`);
+      fs.mkdirSync(path.join(d, "frames"), { recursive: true });
+      fs.writeFileSync(path.join(d, "frames", frameName(0)), "x");
+      const old = (400 - i * 10) * 1; // minutes ago, older for lower i
+      age(path.join(d, "frames", frameName(0)), old);
+      age(path.join(d, "frames"), old);
+      age(d, old);
+    }
+    age(path.join(jobDir(root, "seg_1"), "frames"), 5);
+    age(path.join(jobDir(root, "seg_2"), "frames", frameName(0)), 5);
+    // keep 2: seg_5 and seg_4 stay by age; seg_0 and seg_3 are old and go; seg_1 and seg_2 are young and are spared.
+    // (seg_1 and seg_2 are beyond keep, so they would have gone before.)
+    const removed = pruneJobs(root, 2);
+    expect(removed.sort()).toEqual(["seg_0", "seg_3"]);
+    expect(fs.readdirSync(path.join(root, "jobs")).sort()).toEqual(["seg_1", "seg_2", "seg_4", "seg_5"]);
+    // Spared folders still count towards keep: with keep 4 the four left are all kept.
+    expect(pruneJobs(root, 4)).toEqual([]);
   });
 
   it("deletes frames a run cut short left behind, in the folders it keeps too, never a running job's or a recent one's", () => {

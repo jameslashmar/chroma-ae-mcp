@@ -14,6 +14,7 @@ import { HEADLESS_ENV, HEADLESS_NOTE, INSTANCE_ENV, INSTANCES_DIR, PORT_ENV, ins
 import { createPanelMcp } from "../src/panel-entry.js";
 import { defaultDataDir } from "../src/quarantine.js";
 import { jobDir, jobsDir, pruneJobs, workerLogPath } from "../src/segment/paths.js";
+import { seqscanDeps } from "../src/seqscan.js";
 import { SettingsStore } from "../src/settings.js";
 import type { ToolContext } from "../src/tools/common.js";
 import { defaultAerenderJobsFilePath, defaultRendersDir } from "../src/tools/ext/aerender.js";
@@ -208,6 +209,33 @@ describe("createPanelMcp runtimeDir", () => {
     const t = getSessionTracker()!;
     expect(t.statePath).toBe(path.join(runtimeDir, "session-state.json"));
     expect(t.inflightPath).toBe(path.join(runtimeDir, "inflight-ops.json"));
+    expect(t.rendersJobsFile).toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    mcp.stop();
+  });
+
+  // Review of #49: a service on another port (ports/<port>/) is no fleet instance, so the default jobs path pointed at
+  // the base-port service's file and ae_session_changes listed that After Effects' renders as its own.
+  it("hands the session tracker this service's own render jobs file on another port", () => {
+    const dataDir = path.join(tmp, "data");
+    const runtimeDir = path.join(dataDir, "ports", "7791");
+    const mcp = createPanelMcp({ dataDir, runtimeDir, evalScript, watchAssets: false });
+    expect(getSessionTracker()!.rendersJobsFile).toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    expect(defaultAerenderJobsFilePath()).not.toBe(path.join(runtimeDir, "renders", "jobs.json"));
+    mcp.stop();
+  });
+
+  // Emre's review of #49: the job registry was made only at the first aerender call, so after a reload mid-render the
+  // job an earlier run left did not count on /health (backgroundRenders) until some aerender tool happened to run.
+  // seqscanDeps.liveDirs reads the registry without making it, and lists the output folders of its running jobs.
+  it("reads this service's job file at start, before any aerender tool is called", () => {
+    const dataDir = path.join(tmp, "data");
+    const runtimeDir = path.join(dataDir, "ports", "7793");
+    const out = path.join(tmp, "renders-out", "shot_[####].png");
+    fs.mkdirSync(path.join(runtimeDir, "renders"), { recursive: true });
+    const left = { job_id: "job_left", state: "running", phase: "rendering", pid: 999_999, project_path: path.join(tmp, "p.aep"), started_at: new Date().toISOString(), output_path: out };
+    fs.writeFileSync(path.join(runtimeDir, "renders", "jobs.json"), JSON.stringify({ jobs: [left] }));
+    const mcp = createPanelMcp({ dataDir, runtimeDir, evalScript, watchAssets: false });
+    expect(seqscanDeps.liveDirs().map((d) => path.resolve(d))).toEqual([path.resolve(path.dirname(out))]);
     mcp.stop();
   });
 });
@@ -278,6 +306,27 @@ describe("asset_watch in an instance", () => {
     expect(onDisk.asset_watch).toEqual(before);
     expect(onDisk.plan.ask_first).toBe(true);
     expect(store.get().asset_watch.enabled).toBe(true); // survives the re-read after the file changed
+  });
+
+  // Review of #49: with next_free_port on, two serving After Effects share settings.json; a service on another port
+  // (ports/<port>/) is no fleet instance, so watch turned on in one switched the watcher on in the other.
+  it("is kept in memory by a service on another port, and in the shared file by the base-port service", () => {
+    const evalScript = async () => ({ ok: true as const, result: {}, durationMs: 1 });
+    const dataDir = path.join(tmp, "shared");
+    const file = path.join(dataDir, "settings.json");
+    writeShared(file);
+    const before = JSON.parse(fs.readFileSync(file, "utf8")).asset_watch;
+    const other = createPanelMcp({ dataDir, runtimeDir: path.join(dataDir, "ports", "7791"), evalScript, watchAssets: false });
+    expect(other.ctx.settings!.get().asset_watch.enabled).toBe(false);
+    other.ctx.settings!.updateAssetWatch({ enabled: true, since: "2027-05-05T00:00:00.000Z" });
+    other.ctx.settings!.updatePlan({ ask_first: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).asset_watch).toEqual(before);
+    other.stop();
+    const root = createPanelMcp({ dataDir, evalScript, watchAssets: false });
+    expect(root.ctx.settings!.get().asset_watch.enabled).toBe(true);
+    root.ctx.settings!.updateAssetWatch({ enabled: false });
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).asset_watch.enabled).toBe(false);
+    root.stop();
   });
 
   it("does not add asset_watch to a settings.json that has none", () => {

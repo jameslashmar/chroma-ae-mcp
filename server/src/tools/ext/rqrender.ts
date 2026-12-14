@@ -51,6 +51,7 @@ import { renderGate, renderGateMessage } from "../../render-gate.js";
 import { resourceWarningsForRender } from "../../system-resources.js";
 import { AGENT_SAFETY_GUIDANCE, runtimeDirOf, ExpectSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { verifyTargetGuard } from "../mutate.js";
+import { foreignJobNote, foreignJobState, otherFolders, readJsonCached } from "../../instances.js";
 import { getDefaultAerenderRegistry, type AerenderJobRegistry } from "./aerender.js";
 import { listBlockingDialogs } from "./dialogs.js";
 import { BatchStore, outputsOf } from "./renderbatch.js";
@@ -402,6 +403,16 @@ export function storeFor(ctx: ToolContext): RenderJobStore {
     stores.set(file, s);
   }
   return s;
+}
+
+/** A job another service keeps (renders/rq-render-jobs.json of its folder), read-only; null when none has the id. */
+export function foreignRenderJob(ctx: ToolContext, jobId: string): { job: RenderJobRecord; port: number | null; live: boolean } | null {
+  for (const f of otherFolders(ctx.peers, runtimeDirOf(ctx))) {
+    const raw = readJsonCached<{ jobs?: RenderJobRecord[] }>(path.join(f.dir, "renders", RQ_RENDER_JOBS_FILE));
+    const job = raw && Array.isArray(raw.jobs) ? raw.jobs.find((j) => j && j.job_id === jobId) : undefined;
+    if (job) return { job, port: f.port, live: f.live };
+  }
+  return null;
 }
 
 /** For tests: forget the cached stores, as a service restart does. */
@@ -2235,6 +2246,25 @@ export const rqrenderTools: ToolDefinition<any>[] = [
       const store = storeFor(ctx);
       bindJobFailureLog(store, ctx.log);
       const rec = args.job_id ? store.get(args.job_id) : store.latest();
+      if (!rec && args.job_id) {
+        const other = foreignRenderJob(ctx, args.job_id);
+        if (other) {
+          const j = other.job;
+          const st = foreignJobState(j.state, other.live);
+          return {
+            ok: true,
+            read_only: true,
+            job_id: j.job_id,
+            state: st.state,
+            ...(st.last_saved_state ? { last_saved_state: st.last_saved_state } : {}),
+            project_path: j.project_path,
+            started_at: j.started_at,
+            finished_at: j.finished_at,
+            belongs_to: { port: other.port, project_path: j.project_path, service_running: other.live },
+            note: foreignJobNote(other.port, j.project_path, st.gone),
+          };
+        }
+      }
       if (!rec) {
         return {
           ok: false,

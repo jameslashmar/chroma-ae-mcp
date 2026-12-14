@@ -158,6 +158,34 @@ describe("prepareAerenderEnv: build", () => {
     expect(fs.readdirSync(path.join(m.roaming, "Adobe", "CEP", "extensions"))).toEqual(["user.ext"]);
   });
 
+  // Review of #49: a fleet instance's (or a second port's) mirror left out only its own runtime folder, so the sibling
+  // runtime folders were linked, and two mirrors built at once led into each other and back.
+  junctions("leaves the whole shared data folder out of a runtime folder's mirror, so sibling mirrors are never linked", () => {
+    const m = machine();
+    const mine = path.join(m.dataDir, "instances", "7801");
+    const sibling = path.join(m.dataDir, "instances", "7802");
+    write(path.join(sibling, "aerender-mirror", "profile", "marker.txt"));
+    write(path.join(m.dataDir, "ports", "7791", "owner.json"));
+    const r = ok(prepareAerenderEnv({ dataDir: mine, stateDir: m.dataDir, baseEnv: m.env }));
+    expect(r.mirror_dir).toBe(path.join(mine, MIRROR_DIR_NAME));
+    const localMirror = path.join(r.env.USERPROFILE!, "AppData", "Local");
+    expect(isLink(localMirror)).toBe(false);
+    expect(isLink(path.join(localMirror, "Vendor"))).toBe(true);
+    expect(exists(path.join(localMirror, "chroma-ae-mcp"))).toBe(false);
+    // Without stateDir only the runtime folder is left out, and the sibling is linked (the case this fixes).
+    const plain = ok(prepareAerenderEnv({ dataDir: path.join(m.dataDir, "instances", "7803"), baseEnv: m.env }));
+    expect(isLink(path.join(plain.env.USERPROFILE!, "AppData", "Local", "chroma-ae-mcp", "instances", "7802"))).toBe(true);
+  });
+
+  junctions("ignores a stateDir that does not hold the data folder", () => {
+    const m = machine();
+    const r = ok(prepareAerenderEnv({ dataDir: m.dataDir, stateDir: path.join(m.base, "elsewhere"), baseEnv: m.env }));
+    const localMirror = path.join(r.env.USERPROFILE!, "AppData", "Local");
+    expect(isLink(localMirror)).toBe(false);
+    expect(exists(path.join(localMirror, "chroma-ae-mcp"))).toBe(false);
+    expect(isLink(path.join(localMirror, "Vendor"))).toBe(true);
+  });
+
   junctions("keeps the mirror's own folder out of the mirror (no cycle through Local)", () => {
     const m = machine();
     const r = ok(prepareAerenderEnv({ dataDir: m.dataDir, baseEnv: m.env }));

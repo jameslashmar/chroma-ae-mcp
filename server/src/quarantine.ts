@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { PeerFolder } from "./instances.js";
 
 export interface QuarantineEntry {
   op_id: string;
@@ -189,4 +190,45 @@ export class QuarantineStore {
     fs.writeFileSync(tmpFile, payload, { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmpFile, this.filePath);
   }
+}
+
+/**
+ * At start: uncertain writes left in the quarantine file of a service that is gone (its folder's owner.json
+ * names no running service) move into this store, so they are not forgotten because that port is unused
+ * today. The file is claimed by a rename first, so two services starting together take each entry once.
+ * A running service's file is never touched. Returns the entries taken.
+ */
+export function adoptStoppedQuarantine(store: QuarantineStore, folders: PeerFolder[]): QuarantineEntry[] {
+  const taken: QuarantineEntry[] = [];
+  for (const f of folders) {
+    if (f.live) continue;
+    const file = path.join(f.dir, "quarantine.json");
+    const claimed = `${file}.taken-${process.pid}`;
+    try {
+      if (!fs.existsSync(file)) continue;
+      fs.renameSync(file, claimed);
+    } catch {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(claimed, "utf8")) as { entries?: unknown };
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.entries) ? parsed.entries : [];
+      for (const item of list as QuarantineEntry[]) {
+        if (!item || typeof item.op_id !== "string" || store.get(item.op_id)) continue;
+        taken.push(
+          store.add({
+            op_id: item.op_id,
+            tool: typeof item.tool === "string" ? item.tool : "unknown",
+            label: typeof item.label === "string" ? item.label : "",
+            quarantined_at: typeof item.quarantined_at === "string" ? item.quarantined_at : undefined,
+            reason: `${typeof item.reason === "string" ? item.reason : ""} (taken over from ${f.root || f.port === null ? "the base-port service" : `the service on port ${f.port}`}, which is no longer running; the write was in that After Effects)`.trim(),
+          })
+        );
+      }
+      fs.rmSync(claimed, { force: true });
+    } catch {
+      // Unreadable: leave the claimed file where it is rather than lose it.
+    }
+  }
+  return taken;
 }

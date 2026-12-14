@@ -1,5 +1,5 @@
 import { powershellExe } from "../../win-exe.js";
-import { aerenderEnvDeps, PLAIN_ENV_VAR, type IsolationResult } from "../../aerender-env.js";
+import { aerenderEnvDeps, PLAIN_ENV_VAR, type IsolationResult, type TeardownResult } from "../../aerender-env.js";
 import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -9,6 +9,8 @@ import { adjustOutputPath, catalogFor, entryFor } from "./render-formats.js";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
 import { runtimeDataDir } from "../../instance.js";
+import { defaultDataDir } from "../../quarantine.js";
+import { foreignJobNote, foreignJobState, otherFolders, readJsonCached, type PeersFn } from "../../instances.js";
 import { QueueWaitError } from "../../queue.js";
 import {
   AGENT_SAFETY_GUIDANCE,
@@ -496,6 +498,9 @@ export function readLogTail(
   }
 }
 
+/** How long a live answer about an inherited job's aerender is reused before the OS is asked again (activeJobs). */
+export const INHERITED_RECHECK_MS = 5_000;
+
 /**
  * In-memory registry of background `aerender` jobs, mirrored synchronously
  * to a JSON file on disk (`%LOCALAPPDATA%\chroma-ae-mcp\renders\jobs.json`).
@@ -530,26 +535,33 @@ export class AerenderJobRegistry {
   failureSink: ((rec: AerenderJobRecord) => void) | null = null;
   /** The log function bindFailureLog last bound (so binding it again is a no-op). */
   failureLogBoundTo: ((level: string, msg: string) => void) | null = null;
+  /** Jobs in other services' jobs.json (read-only; this registry never writes or changes them). Null: no sharing. */
+  peerJobs: (() => ForeignAerenderJob[]) | null = null;
   /** Jobs registered by this server since it started, as opposed to records read back from disk. */
   private readonly owned = new Set<string>();
+  /** Inherited "running" records whose process was found gone: a gone pid is never asked about again. */
+  private readonly inheritedGone = new Set<string>();
+  /** When an inherited record's process was last found alive (ms), so /health asks the OS at most every few seconds. */
+  private readonly inheritedSeenAlive = new Map<string, number>();
 
-  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean) {
+  constructor(filePath: string = defaultAerenderJobsFilePath(), gate?: Partial<AerenderGateOptions>, pidMayBeAlive?: (pid: number) => boolean, teardownAtStart: boolean = true) {
     this.filePath = filePath;
     if (pidMayBeAlive) this.pidMayBeAlive = pidMayBeAlive;
     this.gate = new AerenderStartGate(this, gate);
     this.loadFromDisk();
     // A mirror left by a crash: removed now when no job of an earlier run could still be using it.
-    this.teardownIfIdle();
+    if (teardownAtStart) this.teardownIfIdle();
   }
 
   /**
    * Removes the CEP mirror (aerender-env.ts) when no job is running or queued, since jobs share it. After a job ends the
    * removal waits until its engine is gone too, because the engine writes its preferences through the mirror while it quits.
    * Build and teardown are synchronous, so a job that starts meanwhile gets a complete mirror.
+   * Returns what the teardown left, or null when a job holds the mirror (or the teardown could not run).
    */
-  teardownIfIdle(endedJobId?: string): void {
+  teardownIfIdle(endedJobId?: string): TeardownResult | null {
     try {
-      if (this.list().some((j) => this.holdsMirror(j))) return;
+      if (this.list().some((j) => this.holdsMirror(j))) return null;
       const res = aerenderEnvDeps.teardown({ dataDir: path.dirname(this.rendersDir) });
       if (res.left.length > 0 && endedJobId && this.jobs.has(endedJobId)) {
         this.update(endedJobId, {
@@ -557,8 +569,10 @@ export class AerenderJobRegistry {
           cep_isolation_left_note: "These were written during the render, directly into the folder mirror that aerender was started with, and were left where they are (aerender-mirror in the data folder). Nothing in them was deleted.",
         });
       }
+      return res;
     } catch {
       // never into the job
+      return null;
     }
   }
 
@@ -598,13 +612,28 @@ export class AerenderJobRegistry {
     return path.dirname(this.filePath);
   }
 
+  /** Jobs other services keep, as they are on disk. Never throws. */
+  foreignJobs(): ForeignAerenderJob[] {
+    if (!this.peerJobs) return [];
+    try {
+      return this.peerJobs().filter((f) => !this.jobs.has(f.job.job_id));
+    } catch {
+      return [];
+    }
+  }
+
+  foreign(jobId: string): ForeignAerenderJob | undefined {
+    if (this.jobs.has(jobId)) return undefined;
+    return this.foreignJobs().find((f) => f.job.job_id === jobId);
+  }
+
   /**
    * The environment aerender is started with (Windows: CEP extensions kept out of its engine). Builds or refreshes the
    * mirrors each time, which is cheap; never throws. Not isolated: the reason says why and aerender starts as before.
    */
   cepIsolation(): IsolationResult {
     try {
-      return aerenderEnvDeps.prepare({ dataDir: path.dirname(this.rendersDir) });
+      return aerenderEnvDeps.prepare({ dataDir: path.dirname(this.rendersDir), stateDir: defaultDataDir() });
     } catch (err) {
       return { isolated: false, reason: `could not set up the mirror: ${err instanceof Error ? err.message : String(err)}` };
     }
@@ -623,12 +652,41 @@ export class AerenderJobRegistry {
   }
 
   /**
-   * The jobs this server started that have not ended: queued, starting, between watchdog attempts or rendering.
-   * A "running" record read back from disk is left out: it belongs to an earlier server, whose aerender
-   * went with it when its After Effects was ended.
+   * The jobs that have not ended: those this server started (queued, starting, between watchdog attempts or rendering),
+   * and a "running" record read back from disk while its aerender is still alive. That happens when the service reloads
+   * while After Effects and the render go on. A record whose After Effects was ended took its aerender with it, so its pid
+   * is gone and it is left out.
    */
   activeJobs(): AerenderJobRecord[] {
-    return this.list().filter((j) => j.state === "running" && this.owned.has(j.job_id));
+    return this.list().filter((j) => j.state === "running" && (this.owned.has(j.job_id) || this.inheritedStillRunning(j)));
+  }
+
+  /**
+   * Whether a record inherited as "running" still has a live aerender (pidMayBeAlive: an unclear lookup counts as alive).
+   * A pid found gone stays gone for this registry; a live one is asked about again after INHERITED_RECHECK_MS.
+   */
+  private inheritedStillRunning(j: AerenderJobRecord, now: number = Date.now()): boolean {
+    if (!this.inherited.has(j.job_id) || this.inheritedGone.has(j.job_id)) return false;
+    if (this.procs.has(j.job_id)) return true;
+    if (typeof j.pid !== "number" || !Number.isInteger(j.pid) || j.pid <= 0) {
+      this.inheritedGone.add(j.job_id);
+      return false;
+    }
+    const seen = this.inheritedSeenAlive.get(j.job_id);
+    if (seen !== undefined && now - seen >= 0 && now - seen < INHERITED_RECHECK_MS) return true;
+    let alive = true;
+    try {
+      alive = this.pidMayBeAlive(j.pid);
+    } catch {
+      alive = true;
+    }
+    if (!alive) {
+      this.inheritedGone.add(j.job_id);
+      this.inheritedSeenAlive.delete(j.job_id);
+      return false;
+    }
+    this.inheritedSeenAlive.set(j.job_id, now);
+    return true;
   }
 
   /** Calls `wake` after every job update; returns the function that stops it. */
@@ -764,6 +822,36 @@ export class AerenderJobRegistry {
 }
 
 let defaultRegistry: AerenderJobRegistry | null = null;
+let configuredJobsFile: string | null = null;
+let configuredPeerJobs: (() => ForeignAerenderJob[]) | null = null;
+
+/** A job of another service, with where it lives. */
+export interface ForeignAerenderJob {
+  job: AerenderJobRecord;
+  port: number | null;
+  live: boolean;
+}
+
+/** Jobs of the other services (renders/jobs.json of each folder), cached by mtime and size. */
+export function peerJobsReader(peers: PeersFn | undefined, selfDir: string): () => ForeignAerenderJob[] {
+  return () => {
+    const out: ForeignAerenderJob[] = [];
+    for (const f of otherFolders(peers, selfDir)) {
+      const raw = readJsonCached<{ jobs?: AerenderJobRecord[] }>(path.join(f.dir, "renders", "jobs.json"));
+      if (!raw || !Array.isArray(raw.jobs)) continue;
+      for (const job of raw.jobs) if (job && typeof job.job_id === "string") out.push({ job, port: f.port, live: f.live });
+    }
+    return out;
+  };
+}
+
+/** A service on its own port keeps its jobs in its own folder; call before the first job is made. */
+export function configureAerenderStore(o: { jobsFile?: string; peerJobs?: () => ForeignAerenderJob[] }): void {
+  if (o.jobsFile) configuredJobsFile = o.jobsFile;
+  configuredPeerJobs = o.peerJobs ?? null;
+  if (defaultRegistry && o.jobsFile && defaultRegistry.path !== o.jobsFile && defaultRegistry.list().length === 0) defaultRegistry = null;
+  if (defaultRegistry) defaultRegistry.peerJobs = configuredPeerJobs;
+}
 
 /** The service-log line for a failed render job: panel/client/common.js (JOB_LINE) counts it as an error. */
 export function formatJobFailureLine(
@@ -790,6 +878,23 @@ export function bindFailureLog(registry: AerenderJobRegistry, log: ((level: stri
   registry.failureSink = (rec) => log("err", formatJobFailureLine(rec.launched_by ?? "ae_aerender_start", rec.job_id, rec.error, rec));
 }
 
+/**
+ * Removes the mirror in one runtime folder (a service's own folder, or a fleet instance's instances/<port>) unless a job
+ * of that folder still runs: the same rule as the registry's (jobs.json, a "running" record whose aerender is alive).
+ * For callers that have no registry of their own: the service at its start, and the fleet once an instance's After
+ * Effects has exited. Synchronous, so the check and the removal cannot be split by a start in this process. Never throws.
+ * `held` is true when a job keeps the mirror; `left` lists what could not be removed.
+ */
+export function removeIdleAerenderMirror(dataDir: string, pidMayBeAlive?: (pid: number) => boolean): { held: boolean; left: string[] } {
+  try {
+    const registry = new AerenderJobRegistry(path.join(dataDir, "renders", "jobs.json"), undefined, pidMayBeAlive, false);
+    const res = registry.teardownIfIdle();
+    return res === null ? { held: true, left: [] } : { held: false, left: res.left };
+  } catch (err) {
+    return { held: false, left: [`${dataDir} (${err instanceof Error ? err.message : String(err)})`] };
+  }
+}
+
 /** The panel's stop path: removes the mirror when no job runs. Never creates the registry. */
 export function teardownAerenderMirrorIfIdle(): void {
   defaultRegistry?.teardownIfIdle();
@@ -797,17 +902,29 @@ export function teardownAerenderMirrorIfIdle(): void {
 
 export function getDefaultAerenderRegistry(): AerenderJobRegistry {
   if (!defaultRegistry) {
-    defaultRegistry = new AerenderJobRegistry();
+    defaultRegistry = new AerenderJobRegistry(configuredJobsFile ?? undefined);
+    defaultRegistry.peerJobs = configuredPeerJobs;
   }
   return defaultRegistry;
 }
 
 /**
- * The background renders this server is running (ae_aerender_start and the render batches that use aerender), for
- * the service's /health: a fleet does not restart or stop an instance while one runs. It never creates the
- * registry: no registry, no job.
+ * One background render on the service's /health (backgroundRenders). An aerender job has its job_id; a render batch
+ * this server drives that has no aerender running at that moment (between two items) has job_id null and its batch_id.
  */
-export function runningAerenderJobs(): Array<{ job_id: string; launched_by: string; phase: string | null }> {
+export interface BackgroundRender {
+  job_id: string | null;
+  batch_id?: string;
+  launched_by: string;
+  phase: string | null;
+}
+
+/**
+ * The aerender jobs this server is running (ae_aerender_start and the render batches' items), for the service's
+ * /health: a fleet does not restart or stop an instance while one runs. renderbatch.ts runningBackgroundRenders adds
+ * the batches between two items. It never creates the registry: no registry, no job.
+ */
+export function runningAerenderJobs(): Array<BackgroundRender & { job_id: string }> {
   if (!defaultRegistry) return [];
   return defaultRegistry.activeJobs().map((j) => ({ job_id: j.job_id, launched_by: j.launched_by ?? "ae_aerender_start", phase: j.phase ?? null }));
 }
@@ -1576,7 +1693,7 @@ export class AerenderStartGate {
     if (Number.isFinite(this.lastEndMs)) return true;
     for (const c of this.ctls.values()) if (c.pastPids.length > 0) return true;
     const horizon = Date.now() - 600_000;
-    for (const j of this.registry.list()) {
+    for (const j of [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)]) {
       if (typeof j.pid !== "number") continue;
       if (j.state === "running") return true;
       const fin = j.finished_at ? Date.parse(j.finished_at) : Number.NaN;
@@ -1610,7 +1727,7 @@ export class AerenderStartGate {
     if (sample.list === null) {
       return { text: "could not read the process list to tell whether an AfterFX.com engine of an earlier job is still alive; waiting", unknown: true };
     }
-    const jobs = this.registry.list();
+    const jobs = [...this.registry.list(), ...this.registry.foreignJobs().map((f) => f.job)];
     for (const e of sample.list) {
       for (const j of jobs) {
         if (j.pid !== e.ppid) continue;
@@ -2912,6 +3029,8 @@ export function createAerenderTools(
         const registry = getRegistry();
         let job = registry.get(args.job_id);
         if (!job) {
+          const other = registry.foreign(args.job_id);
+          if (other) return foreignJobAnswer(other);
           throw new Error(`No aerender job found with job_id "${args.job_id}".`);
         }
 
@@ -2984,6 +3103,8 @@ export function createAerenderTools(
         const registry = getRegistry();
         const job = registry.get(args.job_id);
         if (!job) {
+          const other = registry.foreign(args.job_id);
+          if (other) return { ...foreignJobAnswer(other), cancelled: false, note: "Not cancelled: this job belongs to another After Effects' service. Cancel it from that After Effects." };
           throw new Error(`No aerender job found with job_id "${args.job_id}".`);
         }
 
@@ -3025,6 +3146,26 @@ export function createAerenderTools(
       },
     },
   ];
+}
+
+/** What a status or cancel call says about a job another service keeps: read-only, nothing changed. */
+function foreignJobAnswer(f: ForeignAerenderJob): Record<string, unknown> {
+  const j = f.job;
+  const st = foreignJobState(j.state, f.live);
+  return {
+    ok: true,
+    read_only: true,
+    job_id: j.job_id,
+    state: st.state,
+    ...(st.last_saved_state ? { last_saved_state: st.last_saved_state } : {}),
+    project_path: j.project_path,
+    comp_name: j.comp_name,
+    output_path: j.output_path,
+    started_at: j.started_at,
+    finished_at: j.finished_at,
+    belongs_to: { port: f.port, project_path: j.project_path, service_running: f.live },
+    note: foreignJobNote(f.port, j.project_path, st.gone),
+  };
 }
 
 /** The files a job is expected to write (a sequence pattern like [#####] is not a file and never counts as one). */

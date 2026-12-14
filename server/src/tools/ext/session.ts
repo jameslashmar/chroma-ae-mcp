@@ -36,6 +36,7 @@ import { z } from "zod";
 import { SLOW_TIMEOUT_MS, type HostTransport } from "../../host.js";
 import { buildJsxCall, pathsMatchForGuard } from "../../jsx.js";
 import { renderGate } from "../../render-gate.js";
+import { otherFolders, readJsonCached, type PeersFn } from "../../instances.js";
 import type { QuarantineStore } from "../../quarantine.js";
 import { type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
 
@@ -524,6 +525,10 @@ function pidAlive(pid: number): boolean {
 
 export interface TrackerOptions {
   dataDir: string;
+  /** Where this service's own state-file lives (default dataDir). Another service's folder is read, never written. */
+  runtimeDir?: string;
+  /** The other service folders (panel/client/common.js listServiceFolders); absent: no sharing. */
+  peers?: PeersFn;
   now?: () => Date;
   isPidAlive?: (pid: number) => boolean;
   pid?: number;
@@ -549,6 +554,9 @@ export class SessionTracker {
   readonly statePath: string;
   readonly inflightPath: string;
   readonly dataDir: string;
+  readonly runtimeDir: string;
+  private readonly peers: PeersFn | undefined;
+  private readonly peerSanitized = new WeakMap<object, StateFile>();
   private state: StateFile;
   private readonly now: () => Date;
   private readonly alive: (pid: number) => boolean;
@@ -556,14 +564,44 @@ export class SessionTracker {
 
   constructor(opts: TrackerOptions) {
     this.dataDir = opts.dataDir;
-    this.statePath = path.join(opts.dataDir, "session-state.json");
-    this.inflightPath = path.join(opts.dataDir, "inflight-ops.json");
+    this.runtimeDir = opts.runtimeDir ?? opts.dataDir;
+    this.peers = opts.peers;
+    this.statePath = path.join(this.runtimeDir, "session-state.json");
+    this.inflightPath = path.join(this.runtimeDir, "inflight-ops.json");
     this.now = opts.now ?? (() => new Date());
     this.alive = opts.isPidAlive ?? pidAlive;
     this.pid = opts.pid ?? process.pid;
     this.rendersJobsFile = opts.rendersJobsFile ?? null;
     this.maxInflightAgeMs = opts.maxInflightAgeMs ?? MAX_INFLIGHT_AGE_MS;
     this.state = sanitizeState(readJson<unknown>(this.statePath));
+  }
+
+  /**
+   * Other services' session-state files (live or not: a project moves from one service to another between days),
+   * read lazily and cached by mtime and size. Empty, with no disk work, while no ports/ folder exists.
+   */
+  private peerStates(): StateFile[] {
+    const out: StateFile[] = [];
+    for (const f of otherFolders(this.peers, this.runtimeDir)) {
+      const raw = readJsonCached<unknown>(path.join(f.dir, "session-state.json"));
+      if (!raw || typeof raw !== "object") continue;
+      let st = this.peerSanitized.get(raw as object);
+      if (!st) {
+        st = sanitizeState(raw);
+        this.peerSanitized.set(raw as object, st);
+      }
+      out.push(st);
+    }
+    return out;
+  }
+
+  /** Whether another service's quarantine file holds the op (so its interrupted entry is not acknowledged). */
+  peerQuarantineHas(opId: string): boolean {
+    for (const f of otherFolders(this.peers, this.runtimeDir)) {
+      const raw = readJsonCached<{ entries?: Array<{ op_id?: string }> }>(path.join(f.dir, "quarantine.json"));
+      if (raw && Array.isArray(raw.entries) && raw.entries.some((e) => e && e.op_id === opId)) return true;
+    }
+    return false;
   }
 
   get pendingUserChanged(): string | null {
@@ -656,7 +694,16 @@ export class SessionTracker {
    * undo steps (imports, effects, text, keyframe ease, ...).
    */
   agentWritesSince(projectPath: string, since: string | null): AgentWrite[] {
-    const list = this.state.agent_writes[keyOf(projectPath)] ?? [];
+    const key = keyOf(projectPath);
+    let list = this.state.agent_writes[key] ?? [];
+    // Writes another service logged for this project count too (merged by op_id), or the agent's own
+    // writes there would be reported as the user's changes.
+    const others = this.peerStates().map((st) => st.agent_writes[key]).filter((l): l is AgentWrite[] => Array.isArray(l) && l.length > 0);
+    if (others.length > 0) {
+      const byOp = new Map<string, AgentWrite>();
+      for (const w of [...list, ...others.flat()]) if (!byOp.has(w.op_id)) byOp.set(w.op_id, w);
+      list = [...byOp.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    }
     const ms = since ? Date.parse(since) : NaN;
     return Number.isFinite(ms) ? list.filter((w) => Date.parse(w.at) > ms) : list.slice();
   }
@@ -666,7 +713,14 @@ export class SessionTracker {
   }
 
   baselineFor(projectPath: string): StoredSnapshot | null {
-    return this.state.snapshots[keyOf(projectPath)] ?? null;
+    const key = keyOf(projectPath);
+    let best = this.state.snapshots[key] ?? null;
+    // The newest snapshot of the project wins, whichever service took it.
+    for (const st of this.peerStates()) {
+      const snap = st.snapshots[key];
+      if (snap && (!best || Date.parse(snap.taken_at) > Date.parse(best.taken_at))) best = snap;
+    }
+    return best;
   }
 
   lastBaseline(): StoredSnapshot | null {
@@ -675,7 +729,10 @@ export class SessionTracker {
 
   /** Comps worth reading again for a project: the ones writes touched. */
   touchedComps(projectPath: string): number[] {
-    return this.state.touched[keyOf(projectPath)] ?? [];
+    const key = keyOf(projectPath);
+    const own = this.state.touched[key] ?? [];
+    const more = this.peerStates().flatMap((st) => st.touched[key] ?? []);
+    return more.length === 0 ? own : [...new Set([...own, ...more])];
   }
 
   /** After Save As / increment: the comps touched under the old path are tracked under the new one too. */
@@ -744,11 +801,23 @@ export class SessionTracker {
   }
 
   interrupted(): InterruptedOp[] {
-    return this.state.interrupted;
+    const others = this.peerStates().flatMap((st) => st.interrupted);
+    if (others.length === 0) return this.state.interrupted;
+    const have = new Set(this.state.interrupted.map((o) => o.op_id));
+    const extra: InterruptedOp[] = [];
+    for (const o of others) {
+      if (have.has(o.op_id)) continue;
+      have.add(o.op_id);
+      extra.push(o);
+    }
+    return [...this.state.interrupted, ...extra].slice(-MAX_INTERRUPTED);
   }
 
   projectOfOp(opId: string): string | null {
-    return this.state.op_projects[opId] ?? null;
+    const own = this.state.op_projects[opId];
+    if (own) return own;
+    for (const st of this.peerStates()) if (st.op_projects[opId]) return st.op_projects[opId];
+    return null;
   }
 
   // ----- write-ahead record -----
@@ -805,20 +874,7 @@ export class SessionTracker {
         keep.push(op);
         continue;
       }
-      const where = op.project_path === UNKNOWN_PROJECT ? "" : ` (project ${op.project_path})`;
-      const reason =
-        `After Effects or its panel service went down while this write was in flight${where}; ` +
-        `whether it was applied is unknown. Do not retry it: inspect the project (ae_comp_diff against the last checkpoint, ae_checkpoint_list), then ae_acknowledge.`;
-      let quarantined = false;
-      if (quarantine) {
-        try {
-          if (!quarantine.get(op.op_id)) quarantine.add({ op_id: op.op_id, tool: op.tool, label: op.label, reason });
-          quarantined = true;
-        } catch {
-          // The interrupted list below still reports it.
-        }
-      }
-      found.push({ ...op, recovered_at: this.now().toISOString(), reason, quarantined });
+      found.push(this.interruptOp(op, quarantine));
     }
     if (found.length || keep.length !== this.readInflight().length) {
       if (keep.length) writeJson(this.inflightPath, { ops: keep });
@@ -830,11 +886,60 @@ export class SessionTracker {
         }
       }
     }
+    // Records left by a service that is gone (its folder names no running service): the same rule, and the
+    // file is claimed by a rename first so two services starting together take each record once.
+    // A running service's file is never touched.
+    for (const f of otherFolders(this.peers, this.runtimeDir)) {
+      if (f.live) continue;
+      const file = path.join(f.dir, "inflight-ops.json");
+      const claimed = `${file}.taken-${this.pid}`;
+      try {
+        if (!fs.existsSync(file)) continue;
+        fs.renameSync(file, claimed);
+      } catch {
+        continue;
+      }
+      const theirs = readJson<{ ops?: InflightOp[] }>(claimed);
+      const left: InflightOp[] = [];
+      for (const op of theirs && Array.isArray(theirs.ops) ? theirs.ops : []) {
+        if (!op || typeof op.op_id !== "string") continue;
+        const startedMs = Date.parse(op.started_at);
+        const tooOld = Number.isFinite(startedMs) && nowMs - startedMs > this.maxInflightAgeMs;
+        if (op.pid !== this.pid && !tooOld && this.alive(op.pid)) {
+          left.push(op);
+          continue;
+        }
+        found.push(this.interruptOp(op, quarantine));
+      }
+      if (left.length) writeJson(file, { ops: left });
+      try {
+        fs.rmSync(claimed, { force: true });
+      } catch {
+        // see writeJson
+      }
+    }
     if (found.length) {
-      this.state.interrupted = [...this.state.interrupted, ...found].slice(-MAX_INTERRUPTED);
+      this.state.interrupted = [...this.state.interrupted, ...found.filter((o) => !this.state.interrupted.some((x) => x.op_id === o.op_id))].slice(-MAX_INTERRUPTED);
       this.save();
     }
     return found;
+  }
+
+  private interruptOp(op: InflightOp, quarantine: QuarantineStore | undefined): InterruptedOp {
+    const where = op.project_path === UNKNOWN_PROJECT ? "" : ` (project ${op.project_path})`;
+    const reason =
+      `After Effects or its panel service went down while this write was in flight${where}; ` +
+      `whether it was applied is unknown. Do not retry it: inspect the project (ae_comp_diff against the last checkpoint, ae_checkpoint_list), then ae_acknowledge.`;
+    let quarantined = false;
+    if (quarantine) {
+      try {
+        if (!quarantine.get(op.op_id)) quarantine.add({ op_id: op.op_id, tool: op.tool, label: op.label, reason });
+        quarantined = true;
+      } catch {
+        // The interrupted list still reports it.
+      }
+    }
+    return { ...op, recovered_at: this.now().toISOString(), reason, quarantined };
   }
 
   /** The last baseline hash for a comp, to compare an interrupted op's comp against. */
@@ -852,6 +957,8 @@ let tracker: SessionTracker | null = null;
 export function installSessionTracking(opts: { dataDir: string; quarantine?: QuarantineStore } & Partial<TrackerOptions>): SessionTracker {
   const t = new SessionTracker({
     dataDir: opts.dataDir,
+    runtimeDir: opts.runtimeDir,
+    peers: opts.peers,
     now: opts.now,
     isPidAlive: opts.isPidAlive,
     pid: opts.pid,
@@ -1329,7 +1436,7 @@ export const sessionTools: ToolDefinition<any>[] = [
       });
 
       const interrupted = t.interrupted().map((o) => {
-        const acknowledged = o.quarantined !== false && !ctx.quarantine.get(o.op_id);
+        const acknowledged = o.quarantined !== false && !ctx.quarantine.get(o.op_id) && !t.peerQuarantineHas(o.op_id);
         const inOpen = pathsMatchForGuard(o.project_path, live.project_path);
         const c = inOpen && typeof o.comp_id === "number" ? live.comps.find((x) => x.id === o.comp_id) : undefined;
         const hashNow = c && !c.missing && c.hash && !c.hash_truncated ? c.hash : null;
