@@ -3740,6 +3740,20 @@ describe("Ask first", () => {
     expect(said.out.code).not.toBe("ask_first_draft");
   });
 
+  it("on: a user_instruction that passes the Ask first gate does not switch off the corner check: corners 12 px off are still measured and refused", async () => {
+    const off = SCREEN.map((p) => [p[0] + 12, p[1] + 12] as Vec2);
+    const said = await run({ corners: off, user_instruction: "They are the corners to use" }, true, { picture: lit, follow: true });
+    expect(said.out.code).not.toBe("ask_first_draft");
+    expect(said.out).toMatchObject({ ok: false, outcome: "not_applied" });
+    expect(said.out.message).toMatch(/off the surface's own straight edges/);
+    expect(said.out.message).toMatch(/allow_corner_offset: true and user_instruction set to their words/);
+    expect(said.ae.fns()).not.toContain("screenrepApply");
+    // Only allow_corner_offset (with its own words) accepts a measured offset.
+    const accepted = await run({ corners: off, user_instruction: "Pin them as they are", allow_corner_offset: true }, true, { picture: lit, follow: true });
+    expect(accepted.out.code).not.toBe("ask_first_draft");
+    expect(accepted.out.accepted?.checks).toContain("corners");
+  });
+
   it("off: the behaviour is as before: right corners are written", async () => {
     const { out } = await run({ corners: SCREEN }, false, { picture: lit, follow: true });
     expect(out.code).not.toBe("ask_first_draft");
