@@ -212,6 +212,54 @@ Write tools also take an optional `idempotency_key` (a resend with the same key 
 
 With `CHROMA_AE_MCP_STRUCTURED=1` the same object is also sent as `structuredContent`, and the full tool list declares this envelope as each tool's `outputSchema`. It is off by default until Claude Desktop and Claude Code are measured with it (a client that passes both the text and the structure to the model would pay for the result twice).
 
+## Results that say when the picture is wrong
+
+Tracking, screen, clean plate, fill and mask tools do not return a plain success while the picture is wrong. After a write they look at what they made and put a `picture` block and one sentence, `report_to_user`, first in the answer. The limits below are first values taken from the design and synthetic tests, not yet tuned on real footage, and the extra times are estimates until they are measured in a live After Effects.
+
+**The verdicts.** `picture.verdict` is `pass`, `warn`, `fail` or `not_verified`; `picture.checks` lists each check with its own verdict, a sentence and the times where it was worst.
+
+- `pass` and `warn` keep `ok: true`. A pass means the numbers were inside the limits, not that it looks right: look at the proof image. For a clean plate it means no leak, slip or pop was measured, not that the object is gone.
+- `fail` means a check measured a problem. `not_verified` means the check could not be completed: the render budget ran out, most frames had no readable edge, the layer to check was not found, or the check itself failed. A check marked `not_measurable` (a flat fill has nothing to follow) is listed but does not by itself make the picture `not_verified`.
+- Both give `ok: false`, `code: picture_check_failed`, `outcome: applied`, `applied: true`. The write is in the project and is kept, as one undo step; the checkpoint is under `undo`. Nothing is reverted, nothing is quarantined, and it is not an MCP error. Do not retry the write and do not paper over it with `ae_run_jsx`: tell the user what `report_to_user` says, then fix the picture or stop. A resend with the same `idempotency_key` returns the same answer.
+- `ae_matte_check` and the other read-only checks write nothing, so a `fail` there stays `ok: true` with the verdict in `picture`, and has no `code` and no `applied`.
+- `ae_photoshop_fill` writes a file, not the project: the filled still is kept and its original is in `undo.backup_file`.
+
+**Refused before writing.** What can be decided before the write is refused with `outcome: not_applied` and nothing is written: `track_quality` (the track is too weak; `gate` names the check, the measured value, the limit and the times), `refused` (for example corners that are off the surface), `needs_user_instruction`, and the comp-space refusals of masks (`comp_space_collapsed`, `comp_space_edge_on`, `comp_space_round_trip`, `comp_space_box_perspective`).
+
+**Accepting a result.** Only the user can let a weaker picture through. The flags below are honoured only together with a non-empty `user_instruction` that quotes what the user said; without it the call is refused with `needs_user_instruction`, nothing written. The answer echoes `accepted: { checks, user_instruction }`. This is the same pattern as `ae_dialog_respond`.
+
+**New arguments** (defaults in brackets):
+
+| Tool | Argument | What it does |
+|---|---|---|
+| `ae_screen_replace` | `check_every_s` (0.5) | One frame per this many seconds for the corner check over the whole shot, at least 8 and at most 24 frames, whatever `match_look` says. |
+| | `allow_corner_offset` (false) | Let corners that are off the surface's own edges through. Needs `user_instruction`. |
+| | `allow_weak_track` (false) | Let a track that failed the track gate through. Needs `user_instruction`. |
+| | `picture_check` (`full`) | `full`: corner check, track gate and a patch check of the insert over its whole range. `quick`: corner check and track gate only, the verdict is at most `warn`. `off`: no measurement, needs `user_instruction`. |
+| | `user_instruction` | The user's words for the three flags above. |
+| `ae_cleanplate_setup` | `picture_check` (`full`) | `full` checks the patch layer over its whole in and out, at setup and after `action: "reload"`; `off` skips it and needs `user_instruction`. |
+| | `patch_layer` | reload: the patch layer to check after the reload. Default: the layer that shows `patch_comp_id`, or the one layer named `... PATCH f<frame>`. |
+| | `user_instruction` | The user's words for `picture_check: "off"`. |
+| `ae_mask`, `ae_path_write` | `space` (`layer`) | `layer`: the layer's own pixels. `comp`: comp pixels, converted inside After Effects through the layer's position, anchor, scale, rotation, parents and 3D. A half-size snapshot is not in layer pixels. |
+| | `time` (the comp's current time) | The time the comp-pixel conversion and the proof use. The mask is one static shape: it matches the input at this time only (`transform_animated: true` when the transform moves). For `ae_path_write` with no keys, `time` also writes a key. |
+| `ae_matte_check` | `edge` (`auto`) | `auto` also checks that the matte's outline sits on an edge of the picture on every sampled frame; `off` is the alpha-only check. |
+| `ae_photoshop_fill`, `ae_inpaint_plate` | none | They only add `picture`, `report_to_user` and the proof image. |
+
+**What is checked, and the first limits.**
+
+- `ae_screen_replace`, before the write: the track gate (`trackQuality`): not-ok frames over 3 % warn, over 10 % refuse; the longest interpolated run over 0.2 s warn, over 0.5 s refuse; worst expected error over 2 px warn, over 4 px refuse (scaled by height / 1080); corner jitter over 1.5 px warn, over 3 px refuse; worst corner jump over 8 px refuse. The corners against the surface's own edges (not for a region drawn on a wall): refused when more than 4 px off at the frame nearest `ref_time`, or on more than 25 % of the judged frames, or more than 12 px on any frame; anything less is a `warn`; more than half the frames with no readable edge is `not_verified`. After the write the insert is checked on renders over its own in and out (seam, slip along the track, pops, leaks), up to 120 s.
+- `ae_cleanplate_setup`: leak outside the hole, slip against the plate, pops, frames with no patch. At setup the finishing checks (seam, grain, flicker, drift, sharpness) are listed under `picture.pending_finish` and judged after `ae_patch_color_match`, `ae_patch_grain` and `ae_patch_finish`. `needs_fix` is true when the arguments say the patch still shows the object or the picture is `fail` or `not_verified`; `needs_fix_reason` says which (`frozen_or_unpainted_frame`, `clone_offset_does_not_clear_hole`, `picture_check`). `clean_frame: true` cannot clear a measured fail.
+- `ae_inpaint_plate`: the share of the hole filled from temporal samples that disagree: over 10 % warn, over 30 % fail.
+- `ae_photoshop_fill`: on the returned still, the seam against the plate's own pixel change (ratio over 1.8 warn, over 3.5 fail), the fill's mean colour against its ring (over 12 levels warn, over 28 fail), grain against the surroundings, and how much of the original object's detail is left in the hole.
+- `ae_mask`, `ae_path_write` in `space: "comp"`: the read-back outline against the input, over 1.5 px (`max_dev_px`) fails, an area under 4 px squared or an outline entirely outside the frame fails. In `space: "layer"` there is no comp-pixel input, so the same findings are a `warn`. `proof_path` is the comp rendered at `time` with the outline drawn on it.
+- `ae_matte_check`: the matte's 50 % alpha outline against the picture's own edges, on every sampled frame; a flat picture gives a `not_measurable` edge check with its reason.
+
+**Extra time.** `ae_screen_replace` with `picture_check: "full"` takes roughly 30 to 60 s longer than before (the corner frames and the patch check, which is capped at 120 s); `quick` takes only the corner frames. `ae_matte_check` with the edge check takes about a minute at 8 frames. `ae_cleanplate_setup` takes one patch check of up to 120 s at setup and again after a reload. A mask or path in comp pixels adds one half-size render. These are estimates until they are measured live; `max_seconds` caps each, and a cut gives `not_verified`, never a pass.
+
+**`ae_photoshop_fill` is Content-Aware Fill.** It runs Photoshop's Edit > Fill with Content-Aware, and the result says `fill_kind: "content_aware"`. It is not Generative Fill; there is no generative fill in this server. `ae_inpaint_plate` is the MCP's own Node fill, the stand-in for After Effects' Content-Aware Fill, which has no scripting API.
+
+**The usage log** records `verdict` for each of these calls (see [USAGE-LOG.md](USAGE-LOG.md)), and the panel counts a `picture_check_failed` answer as a failed call.
+
 ## Progress and cancellation
 
 - **Progress.** A `tools/call` with `_meta.progressToken`, sent with `Accept: text/event-stream`, is answered as an event stream: one `notifications/progress` per After Effects eval of the call (a growing count and the eval's label, such as `ae_scrub_check(12 @ 0.24s)`; no total, since most tools do not know how many evals they need), then the result. The stdio relay asks for the stream and passes each notification on as it arrives. Without the header or the token the reply is one JSON object, as before.
