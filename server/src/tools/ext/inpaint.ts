@@ -39,6 +39,8 @@ import { PNG } from "pngjs";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
+import { withPicture, type PictureBlock, type PictureCheck } from "../../picture-verdict.js";
+import { attachImages, proofImagePart } from "../../proof-image.js";
 import { QueueWaitError } from "../../queue.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
@@ -615,7 +617,6 @@ async function buildPlate(ctx: ToolContext, opId: string, args: AeInpaintPlateAr
       );
     }
   }
-  if (s.temporal_low_confidence_share > 0.1) notes.push(`${r2(s.temporal_low_confidence_share * 100)}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track. Check the track or shrink the range.`);
   if (s.unfilled_share > 0) notes.push(`${r2(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
   notes.push(...fill.notes);
 
@@ -713,6 +714,49 @@ export function inpaintMismatches(beforeRaw: unknown, afterRaw: unknown, written
   return m;
 }
 
+// ---------- the picture check ----------
+
+/**
+ * Share of the hole filled from temporal samples that disagree with each other (red in the preview) above which the
+ * fill gets a warning. 0.1 is the limit the tool always used for its note.
+ */
+export const INPAINT_LOW_CONFIDENCE_WARN = 0.1;
+/**
+ * Share above which it fails: when nearly a third of the hole is built from samples that disagree (parallax, a moving
+ * object, a loose track), a visible blotch is likely rather than a few doubtful pixels. A first guess, to be tuned.
+ */
+export const INPAINT_LOW_CONFIDENCE_FAIL = 0.3;
+
+/** The picture block of a finished fill: the low-confidence share as one check. proof_path is the preview when there is one. */
+export function inpaintPicture(lowConfidenceShare: number, previewPath: string | null): PictureBlock {
+  const pct = Math.round(lowConfidenceShare * 1000) / 10;
+  const v = lowConfidenceShare > INPAINT_LOW_CONFIDENCE_FAIL ? "fail" : lowConfidenceShare > INPAINT_LOW_CONFIDENCE_WARN ? "warn" : "pass";
+  const check: PictureCheck = {
+    check: "low_confidence",
+    verdict: v,
+    summary:
+      v === "pass"
+        ? `${pct}% of the hole is temporal but low confidence (warn above ${INPAINT_LOW_CONFIDENCE_WARN * 100}%).`
+        : `${pct}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track (${v === "fail" ? "fail" : "warn"} above ${(v === "fail" ? INPAINT_LOW_CONFIDENCE_FAIL : INPAINT_LOW_CONFIDENCE_WARN) * 100}%). Check the track or shrink the range.`,
+  };
+  return { verdict: v, checks: [check], ...(previewPath ? { proof_path: previewPath } : {}) };
+}
+
+/** The finished result through withPicture, with the preview as an image when it is small enough. */
+function withInpaintPicture(result: Record<string, unknown>, built: { report: Record<string, unknown> }): Record<string, unknown> {
+  const filled = built.report.filled as { temporal_low_confidence_share?: number } | undefined;
+  const preview = typeof built.report.preview_path === "string" ? built.report.preview_path : null;
+  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview);
+  const c = picture.checks[0];
+  const report =
+    picture.verdict === "pass"
+      ? "The clean plate was made in Node (not Generative Fill) and imported; the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done."
+      : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.summary} Do not report the removal as done without looking at the preview.`;
+  const out = withPicture(result, picture, report);
+  const part = proofImagePart(picture.proof_path);
+  return attachImages(out, part ? [part] : []);
+}
+
 // ---------- the tool ----------
 
 export const inpaintTools: ToolDefinition<any>[] = [
@@ -725,7 +769,7 @@ export const inpaintTools: ToolDefinition<any>[] = [
       "SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. " +
       "The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. " +
       "To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. " +
-      "It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. " +
+      "It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The low-confidence share is also a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. " +
       "Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeInpaintPlateSchema,
@@ -788,7 +832,8 @@ export const inpaintTools: ToolDefinition<any>[] = [
             }),
           present: (_before, _after, w) => ({ item: w.item, layer: w.layer, placed_in: w.placed_in, mode: w.mode, masks: w.masks, png_path: w.png_path }),
         });
-        return { ...applied, ...mergeSession(state.sessionFields, applied), fill: built.report, ...(built.placementWhy ? { placement_why: built.placementWhy } : {}) };
+        const done = { ...applied, ...mergeSession(state.sessionFields, applied), fill: built.report, ...(built.placementWhy ? { placement_why: built.placementWhy } : {}) } as Record<string, unknown>;
+        return withInpaintPicture(done, built);
       } catch (err) {
         // Phase 1 already wrote (a checkpoint, the plate copy and its removal), so answer with what happened instead of throwing.
         const unsure = err instanceof BridgeError && err.kind === "timeout";

@@ -81799,7 +81799,6 @@ async function buildPlate(ctx, opId, args, expect, polys, toolName, label2, stat
         );
       }
     }
-    if (s.temporal_low_confidence_share > 0.1) notes.push(`${r211(s.temporal_low_confidence_share * 100)}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track. Check the track or shrink the range.`);
     if (s.unfilled_share > 0) notes.push(`${r211(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
     notes.push(...fill.notes);
     const report2 = {
@@ -81881,7 +81880,27 @@ function inpaintMismatches(beforeRaw, afterRaw, written, placed, want) {
   }
   return m;
 }
-var fs60, path55, import_pngjs5, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, inpaintTools;
+function inpaintPicture(lowConfidenceShare, previewPath) {
+  const pct3 = Math.round(lowConfidenceShare * 1e3) / 10;
+  const v = lowConfidenceShare > INPAINT_LOW_CONFIDENCE_FAIL ? "fail" : lowConfidenceShare > INPAINT_LOW_CONFIDENCE_WARN ? "warn" : "pass";
+  const check2 = {
+    check: "low_confidence",
+    verdict: v,
+    summary: v === "pass" ? `${pct3}% of the hole is temporal but low confidence (warn above ${INPAINT_LOW_CONFIDENCE_WARN * 100}%).` : `${pct3}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track (${v === "fail" ? "fail" : "warn"} above ${(v === "fail" ? INPAINT_LOW_CONFIDENCE_FAIL : INPAINT_LOW_CONFIDENCE_WARN) * 100}%). Check the track or shrink the range.`
+  };
+  return { verdict: v, checks: [check2], ...previewPath ? { proof_path: previewPath } : {} };
+}
+function withInpaintPicture(result, built2) {
+  const filled = built2.report.filled;
+  const preview = typeof built2.report.preview_path === "string" ? built2.report.preview_path : null;
+  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview);
+  const c = picture.checks[0];
+  const report2 = picture.verdict === "pass" ? "The clean plate was made in Node (not Generative Fill) and imported; the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done." : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.summary} Do not report the removal as done without looking at the preview.`;
+  const out = withPicture(result, picture, report2);
+  const part2 = proofImagePart(picture.proof_path);
+  return attachImages(out, part2 ? [part2] : []);
+}
+var fs60, path55, import_pngjs5, PlaceSchema, AeInpaintPlateSchema, r211, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, inpaintTools;
 var init_inpaint = __esm({
   "src/tools/ext/inpaint.ts"() {
     "use strict";
@@ -81891,6 +81910,8 @@ var init_inpaint = __esm({
     init_zod();
     init_host();
     init_jsx();
+    init_picture_verdict();
+    init_proof_image();
     init_queue();
     init_common();
     init_mutate();
@@ -81951,10 +81972,12 @@ var init_inpaint = __esm({
     };
     SAMPLE_MEMORY_BUDGET = 512 * 1024 * 1024;
     PATCH_NAME = /(^|[\s_.-])patch($|[\s_.-])/i;
+    INPAINT_LOW_CONFIDENCE_WARN = 0.1;
+    INPAINT_LOW_CONFIDENCE_FAIL = 0.3;
     inpaintTools = [
       {
         name: "ae_inpaint_plate",
-        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
+        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The low-confidence share is also a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
         schema: AeInpaintPlateSchema,
         handler: async (args, ctx) => {
           ctx.quarantine.assertClear();
@@ -82006,7 +82029,8 @@ var init_inpaint = __esm({
               }),
               present: (_before, _after, w) => ({ item: w.item, layer: w.layer, placed_in: w.placed_in, mode: w.mode, masks: w.masks, png_path: w.png_path })
             });
-            return { ...applied, ...mergeSession(state.sessionFields, applied), fill: built2.report, ...built2.placementWhy ? { placement_why: built2.placementWhy } : {} };
+            const done = { ...applied, ...mergeSession(state.sessionFields, applied), fill: built2.report, ...built2.placementWhy ? { placement_why: built2.placementWhy } : {} };
+            return withInpaintPicture(done, built2);
           } catch (err) {
             const unsure = err instanceof BridgeError && err.kind === "timeout";
             const code = err instanceof BridgeError ? err.kind : err instanceof PlanarError || err instanceof InpaintError ? err.code : "failed";
@@ -88504,10 +88528,10 @@ function likeFound(frames, key, out, places, minSeen) {
     cb /= bb;
     return normalised(xs.map((x, k) => x - mean3 - ca * pts[k][0] - cb * pts[k][1]));
   };
-  const lumaOf2 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const lumaOf3 = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
   const tLuma = (a, b) => {
     const [pu, pv] = unitToPatch(t, [t.u + a * r / ax, t.v + b * r]);
-    return lumaOf2([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
+    return lumaOf3([patchAt2(t.patch, pu, pv, 0), patchAt2(t.patch, pu, pv, 1), patchAt2(t.patch, pu, pv, 2)]);
   };
   const looks = [pts.map(([a, b]) => tLuma(a, b)), pts.map(([a, b]) => tLuma(b, -a))].map(flat);
   let tScreen = 0;
@@ -88523,7 +88547,7 @@ function likeFound(frames, key, out, places, minSeen) {
       const rgb = p ? sampleRgb(img, p[0] - 0.5, p[1] - 0.5) : null;
       if (!rgb) return -1;
       if (excessOf(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, key.dom) >= 0.5 * key.excess) screen++;
-      got.push(lumaOf2(rgb));
+      got.push(lumaOf3(rgb));
     }
     if (screen > tScreen + PLAIN_LIKE_SCREEN * pts.length) return -1;
     const g = flat(got);
@@ -91945,6 +91969,258 @@ function fsCode(e) {
   const c = e?.code;
   return typeof c === "string" ? c : "an error";
 }
+function boxMean2(g, w, h, r) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += g[y * w + Math.min(w - 1, Math.max(0, x + k))];
+      tmp[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x];
+      out[y * w + x] = sum / (2 * r + 1);
+    }
+  }
+  return out;
+}
+function grainOf(g, mean3, region) {
+  let n = 0;
+  let sum = 0;
+  for (let i = 0; i < region.length; i++) {
+    if (!region[i]) continue;
+    const d = g[i] - mean3[i];
+    sum += d * d;
+    n++;
+  }
+  return n < FILL_MIN_PIXELS ? null : Math.sqrt(sum / n);
+}
+function measureFill(before, after, hole) {
+  const w = after.width;
+  const h = after.height;
+  if (before.width !== w || before.height !== h || hole.length !== w * h) throw new Error("the still changed size");
+  const gb4 = lumaOf2(before);
+  const ga = lumaOf2(after);
+  const holePx = countOf(hole);
+  let seamSum = 0;
+  let seamN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      if (x > 0 && !hole[i - 1]) seamSum += Math.abs(ga[i] - ga[i - 1]), seamN++;
+      if (x < w - 1 && !hole[i + 1]) seamSum += Math.abs(ga[i] - ga[i + 1]), seamN++;
+      if (y > 0 && !hole[i - w]) seamSum += Math.abs(ga[i] - ga[i - w]), seamN++;
+      if (y < h - 1 && !hole[i + w]) seamSum += Math.abs(ga[i] - ga[i + w]), seamN++;
+    }
+  }
+  const band = minus(growSelection(hole, w, h, FILL_REF_FAR_PX), growSelection(hole, w, h, FILL_REF_NEAR_PX));
+  let refSum = 0;
+  let refN = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!band[i]) continue;
+      if (x < w - 1 && band[i + 1]) refSum += Math.abs(ga[i] - ga[i + 1]), refN++;
+      if (y < h - 1 && band[i + w]) refSum += Math.abs(ga[i] - ga[i + w]), refN++;
+    }
+  }
+  const seam = seamN > 0 ? seamSum / seamN : 0;
+  const ref3 = refN > 0 ? refSum / refN : 0;
+  const ring = minus(growSelection(hole, w, h, FILL_RING_FAR_PX), growSelection(hole, w, h, FILL_RING_NEAR_PX));
+  let colour = null;
+  const ringPx = countOf(ring);
+  if (ringPx >= FILL_MIN_PIXELS && holePx >= FILL_MIN_PIXELS) {
+    const fm = [0, 0, 0];
+    const rm = [0, 0, 0];
+    for (let i = 0; i < hole.length; i++) {
+      for (let c = 0; c < 3; c++) {
+        if (hole[i]) fm[c] += after.data[i * 4 + c];
+        if (ring[i]) rm[c] += after.data[i * 4 + c];
+      }
+    }
+    colour = (Math.abs(fm[0] / holePx - rm[0] / ringPx) + Math.abs(fm[1] / holePx - rm[1] / ringPx) + Math.abs(fm[2] / holePx - rm[2] / ringPx)) / 3;
+  }
+  const mean3 = boxMean2(ga, w, h, 1);
+  let fillRegion = eroded(hole, w, h);
+  if (countOf(fillRegion) < FILL_MIN_PIXELS) fillRegion = hole;
+  let ringRegion = eroded(ring, w, h);
+  if (countOf(ringRegion) < FILL_MIN_PIXELS) ringRegion = ring;
+  const fillGrain = grainOf(ga, mean3, fillRegion);
+  const ringGrain = grainOf(ga, mean3, ringRegion);
+  const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
+  const hb = boxMean2(gb4, w, h, 4);
+  const ha = boxMean2(ga, w, h, 4);
+  let n = 0;
+  let sb = 0;
+  let sa = 0;
+  let changed = 0;
+  for (let i = 0; i < hole.length; i++) {
+    if (!hole[i]) continue;
+    n++;
+    sb += gb4[i] - hb[i];
+    sa += ga[i] - ha[i];
+    const dr = Math.max(Math.abs(after.data[i * 4] - before.data[i * 4]), Math.abs(after.data[i * 4 + 1] - before.data[i * 4 + 1]), Math.abs(after.data[i * 4 + 2] - before.data[i * 4 + 2]));
+    if (dr > FILL_CHANGED_LEVELS) changed++;
+  }
+  let corr = null;
+  if (n >= FILL_MIN_PIXELS) {
+    const mb2 = sb / n;
+    const ma = sa / n;
+    let cov = 0;
+    let vb = 0;
+    let va = 0;
+    for (let i = 0; i < hole.length; i++) {
+      if (!hole[i]) continue;
+      const db = gb4[i] - hb[i] - mb2;
+      const da = ga[i] - ha[i] - ma;
+      cov += db * da;
+      vb += db * db;
+      va += da * da;
+    }
+    if (Math.sqrt(vb / n) >= 1 && va > 0) corr = cov / Math.sqrt(vb * va);
+    else if (Math.sqrt(vb / n) >= 1 && va === 0) corr = 0;
+  }
+  const r314 = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    hole_px: holePx,
+    seam_levels: r314(seam),
+    reference_levels: r314(ref3),
+    seam_ratio: r314(seam / Math.max(ref3, FILL_SEAM_REF_FLOOR)),
+    colour_diff_levels: colour === null ? null : r314(colour),
+    fill_grain: fillGrain === null ? null : r314(fillGrain),
+    ring_grain: ringGrain === null ? null : r314(ringGrain),
+    grain_ratio: grainRatio === null ? null : r314(grainRatio),
+    original_correlation: corr === null ? null : r314(corr),
+    changed_share: n > 0 ? r314(changed / n) : 0
+  };
+}
+function fillChecks(m) {
+  const checks = [];
+  const unmeasurable = (check2, summary3) => ({ check: check2, verdict: "not_verified", summary: summary3, not_measurable: true });
+  if (m.hole_px < FILL_MIN_PIXELS) {
+    checks.push(unmeasurable("seam", "The filled region is too small to measure a seam."));
+  } else {
+    const v = m.seam_levels < FILL_SEAM_MIN_LEVELS ? "pass" : m.seam_ratio > FILL_SEAM_FAIL_RATIO ? "fail" : m.seam_ratio > FILL_SEAM_WARN_RATIO ? "warn" : "pass";
+    checks.push({ check: "seam", verdict: v, summary: `The change across the fill's boundary is ${m.seam_levels} levels against ${m.reference_levels} levels between neighbouring pixels just outside it (ratio ${m.seam_ratio}${v === "pass" ? "" : `, limit ${v === "fail" ? FILL_SEAM_FAIL_RATIO : FILL_SEAM_WARN_RATIO}`}).` });
+  }
+  if (m.colour_diff_levels === null) {
+    checks.push(unmeasurable("colour", "There is no ring round the fill to compare its colour with."));
+  } else {
+    const v = m.colour_diff_levels > FILL_COLOUR_FAIL_LEVELS ? "fail" : m.colour_diff_levels > FILL_COLOUR_WARN_LEVELS ? "warn" : "pass";
+    checks.push({ check: "colour", verdict: v, summary: `The fill's mean colour is ${m.colour_diff_levels} levels from the ring round it (warn above ${FILL_COLOUR_WARN_LEVELS}, fail above ${FILL_COLOUR_FAIL_LEVELS}).` });
+  }
+  if (m.grain_ratio === null) {
+    checks.push(unmeasurable("grain", m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure grain."));
+  } else {
+    const g = m.grain_ratio;
+    const v = g < FILL_GRAIN_LOW_FAIL || g > FILL_GRAIN_HIGH_FAIL ? "fail" : g < FILL_GRAIN_LOW_WARN || g > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
+    checks.push({ check: "grain", verdict: v, summary: `The fill's grain is ${g} times the surroundings' (${m.fill_grain} against ${m.ring_grain} levels)${v === "pass" ? "" : g < 1 ? ": too flat for this plate" : ": busier than this plate"}.` });
+  }
+  if (m.changed_share < FILL_MIN_CHANGED_SHARE) {
+    checks.push({ check: "original_remains", verdict: "fail", summary: `Only ${Math.round(m.changed_share * 100)}% of the hole changed: the original object is still there.` });
+  } else if (m.original_correlation === null) {
+    checks.push({ check: "original_remains", verdict: "pass", summary: `${Math.round(m.changed_share * 100)}% of the hole changed; the original had no detail inside it to compare.` });
+  } else {
+    const c = m.original_correlation;
+    const v = c >= FILL_ORIGINAL_FAIL_CORR ? "fail" : c >= FILL_ORIGINAL_WARN_CORR ? "warn" : "pass";
+    checks.push({ check: "original_remains", verdict: v, summary: `The fill's detail matches the original object's by ${c} (fail at ${FILL_ORIGINAL_FAIL_CORR}, warn at ${FILL_ORIGINAL_WARN_CORR}); ${Math.round(m.changed_share * 100)}% of the hole changed${v === "pass" ? "" : ": the object is still mostly in place"}.` });
+  }
+  return checks;
+}
+function fillPicture(m, proofPath) {
+  const checks = fillChecks(m);
+  return { verdict: overallVerdict(checks), checks, ...proofPath ? { proof_path: proofPath } : {} };
+}
+function writeFillProof(before, after, hole, outPath) {
+  const w = after.width;
+  const h = after.height;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!hole[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) {
+    x0 = 0;
+    y0 = 0;
+    x1 = w - 1;
+    y1 = h - 1;
+  }
+  const margin = Math.max(24, Math.round(0.5 * Math.max(x1 - x0 + 1, y1 - y0 + 1)));
+  const cx0 = Math.max(0, x0 - margin);
+  const cy0 = Math.max(0, y0 - margin);
+  const cx1 = Math.min(w, x1 + 1 + margin);
+  const cy1 = Math.min(h, y1 + 1 + margin);
+  const cw = cx1 - cx0;
+  const ch = cy1 - cy0;
+  const outlined = new import_pngjs8.PNG({ width: w, height: h });
+  Buffer.from(after.data.buffer, after.data.byteOffset, w * h * 4).copy(outlined.data);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!hole[i]) continue;
+      const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !hole[i - 1] || !hole[i + 1] || !hole[i - w] || !hole[i + w];
+      if (edge) outlined.data.set([255, 0, 255, 255], i * 4);
+    }
+  }
+  const TILE = 330;
+  const tiles = [before, after, outlined].map((img) => {
+    const crop = cropImage(img, cx0, cy0, cw, ch);
+    const up = Math.min(4, Math.floor(TILE / Math.max(cw, ch)));
+    if (up >= 2) return scaleNearest(crop, cw * up, ch * up);
+    const k = Math.min(1, TILE / Math.max(cw, ch));
+    return resizeArea(crop, Math.max(1, Math.round(cw * k)), Math.max(1, Math.round(ch * k)));
+  });
+  const gap = 6;
+  const label2 = 14;
+  const tw = tiles[0].width;
+  const th = tiles[0].height;
+  const sheet = createCanvas(tw * 3 + gap * 4, th + label2 + gap * 2, [24, 24, 24, 255]);
+  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+  tiles.forEach((t, i) => {
+    blit(sheet, t, gap + i * (tw + gap), gap + label2);
+    drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);
+  });
+  fs66.writeFileSync(outPath, encodePng(sheet));
+  return outPath;
+}
+function measuredFill(result, before, file2, mask, px, backup) {
+  let picture;
+  try {
+    const after = import_pngjs8.PNG.sync.read(fs66.readFileSync(file2));
+    const hole = holeOf(mask);
+    const measure2 = measureFill(before, after, hole);
+    let proof;
+    try {
+      proof = writeFillProof(before, after, hole, `${file2.replace(/\.png$/i, "")}.fill_check.png`);
+    } catch {
+      proof = void 0;
+    }
+    picture = fillPicture(measure2, proof);
+    result.fill_measure = measure2;
+  } catch (e) {
+    picture = { verdict: "not_verified", checks: [{ check: "fill_measure", verdict: "not_verified", summary: `The filled still could not be measured: ${e instanceof Error ? e.message : String(e)}` }] };
+  }
+  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
+  const head3 = `Photoshop's Content-Aware Fill (not Generative Fill) filled ${px} px of the still`;
+  const report2 = picture.verdict === "pass" ? `${head3}; measured on the still: no visible seam, the fill's colour and grain match the surroundings and the original object's detail is gone from the hole. Look at the proof image before calling the removal done.` : picture.verdict === "warn" ? `${head3}; the measurement found a warning: ${first ? first.summary : "see picture.checks"} Look at the proof image.` : `${head3}, but the measurement did not pass: ${first ? first.summary : "see picture.checks"} The original is kept at ${backup}; do not report the removal as done.`;
+  const out = withPicture(result, picture, report2);
+  if (out.ok === false) out.message = `The still was filled (Photoshop's Content-Aware Fill) and its original is kept at ${backup}, but the measurement of the fill did not pass. Do not report the removal as done: tell the user what report_to_user says, then fill again with other polygons or paint the still, or stop.`;
+  const part2 = proofImagePart(picture.proof_path);
+  return attachImages(out, part2 ? [part2] : []);
+}
 async function photoshopFill(_ctx, args) {
   const file2 = path60.resolve(args.file);
   if (!fs66.existsSync(file2)) return { ok: false, error: "not_found", message: `No file at ${file2}.` };
@@ -92031,16 +92307,19 @@ async function photoshopFill(_ctx, args) {
         seconds
       };
     }
-    return {
+    const result = {
       ok: true,
       file: file2,
       backup,
+      fill_kind: FILL_KIND,
       filled_px: px,
       selection: args.colour ? `the pixels within ${args.colour.hue_deg} degrees of the colour's hue inside the polygons, grown ${args.grow_px} px` : `the polygons, grown ${args.grow_px} px`,
       photoshop: done.version ?? null,
       seconds,
+      undo: { backup_file: backup },
       next: "ae_cleanplate_setup with action 'reload' and the still's footage_id (or patch_comp_id) brings the filled still into AE; look at its before/after sheet."
     };
+    return measuredFill(result, png, file2, mask, px, backup);
   } finally {
     try {
       fs66.rmSync(work, { recursive: true, force: true });
@@ -92048,7 +92327,7 @@ async function photoshopFill(_ctx, args) {
     }
   }
 }
-var import_node_child_process3, fs66, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, photoshopTools;
+var import_node_child_process3, fs66, os5, path60, import_pngjs8, r217, Point4, AePhotoshopFillSchema, FILL_RING_NEAR_PX, FILL_RING_FAR_PX, FILL_REF_NEAR_PX, FILL_REF_FAR_PX, FILL_SEAM_WARN_RATIO, FILL_SEAM_FAIL_RATIO, FILL_SEAM_REF_FLOOR, FILL_SEAM_MIN_LEVELS, FILL_COLOUR_WARN_LEVELS, FILL_COLOUR_FAIL_LEVELS, FILL_GRAIN_LOW_WARN, FILL_GRAIN_LOW_FAIL, FILL_GRAIN_HIGH_WARN, FILL_GRAIN_HIGH_FAIL, FILL_GRAIN_MIN_RING_LEVELS, FILL_ORIGINAL_FAIL_CORR, FILL_ORIGINAL_WARN_CORR, FILL_MIN_CHANGED_SHARE, FILL_CHANGED_LEVELS, FILL_MIN_PIXELS, lumaOf2, countOf, minus, invert, eroded, holeOf, FILL_KIND, photoshopTools;
 var init_photoshop = __esm({
   "src/tools/ext/photoshop.ts"() {
     "use strict";
@@ -92058,7 +92337,10 @@ var init_photoshop = __esm({
     path60 = __toESM(require("node:path"), 1);
     import_pngjs8 = __toESM(require_png(), 1);
     init_zod();
+    init_picture_verdict();
+    init_proof_image();
     init_win_exe();
+    init_png_utils();
     init_region_math();
     init_screenfg_math();
     r217 = (v) => Math.round(v * 100) / 100;
@@ -92075,10 +92357,58 @@ var init_photoshop = __esm({
       user_confirmed: external_exports.literal(true).describe("Photoshop opens on the user's screen (or the open one is used). Ask the user first and pass true only when they agreed."),
       timeout_seconds: external_exports.number().min(20).max(600).default(240).describe("How long to wait for Photoshop, seconds (its first start takes about 40 s). Default 240.")
     });
+    FILL_RING_NEAR_PX = 3;
+    FILL_RING_FAR_PX = 16;
+    FILL_REF_NEAR_PX = 4;
+    FILL_REF_FAR_PX = 10;
+    FILL_SEAM_WARN_RATIO = 1.8;
+    FILL_SEAM_FAIL_RATIO = 3.5;
+    FILL_SEAM_REF_FLOOR = 1.5;
+    FILL_SEAM_MIN_LEVELS = 4;
+    FILL_COLOUR_WARN_LEVELS = 12;
+    FILL_COLOUR_FAIL_LEVELS = 28;
+    FILL_GRAIN_LOW_WARN = 0.6;
+    FILL_GRAIN_LOW_FAIL = 0.35;
+    FILL_GRAIN_HIGH_WARN = 1.8;
+    FILL_GRAIN_HIGH_FAIL = 3;
+    FILL_GRAIN_MIN_RING_LEVELS = 1;
+    FILL_ORIGINAL_FAIL_CORR = 0.85;
+    FILL_ORIGINAL_WARN_CORR = 0.6;
+    FILL_MIN_CHANGED_SHARE = 0.2;
+    FILL_CHANGED_LEVELS = 3;
+    FILL_MIN_PIXELS = 16;
+    lumaOf2 = (img) => {
+      const n = img.width * img.height;
+      const g = new Float32Array(n);
+      for (let i = 0; i < n; i++) g[i] = 0.2126 * img.data[i * 4] + 0.7152 * img.data[i * 4 + 1] + 0.0722 * img.data[i * 4 + 2];
+      return g;
+    };
+    countOf = (m) => {
+      let n = 0;
+      for (let i = 0; i < m.length; i++) if (m[i]) n++;
+      return n;
+    };
+    minus = (a, b) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) if (a[i] && !b[i]) o[i] = 1;
+      return o;
+    };
+    invert = (a) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) o[i] = a[i] ? 0 : 1;
+      return o;
+    };
+    eroded = (region, w, h) => minus(region, growSelection(invert(region), w, h, 1));
+    holeOf = (mask) => {
+      const o = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) if (mask[i]) o[i] = 1;
+      return o;
+    };
+    FILL_KIND = "content_aware";
     photoshopTools = [
       {
         name: "ae_photoshop_fill",
-        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
+        description: "This runs Content-Aware Fill, not Generative Fill. There is no generative fill in this server. Fills part of a still with Photoshop's Content-Aware Fill, driven by script (Edit > Fill > Content-Aware, colour adaptation on), for a clean plate After Effects cannot paint: AE's own Content-Aware Fill has no scripting, and ae_inpaint_plate's fill in Node can look pasted on over a textured surface. The still is a PNG on disk, usually ae_cleanplate_setup's (source 'still'); the selection is the polygons in its px, or only the pixels of one colour inside them (a neon's lit tubes, a logo), grown by grow_px for a glow or an edge. It is filled in place, the original kept as '<name>.before_fill.png' ('.before_fill-2.png', '-3' ... when that name is taken); then ae_cleanplate_setup action 'reload' brings it into AE, tracked as the patch is. Photoshop must be installed; it opens on the user's screen (or the running one is used), so ask the user first and pass user_confirmed: true. Photoshop works on a copy and closes only what it opened; while the user has the still itself open in Photoshop the call is refused (still_open_in_photoshop: they save it if it has changes to keep, close it, then call again). The result says fill_kind: \"content_aware\". After the fill comes back it is measured on the returned still, in Node: the seam along the hole's boundary against the plate's own pixel-to-pixel change just outside it, the fill's mean colour and grain against a ring round it, and how much of the original object's detail is still inside the hole. The answer carries `picture` (verdict, checks, proof_path) and `report_to_user`, and the proof (before, after, after with the hole outlined) is also returned as an image; a failed or unverified measurement gives ok:false, code picture_check_failed with the filled still kept and its original at `backup` (undo.backup_file): do not report the removal as done. A pass means the numbers were fine, not that it looks right: look at the proof. The limits are first guesses. A clean plate from one frame suits a surface that does not change over the shot; a flickering light or a sliding reflection needs AE's own Content-Aware Fill over time (ae_caf_prep).",
         schema: AePhotoshopFillSchema,
         handler: async (args, ctx) => photoshopFill(ctx, args)
       }
