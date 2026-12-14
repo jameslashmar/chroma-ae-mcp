@@ -181,6 +181,17 @@ Run on a throwaway project in `_work/live-check-pr10/`, partly over Remote Deskt
 - [ ] After a day of use `node panel/tools/usage-report.cjs` shows **Largest results by tool**.
 
 
+## M. The screen draft (ae_screen_draft)
+
+By hand in After Effects; the smoke does the same steps by script (`node qa/smoke-mcp.mjs --only pictures`).
+
+- [ ] `ae_screen_draft` create on a plate: four orange nulls and an outline appear at the top of the comp. Drag a null by hand: the outline redraws live and follows it (the expression is only ever run by After Effects). The thick white edge runs UL to UR.
+- [ ] Seat all four on the screen's corners, then `read`: the corners are within a pixel of where you put them, all four report moved. Seat them anticlockwise: `read` says draft_mirrored. Try a vertical screen (a 1080x1920 comp) and a screen turned 90 and 180 degrees.
+- [ ] `ae_screen_replace` with `corners_from_draft: true` (track made from that frame): written, `picture.checks[corners].method` is `user_draft`, the draft is gone afterwards.
+- [ ] With `follow_track`: scrub the timeline; the rectangle follows the track; correct a null at a frame where it is off and `read` there.
+- [ ] The draft never renders: with a draft in the comp, add the comp to the Render Queue with the default settings (Guide Layers: All Off) and render one frame; compare it with the same frame after `ae_screen_draft` `remove`: identical. A render-settings template with Guide Layers on Current Settings is refused by `ae_render_queue_render` while the draft is in the comp. `ae_preflight` lists `screen_draft_left`. Also check a frame from `ae_snapshot_frame` and `ae_contact_sheet`: whether the outline shows there is NOT known from tests.
+- [ ] Ask first on (panel setting): `ae_screen_replace` with corners the assistant chose is refused as `ask_first_draft`; with `corners_from_draft` it goes through. Put the setting back.
+
 ## L. Results that say when the picture is wrong
 
 The tools below check their own picture after a write and say so in `picture` and `report_to_user`. The limits are first values and the smoke's picture steps (`node qa/smoke-mcp.mjs --only pictures`) have not run live yet. Do these by eye, on a throwaway project, with the proof images open.

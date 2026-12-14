@@ -1004,7 +1004,8 @@ async function pictureChecksStep(expect) {
       const before = await layerCount(A);
       r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: off12 });
       const after = await layerCount(A);
-      check(step("ae_screen_replace with corners 12 px off is refused before writing (not_applied, no insert layer)"), r.ok === false && r.outcome === "not_applied" && before !== null && before === after, `ok ${r.ok}, outcome ${r.outcome}, code ${r.code ?? r.error}; layers ${before} -> ${after}; ${why(r).slice(0, 140)}`);
+      const cc12 = pictureCheck(r, "corners");
+      check(step("ae_screen_replace with corners 12 px off is refused before writing (not_applied, no insert layer)"), r.ok === false && r.outcome === "not_applied" && before !== null && before === after, `ok ${r.ok}, outcome ${r.outcome}, code ${r.code ?? r.error}; corner check method ${cc12?.method ?? "none"}, unjudged_reasons ${js(cc12?.unjudged_reasons ?? r.unjudged_reasons, 120)}; proof ${String(r.corners_proof_path ?? "none").slice(-40)}; layers ${before} -> ${after}; ${why(r).slice(0, 140)}`);
     } else {
       skip(step("ae_screen_replace with corners 12 px off"), "the screen could not be tracked, so there is no track to replace on");
     }
@@ -1028,6 +1029,10 @@ async function pictureChecksStep(expect) {
       const secs = Math.round((Date.now() - t0) / 1000);
       const layerId = r.insert?.layer?.id;
       const problems = [];
+      if (r.code === "corners_not_verified") {
+        // Part 1 did not work live: the corner check could not judge the right corners. The draft path below still runs.
+        check(step("ae_screen_replace with the right corners is judged (not corners_not_verified)"), false, `unjudged_reasons ${js(r.unjudged_reasons, 160)}; reference ${js(r.reference, 300)}`);
+      }
       const pp = pictureProblems(r.picture);
       if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
       else if (!["pass", "warn"].includes(r.picture.verdict)) problems.push(`verdict ${r.picture.verdict}: ${String(r.report_to_user ?? "").slice(0, 200)}`);
@@ -1042,6 +1047,58 @@ async function pictureChecksStep(expect) {
     } else {
       skip(step("ae_screen_replace with the right corners"), "the screen could not be tracked, so there is no track to replace on");
     }
+
+    // ---------- the draft rectangle: nulls the user seats, then the corners come from there ----------
+    if (haveTrack) {
+      const draftJsx = async (label, code, mutates = false) => call("ae_run_jsx", { mutates, label: `qa smoke: ${label}`, ...(mutates ? { expect } : {}), code });
+      const listDraft = async (compId) => (await draftJsx("list draft layers", `var c = app.project.itemByID(${compId}); var o = []; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); if (String(l.comment).indexOf("Chroma AE MCP: ae_screen_draft") === 0) o.push({ name: l.name, guide: l.guideLayer === true, locked: l.locked === true, shy: l.shy === true, id: l.id }); } return o;`)).result;
+      const setNull = async (compId, role, x, y) => draftJsx(`move the ${role} null`, `var c = app.project.itemByID(${compId}); c.layer("Screen draft ${role}").property("ADBE Transform Group").property("ADBE Position").setValue([${x}, ${y}]); return true;`, true);
+      const ROLES = ["UL", "UR", "LR", "LL"];
+      const none = await call("ae_screen_draft", { action: "remove", comp_id: B, expect });
+      check(step("ae_screen_draft remove in a comp without a draft is no_op"), none.ok === true && none.outcome === "no_op", `outcome ${none.outcome}; ${why(none).slice(0, 100)}`);
+      const before = await layerCount(A);
+      r = await call("ae_screen_draft", { action: "create", comp_id: A, layer: { name: "Plate" }, corners: off12, time: 0, expect });
+      const made = await listDraft(A);
+      const madeOk = r.ok === true && Array.isArray(made) && made.length === 5 && made.every((l) => l.guide === true && l.locked === false && l.shy === false);
+      check(step("ae_screen_draft create at corners 12 px off: five layers, all guide layers, not locked, not shy; a report for the user"), madeOk && typeof r.report_to_user === "string" && /TOP/.test(r.report_to_user) && (await layerCount(A)) === before + 5, `${js(made, 200)}; ${why(r).slice(0, 120)}`);
+      r = await call("ae_screen_draft", { action: "read", comp_id: A, time: 0 });
+      check(step("ae_screen_draft read right after create warns that nothing was moved"), r.ok === true && r.all_unmoved === true && Array.isArray(r.warn) && r.warn.length > 0, `all_unmoved ${r.all_unmoved}; warn ${js(r.warn, 140)}; ${why(r).slice(0, 100)}`);
+      // The outline follows the nulls: move one by script and read the outline path's first vertex (a separate call).
+      await setNull(A, "UL", 200, 100);
+      const vert = await draftJsx("read the outline vertex", `var c = app.project.itemByID(${A}); var l = c.layer("Screen draft outline"); var p = l.property("ADBE Root Vectors Group").property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape").valueAtTime(0, false); return p.vertices[0];`);
+      check(step("the outline follows a null: its first vertex moved with Screen draft UL"), Array.isArray(vert.result) && Math.hypot(vert.result[0] - 200, vert.result[1] - 100) < 1, `vertex ${js(vert.result, 60)}; ${why(vert).slice(0, 100)}`);
+      // The user's part, by script: the four nulls onto the true corners.
+      for (let i = 0; i < 4; i++) await setNull(A, ROLES[i], trueCorners[i][0], trueCorners[i][1]);
+      r = await call("ae_screen_draft", { action: "read", comp_id: A, time: 0 });
+      const seated = r.ok === true && maxPointDistance(r.corners, trueCorners) <= 1 && Array.isArray(r.moved) && r.moved.every((m) => m === true);
+      check(step("ae_screen_draft read after the nulls were moved: the corners within 1 px of the true ones, all four reported moved"), seated, `worst ${maxPointDistance(r.corners, trueCorners).toFixed?.(2)} px; moved ${js(r.moved, 40)}; ${why(r).slice(0, 100)}`);
+      const beforeRep = await layerCount(A);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Draft", corners: undefined, corners_from_draft: true });
+      const cd = pictureCheck(r, "corners");
+      const left = await listDraft(A);
+      check(step("ae_screen_replace with corners_from_draft: written, method user_draft at the reference frame, pass or warn, the draft gone afterwards"), r.applied === true && cd?.method === "user_draft" && ["pass", "warn"].includes(r.picture?.verdict) && Array.isArray(left) && left.length === 0 && (await layerCount(A)) === beforeRep - 5 + 1, `verdict ${r.picture?.verdict}; corners method ${cd?.method}; draft layers left ${left?.length}; ${verdictLine(r)}; ${why(r).slice(0, 120)}`);
+    } else {
+      skip(step("the draft rectangle (create, read, replace from it, remove)"), "the screen could not be tracked, so there is no track to replace on");
+    }
+    if (haveTrack) {
+      // allow_unverified_corners is the user's to give: refused alone, written with their words and echoed.
+      const beforeAcc = await layerCount(A);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true });
+      check(step("allow_unverified_corners without user_instruction is refused (needs_user_instruction, nothing written)"), r.ok === false && r.code === "needs_user_instruction" && (await layerCount(A)) === beforeAcc, `code ${r.code}`);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true, user_instruction: "smoke test: the corners are right as they are" });
+      check(step("allow_unverified_corners with user_instruction is written and accepted is echoed"), r.applied === true && Array.isArray(r.accepted?.checks) && r.accepted.checks.includes("unverified_corners"), `accepted ${js(r.accepted, 120)}; ${verdictLine(r)}; ${why(r).slice(0, 100)}`);
+    }
+
+    // ---------- the draft must never reach a render ----------
+    if (haveTrack) {
+      await call("ae_screen_draft", { action: "create", comp_id: B, corners: trueCorners, time: 0, expect });
+      const pf = await call("ae_preflight", { comp_names: ["PC Shot B"] });
+      const found = Array.isArray(pf.findings) && pf.findings.some((f) => f.code === "screen_draft_left");
+      check(step("ae_preflight reports a screen draft left in a comp that is to be delivered"), found, `found ${found}; verdict ${pf.verdict}; ${why(pf).slice(0, 100)}`);
+      skip(step("a frame rendered like a final render does not show the draft outline (guide layers off)"), "needs a real render with default settings read back and compared with the frame after remove; not reliable in the smoke, see qa/LIVE-CHECKLIST.md (screen draft)");
+      await call("ae_screen_draft", { action: "remove", comp_id: B, expect });
+    }
+    skip(step("Ask first on: ae_screen_replace refuses corners the model chose (ask_first_draft)"), "the smoke has no safe route to switch the panel's Ask first setting and put it back; covered in the unit tests (ext-screenrep.test.ts, Ask first)");
 
     // ---------- ae_matte_check: the edge check ----------
     if (written !== null) {
@@ -1239,11 +1296,16 @@ async function pictureChecksStep(expect) {
       check(step("a layer with Collapse Transformations on is refused in comp pixels (not_applied, no mask)"), refused(r) && r.outcome === "not_applied" && r.applied !== true && nMasks === 0, `outcome ${r.outcome}, code ${r.code ?? r.error}; masks ${nMasks}; ${why(r).slice(0, 140)}`);
 
       // A 3D layer with a camera: accepted or refused cleanly, never a script error.
-      r = await call("ae_mask", { comp_id: M.three_d, layer: { name: "PC Solid 3D" }, add: [{ name: "PC Box 3D", shape: "rect", box: [290, 160, 60, 40] }], space: "comp", time: 0, expect });
-      const took = r.applied === true;
+      // A rect box is rightly refused under perspective: a 4-vertex path through ae_path_write is what a 3D layer takes.
+      const mk3 = await call("ae_mask", { comp_id: M.three_d, layer: { name: "PC Solid 3D" }, add: [{ name: "PC Quad 3D", shape: "rect", box: [0, 0, 40, 40] }], expect });
+      const quad3 = { vertices: [[290, 160], [350, 160], [350, 200], [290, 200]], inTangents: [], outTangents: [], closed: true };
+      r = mk3.applied === true ? await call("ae_path_write", { comp_id: M.three_d, target: { layer: { name: "PC Solid 3D" }, mask: { name: "PC Quad 3D" } }, operation: "set", path: quad3, space: "comp", time: 0, expect }) : mk3;
+      const took = r.applied === true && mk3.applied === true;
       const scriptError = /ReferenceError|TypeError|SyntaxError|is not a function|undefined is not|Error in script|evalScript/i.test(`${why(r)} ${r.error ?? ""}`);
       const clean = took ? pictureProblems(r.picture).length === 0 : refused(r) && r.outcome === "not_applied" && !scriptError;
-      check(step("a 3D layer with a camera in comp pixels: accepted or refused cleanly (never a script error)"), clean, took ? `accepted: max_dev_px ${r.max_dev_px}, verdict ${r.picture?.verdict}` : `refused: outcome ${r.outcome}, code ${r.code ?? r.error}; ${why(r).slice(0, 160)}`);
+      // Accepted: the tool's own round trip put every vertex within the limit of the comp-pixel input (the read-back mapped to comp pixels). Otherwise a clean refusal.
+      const devOk = !took || (typeof r.max_dev_px === "number" && r.max_dev_px < MAX_DEV_LIMIT_PX);
+      check(step("a 3D layer with a camera, a 4-vertex path in comp pixels (ae_path_write): accepted with the read-back within the limit, or refused cleanly (never a script error)"), clean && devOk, took ? `ACCEPTED: max_dev_px ${r.max_dev_px}, verdict ${r.picture?.verdict}` : `REFUSED cleanly: outcome ${r.outcome}, code ${r.code ?? r.error}; ${why(r).slice(0, 160)}`);
     }
 
     // ---------- ae_photoshop_fill (ae_inpaint_plate's picture is read in its own steps) ----------
@@ -2697,7 +2759,14 @@ async function main() {
         contact_sheet: true,
         expect,
       });
-      check("ae_screen_replace (CC Power Pin)", r.applied === true && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
+      let acceptedNote = "";
+      if (r.code === "corners_not_verified") {
+        // The corner check could not judge the snapped corners on this plate: the acceptance, said in the line.
+        acceptedNote = `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
+        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Plate" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+      }
+      const picLines = (x) => `picture ${x.picture?.verdict ?? "none"}: ${(x.picture?.checks ?? []).map((c) => `${c.check}=${c.verdict} (${String(c.summary).slice(0, 140)})`).join(" | ")}`;
+      check("ae_screen_replace (CC Power Pin)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `${acceptedNote}${picLines(r)}; pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
       // LIVE-ONLY facts to read off the result: pin.param_table (CC Power Pin point names and order), pin.expansion.mode, look.levels.unit, look.blur, measured.edge.sigma_px.
       r = await call("ae_screen_replace", {
         comp_id: SR,
@@ -2716,7 +2785,12 @@ async function main() {
         max_samples: 3,
         expect,
       });
-      check("ae_screen_replace (corner pin, transform_pin blur, reflections)", r.applied === true && r.receipt?.matches === true && r.motion_blur?.mode === "transform_pin", `skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
+      let acceptedNote2 = "";
+      if (r.code === "corners_not_verified") {
+        acceptedNote2 = `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
+        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Plate" }, name: "SR2", insert_aspect: 16 / 9, pin: "corner_pin", motion_blur: "transform_pin", reflections: true, match_look: true, contact_sheet: false, max_samples: 3, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+      }
+      check("ae_screen_replace (corner pin, transform_pin blur, reflections)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && r.motion_blur?.mode === "transform_pin", `${acceptedNote2}${picLines(r)}; skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
       r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.screen }, name: "SR3", expect });
       check("ae_screen_replace (an insert that is the target comp is refused)", refused(r), why(r).slice(0, 120));
     } else {
