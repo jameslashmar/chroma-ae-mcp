@@ -24,17 +24,66 @@ const path = require("path");
 
 const NAME = "chroma-ae";
 
+// The folder in `root` named like a Node version (v20.11.1) with the highest version, compared by
+// number (v9 is older than v18), or null. `sub` is added after it (nvm keeps node in <version>/bin).
+function newestVersionDir(root, sub) {
+  let names;
+  try {
+    names = fs.readdirSync(root);
+  } catch (e) {
+    return null;
+  }
+  let best = null;
+  let bestParts = null;
+  for (const name of names) {
+    const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name);
+    if (!m) continue;
+    const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
+    let newer = bestParts === null;
+    for (let i = 0; !newer && i < 3; i++) {
+      if (parts[i] !== bestParts[i]) {
+        newer = parts[i] > bestParts[i];
+        break;
+      }
+    }
+    if (newer) {
+      best = name;
+      bestParts = parts;
+    }
+  }
+  return best === null ? null : path.join(root, best, sub || "");
+}
+
 // Where Node and the Claude Code CLI usually live when PATH (which CEP may
-// not share with the user's shell) doesn't have them.
-function usualDirs(platform, home, appData) {
+// not share with the user's shell) doesn't have them. Existence checks only; `vars` is the
+// environment (process.env). The first entries are the ones checked before any later addition.
+function usualDirs(platform, home, appData, vars) {
+  const v = vars || {};
   if (platform === "win32") {
+    const node = ["C:\\Program Files\\nodejs", path.join(appData, "nvm", "current")];
+    // nvm-windows: NVM_SYMLINK is the folder it links to the active version; NVM_HOME holds one folder per version.
+    if (v.NVM_SYMLINK) node.push(v.NVM_SYMLINK);
+    if (v.NVM_HOME) {
+      const newest = newestVersionDir(v.NVM_HOME, "");
+      if (newest) node.push(newest);
+    }
+    node.push(path.join(v.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Volta", "bin"));
+    node.push("C:\\Program Files (x86)\\nodejs");
+    node.push(path.join(home, "scoop", "shims"));
     return {
-      node: ["C:\\Program Files\\nodejs", path.join(appData, "nvm", "current")],
+      node,
       claude: [path.join(home, ".local", "bin"), path.join(appData, "npm")],
     };
   }
+  const node = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", path.join(home, ".volta", "bin")];
+  const nvm = newestVersionDir(path.join(home, ".nvm", "versions", "node"), "bin");
+  if (nvm) node.push(nvm);
+  node.push(path.join(home, ".local", "share", "fnm", "aliases", "default", "bin"));
+  node.push(path.join(home, "Library", "Application Support", "fnm", "aliases", "default", "bin"));
+  node.push(path.join(home, ".asdf", "shims"));
+  node.push(path.join(home, ".local", "bin"));
   return {
-    node: ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", path.join(home, ".volta", "bin")],
+    node,
     claude: [path.join(home, ".local", "bin"), path.join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin"],
   };
 }
@@ -49,7 +98,7 @@ function defaultEnv() {
     // Claude Code's own config folder (settings.json): CLAUDE_CONFIG_DIR moves it, as in Claude Code.
     claudeConfigDir: process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"),
     pathEnv: process.env.PATH || "",
-    dirs: usualDirs(process.platform, home, appData),
+    dirs: usualDirs(process.platform, home, appData, process.env),
     relayPath: path.join(__dirname, "stdio-relay.cjs"),
     // Asynchronous, so the panel stays responsive while a CLI runs.
     // Resolves { status, stdout, stderr, error }; never rejects.
@@ -450,6 +499,7 @@ function restoreClaudeCodeEntry(env, old) {
   }
 }
 
+const EXISTS_NOTE = "If Claude Code says the entry already exists, run claude mcp remove chroma-ae --scope user first.";
 const DIRECT_NOTE = "Claude Code is connected directly and reaches only the After Effects on the main port.";
 const UPGRADED_MESSAGE =
   "Claude Code now reaches every open After Effects (its chroma-ae entry goes through the relay). Start a new Claude Code session to use it.";
@@ -565,7 +615,7 @@ function setupText(id, opts, env) {
         kind: "command",
         via: "relay",
         text: "claude mcp add --scope user " + NAME + " -- " + quote(relay.command) + " " + quote(relay.relayPath),
-        where: "Paste it into a terminal, then start a new Claude Code session.",
+        where: "Paste it into a terminal, then start a new Claude Code session. " + EXISTS_NOTE,
       };
     }
     // No Node: the direct entry, as before.
@@ -575,7 +625,7 @@ function setupText(id, opts, env) {
       text:
         "claude mcp add --scope user --transport http " + NAME + " http://127.0.0.1:" + o.port +
         '/mcp --header "Authorization: Bearer ' + o.token + '"',
-      where: "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so " + DIRECT_NOTE,
+      where: "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so " + DIRECT_NOTE + " " + EXISTS_NOTE,
     };
   }
   const entry = stdioEntry(e);
@@ -697,6 +747,7 @@ module.exports = {
   codexTable,
   tomlString,
   findNode,
+  usualDirs,
   defaultEnv,
   CODE_MODE_VAR,
   CODE_MODE_MIN_VERSION,

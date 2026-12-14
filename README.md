@@ -45,7 +45,7 @@ All of it in detail, with every tool by group: [docs/TOOLS.md](docs/TOOLS.md).
 4. **Under Register with**, pick your AI (Claude Code, Claude Desktop, Cursor or Codex), click **Copy**, and paste it where the line under the button says.
 5. **Restart the client** (in Claude Code, `/mcp`). The `ae_*` tools appear.
 
-Claude Code, Claude Desktop, Cursor and Codex go through a small relay that needs Node 16 or later; without Node, Claude Code is registered directly with the token and reaches only the first After Effects. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
+Claude Code, Claude Desktop, Cursor and Codex go through a small relay that needs Node 18 or newer; without Node, Claude Code is registered directly with the token and reaches only the first After Effects. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Status
 

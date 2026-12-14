@@ -13,7 +13,7 @@ Installing the panel, connecting your AI to it, and what the panel's controls do
    - Once an AI is set up, **Register with** twirls closed and lists what is set up; click it to open it again.
 5. **Restart the client** (in Claude Code, `/mcp`). The `ae_*` tools appear.
 
-**What you need:** the MCP itself runs on the Node built into AE's CEP. Claude Code, Claude Desktop, Cursor and Codex go through a small stdio relay, which needs Node 16 or later on the machine. Without Node, Claude Code is registered directly instead, and reaches only the After Effects on port 7790.
+**What you need:** the MCP itself runs on the Node built into AE's CEP. Claude Code, Claude Desktop, Cursor and Codex go through a small stdio relay, which needs Node 18 or newer on the machine. Without Node, Claude Code is registered directly instead, and reaches only the After Effects on port 7790.
 
 ## The panel
 

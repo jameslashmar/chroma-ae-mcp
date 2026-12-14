@@ -14,7 +14,7 @@ Windows only. On macOS After Effects has no `-m` switch to start a second copy, 
 ## Requirements
 
 - Windows.
-- Node 16 or later on your system Node. `fleet.cjs` has no dependencies.
+- Node 18 or newer on your system Node. `fleet.cjs` has no dependencies.
 - The Chroma AE MCP extension. `fleet.cjs` ships in it, next to `stdio-relay.cjs`, at `%APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp\tools\fleet.cjs`.
 
 ## Start the fleet

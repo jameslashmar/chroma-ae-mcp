@@ -347,7 +347,9 @@ describe("register.cjs setup text (the panel's Copy button)", () => {
     expect(s.via).toBe("relay");
     expect(s.text).toBe(`claude mcp add --scope user chroma-ae -- "${node}" "${relayPath}"`);
     expect(s.text).not.toContain("abc123");
-    expect(s.where).toBe("Paste it into a terminal, then start a new Claude Code session.");
+    expect(s.where).toBe(
+      "Paste it into a terminal, then start a new Claude Code session. If Claude Code says the entry already exists, run claude mcp remove chroma-ae --scope user first."
+    );
   });
 
   it.each(["win32", "darwin"])("quotes the relay command's paths for %s, with spaces in the folders", (platform) => {
@@ -376,7 +378,7 @@ describe("register.cjs setup text (the panel's Copy button)", () => {
       'claude mcp add --scope user --transport http chroma-ae http://127.0.0.1:7790/mcp --header "Authorization: Bearer abc123"'
     );
     expect(s.where).toBe(
-      "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so Claude Code is connected directly and reaches only the After Effects on the main port."
+      "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so Claude Code is connected directly and reaches only the After Effects on the main port. If Claude Code says the entry already exists, run claude mcp remove chroma-ae --scope user first."
     );
   });
 
@@ -707,5 +709,113 @@ describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () =
     expect(panelSource).toContain("A Claude Code entry that holds the token (a direct one) is registered again automatically.");
     expect(panelSource).toContain("Entries that go through the relay (Claude Code, Claude Desktop, Cursor, Codex) need nothing.");
     expect(panelSource).not.toContain("Claude Code's chroma-ae entry is registered again automatically.");
+  });
+});
+
+describe("register.cjs finds Node in the usual install folders", () => {
+  /** A fake machine for findNode: an empty PATH, a home folder, and node files put where a version manager would. */
+  function machine(platform: string, vars: Record<string, string> = {}) {
+    const home = tempDir("chroma-reg-find-");
+    const appData = path.join(home, "AppData", "Roaming");
+    const put = (...parts: string[]): string => {
+      const file = path.join(...parts);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "");
+      return file;
+    };
+    // The system folders in the list (C:\\Program Files\\nodejs, /usr/local/bin) are the real machine's; leave them
+    // out so a Node installed on the machine running the test cannot change the result. Only the fake home counts.
+    const find = (): string | null => {
+      const all: string[] = register.usualDirs(platform, home, appData, vars).node;
+      const node = all.filter((d) => d.startsWith(os.tmpdir()));
+      return register.findNode({ platform, home, appData, pathEnv: "", dirs: { node, claude: [] } });
+    };
+    return { home, appData, put, find };
+  }
+
+  it("keeps the old folders first: the main nvm-windows link wins over the newer ones", () => {
+    const m = machine("win32", {});
+    expect(register.usualDirs("win32", m.home, m.appData, {}).node.slice(0, 2)).toEqual([
+      "C:\\Program Files\\nodejs",
+      path.join(m.appData, "nvm", "current"),
+    ]);
+    const old = m.put(m.appData, "nvm", "current", "node.exe");
+    m.put(m.home, "scoop", "shims", "node.exe");
+    expect(m.find()).toBe(old);
+    const mac = register.usualDirs("darwin", m.home, m.appData, {}).node;
+    expect(mac.slice(0, 4)).toEqual(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", path.join(m.home, ".volta", "bin")]);
+  });
+
+  it("finds Node under nvm-windows (NVM_SYMLINK, or the newest folder in NVM_HOME), Volta, and scoop", () => {
+    const link = tempDir("chroma-reg-link-");
+    const viaLink = machine("win32", { NVM_SYMLINK: link });
+    const linked = viaLink.put(link, "node.exe");
+    expect(viaLink.find()).toBe(linked);
+
+    const nvmHome = tempDir("chroma-reg-nvmhome-");
+    const viaHome = machine("win32", { NVM_HOME: nvmHome });
+    viaHome.put(nvmHome, "v9.11.2", "node.exe");
+    viaHome.put(nvmHome, "v18.20.4", "node.exe");
+    const newest = viaHome.put(nvmHome, "v20.5.0", "node.exe");
+    viaHome.put(nvmHome, "latest", "node.exe");
+    expect(viaHome.find()).toBe(newest);
+
+    const local = path.join(tempDir("chroma-reg-local2-"), "Local");
+    const viaVolta = machine("win32", { LOCALAPPDATA: local });
+    expect(viaVolta.find()).toBeNull();
+    const vNode = viaVolta.put(local, "Volta", "bin", "node.exe");
+    expect(viaVolta.find()).toBe(vNode);
+
+    const scoop = machine("win32");
+    expect(scoop.find()).toBeNull();
+    const shim = scoop.put(scoop.home, "scoop", "shims", "node.exe");
+    expect(scoop.find()).toBe(shim);
+  });
+
+  it("falls back to Volta's default folder under the home folder when LOCALAPPDATA is not set", () => {
+    const m = machine("win32");
+    const node = m.put(m.home, "AppData", "Local", "Volta", "bin", "node.exe");
+    expect(m.find()).toBe(node);
+  });
+
+  it("picks the highest nvm version by number, not by text", () => {
+    const m = machine("darwin");
+    expect(m.find()).toBeNull();
+    m.put(m.home, ".nvm", "versions", "node", "v9.11.2", "bin", "node");
+    m.put(m.home, ".nvm", "versions", "node", "v18.20.4", "bin", "node");
+    const newest = m.put(m.home, ".nvm", "versions", "node", "v20.5.0", "bin", "node");
+    m.put(m.home, ".nvm", "versions", "node", "v100.0.0-rc", "bin", "node");
+    expect(m.find()).toBe(newest);
+    const higher = m.put(m.home, ".nvm", "versions", "node", "v100.0.0", "bin", "node");
+    expect(m.find()).toBe(higher);
+  });
+
+  it.each([
+    [["Library", "Application Support", "fnm", "aliases", "default", "bin"]],
+    [[".local", "share", "fnm", "aliases", "default", "bin"]],
+    [[".asdf", "shims"]],
+    [[".local", "bin"]],
+  ])("finds Node in %j on macOS and Linux", (parts: string[]) => {
+    for (const platform of ["darwin", "linux"]) {
+      const m = machine(platform);
+      expect(m.find()).toBeNull();
+      const node = m.put(m.home, ...parts, "node");
+      expect(m.find()).toBe(node);
+    }
+  });
+
+  it("looks at the folders in a fixed order: PATH-like old ones, then nvm, fnm, asdf, ~/.local/bin", () => {
+    const m = machine("linux");
+    const dirs: string[] = register.usualDirs("linux", m.home, m.appData, {}).node;
+    m.put(m.home, ".nvm", "versions", "node", "v20.5.0", "bin", "node");
+    const after: string[] = register.usualDirs("linux", m.home, m.appData, {}).node;
+    expect(after.slice(0, 4)).toEqual(dirs.slice(0, 4));
+    expect(after.slice(4)).toEqual([
+      path.join(m.home, ".nvm", "versions", "node", "v20.5.0", "bin"),
+      path.join(m.home, ".local", "share", "fnm", "aliases", "default", "bin"),
+      path.join(m.home, "Library", "Application Support", "fnm", "aliases", "default", "bin"),
+      path.join(m.home, ".asdf", "shims"),
+      path.join(m.home, ".local", "bin"),
+    ]);
   });
 });
