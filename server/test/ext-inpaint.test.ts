@@ -38,6 +38,8 @@ import {
   INPAINT_LOW_CONFIDENCE_WARN,
   inpaintMismatches,
   inpaintPicture,
+  INPAINT_GRAIN_WORST,
+  INPAINT_UNCHANGED_WORST,
   inpaintTools,
   measureInpaintFill,
   planPlacement,
@@ -1372,15 +1374,27 @@ describe("the fill measured against its surroundings (a spatial fill has no temp
     expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
   });
 
-  it("a flat grey fill in a grainy plate fails grain", () => {
+  it("a flat grey fill in a grainy plate is a grain warning, not a failure: this tool's fills are smoother than the plate by design", () => {
     const after = plate(2, (_x, _y, base) => base);
     const checks = measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() });
     const grain = checks.find((c) => c.check === "grain")!;
-    expect(grain.verdict).toBe("fail");
+    expect(grain.verdict).toBe("warn");
     expect(grain.summary).toMatch(/too flat for this plate/);
+    expect(grain.summary).toMatch(/smoother than the plate by design/);
+    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "warn", original_remains: "pass" });
     const pic = inpaintPicture(0, null, checks);
-    expect(pic.verdict).toBe("fail");
+    expect(pic.verdict).toBe("warn");
     expect(pic.checks[0]).toMatchObject({ check: "low_confidence", verdict: "pass" });
+  });
+
+  it("the grain limit is the Photoshop fill's, only capped: an absurdly busy fill still warns, and the cap is the named constant", () => {
+    expect(INPAINT_GRAIN_WORST).toBe("warn");
+    expect(INPAINT_UNCHANGED_WORST).toBe("warn");
+    const n = rnd(9);
+    const busy = plate(2, (_x, _y, base) => base + n() * 90);
+    const grain = measureInpaintFill({ refCrop: before, fillCrop: busy, classes: classes() }).find((c) => c.check === "grain")!;
+    expect(grain.verdict).toBe("warn");
+    expect(grain.summary).toMatch(/busier than this plate/);
   });
 
   it("a fill with a visible seam (a step at the hole's edge) fails the seam", () => {
@@ -1391,11 +1405,22 @@ describe("the fill measured against its surroundings (a spatial fill has no temp
     expect(inpaintPicture(0, null, checks).verdict).toBe("fail");
   });
 
-  it("a hole left as it was fails original_remains; low confidence still counts beside the new checks", () => {
-    const checks = measureInpaintFill({ refCrop: before, fillCrop: before, classes: classes() });
+  it("pixels this tool left unfilled that are still the original fail original_remains; low confidence still counts beside the new checks", () => {
+    const unfilled = classes().map((c) => (c === CLS.SPATIAL ? CLS.UNFILLED : c));
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: before, classes: unfilled });
     expect(verdicts(checks).original_remains).toBe("fail");
     const warn = inpaintPicture(0.18, null, measureInpaintFill({ refCrop: before, fillCrop: plate(2), classes: classes() }));
     expect(warn.verdict).toBe("warn");
+  });
+
+  it("a hole this tool filled that looks like what was there (nothing changed) is a warning, not 'the object is still there'", () => {
+    const checks = measureInpaintFill({ refCrop: before, fillCrop: before, classes: classes() });
+    const c = checks.find((x) => x.check === "original_remains")!;
+    expect(c.verdict).toBe("warn");
+    expect(c.summary).toMatch(/Every pixel of the hole was filled by this tool/);
+    // Keeping the original's own detail is still the object: a fill that changed pixels but matches its structure keeps the correlation verdict.
+    const after = plate(2, (x, y) => 40 + 60 * Math.sin(x * 0.5) * Math.cos(y * 0.4) + 6);
+    expect(measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() }).find((x) => x.check === "original_remains")!.verdict).toBe("fail");
   });
 
   it("a measure that cannot be made is one not_verified check that does not count on its own", () => {

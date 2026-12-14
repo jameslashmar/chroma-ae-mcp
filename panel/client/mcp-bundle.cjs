@@ -85137,11 +85137,26 @@ function inpaintMismatches(beforeRaw, afterRaw, written, placed, want) {
   }
   return m;
 }
+function cappedAt(check2, worst, reason) {
+  if (VERDICT_RANK[check2.verdict] <= VERDICT_RANK[worst]) return check2;
+  return { ...check2, verdict: worst, summary: `${check2.summary} ${reason}` };
+}
 function measureInpaintFill(res) {
   try {
     const hole = new Uint8Array(res.classes.length);
-    for (let i = 0; i < hole.length; i++) if (res.classes[i] !== CLS.OUTSIDE) hole[i] = 1;
-    return fillChecks(measureFill(res.refCrop, res.fillCrop, hole));
+    let unfilled = 0;
+    for (let i = 0; i < hole.length; i++) {
+      if (res.classes[i] !== CLS.OUTSIDE) hole[i] = 1;
+      if (res.classes[i] === CLS.UNFILLED) unfilled++;
+    }
+    const m = measureFill(res.refCrop, res.fillCrop, hole);
+    return fillChecks(m).map((c) => {
+      if (c.check === "grain") return cappedAt(c, INPAINT_GRAIN_WORST, "(Shown as a warning, not a failure: this tool's fills are smoother than the plate by design, and the limit is not tuned for them yet.)");
+      if (c.check === "original_remains" && unfilled === 0 && m.changed_share < FILL_MIN_CHANGED_SHARE) {
+        return cappedAt(c, INPAINT_UNCHANGED_WORST, "(Every pixel of the hole was filled by this tool, so this is a fill that looks like what was there, not a hole left alone; look at the preview.)");
+      }
+      return c;
+    });
   } catch (err) {
     return [{ check: "fill_measure", verdict: "not_verified", summary: `The fill could not be measured against its surroundings: ${errMessage9(err)}`, not_measurable: true }];
   }
@@ -85168,7 +85183,7 @@ function withInpaintPicture(result, built2) {
   const part2 = proofImagePart(picture.proof_path);
   return attachImages(out, part2 ? [part2] : []);
 }
-var fs62, path58, import_pngjs7, PlaceSchema, AeInpaintPlateSchema, r213, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, inpaintTools;
+var fs62, path58, import_pngjs7, PlaceSchema, AeInpaintPlateSchema, r213, errMessage9, yieldLoop5, refuse, CLASS_COLORS, SAMPLE_MEMORY_BUDGET, PATCH_NAME, INPAINT_LOW_CONFIDENCE_WARN, INPAINT_LOW_CONFIDENCE_FAIL, INPAINT_GRAIN_WORST, INPAINT_UNCHANGED_WORST, VERDICT_RANK, inpaintTools;
 var init_inpaint = __esm({
   "src/tools/ext/inpaint.ts"() {
     "use strict";
@@ -85243,10 +85258,13 @@ var init_inpaint = __esm({
     PATCH_NAME = /(^|[\s_.-])patch($|[\s_.-])/i;
     INPAINT_LOW_CONFIDENCE_WARN = 0.1;
     INPAINT_LOW_CONFIDENCE_FAIL = 0.3;
+    INPAINT_GRAIN_WORST = "warn";
+    INPAINT_UNCHANGED_WORST = "warn";
+    VERDICT_RANK = { pass: 0, warn: 1, not_verified: 2, fail: 3 };
     inpaintTools = [
       {
         name: "ae_inpaint_plate",
-        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The fill is also measured against its surroundings (seam, colour, grain, and whether the original object is still there: the same checks and limits as ae_photoshop_fill), so a purely spatial fill, which has no low-confidence pixels, is judged too. The low-confidence share is a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
+        description: "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The fill is also measured against its surroundings (seam, colour, grain, and whether the original object is still there: the checks and limits of ae_photoshop_fill, except that too flat a grain, and a hole this tool filled that looks like it did before, are warnings, not failures: its own fills are smoother than the plate by design), so a purely spatial fill, which has no low-confidence pixels, is judged too. The low-confidence share is a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " + AGENT_SAFETY_GUIDANCE,
         schema: AeInpaintPlateSchema,
         handler: async (args, ctx) => {
           ctx.quarantine.assertClear();
