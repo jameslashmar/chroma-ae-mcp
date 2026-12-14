@@ -577,6 +577,13 @@
     var prop = t.prop;
     var p = args.path;
     checkPathData(p);
+    // space "comp": the vertices are comp pixels, converted to layer pixels inside the undo group below (masks only).
+    var spaceComp = args.space === "comp";
+    if (has(args.space) && args.space !== "comp" && args.space !== "layer") fail("bad_args", "space is \"layer\" or \"comp\".");
+    if (spaceComp) {
+      if (t.kind !== "mask") A.refuse("comp_space_shape_target", "space \"comp\" takes mask paths only: a shape path lives in its group's space, which is not the layer's. Use space \"layer\" for shape paths. Nothing was changed.");
+      A.compSpacePrecheck(t.layer);
+    }
     var timed = has(args.time);
     if (timed && !isNum(args.time)) fail("bad_args", "time must be a number of seconds");
     var exp = expressionInfo(prop);
@@ -626,6 +633,20 @@
 
     return A.withUndo(args.label || "Write path", function () {
       var out = targetInfo(t);
+      if (spaceComp) {
+        var when = comp.time;
+        if (timed) when = args.time;
+        var conv = A.compSpaceSpecs(comp, t.layer, when, [{ shape: "path", vertices: p.vertices, in_tangents: p.inTangents, out_tangents: p.outTangents, closed: p.closed }]);
+        var lp = conv.specs[0];
+        var converted = { vertices: lp.vertices, inTangents: lp.in_tangents, outTangents: lp.out_tangents, closed: p.closed };
+        shape = shapeFrom(converted, current, !countChanges && keepsOrder);
+        out.space = "comp";
+        out.space_time = when;
+        out.transform_animated = conv.conversion.transform_animated === true;
+        out.converted_path = converted;
+        out.conversion = { model: conv.conversion.model, probes: conv.conversion.probes, probe_batches: conv.conversion.probe_batches, fit_max_px: conv.conversion.fit_max_px, round_trip_max_px: conv.conversion.round_trip_max_px, layer_3d: conv.conversion.layer_3d, camera: conv.conversion.camera, h: conv.conversion.h };
+        if (conv.warnings.length > 0) out.warnings = conv.warnings;
+      }
       out.previous_vertex_count = cur.vertexCount;
       out.vertex_count = newCount;
       out.closed = p.closed;
