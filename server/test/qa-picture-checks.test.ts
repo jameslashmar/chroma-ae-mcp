@@ -1,0 +1,160 @@
+/** qa/picture-checks.mjs: the pure helpers of the smoke's picture-check steps. */
+import { describe, expect, it } from "vitest";
+import { inflateSync } from "node:zlib";
+import {
+  bowtieOf,
+  boxCorners,
+  chainFromRows,
+  encodePngRgba,
+  fillStill,
+  layerPointToComp,
+  maxPointDistance,
+  pathDeviation,
+  pathPoints,
+  pictureCheck,
+  pictureNearTop,
+  pictureProblems,
+  polygonWithTangents,
+  shiftPoints,
+  // @ts-expect-error plain ES module without types
+} from "../../qa/picture-checks.mjs";
+// The server's own conversion, to show the qa twin agrees with it where both are right.
+import { layerToComp as serverLayerToComp, compToLayer } from "../src/tools/ext/comp-space.js";
+
+describe("pictureProblems", () => {
+  it("accepts a well formed block and names what is wrong otherwise", () => {
+    expect(pictureProblems({ verdict: "warn", checks: [{ check: "corners", verdict: "warn", summary: "x" }] })).toEqual([]);
+    expect(pictureProblems(undefined)).toEqual(["there is no picture block"]);
+    expect(pictureProblems({ verdict: "great", checks: [] })).toEqual(['verdict is "great"']);
+    expect(pictureProblems({ verdict: "pass" })).toEqual(["checks is not a list"]);
+    expect(pictureProblems({ verdict: "pass", checks: [{ verdict: "pass" }] })).toEqual(["checks[0] has no name", "checks[0] (undefined) has no summary"]);
+    expect(pictureProblems({ verdict: "pass", checks: [{ check: "a", verdict: "nope", summary: "s" }] })[0]).toContain("has verdict");
+  });
+
+  it("finds a check by name and tells whether the picture keys are near the top", () => {
+    const r = { ok: true, outcome: "applied", picture: { verdict: "pass", checks: [{ check: "edge", verdict: "pass", summary: "s" }] }, report_to_user: "r", zzz: 1 };
+    expect(pictureCheck(r, "edge")?.verdict).toBe("pass");
+    expect(pictureCheck(r, "nope")).toBeUndefined();
+    expect(pictureCheck({}, "edge")).toBeUndefined();
+    expect(pictureNearTop(r)).toBe(true);
+    expect(pictureNearTop({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, picture: {}, report_to_user: "" })).toBe(false);
+    expect(pictureNearTop(null)).toBe(false);
+  });
+});
+
+describe("points", () => {
+  it("measures the farthest corner and treats a broken list as infinitely far", () => {
+    const want = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    expect(maxPointDistance(want, want)).toBe(0);
+    expect(maxPointDistance(shiftPoints(want, 3, 4), want)).toBe(5);
+    expect(maxPointDistance(want.slice(1), want)).toBe(Infinity);
+    expect(maxPointDistance([[0, 0], [NaN, 1]], [[0, 0], [1, 1]])).toBe(Infinity);
+    expect(maxPointDistance([], [])).toBe(Infinity);
+  });
+
+  it("builds box corners in the order UL UR LR LL, and a bow tie that crosses itself", () => {
+    expect(boxCorners([10, 20, 30, 40])).toEqual([[10, 20], [40, 20], [40, 60], [10, 60]]);
+    const c = boxCorners([0, 0, 10, 10]);
+    expect(bowtieOf(c)).toEqual([c[0], c[2], c[1], c[3]]);
+    // Not the same quad: the order of the points differs from a rectangle's.
+    expect(bowtieOf(c)).not.toEqual(c);
+  });
+});
+
+describe("the transform chain", () => {
+  const rows = [
+    { anchor: [150, 100, 0], position: [120, 60, 0], scale: [80, 80, 100], rotation: 25 },
+    { anchor: [50, 50, 0], position: [300, 150, 0], scale: [100, 100, 100], rotation: 0 },
+  ];
+
+  it("reads rows from ExtendScript and refuses unusable ones", () => {
+    const chain = chainFromRows(rows);
+    expect(chain).toHaveLength(2);
+    expect(chain![0].anchor).toEqual([150, 100]);
+    expect(chainFromRows([])).toBeNull();
+    expect(chainFromRows([{ anchor: [0, 0], position: [0, 0], scale: [100], rotation: 0 }])).toBeNull();
+    expect(chainFromRows([{ anchor: [0, 0], position: [0, 0], scale: [100, 100], rotation: "a" }])).toBeNull();
+  });
+
+  it("puts the anchor at the position through the parent", () => {
+    const chain = chainFromRows(rows)!;
+    // The layer's anchor sits at its position in the null's space (120, 60), and the null's (50, 50) sits at (300, 150).
+    expect(layerPointToComp(chain, [150, 100])).toEqual([370, 160]);
+  });
+
+  it("agrees with the server's own conversion, in both directions", () => {
+    const chain = chainFromRows(rows)!;
+    for (const p of [[0, 0], [300, 200], [150, 100], [42.5, 17.25]] as Array<[number, number]>) {
+      const here = layerPointToComp(chain, p);
+      const there = serverLayerToComp(chain as never, p);
+      expect(here[0]).toBeCloseTo(there[0], 9);
+      expect(here[1]).toBeCloseTo(there[1], 9);
+      const back = compToLayer(chain as never, here)!;
+      expect(back[0]).toBeCloseTo(p[0], 9);
+      expect(back[1]).toBeCloseTo(p[1], 9);
+    }
+  });
+
+  it("scales and rotates: a point 100 px right of the anchor goes down-right when turned 90 degrees clockwise", () => {
+    const chain = chainFromRows([{ anchor: [0, 0], position: [10, 10], scale: [50, 50], rotation: 90 }])!;
+    const p = layerPointToComp(chain, [100, 0]);
+    expect(p[0]).toBeCloseTo(10, 9);
+    expect(p[1]).toBeCloseTo(60, 9);
+  });
+});
+
+describe("paths", () => {
+  it("lists vertices and handle ends, mapped through a chain or as they are", () => {
+    const path = { vertices: [[0, 0], [10, 0]], inTangents: [[-1, 0], [-2, 0]], outTangents: [[1, 0], [2, 0]] };
+    expect(pathPoints(path, null)).toEqual([[0, 0], [-1, 0], [1, 0], [10, 0], [8, 0], [12, 0]]);
+    const shifted = chainFromRows([{ anchor: [0, 0], position: [5, 5], scale: [100, 100], rotation: 0 }]);
+    expect(pathPoints(path, shifted)[0]).toEqual([5, 5]);
+  });
+
+  it("measures how far a layer path, mapped to comp pixels, is from the comp-pixel input", () => {
+    const chain = chainFromRows([{ anchor: [0, 0], position: [100, 50], scale: [200, 200], rotation: 0 }])!;
+    const layerPath = { vertices: [[0, 0], [10, 0], [10, 5]], inTangents: [[0, 0], [0, 0], [-1, 0]], outTangents: [[0, 0], [1, 0], [0, 0]] };
+    const input = { vertices: [[100, 50], [120, 50], [120, 60]], inTangents: [[0, 0], [0, 0], [-2, 0]], outTangents: [[0, 0], [2, 0], [0, 0]] };
+    expect(pathDeviation(layerPath, chain, input)).toBeCloseTo(0, 9);
+    const off = { ...input, vertices: [[100, 50], [120, 50], [121.5, 60]] };
+    expect(pathDeviation(layerPath, chain, off)).toBeCloseTo(1.5, 9);
+    expect(pathDeviation({ ...layerPath, vertices: layerPath.vertices.slice(1) }, chain, input)).toBe(Infinity);
+  });
+
+  it("makes a closed path of n vertices with handles along the outline", () => {
+    const hex = polygonWithTangents([100, 100], 50, 6, 14);
+    expect(hex.vertices).toHaveLength(6);
+    expect(hex.closed).toBe(true);
+    expect(hex.vertices[0]).toEqual([150, 100]);
+    // At angle 0 the direction of travel is straight down the screen.
+    expect(hex.outTangents[0]).toEqual([0, 14]);
+    expect(hex.inTangents[0]).toEqual([0, -14]);
+    for (let i = 0; i < 6; i++) expect(Math.hypot(hex.outTangents[i][0], hex.outTangents[i][1])).toBeCloseTo(14, 1);
+  });
+});
+
+describe("the small PNG", () => {
+  it("writes a valid RGBA PNG whose pixels read back", () => {
+    const png: Buffer = encodePngRgba(3, 2, (x: number, y: number) => [x * 50, y * 100, 7, 255]);
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(png.readUInt32BE(16)).toBe(3);
+    expect(png.readUInt32BE(20)).toBe(2);
+    // The IDAT chunk: after IHDR (8 + 25 bytes), length, "IDAT", data.
+    const len = png.readUInt32BE(33);
+    expect(png.subarray(37, 41).toString("ascii")).toBe("IDAT");
+    const raw = inflateSync(png.subarray(41, 41 + len));
+    expect(raw.length).toBe((3 * 4 + 1) * 2);
+    expect([...raw.subarray(1, 5)]).toEqual([0, 0, 7, 255]);
+    expect([...raw.subarray(13 + 1 + 4, 13 + 1 + 8)]).toEqual([50, 100, 7, 255]);
+  });
+
+  it("makes the fill still with a dark object inside its polygon", () => {
+    const s = fillStill();
+    expect(s.size).toBe(256);
+    expect(s.polygon).toHaveLength(4);
+    expect(s.png.readUInt32BE(16)).toBe(256);
+    const xs = s.polygon.map((p: number[]) => p[0]);
+    expect(Math.min(...xs)).toBeLessThan(108);
+    expect(Math.max(...xs)).toBeGreaterThan(148);
+  });
+});

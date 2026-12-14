@@ -2,7 +2,7 @@
 // qa/smoke-mcp.mjs — live smoke test of every chroma-ae-mcp tool, through the
 // panel's MCP endpoint (POST /mcp), against the After Effects on this machine.
 //
-//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment]
+//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment|pictures]
 //
 // It follows the harness's isolation rules: it refuses to start unless AE has
 // an unsaved empty project, a QA-owned one, or one under /_work/qa open, and
@@ -10,7 +10,7 @@
 // <tmp>/_work/qa/mcp-smoke/<stamp>, so the project it leaves open passes the
 // guard on the next run. Writes qa/out/smoke.json and exits 1 on any failure.
 // --only <step> runs one step by itself in a project of its own (ONLY_STEPS:
-// segment), for working on that step: its results go to qa/out/smoke-only.json,
+// segment, pictures), for working on that step: its results go to qa/out/smoke-only.json,
 // it exits 1 when that step was skipped as well, and the evidence a pull request
 // needs still takes the whole run.
 // Plain Node 20, no dependencies.
@@ -23,6 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPng } from "./bench/png.mjs";
 import { writePsd } from "./psd-writer.mjs";
+import { bowtieOf, boxCorners, chainFromRows, compPositionOf, fillStill, maxPointDistance, pathDeviation, pictureCheck, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints } from "./picture-checks.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
@@ -841,8 +842,409 @@ async function segmentStep(expect) {
   }
 }
 
+/** The most a mask may sit from the comp-pixel input (the tool's own limit, server/src/tools/ext/comp-space.ts MAX_DEV_PX). */
+const MAX_DEV_LIMIT_PX = 1.5;
+
+/**
+ * The picture checks of the tools that put a `picture` block on their answer (ae_screen_replace, ae_cleanplate_setup,
+ * ae_photoshop_fill, ae_mask and ae_path_write in comp pixels, ae_matte_check's edge check; ae_inpaint_plate's is read in
+ * its own steps). NONE of this has run in a live After Effects yet: it was written from the tools' schemas and tests, so a
+ * FAIL here is first a lead (the tool, or this step) to look at, and the notes say what was measured.
+ *
+ * It builds its own scenes (comps named "PC ..."): a textured 640 x 360 plate with a dark 160 x 90 "screen" panel that
+ * pans 24 px right and 12 px down over 3 s inside a 480 x 270 shot (the panel's corners at time 0 are the known rectangle),
+ * a second copy of that plate with a flat grey solid over everything from 1.0 to 1.9 s (the weak track), and masks on a
+ * layer that is scaled, rotated and parented to a moved null. Every item it made is removed again at the end, so the
+ * project is as it was (the last step says so); the files the tools wrote under Chroma/MCP stay, as after any other step.
+ * Also runs alone: --only pictures.
+ */
+async function pictureChecksStep(expect) {
+  const step = (what) => `picture checks: ${what}`;
+  const items = async () => {
+    const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks item ids", code: 'var ids = []; for (var k = 1; k <= app.project.numItems; k++) ids.push(app.project.item(k).id); return ids.join(",");' });
+    return typeof q.result === "string" ? q.result.split(",").filter(Boolean).map(Number) : null;
+  };
+  const layerCount = async (compId) => {
+    const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks layer count", code: `return app.project.itemByID(${compId}).numLayers;` });
+    return typeof q.result === "number" ? q.result : null;
+  };
+  const layerThere = async (compId, layerId) => {
+    const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks layer exists", code: `var c = app.project.itemByID(${compId}); for (var i = 1; i <= c.numLayers; i++) { if (c.layer(i).id === ${layerId}) return true; } return false;` });
+    return q.result === true;
+  };
+  const maskCount = async (compId, layerName) => {
+    const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks mask count", code: `return app.project.itemByID(${compId}).layer(${JSON.stringify(layerName)}).property("ADBE Mask Parade").numProperties;` });
+    return typeof q.result === "number" ? q.result : null;
+  };
+  /** One track of a screen: auto points on its rectangle, continued until it is complete (a few times at most). */
+  const trackScreen = async (compId, rect, end) => {
+    let t = await call("ae_track_multi", { comp_id: compId, auto_points: { region: { rect }, count: 5 }, ref_time: 0, start: 0, end, model: "similarity", preview: false });
+    for (let i = 0; i < 6 && t.ok === true && t.complete === false && typeof t.continue_track_id === "string"; i++) {
+      t = await call("ae_track_multi", { comp_id: compId, continue_track_id: t.continue_track_id, preview: false });
+    }
+    return t;
+  };
+  const verdictLine = (x) => `${x.picture?.verdict ?? "no picture"}${x.code ? `, code ${x.code}` : ""}${x.outcome ? `, outcome ${x.outcome}` : ""}`;
+  const itemsBefore = await items();
+  /** Removes every item this step made. Never throws. */
+  const cleanup = async () => {
+    try {
+      const now = await items();
+      if (itemsBefore === null || now === null) {
+        skip(step("clean up"), "the project's items could not be listed, so nothing was removed");
+        return;
+      }
+      const mine = now.filter((id) => !itemsBefore.includes(id));
+      if (mine.length > 0) {
+        await call("ae_run_jsx", {
+          mutates: true,
+          label: "qa smoke: picture checks clean up",
+          expect,
+          code: `var ids = ${JSON.stringify(mine)}; for (var i = ids.length - 1; i >= 0; i--) { try { var it = app.project.itemByID(ids[i]); if (it) it.remove(); } catch (e) {} } return true;`,
+        });
+      }
+      const left = await items();
+      const extra = left === null ? null : left.filter((id) => !itemsBefore.includes(id));
+      check(step("every item the step made was removed again (the project is as it was)"), extra !== null && extra.length === 0 && left.length === itemsBefore.length, `${itemsBefore.length} items before, ${left?.length ?? "?"} after; ${extra?.length ?? "?"} left over`);
+    } catch (e) {
+      check(step("clean up"), false, shortErr(e));
+    }
+  };
+  let r;
+
+  // ---------- the scenes ----------
+  const scene = await call("ae_run_jsx", {
+    mutates: true,
+    label: "qa smoke: picture checks scene",
+    expect,
+    code: [
+      "function mk(n, w, h, d) { return app.project.items.addComp(n, w, h, 1, d, 25); }",
+      "var ids = {};",
+      // Marks stay clear of the panel's zone (x 220 to 420, y 115 to 245), so nothing hides one of its edges.
+      "var MARKS = [[60, 50], [200, 60], [420, 70], [560, 60], [80, 180], [150, 300], [300, 320], [470, 300], [560, 190], [580, 300], [100, 110], [500, 120]];",
+      "function plateSrc(name, flat) {",
+      "  var s = mk(name, 640, 360, 3);",
+      '  var tex = s.layers.addSolid([0.5, 0.5, 0.5], "Texture", 640, 360, 1);',
+      '  try { var nz = tex.property("ADBE Effect Parade").addProperty("ADBE Fractal Noise"); try { nz.property("Contrast").setValue(120); } catch (e1) {} try { nz.property("Scale").setValue(30); } catch (e2) {} try { nz.property("Complexity").setValue(6); } catch (e3) {} } catch (e0) {}',
+      "  for (var i = 0; i < MARKS.length; i++) {",
+      "    var bright = (i % 2) === 0;",
+      '    var sq = s.layers.addSolid(bright ? [1, 1, 1] : [0.05, 0.05, 0.05], "Mark" + i, 28, 28, 1);',
+      '    sq.property("ADBE Transform Group").property("ADBE Position").setValue(MARKS[i]);',
+      "  }",
+      // The screen: a dark panel with four light dots inside it (something to track on the panel itself).
+      '  var pn = s.layers.addSolid([0.03, 0.03, 0.04], "Panel", 160, 90, 1);',
+      '  pn.property("ADBE Transform Group").property("ADBE Position").setValue([320, 180]);',
+      "  var DOTS = [[270, 158], [370, 158], [270, 202], [370, 202]];",
+      "  for (var j = 0; j < DOTS.length; j++) {",
+      '    var dt = s.layers.addSolid([0.9, 0.9, 0.95], "PanelDot" + j, 14, 14, 1);',
+      '    dt.property("ADBE Transform Group").property("ADBE Position").setValue(DOTS[j]);',
+      "  }",
+      // The weak plate: a flat grey solid over everything from 1.0 to 1.9 s, so nothing there can be tracked.
+      "  if (flat) {",
+      '    var fl = s.layers.addSolid([0.5, 0.5, 0.5], "Flat", 640, 360, 1);',
+      "    fl.inPoint = 1.0; fl.outPoint = 1.9;",
+      "  }",
+      "  return s;",
+      "}",
+      // A 480 x 270 shot: the plate pans [240,135] -> [264,147] in 3 s (linear keys). At time 0 the panel's corners are [160,90] [320,90] [320,180] [160,180].
+      "function shot(n, src) {",
+      "  var c = mk(n, 480, 270, 3);",
+      '  var p = c.layers.add(src); p.name = "Plate";',
+      '  var pos = p.property("ADBE Transform Group").property("ADBE Position");',
+      "  pos.setValueAtTime(0, [240, 135]); pos.setValueAtTime(3, [264, 147]);",
+      "  pos.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "  pos.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "  return c;",
+      "}",
+      'var src = plateSrc("PC Plate Src", false); ids.src = src.id;',
+      'ids.shot_a = shot("PC Shot A", src).id;',
+      'ids.shot_b = shot("PC Shot B", src).id;',
+      'ids.shot_c = shot("PC Shot C", src).id;',
+      'var wsrc = plateSrc("PC Weak Src", true); ids.weak_src = wsrc.id;',
+      'ids.weak = shot("PC Weak Shot", wsrc).id;',
+      'var ins = mk("PC Insert", 640, 360, 3); ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); ins.layers.addSolid([1, 1, 1], "Insert Mark", 120, 60, 1); ids.insert = ins.id;',
+      "return ids;",
+    ].join("\n"),
+  });
+  const S = scene.result ?? {};
+  if (typeof S.shot_a !== "number" || typeof S.insert !== "number" || typeof S.weak !== "number" || typeof S.shot_b !== "number" || typeof S.shot_c !== "number") {
+    check(step("the screen scene"), false, `could not be built: ${why(scene) || brief(scene)}`);
+    await cleanup();
+    return;
+  }
+  const A = S.shot_a;
+  const B = S.shot_b;
+  const trueCorners = [[160, 90], [320, 90], [320, 180], [160, 180]];
+  const off12 = shiftPoints(trueCorners, 12, 12);
+  const screenArgs = (comp, trackId) => ({ comp_id: comp, track: { track_id: trackId }, ref_time: 0, insert: { item_id: S.insert }, plate: { name: "Plate" }, name: "PC", insert_aspect: 16 / 9, match_look: false, contact_sheet: false, max_samples: 4, expect });
+  let written = null;
+
+  try {
+    // ---------- 1 and 2: ae_screen_corners ----------
+    r = await call("ae_screen_corners", { comp_id: A, ref_time: 0, corners: [[164, 86], [324, 93], [322, 184], [157, 177]], search_px: 14, preview: true });
+    const snapped = r.corners_snapped;
+    const off1 = maxPointDistance(snapped, trueCorners);
+    check(
+      step("ae_screen_corners with rough guesses: a quad, a proof_path on disk, corners within 3 px of the known rectangle"),
+      r.ok === true && Array.isArray(snapped) && snapped.length === 4 && r.quad?.convex === true && typeof r.proof_path === "string" && fs.existsSync(r.proof_path) && off1 <= 3,
+      `worst corner ${Number.isFinite(off1) ? off1.toFixed(2) : "none"} px; proof ${String(r.proof_path ?? "none").slice(-40)}; ${why(r)}`
+    );
+    r = await call("ae_screen_corners", { comp_id: A, ref_time: 0, corners: bowtieOf(trueCorners), search_px: 2, preview: false });
+    check(step("ae_screen_corners with guesses that cannot form a quad is refused (corners_not_a_quad)"), r.ok === false && r.code === "corners_not_a_quad", `ok ${r.ok}, code ${r.code}; ${why(r).slice(0, 120)}`);
+
+    // ---------- the track ----------
+    const trackA = await trackScreen(A, [160, 90, 160, 90], 2.5);
+    const haveTrack = trackA.ok === true && typeof trackA.track_id === "string";
+    check(step("ae_track_multi on the screen (the track the replacements use)"), haveTrack && trackA.frames >= 50 && trackA.frames_ok >= trackA.frames - 2, `${trackA.frames_ok}/${trackA.frames} frames; complete ${trackA.complete}; ${why(trackA)}`);
+    const tid = haveTrack ? trackA.track_id : "trk_picture_checks_none";
+
+    // ---------- 4: corners 12 px off, refused before anything is written ----------
+    if (haveTrack) {
+      const before = await layerCount(A);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: off12 });
+      const after = await layerCount(A);
+      check(step("ae_screen_replace with corners 12 px off is refused before writing (not_applied, no insert layer)"), r.ok === false && r.outcome === "not_applied" && before !== null && before === after, `ok ${r.ok}, outcome ${r.outcome}, code ${r.code ?? r.error}; layers ${before} -> ${after}; ${why(r).slice(0, 140)}`);
+    } else {
+      skip(step("ae_screen_replace with corners 12 px off"), "the screen could not be tracked, so there is no track to replace on");
+    }
+
+    // ---------- 5a, 6 and the weak-track flag: the user's words are needed (refused before anything is read or written) ----------
+    {
+      const before = await layerCount(A);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: off12, allow_corner_offset: true });
+      check(step("allow_corner_offset without user_instruction is refused (needs_user_instruction)"), r.ok === false && r.code === "needs_user_instruction" && r.outcome === "not_applied" && (await layerCount(A)) === before, `ok ${r.ok}, code ${r.code}, outcome ${r.outcome}`);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: trueCorners, picture_check: "off" });
+      check(step("picture_check off without user_instruction is refused (needs_user_instruction)"), r.ok === false && r.code === "needs_user_instruction" && r.outcome === "not_applied" && (await layerCount(A)) === before, `ok ${r.ok}, code ${r.code}, outcome ${r.outcome}`);
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: trueCorners, allow_weak_track: true });
+      check(step("allow_weak_track without user_instruction is refused (needs_user_instruction)"), r.ok === false && r.code === "needs_user_instruction" && r.outcome === "not_applied" && (await layerCount(A)) === before, `ok ${r.ok}, code ${r.code}, outcome ${r.outcome}`);
+    }
+
+    // ---------- 3: the right corners, replaced, picture checked ----------
+    if (haveTrack) {
+      const before = await layerCount(A);
+      const t0 = Date.now();
+      r = await call("ae_screen_replace", { ...screenArgs(A, tid), corners: trueCorners });
+      const secs = Math.round((Date.now() - t0) / 1000);
+      const layerId = r.insert?.layer?.id;
+      const problems = [];
+      const pp = pictureProblems(r.picture);
+      if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
+      else if (!["pass", "warn"].includes(r.picture.verdict)) problems.push(`verdict ${r.picture.verdict}: ${String(r.report_to_user ?? "").slice(0, 200)}`);
+      if (r.outcome !== "applied") problems.push(`outcome ${r.outcome}`);
+      if (typeof r.report_to_user !== "string" || r.report_to_user === "") problems.push("no report_to_user");
+      if (!pictureNearTop(r)) problems.push("picture and report_to_user are not among the first keys");
+      const after = await layerCount(A);
+      if (typeof layerId !== "number" || !(await layerThere(A, layerId))) problems.push("the insert layer is not in the comp");
+      if (before === null || after !== before + 1) problems.push(`layer count ${before} -> ${after}`);
+      check(step("ae_screen_replace with the right corners: a picture block (pass or warn), outcome applied, the insert layer exists"), problems.length === 0, `verdict ${r.picture?.verdict}; checks ${(r.picture?.checks ?? []).map((c) => `${c.check}:${c.verdict}`).join(" ")}; proof ${String(r.picture?.proof_path ?? "none").slice(-40)}; ${secs} s; ${problems.join("; ")}`);
+      if (typeof layerId === "number") written = layerId;
+    } else {
+      skip(step("ae_screen_replace with the right corners"), "the screen could not be tracked, so there is no track to replace on");
+    }
+
+    // ---------- ae_matte_check: the edge check ----------
+    if (written !== null) {
+      r = await call("ae_matte_check", { comp_id: A, layer: { id: written }, samples: 3, expect });
+      const edge = pictureCheck(r, "edge");
+      const edgeOk = edge !== undefined && (edge.verdict !== "not_verified" || (edge.not_measurable === true && typeof edge.summary === "string" && edge.summary !== ""));
+      check(
+        step("ae_matte_check: the edge check is there, measured or not_measurable with a reason"),
+        r.ok === true && pictureProblems(r.picture).length === 0 && edgeOk && typeof r.report_to_user === "string",
+        `edge ${edge?.verdict}${edge?.not_measurable ? " (not measurable)" : ""}: ${String(edge?.summary ?? "no edge check").slice(0, 110)}; picture ${r.picture?.verdict}; ${why(r)}`
+      );
+    } else {
+      skip(step("ae_matte_check: the edge check"), "no insert layer was written to check");
+    }
+
+    // ---------- 5b: corners the user accepted ----------
+    if (haveTrack) {
+      const words = "qa smoke: the user said these corners may stay as they are";
+      const before = await layerCount(B);
+      r = await call("ae_screen_replace", { ...screenArgs(B, tid), corners: off12, allow_corner_offset: true, user_instruction: words, picture_check: "quick" });
+      const problems = [];
+      if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+      if (!r.accepted || typeof r.accepted.user_instruction !== "string" || !r.accepted.user_instruction.includes(words)) problems.push(`accepted echo ${js(r.accepted, 80)}`);
+      else if (!Array.isArray(r.accepted.checks) || r.accepted.checks.length === 0) problems.push("accepted.checks is empty");
+      const pp = pictureProblems(r.picture);
+      if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
+      if ((await layerCount(B)) !== (before ?? -9) + 1) problems.push("no insert layer was added");
+      check(step("allow_corner_offset with user_instruction is accepted and the result echoes accepted"), problems.length === 0, `verdict ${verdictLine(r)}; accepted ${js(r.accepted, 120)}; ${problems.join("; ")}`);
+    } else {
+      skip(step("allow_corner_offset with user_instruction"), "the screen could not be tracked, so there is no track to replace on");
+    }
+
+    // ---------- 7: a track that is too weak ----------
+    {
+      const wt = await trackScreen(S.weak, [160, 90, 160, 90], 2.5);
+      const lost = typeof wt.frames === "number" && typeof wt.frames_ok === "number" ? wt.frames - wt.frames_ok : null;
+      if (!(wt.ok === true && typeof wt.track_id === "string")) {
+        skip(step("a weak track makes ae_screen_replace refuse (track_quality)"), `the tracker gave no track over the flat range (${why(wt).slice(0, 100) || "no message"}), so there is nothing to replace on`);
+      } else if (lost === null || lost < 14) {
+        skip(step("a weak track makes ae_screen_replace refuse (track_quality)"), `the tracker carried on through the flat 0.9 s (${lost} of ${wt.frames} frames not solved, under 0.5 s), so this plate gave no weak track`);
+      } else {
+        const before = await layerCount(S.weak);
+        r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners });
+        check(
+          step("a weak track makes ae_screen_replace refuse (track_quality, not_applied, nothing written)"),
+          r.ok === false && r.code === "track_quality" && r.outcome === "not_applied" && typeof r.gate === "object" && (await layerCount(S.weak)) === before,
+          `${lost} of ${wt.frames} frames not solved; ok ${r.ok}, code ${r.code ?? r.error}, outcome ${r.outcome}; gate ${js(r.gate, 140)}; ${r.code === "track_quality" ? "" : why(r).slice(0, 120)}`
+        );
+      }
+    }
+
+    // ---------- clean plate: picture, needs_fix_reason, report_to_user ----------
+    {
+      r = await call("ae_cleanplate_setup", { comp_id: S.shot_c, plate: { name: "Plate" }, source: "freeze", ref_time: 0, region: { rect: [160, 90, 80, 60] }, clean_frame: true, name: "PC Patch", expect });
+      const verdict = r.picture?.verdict;
+      const measuredBad = verdict === "fail" || verdict === "not_verified";
+      const problems = [];
+      if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+      const pp = pictureProblems(r.picture);
+      if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
+      if (typeof r.report_to_user !== "string" || r.report_to_user === "") problems.push("no report_to_user");
+      if (typeof r.needs_fix !== "boolean") problems.push("needs_fix is not a boolean");
+      if (measuredBad && r.needs_fix !== true) problems.push(`clean_frame cleared a measured ${verdict}`);
+      if (!measuredBad && r.needs_fix === true) problems.push(`needs_fix with a ${verdict} picture and clean_frame: ${r.needs_fix_reason}`);
+      if (r.needs_fix === true && !/picture_check/.test(String(r.needs_fix_reason))) problems.push(`needs_fix_reason ${r.needs_fix_reason}`);
+      check(step("ae_cleanplate_setup with clean_frame: picture, report_to_user, and needs_fix only from a measured fail or not_verified"), problems.length === 0, `verdict ${verdict}; needs_fix ${r.needs_fix} (${r.needs_fix_reason ?? "no reason"}); pending ${(r.picture?.pending_finish ?? []).map((c) => c.check).join(",")}; ${problems.join("; ")}`);
+      skip(step("clean_frame true does not clear a measured fail (forced)"), "the smoke has no cheap way to make the patch check fail on a real patch; the line above holds for whatever verdict the patch gets, and the forced case is in the unit tests (needsFixFrom)");
+    }
+
+    // ---------- masks and paths in comp pixels ----------
+    const mk3 = await call("ae_run_jsx", {
+      mutates: true,
+      label: "qa smoke: picture checks mask scene",
+      expect,
+      code: [
+        "function mk(n, w, h, d) { return app.project.items.addComp(n, w, h, 1, d, 25); }",
+        "var ids = {};",
+        // A solid scaled to 80 percent, turned 25 degrees and parented to a null that was moved.
+        'var c = mk("PC Mask", 640, 360, 2); c.time = 0; ids.mask = c.id;',
+        'c.layers.addSolid([0.2, 0.2, 0.25], "PC BG", 640, 360, 1);',
+        'var nl = c.layers.addNull(2); nl.name = "PC Null";',
+        'nl.property("ADBE Transform Group").property("ADBE Position").setValue([300, 150]);',
+        'var sl = c.layers.addSolid([0.8, 0.5, 0.2], "PC Solid", 300, 200, 1);',
+        'var tg = sl.property("ADBE Transform Group");',
+        'tg.property("ADBE Anchor Point").setValue([150, 100]);',
+        'tg.property("ADBE Position").setValue([120, 60]);',
+        'tg.property("ADBE Scale").setValue([80, 80]);',
+        'tg.property("ADBE Rotate Z").setValue(25);',
+        "sl.parent = nl;",
+        // Collapse Transformations on a precomp layer.
+        'var inner = mk("PC Inner", 320, 180, 2); inner.layers.addSolid([0.3, 0.6, 0.9], "Inner Fill", 320, 180, 1); ids.inner = inner.id;',
+        'var oc = mk("PC Mask Collapse", 640, 360, 2); oc.time = 0; ids.collapse = oc.id;',
+        'var cl = oc.layers.add(inner); cl.name = "PC Collapsed"; cl.collapseTransformation = true;',
+        // A 3D layer turned 20 degrees about Y, with a camera.
+        'var d3 = mk("PC Mask 3D", 640, 360, 2); d3.time = 0; ids.three_d = d3.id;',
+        'd3.layers.addSolid([0.2, 0.2, 0.25], "PC BG3", 640, 360, 1);',
+        'var s3 = d3.layers.addSolid([0.8, 0.5, 0.2], "PC Solid 3D", 300, 200, 1); s3.threeDLayer = true;',
+        's3.property("ADBE Transform Group").property("ADBE Position").setValue([320, 180, 0]);',
+        'try { s3.property("ADBE Transform Group").property("ADBE Rotate Y").setValue(20); } catch (eR) {}',
+        'try { d3.layers.addCamera("PC Cam", [320, 180]); } catch (eC) {}',
+        "return ids;",
+      ].join("\n"),
+    });
+    const M = mk3.result ?? {};
+    if (typeof M.mask !== "number" || typeof M.collapse !== "number" || typeof M.three_d !== "number") {
+      check(step("the mask scene"), false, `could not be built: ${why(mk3) || brief(mk3)}`);
+    } else {
+      // The layer's own transform and its parent's, as After Effects reports them at time 0 (not from the tool).
+      const rows = await call("ae_run_jsx", {
+        mutates: false,
+        label: "qa smoke: picture checks transform chain",
+        code: `var c = app.project.itemByID(${M.mask}); var cur = c.layer("PC Solid"); var out = []; var guard = 0; while (cur && guard++ < 8) { var tg = cur.property("ADBE Transform Group"); out.push({ name: cur.name, anchor: tg.property("ADBE Anchor Point").valueAtTime(0, false), position: tg.property("ADBE Position").valueAtTime(0, false), scale: tg.property("ADBE Scale").valueAtTime(0, false), rotation: tg.property("ADBE Rotate Z").valueAtTime(0, false) }); cur = cur.parent; } return out;`,
+      });
+      const chain = chainFromRows(rows.result);
+      if (!chain || chain.length < 2) {
+        check(step("the layer's transform chain read from After Effects"), false, `${js(rows.result, 200)}; ${why(rows)}`);
+      } else {
+        const here = compPositionOf(chain);
+        const box = [Math.round(here[0] - 40), Math.round(here[1] - 25), 80, 50];
+        const boxPath = { vertices: boxCorners(box), inTangents: [], outTangents: [] };
+        const layer = { name: "PC Solid" };
+        const target = (mask) => ({ layer, mask: { name: mask } });
+        const proofThere = (x) => typeof x.proof_path === "string" && fs.existsSync(x.proof_path);
+
+        // ae_mask, a box read in comp pixels.
+        r = await call("ae_mask", { comp_id: M.mask, layer, add: [{ name: "PC Box", shape: "rect", box }], space: "comp", time: 0, expect });
+        const problems = [];
+        if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+        if (r.space !== "comp") problems.push(`space ${r.space}`);
+        if (!(typeof r.max_dev_px === "number" && r.max_dev_px < MAX_DEV_LIMIT_PX)) problems.push(`max_dev_px ${r.max_dev_px} (limit ${MAX_DEV_LIMIT_PX})`);
+        if (!proofThere(r)) problems.push("the proof image is not on disk");
+        const pp = pictureProblems(r.picture);
+        if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
+        else if (r.picture.verdict === "fail" || r.picture.verdict === "not_verified") problems.push(`picture ${r.picture.verdict}: ${String(r.report_to_user ?? "").slice(0, 160)}`);
+        if (r.transform_animated !== false) problems.push(`transform_animated ${r.transform_animated}`);
+        check(step("ae_mask in comp pixels on a scaled, rotated, parented layer: max_dev_px under the limit, the proof image on disk"), problems.length === 0, `max_dev_px ${r.max_dev_px}; verdict ${r.picture?.verdict}; box ${js(box, 40)}; ${problems.join("; ")}`);
+
+        // The part that has never run in After Effects: the mask's vertices as it holds them, mapped to comp pixels with the layer's own transform.
+        const rd = await call("ae_path_read", { comp_id: M.mask, target: target("PC Box") });
+        const dev = rd.path ? pathDeviation(rd.path, chain, boxPath) : Infinity;
+        check(step("ae_mask in comp pixels: the mask's vertices read back (ae_path_read) and mapped to comp pixels match the input"), dev < MAX_DEV_LIMIT_PX, `worst vertex ${Number.isFinite(dev) ? dev.toFixed(3) : "none"} px (limit ${MAX_DEV_LIMIT_PX}); ${rd.path?.vertexCount} vertices; ${rd.path ? "" : why(rd)}`);
+
+        // ae_path_write in comp pixels: a mask made in layer pixels first, then a 6-vertex path with tangents written in comp pixels.
+        r = await call("ae_mask", { comp_id: M.mask, layer, add: [{ name: "PC Hex", shape: "rect", box: [0, 0, 40, 40] }], expect });
+        if (r.applied !== true) {
+          check(step("ae_path_write in comp pixels"), false, `the mask to write into could not be made: ${why(r) || brief(r)}`);
+        } else {
+          const hex = polygonWithTangents(here, 50, 6, 14);
+          r = await call("ae_path_write", { comp_id: M.mask, target: target("PC Hex"), operation: "set", path: hex, space: "comp", expect });
+          const pw = [];
+          if (r.applied !== true) pw.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+          if (!(typeof r.max_dev_px === "number" && r.max_dev_px < MAX_DEV_LIMIT_PX)) pw.push(`max_dev_px ${r.max_dev_px} (limit ${MAX_DEV_LIMIT_PX})`);
+          if (!proofThere(r)) pw.push("the proof image is not on disk");
+          const pq = pictureProblems(r.picture);
+          if (pq.length) pw.push(`picture block: ${pq.join(", ")}`);
+          else if (r.picture.verdict === "fail" || r.picture.verdict === "not_verified") pw.push(`picture ${r.picture.verdict}: ${String(r.report_to_user ?? "").slice(0, 160)}`);
+          check(step("ae_path_write in comp pixels, 6 vertices with tangents: max_dev_px under the limit, the proof image on disk"), pw.length === 0, `max_dev_px ${r.max_dev_px}; verdict ${r.picture?.verdict}; ${pw.join("; ")}`);
+          const rh = await call("ae_path_read", { comp_id: M.mask, target: target("PC Hex") });
+          const devHex = rh.path ? pathDeviation(rh.path, chain, hex) : Infinity;
+          check(step("ae_path_write in comp pixels: the vertices and tangents read back and mapped to comp pixels match the input"), devHex < MAX_DEV_LIMIT_PX && rh.path?.vertexCount === 6, `worst point ${Number.isFinite(devHex) ? devHex.toFixed(3) : "none"} px (limit ${MAX_DEV_LIMIT_PX}); ${rh.path?.vertexCount} vertices; ${rh.path ? "" : why(rh)}`);
+        }
+      }
+
+      // Collapse Transformations: refused, nothing written.
+      r = await call("ae_mask", { comp_id: M.collapse, layer: { name: "PC Collapsed" }, add: [{ name: "PC Box", shape: "rect", box: [100, 100, 80, 50] }], space: "comp", time: 0, expect });
+      const nMasks = await maskCount(M.collapse, "PC Collapsed");
+      check(step("a layer with Collapse Transformations on is refused in comp pixels (not_applied, no mask)"), refused(r) && r.outcome === "not_applied" && r.applied !== true && nMasks === 0, `outcome ${r.outcome}, code ${r.code ?? r.error}; masks ${nMasks}; ${why(r).slice(0, 140)}`);
+
+      // A 3D layer with a camera: accepted or refused cleanly, never a script error.
+      r = await call("ae_mask", { comp_id: M.three_d, layer: { name: "PC Solid 3D" }, add: [{ name: "PC Box 3D", shape: "rect", box: [290, 160, 60, 40] }], space: "comp", time: 0, expect });
+      const took = r.applied === true;
+      const scriptError = /ReferenceError|TypeError|SyntaxError|is not a function|undefined is not|Error in script|evalScript/i.test(`${why(r)} ${r.error ?? ""}`);
+      const clean = took ? pictureProblems(r.picture).length === 0 : refused(r) && r.outcome === "not_applied" && !scriptError;
+      check(step("a 3D layer with a camera in comp pixels: accepted or refused cleanly (never a script error)"), clean, took ? `accepted: max_dev_px ${r.max_dev_px}, verdict ${r.picture?.verdict}` : `refused: outcome ${r.outcome}, code ${r.code ?? r.error}; ${why(r).slice(0, 160)}`);
+    }
+
+    // ---------- ae_photoshop_fill (ae_inpaint_plate's picture is read in its own steps) ----------
+    if (process.env.CHROMA_SMOKE_PHOTOSHOP !== "1") {
+      skip(step("ae_photoshop_fill: Content-Aware Fill, fill_kind and the picture block"), "opt-in: it opens Photoshop on the user's screen; set CHROMA_SMOKE_PHOTOSHOP=1 to run it on a machine that has Photoshop");
+    } else {
+      const still = fillStill();
+      const file = path.join(MEDIA, `pc_fill_${Date.now()}.png`);
+      fs.writeFileSync(file, still.png);
+      r = await call("ae_photoshop_fill", { file, polygons: [still.polygon], user_confirmed: true });
+      if (r.error === "unavailable") {
+        skip(step("ae_photoshop_fill: Content-Aware Fill, fill_kind and the picture block"), "Photoshop is not installed on this machine");
+      } else {
+        const problems = [];
+        if (r.fill_kind !== "content_aware") problems.push(`fill_kind ${r.fill_kind}`);
+        const pp = pictureProblems(r.picture);
+        if (pp.length) problems.push(`picture block: ${pp.join(", ")}`);
+        if (typeof r.report_to_user !== "string" || r.report_to_user === "") problems.push("no report_to_user");
+        if (typeof r.undo?.backup_file !== "string" || !fs.existsSync(r.undo.backup_file)) problems.push("the backup of the original is not on disk");
+        if (r.ok !== true && r.code !== "picture_check_failed") problems.push(`ok ${r.ok}, ${r.code ?? r.error}: ${why(r).slice(0, 120)}`);
+        check(step("ae_photoshop_fill: Content-Aware Fill, fill_kind content_aware and the picture block"), problems.length === 0, `verdict ${r.picture?.verdict}; checks ${(r.picture?.checks ?? []).map((c) => `${c.check}:${c.verdict}`).join(" ")}; ${problems.join("; ")}`);
+      }
+    }
+  } finally {
+    await cleanup();
+  }
+}
+
 /** Steps that can run by themselves (--only <name>), each given the expect guard of the project named for it. */
-const ONLY_STEPS = { segment: segmentStep };
+const ONLY_STEPS = { segment: segmentStep, pictures: pictureChecksStep };
 
 async function main() {
   if (ONLY !== null && !Object.hasOwn(ONLY_STEPS, ONLY)) throw new Error(`--only takes one of: ${Object.keys(ONLY_STEPS).join(", ")} (got "${ONLY}"). Nothing was run.`);
@@ -2142,12 +2544,16 @@ async function main() {
     check("ae_cleanplate_pick (contact sheet)", fs.existsSync(String(pick.contact_sheet_path)), String(pick.contact_sheet_path ?? "no sheet").slice(-40));
     const refT = typeof pick.recommended_ref_time === "number" ? pick.recommended_ref_time : 0;
     const setup = await call("ae_cleanplate_setup", { comp_id: CL, plate: { name: "Plate" }, source: "freeze", ref_time: refT, region: hole, name: "W4 Patch", expect });
-    check("ae_cleanplate_setup (freeze)", setup.ok === true && setup.applied === true && setup.receipt?.matches === true && typeof setup.patch_layer?.id === "number", `${why(setup)}`);
-    check("ae_cleanplate_setup (freeze: needs_fix until the hole is cleaned)", setup.needs_fix === true && (setup.fixes_in_order ?? []).length >= 2, `${(setup.fixes_in_order ?? []).length} fixes in order`);
+    // A written patch whose picture check did not pass answers ok:false, code picture_check_failed, applied true: still a written patch.
+    check("ae_cleanplate_setup (freeze)", (setup.ok === true || setup.code === "picture_check_failed") && setup.applied === true && setup.receipt?.matches === true && typeof setup.patch_layer?.id === "number", `${why(setup)}; picture ${setup.picture?.verdict}`);
+    check("ae_cleanplate_setup (freeze: needs_fix until the hole is cleaned, and why)", setup.needs_fix === true && /frozen_or_unpainted_frame/.test(String(setup.needs_fix_reason)) && (setup.fixes_in_order ?? []).length >= 2, `${(setup.fixes_in_order ?? []).length} fixes in order; reason ${setup.needs_fix_reason}`);
+    check("ae_cleanplate_setup (freeze: the picture block, report_to_user, the finishing checks left pending)", pictureProblems(setup.picture).length === 0 && typeof setup.report_to_user === "string" && setup.report_to_user !== "" && pictureNearTop(setup), `verdict ${setup.picture?.verdict}; checks ${(setup.picture?.checks ?? []).map((c) => `${c.check}:${c.verdict}`).join(" ")}; pending ${(setup.picture?.pending_finish ?? []).map((c) => c.check).join(",")}; ${pictureProblems(setup.picture).join("; ")}`);
     check("ae_cleanplate_setup (the patch comp is comp-sized, the sheet is written)", setup.patch_comp?.width === 480 && setup.patch_comp?.height === 270 && typeof setup.before_after_sheet === "string", `${setup.patch_comp?.name} ${setup.patch_comp?.width}x${setup.patch_comp?.height}`);
     const patchId = setup.patch_layer?.id;
     const clone = await call("ae_cleanplate_setup", { comp_id: WS.clone, plate: { name: "Plate" }, source: "clone_offset", offset: { dx: 120, dy: 0, frames: 0 }, ref_time: 0, region: hole, feather_px: 10, expansion_px: 1, name: "W4 Clone", expect });
-    check("ae_cleanplate_setup (clone_offset: no fix needed, expansion raised to half the feather)", clone.ok === true && clone.applied === true && clone.needs_fix === false && clone.mask?.expansion_px === 5, `needs_fix ${clone.needs_fix}, expansion ${clone.mask?.expansion_px}; ${why(clone)}`);
+    // The arguments need no fix for a clone; needs_fix is true only when the measured picture is fail or not_verified, and then says so.
+    const cloneBad = ["fail", "not_verified"].includes(clone.picture?.verdict);
+    check("ae_cleanplate_setup (clone_offset: needs_fix only from a measured picture, expansion raised to half the feather)", (clone.ok === true || clone.code === "picture_check_failed") && clone.applied === true && clone.needs_fix === cloneBad && (cloneBad ? clone.needs_fix_reason === "picture_check" : clone.needs_fix_reason === undefined) && clone.mask?.expansion_px === 5 && pictureProblems(clone.picture).length === 0 && typeof clone.report_to_user === "string", `needs_fix ${clone.needs_fix} (${clone.needs_fix_reason ?? "no reason"}), picture ${clone.picture?.verdict}, expansion ${clone.mask?.expansion_px}; ${why(clone)}`);
     r = await call("ae_cleanplate_setup", { comp_id: WS.locked, plate: { name: "Plate" }, source: "freeze", ref_time: 0, region: hole, expect });
     check("ae_cleanplate_setup (a locked plate is refused before anything changes)", r.ok === false, why(r).slice(0, 120));
 
@@ -2191,9 +2597,11 @@ async function main() {
     // inpaint: spatial first (one render of the isolated plate), then temporal with an object that moves, placed masked in a scratch comp.
     const IP = WS.inpaint;
     const inp = await call("ae_inpaint_plate", { comp_id: IP, plate_layer: { name: "Plate" }, regions: [{ rect: [160, 90, 60, 60] }], method: "spatial", spatial: "diffuse", grow_px: 4, expect });
+    check("ae_inpaint_plate (spatial: the picture block, report_to_user and the low-confidence check)", pictureProblems(inp.picture).length === 0 && typeof inp.report_to_user === "string" && inp.report_to_user !== "" && pictureCheck(inp, "low_confidence") !== undefined && pictureNearTop(inp), `verdict ${inp.picture?.verdict}; ${pictureCheck(inp, "low_confidence")?.summary ?? "no low_confidence check"}; ${pictureProblems(inp.picture).join("; ")}`);
     check("ae_inpaint_plate (spatial: applied, clean receipt, still imported)", inp.applied === true && inp.receipt?.matches === true && typeof inp.item?.id === "number", `${why(inp)}; ${inp.message ?? ""}`);
     check("ae_inpaint_plate (spatial: the whole hole is spatial, png in the plates folder, plate copy removed)", (inp.fill?.filled?.spatial_share ?? 0) >= 0.99 && /Chroma[\\/]MCP[\\/][^\\/]+ plates[\\/]/.test(String(inp.fill?.png_path)) && inp.fill?.plate_copy?.removed === true, `spatial ${inp.fill?.filled?.spatial_share}; ${String(inp.fill?.png_path).slice(-40)}`);
     const inp2 = await call("ae_inpaint_plate", { comp_id: IP, plate_layer: { name: "Plate" }, regions: [{ rect: [160, 90, 60, 60] }], method: "auto", object_moves: true, ref_time: 0.1, start: 0, end: 0.2, max_frames: 6, place_in_comp: { comp_id: WS.inp_out, mode: "masked" }, expect });
+    check("ae_inpaint_plate (temporal: the picture block, and a failed one is still written)", pictureProblems(inp2.picture).length === 0 && typeof inp2.report_to_user === "string" && (inp2.picture?.verdict === "fail" ? inp2.ok === false && inp2.code === "picture_check_failed" && inp2.applied === true : inp2.ok === true), `verdict ${inp2.picture?.verdict}; ${pictureCheck(inp2, "low_confidence")?.summary ?? "no low_confidence check"}`);
     check("ae_inpaint_plate (temporal, placed masked in another comp)", inp2.applied === true && inp2.receipt?.matches === true && Boolean(inp2.layer), `${why(inp2)}; ${inp2.message ?? ""}`);
     check("ae_inpaint_plate (a second still does not overwrite the first)", Boolean(inp2.fill?.png_path) && inp2.fill?.png_path !== inp.fill?.png_path, String(inp2.fill?.png_path).slice(-40));
     r = await call("ae_inpaint_plate", { comp_id: IP, plate_layer: { name: "Plate" }, regions: [{ rect: [0, 0, 100000, 100000] }], expect });
@@ -2204,7 +2612,7 @@ async function main() {
     check("ae_cleanplate_setup (still: the frame rendered to a PNG beside the project)", still.ok === true && still.applied === true && typeof still.patch_comp?.id === "number", why(still));
     if (typeof still.patch_comp?.id === "number") {
       r = await call("ae_cleanplate_setup", { comp_id: CL, action: "reload", patch_comp_id: still.patch_comp.id, expect });
-      check("ae_cleanplate_setup (reload: the still is read again, no dialog)", r.ok === true && r.applied !== false, why(r));
+      check("ae_cleanplate_setup (reload: the still is read again, no dialog; the patch is checked again)", (r.ok === true || r.code === "picture_check_failed") && r.applied !== false && r.reloaded === true && pictureProblems(r.picture).length === 0 && typeof r.report_to_user === "string" && typeof r.needs_fix === "boolean", `picture ${r.picture?.verdict}; needs_fix ${r.needs_fix} (${r.needs_fix_reason ?? "no reason"}); ${why(r)}`);
     }
   }
 
@@ -2281,6 +2689,10 @@ async function main() {
       skip("ae_screen_replace", "ae_screen_corners or ae_track_read gave no corners or track to use");
     }
   }
+
+  // ---------- picture checks: the results that say when the picture is wrong (screen replace, masks and paths in comp pixels, clean plate, fill, matte edge) ----------
+  // In scenes of its own (comps "PC ..."), removed again at the end. Also runs alone: --only pictures. CHROMA_SMOKE_PHOTOSHOP=1 adds the Photoshop fill.
+  await pictureChecksStep(expect);
 
   // ---------- wave 7: keeping what crosses a green screen in front of the insert (ae_screen_foreground) ----------
   {
@@ -2555,8 +2967,8 @@ async function main() {
       const slip = (r.checks ?? []).find((c) => c.check === "slip");
       check("ae_patch_check (slip along region_track: a parented insert sticks)", slip?.verdict === "ok" && (slip?.numbers?.max_slip_px ?? 99) < 0.5, `${slip?.summary ?? why(r)}`);
 
-      // Matte check: the masked insert's alpha is one clean piece with a hard edge, and the temporary copy goes away.
-      r = await call("ae_matte_check", { comp_id: W6.slip, layer: { name: "Insert" }, samples: 2, expect });
+      // Matte check: the masked insert's alpha is one clean piece with a hard edge, and the temporary copy goes away. // edge "off": this step is about the alpha (holes, garbage); the matte edge check has its own step (picture checks)
+      r = await call("ae_matte_check", { comp_id: W6.slip, layer: { name: "Insert" }, samples: 2, edge: "off", expect });
       // A moving anti-aliased edge flips a few pixels by sub-pixel steps; the tool's own limit (5% of edge pixels) decides "clean".
       check("ae_matte_check (a clean rectangular matte)", r.ok === true && r.verdict === "clean" && r.frames?.every((f) => f.holes_total === 0 && f.garbage_total === 0) && r.temp_comp?.copy_removed === true, `${r.verdict}; chatter ${JSON.stringify(r.frames?.map((f) => f.edge_chatter))}, edge ${JSON.stringify(r.edge_width_px)} px, holes ${JSON.stringify(r.frames?.map((f) => f.holes_total))}, garbage ${JSON.stringify(r.frames?.map((f) => f.garbage_total))}, copy removed ${r.temp_comp?.copy_removed}; ${why(r)}`);
     }

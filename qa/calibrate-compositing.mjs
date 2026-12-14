@@ -79,6 +79,12 @@ async function call(name, args = {}) {
   }
 }
 const brief = (r) => JSON.stringify(r).slice(0, 400);
+// A tool that wrote and then failed its picture check answers ok:false with code "picture_check_failed" (applied true, outcome
+// applied). That is a measured answer, not a refusal: the calibration reads the numbers it always read and also records what the
+// tool said about the picture (the verdict, and needs_fix_reason where there is one).
+const wroteDespiteCheck = (r) => r.ok !== false || r.code === "picture_check_failed";
+const pictureNote = (r) => ({ picture: r.picture?.verdict ?? null, needs_fix_reason: r.needs_fix_reason ?? null });
+
 
 // ---------- geometry ----------
 
@@ -948,7 +954,7 @@ function paintedJsx() {
 
 async function stagePainted(ids, expect) {
   const setup = await call("ae_cleanplate_setup", { comp_id: ids.painted, plate: { name: "Plate" }, source: "still", ref_time: 0, region: { rect: [400, 200, 120, 100] }, name: "Cal Paint", expect });
-  if (setup.ok === false || !setup.still_path) return { ok: false, message: setup.message ?? brief(setup) };
+  if (!wroteDespiteCheck(setup) || !setup.still_path) return { ok: false, message: setup.message ?? brief(setup) };
   const stillPath = setup.still_path;
   const orig = PNG.sync.read(fs.readFileSync(stillPath));
   const write = (img) => fs.writeFileSync(stillPath, PNG.sync.write(img));
@@ -986,10 +992,10 @@ async function stagePainted(ids, expect) {
   for (const [name, make] of Object.entries(cases)) {
     write(make());
     const r = await call("ae_cleanplate_setup", { action: "reload", comp_id: ids.painted, patch_comp_id: setup.patch_comp.id, expect });
-    out[name] = { verdict: r.painted_check?.verdict ?? null, colour_shift: r.painted_check?.colour_shift_levels ?? null, offset: r.painted_check?.offset_px ?? null, bbox: r.painted_check?.changed_bbox ?? null, findings: (r.painted_check?.findings ?? []).map((f) => f.slice(0, 70)), message: r.ok === false ? r.message : undefined };
+    out[name] = { verdict: r.painted_check?.verdict ?? null, colour_shift: r.painted_check?.colour_shift_levels ?? null, offset: r.painted_check?.offset_px ?? null, bbox: r.painted_check?.changed_bbox ?? null, findings: (r.painted_check?.findings ?? []).map((f) => f.slice(0, 70)), ...pictureNote(r), message: wroteDespiteCheck(r) ? undefined : r.message };
   }
   write(orig);
-  return { ok: true, cases: out };
+  return { ok: true, setup: pictureNote(setup), cases: out };
 }
 
 // ---------- clone that follows rotation and zoom (item 10) ----------
@@ -1024,7 +1030,7 @@ async function stageClone(ids, expect) {
   const ref = 0;
   const region = [400, 220, 120, 100];
   const r = await call("ae_cleanplate_setup", { comp_id: ids.clone, plate: { name: "Plate" }, source: "clone_offset", offset: CLONE_OFF, track: { track_id: trk.track_id }, ref_time: ref, region: { rect: region }, name: "Cal Clone", feather_px: 0, expect });
-  if (r.ok === false) return { ok: false, message: r.message ?? brief(r) };
+  if (!wroteDespiteCheck(r)) return { ok: false, message: r.message ?? brief(r) };
   // The hole's centre at each time: the shot's motion from the reference frame.
   const sim = (i) => {
     const th = (0.4 * i * Math.PI) / 180;
@@ -1056,7 +1062,7 @@ async function stageClone(ids, expect) {
     const shiftOnlyErr = Math.hypot(p[0] - (q[0] + pc[0] - qc[0]), p[1] - (q[1] + pc[1] - qc[1]));
     rows.push({ t, mad_levels: r3(mad / n), shift_only_would_be_px: r3(shiftOnlyErr) });
   }
-  return { ok: true, mode: r.motion?.mode ?? null, pinned: (r.notes ?? []).some((nt) => /Corner Pin on the plate copy/.test(nt)), rows };
+  return { ok: true, mode: r.motion?.mode ?? null, pinned: (r.notes ?? []).some((nt) => /Corner Pin on the plate copy/.test(nt)), ...pictureNote(r), rows };
 }
 
 // ---------- lens distortion warning (item 11) ----------
@@ -1138,9 +1144,9 @@ async function stageInpaint(ids, expect) {
   for (const method of ["auto", "spatial"]) {
     const t0 = Date.now();
     const r = await call("ae_inpaint_plate", { comp_id: ids.inpaint, plate_layer: { name: "Plate" }, regions: [hole], method, object_moves: true, ref_time: REF_T, start: 0, end: END, max_frames: 20, preview: false, expect });
-    out[`static_${method}`] = r.ok === false || !r.fill?.png_path
+    out[`static_${method}`] = !wroteDespiteCheck(r) || !r.fill?.png_path
       ? { ok: false, message: r.message ?? brief(r) }
-      : { ok: true, ms: Date.now() - t0, temporal_share: r.fill?.filled?.temporal_share ?? null, low_confidence_share: r.fill?.filled?.low_confidence_share ?? null, ...compareFill(r.fill.png_path, truthStatic, OBJECT_HOLE) };
+      : { ok: true, ms: Date.now() - t0, temporal_share: r.fill?.filled?.temporal_share ?? null, low_confidence_share: r.fill?.filled?.low_confidence_share ?? null, ...pictureNote(r), ...compareFill(r.fill.png_path, truthStatic, OBJECT_HOLE) };
   }
   // Moving camera: track the plate away from the object's path, then fill along the track.
   const trk = await call("ae_track_multi", { comp_id: ids.inpaint_moving, auto_points: { region: { rect: REGION }, exclude: [{ rect: [240, 200, 480, 140] }], count: 8 }, ref_time: REF_T, start: 0, end: END, model: "perspective", preview: false, max_frames: 1000, max_seconds: 300 });
@@ -1148,9 +1154,9 @@ async function stageInpaint(ids, expect) {
     const truthMoving = await frame(ids.inpaint_truth_moving, REF_T);
     const t0 = Date.now();
     const r = await call("ae_inpaint_plate", { comp_id: ids.inpaint_moving, plate_layer: { name: "Plate" }, regions: [hole], track: { track_id: trk.track_id }, method: "auto", object_moves: true, ref_time: REF_T, start: 0, end: END, max_frames: 20, preview: false, expect });
-    out.moving_auto = r.ok === false || !r.fill?.png_path
+    out.moving_auto = !wroteDespiteCheck(r) || !r.fill?.png_path
       ? { ok: false, message: r.message ?? brief(r) }
-      : { ok: true, ms: Date.now() - t0, track_expected_px: trk.expected_error_px ?? null, temporal_share: r.fill?.filled?.temporal_share ?? null, low_confidence_share: r.fill?.filled?.low_confidence_share ?? null, ...compareFill(r.fill.png_path, truthMoving, OBJECT_HOLE) };
+      : { ok: true, ms: Date.now() - t0, track_expected_px: trk.expected_error_px ?? null, temporal_share: r.fill?.filled?.temporal_share ?? null, low_confidence_share: r.fill?.filled?.low_confidence_share ?? null, ...pictureNote(r), ...compareFill(r.fill.png_path, truthMoving, OBJECT_HOLE) };
   } else {
     out.moving_auto = { ok: false, message: `track failed: ${trk.message ?? brief(trk)}` };
   }
@@ -1298,12 +1304,12 @@ async function main() {
   if (want("painted")) {
     report.painted = await stagePainted(ids, expect);
     if (!report.painted.ok) console.log(`painted       ${report.painted.message}`);
-    else for (const [k, v] of Object.entries(report.painted.cases)) console.log(`painted       ${k.padEnd(13)} ${v.verdict}; colour ${JSON.stringify(v.colour_shift)} offset ${JSON.stringify(v.offset)} bbox ${JSON.stringify(v.bbox)}${v.findings.length ? `; ${v.findings[0]}` : ""}${v.message ? `; ${v.message}` : ""}`);
+    else for (const [k, v] of Object.entries(report.painted.cases)) console.log(`painted       ${k.padEnd(13)} ${v.verdict}; colour ${JSON.stringify(v.colour_shift)} offset ${JSON.stringify(v.offset)} bbox ${JSON.stringify(v.bbox)}${v.findings.length ? `; ${v.findings[0]}` : ""}${v.picture ? `; picture ${v.picture}${v.needs_fix_reason ? ` (needs_fix: ${v.needs_fix_reason})` : ""}` : ""}${v.message ? `; ${v.message}` : ""}`);
   }
   if (want("clone")) {
     report.clone = await stageClone(ids, expect);
     const c = report.clone;
-    console.log(`clone         ${c.ok ? `pinned ${c.pinned}; hole against the truth: ${c.rows.map((r) => `${r.t}s ${r.mad_levels} levels (shift-only clone off by ${r.shift_only_would_be_px} px)`).join(" | ")}` : c.message}`);
+    console.log(`clone         ${c.ok ? `pinned ${c.pinned}${c.picture ? `, picture ${c.picture}${c.needs_fix_reason ? ` (needs_fix: ${c.needs_fix_reason})` : ""}` : ""}; hole against the truth: ${c.rows.map((r) => `${r.t}s ${r.mad_levels} levels (shift-only clone off by ${r.shift_only_would_be_px} px)`).join(" | ")}` : c.message}`);
   }
   if (want("lens")) {
     report.lens = await stageLens(ids);
@@ -1315,7 +1321,7 @@ async function main() {
   }
   if (want("inpaint")) {
     report.inpaint = await stageInpaint(ids, expect);
-    for (const [k, v] of Object.entries(report.inpaint)) console.log(`inpaint ${k.padEnd(14)} ${v.ok ? `MAE ${v.mae_levels} levels, PSNR ${v.psnr_db} dB, temporal ${v.temporal_share}, low-confidence ${v.low_confidence_share}` : v.message}`);
+    for (const [k, v] of Object.entries(report.inpaint)) console.log(`inpaint ${k.padEnd(14)} ${v.ok ? `MAE ${v.mae_levels} levels, PSNR ${v.psnr_db} dB, temporal ${v.temporal_share}, low-confidence ${v.low_confidence_share}${v.picture ? `, picture ${v.picture}` : ""}` : v.message}`);
   }
 
   fs.mkdirSync(path.join(__dirname, "out"), { recursive: true });
