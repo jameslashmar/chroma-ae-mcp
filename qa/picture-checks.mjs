@@ -40,6 +40,19 @@ export function pictureCheck(result, name) {
   return Array.isArray(checks) ? checks.find((c) => c?.check === name) : undefined;
 }
 
+/**
+ * The layers that sit above the insert and can hide it: enabled, not a guide layer (a screen draft is one) and not a matte.
+ * `layers` is the comp's layers from the top (index 1) down, each { id, name, index, enabled, guide }. An insert written
+ * directly above its plate lies under every layer above the plate: a screen that is its own layer (a solid, an earlier
+ * insert of the same screen) covers it, and the effect check, which switches the insert off and sees no change, is right.
+ */
+export function coveringLayers(layers, insertId) {
+  if (!Array.isArray(layers)) return [];
+  const at = layers.findIndex((l) => l?.id === insertId);
+  if (at < 0) return [];
+  return layers.slice(0, at).filter((l) => l?.enabled === true && l?.guide !== true).map((l) => String(l.name));
+}
+
 /** True when `picture` and `report_to_user` are both among the first `n` keys of the result (a cut-off view must still show them). */
 export function pictureNearTop(result, n = 8) {
   if (!result || typeof result !== "object") return false;

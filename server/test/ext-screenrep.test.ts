@@ -3369,6 +3369,10 @@ describe("ae_screen_draft", () => {
     expect(draft.present).toBe(true);
     expect(out.proof_path).toMatch(/screen_draft_proof_/);
     expect(takeImages(out)).toHaveLength(1);
+    // The proof is a frame for the user to see: the draft is left in it, unlike the frames a tool measures.
+    const proofRenders = ae.calls.filter((c) => c.fn === "snapshotFrame");
+    expect(proofRenders.length).toBeGreaterThan(0);
+    expect(proofRenders.every((c) => c.args.hide_draft === undefined)).toBe(true);
     expect(out.receipt.matches).toBe(true);
     expect(out.next_steps.join(" ")).toMatch(/corners_from_draft: true/);
   });
@@ -3545,6 +3549,11 @@ describe("ae_screen_replace and ae_screen_corners with corners_from_draft", () =
     expect(out.draft).toMatchObject({ corners_from: "draft", removed: 5, kept: false });
     expect(draft.removed).toBe(1);
     expect(out.accepted).toBeUndefined();
+    // Every frame the tool renders to measure is rendered with the draft switched off (the outline is a strong straight line that
+    // does not move with the plate; guide layers show in saveFrameToPng frames), and the draft is read before the first render.
+    const renders = ae.calls.filter((c) => c.fn === "snapshotFrame");
+    expect(renders.length).toBeGreaterThan(0);
+    expect(renders.every((c) => c.args.hide_draft === true)).toBe(true);
     // The draft's read is its own call, before the measuring renders.
     const fns = ae.fns();
     expect(fns.indexOf("screendraftRead")).toBeLessThan(fns.indexOf("snapshotFrame"));
@@ -3563,6 +3572,9 @@ describe("ae_screen_replace and ae_screen_corners with corners_from_draft", () =
     expect(failed.out.code).toBe("picture_check_failed");
     expect(failed.out.draft).toMatchObject({ kept: true });
     expect(failed.out.draft.why).toMatch(/seat it again/);
+    // The sentence the user reads says the draft is still there.
+    expect(failed.out.report_to_user).toMatch(/screen draft is still in the comp/);
+    expect(kept.out.report_to_user).not.toMatch(/screen draft is still in the comp/);
     expect(draft.removed).toBe(0);
   });
 

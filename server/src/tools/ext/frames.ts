@@ -421,6 +421,12 @@ export async function captureCompFrame(params: {
   framesDir: string;
   waitMs?: number;
   toolName?: string;
+  /**
+   * Leave the screen draft (ae_screen_draft: guide layers, which do show in saveFrameToPng frames) in the frame. Default false:
+   * every tool that measures the picture renders with the draft's layers switched off and put back as they were, so its
+   * outline never reads as part of the surface. Only a frame made for the user to look at asks for it.
+   */
+  showDraft?: boolean;
 }): Promise<{ path: string; time: number }> {
   const { ctx, opId, compId, time, frameIndex, framesDir } = params;
   const toolName = params.toolName ?? "ae_compare_frames";
@@ -443,6 +449,7 @@ export async function captureCompFrame(params: {
       time,
       scale: 0.5,
       output_path: pngPath1,
+      ...(params.showDraft ? {} : { hide_draft: true }),
     }),
     label: `${toolName}(${compId} @ ${time}s)`,
     timeoutMs: SLOW_TIMEOUT_MS,
@@ -489,6 +496,7 @@ export async function captureCompFrame(params: {
       time: nudgedTime,
       scale: 0.5,
       output_path: pngPath2,
+      ...(params.showDraft ? {} : { hide_draft: true }),
     }),
     label: `${toolName}(${compId} @ ${nudgedTime}s retry)`,
     timeoutMs: SLOW_TIMEOUT_MS,

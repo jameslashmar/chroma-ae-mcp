@@ -1272,6 +1272,8 @@ export const motionTools: ToolDefinition<any>[] = [
             frameIndex: i,
             framesDir,
             toolName: "ae_contact_sheet",
+            // A sheet for the user to look at: a screen draft they have in the comp shows in it.
+            showDraft: true,
           });
           shots.push({ ...samples[i], path: snap.path });
         }

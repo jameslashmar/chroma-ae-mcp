@@ -13,6 +13,7 @@ import {
   bowtieOf,
   boxCorners,
   chainFromRows,
+  coveringLayers,
   encodePngRgba,
   endedEarlyRefusalProblems,
   fillStill,
@@ -29,6 +30,25 @@ import {
 } from "../../qa/picture-checks.mjs";
 // The server's own conversion, to show the qa twin agrees with it where both are right.
 import { layerToComp as serverLayerToComp, compToLayer } from "../src/tools/ext/comp-space.js";
+
+describe("coveringLayers", () => {
+  const stack = [
+    { id: 1, name: "Screen draft outline", enabled: true, guide: true },
+    { id: 2, name: "PC INSERT", enabled: true, guide: false },
+    { id: 3, name: "Hidden", enabled: false, guide: false },
+    { id: 4, name: "PC Draft INSERT", enabled: true, guide: false },
+    { id: 5, name: "Plate", enabled: true, guide: false },
+  ];
+  it("names the enabled, non-guide layers above the insert: what would hide it", () => {
+    expect(coveringLayers(stack, 4)).toEqual(["PC INSERT"]);
+    expect(coveringLayers(stack, 2)).toEqual([]);
+    expect(coveringLayers(stack, 5)).toEqual(["PC INSERT", "PC Draft INSERT"]);
+  });
+  it("says nothing for an insert that is not in the list", () => {
+    expect(coveringLayers(stack, 99)).toEqual([]);
+    expect(coveringLayers(undefined, 1)).toEqual([]);
+  });
+});
 
 describe("pictureProblems", () => {
   it("accepts a well formed block and names what is wrong otherwise", () => {

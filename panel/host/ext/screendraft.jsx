@@ -515,6 +515,78 @@
     return { hits: hits, queue: q, roots: roots.length, comps_scanned: total };
   };
 
+  // Runs fn while the draft's layers are switched off in `comp` and in every comp nested in it, so a render that measures the
+  // picture never has the outline or the nulls in it (guide layers do show in saveFrameToPng frames). fn(hidden) gets true when
+  // layers were switched off. Each layer goes back to exactly its own state in a finally, also when fn throws: its enabled
+  // switch, and its lock only where the lock had to be opened to switch it. Selection, time and everything else are untouched.
+  // With no draft in the tree nothing is touched at all. Otherwise the switch-off and the switch-back are ONE undo group
+  // (one entry, no net change) opened and closed in this call. info.hidden counts the layers switched off, info.failed those
+  // that could not be switched off or back.
+  function draftLayersIn(root, out, seen, depth) {
+    if (seen[root.id] || depth > 12 || out.length > 500) return;
+    seen[root.id] = true;
+    for (var i = 1; i <= root.numLayers; i++) {
+      var l = root.layer(i);
+      if (roleOf(l) !== null) out.push(l);
+      var src = null;
+      try {
+        src = l.source;
+      } catch (e0) {
+        src = null;
+      }
+      if (src && src instanceof CompItem) draftLayersIn(src, out, seen, depth + 1);
+    }
+  }
+
+  A.screendraftWhileHidden = function (comp, fn, info) {
+    var found = [];
+    try {
+      draftLayersIn(comp, found, {}, 0);
+    } catch (eScan) {
+      found = [];
+    }
+    if (info) {
+      info.hidden = 0;
+      info.failed = 0;
+    }
+    if (found.length === 0) return fn(false);
+    return A.withUndo("Chroma AE MCP: render without the screen draft", function () {
+      var saved = [];
+      var k;
+      try {
+        for (k = 0; k < found.length; k++) {
+          var l = found[k];
+          var rec = { layer: l, enabled: true, unlocked: false };
+          try {
+            rec.enabled = l.enabled === true;
+          } catch (e1) {}
+          saved.push(rec);
+          if (!rec.enabled) continue;
+          try {
+            if (l.locked === true) {
+              l.locked = false;
+              rec.unlocked = true;
+            }
+            l.enabled = false;
+            if (info) info.hidden++;
+          } catch (e2) {
+            if (info) info.failed++;
+          }
+        }
+        return fn(true);
+      } finally {
+        for (k = saved.length - 1; k >= 0; k--) {
+          try {
+            if (saved[k].enabled) saved[k].layer.enabled = true;
+            if (saved[k].unlocked) saved[k].layer.locked = true;
+          } catch (e3) {
+            if (info) info.failed++;
+          }
+        }
+      }
+    });
+  };
+
   A.screendraftRemove = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);

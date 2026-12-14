@@ -2175,7 +2175,31 @@
     var f = new File(args.output_path);
     var dir = f.parent;
     if (dir && !dir.exists) dir.create();
-    c.saveFrameToPng(t, f);
+    // hide_draft: a render that measures the picture has the screen draft (ae_screen_draft: guide layers, which do show in
+    // saveFrameToPng frames) switched off while it runs and put back exactly as it was afterwards, also if the render throws.
+    // The layers stay off until the file is on disk (a short wait: AE writes it after the call returns), so the render never
+    // sees them back on. With no draft in the comp's tree nothing is touched and nothing is waited for.
+    var hideInfo = { hidden: 0, failed: 0 };
+    var renderIt = function (waitForFile) {
+      c.saveFrameToPng(t, f);
+      if (waitForFile === true && typeof $.sleep === "function") {
+        for (var w = 0; w < 30; w++) {
+          var ready = false;
+          try {
+            ready = f.exists && (f.length === undefined || f.length > 0);
+          } catch (eW) {
+            ready = false;
+          }
+          if (ready) break;
+          $.sleep(50);
+        }
+      }
+    };
+    if (args.hide_draft === true && typeof A.screendraftWhileHidden === "function") {
+      A.screendraftWhileHidden(c, renderIt, hideInfo);
+    } else {
+      renderIt(false);
+    }
     // At 32 bpc the PNG holds a tenth of each colour channel: the server restores it (tools/frame-depth.ts).
     var bpc = null;
     try {
@@ -2183,7 +2207,9 @@
     } catch (eBpc) {
       bpc = null;
     }
-    return { path: f.fsName, time: t, width: c.width, height: c.height, bpc: bpc };
+    var out = { path: f.fsName, time: t, width: c.width, height: c.height, bpc: bpc };
+    if (hideInfo.hidden > 0 || hideInfo.failed > 0) out.draft_hidden = { hidden: hideInfo.hidden, failed: hideInfo.failed };
+    return out;
   };
 
   // Throws template_not_found when `owner.templates` (a render queue item's or an output module's) lacks

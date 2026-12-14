@@ -52596,7 +52596,8 @@ async function captureCompFrame(params) {
       comp_id: compId,
       time: time3,
       scale: 0.5,
-      output_path: pngPath1
+      output_path: pngPath1,
+      ...params.showDraft ? {} : { hide_draft: true }
     }),
     label: `${toolName}(${compId} @ ${time3}s)`,
     timeoutMs: SLOW_TIMEOUT_MS,
@@ -52634,7 +52635,8 @@ async function captureCompFrame(params) {
       comp_id: compId,
       time: nudgedTime,
       scale: 0.5,
-      output_path: pngPath2
+      output_path: pngPath2,
+      ...params.showDraft ? {} : { hide_draft: true }
     }),
     label: `${toolName}(${compId} @ ${nudgedTime}s retry)`,
     timeoutMs: SLOW_TIMEOUT_MS,
@@ -54086,7 +54088,9 @@ var init_annotate = __esm({
                 time: read4.time,
                 frameIndex: i,
                 framesDir,
-                toolName: TOOL
+                toolName: TOOL,
+                // A frame for the user to look at: a screen draft they have in the comp shows in it.
+                showDraft: true
               });
               got.push({ read: read4, path: snap.path });
             }
@@ -56627,7 +56631,9 @@ var init_motion = __esm({
                 time: samples[i].time,
                 frameIndex: i,
                 framesDir,
-                toolName: "ae_contact_sheet"
+                toolName: "ae_contact_sheet",
+                // A sheet for the user to look at: a screen draft they have in the comp shows in it.
+                showDraft: true
               });
               shots2.push({ ...samples[i], path: snap.path });
             }
@@ -90136,8 +90142,8 @@ function parOf(v) {
 function toDisplay(points, par) {
   return points.map((p) => [p[0] * par, p[1]]);
 }
-async function renderFrame(ctx, opId, compId, time3, index2, framesDir, toolName) {
-  const s = await captureCompFrame({ ctx, opId, compId, time: time3, frameIndex: index2, framesDir, toolName });
+async function renderFrame(ctx, opId, compId, time3, index2, framesDir, toolName, showDraft = false) {
+  const s = await captureCompFrame({ ctx, opId, compId, time: time3, frameIndex: index2, framesDir, toolName, showDraft });
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
@@ -91834,7 +91840,8 @@ async function screenReplace(ctx, args, state) {
   const given = [args.allow_corner_offset ? "corners" : null, args.allow_unverified_corners ? "unverified_corners" : null, args.allow_weak_track ? "weak_track" : null, args.picture_check === "off" ? "picture_check" : null].filter((v) => v !== null);
   const acceptedAll = [.../* @__PURE__ */ new Set([...given, ...acceptedChecks])];
   if (acceptedAll.length > 0) final.accepted = acceptedEcho(acceptedAll, loose);
-  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint));
+  const draftKept = fromDraft && picture.verdict !== "pass" && picture.verdict !== "warn" ? " The screen draft is still in the comp (five layers) so the corners can be seated again." : "";
+  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint) + draftKept);
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
@@ -93261,7 +93268,7 @@ function writePng3(framesDir, tag, png) {
 async function proofOf(ctx, opId, comp, time3, corners, madeAt, labels, notes) {
   try {
     const framesDir = defaultFramesDir();
-    const snap = await renderFrame(ctx, opId, comp.id, time3, 0, framesDir, TOOL4);
+    const snap = await renderFrame(ctx, opId, comp.id, time3, 0, framesDir, TOOL4, true);
     const png = drawGivenCornersProof(snap.image, [comp.width, comp.height], {
       given: corners,
       measured: madeAt && madeAt.every((p) => p !== null) ? madeAt : null,
@@ -93523,7 +93530,7 @@ var init_screendraft = __esm({
     screendraftTools = [
       {
         name: TOOL4,
-        description: 'A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen) or with ask_first_draft (the Ask first setting is on), and whenever the user, in ANY wording or language, is unhappy with where a replaced screen, sign or patch sits (it slides, floats, is offset, is at the wrong angle, "is not right" said about its position; "that didn\'t work", "olmam\u0131\u015F", "kaym\u0131\u015F", "oturmam\u0131\u015F"): do NOT guess new corners, make the draft at the current corners, let the user seat it, and take the corners from it. When the remark does not say whether the position or the look (colour, brightness, blur, grain) is wrong, make the draft anyway (it costs the user nothing to leave it alone) and ask one short question at the same time; if read then says all four nulls are unmoved, treat it as a look problem. The draft takes any convex quad: portrait, landscape, turned by any angle, in perspective, in a comp of any shape. Orientation is carried by the corner names: UL to UR is the TOP edge of the inserted picture (the outline marks it with a thick white segment); nulls seated anticlockwise would mirror the picture, and read refuses that (draft_mirrored). create: five guide layers at the top of the comp in one undo group (they never render, are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track\'s corners). `follow_track` keys the nulls over a stored track\'s range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen\'s corners at a frame where the picture is sharp and to say when it sits. read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. remove: deletes the draft\'s five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. Then: track the screen again FROM THE FRAME the user seated it on with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace (or ae_screen_corners) with corners_from_draft: true; after a successful replace the draft is removed unless keep_draft is true. To correct a replacement that sits wrong: create with insert_layer (and follow_track), the user corrects the nulls at the frame where it is off, read, track again from that frame, then ae_screen_replace with corners_from_draft. ae_screen_replace cannot update an existing insert in place (it has no such option): with corners_from_draft it refuses (insert_exists) when an insert of that name is there, so tell the user and remove the old insert only if they agree, or pass another name on purpose. ' + AGENT_SAFETY_GUIDANCE,
+        description: 'A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen) or with ask_first_draft (the Ask first setting is on), and whenever the user, in ANY wording or language, is unhappy with where a replaced screen, sign or patch sits (it slides, floats, is offset, is at the wrong angle, "is not right" said about its position; "that didn\'t work", "olmam\u0131\u015F", "kaym\u0131\u015F", "oturmam\u0131\u015F"): do NOT guess new corners, make the draft at the current corners, let the user seat it, and take the corners from it. When the remark does not say whether the position or the look (colour, brightness, blur, grain) is wrong, make the draft anyway (it costs the user nothing to leave it alone) and ask one short question at the same time; if read then says all four nulls are unmoved, treat it as a look problem. The draft takes any convex quad: portrait, landscape, turned by any angle, in perspective, in a comp of any shape. Orientation is carried by the corner names: UL to UR is the TOP edge of the inserted picture (the outline marks it with a thick white segment); nulls seated anticlockwise would mirror the picture, and read refuses that (draft_mirrored). create: five guide layers at the top of the comp in one undo group (guide layers: they stay out of a final render, but they DO show in ae_snapshot_frame, ae_contact_sheet and ae_annotate_frame images, which is what the user wants to see; every tool that measures the picture switches the draft off for its own renders and puts it back; the layers are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track\'s corners). `follow_track` keys the nulls over a stored track\'s range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen\'s corners at a frame where the picture is sharp and to say when it sits. read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. remove: deletes the draft\'s five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. Then: track the screen again FROM THE FRAME the user seated it on with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace (or ae_screen_corners) with corners_from_draft: true; after a successful replace the draft is removed unless keep_draft is true. To correct a replacement that sits wrong: create with insert_layer (and follow_track), the user corrects the nulls at the frame where it is off, read, track again from that frame, then ae_screen_replace with corners_from_draft. ae_screen_replace cannot update an existing insert in place (it has no such option): with corners_from_draft it refuses (insert_exists) when an insert of that name is there, so tell the user and remove the old insert only if they agree, or pass another name on purpose. ' + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenDraftSchema,
         handler: async (args, ctx) => {
           try {

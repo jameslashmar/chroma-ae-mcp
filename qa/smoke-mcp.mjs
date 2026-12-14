@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPng } from "./bench/png.mjs";
 import { writePsd } from "./psd-writer.mjs";
-import { acceptedShortTrackProblems, askFirstGateProblems, bowtieOf, boxCorners, callChosenCorners, chainFromRows, compPositionOf, cornerRefusalProblems, endedEarlyRefusalProblems, fillStill, maxPointDistance, outlineVertexProblems, pathDeviation, pictureCheck, pictureCheckLines, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints, standInNote } from "./picture-checks.mjs";
+import { acceptedShortTrackProblems, askFirstGateProblems, bowtieOf, boxCorners, callChosenCorners, chainFromRows, coveringLayers, compPositionOf, cornerRefusalProblems, endedEarlyRefusalProblems, fillStill, maxPointDistance, outlineVertexProblems, pathDeviation, pictureCheck, pictureCheckLines, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints, standInNote } from "./picture-checks.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
@@ -315,6 +315,15 @@ async function learnAskFirst() {
  * in for the user, so no step passes or fails because of the setting; the line says so (standInNote). A step whose point is a
  * refusal asserts the refusal's own code after this gate (cornerRefusalProblems), never ask_first_draft.
  */
+/** After a failed effect check: the enabled layers above the insert (they can hide it), read from the comp. Empty text when the effect check did not fail. */
+const coverNote = async (compId, r) => {
+  const effect = r?.picture?.checks?.find((c) => c?.check === "effect");
+  const insertId = r?.insert?.layer?.id;
+  if (effect?.verdict !== "fail" || typeof insertId !== "number") return "";
+  const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: layers above the insert", code: `var c = app.project.itemByID(${compId}); var o = []; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); o.push({ id: l.id, name: l.name, index: i, enabled: l.enabled === true, guide: l.guideLayer === true }); } return o;` });
+  const above = coveringLayers(q.result, insertId);
+  return above.length ? `; the effect check failed and these enabled layers sit above the insert: ${above.join(", ")}` : "; the effect check failed and no enabled layer sits above the insert";
+};
 const replaceChosen = (args) => callChosenCorners(call, "ae_screen_replace", args, ASK_FIRST, (line) => console.log(line));
 
 /** Thrown to leave a block that was skipped; caught by the block itself. */
@@ -936,7 +945,10 @@ async function pictureChecksStep(expect) {
     }
     return t;
   };
-  const verdictLine = (x) => `${x.picture?.verdict ?? "no picture"}${x.code ? `, code ${x.code}` : ""}${x.outcome ? `, outcome ${x.outcome}` : ""}`;
+  const verdictLine = (x) => `${pictureCheckLines(x.picture, 160)}${x.code ? `, code ${x.code}` : ""}${x.outcome ? `, outcome ${x.outcome}` : ""}`;
+  // A write goes directly above its plate, so an insert written earlier on the same screen sits above it and hides it (and the effect check is right to say so): switch the earlier ones off while the next is written.
+  const setLayersEnabled = async (compId, names, on) =>
+    call("ae_run_jsx", { mutates: true, label: `qa smoke: switch ${on ? "on" : "off"} the earlier inserts`, expect, code: `var c = app.project.itemByID(${compId}); var want = ${JSON.stringify(names)}; var n = 0; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); for (var k = 0; k < want.length; k++) { if (l.name === want[k]) { l.enabled = ${on ? "true" : "false"}; n++; } } } return n;` });
   const itemsBefore = await items();
   /** Removes every item this step made. Never throws. */
   const cleanup = async () => {
@@ -1014,7 +1026,8 @@ async function pictureChecksStep(expect) {
       'ids.shot_c = shot("PC Shot C", src).id;',
       'var wsrc = plateSrc("PC Weak Src", true); ids.weak_src = wsrc.id;',
       'ids.weak = shot("PC Weak Shot", wsrc).id;',
-      'var ins = mk("PC Insert", 640, 360, 3); ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); ins.layers.addSolid([1, 1, 1], "Insert Mark", 120, 60, 1); ids.insert = ins.id;',
+      // The insert is a picture, not a flat fill: a red field with a dark checkerboard over it (cells of a few pixels once scaled to the screen) and a white mark, so the patch check has texture to follow (slip is measured).
+      'var ins = mk("PC Insert", 640, 360, 3); var ifill = ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); try { var ck = ifill.property("ADBE Effect Parade").addProperty("ADBE Checkerboard"); try { ck.property("Color").setValue([0.3, 0.04, 0.04, 1]); } catch (e1) {} } catch (e0) {} ins.layers.addSolid([1, 1, 1], "Insert Mark", 120, 60, 1); ids.insert = ins.id;',
       "return ids;",
     ].join("\n"),
   });
@@ -1140,6 +1153,7 @@ async function pictureChecksStep(expect) {
       const seated = r.ok === true && maxPointDistance(r.corners, trueCorners) <= 1 && Array.isArray(r.moved) && r.moved.every((m) => m === true);
       check(step("ae_screen_draft read after the nulls were moved: the corners within 1 px of the true ones, all four reported moved"), seated, `worst ${maxPointDistance(r.corners, trueCorners).toFixed?.(2)} px; moved ${js(r.moved, 40)}; ${why(r).slice(0, 100)}`);
       const beforeRep = await layerCount(A);
+      await setLayersEnabled(A, ["PC INSERT"], false);
       r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Draft", corners: undefined, corners_from_draft: true });
       const cd = pictureCheck(r, "corners");
       const left = await listDraft(A);
@@ -1150,7 +1164,7 @@ async function pictureChecksStep(expect) {
       if (!["pass", "warn"].includes(r.picture?.verdict)) fromDraftProblems.push(`picture verdict ${r.picture?.verdict}`);
       if (!Array.isArray(left) || left.length !== 0) fromDraftProblems.push(`${Array.isArray(left) ? left.length : "an unreadable list of"} draft layers left (${js((left ?? []).map((l) => l.name), 100)})`);
       if (beforeRep === null || afterRep === null || afterRep !== beforeRep - 5 + 1) fromDraftProblems.push(`layer count ${beforeRep} -> ${afterRep}, expected ${beforeRep === null ? "?" : beforeRep - 5 + 1} (the draft's 5 layers out, the insert in); draft removal: ${js(r.draft, 140)}`);
-      check(step("ae_screen_replace with corners_from_draft: written, method user_draft at the reference frame, pass or warn, the draft gone afterwards"), fromDraftProblems.length === 0, `verdict ${r.picture?.verdict}; corners method ${cd?.method}; draft layers left ${left?.length}; layers ${beforeRep} -> ${afterRep}; ${verdictLine(r)}${fromDraftProblems.length ? `; PROBLEMS: ${fromDraftProblems.join("; ")}` : ""}`);
+      check(step("ae_screen_replace with corners_from_draft: written, method user_draft at the reference frame, pass or warn, the draft gone afterwards"), fromDraftProblems.length === 0, `corners method ${cd?.method}; draft layers left ${left?.length}; layers ${beforeRep} -> ${afterRep}; ${verdictLine(r)}; report: ${String(r.report_to_user ?? "").slice(0, 200)}${await coverNote(A, r)}${fromDraftProblems.length ? `; PROBLEMS: ${fromDraftProblems.join("; ")}` : ""}`);
     } else {
       skip(step("the draft rectangle (create, read, replace from it, remove)"), "the screen could not be tracked, so there is no track to replace on");
     }
@@ -1159,8 +1173,11 @@ async function pictureChecksStep(expect) {
       const beforeAcc = await layerCount(A);
       r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true });
       check(step("allow_unverified_corners without user_instruction is refused (needs_user_instruction, nothing written)"), r.ok === false && r.code === "needs_user_instruction" && (await layerCount(A)) === beforeAcc, `code ${r.code}`);
+      await setLayersEnabled(A, ["PC INSERT", "PC Draft INSERT"], false);
       r = await call("ae_screen_replace", { ...screenArgs(A, tid), name: "PC Accepted", corners: trueCorners, allow_unverified_corners: true, user_instruction: "smoke test: the corners are right as they are" });
-      check(step("allow_unverified_corners with user_instruction is written and accepted is echoed"), r.applied === true && Array.isArray(r.accepted?.checks) && r.accepted.checks.includes("unverified_corners"), `accepted ${js(r.accepted, 120)}; ${verdictLine(r)}; ${why(r).slice(0, 100)}`);
+      // The acceptance is echoed, and a correct replace on this plate also passes its picture check (a failed one says which check in the line).
+      check(step("allow_unverified_corners with user_instruction is written and accepted is echoed"), r.applied === true && Array.isArray(r.accepted?.checks) && r.accepted.checks.includes("unverified_corners") && ["pass", "warn"].includes(r.picture?.verdict), `accepted ${js(r.accepted, 120)}; ${verdictLine(r)}; ${why(r).slice(0, 100)}${await coverNote(A, r)}`);
+      await setLayersEnabled(A, ["PC INSERT", "PC Draft INSERT"], true);
     }
 
     // ---------- the draft must never reach a render ----------
@@ -2534,7 +2551,8 @@ async function main() {
       "sp.setValueAtTime(0, [240, 135]); sp.setValueAtTime(0.4, [256, 141]);",
       "sp.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
       "sp.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
-      'var ins = mk("W4 Insert", 640, 360, 2); ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); ids.insert = ins.id;',
+      // Textured like the PC insert: a flat fill gives the slip check nothing to follow.
+      'var ins = mk("W4 Insert", 640, 360, 2); var ifill = ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); try { var ck = ifill.property("ADBE Effect Parade").addProperty("ADBE Checkerboard"); try { ck.property("Color").setValue([0.3, 0.04, 0.04, 1]); } catch (e1) {} } catch (e0) {} ids.insert = ins.id;',
       // ae_screen_foreground: a plate comp with a green screen that pans and a skin-coloured "hand" over its left part,
       // placed in a comp with a null that moves like the screen (the track).
       'var gsp = mk("W6 GS Plate", 480, 270, 2); gsp.layers.addSolid([0.08, 0.08, 0.1], "BG", 480, 270, 1);',
@@ -2840,6 +2858,9 @@ async function main() {
   // ---------- wave 4: screen replacement (ae_screen_corners, ae_screen_replace) ----------
   {
     const SR = WS.screen;
+    // SR INSERT goes directly above the screen layer, so the second write sits under the first: the first is switched off for it.
+    const setLayersEnabled = async (compId, names, on) =>
+      call("ae_run_jsx", { mutates: true, label: `qa smoke: switch ${on ? "on" : "off"} the earlier insert`, expect, code: `var c = app.project.itemByID(${compId}); var want = ${JSON.stringify(names)}; var n = 0; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); for (var k = 0; k < want.length; k++) { if (l.name === want[k]) { l.enabled = ${on ? "true" : "false"}; n++; } } } return n;` });
     const trueCorners = [[160, 90], [320, 90], [320, 180], [160, 180]];
     const guess = [[164, 86], [324, 93], [322, 184], [157, 177]];
     r = await call("ae_screen_corners", { comp_id: SR, ref_time: 0, corners: guess, search_px: 14, preview: true });
@@ -2858,7 +2879,7 @@ async function main() {
         corners: snapped,
         ref_time: 0,
         insert: { item_id: WS.insert },
-        plate: { name: "SR Plate" },
+        plate: { name: "SR Screen" },
         name: "SR",
         insert_aspect: 16 / 9,
         max_samples: 4,
@@ -2869,10 +2890,11 @@ async function main() {
       if (r.code === "corners_not_verified") {
         // The corner check could not judge the snapped corners on this plate: the acceptance, said in the line.
         acceptedNote += `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
-        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Plate" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR", insert_aspect: 16 / 9, max_samples: 4, contact_sheet: true, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
       }
       const picLines = (x) => `picture ${x.picture?.verdict ?? "none"}: ${(x.picture?.checks ?? []).map((c) => `${c.check}=${c.verdict} (${String(c.summary).slice(0, 140)})`).join(" | ")}`;
-      check("ae_screen_replace (CC Power Pin)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `${acceptedNote}${picLines(r)}; pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
+      check("ae_screen_replace (CC Power Pin)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && Boolean(r.insert?.comp) && /power_pin|corner_pin/.test(String(r.pin?.kind)) && Boolean(r.sheet_path), `${acceptedNote}${picLines(r)}; pin ${r.pin?.kind} (${r.pin?.values_used}); skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}${await coverNote(SR, r)}`);
+      await setLayersEnabled(SR, ["SR INSERT"], false);
       // LIVE-ONLY facts to read off the result: pin.param_table (CC Power Pin point names and order), pin.expansion.mode, look.levels.unit, look.blur, measured.edge.sigma_px.
       r = await replaceChosen({
         comp_id: SR,
@@ -2880,7 +2902,7 @@ async function main() {
         corners: snapped,
         ref_time: 0,
         insert: { item_id: WS.insert },
-        plate: { name: "SR Plate" },
+        plate: { name: "SR Screen" },
         name: "SR2",
         insert_aspect: 16 / 9,
         pin: "corner_pin",
@@ -2894,9 +2916,10 @@ async function main() {
       let acceptedNote2 = standInNote(r);
       if (r.code === "corners_not_verified") {
         acceptedNote2 += `[corners_not_verified (${js(r.unjudged_reasons, 100)}), sent through the acceptance with a user_instruction] `;
-        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Plate" }, name: "SR2", insert_aspect: 16 / 9, pin: "corner_pin", motion_blur: "transform_pin", reflections: true, match_look: true, contact_sheet: false, max_samples: 3, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
+        r = await call("ae_screen_replace", { comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.insert }, plate: { name: "SR Screen" }, name: "SR2", insert_aspect: 16 / 9, pin: "corner_pin", motion_blur: "transform_pin", reflections: true, match_look: true, contact_sheet: false, max_samples: 3, allow_unverified_corners: true, user_instruction: "smoke test: corners snapped by ae_screen_corners", expect });
       }
-      check("ae_screen_replace (corner pin, transform_pin blur, reflections)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && r.motion_blur?.mode === "transform_pin", `${acceptedNote2}${picLines(r)}; skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}`);
+      check("ae_screen_replace (corner pin, transform_pin blur, reflections)", r.applied === true && ["pass", "warn"].includes(r.picture?.verdict) && r.receipt?.matches === true && r.motion_blur?.mode === "transform_pin", `${acceptedNote2}${picLines(r)}; skipped ${JSON.stringify((r.look_skipped ?? []).map((s) => s.step))}; ${why(r)}${await coverNote(SR, r)}`);
+      await setLayersEnabled(SR, ["SR INSERT"], true);
       r = await replaceChosen({ comp_id: SR, track: { track_id: trS.track_id }, corners: snapped, ref_time: 0, insert: { item_id: WS.screen }, name: "SR3", expect });
       const selfCode = r.code ?? r.error;
       check("ae_screen_replace (an insert that is the target comp is refused: a comp cannot contain itself)", r.ok === false && selfCode !== "ask_first_draft" && /cannot contain itself/.test(String(r.message)), `${standInNote(r)}code ${selfCode}; ${why(r).slice(0, 120)}`);

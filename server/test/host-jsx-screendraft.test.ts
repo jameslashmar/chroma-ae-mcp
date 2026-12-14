@@ -4,7 +4,10 @@
  * through the comp-space chain and the remove. What the simulation cannot do is evaluate After Effects expressions, so the
  * outline's expression is checked as text (it is run for real only in After Effects: see qa/LIVE-CHECKLIST.md).
  */
-import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { FakeProject, GUARD, loadHost } from "./support/fake-ae.js";
 
 function scene() {
@@ -171,5 +174,99 @@ describe("screendraftRemove", () => {
     expect(undo.begun - before).toBe(1);
     expect(r.removed.map((x: any) => x.role).sort()).toEqual(["LL", "LR", "UL", "UR", "outline"]);
     expect(comp.stack.map((x: any) => x.name).sort()).toEqual(["Plate", "Screen draft UL"].sort());
+  });
+});
+
+describe("snapshotFrame with hide_draft", () => {
+  const OUT = path.join(os.tmpdir(), `chroma-draft-hide-${process.pid}.png`);
+  afterEach(() => fs.rmSync(OUT, { force: true }));
+
+  /** A comp whose saveFrameToPng records which draft layers were enabled while it ran, and writes the file. */
+  function renderScene() {
+    const s = scene();
+    s.A.screendraftCreate({ comp_id: s.comp.id, corners: CORNERS, time: 0, expect: GUARD });
+    const seen: Array<Record<string, boolean>> = [];
+    const stub = (comp: any) => (_t: number, file: any) => {
+      const states: Record<string, boolean> = {};
+      for (const l of comp.stack) if (String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft")) states[l.name] = l.enabled;
+      seen.push(states);
+      fs.writeFileSync(file.fsName, "png");
+    };
+    s.comp.saveFrameToPng = stub(s.comp);
+    const draftLayers = () => s.comp.stack.filter((l: any) => String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft"));
+    return { ...s, seen, draftLayers, stub };
+  }
+  const snap = (A: any, compId: number, extra: Record<string, unknown> = {}) => plain(A.snapshotFrame({ comp_id: compId, time: 0, scale: 0.5, output_path: OUT, ...extra }));
+
+  it("renders with all five draft layers off and puts them back on, in one undo group", () => {
+    const { comp, A, undo, seen, draftLayers } = renderScene();
+    const begun = undo.begun;
+    const r = snap(A, comp.id, { hide_draft: true });
+    expect(seen).toHaveLength(1);
+    expect(Object.keys(seen[0]).sort()).toEqual(["Screen draft LL", "Screen draft LR", "Screen draft UL", "Screen draft UR", "Screen draft outline"]);
+    expect(Object.values(seen[0]).every((on) => on === false)).toBe(true);
+    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
+    expect(r.draft_hidden).toEqual({ hidden: 5, failed: 0 });
+    // One undo entry that opens and closes inside this call, net no change.
+    expect(undo.begun - begun).toBe(1);
+    expect(undo.ended).toBe(undo.begun);
+  });
+
+  it("leaves the draft in the frame without hide_draft (a frame for the user to see), and touches no undo group", () => {
+    const { comp, A, undo, seen } = renderScene();
+    const begun = undo.begun;
+    const r = snap(A, comp.id);
+    expect(Object.values(seen[0]).every((on) => on === true)).toBe(true);
+    expect(r.draft_hidden).toBeUndefined();
+    expect(undo.begun).toBe(begun);
+  });
+
+  it("gives every layer back its own state: one that was off stays off, a locked one is locked again", () => {
+    const { comp, A, seen, draftLayers } = renderScene();
+    const [a, b] = draftLayers();
+    a.enabled = false;
+    b.locked = true;
+    const r = snap(A, comp.id, { hide_draft: true });
+    expect(Object.values(seen[0]).every((on) => on === false)).toBe(true);
+    expect(a.enabled).toBe(false);
+    expect(b.enabled).toBe(true);
+    expect(b.locked).toBe(true);
+    expect(r.draft_hidden.hidden).toBe(4);
+    expect(draftLayers().filter((l: any) => l.locked)).toHaveLength(1);
+  });
+
+  it("puts the draft back when the render throws", () => {
+    const { comp, A, draftLayers, undo } = renderScene();
+    comp.saveFrameToPng = () => {
+      throw new Error("render failed");
+    };
+    expect(() => snap(A, comp.id, { hide_draft: true })).toThrow(/render failed/);
+    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
+    expect(undo.ended).toBe(undo.begun);
+  });
+
+  it("hides a draft inside a nested comp too, and touches nothing when there is no draft", () => {
+    const { project, comp, A, undo } = scene();
+    const inner = project.addComp("Inner", 480, 270, 4);
+    const innerHost = A;
+    innerHost.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
+    comp.layers.add(inner);
+    const states: boolean[] = [];
+    comp.saveFrameToPng = (_t: number, file: any) => {
+      for (const l of inner.stack) if (String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft")) states.push(l.enabled);
+      fs.writeFileSync(file.fsName, "png");
+    };
+    snap(A, comp.id, { hide_draft: true });
+    expect(states).toHaveLength(5);
+    expect(states.every((on) => on === false)).toBe(true);
+    expect(inner.stack.every((l: any) => l.enabled === true)).toBe(true);
+    // No draft anywhere: no undo group, no wait.
+    const clean = scene();
+    clean.comp.saveFrameToPng = (_t: number, file: any) => fs.writeFileSync(file.fsName, "png");
+    const begun = clean.undo.begun;
+    const r = snap(clean.A, clean.comp.id, { hide_draft: true });
+    expect(clean.undo.begun).toBe(begun);
+    expect(r.draft_hidden).toBeUndefined();
+    expect(undo.ended).toBe(undo.begun);
   });
 });

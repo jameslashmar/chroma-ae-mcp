@@ -1820,9 +1820,9 @@ export function toDisplay(points: Vec2[], par: number): Vec2[] {
   return points.map((p) => [p[0] * par, p[1]] as Vec2);
 }
 
-/** Renders one frame of a comp, decodes it and deletes the file. */
-export async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string): Promise<{ image: PNG; time: number }> {
-  const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index, framesDir, toolName });
+/** Renders one frame of a comp, decodes it and deletes the file. The screen draft is switched off for the render unless showDraft (a frame made for the user to see). */
+export async function renderFrame(ctx: ToolContext, opId: string, compId: number, time: number, index: number, framesDir: string, toolName: string, showDraft = false): Promise<{ image: PNG; time: number }> {
+  const s = await captureCompFrame({ ctx, opId, compId, time, frameIndex: index, framesDir, toolName, showDraft });
   try {
     return { image: decodePngFile(s.path), time: s.time };
   } finally {
@@ -4237,7 +4237,9 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
   const given = [args.allow_corner_offset ? "corners" : null, args.allow_unverified_corners ? "unverified_corners" : null, args.allow_weak_track ? "weak_track" : null, args.picture_check === "off" ? "picture_check" : null].filter((v): v is string => v !== null);
   const acceptedAll = [...new Set([...given, ...acceptedChecks])];
   if (acceptedAll.length > 0) final.accepted = acceptedEcho(acceptedAll, loose);
-  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint));
+  // A failed picture leaves the draft where it is: say so in the sentence the user reads, not only in draft.why.
+  const draftKept = fromDraft && picture.verdict !== "pass" && picture.verdict !== "warn" ? " The screen draft is still in the comp (five layers) so the corners can be seated again." : "";
+  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint) + draftKept);
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
