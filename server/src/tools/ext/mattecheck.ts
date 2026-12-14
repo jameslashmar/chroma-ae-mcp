@@ -10,16 +10,35 @@
  */
 
 import * as fs from "node:fs";
+import * as path from "node:path";
+import { PNG } from "pngjs";
 import { z } from "zod";
 import { buildJsxCall } from "../../jsx.js";
+import { overallVerdict, pictureFirst, withPicture, type PictureBlock, type PictureCheck } from "../../picture-verdict.js";
+import { attachImages, proofImagePart, type ImagePart } from "../../proof-image.js";
 import { defaultFramesDir } from "../render.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { autoCheckpoint, verifyTargetGuard } from "../mutate.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
+import { edgeAlignment, lumaOfRgba, type EdgeMark, type EdgeResult } from "./matte-edge.js";
 import { withIsolatedPlate } from "./planar.js";
+import { drawLabel, encodePng, fillRect, writeScaledCopy } from "./png-utils.js";
 import { queued } from "./track.js";
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+
+/**
+ * Times checked when `samples` is not given. Each sample renders three matte frames (for chatter) and, for the edge
+ * check, one picture frame: 8 samples are 32 renders, about a minute at 1 to 2 s a frame. That is twice the old 4
+ * and spreads over a layer's whole in/out densely enough to catch a matte that drifts between samples.
+ */
+export const DEFAULT_SAMPLES = 8;
+/** The most samples one call checks. */
+export const MAX_SAMPLES = 12;
+/** Seconds of rendering after which no new sample is started. What was done is judged and the verdict is not_verified. */
+export const DEFAULT_MAX_SECONDS = 90;
+/** The clock the budget reads; a test replaces it. */
+export const matteDeps = { now: (): number => Date.now() };
 const SOLID = 0.95;
 const CLEAR = 0.05;
 
@@ -179,11 +198,14 @@ export const AeMatteCheckSchema = z.object({
   comp_id: z.number().int(),
   layer: LayerSelectorSchema.optional().describe("The layer whose alpha is the matte (a keyed plate, a roto, a precomp with a track matte). It is rendered alone in a temporary copy of the comp (removed in the same call; needs `expect`). Default: the comp's own alpha (e.g. a keyed-subject precomp)."),
   with_layers: z.array(LayerSelectorSchema).max(20).optional().describe("Layers to keep on with `layer` in the copy: its track matte layer, a garbage matte, a holdout."),
-  start: z.number().min(0).optional().describe("First time, seconds. Default the work area start."),
-  end: z.number().min(0).optional().describe("Last time, seconds. Default the work area end."),
-  samples: z.number().int().min(1).max(10).default(4).describe("Times checked, spread over the range; each renders three consecutive frames (for chatter). Default 4."),
+  start: z.number().min(0).optional().describe("First time, seconds. Default the layer's in point with `layer`, else the work area start."),
+  end: z.number().min(0).optional().describe("Last time, seconds. Default the layer's out point with `layer`, else the work area end."),
+  samples: z.number().int().min(1).max(MAX_SAMPLES).default(DEFAULT_SAMPLES).describe("Times checked, spread over the range; each renders three consecutive frames (for chatter) and, for the edge check, one picture frame. Default 8."),
+  edge: z.enum(["auto", "off"]).default("auto").describe("auto: also check that the matte's outline (the 50% alpha contour) sits on an edge of the picture, on every sampled frame. off: alpha only, as before."),
+  plate: LayerSelectorSchema.optional().describe("The layer that shows the picture the matte has to follow (the footage under a roto, the original plate under a key). It is rendered alone in a temporary copy of the comp. Default with `layer`: every other enabled layer of the comp, without `layer` and `with_layers`. Without `layer` and without `plate` the edge check is not_measurable. Needs `expect`."),
+  max_seconds: z.number().min(5).max(600).default(DEFAULT_MAX_SECONDS).describe("Rendering budget in seconds. No new sample is started after it; the frames done are judged and the picture verdict is not_verified. Default 90."),
   min_hole_px: z.number().int().min(1).max(100000).default(4).describe("Holes and garbage pieces smaller than this are ignored (noise). Default 4 px."),
-  expect: ExpectSchema.optional().describe("Needed with `layer` (the temporary copy is a write)."),
+  expect: ExpectSchema.optional().describe("Needed with `layer` or `plate` (the temporary copy is a write)."),
 });
 type Args = z.infer<typeof AeMatteCheckSchema>;
 
@@ -201,38 +223,86 @@ export const matteCheckTools: ToolDefinition<any>[] = [
       "how wide the soft edge is (px), and edge chatter (the share of edge pixels whose alpha flips up and down over three consecutive frames: smooth motion never does that). " +
       "Give `layer` to check one layer's alpha (rendered alone in a temporary copy of the comp, removed in the same call; keep its track matte with `with_layers`; needs `expect`), or leave it out to check the comp's own alpha (a keyed-subject precomp). " +
       "Some holes are real (the gap between an arm and a body): the result says where they are, so look before filling them. Pairs with ae_key_greenscreen, which reports holes and spill for its own key. " +
+      "The range defaults to the layer's in and out point (the work area without `layer`) and 8 samples, within a rendering budget (`max_seconds`, default 90; a budget cut is not_verified). " +
+      "The edge check (`edge`, on by default) looks at whether the matte's outline (the 50% alpha contour, also for a soft or feathered matte) sits on an edge of the PICTURE: along the outline it compares the picture's gradient with the gradient up to 12 px to either side, on every sampled frame. The picture is `plate` rendered alone, or with `layer` every other enabled layer (a roto layer over its footage); give `plate` when the matte layer is the footage itself. An outline that mostly sits where the picture has no edge is a warn or fail in `picture` (with a proof image of the worst frame: green outline points on an edge, red off it); flat colour or graphics near the outline is not_measurable. A matte check writes nothing, so `ok` stays true when the check ran: the verdict is in `picture.verdict`, and not_verified or fail also show in `verdict` and `findings`. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeMatteCheckSchema,
     handler: async (args: Args, ctx: ToolContext) => {
       if (args.layer && !args.expect) return { ok: false, error: "bad_args", message: "`layer` renders a temporary copy of the comp, a write: give `expect` (project_path from ae_status)." };
+      if (args.plate && !args.expect) return { ok: false, error: "bad_args", message: "`plate` renders a temporary copy of the comp, a write: give `expect` (project_path from ae_status)." };
       const opId = ctx.bridge.newOpId();
       const framesDir = defaultFramesDir();
       fs.mkdirSync(framesDir, { recursive: true });
       const toolName = "ae_matte_check";
       const label = `${toolName}(${args.comp_id})`;
+      type CompLayer = { index: number; id: number; name: string; inPoint?: number | string; outPoint?: number | string; enabled?: boolean };
       return queued(ctx, label, opId, async () => {
-        const comp = (await ctx.bridge.evalRaw<{ width: number | string; height: number | string; fps: number | string; workAreaStart: number | string; workAreaDuration: number | string; duration: number | string; layers?: Array<{ index: number; id: number; name: string }> }>({ id: `${opId}_comp`, script: buildJsxCall("getComp", { comp_id: args.comp_id }), label: `${label} getComp`, mutates: false, toolName })).result;
+        const comp = (await ctx.bridge.evalRaw<{ width: number | string; height: number | string; fps: number | string; workAreaStart: number | string; workAreaDuration: number | string; duration: number | string; layers?: CompLayer[] }>({ id: `${opId}_comp`, script: buildJsxCall("getComp", { comp_id: args.comp_id }), label: `${label} getComp`, mutates: false, toolName })).result;
         const fps = Number(comp.fps) > 0 ? Number(comp.fps) : 25;
         const fd = 1 / fps;
-        const start = args.start ?? Number(comp.workAreaStart);
-        const end = Math.max(start, (args.end ?? Number(comp.workAreaStart) + Number(comp.workAreaDuration) - fd) - 2 * fd);
+        const compLayers = comp.layers ?? [];
+        const matteSel = args.layer ? [args.layer, ...(args.with_layers ?? [])] : [];
+        const request = [...matteSel, ...(args.plate ? [args.plate] : [])];
+        let show: Array<{ index: number; id: number }> | null = null;
+        let plateShow: Array<{ index: number; id: number }> | null = null;
+        let checkpoint: unknown = null;
+        let layerIn: number | undefined;
+        let layerOut: number | undefined;
+        if (request.length > 0) {
+          const planar = (await ctx.bridge.evalRaw<{ layers: Array<{ index: number; id: number; name: string }> }>({ id: `${opId}_layers`, script: buildJsxCall("planarComp", { comp_id: args.comp_id, layers: request }), label: `${label} layers`, mutates: false, toolName })).result;
+          const pick = (sel: { id?: number; index?: number; name?: string }) => planar.layers.find((l) => (sel.id !== undefined ? l.id === sel.id : sel.index !== undefined ? l.index === sel.index : l.name === sel.name));
+          const wanted = request.map(pick);
+          if (wanted.some((l) => !l)) return { ok: false, error: "not_found", message: "A layer in `layer`, `with_layers` or `plate` was not found." };
+          const picked = wanted.map((l) => ({ index: l!.index, id: l!.id }));
+          if (args.layer) show = picked.slice(0, matteSel.length);
+          if (args.plate) plateShow = [picked[picked.length - 1]];
+          const main = args.layer ? compLayers.find((l) => l.id === picked[0].id) : undefined;
+          if (main && Number.isFinite(Number(main.inPoint)) && Number.isFinite(Number(main.outPoint))) {
+            layerIn = Number(main.inPoint);
+            layerOut = Number(main.outPoint);
+          }
+          {
+            const guard = await verifyTargetGuard(ctx, { project_path: args.expect!.project_path, comp_id: args.expect!.comp_id ?? args.comp_id }, opId);
+            checkpoint = await autoCheckpoint(ctx, guard, toolName);
+          }
+        }
+        // The default range is the layer's own in and out (the matte only exists there), else the work area as before.
+        const workStart = Number(comp.workAreaStart);
+        const workEnd = workStart + Number(comp.workAreaDuration);
+        const start = Math.max(0, args.start ?? layerIn ?? workStart);
+        const end = Math.max(start, (args.end ?? (layerOut ?? workEnd) - fd) - 2 * fd);
         const times: number[] = [];
         for (let i = 0; i < args.samples; i++) times.push(args.samples === 1 ? start : start + ((end - start) * i) / (args.samples - 1));
-        let show: Array<{ index: number; id: number }> | null = null;
-        let checkpoint: unknown = null;
-        if (args.layer) {
-          const planar = (await ctx.bridge.evalRaw<{ layers: Array<{ index: number; id: number; name: string }> }>({ id: `${opId}_layers`, script: buildJsxCall("planarComp", { comp_id: args.comp_id, layers: [args.layer, ...(args.with_layers ?? [])] }), label: `${label} layers`, mutates: false, toolName })).result;
-          const pick = (sel: { id?: number; index?: number; name?: string }) => planar.layers.find((l) => (sel.id !== undefined ? l.id === sel.id : sel.index !== undefined ? l.index === sel.index : l.name === sel.name));
-          const wanted = [args.layer, ...(args.with_layers ?? [])].map(pick);
-          if (wanted.some((l) => !l)) return { ok: false, error: "not_found", message: "A layer in `layer` or `with_layers` was not found." };
-          show = wanted.map((l) => ({ index: l!.index, id: l!.id }));
-          const guard = await verifyTargetGuard(ctx, { project_path: args.expect!.project_path, comp_id: args.expect!.comp_id ?? args.comp_id }, opId);
-          checkpoint = await autoCheckpoint(ctx, guard, toolName);
+
+        // What the edge check compares the outline with: the plate, or every other enabled layer.
+        let edgeNote: string | null = null;
+        let pictureShow: Array<{ index: number; id: number }> | null = plateShow;
+        if (args.edge === "off") {
+          pictureShow = null;
+        } else if (!pictureShow) {
+          if (args.layer) {
+            const matteIds = new Set(show!.map((l) => l.id));
+            const others = compLayers.filter((l) => !matteIds.has(l.id) && l.enabled !== false).map((l) => ({ index: l.index, id: l.id }));
+            if (others.length > 0) pictureShow = others;
+            else edgeNote = "No other enabled layer shows the picture the matte has to follow: give `plate`.";
+          } else {
+            edgeNote = "Without `layer` the comp's own alpha is the matte, so the picture to compare its outline with has to be named: give `plate` (and `expect`).";
+          }
         }
-        const run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show, expect: args.expect ?? { project_path: "" }, toolName }, async (renderId) => {
-          const rows: Array<{ time: number; frame: MatteFrame; chatter: number }> = [];
+        const wantEdge = args.edge !== "off";
+
+        type Row = { time: number; frame: MatteFrame; chatter: number; edge: EdgeResult | null };
+        const holder: { worst: { time: number; edge: EdgeResult; png: { width: number; height: number; data: Buffer | Uint8Array } } | null } = { worst: null };
+        const started = matteDeps.now();
+        let cut = false;
+        const sampleAll = async (renderId: number, pictureId: number | null): Promise<Row[]> => {
+          const rows: Row[] = [];
           let fi = 0;
           for (const t of times) {
+            if (rows.length > 0 && (matteDeps.now() - started) / 1000 > args.max_seconds) {
+              cut = true;
+              break;
+            }
             const triple: Float32Array[] = [];
             let w = 0;
             let h = 0;
@@ -244,10 +314,28 @@ export const matteCheckTools: ToolDefinition<any>[] = [
               h = img.height;
               triple.push(alphaOf(img));
             }
-            rows.push({ time: t + fd, frame: analyseMatte(triple[1], w, h), chatter: edgeChatter(triple[0], triple[1], triple[2]) });
+            let edge: EdgeResult | null = null;
+            if (pictureId !== null) {
+              const snap = await captureCompFrame({ ctx, opId, compId: pictureId, time: t + fd, frameIndex: fi++, framesDir, toolName });
+              const pic = decodePngFile(snap.path);
+              fs.rmSync(snap.path, { force: true });
+              if (pic.width === w && pic.height === h) {
+                edge = edgeAlignment(triple[1], { width: w, height: h, luma: lumaOfRgba(pic.data, w, h) });
+                if (edge.verdict !== "not_measurable" && (holder.worst === null || (edge.share ?? 1) < (holder.worst.edge.share ?? 1))) holder.worst = { time: t + fd, edge, png: pic };
+              } else {
+                edgeNote = `The picture frame is ${pic.width} x ${pic.height} and the matte frame ${w} x ${h}: they cannot be compared.`;
+              }
+            }
+            rows.push({ time: t + fd, frame: analyseMatte(triple[1], w, h), chatter: edgeChatter(triple[0], triple[1], triple[2]), edge });
           }
           return rows;
-        });
+        };
+        const withPictureComp = async (renderId: number): Promise<Row[]> => {
+          if (!wantEdge || !pictureShow) return sampleAll(renderId, null);
+          const inner = await withIsolatedPlate(ctx, `${opId}p`, { compId: args.comp_id, showLayers: pictureShow, expect: args.expect ?? { project_path: "" }, toolName }, (pictureId) => sampleAll(renderId, pictureId));
+          return inner.value;
+        };
+        const run = await withIsolatedPlate(ctx, opId, { compId: args.comp_id, showLayers: show, expect: args.expect ?? { project_path: "" }, toolName }, withPictureComp);
         const rows = run.value;
         const minPx = args.min_hole_px;
         const keep = (list: Array<{ px: number; at: [number, number] }>) => list.filter((p) => p.px >= minPx);
@@ -262,6 +350,7 @@ export const matteCheckTools: ToolDefinition<any>[] = [
           veil_px: r.frame.veil_px,
           edge_width_px: r.frame.edge_width_px,
           edge_chatter: r3(r.chatter),
+          ...(r.edge ? { edge_on_picture_edge: r.edge.share === null ? null : r3(r.edge.share), edge_judged_points: r.edge.judged, edge_verdict: r.edge.verdict } : {}),
         }));
         const maxOf = (f: (x: (typeof frames)[number]) => number) => Math.max(...frames.map(f));
         const findings: string[] = [];
@@ -271,16 +360,90 @@ export const matteCheckTools: ToolDefinition<any>[] = [
         if (maxOf((f) => f.garbage.length) > 0) findings.push(`Garbage outside the subject (up to ${maxOf((f) => f.garbage.length)} pieces): a garbage matte (ae_garbage_matte) or clip black.`);
         if (maxOf((f) => f.veil_px) > 50) findings.push(`A faint veil away from the subject (up to ${maxOf((f) => f.veil_px)} px of alpha 0.02-0.5): clip black.`);
         if (maxOf((f) => f.edge_chatter) > 0.05) findings.push(`The edge chatters (up to ${Math.round(maxOf((f) => f.edge_chatter) * 100)}% of edge pixels flip between frames): soften or blur the matte over time, or stabilise the key settings.`);
-        return {
+
+        // The edge check, as one picture block.
+        let picture: PictureBlock | undefined;
+        let image: ImagePart | null = null;
+        if (wantEdge) {
+          const checks: PictureCheck[] = [];
+          const measured = rows.filter((r) => r.edge && r.edge.verdict !== "not_measurable");
+          if (edgeNote) {
+            checks.push({ check: "edge", verdict: "not_verified", not_measurable: true, summary: edgeNote });
+          } else if (measured.length === 0) {
+            checks.push({
+              check: "edge",
+              verdict: "not_verified",
+              not_measurable: true,
+              summary: "The picture has no usable edge near the matte's outline on any sampled frame (flat colour or graphics, or too little outline): there is nothing to compare, so the outline's position was not checked.",
+            });
+          } else {
+            const bad = measured.filter((r) => r.edge!.verdict === "fail");
+            const weak = measured.filter((r) => r.edge!.verdict === "warn");
+            const worstRow = measured.reduce((a, b) => ((b.edge!.share ?? 1) < (a.edge!.share ?? 1) ? b : a));
+            const pct = (r: Row) => Math.round((r.edge!.share ?? 0) * 100);
+            const verdict = bad.length > 0 ? ("fail" as const) : weak.length > 0 ? ("warn" as const) : ("pass" as const);
+            const summary =
+              verdict === "pass"
+                ? `The matte's outline sits on an edge of the picture on all ${measured.length} measurable frames (worst ${pct(worstRow)}% of the outline, at ${r3(worstRow.time)}s).`
+                : `The matte's outline is mostly not on an edge of the picture on ${bad.length + weak.length} of ${measured.length} measurable frames (worst ${pct(worstRow)}% on an edge at ${r3(worstRow.time)}s): it looks shifted, or the matte is not following the picture.`;
+            checks.push({ check: "edge", verdict, summary, ...(verdict === "pass" ? {} : { worst_times: [...bad, ...weak].slice(0, 5).map((r) => r3(r.time)) }) });
+            if (verdict !== "pass") findings.push(`${summary} See the proof image: red marks are outline points off the picture's edge.`);
+          }
+          if (cut) checks.push({ check: "budget", verdict: "not_verified", summary: `Only ${rows.length} of ${times.length} samples were rendered before the ${args.max_seconds} s budget ran out; the rest of the range was not checked.` });
+          let proofPath: string | undefined;
+          const worst = holder.worst;
+          if (worst) {
+            try {
+              proofPath = path.join(framesDir, `matte_edge_proof_c${args.comp_id}_${Date.now()}.png`);
+              fs.writeFileSync(proofPath, encodePng(drawEdgeProof(worst.png, worst.edge.marks, `${r3(worst.time)}s: ${Math.round((worst.edge.share ?? 0) * 100)}% of the outline on an edge (green on, red off)`)));
+              image = proofImagePart(proofPath);
+              if (!image) image = proofImagePart(writeScaledCopy(proofPath, proofPath.replace(/\.png$/i, "_small.png"), { maxSize: 640 }).path);
+            } catch {
+              proofPath = undefined;
+            }
+          }
+          picture = { verdict: overallVerdict(checks), checks, range: [r3(times[0] + fd), r3(rows[rows.length - 1].time)], frames_checked: rows.length, ...(proofPath ? { proof_path: proofPath } : {}) };
+        }
+        const result: Record<string, unknown> = {
           ok: true,
           verdict: findings.length ? "needs work" : "clean",
+          range_checked: { start: r3(start), end: r3(end + 2 * fd), default_from: args.start === undefined && args.end === undefined ? (layerIn !== undefined ? "layer in and out" : "work area") : "given" },
           frames,
           edge_width_px: { min: Math.min(...frames.map((f) => f.edge_width_px)), max: maxOf((f) => f.edge_width_px) },
           findings,
           ...(run.temp ? { temp_comp: { copy_removed: run.temp.removed, ...(run.temp.error ? { error: run.temp.error } : {}) }, checkpoint } : {}),
-          notes: ["Measured on the 8-bit alpha AE renders. Holes are see-through pieces the subject surrounds; garbage is separate solid pieces; both ignore pieces under min_hole_px."],
+          notes: [
+            "Measured on the 8-bit alpha AE renders. Holes are see-through pieces the subject surrounds; garbage is separate solid pieces; both ignore pieces under min_hole_px.",
+            "The edge check compares the 50% alpha contour with the picture's gradient (see picture); a matte check writes nothing, so `ok` stays true when the check ran and the verdict is in `picture`.",
+          ],
         };
+        if (!picture) return result;
+        const report = reportForEdge(picture);
+        // pass and warn go through withPicture. A fail or not_verified on a read-only check is not a failed write: no code, no `applied`.
+        const final = picture.verdict === "pass" || picture.verdict === "warn" ? withPicture(result, picture, report) : pictureFirst({ ...result, ok: true, picture, report_to_user: report });
+        return attachImages(final, image ? [image] : []);
       });
     },
   },
 ];
+
+function reportForEdge(picture: PictureBlock): string {
+  const c = picture.checks.find((x) => x.verdict === "fail") ?? picture.checks.find((x) => x.verdict === "not_verified" && x.not_measurable !== true) ?? picture.checks.find((x) => x.verdict === "warn") ?? picture.checks[0];
+  if (picture.verdict === "pass") return `The matte check ran: ${c.summary}`;
+  if (picture.verdict === "warn") return `The matte check ran, with a note: ${c.summary}`;
+  if (picture.verdict === "fail") return `The matte's outline does not follow the picture: ${c.summary}`;
+  return `The matte's outline was not verified against the picture: ${c.summary}`;
+}
+
+/** The picture of the worst frame with the matte's outline drawn on it: green where it sits on an edge, red where it does not. */
+function drawEdgeProof(src: { width: number; height: number; data: Buffer | Uint8Array }, marks: EdgeMark[], text: string) {
+  const png = new PNG({ width: src.width, height: src.height });
+  Buffer.from(src.data).copy(png.data);
+  for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255;
+  for (const m of marks) {
+    if (m.hit === null) continue;
+    fillRect(png, m.x - 1, m.y - 1, 2, 2, m.hit ? [40, 220, 80, 255] : [255, 40, 40, 255]);
+  }
+  drawLabel(png, text, 4, 4, 1, [255, 255, 255, 255], [0, 0, 0, 200]);
+  return png;
+}
