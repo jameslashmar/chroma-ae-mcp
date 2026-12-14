@@ -1960,7 +1960,7 @@ export const AeScreenReplaceSchema = z
       .enum(["full", "quick", "off"])
       .default("full")
       .describe(
-        "How the picture is checked after the write. full (default): the corner check, the track gate and a patch check of the insert over its whole range on renders (slip along the track, leaks outside the screen, whether the insert shows at all, pops, gaps in the range; up to 120 s. The insert is a different picture in the screen, so a visible edge along its outline, grain, sharpness, flicker and drift are expected and are not checked). quick: the corner check and the track gate only, no patch check: the verdict is at most warn and a check says the patch check was skipped. off: no picture verdict (warn at most); only with user_instruction quoting the user."
+        "How the picture is checked after the write. full (default): the corner check, the track gate and a patch check of the insert over its whole range on renders (slip along the track, leaks outside the screen, whether the insert shows at all, pops, gaps in the range; up to 120 s. The insert is a different picture in the screen, so a visible edge along its outline, grain, sharpness, flicker and drift are expected and are not checked). quick: the corner check and the track gate only, no patch check: the verdict is warn at best, never pass, because the picture was not fully checked, and a check says the patch check was skipped. off: no picture verdict (warn at best, never pass); only with user_instruction quoting the user."
       ),
     user_instruction: z.string().max(2000).optional().describe("What the user said, quoted: required with allow_corner_offset, allow_weak_track and picture_check off. The result echoes it as accepted."),
     insert_start: z.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
@@ -3329,7 +3329,7 @@ export function cornersPictureCheck(
 /**
  * The picture block of a screen replacement: the checks made before the write (corners, track) and, in "full", what the
  * patch check of the insert found. The verdict is the worst of the counted checks and the patch verdict. quick: no patch
- * check, a warn check says so, the verdict is never better than warn. off: no verdict (warn at most), a check says it was
+ * check, a warn check says so, the verdict is never better than warn. off: no verdict (warn at best, never pass), a check says it was
  * switched off on the user's instruction.
  */
 export function mergePicture(o: { checks: PictureCheck[]; patch: PictureBlock | null; mode: "full" | "quick" | "off"; instruction?: string }): PictureBlock {

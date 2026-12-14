@@ -459,7 +459,7 @@ describe("mergePicture", () => {
     expect(mergePicture({ checks: [chk("corners", "not_verified")], patch: null, mode: "quick" }).verdict).toBe("not_verified");
     expect(mergePicture({ checks: [chk("corners", "not_verified", { not_measurable: true })], patch: null, mode: "quick" }).verdict).toBe("warn");
   });
-  it("off: warn at most, with a check that quotes the user", () => {
+  it("off: warn at best, never pass, with a check that quotes the user", () => {
     const o = mergePicture({ checks: [chk("corners", "not_verified")], patch: null, mode: "off", instruction: "skip it" });
     expect(o.verdict).toBe("warn");
     expect(o.checks[o.checks.length - 1].summary).toMatch(/switched off on the user's instruction \("skip it"\)/);
