@@ -96717,7 +96717,7 @@ function lockFor(platform, backend) {
 }
 function estimateSizes(lockSpec, models) {
   const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + MODELS[m].bytes, 0);
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes), 0);
   const parts = {
     uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
     python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
@@ -96733,7 +96733,7 @@ function estimateSizes(lockSpec, models) {
 function requiredFreeBytes(estimate) {
   return Math.max(MIN_FREE_BYTES, Math.ceil(estimate.disk_bytes * 1.25));
 }
-var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
+var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, SAM3_REPO, SAM3_PAGE_URL, SAM3_REVISION, SAM3_LICENSE, SAM3_APPROX_BYTES, SAM3_ACCESS_STEPS, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
 var init_manifest2 = __esm({
   "src/segment/manifest.ts"() {
     "use strict";
@@ -96849,6 +96849,12 @@ var init_manifest2 = __esm({
       )
     };
     MODEL_NAMES = Object.keys(MODELS);
+    SAM3_REPO = "facebook/sam3";
+    SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
+    SAM3_REVISION = null;
+    SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" };
+    SAM3_APPROX_BYTES = 345e7;
+    SAM3_ACCESS_STEPS = "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
     DEFAULT_MODEL = { cuda: "large", mps: "large", cpu: "large" };
     MIN_FREE_BYTES = 8e9;
     WIN_MAX_PATH_CHARS = 259;
@@ -97458,8 +97464,82 @@ function uvEnv(deps, layout) {
   if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
   return env;
 }
-function helperRunEnv(deps, layout, online) {
-  return { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+function helperRunEnv(deps, layout, online, login = false) {
+  const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
+  return env;
+}
+function hfTokenPath(deps) {
+  const p = pathApi(deps.platform);
+  const own2 = envGet(deps.env, "HF_TOKEN_PATH", deps.platform);
+  if (own2) return own2;
+  const home = envGet(deps.env, "HF_HOME", deps.platform);
+  return p.join(home || p.join(deps.homedir(), ".cache", "huggingface"), "token");
+}
+async function realHfAccess(deps, layout, helperScript) {
+  if (!helperScript || !deps.fs.existsSync(helperScript) || !deps.fs.existsSync(layout.venvPython)) return { checked: false, logged_in: null, access: null, note: "The runtime is not installed yet, so the Hugging Face login is checked just before SAM 3 is downloaded." };
+  try {
+    const r = await runProgram(deps, layout.venvPython, ["-I", "-u", helperScript, "hf_access"], { env: helperRunEnv(deps, layout, true, true), timeoutMs: 3e4 });
+    const j = lastJson(r.stdout);
+    if (!j || j.ok !== true) return { checked: false, logged_in: null, access: null, note: "The Hugging Face check did not answer." };
+    const b = (v) => typeof v === "boolean" ? v : null;
+    return { checked: true, logged_in: b(j.logged_in), access: b(j.access), ...typeof j.error === "string" ? { note: String(j.message ?? j.error).slice(0, 200) } : {} };
+  } catch (e) {
+    return { checked: false, logged_in: null, access: null, note: `The Hugging Face check failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+  }
+}
+async function sam3Refusal(deps, layout, helperScript, notes) {
+  const hf = await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript);
+  if (hf.note) notes.push(hf.note);
+  if (hf.checked && hf.logged_in === false) return { code: "hf_login_missing", message: HF_LOGIN_MESSAGE };
+  if (hf.checked && hf.access === false) return { code: "hf_access_missing", message: HF_ACCESS_MESSAGE };
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  if (!revision) return { code: "sam3_revision_unset", message: SAM3_REVISION_MESSAGE };
+  return null;
+}
+async function checkSam3(hfHome, fsx, platform, revision) {
+  const p = pathApi(platform);
+  const root = p.join(hfHome, "hub", `models--${SAM3_REPO.replace("/", "--")}`, "snapshots");
+  let revs = [];
+  if (revision) revs = [revision];
+  else {
+    try {
+      revs = await fsx.readdir(root);
+    } catch {
+      revs = [];
+    }
+  }
+  let best = { present: false, ok: false, revision, bytes: 0, problems: ["config.json missing"] };
+  for (const r of revs) {
+    const dir = p.join(root, r);
+    const problems = [];
+    let bytes = 0;
+    let present2 = false;
+    const size = async (f) => {
+      try {
+        return (await fsx.stat(p.join(dir, f))).size;
+      } catch {
+        return null;
+      }
+    };
+    for (const f of ["config.json", "model.safetensors"]) {
+      const sz = await size(f);
+      if (sz === null || sz === 0) problems.push(`${f} missing`);
+      else {
+        present2 = true;
+        bytes += sz;
+      }
+    }
+    for (const group of SAM3_ONE_OF) {
+      let any2 = false;
+      for (const f of group) if (await size(f) !== null) any2 = true;
+      if (!any2) problems.push(`one of ${group.join(", ")} missing`);
+    }
+    const c = { present: present2, ok: present2 && problems.length === 0, revision: r, bytes, problems };
+    if (c.ok) return c;
+    if (!best.present || c.present) best = c;
+  }
+  return best;
 }
 function snapshotDir(hfHome, spec, platform) {
   const p = pathApi(platform);
@@ -97624,15 +97704,28 @@ async function planInstall(root, helperScript, opts = {}) {
   plan2.gpus = probe.gpus;
   if (!choice.lock) return refuse2(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
   const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
-  const bad4 = models.filter((m) => !MODEL_NAMES.includes(m));
-  if (bad4.length) return refuse2(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}.`);
+  const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
+  if (bad4.length) return refuse2(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  const wantsSam3 = models.includes("sam3");
+  if (wantsSam3 && !models.some((m) => m !== "sam3")) {
+    models.unshift(DEFAULT_MODEL[choice.device]);
+    notes.push(`SAM 2.1 ${DEFAULT_MODEL[choice.device]} is installed with SAM 3: it is the fallback for machines and jobs SAM 3 cannot run, and the install's self-test runs on it.`);
+  }
   plan2.models = models;
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  if (wantsSam3) {
+    plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, approx_bytes: SAM3_APPROX_BYTES, steps: SAM3_ACCESS_STEPS };
+    const alreadyHere = (await checkSam3(layout.hfHome, deps.fs, deps.platform, deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION)).ok;
+    if (!alreadyHere) {
+      const why = await sam3Refusal(deps, layout, helperScript, notes);
+      if (why) return refuse2(plan2, why.code, why.message);
+    }
+  }
   const lockDir = lockDirOf(helperScript, opts, deps.platform);
   const lockPath = lockDir ? opts.lockDir ? path67.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
   plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
   plan2.sizes = estimateSizes(choice.lock, models);
   plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
   if (deps.platform === "win32") {
     const need = longPathNeed(layout, choice.lock);
     const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
@@ -97664,7 +97757,8 @@ async function planInstall(root, helperScript, opts = {}) {
   const s = plan2.sizes;
   const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
   plan2.ok = true;
-  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${models.join(", ")} weights) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.`;
+  const sam2 = models.filter((m) => m !== "sam3");
+  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${sam2.join(", ")} weights${wantsSam3 ? ` and SAM 3 (about ${gb2(SAM3_APPROX_BYTES)})` : ""}) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.` + (wantsSam3 ? ` SAM 3 is Meta's, under the ${SAM3_LICENSE.name} (${SAM3_LICENSE.url}), not Apache-2.0 like SAM 2.1: use and distribution are allowed under its own terms, with trade-control restrictions. Its weights are downloaded here under the person's own Hugging Face account and acceptance; this product never redistributes them.` : "");
   return plan2;
 }
 function rootKey(root, platform) {
@@ -97927,11 +98021,62 @@ async function discardWeights(ctx, spec) {
 `);
   }
 }
+async function stepSam3Weights(ctx, helperScript, before, total2) {
+  const { deps, layout } = ctx;
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  const have = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision);
+  if (have.ok && revision) {
+    ctx.log(`weights sam3: already in ${layout.hfHome} at ${revision}
+`);
+  } else {
+    const why = await sam3Refusal(deps, layout, helperScript, ctx.notes);
+    if (why || !revision) throw new InstallError(why?.code ?? "sam3_revision_unset", why?.message ?? SAM3_REVISION_MESSAGE, "weights");
+    stepProgress(ctx, "weights", before / total2, `Downloading SAM 3 (about ${(SAM3_APPROX_BYTES / 1e6).toFixed(0)} MB)`);
+    const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", "sam3", "--revision", revision], helperRunEnv(deps, layout, true, true), ctx.t.fetchMs, (line, stream) => {
+      if (stream !== "stdout" || !line.startsWith("{")) return;
+      try {
+        const j = JSON.parse(line);
+        if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
+          stepProgress(ctx, "weights", (before + SAM3_APPROX_BYTES * Math.min(j.done, j.total) / j.total) / total2);
+        }
+      } catch {
+      }
+    });
+    const final = lastJson(r.stdout);
+    if (final && final.ok === false) {
+      const code = String(final.error ?? "");
+      if (code === "hf_login_missing" || code === "hf_access_missing" || code === "sam3_revision_unset") {
+        throw new InstallError(code, code === "hf_login_missing" ? HF_LOGIN_MESSAGE : code === "hf_access_missing" ? HF_ACCESS_MESSAGE : SAM3_REVISION_MESSAGE, "weights");
+      }
+      throw new InstallError("fetch_failed", `fetch sam3: ${code} ${String(final.message ?? "")}`.trim(), "weights");
+    }
+    const problems = Array.isArray(final?.problems) ? final.problems.map(String) : [];
+    if (!final || final.verified !== true || problems.length > 0) {
+      await discardWeights(ctx, { repo: SAM3_REPO });
+      throw new InstallError("weights_mismatch", `SAM 3 at ${revision} could not be checked against Hugging Face's sizes and hashes: ${problems.join("; ") || "no verification came back"}`, "weights");
+    }
+  }
+  const check2 = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision);
+  if (!check2.ok) {
+    await discardWeights(ctx, { repo: SAM3_REPO });
+    throw new InstallError("weights_mismatch", `SAM 3 at ${revision} is not complete in ${layout.hfHome}: ${check2.problems.join("; ")}`, "weights");
+  }
+  await pinMainRef(layout, { repo: SAM3_REPO, revision }, deps);
+  ctx.state.sam3 = { repo: SAM3_REPO, revision, bytes: check2.bytes, verified_at: iso(deps.now()), ...ctx.state.sam3?.selftest ? { selftest: ctx.state.sam3.selftest } : {} };
+  await saveState2(ctx);
+  stepProgress(ctx, "weights", (before + SAM3_APPROX_BYTES) / total2, "SAM 3 checked");
+}
 async function stepWeights(ctx, helperScript, models) {
   const { deps, layout } = ctx;
-  const total2 = models.reduce((s, m) => s + MODELS[m].bytes, 0);
+  const bytesOf = (m) => m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes;
+  const total2 = models.reduce((s, m) => s + bytesOf(m), 0);
   let before = 0;
   for (const m of models) {
+    if (m === "sam3") {
+      await stepSam3Weights(ctx, helperScript, before, total2);
+      before += SAM3_APPROX_BYTES;
+      continue;
+    }
     const spec = MODELS[m];
     const existing = await deps.checkModel(layout.hfHome, m, true);
     if (!existing.ok) {
@@ -97990,6 +98135,26 @@ async function stepSelftest(ctx, helperScript, model2, device) {
   if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
   stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
   return res;
+}
+async function stepSam3Selftest(ctx, helperScript, device) {
+  const { deps, layout } = ctx;
+  if (!ctx.state.sam3) return;
+  stepProgress(ctx, "selftest", 0.5, `Self-test: SAM 3 on ${device}`);
+  let message = null;
+  let ok = false;
+  let iou = null;
+  try {
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const j = lastJson(r.stdout);
+    ok = j?.ok === true;
+    iou = typeof j?.iou === "number" ? j.iou : null;
+    if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
+  } catch (e) {
+    message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+  }
+  ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };
+  if (!ok) ctx.notes.push(`SAM 3 was downloaded but its self-test failed (${message}); ae_segment will not pick it on its own until a self-test passes. SAM 2.1 is unaffected.`);
+  await saveState2(ctx);
 }
 async function openLog(deps, layout) {
   await deps.fs.mkdir(layout.logs);
@@ -98063,9 +98228,16 @@ async function runInstall(root, helperScript, opts, deps, cancel, report2, start
   const prior = await readState2(layout.state, deps.fs);
   const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
   const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan2.lock.file;
+  const missingOf = async (list3) => {
+    const out = [];
+    for (const m of list3) {
+      const ok = m === "sam3" ? (await checkSam3(layout.hfHome, deps.fs, deps.platform, deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION)).ok : (await deps.checkModel(layout.hfHome, m, false)).ok;
+      if (!ok) out.push(m);
+    }
+    return out;
+  };
   if (addOnly && prior) {
-    const missing = [];
-    for (const m of plan2.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
+    const missing = await missingOf(plan2.models);
     if (missing.length === 0) {
       return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? void 0, backend: prior.backend ?? void 0, lock: prior.lock?.file, versions: prior.versions, models: plan2.models, selftest: prior.selftest });
     }
@@ -98129,11 +98301,11 @@ plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan
   try {
     if (addOnly) {
       if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-      const missing = [];
-      for (const m of plan2.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
+      const missing = await missingOf(plan2.models);
       await begin("weights");
       await stepWeights(ctx, helperScript, missing);
       await end("weights");
+      if (missing.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
       state.phase = "complete";
       state.status = "complete";
       await saveState2(ctx);
@@ -98175,8 +98347,10 @@ plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan
     await end("weights");
     if (stop = await stopHere("weights")) return stop;
     await begin("selftest");
-    const testModel = plan2.models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : plan2.models[0];
+    const sam2Models = plan2.models.filter((m) => m !== "sam3");
+    const testModel = sam2Models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : sam2Models[0];
     state.selftest = await stepSelftest(ctx, helperScript, testModel, plan2.device);
+    if (plan2.models.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
     await end("selftest");
     if (stop = await stopHere("selftest")) return stop;
     await begin("prune");
@@ -98263,6 +98437,22 @@ async function installStatus(root, helperScript, opts = {}) {
     const c = await deps.checkModel(layout.hfHome, m, false);
     models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
   }
+  const pinned = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  const s3 = await checkSam3(layout.hfHome, deps.fs, deps.platform, pinned);
+  const hf = opts.probe !== false && venvExists && !running2 ? await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript) : null;
+  const sam3 = {
+    repo: SAM3_REPO,
+    license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url },
+    page: SAM3_PAGE_URL,
+    present: s3.ok,
+    usable: s3.ok && state?.sam3?.selftest?.ok !== false,
+    bytes: s3.bytes,
+    revision: s3.ok ? s3.revision : null,
+    pinned_revision: pinned,
+    selftest: state?.sam3?.selftest ?? null,
+    hf,
+    steps: SAM3_ACCESS_STEPS
+  };
   const setting = opts.segmentPython || null;
   const python = setting ? { source: "setting", path: setting, exists: deps.fs.existsSync(setting) } : venvExists ? { source: "managed", path: layout.venvPython, exists: true } : { source: null, path: null, exists: false };
   const unsupported = unsupportedReason(deps.platform, deps.arch);
@@ -98277,6 +98467,7 @@ async function installStatus(root, helperScript, opts = {}) {
     backend: state?.backend ?? null,
     gpu: state?.gpu ?? null,
     models,
+    sam3,
     selftest: state?.selftest ?? null,
     last_error: state?.error ?? null,
     interrupted: !running2 && state?.phase === "running",
@@ -98338,7 +98529,7 @@ async function removeRuntime(root, opts = {}) {
   result.ok = true;
   return result;
 }
-var childProcess5, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, Limiter, WALK_CONCURRENCY, jobs;
+var childProcess5, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
 var init_install = __esm({
   "src/segment/install.ts"() {
     "use strict";
@@ -98476,6 +98667,10 @@ var init_install = __esm({
       "UV_SYSTEM_CERTS",
       "UV_HTTP_TIMEOUT"
     ];
+    HF_LOGIN_MESSAGE = "SAM 3 needs a Hugging Face login on this computer, and there is none. Tell the person to log in once with `hf auth login` in a terminal (Hugging Face's own tool asks for a token from huggingface.co/settings/tokens and keeps it itself). This tool never asks for, takes, prints or stores a token. Nothing was downloaded.";
+    HF_ACCESS_MESSAGE = `The Hugging Face account that is logged in has no access to ${SAM3_REPO} yet. The person requests access on the model page, ${SAM3_PAGE_URL} (it asks for contact details and agreement to the ${SAM3_LICENSE.name}), and Meta approves each request by hand, which can take time. Nothing was downloaded.`;
+    SAM3_REVISION_MESSAGE = `SAM 3 cannot be installed by this build: it does not pin the commit of ${SAM3_REPO} to download (reading that commit needs access to the gated repository, which the machine this build was made on does not have). Nothing was downloaded. SAM 2.1 still works.`;
+    SAM3_ONE_OF = [["tokenizer.json", "vocab.json"], ["processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"]];
     Limiter = class {
       constructor(max) {
         this.max = max;
@@ -98541,6 +98736,7 @@ function planView(plan2) {
     backend: plan2.backend,
     gpu: plan2.gpu,
     models: plan2.models,
+    ...plan2.sam3 ? { sam3: { license: plan2.sam3.license, model_page: plan2.sam3.page, about_gb: gb3(plan2.sam3.approx_bytes), steps_for_the_person: plan2.sam3.steps } } : {},
     lock: plan2.lock?.file ?? null,
     download_gb: gb3(s?.download_bytes),
     disk_gb: gb3(s?.disk_bytes),
@@ -98667,11 +98863,12 @@ function createSegmentSetupTools(options = {}) {
   async function status(args, ctx) {
     const w = where(ctx);
     const helper = helperPath();
-    const st = await api.installStatus(w.root, helper, { ...installOpts(), models: defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
+    const st = await api.installStatus(w.root, helper, { ...installOpts(), models: args.models ?? defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
     const rt = resolveRuntime({ settings: w.seg, settingsPath: w.settingsPath ?? void 0, settingsError: w.settingsError, dataDir: dataDirOf(ctx), helper });
     const plan2 = st.plan;
     const models = {};
     for (const [name, m] of Object.entries(st.models)) models[name] = { present: m.present, mb: mb(m.bytes) };
+    models.sam3 = { present: st.sam3.present, mb: mb(st.sam3.bytes) };
     const next = [];
     if (!st.supported) {
       next.push(`This machine cannot run the runtime: ${st.reason ?? "unsupported"} Do not offer the install; a roto layer of the user's own is the way (the ae-segmentation skill, section 8).`);
@@ -98694,6 +98891,12 @@ function createSegmentSetupTools(options = {}) {
       next.push(`An earlier install did not finish${st.last_error ? ` (${st.last_error.code} in ${st.last_error.step ?? "?"})` : st.interrupted ? " (it was interrupted)" : ""}: the next install starts clean and keeps the downloaded packages and the weights.`);
     }
     if (w.seg?.python && st.installed) next.push(`The segment.python setting is set: ae_segment runs ${w.seg.python}, not this install, until the user removes the setting.`);
+    if (st.supported && !st.sam3.present) {
+      const hf = st.sam3.hf;
+      if (hf?.checked && hf.logged_in === false) next.push(`SAM 3 is not installed, and there is no Hugging Face login on this computer: the person logs in with \`hf auth login\` in a terminal (this tool never asks for a token). ${st.sam3.steps}`);
+      else if (hf?.checked && hf.access === false) next.push(`SAM 3 is not installed: the logged-in Hugging Face account has no access to ${st.sam3.repo} yet. The person requests it on ${st.sam3.page}; Meta approves by hand, which can take time.`);
+      else next.push(`SAM 3 (text prompts: "the hand", "phone screen") is not installed; SAM 2.1 boxes and clicks work without it. It is optional: ${st.sam3.steps} Then ae_segment_setup { action: "install", models: ["sam3"] } with the user's yes (licence: ${st.sam3.license.name}, ${st.sam3.license.url}).`);
+    }
     if (w.settingsError) next.push(`settings.json could not be read (${w.settingsError}): the segment settings from before that edit apply. Tell the user; the file is theirs to fix.`);
     return {
       ok: true,
@@ -98713,6 +98916,16 @@ function createSegmentSetupTools(options = {}) {
       ...plan2 && plan2.gpus.length > 1 ? { gpus: plan2.gpus } : {},
       versions: st.versions,
       models,
+      sam3: {
+        installed: st.sam3.present,
+        usable: st.sam3.usable,
+        license: st.sam3.license,
+        model_page: st.sam3.page,
+        huggingface: st.sam3.hf ? { checked: st.sam3.hf.checked, logged_in: st.sam3.hf.logged_in, access: st.sam3.hf.access, ...st.sam3.hf.note ? { note: st.sam3.hf.note } : {} } : null,
+        pinned: st.sam3.pinned_revision !== null,
+        ...st.sam3.selftest ? { selftest: st.sam3.selftest } : {},
+        steps_for_the_person: st.sam3.steps
+      },
       selftest: st.selftest,
       disk_gb: gb3(st.disk_bytes),
       job: st.job ? progressView(st.job) : null,
@@ -98852,7 +99065,7 @@ function createSegmentSetupTools(options = {}) {
   return [
     {
       name: TOOL6,
-      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
+      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. `models: [\"sam3\"]` adds SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0; weights are downloaded under the person's own Hugging Face account and never redistributed). It needs a Hugging Face account with access to facebook/sam3 approved by Meta by hand, an NVIDIA GPU as far as is known, and a login (`hf auth login`) on this computer, which only the person can do: before downloading anything the install refuses with `hf_login_missing`, then `hf_access_missing` (the model page's URL and what to do), then `sam3_revision_unset` where this build does not pin the weights' commit yet. `status` shows the login and access (never the token) under `sam3`. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args, ctx) => {
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
@@ -98886,7 +99099,7 @@ var init_segment_setup = __esm({
     init_settings();
     init_common();
     TOOL6 = "ae_segment_setup";
-    SETUP_MODELS = ["tiny", "small", "base-plus", "large"];
+    SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"];
     AeSegmentSetupSchema = external_exports.object({
       action: external_exports.enum(["status", "install", "cancel", "remove"]).default("status").describe("status (default): what is installed and what an install would download. install, cancel, remove: see the tool's description."),
       user_confirmed: external_exports.literal(true).optional().describe(
@@ -98894,7 +99107,9 @@ var init_segment_setup = __esm({
       ),
       probe: external_exports.boolean().default(true).describe("status: check the GPU, the free space and the plan of an install (1-6 s). false answers from the files only, at once."),
       measure_disk: external_exports.boolean().default(false).describe("status: add up the folder's size on disk (a few seconds on a full install)."),
-      models: external_exports.array(external_exports.enum(SETUP_MODELS)).min(1).max(4).optional().describe("install: the SAM 2.1 weights to fetch. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched."),
+      models: external_exports.array(external_exports.enum(SETUP_MODELS)).min(1).max(5).optional().describe(
+        "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large) and/or sam3. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 (Meta's SAM 3, about 3.5 GB, the SAM License) needs a Hugging Face account with access approved by Meta, and a login on this computer: the person does both, and the install refuses with hf_login_missing or hf_access_missing, saying what to do, until they have. It is installed beside SAM 2.1 large, which stays the fallback."
+      ),
       device: external_exports.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
       reinstall: external_exports.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
       job_id: external_exports.string().min(1).max(100).optional().describe("install: wait for that install (from an earlier call) and report it."),

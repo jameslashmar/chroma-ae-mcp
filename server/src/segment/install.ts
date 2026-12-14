@@ -48,6 +48,12 @@ import {
   MODELS,
   MODEL_NAMES,
   PACKAGE_VERSIONS,
+  SAM3_ACCESS_STEPS,
+  SAM3_APPROX_BYTES,
+  SAM3_LICENSE,
+  SAM3_PAGE_URL,
+  SAM3_REPO,
+  SAM3_REVISION,
   PYTHON_VERSION,
   UV_ASSETS,
   UV_CACHE_ARCHIVE_PREFIX_CHARS,
@@ -65,6 +71,7 @@ import {
   type ModelName,
   type ModelSpec,
   type PlatformKey,
+  type SetupModelName,
   type SizeEstimate,
 } from "./manifest.js";
 import { helperDirs, helperEnv, managedPython } from "./paths.js";
@@ -98,6 +105,9 @@ export type InstallErrorCode =
   | "venv_failed"
   | "packages_failed"
   | "fetch_failed"
+  | "hf_login_missing"
+  | "hf_access_missing"
+  | "sam3_revision_unset"
   | "weights_mismatch"
   | "selftest_failed"
   | "timeout"
@@ -234,6 +244,10 @@ export interface InstallDeps {
   homedir: () => string;
   /** Checks a model's files in HF_HOME (default checkModel with this fs; sizes, and with hash the hashes). */
   checkModel: (hfHome: string, name: ModelName, hash: boolean) => Promise<ModelCheck>;
+  /** Asks the helper (python -I chroma_segment.py hf_access) about the Hugging Face login and access to facebook/sam3. Tests pass a stand-in. */
+  hfAccess?: (deps: InstallDeps, layout: RootLayout, helperScript: string | null) => Promise<HfAccess>;
+  /** The commit of facebook/sam3 to fetch; default SAM3_REVISION (tests set one). */
+  sam3Revision?: string | null;
 }
 
 export function defaultDeps(): InstallDeps {
@@ -1033,6 +1047,8 @@ export interface InstallState {
   lock: { file: string; sha256: string } | null;
   versions: Versions | null;
   models: Partial<Record<ModelName, { repo: string; revision: string; bytes: number; verified_at: string }>>;
+  /** SAM 3, when fetched: its snapshot, checked against the hub's sizes and hashes, and its own self-test. */
+  sam3?: { repo: string; revision: string; bytes: number; verified_at: string; selftest?: { ok: boolean; iou: number | null; message: string | null; at: string } };
   selftest: SelftestResult | null;
   steps: Partial<Record<StepName, StepRecord>>;
   error: { code: InstallErrorCode; step: StepName | null; message: string } | null;
@@ -1129,11 +1145,126 @@ export function uvEnv(deps: InstallDeps, layout: RootLayout): Record<string, str
  * The helper's environment for fetch and selftest: a clean base (baseEnv) plus the variables the worker gives it
  * (paths.ts helperEnv, the same folders), online only for fetch.
  */
-export function helperRunEnv(deps: InstallDeps, layout: RootLayout, online: boolean): Record<string, string> {
-  return { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+export function helperRunEnv(deps: InstallDeps, layout: RootLayout, online: boolean, login = false): Record<string, string> {
+  const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  // The person's Hugging Face login (for the gated SAM 3 repo): its file's path only, see hfTokenPath.
+  if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
+  return env;
+}
+
+// ---------- SAM 3: Hugging Face login and access ----------
+
+export interface HfAccess {
+  /** False when the helper could not be asked (no runtime yet): nothing is known. */
+  checked: boolean;
+  /** True, false, or null when Hugging Face could not be reached. Never the token, never the account's name. */
+  logged_in: boolean | null;
+  access: boolean | null;
+  note?: string;
+}
+
+/**
+ * Where the person's Hugging Face login lives: the file `hf auth login` writes (HF_TOKEN_PATH, else HF_HOME/token, else
+ * ~/.cache/huggingface/token). Only this PATH is handed to the helper, so Hugging Face's own library finds the login;
+ * the token itself is never read, copied or stored here. (A token in the HF_TOKEN variable is not passed on.)
+ */
+export function hfTokenPath(deps: InstallDeps): string {
+  const p = pathApi(deps.platform);
+  const own = envGet(deps.env, "HF_TOKEN_PATH", deps.platform);
+  if (own) return own;
+  const home = envGet(deps.env, "HF_HOME", deps.platform);
+  return p.join(home || p.join(deps.homedir(), ".cache", "huggingface"), "token");
+}
+
+async function realHfAccess(deps: InstallDeps, layout: RootLayout, helperScript: string | null): Promise<HfAccess> {
+  if (!helperScript || !deps.fs.existsSync(helperScript) || !deps.fs.existsSync(layout.venvPython)) return { checked: false, logged_in: null, access: null, note: "The runtime is not installed yet, so the Hugging Face login is checked just before SAM 3 is downloaded." };
+  try {
+    const r = await runProgram(deps, layout.venvPython, ["-I", "-u", helperScript, "hf_access"], { env: helperRunEnv(deps, layout, true, true), timeoutMs: 30_000 });
+    const j = lastJson(r.stdout);
+    if (!j || j.ok !== true) return { checked: false, logged_in: null, access: null, note: "The Hugging Face check did not answer." };
+    const b = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+    return { checked: true, logged_in: b(j.logged_in), access: b(j.access), ...(typeof j.error === "string" ? { note: String(j.message ?? j.error).slice(0, 200) } : {}) };
+  } catch (e) {
+    return { checked: false, logged_in: null, access: null, note: `The Hugging Face check failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+  }
+}
+
+export const HF_LOGIN_MESSAGE =
+  "SAM 3 needs a Hugging Face login on this computer, and there is none. Tell the person to log in once with `hf auth login` in a terminal (Hugging Face's own tool asks for a token from huggingface.co/settings/tokens and keeps it itself). This tool never asks for, takes, prints or stores a token. Nothing was downloaded.";
+export const HF_ACCESS_MESSAGE =
+  `The Hugging Face account that is logged in has no access to ${SAM3_REPO} yet. The person requests access on the model page, ${SAM3_PAGE_URL} (it asks for contact details and agreement to the ${SAM3_LICENSE.name}), and Meta approves each request by hand, which can take time. Nothing was downloaded.`;
+export const SAM3_REVISION_MESSAGE =
+  `SAM 3 cannot be installed by this build: it does not pin the commit of ${SAM3_REPO} to download (reading that commit needs access to the gated repository, which the machine this build was made on does not have). Nothing was downloaded. SAM 2.1 still works.`;
+
+/** The first reason SAM 3 cannot be fetched, in the order a person can act on them: login, access, then the build's own pin. */
+export async function sam3Refusal(deps: InstallDeps, layout: RootLayout, helperScript: string | null, notes: string[]): Promise<{ code: InstallErrorCode; message: string } | null> {
+  const hf = await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript);
+  if (hf.note) notes.push(hf.note);
+  if (hf.checked && hf.logged_in === false) return { code: "hf_login_missing", message: HF_LOGIN_MESSAGE };
+  if (hf.checked && hf.access === false) return { code: "hf_access_missing", message: HF_ACCESS_MESSAGE };
+  const revision = deps.sam3Revision !== undefined ? deps.sam3Revision : SAM3_REVISION;
+  if (!revision) return { code: "sam3_revision_unset", message: SAM3_REVISION_MESSAGE };
+  return null;
 }
 
 // ---------- weights ----------
+
+/** What a complete SAM 3 snapshot holds (the helper's rule): the config, the weights, one tokenizer file, one processor file. */
+const SAM3_ONE_OF = [["tokenizer.json", "vocab.json"], ["processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"]];
+
+export interface Sam3Check {
+  present: boolean;
+  ok: boolean;
+  revision: string | null;
+  bytes: number;
+  problems: string[];
+}
+
+/** Whether a complete SAM 3 snapshot is in HF_HOME: the pinned revision's folder, or, with none pinned, any complete one. */
+export async function checkSam3(hfHome: string, fsx: FsOps, platform: NodeJS.Platform, revision: string | null): Promise<Sam3Check> {
+  const p = pathApi(platform);
+  const root = p.join(hfHome, "hub", `models--${SAM3_REPO.replace("/", "--")}`, "snapshots");
+  let revs: string[] = [];
+  if (revision) revs = [revision];
+  else {
+    try {
+      revs = await fsx.readdir(root);
+    } catch {
+      revs = [];
+    }
+  }
+  let best: Sam3Check = { present: false, ok: false, revision: revision, bytes: 0, problems: ["config.json missing"] };
+  for (const r of revs) {
+    const dir = p.join(root, r);
+    const problems: string[] = [];
+    let bytes = 0;
+    let present = false;
+    const size = async (f: string): Promise<number | null> => {
+      try {
+        return (await fsx.stat(p.join(dir, f))).size;
+      } catch {
+        return null;
+      }
+    };
+    for (const f of ["config.json", "model.safetensors"]) {
+      const sz = await size(f);
+      if (sz === null || sz === 0) problems.push(`${f} missing`);
+      else {
+        present = true;
+        bytes += sz;
+      }
+    }
+    for (const group of SAM3_ONE_OF) {
+      let any = false;
+      for (const f of group) if ((await size(f)) !== null) any = true;
+      if (!any) problems.push(`one of ${group.join(", ")} missing`);
+    }
+    const c: Sam3Check = { present, ok: present && problems.length === 0, revision: r, bytes, problems };
+    if (c.ok) return c;
+    if (!best.present || c.present) best = c;
+  }
+  return best;
+}
 
 /** The snapshot folder huggingface_hub keeps a revision in: <HF_HOME>/hub/models--org--name/snapshots/<revision>. */
 export function snapshotDir(hfHome: string, spec: ModelSpec, platform: NodeJS.Platform): string {
@@ -1204,7 +1335,7 @@ export async function checkFiles(dir: string, files: ModelFile[], fsx: FsOps, pl
  * Points refs/main at the pinned revision, so a helper that loads the repo without a revision, offline, finds this
  * snapshot (fetch with a commit id writes no ref). In a shared HF_HOME outside the root, only a missing ref is written.
  */
-async function pinMainRef(layout: RootLayout, spec: ModelSpec, deps: InstallDeps): Promise<void> {
+async function pinMainRef(layout: RootLayout, spec: Pick<ModelSpec, "repo" | "revision">, deps: InstallDeps): Promise<void> {
   const p = pathApi(deps.platform);
   const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
   const main = p.join(refs, "main");
@@ -1330,7 +1461,7 @@ export async function unknownEntries(root: string, fsx: FsOps): Promise<string[]
 // ---------- plan ----------
 
 export interface PlanOptions {
-  models?: ModelName[];
+  models?: SetupModelName[];
   device?: "auto" | "cpu";
   cacheDir?: string;
   hfHome?: string;
@@ -1351,7 +1482,9 @@ export interface InstallPlan {
   device: Device;
   backend: Backend;
   lock: { file: string; path: string } | null;
-  models: ModelName[];
+  models: SetupModelName[];
+  /** Present when sam3 is among the models: what a person must know and do before it can be downloaded. */
+  sam3?: { license: { name: string; url: string }; page: string; approx_bytes: number; steps: string };
   gpu: GpuInfo | null;
   gpus: GpuInfo[];
   sizes: SizeEstimate | null;
@@ -1407,10 +1540,26 @@ export async function planInstall(root: string, helperScript: string | null, opt
   plan.gpus = probe.gpus;
   if (!choice.lock) return refuse(plan, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
 
-  const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
-  const bad = models.filter((m) => !MODEL_NAMES.includes(m));
-  if (bad.length) return refuse(plan, "bad_request", `Unknown model(s) ${bad.join(", ")}: one of ${MODEL_NAMES.join(", ")}.`);
+  const models: SetupModelName[] = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
+  const bad = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
+  if (bad.length) return refuse(plan, "bad_request", `Unknown model(s) ${bad.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  const wantsSam3 = models.includes("sam3");
+  // SAM 3 is installed beside SAM 2.1: SAM 2.1 is the fallback, and the self-test runs on it.
+  if (wantsSam3 && !models.some((m) => m !== "sam3")) {
+    models.unshift(DEFAULT_MODEL[choice.device]);
+    notes.push(`SAM 2.1 ${DEFAULT_MODEL[choice.device]} is installed with SAM 3: it is the fallback for machines and jobs SAM 3 cannot run, and the install's self-test runs on it.`);
+  }
   plan.models = models;
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  if (wantsSam3) {
+    plan.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, approx_bytes: SAM3_APPROX_BYTES, steps: SAM3_ACCESS_STEPS };
+    // In the order a person can act on them: login, access, the build's own pin; then size and disk as for any model.
+    const alreadyHere = (await checkSam3(layout.hfHome, deps.fs, deps.platform, deps.sam3Revision !== undefined ? deps.sam3Revision : SAM3_REVISION)).ok;
+    if (!alreadyHere) {
+      const why = await sam3Refusal(deps, layout, helperScript, notes);
+      if (why) return refuse(plan, why.code, why.message);
+    }
+  }
   const lockDir = lockDirOf(helperScript, opts, deps.platform);
   // A lock folder given as an option is a folder on the machine that runs this, so join it with this machine's own
   // path rules: the target platform's (p) turned a POSIX folder into backslashes and lost the lock on macOS.
@@ -1419,7 +1568,6 @@ export async function planInstall(root: string, helperScript: string | null, opt
   plan.sizes = estimateSizes(choice.lock, models);
   plan.required_free_bytes = requiredFreeBytes(plan.sizes);
 
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
   if (deps.platform === "win32") {
     const need = longPathNeed(layout, choice.lock);
     const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
@@ -1456,9 +1604,11 @@ export async function planInstall(root: string, helperScript: string | null, opt
   const s = plan.sizes;
   const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
   plan.ok = true;
+  const sam2 = models.filter((m) => m !== "sam3");
   plan.summary =
-    `Downloads about ${gb(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${models.join(", ")} weights) ` +
-    `and uses about ${gb(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.`;
+    `Downloads about ${gb(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${sam2.join(", ")} weights${wantsSam3 ? ` and SAM 3 (about ${gb(SAM3_APPROX_BYTES)})` : ""}) ` +
+    `and uses about ${gb(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.` +
+    (wantsSam3 ? ` SAM 3 is Meta's, under the ${SAM3_LICENSE.name} (${SAM3_LICENSE.url}), not Apache-2.0 like SAM 2.1: use and distribution are allowed under its own terms, with trade-control restrictions. Its weights are downloaded here under the person's own Hugging Face account and acceptance; this product never redistributes them.` : "");
   return plan;
 }
 
@@ -1499,7 +1649,7 @@ export interface InstallOutcome {
   backend?: Backend;
   lock?: string;
   versions?: Versions | null;
-  models?: ModelName[];
+  models?: SetupModelName[];
   selftest?: SelftestResult | null;
   notes: string[];
   seconds: number;
@@ -1821,11 +1971,64 @@ async function discardWeights(ctx: Ctx, spec: ModelSpec): Promise<void> {
   }
 }
 
-async function stepWeights(ctx: Ctx, helperScript: string, models: ModelName[]): Promise<void> {
+/** SAM 3's weights: login and access checked again just before, fetched at the pinned commit, checked against the hub's sizes and hashes. */
+async function stepSam3Weights(ctx: Ctx, helperScript: string, before: number, total: number): Promise<void> {
   const { deps, layout } = ctx;
-  const total = models.reduce((s, m) => s + MODELS[m].bytes, 0);
+  const revision = deps.sam3Revision !== undefined ? deps.sam3Revision : SAM3_REVISION;
+  const have = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision);
+  if (have.ok && revision) {
+    ctx.log(`weights sam3: already in ${layout.hfHome} at ${revision}\n`);
+  } else {
+    const why = await sam3Refusal(deps, layout, helperScript, ctx.notes);
+    if (why || !revision) throw new InstallError(why?.code ?? "sam3_revision_unset", why?.message ?? SAM3_REVISION_MESSAGE, "weights");
+    stepProgress(ctx, "weights", before / total, `Downloading SAM 3 (about ${(SAM3_APPROX_BYTES / 1e6).toFixed(0)} MB)`);
+    const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", "sam3", "--revision", revision], helperRunEnv(deps, layout, true, true), ctx.t.fetchMs, (line, stream) => {
+      if (stream !== "stdout" || !line.startsWith("{")) return;
+      try {
+        const j = JSON.parse(line) as { event?: string; done?: number; total?: number };
+        if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
+          stepProgress(ctx, "weights", (before + (SAM3_APPROX_BYTES * Math.min(j.done, j.total)) / j.total) / total);
+        }
+      } catch {
+        // not a protocol line
+      }
+    });
+    const final = lastJson(r.stdout);
+    if (final && final.ok === false) {
+      const code = String(final.error ?? "");
+      if (code === "hf_login_missing" || code === "hf_access_missing" || code === "sam3_revision_unset") {
+        throw new InstallError(code, code === "hf_login_missing" ? HF_LOGIN_MESSAGE : code === "hf_access_missing" ? HF_ACCESS_MESSAGE : SAM3_REVISION_MESSAGE, "weights");
+      }
+      throw new InstallError("fetch_failed", `fetch sam3: ${code} ${String(final.message ?? "")}`.trim(), "weights");
+    }
+    const problems = Array.isArray(final?.problems) ? (final!.problems as unknown[]).map(String) : [];
+    if (!final || final.verified !== true || problems.length > 0) {
+      await discardWeights(ctx, { repo: SAM3_REPO } as ModelSpec);
+      throw new InstallError("weights_mismatch", `SAM 3 at ${revision} could not be checked against Hugging Face's sizes and hashes: ${problems.join("; ") || "no verification came back"}`, "weights");
+    }
+  }
+  const check = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision);
+  if (!check.ok) {
+    await discardWeights(ctx, { repo: SAM3_REPO } as ModelSpec);
+    throw new InstallError("weights_mismatch", `SAM 3 at ${revision} is not complete in ${layout.hfHome}: ${check.problems.join("; ")}`, "weights");
+  }
+  await pinMainRef(layout, { repo: SAM3_REPO, revision: revision as string }, deps);
+  ctx.state.sam3 = { repo: SAM3_REPO, revision: revision as string, bytes: check.bytes, verified_at: iso(deps.now()), ...(ctx.state.sam3?.selftest ? { selftest: ctx.state.sam3.selftest } : {}) };
+  await saveState(ctx);
+  stepProgress(ctx, "weights", (before + SAM3_APPROX_BYTES) / total, "SAM 3 checked");
+}
+
+async function stepWeights(ctx: Ctx, helperScript: string, models: SetupModelName[]): Promise<void> {
+  const { deps, layout } = ctx;
+  const bytesOf = (m: SetupModelName): number => (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes);
+  const total = models.reduce((s, m) => s + bytesOf(m), 0);
   let before = 0;
   for (const m of models) {
+    if (m === "sam3") {
+      await stepSam3Weights(ctx, helperScript, before, total);
+      before += SAM3_APPROX_BYTES;
+      continue;
+    }
     const spec = MODELS[m];
     const existing = await deps.checkModel(layout.hfHome, m, true);
     if (!existing.ok) {
@@ -1885,6 +2088,32 @@ async function stepSelftest(ctx: Ctx, helperScript: string, model: ModelName, de
   if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
   stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
   return res;
+}
+
+/**
+ * SAM 3's own self-test (a box on the synthetic clip, and the phrase "circle" as a report): its outcome is kept in the
+ * state and does not fail the install. Nothing about SAM 3's output could be checked before real weights were here, so a
+ * failure is recorded and said, and ae_segment does not choose SAM 3 on its own while it stands.
+ */
+async function stepSam3Selftest(ctx: Ctx, helperScript: string, device: Device): Promise<void> {
+  const { deps, layout } = ctx;
+  if (!ctx.state.sam3) return;
+  stepProgress(ctx, "selftest", 0.5, `Self-test: SAM 3 on ${device}`);
+  let message: string | null = null;
+  let ok = false;
+  let iou: number | null = null;
+  try {
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
+    const j = lastJson(r.stdout);
+    ok = j?.ok === true;
+    iou = typeof j?.iou === "number" ? (j.iou as number) : null;
+    if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
+  } catch (e) {
+    message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+  }
+  ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };
+  if (!ok) ctx.notes.push(`SAM 3 was downloaded but its self-test failed (${message}); ae_segment will not pick it on its own until a self-test passes. SAM 2.1 is unaffected.`);
+  await saveState(ctx);
 }
 
 async function openLog(deps: InstallDeps, layout: RootLayout): Promise<{ log: (s: string) => void; flush: () => Promise<void> }> {
@@ -1974,9 +2203,16 @@ async function runInstall(
   const prior = await readState(layout.state, deps.fs);
   const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
   const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan.lock.file;
+  const missingOf = async (list: SetupModelName[]): Promise<SetupModelName[]> => {
+    const out: SetupModelName[] = [];
+    for (const m of list) {
+      const ok = m === "sam3" ? (await checkSam3(layout.hfHome, deps.fs, deps.platform, deps.sam3Revision !== undefined ? deps.sam3Revision : SAM3_REVISION)).ok : (await deps.checkModel(layout.hfHome, m, false)).ok;
+      if (!ok) out.push(m);
+    }
+    return out;
+  };
   if (addOnly && prior) {
-    const missing: ModelName[] = [];
-    for (const m of plan.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
+    const missing = await missingOf(plan.models);
     if (missing.length === 0) {
       return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? undefined, backend: prior.backend ?? undefined, lock: prior.lock?.file, versions: prior.versions, models: plan.models, selftest: prior.selftest });
     }
@@ -2039,11 +2275,11 @@ async function runInstall(
   try {
     if (addOnly) {
       if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-      const missing: ModelName[] = [];
-      for (const m of plan.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
+      const missing = await missingOf(plan.models);
       await begin("weights");
       await stepWeights(ctx, helperScript, missing);
       await end("weights");
+      if (missing.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan.device);
       state.phase = "complete";
       state.status = "complete";
       await saveState(ctx);
@@ -2091,8 +2327,10 @@ async function runInstall(
     if ((stop = await stopHere("weights"))) return stop;
 
     await begin("selftest");
-    const testModel = plan.models.includes(DEFAULT_MODEL[plan.device]) ? DEFAULT_MODEL[plan.device] : plan.models[0];
+    const sam2Models = plan.models.filter((m): m is ModelName => m !== "sam3");
+    const testModel = sam2Models.includes(DEFAULT_MODEL[plan.device]) ? DEFAULT_MODEL[plan.device] : sam2Models[0];
     state.selftest = await stepSelftest(ctx, helperScript, testModel, plan.device);
+    if (plan.models.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan.device);
     await end("selftest");
     if ((stop = await stopHere("selftest"))) return stop;
 
@@ -2156,6 +2394,21 @@ export interface InstallStatus {
   backend: Backend | null;
   gpu: GpuInfo | null;
   models: Record<ModelName, { present: boolean; bytes: number; revision: string }>;
+  /** SAM 3: licence, whether its weights are here, the person's Hugging Face login and access (never the token), and what stops an install. */
+  sam3: {
+    repo: string;
+    license: { name: string; url: string };
+    page: string;
+    present: boolean;
+    usable: boolean;
+    bytes: number;
+    revision: string | null;
+    pinned_revision: string | null;
+    selftest: { ok: boolean; iou: number | null; message: string | null; at: string } | null;
+    /** Null when not asked (probe false) or the runtime is not installed. */
+    hf: HfAccess | null;
+    steps: string;
+  };
   selftest: SelftestResult | null;
   last_error: InstallState["error"];
   interrupted: boolean;
@@ -2217,6 +2470,22 @@ export async function installStatus(root: string, helperScript: string | null, o
     const c = await deps.checkModel(layout.hfHome, m, false);
     models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
   }
+  const pinned = deps.sam3Revision !== undefined ? deps.sam3Revision : SAM3_REVISION;
+  const s3 = await checkSam3(layout.hfHome, deps.fs, deps.platform, pinned);
+  const hf = opts.probe !== false && venvExists && !running ? await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript) : null;
+  const sam3 = {
+    repo: SAM3_REPO,
+    license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url },
+    page: SAM3_PAGE_URL,
+    present: s3.ok,
+    usable: s3.ok && state?.sam3?.selftest?.ok !== false,
+    bytes: s3.bytes,
+    revision: s3.ok ? s3.revision : null,
+    pinned_revision: pinned,
+    selftest: state?.sam3?.selftest ?? null,
+    hf,
+    steps: SAM3_ACCESS_STEPS,
+  };
   const setting = opts.segmentPython || null;
   const python = setting
     ? { source: "setting" as const, path: setting, exists: deps.fs.existsSync(setting) }
@@ -2235,6 +2504,7 @@ export async function installStatus(root: string, helperScript: string | null, o
     backend: state?.backend ?? null,
     gpu: state?.gpu ?? null,
     models,
+    sam3,
     selftest: state?.selftest ?? null,
     last_error: state?.error ?? null,
     interrupted: !running && state?.phase === "running",

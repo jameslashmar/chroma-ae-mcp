@@ -45,7 +45,7 @@ import {
   type StepTimeouts,
 } from "../../segment/install.js";
 import { MAX_JOB_WAIT_S } from "../../segment/jobs.js";
-import type { ModelName } from "../../segment/manifest.js";
+import type { SetupModelName } from "../../segment/manifest.js";
 import { locateHelper, resolveRuntime, segRoot, workerLogPath } from "../../segment/paths.js";
 import { instanceId } from "../../instance.js";
 import { onSegmentShutdown, segmentWorkers } from "../../segment/worker.js";
@@ -53,15 +53,15 @@ import { DEFAULT_SEGMENT_MODEL, type SegmentSettings } from "../../settings.js";
 import { dataDirOf, type ToolContext, type ToolDefinition } from "../common.js";
 
 const TOOL = "ae_segment_setup";
-const SETUP_MODELS = ["tiny", "small", "base-plus", "large"] as const;
+const SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"] as const;
 
 /**
  * The weights an install fetches when the call names none: the model ae_segment runs, so a finished install can run
  * it (the segment.model setting when it names a SAM 2.1 size, else large on every device).
  */
-export function defaultInstallModels(seg: Pick<SegmentSettings, "model"> | null): ModelName[] {
+export function defaultInstallModels(seg: Pick<SegmentSettings, "model"> | null): SetupModelName[] {
   const m = seg?.model ?? DEFAULT_SEGMENT_MODEL;
-  return [(SETUP_MODELS as readonly string[]).includes(m) ? (m as ModelName) : DEFAULT_SEGMENT_MODEL];
+  return [(SETUP_MODELS as readonly string[]).includes(m) ? (m as SetupModelName) : DEFAULT_SEGMENT_MODEL];
 }
 
 export const AeSegmentSetupSchema = z.object({
@@ -80,9 +80,11 @@ export const AeSegmentSetupSchema = z.object({
   models: z
     .array(z.enum(SETUP_MODELS))
     .min(1)
-    .max(4)
+    .max(5)
     .optional()
-    .describe("install: the SAM 2.1 weights to fetch. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched."),
+    .describe(
+      "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large) and/or sam3. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 (Meta's SAM 3, about 3.5 GB, the SAM License) needs a Hugging Face account with access approved by Meta, and a login on this computer: the person does both, and the install refuses with hf_login_missing or hf_access_missing, saying what to do, until they have. It is installed beside SAM 2.1 large, which stays the fallback."
+    ),
   device: z.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
   reinstall: z.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
   job_id: z.string().min(1).max(100).optional().describe("install: wait for that install (from an earlier call) and report it."),
@@ -184,6 +186,7 @@ function planView(plan: InstallPlan): Record<string, unknown> {
     backend: plan.backend,
     gpu: plan.gpu,
     models: plan.models,
+    ...(plan.sam3 ? { sam3: { license: plan.sam3.license, model_page: plan.sam3.page, about_gb: gb(plan.sam3.approx_bytes), steps_for_the_person: plan.sam3.steps } } : {}),
     lock: plan.lock?.file ?? null,
     download_gb: gb(s?.download_bytes),
     disk_gb: gb(s?.disk_bytes),
@@ -327,11 +330,12 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
   async function status(args: AeSegmentSetupArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const w = where(ctx);
     const helper = helperPath();
-    const st: InstallStatus = await api.installStatus(w.root, helper, { ...installOpts(), models: defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
+    const st: InstallStatus = await api.installStatus(w.root, helper, { ...installOpts(), models: (args.models as SetupModelName[] | undefined) ?? defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
     const rt = resolveRuntime({ settings: w.seg, settingsPath: w.settingsPath ?? undefined, settingsError: w.settingsError, dataDir: dataDirOf(ctx), helper });
     const plan = st.plan;
     const models: Record<string, { present: boolean; mb: number }> = {};
     for (const [name, m] of Object.entries(st.models)) models[name] = { present: m.present, mb: mb(m.bytes) };
+    models.sam3 = { present: st.sam3.present, mb: mb(st.sam3.bytes) };
     const next: string[] = [];
     if (!st.supported) {
       next.push(`This machine cannot run the runtime: ${st.reason ?? "unsupported"} Do not offer the install; a roto layer of the user's own is the way (the ae-segmentation skill, section 8).`);
@@ -354,6 +358,12 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       next.push(`An earlier install did not finish${st.last_error ? ` (${st.last_error.code} in ${st.last_error.step ?? "?"})` : st.interrupted ? " (it was interrupted)" : ""}: the next install starts clean and keeps the downloaded packages and the weights.`);
     }
     if (w.seg?.python && st.installed) next.push(`The segment.python setting is set: ae_segment runs ${w.seg.python}, not this install, until the user removes the setting.`);
+    if (st.supported && !st.sam3.present) {
+      const hf = st.sam3.hf;
+      if (hf?.checked && hf.logged_in === false) next.push(`SAM 3 is not installed, and there is no Hugging Face login on this computer: the person logs in with \`hf auth login\` in a terminal (this tool never asks for a token). ${st.sam3.steps}`);
+      else if (hf?.checked && hf.access === false) next.push(`SAM 3 is not installed: the logged-in Hugging Face account has no access to ${st.sam3.repo} yet. The person requests it on ${st.sam3.page}; Meta approves by hand, which can take time.`);
+      else next.push(`SAM 3 (text prompts: "the hand", "phone screen") is not installed; SAM 2.1 boxes and clicks work without it. It is optional: ${st.sam3.steps} Then ae_segment_setup { action: "install", models: ["sam3"] } with the user's yes (licence: ${st.sam3.license.name}, ${st.sam3.license.url}).`);
+    }
     if (w.settingsError) next.push(`settings.json could not be read (${w.settingsError}): the segment settings from before that edit apply. Tell the user; the file is theirs to fix.`);
     return {
       ok: true,
@@ -373,6 +383,16 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       ...(plan && plan.gpus.length > 1 ? { gpus: plan.gpus } : {}),
       versions: st.versions,
       models,
+      sam3: {
+        installed: st.sam3.present,
+        usable: st.sam3.usable,
+        license: st.sam3.license,
+        model_page: st.sam3.page,
+        huggingface: st.sam3.hf ? { checked: st.sam3.hf.checked, logged_in: st.sam3.hf.logged_in, access: st.sam3.hf.access, ...(st.sam3.hf.note ? { note: st.sam3.hf.note } : {}) } : null,
+        pinned: st.sam3.pinned_revision !== null,
+        ...(st.sam3.selftest ? { selftest: st.sam3.selftest } : {}),
+        steps_for_the_person: st.sam3.steps,
+      },
       selftest: st.selftest,
       disk_gb: gb(st.disk_bytes),
       job: st.job ? progressView(st.job) : null,
@@ -404,7 +424,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       }
       return { ok: true, tool: TOOL, action: "install", state: "running", already_running: true, folder: w.root, progress: progressView(running), message: "An install into this folder is already running." };
     }
-    const models = (args.models as ModelName[] | undefined) ?? defaultInstallModels(w.seg);
+    const models = (args.models as SetupModelName[] | undefined) ?? defaultInstallModels(w.seg);
     // The person's switch comes before everything: user_confirmed is the agent's word, this setting is theirs.
     if (w.seg?.allow_install !== true) {
       const plan = await api.planInstall(w.root, helper, { ...installOpts(), models, device: args.device }).catch(() => null);
@@ -535,7 +555,8 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
         "`install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. " +
         "It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. " +
         "`cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. " +
-        "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
+        "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. " +
+        "`models: [\"sam3\"]` adds SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0; weights are downloaded under the person's own Hugging Face account and never redistributed). It needs a Hugging Face account with access to facebook/sam3 approved by Meta by hand, an NVIDIA GPU as far as is known, and a login (`hf auth login`) on this computer, which only the person can do: before downloading anything the install refuses with `hf_login_missing`, then `hf_access_missing` (the model page's URL and what to do), then `sam3_revision_unset` where this build does not pin the weights' commit yet. `status` shows the login and access (never the token) under `sam3`. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args: AeSegmentSetupArgs, ctx: ToolContext) => {
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {

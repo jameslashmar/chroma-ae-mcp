@@ -304,6 +304,33 @@ export const MODELS: Record<ModelName, ModelSpec> = {
 
 export const MODEL_NAMES = Object.keys(MODELS) as ModelName[];
 
+// ---------- SAM 3 ----------
+
+/** A model ae_segment_setup can install: a SAM 2.1 size or SAM 3. */
+export type SetupModelName = ModelName | "sam3";
+
+export const SAM3_REPO = "facebook/sam3";
+export const SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
+
+/**
+ * The commit of facebook/sam3's main branch that an install fetches. NOT SET: the repository is gated (a person asks
+ * for access on its model page and Meta approves by hand), reading its commit needs that access, and the machine this
+ * was written on has none. Until someone with access sets this (and SAM3_REVISION in panel/tools/segment/
+ * chroma_segment.py to the same commit), an install that asks for sam3 is refused with sam3_revision_unset and nothing
+ * is downloaded. A fetched snapshot is checked against the sizes and sha256 the hub lists for that commit.
+ */
+export const SAM3_REVISION: string | null = null;
+
+/** Meta's own licence, not Apache-2.0: use, modification and distribution under its terms, with trade-control limits. */
+export const SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" } as const;
+
+/** Size of model.safetensors in transformers format (850 M parameters in fp32); the repository's exact size is known only to those with access. */
+export const SAM3_APPROX_BYTES = 3_450_000_000;
+
+/** What a person must do first: no tool can. */
+export const SAM3_ACCESS_STEPS =
+  "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
+
 /**
  * The weights an install fetches unless asked for others: SAM 2.1 large on every device, the model ae_segment runs
  * unless a call or the segment.model setting names another (settings.ts DEFAULT_SEGMENT_MODEL). A smaller one only
@@ -364,13 +391,13 @@ export interface SizeEstimate {
     uv: { download_bytes: number; disk_bytes: number };
     python: { download_bytes: number; disk_bytes: number };
     packages: { download_bytes: number; disk_bytes: number; lock: string };
-    models: { download_bytes: number; disk_bytes: number; names: ModelName[] };
+    models: { download_bytes: number; disk_bytes: number; names: SetupModelName[] };
   };
 }
 
-export function estimateSizes(lockSpec: LockSpec, models: ModelName[]): SizeEstimate {
+export function estimateSizes(lockSpec: LockSpec, models: SetupModelName[]): SizeEstimate {
   const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + MODELS[m].bytes, 0);
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes), 0);
   const parts = {
     uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
     python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
