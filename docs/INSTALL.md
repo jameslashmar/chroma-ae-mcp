@@ -13,7 +13,7 @@ Installing the panel, connecting your AI to it, and what the panel's controls do
    - Once an AI is set up, **Register with** twirls closed and lists what is set up; click it to open it again.
 5. **Restart the client** (in Claude Code, `/mcp`). The `ae_*` tools appear.
 
-**What you need:** Claude Code needs nothing but After Effects: the MCP runs on the Node built into AE's CEP. Claude Desktop, Cursor and Codex go through a small stdio relay, which needs Node 16 or later on the machine.
+**What you need:** the MCP itself runs on the Node built into AE's CEP. Claude Code, Claude Desktop, Cursor and Codex go through a small stdio relay, which needs Node 16 or later on the machine. Without Node, Claude Code is registered directly instead, and reaches only the After Effects on port 7790.
 
 ## The panel
 
@@ -57,7 +57,7 @@ Coming from 0.4.0, which has no update button, install 0.4.1 by hand once.
 
 ## The token
 
-The token belongs to this machine and survives restarts. **New token** in the gear menu replaces it (after you confirm), and Claude Code's user-scope `chroma-ae` entry is registered again automatically. The relay clients read the token themselves and need nothing.
+The token belongs to this machine and survives restarts. **New token** in the gear menu replaces it (after you confirm). A Claude Code entry that holds the token (the direct form, used when Node is not found) is registered again automatically. An entry that goes through the relay, which is Claude Code's by default now, Claude Desktop, Cursor and Codex read the token themselves and need nothing.
 
 ## Registering by hand
 
@@ -66,10 +66,18 @@ The token belongs to this machine and survives restarts. **New token** in the ge
 **Copy setup command** in the panel gives this, to paste into a terminal:
 
 ```
+claude mcp add --scope user chroma-ae -- <node> <stdio-relay.cjs>
+```
+
+The panel fills in the path of Node and of the relay that ships with it. The relay sends each chat to the After Effects that has its project open, so it keeps working when a second After Effects is open on another port, and the entry holds no token. Without Node, **Copy setup command** gives the direct form instead, which holds the token and reaches only port 7790:
+
+```
 claude mcp add --scope user --transport http chroma-ae http://127.0.0.1:7790/mcp --header "Authorization: Bearer <token>"
 ```
 
-This gives the core toolset: 34 everyday tools, plus three tools that find and run all the others. For every tool listed by name, add `--header "X-Chroma-Toolset: full"`. It costs about 200,000 tokens of tool schemas with every request.
+An existing direct entry for port 7790 is switched to the relay once, when a second After Effects first takes a port past 7790 (it needs Node, and `next_free_port` not turned off). A single After Effects never changes it. Start a new Claude Code session after the switch.
+
+This gives the core toolset: 34 everyday tools, plus three tools that find and run all the others. For every tool listed by name, use the direct form with `--header "X-Chroma-Toolset: full"`, or set `CHROMA_AE_MCP_TOOLSET` to `full` in the relay entry's `env`. It costs about 200,000 tokens of tool schemas with every request.
 
 ### Claude Desktop (Chat and Cowork), Cursor, Codex
 
@@ -94,7 +102,7 @@ The full list (199 tools as 143 entries, see [tool families](TOOLS.md#tool-famil
 
 - **Relay clients** (Desktop, Cursor, Codex): the relay decides when the client connects. With `CHROMA_AE_MCP_TOOLSET` set in the entry's `env`, that value wins (`core` or `full`). With it unset, every client gets `core`, so an existing entry with no `CHROMA_AE_MCP_TOOLSET` line gets `core` after a restart, with no change to the config.
 - **The full list in Desktop, Cursor or Codex:** set `CHROMA_AE_MCP_TOOLSET` to `full` in the entry's `env` and restart. The panel never overwrites a value you set. Its **Use the core toolset in Claude Desktop** button pins `core` in the config (backing it up first).
-- **Claude Code** connects over HTTP and gets core too, unless its entry sends `X-Chroma-Toolset: full`.
+- **Claude Code** gets core too, through the relay or over HTTP, unless its direct entry sends `X-Chroma-Toolset: full` (the switch to the relay carries that over as `CHROMA_AE_MCP_TOOLSET=full`).
 - **What the relay records:** one line on its stderr (the host's MCP log) naming the client and the choice, e.g. `toolset core (default core); client "local-agent-mode-chroma-ae"`. It also sends the client's name to the panel, whose [usage log](USAGE-LOG.md) records it (`node panel/tools/usage-report.cjs` shows calls per client).
 
 Why core is the default, and how the two lists differ: [TOOLS.md](TOOLS.md#toolsets-full-and-core).

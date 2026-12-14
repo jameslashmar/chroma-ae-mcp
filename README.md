@@ -45,7 +45,7 @@ All of it in detail, with every tool by group: [docs/TOOLS.md](docs/TOOLS.md).
 4. **Under Register with**, pick your AI (Claude Code, Claude Desktop, Cursor or Codex), click **Copy**, and paste it where the line under the button says.
 5. **Restart the client** (in Claude Code, `/mcp`). The `ae_*` tools appear.
 
-Claude Code needs nothing but After Effects. Claude Desktop, Cursor and Codex go through a small relay that needs Node 16 or later. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
+Claude Code, Claude Desktop, Cursor and Codex go through a small relay that needs Node 16 or later; without Node, Claude Code is registered directly with the token and reaches only the first After Effects. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Status
 
@@ -91,7 +91,7 @@ The server logs each tool call on this machine (tool, time, outcome, size and cl
 ## Troubleshooting
 
 - **Tools fail with `unreachable`:** check that the panel shows Connected. The service starts about 30 s after After Effects.
-- **401 errors:** the token was regenerated. Copy the setup command from the panel again.
+- **401 errors:** the token was regenerated. A Claude Code entry that goes through the relay needs nothing; for a direct entry, copy the setup command from the panel again.
 - **Something is stuck:** click **Save diagnostics** in the gear menu. The file says which call is in flight and which popup is open.
 
 Everything else, from the Store build of Claude Desktop to aerender and CEP extensions: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
