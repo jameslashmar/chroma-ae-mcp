@@ -2711,6 +2711,42 @@ describe("ae_screen_replace: the track gate, the user's acceptance and the corne
     expect(c.summary).toMatch(/user accepted this weak track/);
   });
 
+  // A plate with a dark rectangular screen on a textured background (no key colour), the screen the tracked quad follows.
+  const textured = () => {
+    const png = scene(W, H, SCREEN, { sigma: 0.7, outside: 150, inside: () => 24 });
+    let seed = 99;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (quadDistance(SCREEN, x + 0.5, y + 0.5) > -2) continue;
+        seed = (seed * 16807) % 2147483647;
+        const v = 150 + 18 * Math.sin(x * 0.31 + y * 0.12) * Math.cos(y * 0.27) + 20 * (seed / 2147483647 - 0.5);
+        png.data.set([v, v * 0.96, v * 0.9, 255], (y * W + x) * 4);
+      }
+    }
+    return png;
+  };
+
+  it("judges a screen with no key colour by the edges its sides snap to: right corners pass, corners 12 px off are refused before writing", async () => {
+    stored("trk_gate_edges", moving(6));
+    const right = await run(base("trk_gate_edges"), fakeAe({ picture: textured }));
+    expect(right.out.ok).toBe(true);
+    expect(cornersCheck(right.out)).toMatchObject({ verdict: "pass", method: "edges" });
+    expect(right.out.picture.verdict).toMatch(/^(pass|warn)$/);
+    // Every corner 8 px right and 9 px down: no side lies on its edge, which used to leave the frame unjudged.
+    const off = SCREEN.map((p) => [p[0] + 8, p[1] + 9] as Vec2);
+    const refused = await run(base("trk_gate_edges", { corners: off }), fakeAe({ picture: textured }));
+    expect(refused.out).toMatchObject({ ok: false, outcome: "not_applied" });
+    expect(refused.out.message).toMatch(/off the surface's own straight edges/);
+    expect(refused.ae.fns()).not.toContain("screenrepApply");
+  });
+
+  it("allow_corner_offset with the user's words is echoed as accepted, also when no corner needed it", async () => {
+    stored("trk_gate_echo", moving(6));
+    const said = await run(base("trk_gate_echo", { allow_corner_offset: true, user_instruction: "They are fine as they are" }), fakeAe({ picture: textured }));
+    expect(said.out.ok).toBe(true);
+    expect(said.out.accepted).toEqual({ checks: ["corners"], user_instruction: "They are fine as they are" });
+  });
+
   it("allow_corner_offset alone is refused with needs_user_instruction; a refusal of the corners says the user has to accept it and how", async () => {
     stored("trk_gate_6", moving(6));
     const alone = await run(base("trk_gate_6", { allow_corner_offset: true }));
@@ -2886,7 +2922,10 @@ describe("ae_screen_replace: the picture after the write", () => {
     expect(a).toMatchObject({ comp_id: 1, patch_layers: [{ id: 777 }], max_seconds: 120, expect: { project_path: "<unsaved>" }, start: 0.1 });
     // The insert's out point is exclusive: the last frame is one frame before it.
     expect(a.end).toBeCloseTo(0.5, 9);
-    expect(a.region).toEqual({ kind: "polygon", points: SCREEN });
+    // The screen with the overscan the insert is written with (expansion_pct 1), so pixels under the bezel are no leak.
+    expect(a.region).toEqual({ kind: "polygon", points: expandQuad(SCREEN, 1) });
+    // No renders for frozen grain: it does not apply to an insert.
+    expect(a.grain_probes).toBe(0);
     // The track as the homographies the patch check follows: the six solved frames.
     expect(a.region_track.map((e: Out) => e.time)).toEqual(expect.arrayContaining([0, 0.5]));
     expect(a.region_track.every((e: Out) => e.homography.length === 9)).toBe(true);
@@ -2953,11 +2992,11 @@ describe("ae_screen_replace: the picture after the write", () => {
     expect(pass.out.picture.checks.map((c: Out) => c.check)).toEqual(["track", "corners", "slip"]);
     expect(Object.keys(pass.out).slice(0, 5)).toEqual(["ok", "applied", "picture", "report_to_user", "undo"]);
     expect(pass.out.report_to_user).toMatch(/Screen replaced and the picture check passed/);
-    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "seam", verdict: "warn", summary: "A faint seam at the top edge.", worst_times: [0.3] }] }));
+    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "slip", verdict: "warn", summary: "A faint slide at the top edge.", worst_times: [0.3] }] }));
     const warn = await run(base("trk_pic_2"));
     expect(warn.out.ok).toBe(true);
     expect(warn.out.picture.verdict).toBe("warn");
-    expect(warn.out.report_to_user).toMatch(/passed with a warning: seam: A faint seam at the top edge \(at 0\.3 s\)\.$/);
+    expect(warn.out.report_to_user).toMatch(/passed with a warning: slip: A faint slide at the top edge \(at 0\.3 s\)\.$/);
     expect(Object.keys(warn.out).slice(0, 4)).toEqual(["ok", "applied", "picture", "report_to_user"]);
   });
 
@@ -3003,16 +3042,16 @@ describe("ae_screen_replace: the picture after the write", () => {
       return scene(W, H, SCREEN.map((p) => [p[0] + (off ? 0 : 40 * t), p[1] + (off ? 0 : 10 * t)] as Vec2), { sigma: 0.7, outside: 36, inside: content });
     };
     // One frame 8 px off its edge: a warn of the corners; the patch check adds a warn of its own.
-    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "seam", verdict: "warn", summary: "A faint seam." }] }));
+    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "slip", verdict: "warn", summary: "A faint slide." }] }));
     const warned = await run(base("trk_pic_5"), fakeAeBase({ picture, follow: false }));
     expect(warned.out.ok).toBe(true);
-    expect(warned.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["seam", "warn"]]);
+    expect(warned.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["slip", "warn"]]);
     expect(warned.out.picture.verdict).toBe("warn");
     // The same corners with a failed patch check: one block, the fail wins, the corner warn is still listed.
-    patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "pops", verdict: "fail", summary: "A pop." }] }));
+    patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "leakage", verdict: "fail", summary: "A leak." }] }));
     const failed = await run(base("trk_pic_5"), fakeAeBase({ picture, follow: false }));
     expect(failed.out).toMatchObject({ ok: false, code: "picture_check_failed" });
-    expect(failed.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["pops", "fail"]]);
+    expect(failed.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["leakage", "fail"]]);
     // A corner check that could not be judged (a plain wall) is listed but does not by itself fail a passing picture.
     patch.mockImplementation(async () => passingPatch());
     const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });

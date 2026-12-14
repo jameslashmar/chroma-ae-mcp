@@ -2963,6 +2963,27 @@ export function structuralOnly(picture: PictureBlock): PictureBlock {
   return out;
 }
 
+/** The checks that mean something for a screen insert (a different picture inside the screen's frame); see insertOnly. */
+const INSERT_CHECKS = new Set(["leakage", "effect", "slip", "pops", "coverage", "patch_check"]);
+
+/**
+ * For a screen insert (ae_screen_replace): a different picture in the screen is meant to show, so a visible edge along
+ * its outline (seam), grain, sharpness, brightness drift and flicker against the ring are expected and do not apply.
+ * They are dropped, not listed as pending. Kept: leakage (insert pixels outside the screen region), effect (the insert
+ * shows at all: a hidden or switched-off insert changes nothing inside the screen), slip (the insert moving against
+ * the plate), pops and coverage (a gap in the range). A pop of patch-minus-ring brightness can also be a cut in the
+ * insert's own picture, so it counts as a warn at most. `proof_path`, `range` and `frames_checked` are kept.
+ */
+export function insertOnly(picture: PictureBlock): PictureBlock {
+  const kept = picture.checks
+    .filter((c) => INSERT_CHECKS.has(c.check))
+    .map((c): PictureCheck => (c.check === "pops" && c.verdict === "fail" ? { ...c, verdict: "warn", summary: `${c.summary} (a cut in the insert's own picture is a jump too, so this is a warning)` } : c));
+  const out: PictureBlock = { ...picture, checks: kept, verdict: overallVerdict(kept) };
+  if (picture.verdict === "not_verified" && out.verdict !== "fail" && out.verdict !== "not_verified") out.verdict = "not_verified";
+  delete out.pending_finish;
+  return out;
+}
+
 export const patchcheckTools: ToolDefinition<any>[] = [
   {
     name: "ae_patch_check",

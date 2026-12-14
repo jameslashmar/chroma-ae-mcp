@@ -33,6 +33,8 @@ export interface PictureCheck {
    * whole picture `not_verified`: see overallVerdict().
    */
   not_measurable?: boolean;
+  /** What the check measured by, when a check has more than one way (the corner check: "key" outline, straight "edges", or "lines"). */
+  method?: string;
 }
 
 /** What a picture check found, in the same shape for every tool. */
