@@ -189,6 +189,108 @@ export function compPositionOf(chain, p) {
   return layerPointToComp(chain, p ?? chain[0].anchor);
 }
 
+/**
+ * Every check of a picture block on one line: `name=verdict (summary)`, so a failed verdict can be read from the line
+ * without the result. "no picture block" when there is none.
+ */
+export function pictureCheckLines(picture, summaryChars = 160) {
+  if (!picture || !Array.isArray(picture.checks)) return "no picture block";
+  return `${picture.verdict}: ${picture.checks.map((c) => `${c?.check}=${c?.verdict} (${String(c?.summary ?? "").slice(0, summaryChars)})`).join(" | ")}`;
+}
+
+// ---------- Ask first ----------
+
+/** What the smoke says when it stands in for the user (the words of the user_instruction it sends to pass the Ask first gate). */
+export const ASK_FIRST_STAND_IN = "qa smoke: the test stands in for the user and says these corners are the ones to use";
+
+const codeOf = (r) => (r && typeof r === "object" ? String(r.code ?? r.error ?? "") : "");
+
+/**
+ * Calls a tool whose corners the TEST chose, so it runs the same with Ask first on and off. `state.askFirst` is true, false or
+ * null (unknown). When Ask first is on (known, or learnt from the first `ask_first_draft` refusal, which is then said once
+ * through `say`), the call carries a user_instruction that stands in for the user, and the answer is marked `__stood_in`.
+ * A call that already has its own user_instruction is made as it is. Never writes to `state` except to learn the setting.
+ */
+export async function callChosenCorners(callFn, name, args, state, say = () => {}) {
+  if (typeof args.user_instruction === "string" && args.user_instruction.trim() !== "") return callFn(name, args);
+  const standIn = { ...args, user_instruction: ASK_FIRST_STAND_IN };
+  const mark = (r) => {
+    if (r && typeof r === "object") r.__stood_in = true;
+    return r;
+  };
+  if (state.askFirst === true) return mark(await callFn(name, standIn));
+  const first = await callFn(name, args);
+  if (codeOf(first) !== "ask_first_draft") return first;
+  if (state.askFirst !== true) {
+    state.askFirst = true;
+    say("Ask first is on (learnt from the first ask_first_draft refusal)");
+  }
+  return mark(await callFn(name, standIn));
+}
+
+/** The words a step adds to its line when the test stood in for the user, or "". */
+export function standInNote(r) {
+  return r && r.__stood_in === true ? "[Ask first is on: the test stood in for the user with a user_instruction] " : "";
+}
+
+/**
+ * What is wrong with the refusal of corners the test knows are wrong (12 px off): empty when the tool refused them by its own corner
+ * check (code `refused` or `corners_not_verified`, outcome not_applied, nothing written) and NOT at the Ask first gate.
+ */
+export function cornerRefusalProblems(r, layersBefore, layersAfter) {
+  if (!r || typeof r !== "object") return ["there is no result"];
+  const out = [];
+  const code = codeOf(r);
+  if (r.ok !== false) out.push(`ok is ${JSON.stringify(r.ok)}, not a refusal`);
+  if (r.outcome !== "not_applied") out.push(`outcome is ${JSON.stringify(r.outcome)}`);
+  if (code === "ask_first_draft") out.push("refused at the Ask first gate, not by the corner check");
+  else if (code !== "refused" && code !== "corners_not_verified") out.push(`code is ${JSON.stringify(code)}, not a corner refusal`);
+  if (layersBefore === null || layersBefore !== layersAfter) out.push(`layers ${layersBefore} -> ${layersAfter}`);
+  return out;
+}
+
+/**
+ * What is wrong with the refusal at the Ask first gate (setting on, corners the test chose, no user_instruction): empty when it is
+ * code ask_first_draft, outcome not_applied, nothing written, and next_steps name ae_screen_draft.
+ */
+export function askFirstGateProblems(r, layersBefore, layersAfter) {
+  if (!r || typeof r !== "object") return ["there is no result"];
+  const out = [];
+  if (r.ok !== false) out.push(`ok is ${JSON.stringify(r.ok)}, not a refusal`);
+  if (codeOf(r) !== "ask_first_draft") out.push(`code is ${JSON.stringify(codeOf(r))}`);
+  if (r.outcome !== "not_applied") out.push(`outcome is ${JSON.stringify(r.outcome)}`);
+  const steps = Array.isArray(r.next_steps) ? r.next_steps.join(" ") : "";
+  if (!/ae_screen_draft/.test(steps)) out.push(`next_steps do not name ae_screen_draft (${steps.slice(0, 80) || "none"})`);
+  if (layersBefore === null || layersBefore !== layersAfter) out.push(`layers ${layersBefore} -> ${layersAfter}`);
+  return out;
+}
+
+// ---------- the screen draft ----------
+
+/**
+ * What is wrong with the read-back of the draft outline's path (the script's answer: `count`, `vertices`, `rows` of the outline
+ * layer's transform, `expressionEnabled`, `expressionError`) against the null it should follow: empty when the path has four
+ * vertices and its first vertex, taken to comp pixels through the layer's transform, is within `tolPx` of `nullAt`.
+ */
+export function outlineVertexProblems(read, nullAt, tolPx = 1) {
+  if (!read || typeof read !== "object" || read.returned === null) return ["the script returned nothing"];
+  const out = [];
+  const where = `expression ${read.expressionEnabled === true ? "on" : "off"}${read.expressionError ? `, error "${String(read.expressionError).slice(0, 80)}"` : ""}`;
+  if (!Array.isArray(read.vertices) || read.vertices.length !== 4) {
+    out.push(`the outline path has ${Array.isArray(read.vertices) ? read.vertices.length : "no"} vertices, not 4 (${where})`);
+    return out;
+  }
+  const chain = chainFromRows(read.rows);
+  if (!chain) {
+    out.push("the outline layer's transform could not be read");
+    return out;
+  }
+  const at = layerPointToComp(chain, read.vertices[0]);
+  const d = Math.hypot(at[0] - nullAt[0], at[1] - nullAt[1]);
+  if (!(d <= tolPx)) out.push(`the first vertex is at [${at.map((v) => Math.round(v * 100) / 100).join(", ")}] in the comp, ${Number.isFinite(d) ? d.toFixed(2) : "?"} px from the null at [${nullAt.join(", ")}] (${where})`);
+  return out;
+}
+
 /** A closed path of `count` vertices round `center` at `radius`, with smooth tangents of length `handle` along the outline. */
 export function polygonWithTangents(center, radius, count, handle) {
   const vertices = [];

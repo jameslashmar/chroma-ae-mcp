@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { inflateSync } from "node:zlib";
 import {
   acceptedShortTrackProblems,
+  ASK_FIRST_STAND_IN,
+  askFirstGateProblems,
+  callChosenCorners,
+  cornerRefusalProblems,
+  outlineVertexProblems,
+  pictureCheckLines,
+  standInNote,
   bowtieOf,
   boxCorners,
   chainFromRows,
@@ -175,5 +182,55 @@ describe("the ended-early steps", () => {
     expect(acceptedShortTrackProblems(written, "go on")).toEqual([]);
     expect(acceptedShortTrackProblems({ ...written, picture: { verdict: "pass", checks: [] } }, "go on")).toEqual(["the picture has no coverage check"]);
     expect(acceptedShortTrackProblems({ ...written, accepted: undefined, report_to_user: "ok" }, "go on")).toEqual(["accepted echo undefined", "report_to_user does not say what the insert covers"]);
+  });
+});
+
+describe("Ask first stand-in", () => {
+  const refusal = { ok: false, code: "ask_first_draft", outcome: "not_applied" };
+  const fake = (answers: any[]) => {
+    const calls: any[] = [];
+    return { calls, fn: async (_n: string, a: any) => (calls.push(a), answers.shift()) };
+  };
+  it("off: one plain call; on and learnt from the refusal: a second call with the user's words, marked and said once", async () => {
+    const off = fake([{ ok: true }]);
+    const st = { askFirst: false as boolean | null };
+    expect(standInNote(await callChosenCorners(off.fn, "t", { a: 1 }, st))).toBe("");
+    expect(off.calls).toEqual([{ a: 1 }]);
+    const said: string[] = [];
+    const learn = fake([{ ...refusal }, { ok: true }]);
+    const un = { askFirst: null as boolean | null };
+    const r = await callChosenCorners(learn.fn, "t", { a: 1 }, un, (l: string) => said.push(l));
+    expect(learn.calls).toEqual([{ a: 1 }, { a: 1, user_instruction: ASK_FIRST_STAND_IN }]);
+    expect(un.askFirst).toBe(true);
+    expect(said).toHaveLength(1);
+    expect(standInNote(r)).toMatch(/stood in for the user/);
+  });
+  it("known on: the words go with the first call; an own user_instruction is never replaced", async () => {
+    const on = fake([{ ok: true }, { ok: true }]);
+    await callChosenCorners(on.fn, "t", { a: 1 }, { askFirst: true });
+    await callChosenCorners(on.fn, "t", { a: 1, user_instruction: "mine" }, { askFirst: true });
+    expect(on.calls).toEqual([{ a: 1, user_instruction: ASK_FIRST_STAND_IN }, { a: 1, user_instruction: "mine" }]);
+  });
+  it("a corner refusal is not the Ask first gate, and the gate step wants ask_first_draft and ae_screen_draft", () => {
+    expect(cornerRefusalProblems({ ok: false, error: "refused", outcome: "not_applied" }, 1, 1)).toEqual([]);
+    expect(cornerRefusalProblems({ ok: false, code: "ask_first_draft", outcome: "not_applied" }, 1, 1)[0]).toMatch(/Ask first gate/);
+    expect(cornerRefusalProblems({ ok: false, error: "refused", outcome: "not_applied" }, 1, 2)[0]).toMatch(/layers 1 -> 2/);
+    expect(askFirstGateProblems({ ...refusal, next_steps: ["Make the draft: ae_screen_draft (action create)"] }, 1, 1)).toEqual([]);
+    expect(askFirstGateProblems({ ...refusal, next_steps: [] }, 1, 1)[0]).toMatch(/ae_screen_draft/);
+  });
+});
+
+describe("outline vertex and check lines", () => {
+  const rows = [{ anchor: [0, 0], position: [0, 0], scale: [100, 100], rotation: 0 }];
+  it("maps the first vertex to comp pixels and says why a read is wrong", () => {
+    const ok = { count: 4, vertices: [[200, 100], [320, 90], [320, 180], [160, 180]], rows };
+    expect(outlineVertexProblems(ok, [200, 100])).toEqual([]);
+    expect(outlineVertexProblems({ ...ok, rows: [{ ...rows[0], position: [10, 0] }] }, [200, 100])[0]).toMatch(/10\.00 px from the null/);
+    expect(outlineVertexProblems({ count: 0, vertices: [], rows, expressionEnabled: false, expressionError: "" }, [200, 100])[0]).toMatch(/0 vertices, not 4 \(expression off/);
+    expect(outlineVertexProblems({ returned: null }, [1, 1])).toEqual(["the script returned nothing"]);
+  });
+  it("prints every check", () => {
+    expect(pictureCheckLines({ verdict: "warn", checks: [{ check: "grain", verdict: "warn", summary: "flat" }, { check: "seam", verdict: "pass", summary: "ok" }] })).toBe("warn: grain=warn (flat) | seam=pass (ok)");
+    expect(pictureCheckLines(undefined)).toBe("no picture block");
   });
 });
