@@ -141,7 +141,7 @@ For a studio that manages its own Python, or for development:
 
 1. A Python with torch, transformers>=5.25,<6, numpy and pillow. With an NVIDIA GPU, install torch's CUDA build: the managed install uses 2.11.0 with CUDA 12.8 from `https://download.pytorch.org/whl/cu128`, on Python 3.12.
 2. Set `segment.python` to its absolute path.
-3. Put the weights in the helper's model cache, `hf/` in the helper's folder, with the helper itself. The helper is `tools/segment/chroma_segment.py` in the panel's folder (`<CEP extensions>/london.chroma.aemcp/`, see the [README](../README.md#registering-by-hand)). On Windows:
+3. Put the weights in the helper's model cache, `hf/` in the helper's folder, with the helper itself. The helper is `tools/segment/chroma_segment.py` in the panel's folder (`<CEP extensions>/london.chroma.aemcp/`, see [INSTALL.md](INSTALL.md#registering-by-hand)). On Windows:
    ```powershell
    $env:HF_HOME = "$env:LOCALAPPDATA\chroma-ae-mcp\seg\hf"
    & <python> -I "<CEP extensions>\london.chroma.aemcp\tools\segment\chroma_segment.py" fetch --model large

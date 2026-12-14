@@ -2,6 +2,26 @@
 
 Every tool the MCP serves, by group. Each tool's schema and description, as the agent sees them, live in `server/src/tools/`. The rules every write follows are in [SAFETY.md](SAFETY.md).
 
+## What it can do
+
+- **Read** the project, comps, layers, effects and keyframes, in bounded, paged calls.
+- **Write** values, keyframes, expressions, text, footage and effects. Every write is guarded, one undo step, checkpointed and read back.
+- **Look at motion**: render frames, tile them into contact sheets, graph a property's value and speed, and review a comp's animation the way an animator would, with ready easing fixes.
+- **Produce versions**: one comp per CSV/JSON row, social reframes to 16:9, 1:1, 4:5 and 9:16, assets dropped in a folder imported into a bin, and saved recipes ("skills") for house rigs and lower thirds.
+- **Track and key** inside AE: a sub-pixel point tracker and a measured green-screen key, with nothing extra installed.
+- **Composite**: track a plane with 1 to 8 points, stabilize a shot, remove something from it (a freeze, clone or filled-in clean plate, tracked back), make the patch match the shot's colour and grain, check it over time, replace a screen, and let masks and mattes follow a track. All of it is measured from rendered frames.
+  - A moving object (a hand, a person) gets its matte from SAM 2.1 run on this machine, in a helper installed only after you agree (about 5.9 GB on Windows with an NVIDIA GPU; nothing is uploaded; see [SEGMENTATION.md](SEGMENTATION.md)).
+  - Content-Aware Fill, Roto Brush (Object Matte in AE 2026 and 2027) and Mocha have no scripting; [HANDOVER.md](HANDOVER.md) says what is used instead.
+- **Look after the project**: make comps, tidy the Project panel, read and set Project Settings, find, check and replace fonts, find cuts in an edit, and hand the view back to the user (open, select, park the playhead).
+- **Build** layers of every kind, precomps, track mattes (AE 23+ layer mattes), shape contents, masks and text animators, align and distribute, and set hundreds of properties in one undo step.
+- **Work to sound**: render a comp's audio in the background and read its level, hits, tempo and beats; put markers or pulses on the beats; turn a transcript into VO markers.
+- **Deliver**: check a render by importing it back, version shots up to the latest file on disk, build Essential Graphics templates and export MOGRTs, purge unused items, and check a comp against the brief's fonts, brand colours and safe areas.
+- **Ask the user** in the chat (never in the panel), with buttons, pictures or ease curves, and remember the project brief and their motion taste.
+- **Render** through the render queue or `aerender` in the background (or, only when you agree to it for that render, in Adobe Media Encoder so After Effects stays free), **read and answer popups**, and **save a diagnostics file** when something is stuck.
+- **Other Chroma products.** Products such as Gulp publish their own actions and skills; chroma-ae finds them, lists them with `ae_products` and runs them with `ae_product_call`, with the same guard, checkpoint, queue, receipt and quarantine as its own writes, and serves their skills over MCP next to its own. The contract a product follows: [PRODUCT-AUTOMATION.md](PRODUCT-AUTOMATION.md).
+- **Guidance and skills:** Chroma's motion-director guidance and the `captions` guidance are served as MCP prompts and resources (`motion_director`, `motion_review`, `captions`). Clients on MCP 2026-07-28, such as Claude Code, also get seven skills over MCP (`/chroma-ae:<skill>`); see [SKILLS.md](SKILLS.md).
+- **Output format and waiting.** Tool results are compact JSON (no indentation), which keeps them small for the model. To follow a render, call `ae_render_queue_render_status` or `ae_aerender_status` once with `wait_seconds` (0-30): it answers when the job changes or an output file appears, instead of you polling.
+
 ## Toolsets: full and core
 
 `tools/list` has two shapes, chosen per request by the `X-Chroma-Toolset` header.
@@ -92,7 +112,7 @@ Every tool belongs to exactly one group (`TOOL_GROUPS` in `server/src/toolsets.t
 
 **Motion guidance comes with the tools.** Besides tools, the MCP serves Chroma's motion-director skill as MCP **prompts** (`motion_director`, with an optional `task`; `motion_review`, with an optional `comp`) and **resources** (`chroma-ae://guidance/motion-director/...`: the skill, its sources and seven reference files on timing and easing, choreography and transitions, type and layout, story and pacing, sound and captions, and review). Any client that supports prompts or resources gets them, including through the stdio relay while AE is closed. The text ships in `server/guidance/motion-director/`; `node scripts/sync-guidance.mjs` refreshes it from the skill, and a test fails if the compiled copy drifts.
 
-**Skills over MCP.** A client on MCP 2026-07-28 that supports the Skills extension (Claude Code does) also gets the motion-director and `captions` guidance as skills, and five more: `ae-extendscript`, `ae-live-session`, `ae-fonts`, `ae-segmentation` and `ae-rig-effects`. They appear as `/chroma-ae:<skill>`. Clients on the older revisions get the prompts and resources above and nothing else. See [docs/SKILLS.md](docs/SKILLS.md).
+**Skills over MCP.** A client on MCP 2026-07-28 that supports the Skills extension (Claude Code does) also gets the motion-director and `captions` guidance as skills, and five more: `ae-extendscript`, `ae-live-session`, `ae-fonts`, `ae-segmentation` and `ae-rig-effects`. They appear as `/chroma-ae:<skill>`. Clients on the older revisions get the prompts and resources above and nothing else. See [docs/SKILLS.md](SKILLS.md).
 
 **A project's motion language is part of its brief.** `ae_brief` has a `motion` field: a register (`ui_micro`, `brand_film`, `energetic`, `handmade`), signature ease, duration palette, stagger, overshoot budget, safe-zone platform, minimum text size, reading time, approved facts and beats. `ae_motion_review`, `ae_timing_check` and `ae_house_style_check` read their thresholds from it; anything left out comes from the register's defaults (`brand_film` when there is no brief).
 

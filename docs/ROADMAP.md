@@ -1,8 +1,8 @@
 # Roadmap and status
 
-Priorities and reasons are in `docs/FEATURES.md`; the "Atom" items come from `docs/ATOM-REVIEW.md`.
+Priorities and reasons are in `docs/FEATURES.md`; the "Atom" items come from `docs/ATOM-REVIEW.md`. What each release from 0.8.0 added, and what it was tested on: [RELEASES.md](RELEASES.md).
 
-## Test status (0.5.0)
+## Test status in 0.5.0
 
 - **173 tools.** On top of 0.4.1's 80: three waves of 69 more (layer ops, captions, rigs, render batches, delivery checks and so on), then wave 4 (18 compositing tools: planar tracking, stabilizing, removing things from a shot, patch fitting and checks, screen replacement) and wave 5 (6 new tools and many extensions of existing ones, from an audit of the AE Scripting Guide). All of it passes the build, 4531 unit tests (102 files) and the ExtendScript lint, its host code runs against a simulated AE DOM, and the bundle runs on AE's Node 17.7.2. Every wave went through multi-agent code reviews with fix rounds (106 findings in the first, 123 in wave 4, 65 in wave 5, and others). **Live smoke** (`qa/smoke-mcp.mjs`, AE 26.2.1 on Windows, a generated scratch project): 519 of 526 checks passed, 17 skipped; the bugs the first runs found are fixed. Not run on macOS, and it doesn't judge visual quality or use real footage. **The 7 failures are all aerender jobs that never start rendering** (cause not proven; see `docs/HANDOVER.md`): jobs now fail cleanly after 3 attempts, and `ae_render_batch` runs one aerender at a time. On PRISM (AE 26.3) aerender started every time but often left its engine idle after exiting, which blocked the next job; the server now ends that engine 10 s after aerender exits. Whether that was the cause is not yet confirmed. `docs/HANDOVER.md` lists the AE behaviours the tools rely on.
 - The 80 tools up to 0.4.1: the 55 from 0.3 were live-tested on AE 26.2.1 (Windows) and the panel has been opened in AE 26.3.
@@ -29,7 +29,7 @@ Planned on 2026-11-08 after reading premiere-pro-mcp's commits up to v1.30.0 (MI
 - [x] **zod 4.** On zod 4.6.7 (the high-severity zod 3 advisory, memory exhaustion on oversized constrained collections, is fixed from 4.6.6). The tool list clients see is byte-identical to zod 3's, and defaults under `.optional()` were dropped where zod 4 would fill them in and change the parsed arguments.
 - [x] **Dev tooling.** On vitest 4.1.12, and `npm audit` reports nothing, dev dependencies included. The advisories were in vitest 2 and its tinypool, vite, vite's esbuild 0.24, glob and minimatch; none of them ships in the panel. Vitest 5 needs Node 22, and CI still tests Node 20.
 
-**0.10.0: delivery checks**
+**Delivery checks** (planned for 0.10.0, not done yet)
 - [ ] **Sampled-frame render check** (M; `verify_temporal_render_artifact`). `ae_verify_render sample_frames: N` renders N frames of the imported output and of the comp and diffs them with the `ae_compare_frames` code.
 - [ ] **Broadcast-safe check** (M; `inspect_rendered_video_scopes`). `ae_broadcast_safe_check` on PNG samples: luma outside 16–235, chroma and saturation over EBU R103, share and position of the pixels, Broadcast Colors as the fix. 8-bit samples can't support HDR claims; say so.
 - [ ] **Codec and colour tags without ffprobe** (M). A pure-JS MP4/MOV atom reader: `stsd` fourcc (apch, ap4h, avc1), `colr` nclc, size, `mdhd` rate, bitrate, alpha. Closes `ae_check_delivery_file`'s codec gap.
@@ -55,7 +55,7 @@ Found by the live smoke run on AE 26.3x87 (Windows, `main` after PR #11, 2026-11
 - [ ] **Live AE run of 0.4:** run the smoke test (`qa/ci-live.mjs`) for the 25 new tools.
 - [ ] **Try Update for real** when 0.4.2 comes out, from an installed 0.4.1.
 - [ ] **aerender jobs that never start:** 7 of the last smoke run's jobs hung at the version or launch line (AE 26.2.1). Lead: engines left idle after aerender exits, now ended by the server; confirm by starting a second aerender beside an idle engine, then rerun the smoke test. Still fails after an AE restart (2026-11-08); a machine restart untried. **Measured lead (2026-11-08, AE 26.2.1, Windows): the headless engine exits.** aerender spawns `AfterFX.com`; about 5-10 s in it starts every auto-starting CEP extension (7 `CEPHtmlEngine.exe` children), its CPU stops and it exits (AE's crash reporter logged a fatal event with `headless: true`, `processName: AfterFX.com`, `secondsRunning: 8`). aerender never notices and only prints its version line, so the watchdog stopped each attempt after 59 s (3 attempts, about 3.5 min). Controlled test, 2 runs per case, extension folders moved aside: all 7 auto-starting extensions present failed both times; none present rendered in 5 s both times; any single one present rendered both times (all 7 tried). So it is the extensions together, not one of them. Second round (2 runs each): FAIL with all 7 present and with all but our own (6); OK with the Overlord pair only (2), the LaForge pair only (2), all but the Overlord pair (5), all but the LaForge pair (5), all but AEUX and Anubis (5), three (3), any single one (7 cases, round 1) and none. So no single extension and no pair causes it and ours is not needed for it: every set of 6 or 7 failed and every tested set of 5 or fewer rendered. The advice is therefore generic (turn off the auto-starting extensions you do not need until it renders); no extension name is in code. The server now fails an attempt at once when its engine is seen gone (`engine_exit_after_ms`, `cep_children_max`) and lists the auto-starting extensions (`cep_autostart`).
-- [ ] **macOS popup reading:** written (`panel/tools/ae-dialogs-mac.js`, through System Events, needing Accessibility permission for After Effects); not yet tried on a Mac.
+- [x] **macOS popup reading** (`panel/tools/ae-dialogs-mac.js`, through System Events, needing Accessibility permission for After Effects): tested on After Effects 2027 (27.0.1) on macOS for 0.10.1, where a real popup was read and answered. Not re-tested on 2025 or 2026 for macOS.
 - [ ] **A self-hosted CI runner** on a machine with AE. The workflow and `qa/ci-live.mjs` are ready; a runner has to be set up and registered.
 - [ ] **Render in AE can't be stopped** (PR #10 live check, 2026-11-07): a render started by `ae_render_queue_render` locked AE's UI, so the Stop button couldn't be reached (seen over phone Remote Desktop; confirm at a desk). Options: an `onStatusChanged` callback that can call `stopRendering`, or a hard length cap.
 - [ ] **Long H.264 renders in AE ran out of memory:** two 3-minute 1080p H.264 renders grew AE to 33 and 79 GB without writing a frame (one crashed AE); ProRes of the same comps was fine. Find out whether that is AE's H.264 path; warn or refuse long H.264 in `ae_render_queue_render`.
@@ -71,9 +71,11 @@ Found by the live smoke run on AE 26.3x87 (Windows, `main` after PR #11, 2026-11
 
 **Out of scope:** Deadline submission and the Premiere round trip: both leave After Effects.
 
-**Left for when a job needs them:** single-layer snapshots, matching a reference frame, a project JSON export, several AE instances, and failure recovery by id. Layer ops, audio levels and fades and the rest of the earlier list are now typed tools.
+**Left for when a job needs them:** single-layer snapshots, matching a reference frame, a project JSON export, and failure recovery by id. Several AE instances shipped in 0.11.0 as the fleet (Windows only, [FLEET.md](FLEET.md)). Layer ops, audio levels and fades and the rest of the earlier list are now typed tools.
 
 ## Done
+
+From 0.10.0 on, see [RELEASES.md](RELEASES.md) and the notes in [releases/](releases/).
 
 **Done in 0.3.0:** automatic checkpoints around every write, the AE skills bundle, one-click registration, asset staging with auto-import, social reframe, data-driven builds and the diagnostics bundle (all from the Atom review), plus motion preview and review, curve easing, asking the user, effects and presets, brief and taste, point tracking and green-screen keying.
 

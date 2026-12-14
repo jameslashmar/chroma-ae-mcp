@@ -50,4 +50,4 @@ Everything above happens in After Effects and the MCP's own Node code. A few too
   - **Removal.** `ae_segment_setup` with `action: "remove"` and `user_confirmed: true`, when the user asks for it, or delete the folder with After Effects closed. It deletes only in a folder the install made and only what the install and the helper wrote there, never through a link. The mattes already written into projects stay with the projects.
   - The details: [SEGMENTATION.md](SEGMENTATION.md).
 
-Apart from these, the only connections the MCP opens beyond this machine are the panel's update check and its download of a release from GitHub ([README](../README.md#updates)). A new outside program needs the owner's decision first; how a tool that runs one is built is in [BUILDERS.md](BUILDERS.md).
+Apart from these, the only connections the MCP opens beyond this machine are the panel's update check and its download of a release from GitHub ([INSTALL.md](INSTALL.md#updates)). A new outside program needs the owner's decision first; how a tool that runs one is built is in [BUILDERS.md](BUILDERS.md).
