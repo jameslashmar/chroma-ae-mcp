@@ -306,7 +306,29 @@ const GLYPHS: Record<string, string[]> = {
   "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
   "_": ["00000", "00000", "00000", "00000", "00000", "00000", "11111"],
   "/": ["00001", "00001", "00010", "00100", "01000", "10000", "10000"],
+  "=": ["00000", "00000", "11111", "00000", "11111", "00000", "00000"],
+  "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
+  ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"],
+  ",": ["00000", "00000", "00000", "00000", "01100", "00100", "01000"],
+  "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
+  "%": ["11001", "11010", "00010", "00100", "01000", "01011", "10011"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
 };
+
+/**
+ * The characters of `text` the label font cannot draw. The font has capitals only (lowercase letters are drawn as
+ * capitals), so a label is always read in capitals; a character with no glyph is left blank, which makes a label
+ * unreadable. Labels are tested against this, so a new label with such a character fails a test and not a person's eyes.
+ */
+export function unsupportedChars(text: string): string[] {
+  return [...new Set([...text.toUpperCase()].filter((c) => !GLYPHS[c]))];
+}
+
+/** When set, every text drawn reports the characters the font cannot draw here (tests only). */
+let glyphAudit: string[] | null = null;
+export function auditGlyphs(sink: string[] | null): void {
+  glyphAudit = sink;
+}
 
 export const GLYPH_WIDTH = 5;
 export const GLYPH_HEIGHT = 7;
@@ -324,6 +346,8 @@ export function drawText(
   scale: number,
   rgba: Rgba
 ): void {
+  if (glyphAudit) glyphAudit.push(...unsupportedChars(text));
+  text = text.toUpperCase();
   for (let ci = 0; ci < text.length; ci++) {
     const glyph = GLYPHS[text[ci]];
     if (!glyph) continue;
