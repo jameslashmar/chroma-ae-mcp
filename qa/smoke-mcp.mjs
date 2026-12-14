@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPng } from "./bench/png.mjs";
 import { writePsd } from "./psd-writer.mjs";
-import { bowtieOf, boxCorners, chainFromRows, compPositionOf, fillStill, maxPointDistance, pathDeviation, pictureCheck, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints } from "./picture-checks.mjs";
+import { acceptedShortTrackProblems, bowtieOf, boxCorners, chainFromRows, compPositionOf, endedEarlyRefusalProblems, fillStill, maxPointDistance, pathDeviation, pictureCheck, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints } from "./picture-checks.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
@@ -1074,26 +1074,50 @@ async function pictureChecksStep(expect) {
       skip(step("allow_corner_offset with user_instruction"), "the screen could not be tracked, so there is no track to replace on");
     }
 
-    // ---------- 7: a track that is too weak ----------
+    // ---------- 7: a track that ends in the middle of the shot ----------
     {
       const wt = await trackScreen(S.weak, [160, 90, 160, 90], 2.5);
       const lost = typeof wt.frames === "number" && typeof wt.frames_ok === "number" ? wt.frames - wt.frames_ok : null;
       if (!(wt.ok === true && typeof wt.track_id === "string")) {
-        skip(step("a weak track makes ae_screen_replace refuse (track_quality)"), `the tracker gave no track over the flat range (${why(wt).slice(0, 100) || "no message"}), so there is nothing to replace on`);
-      } else if (lost === null || lost < 14) {
-        // The flat solid is inside the plate's own comp ("PC Weak Src"), so the tracker does see it. A tracker that loses the surface
-        // STOPS (its direction ends with reason "lost" and the frames after are not in the track) instead of marking frames unsolved, so a
-        // short track with every frame solved is a track that ended, not one that "solved" the flat stretch.
-        const stops = ["forward", "backward"].map((d) => wt.directions?.[d]?.stop).filter(Boolean).map((x) => `${x.reason} at ${x.time}`);
-        skip(step("a weak track makes ae_screen_replace refuse (track_quality)"), `the track has ${wt.frames} frames, ${lost} of them not solved (complete ${wt.complete}; stops: ${stops.join(", ") || "none"}); a track that ends at the flat stretch is not a weak track, so this plate gave none to refuse`);
+        skip(step("a track that ends in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early)"), `the tracker gave no track over the flat range (${why(wt).slice(0, 100) || "no message"}), so there is nothing to replace on`);
       } else {
-        const before = await layerCount(S.weak);
-        r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners });
-        check(
-          step("a weak track makes ae_screen_replace refuse (track_quality, not_applied, nothing written)"),
-          r.ok === false && r.code === "track_quality" && r.outcome === "not_applied" && typeof r.gate === "object" && (await layerCount(S.weak)) === before,
-          `${lost} of ${wt.frames} frames not solved; ok ${r.ok}, code ${r.code ?? r.error}, outcome ${r.outcome}; gate ${js(r.gate, 140)}; ${r.code === "track_quality" ? "" : why(r).slice(0, 120)}`
-        );
+        // The flat solid is inside the plate's own comp ("PC Weak Src"). A tracker that loses the surface STOPS (the direction ends with
+        // reason "lost" and the frames after are not in the track): that is a track that ends in the middle of the shot, which
+        // ae_screen_replace refuses as ended_early. A track with no lost stop (the tracker carried on) is not that case: it skips.
+        const stops = ["forward", "backward"].map((d) => wt.directions?.[d]?.stop).filter(Boolean);
+        const lostStop = stops.find((x) => x.reason === "lost");
+        const cutStop = stops.find((x) => x.reason === "cut");
+        const where = `${wt.frames} frames, ${lost} not solved, complete ${wt.complete}, stops: ${stops.map((x) => `${x.reason} at ${x.time}`).join(", ") || "none"}`;
+        // The tracker may take the change to the flat solid for a CUT and stop there ("complete" does not hide it): the insert is written and the
+        // picture says so (ended_at_cut, warn, with the covered range). A real loss is refused as ended_early; this plate does not make the tracker
+        // report "lost" reliably, so that case is a labelled skip here and is covered in the unit tests.
+        if (cutStop && !lostStop) {
+          const before = await layerCount(S.weak);
+          r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners, picture_check: "quick" });
+          const problems = [];
+          if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+          const c = pictureCheck(r, "ended_at_cut");
+          if (!c) problems.push("the picture has no ended_at_cut check");
+          else if (c.verdict !== "warn") problems.push(`ended_at_cut verdict ${c.verdict}`);
+          if (r.picture?.verdict !== "warn") problems.push(`picture verdict ${r.picture?.verdict}`);
+          if (typeof r.report_to_user !== "string" || !/stops at a cut at/.test(r.report_to_user) || !/insert covers/.test(r.report_to_user)) problems.push(`report_to_user ${js(r.report_to_user, 160)}`);
+          if ((await layerCount(S.weak)) !== (before ?? -9) + 1) problems.push("no insert layer was added");
+          check(step("a track that stops at a cut is written with an ended_at_cut warn, the covered range and a report_to_user"), problems.length === 0, `${where}; ${js(c, 220)}; ${problems.join("; ")}`);
+          skip(step("a track lost in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early)"), "this plate's tracker reports the flat stretch as a cut, not as a lost surface; the refusal and the accepted variant are in the unit tests (ext-screen-picture, ext-screenrep)");
+        } else if (lostStop) {
+          const before = await layerCount(S.weak);
+          r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners });
+          const problems = endedEarlyRefusalProblems(r);
+          if ((await layerCount(S.weak)) !== before) problems.push("an insert layer was added");
+          check(step("a track lost in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early, not_applied, no insert layer)"), problems.length === 0, `${where}; gate ${js(r.gate, 200)}; ${problems.join("; ")}`);
+          const words = "qa smoke: the user said the insert may stop where the track stops";
+          r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners, allow_weak_track: true, user_instruction: words, picture_check: "quick" });
+          const accepted = acceptedShortTrackProblems(r, words);
+          if ((await layerCount(S.weak)) !== (before ?? -9) + 1) accepted.push("no insert layer was added");
+          check(step("the short track accepted with allow_weak_track and user_instruction is written with a coverage warn and the covered range"), accepted.length === 0, `verdict ${verdictLine(r)}; ${js(pictureCheck(r, "coverage"), 200)}; ${accepted.join("; ")}`);
+        } else {
+          skip(step("a track that ends in the middle of the shot is refused or warned"), `the tracker did not stop early on this plate (${where})`);
+        }
       }
     }
 

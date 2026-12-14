@@ -2695,6 +2695,61 @@ describe("ae_screen_replace: the track gate, the user's acceptance and the corne
     expect(out.picture.verdict).toBe("warn");
   });
 
+  // A track that stopped as lost at 2 s of a 0-3.9 s range: frames 0-0.9 solved, 1-1.9 not solved.
+  const endedEarly = (id: string, stop: { time: number; reason: "end" | "lost" | "cut" } = { time: 2, reason: "lost" }) =>
+    stored(id, moving(20, Array.from({ length: 10 }, (_, i) => 10 + i)), {
+      tracking: {
+        options: {},
+        range: { start: 0, end: 3.9 },
+        quad: SCREEN,
+        forward: { done: true, next_time: null, stop, last_points: [], last_H: identityH() },
+        backward: { done: true, next_time: null, stop: { time: 0, reason: "end" }, last_points: [], last_H: identityH() },
+        dropped: [],
+      } as PlanarTrack["tracking"],
+    });
+
+  it("refuses a track that was lost in the middle of the shot (ended_early) before any render or write", async () => {
+    endedEarly("trk_gate_e1");
+    const { out, ae } = await run(base("trk_gate_e1"));
+    expect(out).toMatchObject({ ok: false, code: "track_quality", outcome: "not_applied", applied: false, needs_user: true });
+    expect(out.gate).toMatchObject({ check: "ended_early", covered: { from: 0, to: 0.9 }, asked: { from: 0, to: 3.9 }, missing_s: 3 });
+    expect(out.report_to_user).toMatch(/missed for the last 3 s/);
+    expect(out.next_steps.join(" ")).toMatch(/ae_track_join/);
+    expect(ae.fns()).not.toContain("snapshotFrame");
+    expect(ae.fns()).not.toContain("screenrepApply");
+  });
+
+  it("does not refuse a track that reached the end of its range, or a shorter range the caller asked for", async () => {
+    endedEarly("trk_gate_e2", { time: 3.9, reason: "end" });
+    expect((await run(base("trk_gate_e2"))).out.picture.checks.find((c: Out) => c.check === "coverage")).toBeUndefined();
+    endedEarly("trk_gate_e3");
+    const shorter = await run(base("trk_gate_e3", { range: { start: 0, end: 0.9 } }));
+    expect(shorter.out.code).not.toBe("track_quality");
+  });
+
+  it("writes a track that stops at a detected cut, with the ended_at_cut warn and the covered range in the report", async () => {
+    endedEarly("trk_gate_e5", { time: 2, reason: "cut" });
+    const { out } = await run(base("trk_gate_e5"));
+    expect(out.ok).toBe(true);
+    expect(out.picture.verdict).toBe("warn");
+    expect(out.picture.checks.find((c: Out) => c.check === "ended_at_cut")).toMatchObject({ verdict: "warn", worst_times: [0, 0.9] });
+    expect(out.report_to_user).toMatch(/stops at a cut at 2 s; the insert covers 0 to 0\.9 s of 0 to 3\.9 s.*if that is not a cut/);
+  });
+
+  it("accepts the short track on the user's words: written, warn, accepted echoed, the covered range reported", async () => {
+    endedEarly("trk_gate_e4");
+    const alone = await run(base("trk_gate_e4", { allow_weak_track: true }));
+    expect(alone.out.code).toBe("needs_user_instruction");
+    const said = await run(base("trk_gate_e4", { allow_weak_track: true, user_instruction: "Yes, the end of the shot does not matter" }));
+    expect(said.out.ok).toBe(true);
+    expect(said.ae.fns()).toContain("screenrepApply");
+    expect(said.out.accepted).toEqual({ checks: ["weak_track"], user_instruction: "Yes, the end of the shot does not matter" });
+    const c = said.out.picture.checks.find((x: Out) => x.check === "coverage");
+    expect(c).toMatchObject({ verdict: "warn", worst_times: [0, 0.9] });
+    expect(said.out.picture.verdict).toBe("warn");
+    expect(said.out.report_to_user).toMatch(/insert covers 0-0\.9 s of the shot/);
+  });
+
   it("allow_weak_track alone is refused with needs_user_instruction before anything is read; with the user's words it writes and echoes them", async () => {
     stored("trk_gate_5", moving(10, [3, 4, 5, 6]));
     const alone = await run(base("trk_gate_5", { allow_weak_track: true }));

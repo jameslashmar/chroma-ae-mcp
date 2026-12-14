@@ -1185,6 +1185,18 @@ describe("ae_track_multi", () => {
     const note = out.notes.find((n: string) => n.startsWith("A direction stopped"));
     expect(note).toMatch(/at 0\.7 s: only 1 of 2 point\(s\) were found on that frame and the similarity model needs 2/);
     expect(note).not.toMatch(/frames in a row/);
+    // The same stop is said at the top, with the covered range, not only in the direction's details.
+    expect(Object.keys(out).slice(0, 5)).toEqual(["ok", "report_to_user", "covered_range", "asked_range", "ended_early"]);
+    expect(out.report_to_user).toMatch(/The track covers 0-0\.6 s of the .* asked; .* is missing \(forwards it stopped at 0\.7 s.*ae_track_join/);
+    expect(out.covered_range).toEqual({ from: 0, to: 0.6 });
+    expect(out.ended_early.ends[0]).toMatchObject({ direction: "forward", reason: "lost", kind: "lost", at: 0.7, last_solved: 0.6 });
+  });
+
+  it("says nothing extra at the top when every direction reached the end of the range", async () => {
+    const out = (await tool("ae_track_multi").handler(multi({}), fakeAe().ctx)) as Out;
+    expect(out.ok).toBe(true);
+    expect(out.report_to_user).toBeUndefined();
+    expect(out.ended_early).toBeUndefined();
   });
 
   it("says when a points track's frames cannot be checked against the surface: 1-2 points or points on one line, without quad", async () => {

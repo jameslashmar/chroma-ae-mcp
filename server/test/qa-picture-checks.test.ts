@@ -2,10 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { inflateSync } from "node:zlib";
 import {
+  acceptedShortTrackProblems,
   bowtieOf,
   boxCorners,
   chainFromRows,
   encodePngRgba,
+  endedEarlyRefusalProblems,
   fillStill,
   layerPointToComp,
   maxPointDistance,
@@ -156,5 +158,22 @@ describe("the small PNG", () => {
     const xs = s.polygon.map((p: number[]) => p[0]);
     expect(Math.min(...xs)).toBeLessThan(108);
     expect(Math.max(...xs)).toBeGreaterThan(148);
+  });
+});
+
+describe("the ended-early steps", () => {
+  const refusal = { ok: false, code: "track_quality", outcome: "not_applied", gate: { check: "ended_early", missing_s: 3, covered: { from: 0, to: 0.9 }, asked: { from: 0, to: 3.9 } }, next_steps: ["track again and join with ae_track_join"] };
+  it("accepts the refusal of a short track and names what is missing from it", () => {
+    expect(endedEarlyRefusalProblems(refusal)).toEqual([]);
+    expect(endedEarlyRefusalProblems({ ...refusal, gate: { ...refusal.gate, check: "not_ok_share" } })).toEqual(["gate.check is \"not_ok_share\""]);
+    expect(endedEarlyRefusalProblems({ ...refusal, outcome: "applied", next_steps: [] })).toEqual(["outcome is \"applied\"", "next_steps do not name ae_track_join"]);
+    expect(endedEarlyRefusalProblems({ ok: false, code: "track_quality", outcome: "not_applied" })).toEqual(["there is no gate"]);
+    expect(endedEarlyRefusalProblems(null)).toEqual(["there is no result"]);
+  });
+  it("accepts a written short track with the coverage warn, the echo and the report", () => {
+    const written = { applied: true, accepted: { checks: ["weak_track"], user_instruction: "go on, it may stop" }, report_to_user: "Screen replaced. The insert covers 0-0.9 s of the shot.", picture: { verdict: "warn", checks: [{ check: "coverage", verdict: "warn", summary: "x" }] } };
+    expect(acceptedShortTrackProblems(written, "go on")).toEqual([]);
+    expect(acceptedShortTrackProblems({ ...written, picture: { verdict: "pass", checks: [] } }, "go on")).toEqual(["the picture has no coverage check"]);
+    expect(acceptedShortTrackProblems({ ...written, accepted: undefined, report_to_user: "ok" }, "go on")).toEqual(["accepted echo undefined", "report_to_user does not say what the insert covers"]);
   });
 });

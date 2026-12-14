@@ -79,7 +79,7 @@ import {
   type PlanarTrack,
   type Vec2,
 } from "./planar-math.js";
-import { blurrinessFromSigma, createRenderBudget, PlanarError, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackQuality } from "./planar.js";
+import { blurrinessFromSigma, coverageSentence, cutSentence, endedAtCutOnly, createRenderBudget, PlanarError, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackCoverage, type TrackQuality } from "./planar.js";
 import { insertOnly, pictureSampleTimes, pictureVerdict, runPatchCheck } from "./patchcheck.js";
 import { acceptedEcho, requireUserInstruction, withPicture, worstVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { attachImages, proofImagePart } from "../../proof-image.js";
@@ -2947,6 +2947,42 @@ export class ResultRefusal extends Error {
 const SIX = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
+ * The refusal of a track that ended in the middle of the asked range (gate.check ended_early): from when to when it
+ * covers, how much of the asked range is missing, and what to do about it. The user may accept it.
+ */
+function endedEarlyRefusal(row: TrackCheckRow, c: TrackCoverage, others: TrackCheckRow[]): Record<string, unknown> {
+  const gate: Record<string, unknown> = {
+    check: "ended_early",
+    measured_s: c.missing_s,
+    limit_s: row.refuse_limit,
+    missing_s: c.missing_s,
+    missing_share: c.missing_share,
+    covered: { from: c.covered[0], to: c.covered[1] },
+    asked: { from: c.asked[0], to: c.asked[1] },
+    from: c.covered[0],
+    to: c.covered[1],
+    ended: c.ends.map((e) => ({ direction: e.direction, reason: e.reason, kind: e.kind, at: e.at, last_solved: e.last_solved, missing_s: e.missing_s, ...(e.why ? { why: e.why } : {}) })),
+  };
+  return {
+    ok: false,
+    code: "track_quality",
+    error: "track_quality",
+    outcome: "not_applied",
+    applied: false,
+    gate,
+    ...(others.length ? { also_over: others.map((r) => ({ check: r.check, measured: r.measured, limit: r.refuse_limit, unit: r.unit })) } : {}),
+    needs_user: true,
+    message: `The track ended before the shot did: ${coverageSentence(c)} An insert written from it would stop where the track stops. Nothing was written.`,
+    report_to_user: `The screen would be missed for the last ${r2(c.missing_s)} s (${r2(c.missing_share * 100)}%) of the shot: the track only covers ${r2(c.covered[0])}-${r2(c.covered[1])} s. Nothing was written.`,
+    next_steps: [
+      `Track again from a reference frame after ${r2(c.covered[1])} s (ae_track_multi with a ref_time inside the missing part) and join the two tracks with ae_track_join, then call ae_screen_replace again.`,
+      "Or shorten the range on purpose: pass range {start, end} inside the covered part, if the user wants the insert only there.",
+      "Or tell the user what is missing and ask whether to go on with the shorter insert: only if they agree, call again with allow_weak_track: true and user_instruction set to their words.",
+    ],
+  };
+}
+
+/**
  * The refusal of a track that is too weak (code track_quality, outcome not_applied): `gate` is the worst of the
  * checks over its refuse limit (which check, the value, the limit, where in time), `also_over` lists the others.
  * The user may accept the track: allow_weak_track with user_instruction.
@@ -2954,6 +2990,8 @@ const SIX = (v: number): number => Math.round(v * 1e6) / 1e6;
 export function trackGateRefusal(tq: TrackQuality): Record<string, unknown> {
   const over = tq.checks.filter((r) => r.verdict === "refuse");
   const ratio = (r: TrackCheckRow) => r.measured / r.refuse_limit;
+  const early = over.find((r) => r.check === "ended_early" && r.coverage);
+  if (early && early.coverage) return endedEarlyRefusal(early, early.coverage, over.filter((r) => r !== early));
   const worst = over.reduce((m, r) => (ratio(r) > ratio(m) ? r : m), over[0]);
   const gate: Record<string, unknown> = {
     check: worst.check,
@@ -2981,9 +3019,24 @@ export function trackGateRefusal(tq: TrackQuality): Record<string, unknown> {
   };
 }
 
+/** The coverage of the track as a picture check (check "coverage"): a warn when the track ended before the asked range, with how much of the shot the insert covers. Null when it did not. */
+export function coveragePictureCheck(tq: TrackQuality, accepted: boolean): PictureCheck | null {
+  const row = tq.checks.find((r) => (r.check === "ended_early" || r.check === "ended_at_cut") && r.coverage);
+  const c = row?.coverage;
+  if (!row || !c) return null;
+  if (endedAtCutOnly(c)) return { check: "ended_at_cut", verdict: "warn", summary: cutSentence(c), worst_times: [c.covered[0], c.covered[1]] };
+  const lost = row.verdict === "refuse";
+  return {
+    check: "coverage",
+    verdict: "warn",
+    summary: `The insert covers ${r2(c.covered[0])}-${r2(c.covered[1])} s of the shot${lost ? ", the rest is not replaced" : ""}. ${coverageSentence(c)}${lost && accepted ? " The user accepted this." : ""}`,
+    worst_times: [c.covered[0], c.covered[1]],
+  };
+}
+
 /** The track's own check for the picture block: warn (or pass) from what the gate measured, with the refused rows shown as accepted when the user accepted them. */
 export function trackPictureCheck(tq: TrackQuality, accepted: boolean): PictureCheck {
-  const hits = tq.checks.filter((r) => r.verdict !== "pass");
+  const hits = tq.checks.filter((r) => r.verdict !== "pass" && r.check !== "ended_early" && r.check !== "ended_at_cut");
   const times = hits.flatMap((r) => [r.from, r.to]).filter((t): t is number => typeof t === "number");
   const worstTimes = [...new Set(times)].slice(0, 5);
   if (hits.length === 0) return { check: "track", verdict: "pass", summary: `The track is sound: ${tq.frames_ok} of ${tq.frames} frames solved, nothing over a limit.` };
@@ -3054,17 +3107,19 @@ export function screenReport(picture: PictureBlock, checkpoint?: unknown): strin
   const where = (c: PictureCheck | undefined) => (c?.worst_times?.length ? ` (at ${c.worst_times.map(r2).join(", ")} s)` : "");
   const first = (s: string) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
   const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
-  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r2(picture.range[0])}-${r2(picture.range[1])} s)` : ""}.`;
+  const cov = picture.checks.find((c) => c.check === "coverage" || c.check === "ended_at_cut");
+  const covText = cov ? ` ${first(cov.summary)}.` : "";
+  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r2(picture.range[0])}-${r2(picture.range[1])} s)` : ""}.${covText}`;
   if (picture.verdict === "warn") {
     const c = worstOf("warn");
-    return `Screen replaced; the picture check passed with a warning${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.`;
+    return `Screen replaced; the picture check passed with a warning${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${c?.check === "coverage" || c?.check === "ended_at_cut" ? "" : covText}`;
   }
   if (picture.verdict === "fail") {
     const c = worstOf("fail");
-    return `The insert is written and kept, but the picture check failed${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}`;
+    return `The insert is written and kept, but the picture check failed${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}${covText}`;
   }
   const c = worstOf("not_verified");
-  return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}`;
+  return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}${covText}`;
 }
 
 /** Fewer than this many sampled times: the patch check cannot judge a pop between neighbours. */
@@ -3233,6 +3288,8 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     if (quality.verdict === "refuse" && !args.allow_weak_track) throw new ResultRefusal(trackGateRefusal(quality));
     if (quality.verdict === "refuse") acceptedChecks.push("weak_track");
     pictureChecks.push(trackPictureCheck(quality, args.allow_weak_track));
+    const coverageCheck = coveragePictureCheck(quality, args.allow_weak_track === true);
+    if (coverageCheck) pictureChecks.push(coverageCheck);
     if (track.model !== "perspective" && track.model !== "affine") {
       notes.push(`The track is a ${track.model} track: the screen moves without changing its shape. If the camera or the screen turns, track four points with the perspective model.`);
     }
@@ -3784,7 +3841,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
       "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
       "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). " +
-      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
+      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps; no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
       "Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. " +
       "The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " +
       AGENT_SAFETY_GUIDANCE,

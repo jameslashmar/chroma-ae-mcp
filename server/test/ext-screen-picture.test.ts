@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PictureBlock, PictureCheck } from "../src/picture-verdict.js";
 import { identityH, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
-import { TRACK_QUALITY_LIMITS, trackQuality } from "../src/tools/ext/planar.js";
+import { TRACK_QUALITY_LIMITS, trackCoverage, trackEndedReport, trackQuality } from "../src/tools/ext/planar.js";
 import {
   assessCorners,
   competingRectangles,
@@ -13,6 +13,7 @@ import {
   planCornerTimes,
   mergePicture,
   screenReport,
+  coveragePictureCheck,
   trackGateRefusal,
   trackPictureCheck,
   worstTrackTimes,
@@ -153,6 +154,153 @@ describe("the refusal and the check the gate gives", () => {
     const accepted = trackPictureCheck(trackQuality(track(200, { bad: range(7, 50) })), true);
     expect(accepted.verdict).toBe("warn");
     expect(accepted.summary).toMatch(/user accepted this weak track/);
+  });
+});
+
+// ---------- a track that ends before the shot does ----------
+
+type Stop = { time: number; reason: "end" | "lost" | "cut" | "degenerate"; why?: string } | null;
+const QUAD: Vec2[] = [[100, 80], [300, 80], [300, 200], [100, 200]];
+/**
+ * A stored ae_track_multi track of fps 10: frames 0..n-1 (the ones in `bad` not solved, a `shift` moving the surface by
+ * that many px from the frame on), range 0..rangeEnd s, the reference at `ref`, and how each direction ended.
+ */
+function stopped(n: number, o: { bad?: number[]; ref?: number; rangeEnd?: number; forward?: Stop; backward?: Stop; shiftFrom?: number; shiftPx?: number; quad?: Vec2[] } = {}): PlanarTrack {
+  const base = track(n, { bad: o.bad });
+  const ref = o.ref ?? 0;
+  const frames = base.frames.map((f, k) => {
+    const H = f.H && o.shiftFrom !== undefined && k >= o.shiftFrom ? ([1, 0, (o.shiftPx ?? 0) * (k - o.shiftFrom + 1), 0, 1, 0, 0, 0, 1] as PlanarFrame["H"]) : f.H;
+    // A frame the tracker could not solve still keeps the motion it had a guess for when a shift is asked.
+    const kept = !f.ok && o.shiftFrom !== undefined && k >= o.shiftFrom ? ([1, 0, (o.shiftPx ?? 0) * (k - o.shiftFrom + 1), 0, 1, 0, 0, 0, 1] as PlanarFrame["H"]) : H;
+    return { ...f, H: kept };
+  });
+  const dir = (stop: Stop) => ({ done: stop !== null, next_time: null, stop, last_points: [], last_H: identityH() });
+  return {
+    ...base,
+    ref_time: ref / 10,
+    frames,
+    tracking: {
+      options: {},
+      range: { start: 0, end: o.rangeEnd ?? 9.9 },
+      quad: o.quad ?? QUAD,
+      forward: dir(o.forward === undefined ? { time: (o.rangeEnd ?? 9.9), reason: "end" } : o.forward),
+      backward: dir(o.backward === undefined ? { time: 0, reason: "end" } : o.backward),
+      dropped: [],
+    },
+  } as PlanarTrack;
+}
+
+describe("trackCoverage: how a direction ended", () => {
+  it("reaching the end of the asked range is not ended early", () => {
+    expect(trackCoverage(stopped(100))).toBeNull();
+    expect(trackQuality(stopped(100)).checks.find((c) => c.check === "ended_early")).toBeUndefined();
+  });
+
+  it("lost before the end of the asked range: from when to when it covers, and how much is missing", () => {
+    // Frames 60..79 were not solved (two seconds), then the direction stopped as lost at 8 s.
+    const t = stopped(80, { bad: range(20, 60), forward: { time: 8, reason: "lost" } });
+    const c = trackCoverage(t)!;
+    expect(c).toMatchObject({ asked: [0, 9.9], covered: [0, 5.9], missing_s: 4, missing_share: 0.404 });
+    expect(c.ends).toEqual([expect.objectContaining({ direction: "forward", reason: "lost", kind: "lost", at: 8, last_solved: 5.9, missing_s: 4 })]);
+    const q = trackQuality(t);
+    expect(q.verdict).toBe("refuse");
+    expect(row(q, "ended_early")).toMatchObject({ verdict: "refuse", measured: 4, unit: "s", from: 0, to: 5.9 });
+    expect(row(q, "ended_early").summary).toMatch(/covers 0-5\.9 s of the 0-9\.9 s asked.*missing/);
+  });
+
+  it("lost backwards: the covered range starts later", () => {
+    const t = stopped(100, { ref: 80, bad: range(40, 0), backward: { time: 1.9, reason: "lost" } });
+    const c = trackCoverage(t)!;
+    expect(c.covered[0]).toBe(4);
+    expect(c.ends[0]).toMatchObject({ direction: "backward", kind: "lost", missing_s: 4 });
+    expect(trackQuality(t).verdict).toBe("refuse");
+  });
+
+  it("a range the caller shortened on purpose, or one that ends where the track stopped, is not refused", () => {
+    const t = stopped(80, { bad: range(20, 60), forward: { time: 8, reason: "lost" } });
+    expect(trackCoverage(t, { start: 0, end: 5.9 })).toBeNull();
+    expect(trackQuality(t, { start: 0, end: 5 }).checks.find((c) => c.check === "ended_early")).toBeUndefined();
+    expect(trackQuality(t, { start: 0, end: 7 }).verdict).toBe("refuse");
+    // The track's own range was short (the caller asked for 0-5.9 s from the start): it reached its end.
+    expect(trackCoverage(stopped(60, { rangeEnd: 5.9 }))).toBeNull();
+  });
+
+  it("the surface leaving the frame is a warning with the covered range, not a refusal", () => {
+    // From frame 40 the surface slides 60 px to the right each frame: its right edge leaves a 1920 px comp.
+    const t = stopped(60, { forward: { time: 6, reason: "lost" }, bad: range(20, 40), shiftFrom: 20, shiftPx: 100 });
+    const c = trackCoverage(t)!;
+    expect(c.ends[0].kind).toBe("left_frame");
+    const q = trackQuality(t);
+    expect(q.verdict).toBe("warn");
+    expect(row(q, "ended_early")).toMatchObject({ verdict: "warn" });
+    expect(row(q, "ended_early").summary).toMatch(/surface left the frame/);
+  });
+
+  it("a detected cut before the end of the range is a loud warning, never a refusal, with the covered range", () => {
+    const t = stopped(25, { forward: { time: 2.5, reason: "cut" }, rangeEnd: 9.9 });
+    expect(trackCoverage(t)!.ends[0].kind).toBe("cut");
+    const q = trackQuality(t);
+    expect(q.verdict).toBe("warn");
+    expect(q.checks.find((c) => c.check === "ended_early")).toBeUndefined();
+    expect(row(q, "ended_at_cut")).toMatchObject({ verdict: "warn", from: 0, to: 2.4 });
+    expect(row(q, "ended_at_cut").summary).toMatch(/stops at a cut at 2\.5 s; the insert covers 0 to 2\.4 s of 0 to 9\.9 s.*if that is not a cut, track the rest and join it/);
+    const c = coveragePictureCheck(q, false)!;
+    expect(c).toMatchObject({ check: "ended_at_cut", verdict: "warn", worst_times: [0, 2.4] });
+    expect(screenReport(block("warn", [c]), undefined)).toMatch(/ended_at_cut: The track stops at a cut at 2\.5 s; the insert covers 0 to 2\.4 s/);
+    expect(screenReport(block("pass", [chk("track", "pass"), c]), undefined)).toMatch(/stops at a cut at 2\.5 s/);
+    expect(trackEndedReport(trackCoverage(t)!)).toMatch(/^The track stops at a cut at 2\.5 s; the insert covers 0 to 2\.4 s of 0 to 9\.9 s/);
+  });
+
+  it("a cut that ends the range is not reported, and lost beside a cut still refuses", () => {
+    expect(trackCoverage(stopped(100, { forward: { time: 9.9, reason: "cut" } }))).toBeNull();
+    const t = stopped(60, { ref: 30, bad: [...range(10, 0)], forward: { time: 6, reason: "cut" }, backward: { time: 0.9, reason: "lost" }, rangeEnd: 9.9 });
+    expect(trackQuality(t).verdict).toBe("refuse");
+  });
+
+  it("a track without the stop (read from the project, or stored before it) is judged as before", () => {
+    const old = track(50);
+    expect(trackCoverage(old)).toBeNull();
+    expect(trackQuality(old).checks.find((c) => c.check === "ended_early")).toBeUndefined();
+    const noStop = stopped(80, { bad: range(20, 60) });
+    (noStop.tracking as any).forward = { done: false, next_time: 8, stop: null, last_points: [], last_H: identityH() };
+    expect(trackCoverage(noStop)).toBeNull();
+    delete (noStop.tracking as any).forward.stop;
+    expect(trackCoverage(noStop)).toBeNull();
+  });
+
+  it("the refusal says from when to when the track covers, what is missing and what to do", () => {
+    const t = stopped(80, { bad: range(20, 60), forward: { time: 8, reason: "lost" } });
+    const r = trackGateRefusal(trackQuality(t)) as Record<string, any>;
+    expect(r).toMatchObject({ ok: false, code: "track_quality", outcome: "not_applied", applied: false, needs_user: true });
+    expect(r.gate).toMatchObject({ check: "ended_early", missing_s: 4, missing_share: 0.404, covered: { from: 0, to: 5.9 }, asked: { from: 0, to: 9.9 } });
+    expect(r.gate.ended[0]).toMatchObject({ direction: "forward", reason: "lost", at: 8 });
+    expect(r.message).toMatch(/Nothing was written/);
+    expect(r.report_to_user).toMatch(/missed for the last 4 s \(40\.4%\).*0-5\.9 s/);
+    const steps = r.next_steps.join(" ");
+    expect(steps).toMatch(/ae_track_join/);
+    expect(steps).toMatch(/shorten the range/);
+    expect(steps).toMatch(/allow_weak_track: true and user_instruction/);
+  });
+
+  it("the accepted track is a warn check that says how much of the shot the insert covers", () => {
+    const t = stopped(80, { bad: range(20, 60), forward: { time: 8, reason: "lost" } });
+    const c = coveragePictureCheck(trackQuality(t), true)!;
+    expect(c).toMatchObject({ check: "coverage", verdict: "warn", worst_times: [0, 5.9] });
+    expect(c.summary).toMatch(/insert covers 0-5\.9 s of the shot/);
+    expect(c.summary).toMatch(/user accepted/);
+    expect(coveragePictureCheck(trackQuality(stopped(100)), false)).toBeNull();
+    // The one sentence for the user carries it, also on a pass.
+    const text = screenReport(block("pass", [chk("track", "pass"), c], { frames_checked: 16 }), undefined);
+    expect(text).toMatch(/The insert covers 0-5\.9 s of the shot/);
+    expect(trackPictureCheck(trackQuality(t), true).summary).not.toMatch(/covers/);
+  });
+
+  it("ae_track_multi's sentence for the top of its result", () => {
+    const lost = trackEndedReport(trackCoverage(stopped(80, { bad: range(20, 60), forward: { time: 8, reason: "lost" } }))!);
+    expect(lost).toMatch(/covers 0-5\.9 s of the 0-9\.9 s asked; 4 s \(40\.4%\) is missing.*ae_track_join/);
+    const left = trackEndedReport(trackCoverage(stopped(60, { forward: { time: 6, reason: "lost" }, bad: range(20, 40), shiftFrom: 20, shiftPx: 100 }))!);
+    expect(left).toMatch(/out of the frame/);
+    expect(left).not.toMatch(/ae_track_join/);
   });
 });
 

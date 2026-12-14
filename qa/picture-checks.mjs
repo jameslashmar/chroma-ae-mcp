@@ -47,6 +47,46 @@ export function pictureNearTop(result, n = 8) {
   return keys.includes("picture") && keys.includes("report_to_user");
 }
 
+/**
+ * What is wrong with an ae_screen_replace answer to a track that ended in the middle of the shot (a refusal): empty when it is
+ * code track_quality, outcome not_applied, applied false, gate.check ended_early with the covered and asked range and what is
+ * missing, and next steps that name ae_track_join. Never throws.
+ */
+export function endedEarlyRefusalProblems(r) {
+  if (!r || typeof r !== "object") return ["there is no result"];
+  const out = [];
+  if (r.ok !== false) out.push(`ok is ${JSON.stringify(r.ok)}`);
+  if (r.code !== "track_quality") out.push(`code is ${JSON.stringify(r.code ?? r.error)}`);
+  if (r.outcome !== "not_applied") out.push(`outcome is ${JSON.stringify(r.outcome)}`);
+  const g = r.gate;
+  if (!g || typeof g !== "object") return [...out, "there is no gate"];
+  if (g.check !== "ended_early") out.push(`gate.check is ${JSON.stringify(g.check)}`);
+  else {
+    if (!(typeof g.missing_s === "number" && g.missing_s > 0)) out.push("gate.missing_s is not a positive number");
+    if (!(typeof g.covered?.from === "number" && typeof g.covered?.to === "number")) out.push("gate.covered has no from and to");
+    if (!(typeof g.asked?.from === "number" && typeof g.asked?.to === "number")) out.push("gate.asked has no from and to");
+  }
+  if (!Array.isArray(r.next_steps) || !r.next_steps.some((x) => /ae_track_join/.test(String(x)))) out.push("next_steps do not name ae_track_join");
+  return out;
+}
+
+/**
+ * What is wrong with an ae_screen_replace answer to a short track the user accepted: empty when it is written (applied), the
+ * picture has a coverage check with the warn verdict, accepted echoes the user's words, and report_to_user says how much of the
+ * shot the insert covers. Never throws.
+ */
+export function acceptedShortTrackProblems(r, words) {
+  if (!r || typeof r !== "object") return ["there is no result"];
+  const out = [];
+  if (r.applied !== true) out.push(`not applied: ${r.code ?? r.error ?? "?"}`);
+  const c = pictureCheck(r, "coverage");
+  if (!c) out.push("the picture has no coverage check");
+  else if (c.verdict !== "warn") out.push(`coverage verdict is ${JSON.stringify(c.verdict)}`);
+  if (typeof r.accepted?.user_instruction !== "string" || !r.accepted.user_instruction.includes(words)) out.push(`accepted echo ${JSON.stringify(r.accepted)}`);
+  if (typeof r.report_to_user !== "string" || !/insert covers/.test(r.report_to_user)) out.push("report_to_user does not say what the insert covers");
+  return out;
+}
+
 /** The farthest any point of `got` is from the same-numbered point of `want` (px); Infinity when the lists differ in length or hold a bad point. */
 export function maxPointDistance(got, want) {
   if (!Array.isArray(got) || !Array.isArray(want) || got.length !== want.length || got.length === 0) return Infinity;
