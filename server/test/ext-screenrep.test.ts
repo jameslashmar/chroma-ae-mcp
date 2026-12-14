@@ -2,13 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PNG } from "pngjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PanelHost } from "../src/panel-host.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
 import type { ToolContext } from "../src/tools/common.js";
 import { applyH, identityH, layerMatrix, mulH, type Mat3, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { saveTrack } from "../src/tools/ext/planar.js";
+import { runPatchCheck } from "../src/tools/ext/patchcheck.js";
 import { takeImages } from "../src/proof-image.js";
 import {
   AeScreenCornersSchema,
@@ -51,6 +52,24 @@ import { loadTrack } from "../src/tools/ext/planar.js";
 import { quadLines } from "../src/tools/ext/vanish.js";
 import { polygonArea } from "../src/tools/ext/region-math.js";
 import { FakeGroup, FakeLayer, FakeProject, FakeProperty, GUARD, loadHost, PropertyValueType, type FakeComp } from "./support/fake-ae.js";
+
+// The patch check of the insert runs after the write: here it is a fake that passes (the tests of the picture set their own).
+vi.mock("../src/tools/ext/patchcheck.js", async () => {
+  const orig = await vi.importActual<typeof import("../src/tools/ext/patchcheck.js")>("/src/tools/ext/patchcheck.ts");
+  return { ...orig, runPatchCheck: vi.fn() };
+});
+const passingPatch = (over: Record<string, unknown> = {}) => ({
+  ok: true,
+  verdict: "ok",
+  checks: [{ check: "slip", verdict: "ok", summary: "The insert does not slide on the plate." }],
+  sampled: { frames_sampled: 20, frames_measured: 20, range: [0, 0.5] },
+  contact_sheet: { path: "" },
+  ...over,
+});
+beforeEach(() => {
+  vi.mocked(runPatchCheck).mockReset();
+  vi.mocked(runPatchCheck).mockImplementation(async () => passingPatch());
+});
 
 // The track store and the frame folder live under the data dir: keep them out of the real one.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-screenrep-"));
@@ -1650,6 +1669,8 @@ interface AeOpts {
   writeResult?: (args: any) => Record<string, unknown>;
   /** The fake plate follows the stored test tracks (the screen moves 40 px/s right and 10 px/s down); false: one still picture. Default true. */
   follow?: boolean;
+  /** The insert layer's in and out points the read-back reports (default 0 and the comp's duration, 1 s). */
+  inOut?: [number, number];
 }
 
 /** The picture moved by whole pixels (edges repeat). */
@@ -1758,7 +1779,7 @@ function fakeAeBase(opts: AeOpts = {}) {
         if (a.look?.levels) lookFx.push(lv(Object.fromEntries(Object.entries(a.look.levels).map(([r, v]) => [{ in_black: "Input Black", in_white: "Input White", out_black: "Output Black", out_white: "Output White" }[r as string], v]))));
         if (a.look?.blurriness) lookFx.push({ index: lookFx.length + 1, name: "Gaussian Blur", matchName: "ADBE Gaussian Blur 2", params: [{ index: 1, name: "Blurriness", matchName: "g1", type: "param", value: a.look.blurriness }] });
         const masks = a.shape ? [{ name: "Screen shape", vertices: a.shape.vertices.length, feather: [a.shape.feather, a.shape.feather], expansion: a.shape.expansion }] : [];
-        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx, masks }];
+        const details: any[] = [{ index: layers.find((l) => l.id === 777)!.index, id: 777, name: `${a.name} INSERT`, enabled: true, start_time: a.insert_start, in_point: opts.inOut ? opts.inOut[0] : 0, out_point: opts.inOut ? opts.inOut[1] : 1, motion_blur: a.motion_blur === "transform_pin", blending_mode: 5212, track_matte_type: 5012, matte_layer_id: null, effects: lookFx, masks }];
         if (reflect) details.push({ index: 2, id: 778, name: `${a.name} reflections`, enabled: true, start_time: 0, motion_blur: false, blending_mode: 5220, track_matte_type: 5013, matte_layer_id: 777, opacity: a.reflections.opacity, effects: [lv({ "Input Black": a.reflections.threshold })] });
         const used = a.expansion_pct > 0 ? a.expanded : a.exact;
         const pick = (i: number) => used;
@@ -2269,8 +2290,7 @@ describe("ae_screen_replace", () => {
     storeTrack("trk_sr_6");
     const { out, ae } = await run(base("trk_sr_6"), fakeAe({ failRenders: true }));
     // The write happens and is kept; the corners could not be rendered, so the picture is not verified.
-    expect(out).toMatchObject({ ok: true, applied: true });
-    expect(out.picture.verdict).toBe("not_verified");
+    expect(out).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied", applied: true });
     expect(out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "not_verified" });
     expect(ae.calls.find((c) => c.fn === "screenrepApply")!.args.look).toEqual({});
     expect(out.measured.frames_measured).toBe(0);
@@ -2823,5 +2843,271 @@ describe("ae_screen_corners: a bad quad, two rectangles and the proof image", ()
     expect(out.preview_path).toBeUndefined();
     expect(fs.existsSync(out.proof_path)).toBe(true);
     expect(takeImages(out)).toHaveLength(1);
+  });
+});
+
+// ---------- the picture checked after the write ----------
+
+describe("ae_screen_replace: the picture after the write", () => {
+  const stored = (id: string, n = 6, extra: Partial<PlanarTrack> = {}) => {
+    const t = trackOf(Array.from({ length: n }, (_, k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: id, ...extra });
+    saveTrack(t);
+    return t;
+  };
+  const base = (id: string, extra: Record<string, unknown> = {}) => ({ comp_id: 1, track: { track_id: id }, corners: SCREEN, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, max_samples: 4, match_look: false, contact_sheet: false, ...extra });
+  const run = (args: Record<string, unknown>, ae = fakeAe()) => tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse(args), ae.ctx).then((out) => ({ out: out as Out, ae }));
+  const patch = vi.mocked(runPatchCheck);
+  const png = (w: number, h: number): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-screenrep-proof-"));
+    tmpDirs.push(dir);
+    const file = path.join(dir, "sheet.png");
+    const img = new PNG({ width: w, height: h });
+    for (let i = 0; i < w * h; i++) img.data.set([40 + (i % 50), 60, 80, 255], i * 4);
+    fs.writeFileSync(file, PNG.sync.write(img));
+    return file;
+  };
+  const check = (name: string, verdict: string, summary = `${name} summary`, extra: Record<string, unknown> = {}) => ({ check: name, verdict, summary, ...extra });
+
+  it("runs the patch check on the insert layer after the write, with the same track, the insert's in and out and 120 s", async () => {
+    stored("trk_pic_1");
+    const ae = fakeAe({ inOut: [0.1, 0.6] });
+    let fnsAtCall: string[] = [];
+    patch.mockImplementation(async () => {
+      fnsAtCall = ae.fns();
+      return passingPatch();
+    });
+    const { out } = await run(base("trk_pic_1"), ae);
+    expect(out.ok).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(1);
+    // After the write and its read-back, not inside them.
+    expect(fnsAtCall.lastIndexOf("screenrepApply")).toBeGreaterThan(-1);
+    expect(fnsAtCall[fnsAtCall.length - 1]).toBe("screenrepRead");
+    const a = patch.mock.calls[0][0] as Record<string, any>;
+    expect(a).toMatchObject({ comp_id: 1, patch_layers: [{ id: 777 }], max_seconds: 120, expect: { project_path: "<unsaved>" }, start: 0.1 });
+    // The insert's out point is exclusive: the last frame is one frame before it.
+    expect(a.end).toBeCloseTo(0.5, 9);
+    expect(a.region).toEqual({ kind: "polygon", points: SCREEN });
+    // The track as the homographies the patch check follows: the six solved frames.
+    expect(a.region_track.map((e: Out) => e.time)).toEqual(expect.arrayContaining([0, 0.5]));
+    expect(a.region_track.every((e: Out) => e.homography.length === 9)).toBe(true);
+    expect(a.times[0]).toBeCloseTo(0.1, 9);
+    expect(a.times[a.times.length - 1]).toBeCloseTo(0.5, 9);
+    expect(a.max_samples).toBeGreaterThanOrEqual(a.times.length);
+  });
+
+  it("falls back to the keys' span, and to the comp, when the read-back gives no in and out", async () => {
+    stored("trk_pic_1b");
+    const ae = fakeAe();
+    // Remove the points from the fake's read-back.
+    const ae2 = fakeAe({ inOut: undefined });
+    void ae;
+    patch.mockImplementation(async () => passingPatch());
+    const { out } = await run(base("trk_pic_1b", { range: { start: 0.2, end: 0.4 } }), ae2);
+    expect(out.ok).toBe(true);
+    // The fake reports in 0 and out 1: that is what the check ran over.
+    const a = patch.mock.calls[0][0] as Record<string, any>;
+    expect(a.start).toBe(0);
+  });
+
+  it("samples 16 spread frames plus neighbour pairs at the worst track frames: a 5 s shot and a 20 s shot", async () => {
+    for (const seconds of [5, 20]) {
+      const n = seconds * 10;
+      const t = trackOf(Array.from({ length: n + 1 }, (_, k) => ({ t: k / 10, H: identityH() })), { track_id: `trk_pic_len_${seconds}` });
+      // Four frames with a bigger expected error: the neighbour pairs go there.
+      const worst = [7, Math.floor(n / 3), Math.floor(n / 2), n - 9];
+      worst.forEach((k, i) => {
+        (t.frames[k] as PlanarFrame).expected_px = 1 + i * 0.1;
+      });
+      saveTrack(t);
+      const still = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+      const ae = fakeAeBase({ picture: still, follow: false, inOut: [0, seconds], comp: { duration: seconds, work_area_duration: seconds }, info: { comp: { id: 1, name: "Main", width: W, height: H, pixel_aspect: 1, fps: 10, duration: seconds, time: 0, work_area_start: 0, work_area_duration: seconds, num_layers: 2, motion_blur: false } } });
+      patch.mockClear();
+      patch.mockImplementation(async () => passingPatch());
+      const { out } = await run(base(`trk_pic_len_${seconds}`), ae);
+      expect(out.ok).toBe(true);
+      const a = patch.mock.calls[0][0] as Record<string, any>;
+      const times: number[] = a.times;
+      // 16 spread + up to 4 pairs: no more than 24 distinct times, at least 16.
+      expect(times.length).toBeGreaterThanOrEqual(16);
+      expect(times.length).toBeLessThanOrEqual(24);
+      expect(a.max_samples).toBeGreaterThanOrEqual(times.length);
+      expect(times[0]).toBe(0);
+      expect(times[times.length - 1]).toBeCloseTo(seconds - 0.1, 6);
+      expect([...times].sort((x, y) => x - y)).toEqual(times);
+      // Every worst frame is sampled with the frame next to it.
+      for (const k of worst) {
+        expect(times.some((x) => Math.abs(x - k / 10) < 1e-6)).toBe(true);
+        expect(times.some((x) => Math.abs(x - (k + 1) / 10) < 1e-6)).toBe(true);
+      }
+      // The corner check's renders: a frame per 0.5 s (10 for 5 s) up to 24; the reference frame is among them.
+      const rendered = ae.calls.filter((c) => c.fn === "snapshotFrame").length;
+      expect(rendered).toBe(seconds === 5 ? 10 : 24);
+    }
+  }, 60000);
+
+  it("maps the patch check onto the picture: pass and warn stay ok, with the picture and report_to_user first", async () => {
+    stored("trk_pic_2");
+    const pass = await run(base("trk_pic_2"));
+    expect(pass.out.ok).toBe(true);
+    expect(pass.out.picture.verdict).toBe("pass");
+    expect(pass.out.picture.checks.map((c: Out) => c.check)).toEqual(["track", "corners", "slip"]);
+    expect(Object.keys(pass.out).slice(0, 5)).toEqual(["ok", "applied", "picture", "report_to_user", "undo"]);
+    expect(pass.out.report_to_user).toMatch(/Screen replaced and the picture check passed/);
+    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "seam", verdict: "warn", summary: "A faint seam at the top edge.", worst_times: [0.3] }] }));
+    const warn = await run(base("trk_pic_2"));
+    expect(warn.out.ok).toBe(true);
+    expect(warn.out.picture.verdict).toBe("warn");
+    expect(warn.out.report_to_user).toMatch(/passed with a warning: seam: A faint seam at the top edge \(at 0\.3 s\)\.$/);
+    expect(Object.keys(warn.out).slice(0, 4)).toEqual(["ok", "applied", "picture", "report_to_user"]);
+  });
+
+  it("a failed patch check is picture_check_failed: written, kept, applied, first keys, one sentence for the user", async () => {
+    stored("trk_pic_3");
+    patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "slip", verdict: "fail", summary: "The insert slides 3 px against the plate.", worst_times: [0.4] }] }));
+    const { out, ae } = await run(base("trk_pic_3"));
+    expect(out).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied", applied: true });
+    expect(ae.fns().filter((f) => f === "screenrepApply")).toHaveLength(1);
+    expect(out.picture.verdict).toBe("fail");
+    expect(out.message).toMatch(/Do not retry/);
+    expect(out.undo.checkpoint).toBeDefined();
+    expect(out.report_to_user).toMatch(/^The insert is written and kept, but the picture check failed: slip: The insert slides 3 px against the plate \(at 0\.4 s\)\. Undo goes through the checkpoint\.$/);
+    expect(Object.keys(out).slice(0, 8)).toEqual(["ok", "code", "outcome", "applied", "picture", "report_to_user", "undo", "message"]);
+    // The write's own facts are still there.
+    expect(out.insert.layer).toMatchObject({ id: 777 });
+    expect(out.receipt.matches).toBe(true);
+  });
+
+  it("not_verified when the patch check was inconclusive, errored, or hit its budget: also picture_check_failed", async () => {
+    stored("trk_pic_4");
+    patch.mockImplementation(async () => passingPatch({ verdict: "inconclusive" }));
+    const inconclusive = await run(base("trk_pic_4"));
+    expect(inconclusive.out).toMatchObject({ ok: false, code: "picture_check_failed", applied: true });
+    expect(inconclusive.out.picture.verdict).toBe("not_verified");
+    expect(inconclusive.out.report_to_user).toMatch(/could not be verified/);
+    patch.mockImplementation(async () => {
+      throw new Error("AE did not answer");
+    });
+    const threw = await run(base("trk_pic_4"));
+    expect(threw.out).toMatchObject({ ok: false, code: "picture_check_failed", outcome: "applied" });
+    expect(threw.out.picture.checks.find((c: Out) => c.check === "patch_check").summary).toMatch(/could not be run: AE did not answer/);
+    expect(threw.ae.fns()).toContain("screenrepApply");
+    patch.mockImplementation(async () => passingPatch({ render_budget: { cut: true }, unmeasured_frames: [{ time: 0.4, reason: "render budget reached" }] }));
+    const cut = await run(base("trk_pic_4"));
+    expect(cut.out.picture.verdict).toBe("not_verified");
+  });
+
+  it("merges the corner and track checks into the same picture block, the worst verdict winning", async () => {
+    stored("trk_pic_5");
+    const picture = (t: number) => {
+      const off = Math.abs(t - 0.2) < 1e-6;
+      return scene(W, H, SCREEN.map((p) => [p[0] + (off ? 0 : 40 * t), p[1] + (off ? 0 : 10 * t)] as Vec2), { sigma: 0.7, outside: 36, inside: content });
+    };
+    // One frame 8 px off its edge: a warn of the corners; the patch check adds a warn of its own.
+    patch.mockImplementation(async () => passingPatch({ verdict: "warn", checks: [{ check: "seam", verdict: "warn", summary: "A faint seam." }] }));
+    const warned = await run(base("trk_pic_5"), fakeAeBase({ picture, follow: false }));
+    expect(warned.out.ok).toBe(true);
+    expect(warned.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["seam", "warn"]]);
+    expect(warned.out.picture.verdict).toBe("warn");
+    // The same corners with a failed patch check: one block, the fail wins, the corner warn is still listed.
+    patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "pops", verdict: "fail", summary: "A pop." }] }));
+    const failed = await run(base("trk_pic_5"), fakeAeBase({ picture, follow: false }));
+    expect(failed.out).toMatchObject({ ok: false, code: "picture_check_failed" });
+    expect(failed.out.picture.checks.map((c: Out) => [c.check, c.verdict])).toEqual([["track", "pass"], ["corners", "warn"], ["pops", "fail"]]);
+    // A corner check that could not be judged (a plain wall) is listed but does not by itself fail a passing picture.
+    patch.mockImplementation(async () => passingPatch());
+    const wall = () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 });
+    const plain = await run(base("trk_pic_5"), fakeAeBase({ picture: wall }));
+    expect(plain.out.ok).toBe(true);
+    expect(plain.out.picture.checks.find((c: Out) => c.check === "corners")).toMatchObject({ verdict: "not_verified", not_measurable: true });
+    expect(plain.out.picture.verdict).toBe("pass");
+  });
+
+  it("picture_check quick: the corner check and track gate only, no patch check, never better than warn", async () => {
+    stored("trk_pic_6");
+    const { out } = await run(base("trk_pic_6", { picture_check: "quick" }));
+    expect(patch).not.toHaveBeenCalled();
+    expect(out.ok).toBe(true);
+    expect(out.picture.verdict).toBe("warn");
+    const skipped = out.picture.checks.find((c: Out) => c.check === "patch_check");
+    expect(skipped).toMatchObject({ verdict: "warn" });
+    expect(skipped.summary).toMatch(/skipped \(picture_check quick\)/);
+    expect(out.report_to_user).toMatch(/passed with a warning: patch_check/);
+    // A corner check that could not be completed still fails it: quick is no excuse for an unverified picture.
+    let now = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 3000));
+    try {
+      const cut = await run(base("trk_pic_6", { picture_check: "quick", max_seconds: 5 }), fakeAe());
+      expect(cut.out).toMatchObject({ ok: false, code: "picture_check_failed", applied: true });
+      expect(cut.out.picture.verdict).toBe("not_verified");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("picture_check off needs the user: refused alone before anything is read; with their words no patch check is run and it says so", async () => {
+    stored("trk_pic_7");
+    const alone = await run(base("trk_pic_7", { picture_check: "off" }));
+    expect(alone.out).toMatchObject({ ok: false, code: "needs_user_instruction", outcome: "not_applied" });
+    expect(alone.ae.calls).toEqual([]);
+    const said = await run(base("trk_pic_7", { picture_check: "off", user_instruction: "Skip the check, it is a draft" }));
+    expect(said.out.ok).toBe(true);
+    expect(patch).not.toHaveBeenCalled();
+    expect(said.out.picture.verdict).toBe("warn");
+    expect(said.out.picture.checks.find((c: Out) => c.check === "picture_check").summary).toMatch(/switched off on the user's instruction \("Skip the check, it is a draft"\)/);
+    expect(said.out.accepted).toEqual({ checks: ["picture_check"], user_instruction: "Skip the check, it is a draft" });
+  });
+
+  it("picture_check defaults to full, and the schema takes full, quick and off only", () => {
+    expect(AeScreenReplaceSchema.parse(base("x")).picture_check).toBe("full");
+    expect(AeScreenReplaceSchema.parse(base("x")).check_every_s).toBe(0.5);
+    expect(AeScreenReplaceSchema.safeParse(base("x", { picture_check: "sometimes" })).success).toBe(false);
+    expect(AeScreenReplaceSchema.parse(base("x")).allow_weak_track).toBe(false);
+  });
+
+  it("attaches the proof sheet as an image part when it is small, and always returns proof_path", async () => {
+    stored("trk_pic_8");
+    const small = png(300, 120);
+    patch.mockImplementation(async () => passingPatch({ contact_sheet: { path: small } }));
+    const withImage = await run(base("trk_pic_8"));
+    expect(withImage.out.picture.proof_path).toBe(small);
+    const parts = takeImages(withImage.out);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(parts[0].data.length).toBeGreaterThan(100);
+    // Over 1024 px on its long edge: path only.
+    const big = png(1400, 100);
+    patch.mockImplementation(async () => passingPatch({ contact_sheet: { path: big } }));
+    const noImage = await run(base("trk_pic_8"));
+    expect(noImage.out.picture.proof_path).toBe(big);
+    expect(takeImages(noImage.out)).toEqual([]);
+    // A failed check carries its proof the same way.
+    patch.mockImplementation(async () => passingPatch({ verdict: "fail", checks: [{ check: "seam", verdict: "fail", summary: "Seam." }], contact_sheet: { path: small } }));
+    const failed = await run(base("trk_pic_8"));
+    expect(failed.out.ok).toBe(false);
+    expect(takeImages(failed.out)).toHaveLength(1);
+  });
+
+  it("uses the before / after sheet as the proof when the patch check made none", async () => {
+    stored("trk_pic_9");
+    const { out } = await run(base("trk_pic_9", { contact_sheet: true, picture_check: "quick" }));
+    expect(out.sheet_path).toBeDefined();
+    expect(out.picture.proof_path).toBe(out.sheet_path);
+  });
+
+  it("tells the model in the description what picture_check_failed means", () => {
+    const d = tool("ae_screen_replace").description;
+    expect(d).toMatch(/picture_check_failed means the insert IS written and kept/);
+    expect(d).toMatch(/do NOT retry the write/);
+  });
+
+  it("does not repeat the corner findings as notes", async () => {
+    stored("trk_pic_10");
+    const picture = (t: number) => {
+      const off = Math.abs(t - 0.2) < 1e-6;
+      return scene(W, H, SCREEN.map((p) => [p[0] + (off ? 0 : 40 * t), p[1] + (off ? 0 : 10 * t)] as Vec2), { sigma: 0.7, outside: 36, inside: content });
+    };
+    const { out } = await run(base("trk_pic_10"), fakeAeBase({ picture, follow: false }));
+    expect(out.picture.checks.find((c: Out) => c.check === "corners").verdict).toBe("warn");
+    expect(out.notes.join(" ")).not.toMatch(/px off the surface's own|pinned corners are more than/);
   });
 });

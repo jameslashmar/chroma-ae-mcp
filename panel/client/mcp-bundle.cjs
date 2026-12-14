@@ -75177,11 +75177,42 @@ var init_region_math = __esm({
 });
 
 // src/picture-verdict.ts
+function pictureFirst(result) {
+  const out = {};
+  for (const k of FIRST_KEYS) if (result[k] !== void 0) out[k] = result[k];
+  for (const k of Object.keys(result)) if (!(k in out) && result[k] !== void 0) out[k] = result[k];
+  return out;
+}
+function withPicture(result, picture, reportToUser) {
+  if (result.ok === false) return pictureFirst(result);
+  const checkpoint = result.checkpoint;
+  const undo = result.undo !== void 0 ? result.undo : checkpoint !== void 0 ? { checkpoint } : void 0;
+  const base = { ...result, picture, report_to_user: reportToUser };
+  if (undo !== void 0) base.undo = undo;
+  if (picture.verdict === "pass" || picture.verdict === "warn") {
+    return pictureFirst({ ...base, ok: true });
+  }
+  const failed = {
+    ...base,
+    ok: false,
+    code: PICTURE_CHECK_FAILED,
+    outcome: "applied",
+    applied: true,
+    message: PICTURE_FAILED_MESSAGE
+  };
+  if (typeof result.message === "string" && result.message) failed.write_message = result.message;
+  return pictureFirst(failed);
+}
 function worstVerdict(verdicts) {
   const rank = { pass: 0, warn: 1, not_verified: 2, fail: 3 };
   let worst = "pass";
   for (const v of verdicts) if (rank[v] > rank[worst]) worst = v;
   return worst;
+}
+function overallVerdict(checks) {
+  const counted = checks.filter((c) => c.not_measurable !== true);
+  if (counted.length === 0) return "not_verified";
+  return worstVerdict(counted.map((c) => c.verdict));
 }
 function requireUserInstruction(args, flagName, isSet = (v) => v === true) {
   if (!isSet(args[flagName])) return null;
@@ -75201,11 +75232,13 @@ function acceptedEcho(checks, args) {
   const text = typeof args.user_instruction === "string" ? args.user_instruction.trim().slice(0, 300) : "";
   return { checks, user_instruction: text };
 }
-var PICTURE_CHECK_FAILED, NEEDS_USER_INSTRUCTION;
+var PICTURE_CHECK_FAILED, PICTURE_FAILED_MESSAGE, FIRST_KEYS, NEEDS_USER_INSTRUCTION;
 var init_picture_verdict = __esm({
   "src/picture-verdict.ts"() {
     "use strict";
     PICTURE_CHECK_FAILED = "picture_check_failed";
+    PICTURE_FAILED_MESSAGE = "The write was made and is kept (one undo step, checkpoint in `undo`), but the picture check did not pass. Do not retry the write. Tell the user what `report_to_user` says, then fix the picture or stop.";
+    FIRST_KEYS = ["ok", "code", "outcome", "applied", "picture", "report_to_user", "undo", "message"];
     NEEDS_USER_INSTRUCTION = "needs_user_instruction";
   }
 });
@@ -77034,7 +77067,80 @@ async function regionStatsHandler(args, ctx) {
     ...copyTail
   };
 }
-var crypto19, fs54, path52, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r43, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, patchcheckTools;
+async function runPatchCheck(args, ctx) {
+  return patchCheckHandler(AePatchCheckSchema.parse(args), ctx);
+}
+function pictureSampleTimes(o) {
+  const fps = o.fps > 0 ? o.fps : 24;
+  const f0 = Math.max(0, Math.round(o.start * fps));
+  const f1 = Math.max(f0, Math.round(o.end * fps));
+  const frames = /* @__PURE__ */ new Set();
+  const n = Math.max(1, Math.floor(o.spread ?? 16));
+  if (n === 1) frames.add(f0);
+  else for (let i = 0; i < n; i++) frames.add(Math.round(f0 + (f1 - f0) * i / (n - 1)));
+  for (const t of o.neighbourAt ?? []) {
+    const f = Math.min(f1, Math.max(f0, Math.round(t * fps)));
+    frames.add(f);
+    frames.add(f < f1 ? f + 1 : Math.max(f0, f - 1));
+  }
+  return [...frames].sort((a, b) => a - b).map((f) => r43(f / fps));
+}
+function pictureVerdict(result) {
+  const r = result && typeof result === "object" && !Array.isArray(result) ? result : {};
+  const rawChecks = Array.isArray(r.checks) ? r.checks : [];
+  if (r.ok === false || rawChecks.length === 0) {
+    const why = typeof r.message === "string" && r.message ? r.message : typeof r.error === "string" && r.error ? r.error : "the patch check returned no checks";
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: String(why).slice(0, 300) }] };
+  }
+  const checks = rawChecks.map((c) => {
+    const v = toPicture(c.verdict);
+    return {
+      check: String(c.check),
+      verdict: v,
+      summary: String(c.summary ?? ""),
+      ...Array.isArray(c.worst_times) && c.worst_times.length > 0 ? { worst_times: c.worst_times.slice(0, 5) } : {},
+      ...v === "not_verified" ? { not_measurable: true } : {}
+    };
+  });
+  const sampled = r.sampled ?? {};
+  const frames = Array.isArray(r.unmeasured_frames) ? r.unmeasured_frames : [];
+  const nSampled = typeof sampled.frames_sampled === "number" ? sampled.frames_sampled : 0;
+  const nMeasured = typeof sampled.frames_measured === "number" ? sampled.frames_measured : Math.max(0, nSampled - frames.length);
+  const reasonOf = (f) => String(f?.reason ?? "");
+  const skipped = frames.filter((f) => reasonOf(f) === BUDGET_SKIP);
+  const failedRender = frames.filter((f) => /^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const uncovered = frames.filter((f) => reasonOf(f) !== BUDGET_SKIP && !/^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const share = (n) => nSampled > 0 ? n / nSampled : 0;
+  const budgetCut = r.render_budget?.cut === true || skipped.length > 0;
+  const mostlyUnmeasured = nSampled > 0 && nMeasured / nSampled < 0.5;
+  if (frames.length > 0 || budgetCut) {
+    let verdict3 = "pass";
+    const parts = [];
+    if (uncovered.length > 0) {
+      verdict3 = share(uncovered.length) > 0.25 ? "fail" : "warn";
+      parts.push(`${uncovered.length} of ${nSampled} sampled frames have no patch to measure (${reasonOf(uncovered[0]).slice(0, 120)}).`);
+    }
+    if (failedRender.length > 0) {
+      if (verdict3 === "pass") verdict3 = share(failedRender.length) > 0.25 ? "not_verified" : "warn";
+      parts.push(`${failedRender.length} sampled frames could not be rendered or measured.`);
+    }
+    if (budgetCut) {
+      verdict3 = verdict3 === "fail" ? "fail" : "not_verified";
+      parts.push(`The render budget ran out: ${skipped.length} sampled frames were not rendered.`);
+    }
+    const times = [...uncovered, ...failedRender, ...skipped].map((f) => f.time).filter((t) => typeof t === "number").slice(0, 5);
+    checks.push({ check: "coverage", verdict: verdict3, summary: parts.join(" "), ...times.length > 0 ? { worst_times: times } : {} });
+  }
+  let verdict2 = overallVerdict(checks);
+  if (verdict2 !== "fail" && (r.verdict === "inconclusive" || r.ae_blocked || mostlyUnmeasured)) verdict2 = "not_verified";
+  const block = { verdict: verdict2, checks };
+  if (Array.isArray(sampled.range) && sampled.range.length === 2) block.range = [sampled.range[0], sampled.range[1]];
+  if (nSampled > 0) block.frames_checked = nMeasured;
+  const proof = r.contact_sheet?.path;
+  if (typeof proof === "string" && proof) block.proof_path = proof;
+  return block;
+}
+var crypto19, fs54, path52, MAX_SAMPLES, Num, PtSchema, RegionShapeSchema, HomographySchema, RegionTrackSchema, RegionTrackInputSchema, budgetFields, timesField2, SamplingFields, LumaSpace, AePatchCheckSchema, RegionDefSchema, AeRegionStatsSchema, r27, r38, r43, errMessage6, OUT_CAP, yieldLoop2, head2, MIN_POP_JUMP, unusable, scalePoly, severity, topTimes, CELL_BG, INK3, LABEL_BG, LINE_COLOURS, runQueued6, BLOCKED_NOTE2, writeJson2, writePngFile, BUDGET_SKIP, PATCH_SIZE, SLIP_MEMORY_CAP, PROBE_NOTE, COLOUR_NOTE, REGION_COLOURS, toPicture, patchcheckTools;
 var init_patchcheck = __esm({
   "src/tools/ext/patchcheck.ts"() {
     "use strict";
@@ -77203,6 +77309,7 @@ var init_patchcheck = __esm({
       [160, 160, 255, 255],
       [255, 255, 255, 255]
     ];
+    toPicture = (v) => v === "ok" ? "pass" : v === "not_measurable" ? "not_verified" : v;
     patchcheckTools = [
       {
         name: "ae_patch_check",
@@ -87295,6 +87402,88 @@ function cornersPictureCheck(a, o) {
   }
   return { check: "corners", verdict: "pass", summary: `The corners are within ${CORNER_OFF_PX2} px of the surface's own edge on all ${a.judged} judged frames${a.unjudged ? ` (${a.unjudged} more had no readable edge)` : ""}.${tail}` };
 }
+function mergePicture(o) {
+  const own2 = o.checks;
+  const counted = own2.filter((c) => c.not_measurable !== true).map((c) => c.verdict);
+  if (o.mode === "full" && o.patch) {
+    const block = { ...o.patch, verdict: worstVerdict([o.patch.verdict, ...counted]), checks: [...own2, ...o.patch.checks] };
+    return block;
+  }
+  if (o.mode === "off") {
+    const note = { check: "picture_check", verdict: "warn", summary: `The picture check was switched off on the user's instruction${o.instruction ? ` ("${o.instruction.slice(0, 200)}")` : ""}: the patch check was not run and the verdict is not a measurement.` };
+    return { verdict: "warn", checks: [...own2, note] };
+  }
+  const skipped = { check: "patch_check", verdict: "warn", summary: "The patch check of the insert was skipped (picture_check quick): slip along the track, seams, pops and leaks were not measured." };
+  return { verdict: worstVerdict(["warn", ...counted]), checks: [...own2, skipped] };
+}
+function screenReport(picture, checkpoint) {
+  const worstOf2 = (v) => picture.checks.find((c2) => c2.verdict === v && c2.not_measurable !== true) ?? picture.checks.find((c2) => c2.verdict === v);
+  const where = (c2) => c2?.worst_times?.length ? ` (at ${c2.worst_times.map(r213).join(", ")} s)` : "";
+  const first = (s) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
+  const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
+  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r213(picture.range[0])}-${r213(picture.range[1])} s)` : ""}.`;
+  if (picture.verdict === "warn") {
+    const c2 = worstOf2("warn");
+    return `Screen replaced; the picture check passed with a warning${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.`;
+  }
+  if (picture.verdict === "fail") {
+    const c2 = worstOf2("fail");
+    return `The insert is written and kept, but the picture check failed${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${undo}`;
+  }
+  const c = worstOf2("not_verified");
+  return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}`;
+}
+function worstTrackTimes(track, corners, start, end, n) {
+  const inside = track.frames.filter((f) => f.ok && f.H && f.time >= start - 1e-6 && f.time <= end + 1e-6);
+  const withErr = inside.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time).sort((a, b) => b.expected_px - a.expected_px);
+  const out = withErr.slice(0, n).map((f) => f.time);
+  if (out.length < n) {
+    const centre2 = (f) => {
+      const q = corners.map((c) => applyH(f.H, c));
+      return q.some((p) => p === null) ? null : [mean2(q.map((p) => p[0])), mean2(q.map((p) => p[1]))];
+    };
+    const steps = [];
+    for (let i = 1; i < inside.length; i++) {
+      const a = centre2(inside[i - 1]);
+      const b = centre2(inside[i]);
+      if (a && b) steps.push({ t: inside[i].time, d: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+    }
+    steps.sort((x, y) => y.d - x.d);
+    for (const s of steps) if (out.length < n && !out.includes(s.t)) out.push(s.t);
+  }
+  return out.sort((a, b) => a - b);
+}
+async function insertPatchCheck(ctx, p) {
+  try {
+    const fd = 1 / (p.fps > 0 ? p.fps : 25);
+    const start = Math.max(0, p.inOut[0]);
+    const end = Math.max(start, p.inOut[1] - fd);
+    const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
+    const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
+    const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
+    const regionTrack = inside.filter((_, i) => i % stride === 0 || i === inside.length - 1).slice(0, MAX_REGION_TRACK).map((f) => ({ time: f.time, homography: f.H.slice() }));
+    const res = await runPatchCheck(
+      {
+        comp_id: p.compId,
+        patch_layers: [{ id: p.insertId }],
+        region: { kind: "polygon", points: p.corners.map((c) => [c[0], c[1]]) },
+        ...regionTrack.length > 0 ? { region_track: regionTrack } : {},
+        start,
+        end,
+        times,
+        max_samples: Math.min(60, Math.max(2, times.length)),
+        ...p.refTime >= start && p.refTime <= end ? { ref_time: p.refTime } : {},
+        max_seconds: PICTURE_SECONDS,
+        sheet_max_size: 1e3,
+        expect: p.expect
+      },
+      ctx
+    );
+    return pictureVerdict(res);
+  } catch (err) {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check of the insert could not be run: ${errMessage12(err)}`.slice(0, 300) }] };
+  }
+}
 async function screenReplace(ctx, args) {
   const toolName = "ae_screen_replace";
   const opId = ctx.bridge.newOpId();
@@ -87303,7 +87492,7 @@ async function screenReplace(ctx, args) {
   const notes = [];
   const corners = args.corners;
   const loose = args;
-  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track");
+  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
   if (needsUser) return needsUser;
   const pictureChecks = [];
   const acceptedChecks = [];
@@ -87657,6 +87846,7 @@ async function screenReplace(ctx, args) {
   };
   const sampleTimes2 = sampleIdx3(keys.times.length).map((i) => keys.times[i]);
   const expect = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const readBack = { inOut: null };
   const result = await runGuardedWrite(ctx, {
     toolName,
     label: label2,
@@ -87706,7 +87896,11 @@ async function screenReplace(ctx, args) {
       },
       timeoutMs: SLOW_TIMEOUT_MS
     },
-    check: (before, after, written) => replaceMismatches(plan2, before, after, written)
+    check: (before, after, written) => {
+      const det = after?.details?.find((d) => d.id === written.insert_layer?.id);
+      if (det && typeof det.in_point === "number" && typeof det.out_point === "number") readBack.inOut = [det.in_point, det.out_point];
+      return replaceMismatches(plan2, before, after, written);
+    }
   });
   const w = result;
   const skippedLook = Array.isArray(w.look_skipped) ? w.look_skipped : [];
@@ -87798,12 +87992,22 @@ async function screenReplace(ctx, args) {
     receipt: w.receipt,
     ...w.user_changed ? { user_changed: w.user_changed } : {}
   };
-  const picture = { verdict: worstVerdict(pictureChecks.filter((c) => c.not_measurable !== true).map((c) => c.verdict)), checks: pictureChecks };
-  final.picture = picture;
+  let patch = null;
+  if (args.picture_check === "full") {
+    const insertId = w.insert_layer?.id;
+    const fd = 1 / (comp.fps > 0 ? comp.fps : 25);
+    const inOut = readBack.inOut ?? (trimEnds || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan2.insertStart), comp.duration]);
+    patch = typeof insertId === "number" ? await insertPatchCheck(ctx, { compId: args.comp_id, expect, insertId, inOut, fps: comp.fps, refTime, corners, frames: okFrames, based }) : { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The write returned no id for the insert layer, so its picture could not be checked." }] };
+  }
+  const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
+  if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
   if (acceptedChecks.length > 0) final.accepted = acceptedEcho(acceptedChecks, loose);
-  return final;
+  if (args.picture_check === "off") final.accepted = acceptedEcho([...acceptedChecks, "picture_check"], loose);
+  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint));
+  const image = proofImagePart(picture.proof_path);
+  return attachImages(answer, image ? [image] : []);
 }
-var fs62, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, ResultRefusal, FOLLOW_UPS, screenrepTools;
+var fs62, path57, r213, r312, r410, clamp5, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round26, SHAPE_MASK_NAME, RED2, GREEN2, YELLOW, CYAN, ORANGE, Point2, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, ResultRefusal, PICTURE_SPREAD, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -87820,6 +88024,7 @@ var init_screenrep = __esm({
     init_frames();
     init_planar_math();
     init_planar();
+    init_patchcheck();
     init_picture_verdict();
     init_proof_image();
     init_png_utils();
@@ -87955,7 +88160,10 @@ var init_screenrep = __esm({
       check_every_s: external_exports.number().min(0.1).max(10).default(0.5).describe(
         "The corner check looks at one frame per this many seconds over the whole shot (at least 8 and at most 24 frames), whatever match_look and reflections say. Those renders come on top of max_renders, which caps the look measurement only; max_seconds still caps them all, and a cut gives not_verified, not a pass. Default 0.5."
       ),
-      user_instruction: external_exports.string().max(2e3).optional().describe("What the user said, quoted: required with allow_corner_offset and allow_weak_track. The result echoes it as accepted."),
+      picture_check: external_exports.enum(["full", "quick", "off"]).default("full").describe(
+        "How the picture is checked after the write. full (default): the corner check, the track gate and a patch check of the insert over its whole range on renders (seam-free fit to the plate, slip along the track, pops, leaks; up to 120 s). quick: the corner check and the track gate only, no patch check: the verdict is at most warn and a check says the patch check was skipped. off: no picture verdict (warn at most); only with user_instruction quoting the user."
+      ),
+      user_instruction: external_exports.string().max(2e3).optional().describe("What the user said, quoted: required with allow_corner_offset, allow_weak_track and picture_check off. The result echoes it as accepted."),
       insert_start: external_exports.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
       plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
       pin: external_exports.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -88000,6 +88208,10 @@ var init_screenrep = __esm({
       }
       result;
     };
+    PICTURE_SPREAD = 16;
+    PICTURE_PAIRS = 4;
+    PICTURE_SECONDS = 120;
+    MAX_REGION_TRACK = 1e3;
     FOLLOW_UPS = [
       "Hands, fingers or objects that cross a green or blue screen: ae_screen_foreground keeps them over the insert (a measured key limited to the insert, the edge's screen light swapped for the new screen, the insert's motion blur centred). On a screen showing a picture (not a key colour) they need a roto layer of your own as a holdout (Roto Brush and Mocha have no scripting).",
       "Match the plate's grain with ae_patch_grain, then run ae_patch_check again (patch_layers the insert, region the corners, region_track the same track) to see that the picture still holds: this call already checked it once (see picture)."
@@ -88020,7 +88232,7 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak) and the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says; what they found is in `picture.checks`. Corners off the surface and a weak track can only be accepted by the USER: allow_corner_offset and allow_weak_track each need user_instruction quoting what they said. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: seams, slip along the track, pops, leaks; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           try {

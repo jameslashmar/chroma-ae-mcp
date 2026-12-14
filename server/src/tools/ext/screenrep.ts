@@ -80,7 +80,8 @@ import {
   type Vec2,
 } from "./planar-math.js";
 import { blurrinessFromSigma, createRenderBudget, PlanarError, resolveEffectParams, resolveTrackSource, trackQuality, TrackSourceSchema, withIsolatedPlate, type TrackCheckRow, type TrackQuality } from "./planar.js";
-import { acceptedEcho, requireUserInstruction, worstVerdict, type PictureBlock, type PictureCheck } from "../../picture-verdict.js";
+import { pictureSampleTimes, pictureVerdict, runPatchCheck } from "./patchcheck.js";
+import { acceptedEcho, requireUserInstruction, withPicture, worstVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { attachImages, proofImagePart } from "../../proof-image.js";
 import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
@@ -1877,7 +1878,13 @@ export const AeScreenReplaceSchema = z
       .describe(
         "The corner check looks at one frame per this many seconds over the whole shot (at least 8 and at most 24 frames), whatever match_look and reflections say. Those renders come on top of max_renders, which caps the look measurement only; max_seconds still caps them all, and a cut gives not_verified, not a pass. Default 0.5."
       ),
-    user_instruction: z.string().max(2000).optional().describe("What the user said, quoted: required with allow_corner_offset and allow_weak_track. The result echoes it as accepted."),
+    picture_check: z
+      .enum(["full", "quick", "off"])
+      .default("full")
+      .describe(
+        "How the picture is checked after the write. full (default): the corner check, the track gate and a patch check of the insert over its whole range on renders (seam-free fit to the plate, slip along the track, pops, leaks; up to 120 s). quick: the corner check and the track gate only, no patch check: the verdict is at most warn and a check says the patch check was skipped. off: no picture verdict (warn at most); only with user_instruction quoting the user."
+      ),
+    user_instruction: z.string().max(2000).optional().describe("What the user said, quoted: required with allow_corner_offset, allow_weak_track and picture_check off. The result echoes it as accepted."),
     insert_start: z.number().min(-10800).max(10800).optional().describe("Comp time (seconds) at which the insert's first frame plays. Default 0. The insert layer starts there, so the old screen shows before a positive insert_start (the keys before it are not visible); a negative one starts the insert partway in (the insert comp is lengthened to still cover the shot)."),
     plate: LayerSelectorSchema.optional().describe("The plate layer. The insert goes directly above it; reflections need it. Default: the top of the stack."),
     pin: z.enum(["power_pin", "corner_pin"]).default("power_pin").describe("CC Power Pin (default; it has an Expansion parameter and keys directly) or Corner Pin."),
@@ -2463,6 +2470,8 @@ interface LayerDetail {
   name: string;
   enabled: boolean;
   start_time: number;
+  in_point?: number;
+  out_point?: number;
   motion_blur: boolean | null;
   blending_mode: number | null;
   track_matte_type: number | null;
@@ -2964,6 +2973,120 @@ export function cornersPictureCheck(a: CornerAssessment, o: { accepted: boolean;
   return { check: "corners", verdict: "pass", summary: `The corners are within ${CORNER_OFF_PX} px of the surface's own edge on all ${a.judged} judged frames${a.unjudged ? ` (${a.unjudged} more had no readable edge)` : ""}.${tail}` };
 }
 
+/**
+ * The picture block of a screen replacement: the checks made before the write (corners, track) and, in "full", what the
+ * patch check of the insert found. The verdict is the worst of the counted checks and the patch verdict. quick: no patch
+ * check, a warn check says so, the verdict is never better than warn. off: no verdict (warn at most), a check says it was
+ * switched off on the user's instruction.
+ */
+export function mergePicture(o: { checks: PictureCheck[]; patch: PictureBlock | null; mode: "full" | "quick" | "off"; instruction?: string }): PictureBlock {
+  const own = o.checks;
+  const counted = own.filter((c) => c.not_measurable !== true).map((c) => c.verdict);
+  if (o.mode === "full" && o.patch) {
+    const block: PictureBlock = { ...o.patch, verdict: worstVerdict([o.patch.verdict, ...counted]), checks: [...own, ...o.patch.checks] };
+    return block;
+  }
+  if (o.mode === "off") {
+    const note: PictureCheck = { check: "picture_check", verdict: "warn", summary: `The picture check was switched off on the user's instruction${o.instruction ? ` ("${o.instruction.slice(0, 200)}")` : ""}: the patch check was not run and the verdict is not a measurement.` };
+    return { verdict: "warn", checks: [...own, note] };
+  }
+  const skipped: PictureCheck = { check: "patch_check", verdict: "warn", summary: "The patch check of the insert was skipped (picture_check quick): slip along the track, seams, pops and leaks were not measured." };
+  return { verdict: worstVerdict(["warn", ...counted]), checks: [...own, skipped] };
+}
+
+/** One sentence for the user: what the picture check found and what to do. */
+export function screenReport(picture: PictureBlock, checkpoint?: unknown): string {
+  const worstOf = (v: PictureVerdictName) => picture.checks.find((c) => c.verdict === v && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === v);
+  const where = (c: PictureCheck | undefined) => (c?.worst_times?.length ? ` (at ${c.worst_times.map(r2).join(", ")} s)` : "");
+  const first = (s: string) => s.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0].replace(/\.$/, "");
+  const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
+  if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r2(picture.range[0])}-${r2(picture.range[1])} s)` : ""}.`;
+  if (picture.verdict === "warn") {
+    const c = worstOf("warn");
+    return `Screen replaced; the picture check passed with a warning${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.`;
+  }
+  if (picture.verdict === "fail") {
+    const c = worstOf("fail");
+    return `The insert is written and kept, but the picture check failed${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}`;
+  }
+  const c = worstOf("not_verified");
+  return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}`;
+}
+
+/** Fewer than this many sampled times: the patch check cannot judge a pop between neighbours. */
+const PICTURE_SPREAD = 16;
+/** Neighbour pairs near the worst track frames. */
+const PICTURE_PAIRS = 4;
+/** The patch check of the insert may take this long (seconds). */
+const PICTURE_SECONDS = 120;
+/** The most region_track entries (the patch check takes up to 1000). */
+const MAX_REGION_TRACK = 1000;
+
+/**
+ * The comp times near the track's worst frames: the ok frames with the largest expected error (ties, and tracks
+ * without one, give the largest steps of the quad's centre), at most `n`, inside [start, end].
+ */
+export function worstTrackTimes(track: PlanarTrack, corners: Vec2[], start: number, end: number, n: number): number[] {
+  const inside = track.frames.filter((f) => f.ok && f.H && f.time >= start - 1e-6 && f.time <= end + 1e-6);
+  const withErr = inside.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time).sort((a, b) => (b.expected_px as number) - (a.expected_px as number));
+  const out: number[] = withErr.slice(0, n).map((f) => f.time);
+  if (out.length < n) {
+    const centre = (f: PlanarFrame): Vec2 | null => {
+      const q = corners.map((c) => applyH(f.H as Mat3, c));
+      return q.some((p) => p === null) ? null : [mean((q as Vec2[]).map((p) => p[0])), mean((q as Vec2[]).map((p) => p[1]))];
+    };
+    const steps: Array<{ t: number; d: number }> = [];
+    for (let i = 1; i < inside.length; i++) {
+      const a = centre(inside[i - 1]);
+      const b = centre(inside[i]);
+      if (a && b) steps.push({ t: inside[i].time, d: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+    }
+    steps.sort((x, y) => y.d - x.d);
+    for (const s of steps) if (out.length < n && !out.includes(s.t)) out.push(s.t);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * The patch check of the insert layer over its own in and out points, with the same track (as region_track, the corners
+ * as the region): 16 spread frames plus neighbour pairs near the worst track frames. Never throws: a check that could
+ * not run is `not_verified`. Called after the write has released the queue.
+ */
+async function insertPatchCheck(
+  ctx: ToolContext,
+  p: { compId: number; expect: { project_path: string; comp_id?: number }; insertId: number; inOut: [number, number]; fps: number; refTime: number; corners: Vec2[]; frames: PlanarFrame[]; based: PlanarTrack }
+): Promise<PictureBlock> {
+  try {
+    const fd = 1 / (p.fps > 0 ? p.fps : 25);
+    const start = Math.max(0, p.inOut[0]);
+    const end = Math.max(start, p.inOut[1] - fd);
+    const times = pictureSampleTimes({ start, end, fps: p.fps, spread: PICTURE_SPREAD, neighbourAt: worstTrackTimes(p.based, p.corners, start, end, PICTURE_PAIRS) });
+    const inside = p.frames.filter((f) => f.ok && f.H && f.time >= start - fd && f.time <= end + fd);
+    const stride = Math.max(1, Math.ceil(inside.length / MAX_REGION_TRACK));
+    const regionTrack = inside.filter((_, i) => i % stride === 0 || i === inside.length - 1).slice(0, MAX_REGION_TRACK).map((f) => ({ time: f.time, homography: (f.H as Mat3).slice() }));
+    const res = await runPatchCheck(
+      {
+        comp_id: p.compId,
+        patch_layers: [{ id: p.insertId }],
+        region: { kind: "polygon", points: p.corners.map((c) => [c[0], c[1]]) },
+        ...(regionTrack.length > 0 ? { region_track: regionTrack } : {}),
+        start,
+        end,
+        times,
+        max_samples: Math.min(60, Math.max(2, times.length)),
+        ...(p.refTime >= start && p.refTime <= end ? { ref_time: p.refTime } : {}),
+        max_seconds: PICTURE_SECONDS,
+        sheet_max_size: 1000,
+        expect: p.expect,
+      } as Parameters<typeof runPatchCheck>[0],
+      ctx
+    );
+    return pictureVerdict(res);
+  } catch (err) {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check of the insert could not be run: ${errMessage(err)}`.slice(0, 300) }] };
+  }
+}
+
 const FOLLOW_UPS = [
   "Hands, fingers or objects that cross a green or blue screen: ae_screen_foreground keeps them over the insert (a measured key limited to the insert, the edge's screen light swapped for the new screen, the insert's motion blur centred). On a screen showing a picture (not a key colour) they need a roto layer of your own as a holdout (Roto Brush and Mocha have no scripting).",
   "Match the plate's grain with ae_patch_grain, then run ae_patch_check again (patch_layers the insert, region the corners, region_track the same track) to see that the picture still holds: this call already checked it once (see picture).",
@@ -2979,7 +3102,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
 
   // A flag that lets a weaker picture through is the user's to give: refused before anything is read or written.
   const loose = args as unknown as Record<string, unknown>;
-  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track");
+  const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
   if (needsUser) return needsUser;
   // The checks of the picture that are made before the write (the track, the corners), and what the user accepted.
   const pictureChecks: PictureCheck[] = [];
@@ -3391,6 +3514,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
   // ----- the guarded write -----
   const sampleTimes = sampleIdx(keys.times.length).map((i) => keys.times[i]);
   const expect: ExpectGuard = { project_path: args.expect.project_path, comp_id: args.expect.comp_id ?? args.comp_id };
+  const readBack: { inOut: [number, number] | null } = { inOut: null };
   const result = await runGuardedWrite<HostWritten>(ctx, {
     toolName,
     label,
@@ -3440,7 +3564,12 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
       },
       timeoutMs: SLOW_TIMEOUT_MS,
     },
-    check: (before, after, written) => replaceMismatches(plan, before, after, written),
+    check: (before, after, written) => {
+      // The insert layer's own in and out points, from the read-back: what the picture check is run over.
+      const det = (after as ReplaceRead | null)?.details?.find((d) => d.id === written.insert_layer?.id);
+      if (det && typeof det.in_point === "number" && typeof det.out_point === "number") readBack.inOut = [det.in_point, det.out_point];
+      return replaceMismatches(plan, before, after, written);
+    },
   });
 
   // ----- after the write: nothing below may throw -----
@@ -3542,12 +3671,25 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs): Promi
     receipt: w.receipt,
     ...(w.user_changed ? { user_changed: w.user_changed } : {}),
   };
-
-  // The checks made before the write, as one picture block: the worst of the counted ones.
-  const picture: PictureBlock = { verdict: worstVerdict(pictureChecks.filter((c) => c.not_measurable !== true).map((c) => c.verdict)), checks: pictureChecks };
-  final.picture = picture;
+  // ----- the picture check: after the write, with the queue released -----
+  let patch: PictureBlock | null = null;
+  if (args.picture_check === "full") {
+    const insertId = w.insert_layer?.id;
+    const fd = 1 / (comp.fps > 0 ? comp.fps : 25);
+    // The insert layer's in and out as After Effects has them; the keys' span when the read-back did not give them.
+    const inOut: [number, number] = readBack.inOut ?? (trimEnds || args.range ? [keys.times[0], keys.times[keys.times.length - 1] + fd] : [Math.max(0, plan.insertStart), comp.duration]);
+    patch =
+      typeof insertId === "number"
+        ? await insertPatchCheck(ctx, { compId: args.comp_id, expect, insertId, inOut, fps: comp.fps, refTime, corners, frames: okFrames, based })
+        : { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The write returned no id for the insert layer, so its picture could not be checked." }] };
+  }
+  const picture = mergePicture({ checks: pictureChecks, patch, mode: args.picture_check, instruction: args.user_instruction });
+  if (!picture.proof_path && sheetPath) picture.proof_path = sheetPath;
   if (acceptedChecks.length > 0) final.accepted = acceptedEcho(acceptedChecks, loose);
-  return final;
+  if (args.picture_check === "off") final.accepted = acceptedEcho([...acceptedChecks, "picture_check"], loose);
+  const answer = withPicture(final, picture, screenReport(picture, w.checkpoint));
+  const image = proofImagePart(picture.proof_path);
+  return attachImages(answer, image ? [image] : []);
 }
 
 // ---------- tools ----------
@@ -3582,7 +3724,7 @@ export const screenrepTools: ToolDefinition<any>[] = [
       "(3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; " +
       "(5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). " +
       "After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). " +
-      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak) and the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says; what they found is in `picture.checks`. Corners off the surface and a weak track can only be accepted by the USER: allow_corner_offset and allow_weak_track each need user_instruction quoting what they said. " +
+      "PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: seams, slip along the track, pops, leaks; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. " +
       "Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. " +
       "The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " +
       AGENT_SAFETY_GUIDANCE,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { PictureBlock, PictureCheck } from "../src/picture-verdict.js";
 import { identityH, type PlanarFrame, type PlanarTrack, type Vec2 } from "../src/tools/ext/planar-math.js";
 import { TRACK_QUALITY_LIMITS, trackQuality } from "../src/tools/ext/planar.js";
 import {
@@ -10,8 +11,11 @@ import {
   cornersPictureCheck,
   cornersProblem,
   planCornerTimes,
+  mergePicture,
+  screenReport,
   trackGateRefusal,
   trackPictureCheck,
+  worstTrackTimes,
   type CornerFrame,
 } from "../src/tools/ext/screenrep.js";
 
@@ -276,5 +280,67 @@ describe("competingRectangles", () => {
   it("measures the distance in comp px, whatever the image scale", () => {
     // 8 image px apart at scale 4 is 2 comp px: under 3.
     expect(competingRectangles(snap(outer), snap(outer.map((p, i) => [p[0] + (i % 2 ? -8 : 8), p[1] + (i < 2 ? 8 : -8)] as Vec2)), 4).two).toBe(false);
+  });
+});
+
+// ---------- the picture block of a replacement ----------
+
+const chk = (check: string, verdict: PictureCheck["verdict"], extra: Partial<PictureCheck> = {}): PictureCheck => ({ check, verdict, summary: `${check} summary.`, ...extra });
+const block = (verdict: PictureBlock["verdict"], checks: PictureCheck[], extra: Partial<PictureBlock> = {}): PictureBlock => ({ verdict, checks, ...extra });
+
+describe("mergePicture", () => {
+  it("full: the checks made before the write, then the patch check's; the worst verdict wins and the patch check's range and proof are kept", () => {
+    const patch = block("pass", [chk("slip", "pass")], { range: [0, 4], frames_checked: 20, proof_path: "p.png" });
+    const m = mergePicture({ checks: [chk("track", "pass"), chk("corners", "warn", { worst_times: [1] })], patch, mode: "full" });
+    expect(m).toMatchObject({ verdict: "warn", range: [0, 4], frames_checked: 20, proof_path: "p.png" });
+    expect(m.checks.map((c) => c.check)).toEqual(["track", "corners", "slip"]);
+    expect(mergePicture({ checks: [chk("track", "pass")], patch: block("fail", [chk("seam", "fail")]), mode: "full" }).verdict).toBe("fail");
+    expect(mergePicture({ checks: [chk("track", "pass")], patch: block("not_verified", [chk("patch_check", "not_verified")]), mode: "full" }).verdict).toBe("not_verified");
+    expect(mergePicture({ checks: [chk("corners", "not_verified")], patch: block("pass", [chk("slip", "pass")]), mode: "full" }).verdict).toBe("not_verified");
+  });
+  it("a check that cannot be measured is listed and does not count against a passing patch check", () => {
+    const m = mergePicture({ checks: [chk("corners", "not_verified", { not_measurable: true })], patch: block("pass", [chk("slip", "pass")]), mode: "full" });
+    expect(m.verdict).toBe("pass");
+    expect(m.checks).toHaveLength(2);
+  });
+  it("quick: no patch check, a warn check says so, never better than warn, failures still win", () => {
+    const q = mergePicture({ checks: [chk("track", "pass"), chk("corners", "pass")], patch: null, mode: "quick" });
+    expect(q.verdict).toBe("warn");
+    expect(q.checks[q.checks.length - 1]).toMatchObject({ check: "patch_check", verdict: "warn" });
+    expect(q.checks[q.checks.length - 1].summary).toMatch(/skipped \(picture_check quick\)/);
+    expect(mergePicture({ checks: [chk("corners", "not_verified")], patch: null, mode: "quick" }).verdict).toBe("not_verified");
+    expect(mergePicture({ checks: [chk("corners", "not_verified", { not_measurable: true })], patch: null, mode: "quick" }).verdict).toBe("warn");
+  });
+  it("off: warn at most, with a check that quotes the user", () => {
+    const o = mergePicture({ checks: [chk("corners", "not_verified")], patch: null, mode: "off", instruction: "skip it" });
+    expect(o.verdict).toBe("warn");
+    expect(o.checks[o.checks.length - 1].summary).toMatch(/switched off on the user's instruction \("skip it"\)/);
+  });
+});
+
+describe("screenReport: one sentence for the user", () => {
+  it("says what passed, what warns, what failed and where, and that a failed write is kept", () => {
+    expect(screenReport(block("pass", [chk("slip", "pass")], { range: [0, 4.5], frames_checked: 20 }))).toBe("Screen replaced and the picture check passed over 20 frames (0-4.5 s).");
+    expect(screenReport(block("warn", [chk("seam", "warn", { summary: "A faint seam. More words.", worst_times: [1.25] })]))).toBe("Screen replaced; the picture check passed with a warning: seam: A faint seam (at 1.25 s).");
+    const failed = screenReport(block("fail", [chk("slip", "fail", { summary: "The insert slides 3 px.", worst_times: [2, 3] })]), { path: "c" });
+    expect(failed).toBe("The insert is written and kept, but the picture check failed: slip: The insert slides 3 px (at 2, 3 s). Undo goes through the checkpoint.");
+    expect(screenReport(block("not_verified", [chk("corners", "not_verified", { summary: "5 frames were not rendered." })]))).toBe("The insert is written and kept, but the picture could not be verified: corners: 5 frames were not rendered.");
+  });
+});
+
+describe("worstTrackTimes", () => {
+  const Q: Vec2[] = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  it("the frames with the largest expected error, ascending, inside the range", () => {
+    const tr = track(50, { expected: { 5: 1, 10: 3, 20: 2, 30: 4, 40: 9 } });
+    expect(worstTrackTimes(tr, Q, 0, 3.5, 3)).toEqual([1, 2, 3]);
+    expect(worstTrackTimes(tr, Q, 0, 3.5, 4)).toEqual([0.5, 1, 2, 3]);
+    expect(worstTrackTimes(tr, Q, 0, 5, 2)).toEqual([3, 4]);
+  });
+  it("without expected errors, the largest steps of the screen's centre", () => {
+    const tr = track(30, { fps: 10 });
+    tr.frames.forEach((f, k) => {
+      f.H = [1, 0, k >= 12 ? 30 : 0, 0, 1, 0, 0, 0, 1];
+    });
+    expect(worstTrackTimes(tr, Q, 0, 3, 2)).toContain(1.2);
   });
 });
