@@ -131,6 +131,7 @@ export const keyChanges = { count: 0 };
  * them into this one on the way in.
  */
 let strictRefs = false;
+let strictAddRefs = false;
 const invalid = () => new Error("Object is invalid");
 
 const local = (v: unknown): unknown => (Array.isArray(v) ? Array.from(v, local) : v);
@@ -446,6 +447,13 @@ export class FakeGroup {
     if (!make || (this.propertyType !== PropertyType.INDEXED_GROUP && this.matchName !== "ADBE Effect Parade")) throw new Error(`Can't add ${matchName} to ${this.name}`);
     const made = make(this.props.filter((p) => p.matchName === matchName).length + 1);
     made.parentProperty = this;
+    // Strict mode: AE invalidates the references a script holds to the group's other children (and theirs) when one is added.
+    if (strictAddRefs) {
+      for (const c of this.props) {
+        c.stale = true;
+        if (c instanceof FakeGroup) c.staleAll();
+      }
+    }
     this.props.push(made);
     return made;
   }
@@ -934,6 +942,8 @@ export class FakeProject {
   refuseCircularLayers = false;
   /** Layers precomposed away and properties held across a sibling's removal throw "Object is invalid", as AE's do. Off by default. */
   strictRefs = false;
+  /** addProperty invalidates the references held to the group's other children, as AE's does. Off by default. */
+  strictAddRefs = false;
   renderQueue = makeRenderQueue();
   /** Presets Layer.applyPreset knows, by file path (also add the path to FakeFile.virtual). */
   presets: Record<string, PresetDef> = {};
@@ -1031,6 +1041,7 @@ const HOST_DIR = path.resolve(__dirname, "../../../panel/host");
 export function loadHost(project: FakeProject, extFiles: string[], extra: Record<string, unknown> = {}) {
   const undo = { begun: 0, ended: 0 };
   strictRefs = project.strictRefs;
+  strictAddRefs = project.strictAddRefs;
   const G: Record<string, any> = {
     Array,
     CompItem,

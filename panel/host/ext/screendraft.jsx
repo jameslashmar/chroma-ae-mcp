@@ -235,22 +235,26 @@
     tg.property("ADBE Position").setValue([0, 0]);
     tg.property("ADBE Scale").setValue([100, 100]);
     tg.property("ADBE Rotate Z").setValue(0);
+    // Adding a property to a group invalidates every reference held to the group's other children ("Object is invalid"),
+    // so all the groups and paths are added first and every property is fetched again, by index, before it is used.
     var root = sh.property("ADBE Root Vectors Group");
-    var grp = root.addProperty("ADBE Vector Group");
-    grp.name = "Outline";
-    var contents = grp.property("ADBE Vectors Group");
-    var path = contents.addProperty("ADBE Vector Shape - Group");
-    var stroke = contents.addProperty("ADBE Vector Graphic - Stroke");
+    root.addProperty("ADBE Vector Group");
+    root.addProperty("ADBE Vector Group");
+    var i;
+    for (i = 1; i <= 2; i++) {
+      var contentsAdd = root.property(i).property("ADBE Vectors Group");
+      contentsAdd.addProperty("ADBE Vector Shape - Group");
+      contentsAdd.addProperty("ADBE Vector Graphic - Stroke");
+    }
+    // Group 1: the outline, a stroked closed path with no fill (the shape starts as the quad itself; the expression keeps it on
+    // the nulls). Group 2: the TOP edge of the inserted picture, UL to UR, a second, thicker, white segment along it, so the
+    // rectangle cannot be seated sideways by accident (portrait, rotated or mirrored screens included: orientation is the corner names).
+    root.property(1).name = "Outline";
+    root.property(2).name = "Top edge (UL to UR)";
+    var stroke = root.property(1).property("ADBE Vectors Group").property(2);
     stroke.property("ADBE Vector Stroke Color").setValue(STROKE_COLOUR);
     stroke.property("ADBE Vector Stroke Width").setValue(strokeWidth);
-    // No fill: a stroked closed path only. The shape starts as the quad itself; the expression keeps it on the nulls.
-    // The TOP edge of the inserted picture is UL to UR: a second, thicker, white segment along it, so the rectangle cannot be
-    // seated sideways by accident (portrait, rotated or mirrored screens included: orientation is the corner names).
-    var topGrp = root.addProperty("ADBE Vector Group");
-    topGrp.name = "Top edge (UL to UR)";
-    var topContents = topGrp.property("ADBE Vectors Group");
-    var topPath = topContents.addProperty("ADBE Vector Shape - Group");
-    var topStroke = topContents.addProperty("ADBE Vector Graphic - Stroke");
+    var topStroke = root.property(2).property("ADBE Vectors Group").property(2);
     topStroke.property("ADBE Vector Stroke Color").setValue(TOP_COLOUR);
     topStroke.property("ADBE Vector Stroke Width").setValue(strokeWidth * 3);
     var topShape = new Shape();
@@ -258,18 +262,29 @@
     topShape.inTangents = [[0, 0], [0, 0]];
     topShape.outTangents = [[0, 0], [0, 0]];
     topShape.closed = false;
-    topPath.property("ADBE Vector Shape").setValue(topShape);
-    topPath.property("ADBE Vector Shape").expression = topExpression();
+    var topProp = root.property(2).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
+    topProp.setValue(topShape);
+    topProp = root.property(2).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
+    topProp.expression = topExpression();
     var shp = new Shape();
     shp.vertices = [[points[0][0], points[0][1]], [points[1][0], points[1][1]], [points[2][0], points[2][1]], [points[3][0], points[3][1]]];
     shp.inTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
     shp.outTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
     shp.closed = true;
-    var pathProp = path.property("ADBE Vector Shape");
+    var pathProp = root.property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
     pathProp.setValue(shp);
+    pathProp = root.property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
     pathProp.expression = outlineExpression();
     sh.comment = commentFor("outline", info);
     return sh;
+  }
+
+  // A layer fetched again by its id: a reference kept across a call that adds, removes or reorders layers can be invalid.
+  function layerById(comp, id) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      if (comp.layer(i).id === id) return comp.layer(i);
+    }
+    return null;
   }
 
   function layerBrief(l) {
@@ -302,14 +317,18 @@
     var strokeWidth = Math.max(2, Math.round(comp.width / 640));
     var created = [];
     var moved = [];
-    var layers = {};
+    var layerIds = {};
+    var existingIds = {};
+    for (var er in existing.layers) {
+      if (existing.layers.hasOwnProperty(er)) existingIds[er] = existing.layers[er].id;
+    }
     A.withUndo("ae_screen_draft: create", function () {
       var i;
       for (i = 0; i < ROLES.length; i++) {
         var role = ROLES[i];
         var info = { at: [args.corners[i][0], args.corners[i][1]], time: time };
         if (args.track_id) info.track = args.track_id;
-        var layer = existing.layers[role];
+        var layer = existingIds[role] !== undefined ? layerById(comp, existingIds[role]) : null;
         if (layer) {
           try {
             layer.locked = false;
@@ -321,10 +340,10 @@
           layer = makeNull(comp, role, args.corners[i], scalePct, info, keys, i);
           created.push(role);
         }
-        layers[role] = layer;
+        layerIds[role] = layer.id;
       }
       var oInfo = { time: time };
-      var outline = existing.layers.outline;
+      var outline = existingIds.outline !== undefined ? layerById(comp, existingIds.outline) : null;
       if (outline) {
         try {
           outline.locked = false;
@@ -345,11 +364,15 @@
         outline = makeOutline(comp, args.corners, strokeWidth, oInfo);
         created.push("outline");
       }
-      layers.outline = outline;
+      layerIds.outline = outline.id;
     });
+    // The report is read from layers fetched again by id, after the undo group closed.
     var brief = {};
-    for (var r in layers) {
-      if (layers.hasOwnProperty(r)) brief[r] = layerBrief(layers[r]);
+    for (var r in layerIds) {
+      if (layerIds.hasOwnProperty(r)) {
+        var fresh = layerById(comp, layerIds[r]);
+        if (fresh) brief[r] = layerBrief(fresh);
+      }
     }
     return {
       comp_id: comp.id,

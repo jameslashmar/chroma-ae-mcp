@@ -9,6 +9,9 @@ import { FakeProject, GUARD, loadHost } from "./support/fake-ae.js";
 
 function scene() {
   const project = new FakeProject();
+  // Strict references: a property held across an addProperty on its group (or a layer across a removal) is "Object is invalid", as in AE.
+  project.strictRefs = true;
+  project.strictAddRefs = true;
   const comp = project.addComp("Main", 480, 270, 4);
   const host = loadHost(project, ["layers.jsx", "compspace.jsx", "screendraft.jsx"]);
   host.A.createLayer({ comp_id: comp.id, type: "solid", name: "Plate", expect: GUARD });
