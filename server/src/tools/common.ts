@@ -8,6 +8,7 @@ import { BridgeError, type HostTransport } from "../host.js";
 import type { PeersFn } from "../instances.js";
 import { defaultDataDir, QuarantineBlockedError, type QuarantineStore } from "../quarantine.js";
 import { boundOutput } from "../receipts.js";
+import type { ImagePart } from "../proof-image.js";
 import { QueueWaitError, type SingleWriterQueue } from "../queue.js";
 import type { SettingsStore } from "../settings.js";
 
@@ -126,9 +127,15 @@ export interface ToolDefinition<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
   ) => Promise<Record<string, unknown> | unknown>;
 }
 
-/** Tool output is compact JSON (no indentation): it is read by a model, and the indentation was 25-52% of the characters. */
-export function formatToolResponse(data: unknown): {
-  content: Array<{ type: "text"; text: string }>;
+/**
+ * Tool output is compact JSON (no indentation): it is read by a model, and the indentation was 25-52% of the characters.
+ * `images` (proofImagePart) come after the JSON text as MCP image parts.
+ */
+export function formatToolResponse(
+  data: unknown,
+  images?: ImagePart[]
+): {
+  content: [{ type: "text"; text: string }, ...Array<{ type: "text"; text: string } | ImagePart>];
 } {
   const bounded = boundOutput(data);
   return {
@@ -137,6 +144,8 @@ export function formatToolResponse(data: unknown): {
         type: "text",
         text: JSON.stringify(bounded),
       },
+      // Proof images (see proof-image.ts) follow the text; the JSON stays first.
+      ...(images ?? []),
     ],
   };
 }

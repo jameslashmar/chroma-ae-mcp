@@ -752,6 +752,27 @@ describe("panel/tools/stdio-relay.cjs: elicitation", { timeout: 20000 }, () => {
   });
 });
 
+// A proof image (an MCP image content part after the text) must come out of the relay as it went in.
+describe("panel/tools/stdio-relay.cjs: image content parts", { timeout: 20000 }, () => {
+  const IMAGE = { type: "image", data: "iVBORw0KGgo=".repeat(500), mimeType: "image/png" };
+  const RESULT = { content: [{ type: "text", text: JSON.stringify({ ok: true, proof_path: "p.png" }) }, IMAGE] };
+
+  it("passes the image part through unchanged on the legacy path", async () => {
+    const { dir } = home();
+    const panel = await fakePanel((body) => ok(body, RESULT));
+    const replies = await runRelay(dir, panel.port, [initialize(1), callStatus(2)]);
+    expect(replies[1].result.content[1]).toEqual(IMAGE);
+    expect(replies[1].result.content[0]).toEqual(RESULT.content[0]);
+  });
+
+  it("passes the image part through unchanged on the 2026-07-28 path", async () => {
+    const { dir } = home();
+    const panel = await fakePanel((body) => ok(body, RESULT));
+    const replies = await runRelay(dir, panel.port, [modern(1, "tools/call", { name: "ae_status", arguments: {} })]);
+    expect(replies[0].result.content[1]).toEqual(IMAGE);
+  });
+});
+
 // ---------- MCP 2026-07-28 and the Skills extension ----------
 
 const PV = "io.modelcontextprotocol/protocolVersion";

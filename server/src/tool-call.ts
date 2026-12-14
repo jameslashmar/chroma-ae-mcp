@@ -10,6 +10,7 @@ import { HEADLESS_NOTE, isHeadless } from "./instance.js";
 import { badIdempotencyKey, recordRecentOp, summariseWrite, withIdempotency } from "./idempotency.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { isWriteTool } from "./write-tools.js";
+import { takeImages } from "./proof-image.js";
 import { PICTURE_CHECK_FAILED } from "./picture-verdict.js";
 import { errorKindOf, errorTextOf, pictureVerdictOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
 
@@ -139,7 +140,7 @@ async function withPopupReport(response: ToolCallResult, ctx: ToolContext): Prom
       // not JSON after all: a separate block below
     }
   }
-  return { ...response, content: [...(response.content ?? []), { type: "text", text: JSON.stringify({ popups: report }) }] };
+  return { ...response, content: [...(response.content ?? []), { type: "text", text: JSON.stringify({ popups: report }) }] } as ToolCallResult;
 }
 
 /**
@@ -290,7 +291,7 @@ async function callToolOnce(
     const failure = resultFailureOf(output);
     const verdict = pictureVerdictOf(output);
     const waitedMs = waitedMsOf(output);
-    const response = envelope(formatToolResponse(output), toolName);
+    const response = envelope(formatToolResponse(output, takeImages(output)), toolName);
     usage(
       failure
         ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure.kind, resultError: failure.error, waitedMs, verdict }

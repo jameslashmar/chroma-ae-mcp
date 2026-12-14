@@ -33,7 +33,7 @@ export const RECENT_OPS_MAX = 200;
 /** The MCP tool result shape (text content, maybe an error). */
 export interface StoredResponse {
   isError?: true;
-  content: Array<{ type: "text"; text: string }>;
+  content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 }
 
 interface Entry {
@@ -75,7 +75,7 @@ function prune(now: number): void {
 
 /** The parsed JSON of a tool result's text, or null. */
 export function responseJson(r: StoredResponse | undefined): Record<string, unknown> | null {
-  const text = r?.content?.[0]?.text;
+  const text = (r?.content?.[0] as { text?: unknown } | undefined)?.text;
   if (typeof text !== "string") return null;
   try {
     const v = JSON.parse(text);
@@ -102,8 +102,9 @@ function changedNothing(r: StoredResponse): boolean {
 function markReplay(r: StoredResponse, firstAt: number, waited: boolean): StoredResponse {
   const j = responseJson(r);
   const extra = { idempotent_replay: true, first_called_at: new Date(firstAt).toISOString(), ...(waited ? { waited_for_first_call: true } : {}) };
-  const text = j ? JSON.stringify({ ...j, ...extra }) : r.content?.[0]?.text ?? "";
-  return { ...(r.isError ? { isError: true as const } : {}), content: [{ type: "text", text }] };
+  const text = j ? JSON.stringify({ ...j, ...extra }) : (r.content?.[0] as { text?: string } | undefined)?.text ?? "";
+  // Image parts (a proof image) are part of the first answer and stay in the replay.
+  return { ...(r.isError ? { isError: true as const } : {}), content: [{ type: "text" as const, text }, ...(r.content ?? []).slice(1)] };
 }
 
 function refusal(message: string, extra: Record<string, unknown> = {}): StoredResponse {

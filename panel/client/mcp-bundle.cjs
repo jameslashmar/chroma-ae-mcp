@@ -22259,14 +22259,16 @@ function dataDirOf(ctx) {
 function runtimeDirOf(ctx) {
   return ctx.runtimeDir ?? dataDirOf(ctx);
 }
-function formatToolResponse(data) {
+function formatToolResponse(data, images) {
   const bounded = boundOutput(data);
   return {
     content: [
       {
         type: "text",
         text: JSON.stringify(bounded)
-      }
+      },
+      // Proof images (see proof-image.ts) follow the text; the JSON stays first.
+      ...images ?? []
     ]
   };
 }
@@ -109449,7 +109451,7 @@ function markReplay(r, firstAt, waited) {
   const j = responseJson(r);
   const extra2 = { idempotent_replay: true, first_called_at: new Date(firstAt).toISOString(), ...waited ? { waited_for_first_call: true } : {} };
   const text = j ? JSON.stringify({ ...j, ...extra2 }) : r.content?.[0]?.text ?? "";
-  return { ...r.isError ? { isError: true } : {}, content: [{ type: "text", text }] };
+  return { ...r.isError ? { isError: true } : {}, content: [{ type: "text", text }, ...(r.content ?? []).slice(1)] };
 }
 function refusal(message, extra2 = {}) {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ kind: "evalscript_error", code: "idempotency_key_reused", outcome: "not_applied", message, ...extra2 }) }] };
@@ -113101,6 +113103,14 @@ init_instance();
 init_idempotency();
 init_registry();
 
+// src/proof-image.ts
+var PROOF_IMAGE_MAX_BYTES = 300 * 1024;
+var PNG_SIGNATURE2 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+var attached = /* @__PURE__ */ new WeakMap();
+function takeImages(result) {
+  return result && typeof result === "object" ? attached.get(result) ?? [] : [];
+}
+
 // src/picture-verdict.ts
 var PICTURE_CHECK_FAILED = "picture_check_failed";
 
@@ -113489,7 +113499,7 @@ async function callToolOnce(toolName, rawArgs, ctx, opts = {}) {
     const failure5 = resultFailureOf(output2);
     const verdict2 = pictureVerdictOf(output2);
     const waitedMs = waitedMsOf(output2);
-    const response = envelope(formatToolResponse(output2), toolName);
+    const response = envelope(formatToolResponse(output2, takeImages(output2)), toolName);
     usage2(
       failure5 ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure5.kind, resultError: failure5.error, waitedMs, verdict: verdict2 } : { ms: Date.now() - started, ok: true, waitedMs, verdict: verdict2 },
       extra2,
