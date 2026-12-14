@@ -96,6 +96,20 @@ function subPixel(a: number, b: number, c: number): number {
   return Math.max(-0.5, Math.min(0.5, (a - c) / (2 * denom)));
 }
 
+/** A template match with the shape of its score surface: where the best match sits in the search window and how good the next separate peak is. */
+export interface MatchDetail {
+  x: number;
+  y: number;
+  score: number;
+  /** The best match's whole-pixel offset from the window's centre (the rounded predicted position). */
+  dx: number;
+  dy: number;
+  /** True when the best match sits on the window's border: the real match may lie outside it. */
+  atEdge: boolean;
+  /** Score of the best other local peak of the surface (not a shoulder of the best one), null when the window holds none. */
+  secondScore: number | null;
+}
+
 /**
  * Best normalized cross-correlation of `tpl` around (cx, cy), over integer
  * centres within `radius`, then refined to sub-pixel. Null if no candidate
@@ -108,6 +122,18 @@ export function matchTemplate(
   cy: number,
   radius: number
 ): { x: number; y: number; score: number } | null {
+  const m = matchTemplateDetailed(img, tpl, cx, cy, radius);
+  return m ? { x: m.x, y: m.y, score: m.score } : null;
+}
+
+/** matchTemplate with the shape of the score surface (see MatchDetail). */
+export function matchTemplateDetailed(
+  img: GrayImage,
+  tpl: Template,
+  cx: number,
+  cy: number,
+  radius: number
+): MatchDetail | null {
   const size = tpl.size;
   const h = (size - 1) / 2;
   const n = size * size;
@@ -157,8 +183,38 @@ export function matchTemplate(
   const sy = [at(bx, by - 1), best, at(bx, by + 1)];
   const offX = sx.every(Number.isFinite) ? subPixel(sx[0], sx[1], sx[2]) : 0;
   const offY = sy.every(Number.isFinite) ? subPixel(sy[0], sy[1], sy[2]) : 0;
-  return { x: icx + bx + offX, y: icy + by + offY, score: best };
+  // The best other peak: a cell above all its (in-window) neighbours that is not next to the best cell.
+  let second = -Infinity;
+  for (let dy = -radius + 1; dy <= radius - 1; dy++) {
+    for (let dx = -radius + 1; dx <= radius - 1; dx++) {
+      if (Math.abs(dx - bx) <= 1 && Math.abs(dy - by) <= 1) continue;
+      const v = scores[(dy + radius) * side + dx + radius];
+      if (v <= -2) continue;
+      let peak = true;
+      for (let oy = -1; oy <= 1 && peak; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          if (ox === 0 && oy === 0) continue;
+          const u = scores[(dy + oy + radius) * side + dx + ox + radius];
+          if (u > -2 && u >= v) {
+            peak = false;
+            break;
+          }
+        }
+      }
+      if (peak && v > second) second = v;
+    }
+  }
+  return {
+    x: icx + bx + offX,
+    y: icy + by + offY,
+    score: best,
+    dx: bx,
+    dy: by,
+    atEdge: Math.abs(bx) === radius || Math.abs(by) === radius,
+    secondScore: second > -Infinity ? second : null,
+  };
 }
+
 
 export interface TrackOptions {
   patchSize: number;

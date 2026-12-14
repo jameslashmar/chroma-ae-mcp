@@ -2563,8 +2563,8 @@ async function main() {
       "sp.setValueAtTime(0, [240, 135]); sp.setValueAtTime(0.4, [256, 141]);",
       "sp.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
       "sp.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
-      // Textured like the PC insert: a flat fill gives the slip check nothing to follow.
-      'var ins = mk("W4 Insert", 640, 360, 2); var ifill = ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); try { var ck = ifill.property("ADBE Effect Parade").addProperty("ADBE Checkerboard"); try { ck.property("Color").setValue([0.3, 0.04, 0.04, 1]); } catch (e1) {} } catch (e0) {} ids.insert = ins.id;',
+      // Textured like the PC insert: a flat fill gives the slip check nothing to follow, and a checkerboard alone repeats (a match one period away reads as a slip), so one white mark that occurs once goes on it.
+      'var ins = mk("W4 Insert", 640, 360, 2); var ifill = ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); try { var ck = ifill.property("ADBE Effect Parade").addProperty("ADBE Checkerboard"); try { ck.property("Color").setValue([0.3, 0.04, 0.04, 1]); } catch (e1) {} } catch (e0) {} ins.layers.addSolid([1, 1, 1], "Insert Mark", 120, 60, 1); ids.insert = ins.id;',
       // ae_screen_foreground: a plate comp with a green screen that pans and a skin-coloured "hand" over its left part,
       // placed in a comp with a null that moves like the screen (the track).
       'var gsp = mk("W6 GS Plate", 480, 270, 2); gsp.layers.addSolid([0.08, 0.08, 0.1], "BG", 480, 270, 1);',

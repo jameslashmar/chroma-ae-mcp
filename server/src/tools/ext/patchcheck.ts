@@ -104,7 +104,7 @@ import { overallVerdict, type PictureBlock, type PictureCheck, type PictureVerdi
 import { applyH, goodFeatures, invertH, jacobianAt, mulH, ransacModel, type Mat3, type PlanarTrack } from "./planar-math.js";
 import { createRenderBudget, PlanarError, resolveTrackSource, TrackSourceSchema } from "./planar.js";
 import { beginInflight, endInflight, noteAfterWrite, noteBeforeWrite } from "./session.js";
-import { makeWarpedTemplate, PointTracker, toGray, type GrayImage } from "./track.js";
+import { extractPatch, makeTemplate, makeWarpedTemplate, matchTemplateDetailed, PointTracker, toGray, type GrayImage, type Template } from "./track.js";
 import { expectThat } from "./write-runner.js";
 
 // ---------- schemas ----------
@@ -1014,8 +1014,8 @@ export function analyseFrame(inp: {
 
 // ---------- slip ----------
 
-/** measureSlip with the region's track: features looked for where the track puts them, patterns warped, slip relative to the ring. */
-function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[], result: SlipResult, scale: number, patchSize: number, reference: "ring" | "track" = "ring"): SlipResult {
+/** measureSlip with the region's track and the ring as the reference: features looked for where the track puts them, patterns warped, slip relative to the ring. */
+function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[], result: SlipResult, scale: number, patchSize: number): SlipResult {
   const f0 = frames[0];
   let maxSlip = 0;
   let measured = 0;
@@ -1039,11 +1039,10 @@ function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[]
   for (let i = 1; i < frames.length; i++) {
     const fr = frames[i];
     const pr = residual(patch, (f) => f.composite, f0.composite, fr);
-    // Against the track the ring is not looked at: the patch's own residual from where the track puts it is the slip.
-    const rr = reference === "track" ? [] : residual(ring, (f) => f.plate, f0.plate, fr);
-    if (pr.length >= 2 && (reference === "track" || rr.length >= 2)) {
-      const dx = medianOf(pr.map((r) => r[0])) - (reference === "track" ? 0 : medianOf(rr.map((r) => r[0])));
-      const dy = medianOf(pr.map((r) => r[1])) - (reference === "track" ? 0 : medianOf(rr.map((r) => r[1])));
+    const rr = residual(ring, (f) => f.plate, f0.plate, fr);
+    if (pr.length >= 2 && rr.length >= 2) {
+      const dx = medianOf(pr.map((r) => r[0])) - medianOf(rr.map((r) => r[0]));
+      const dy = medianOf(pr.map((r) => r[1])) - medianOf(rr.map((r) => r[1]));
       const slip = Math.hypot(dx, dy) / scale;
       result.series.push({ time: fr.time, slip_px: r3(slip), patch_live: pr.length, ring_live: rr.length });
       if (slip > maxSlip) maxSlip = slip;
@@ -1052,9 +1051,112 @@ function slipAlongTrack(frames: SlipFrame[], patch: Follower[], ring: Follower[]
       result.series.push({ time: fr.time, slip_px: null, patch_live: pr.length, ring_live: rr.length });
     }
   }
-  if (reference === "ring") result.ring_model = { similarity: 0, translate: 0 };
+  result.ring_model = { similarity: 0, translate: 0 };
   if (measured === 0) return { ...result, reason: "the features were lost in every later frame even along the region's track: check the track (ae_track_multi's expected_error_px) or sample closer frames" };
   return { ...result, status: "ok", max_slip_px: r3(maxSlip) };
+}
+
+/**
+ * How far from where the track puts it an insert's picture is looked for, in comp pixels per 1080 lines of
+ * comp height (never under SLIP_SEARCH_MIN_COMP_PX). A pinned insert sits where the track puts it, so a real
+ * slip is a few pixels: a frame's worth of lag on a slow move, a pin that is a corner out. Looking further
+ * would only let a match on a look-alike (the next check of a checkerboard, the next row of text) be read as
+ * a large slip. A slip beyond the radius is not given as a number: the match is then on the window's border or
+ * poor, and the frame says so (at least this much, or unmatched).
+ */
+export const SLIP_SEARCH_COMP_PX_PER_1080 = 5;
+export const SLIP_SEARCH_MIN_COMP_PX = 4;
+/** The search radius in comp pixels for a comp `height` pixels high. */
+export function slipSearchCompPx(height: number): number {
+  return Math.max(SLIP_SEARCH_MIN_COMP_PX, (SLIP_SEARCH_COMP_PX_PER_1080 * height) / 1080);
+}
+/** A match is a look-alike pick when another peak of the score surface within the window is within this of the best. */
+export const SLIP_AMBIGUITY_MARGIN = 0.1;
+/** Match score under which a feature is not found where the track puts it. */
+const SLIP_MIN_SCORE = 0.6;
+/** Share of the frames that may be unmatched or repeating before the slip check gives up (below it they are reported). */
+const SLIP_UNMEASURED_SHARE = 0.25;
+
+/** The first-frame pattern of a feature as it should look at a frame the track has moved: warped by the track's local affine. */
+function trackTemplate(f: Follower, refImg: GrayImage, fr: SlipFrame, patchSize: number): Template | null {
+  const J = fr.motion ? jacobianAt(fr.motion, [f.x0, f.y0]) : null;
+  const warped = J ? makeWarpedTemplate(refImg, f.x0, f.y0, patchSize, [J[0], J[1], 0, J[2], J[3], 0]) : null;
+  if (warped && warped.std >= 3) return warped;
+  return f.tpl0 ?? null;
+}
+
+/**
+ * Slip against the track (an insert): each feature of the patch is looked for in a small window centred on
+ * where the track puts it. A feature whose match surface has a second peak nearly as good as the best inside
+ * the window (a repeating texture) says nothing about position and is left out; a frame left with fewer than
+ * two features is not measurable. A feature whose best match is on the window's border, or poor, is further
+ * off than the window reaches (or is no longer the same picture): such a frame reads "at least" the radius, or
+ * is unmatched. The slip is the median offset of the features that gave a clean match.
+ */
+function slipAgainstTrack(frames: SlipFrame[], patch: Follower[], result: SlipResult, o: { scale: number; patchSize: number; radiusImg: number; skippedRepeating: number }): SlipResult {
+  const f0 = frames[0];
+  const radiusComp = o.radiusImg / o.scale;
+  let maxSlip = 0;
+  let measured = 0;
+  let unmatched = 0;
+  let repeating = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const fr = frames[i];
+    const offsets: Array<[number, number]> = [];
+    let poor = 0;
+    let amb = 0;
+    let edge = 0;
+    for (const f of patch) {
+      const pred = applyH(fr.motion!, [f.x0, f.y0]);
+      if (!pred) continue;
+      const tpl = trackTemplate(f, f0.composite, fr, o.patchSize);
+      if (!tpl) continue;
+      const m = matchTemplateDetailed(fr.composite, tpl, pred[0], pred[1], o.radiusImg);
+      if (!m) continue;
+      if (m.score < SLIP_MIN_SCORE) {
+        poor++;
+        continue;
+      }
+      if (m.secondScore !== null && m.secondScore >= m.score - SLIP_AMBIGUITY_MARGIN) {
+        amb++;
+        continue;
+      }
+      if (m.atEdge) edge++;
+      offsets.push([m.x - pred[0], m.y - pred[1]]);
+    }
+    if (offsets.length >= 2) {
+      const slipRaw = Math.hypot(medianOf(offsets.map((r) => r[0])), medianOf(offsets.map((r) => r[1]))) / o.scale;
+      const atLeast = edge * 2 > offsets.length;
+      const slip = atLeast ? Math.max(slipRaw, radiusComp) : slipRaw;
+      result.series.push({ time: fr.time, slip_px: r3(slip), patch_live: offsets.length, ring_live: 0, ...(atLeast ? { at_least: true } : {}) });
+      if (slip > maxSlip) maxSlip = slip;
+      measured++;
+    } else if (poor > 0 && poor >= amb) {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0, unmeasured: "unmatched" });
+      unmatched++;
+    } else if (amb > 0) {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0, unmeasured: "repeating" });
+      repeating++;
+    } else {
+      result.series.push({ time: fr.time, slip_px: null, patch_live: offsets.length, ring_live: 0 });
+    }
+  }
+  const later = frames.length - 1;
+  const out: SlipResult = { ...result, search_radius_px: r2(radiusComp), unmatched_frames: unmatched, repeating_frames: repeating };
+  const radiusText = `${r2(radiusComp)}px`;
+  if (measured === 0) {
+    if (unmatched >= repeating && unmatched > 0) {
+      return { ...out, reason: `the pinned picture is not found where the track puts it on ${unmatched} of ${later} frames (searched within ${radiusText}): it is further off the track than that, or it is a picture that changes over time (a video) so the first frame's pattern no longer fits. Slip can't be given as a number; check the frames` };
+    }
+    if (repeating > 0) {
+      return { ...out, reason: `the texture inside the patch repeats (a second match nearly as good within ${radiusText} of the track's position), so a match says nothing about position and slip can't be measured; add something that occurs once (a mark, a logo, a title) or judge it by eye` };
+    }
+    return { ...out, reason: "the patch's features could not be matched in any later frame (they leave the rendered crop): sample closer frames" };
+  }
+  if (unmatched + repeating > later * SLIP_UNMEASURED_SHARE) {
+    return { ...out, status: "ok", max_slip_px: r3(maxSlip), too_few_measured: true, reason: `${unmatched + repeating} of ${later} frames could not be measured (${unmatched} not found where the track puts them within ${radiusText}, ${repeating} on a repeating texture)` };
+  }
+  return { ...out, status: "ok", max_slip_px: r3(maxSlip) };
 }
 
 export interface SlipFrame {
@@ -1081,11 +1183,20 @@ export interface SlipResult {
   /** How the ring's motion was modelled when the patch's features were compared with it: frames per model. A similarity (shift, turn, zoom) copes with a zooming or turning shot; a plain shift is the fallback with few ring features. */
   ring_model?: { similarity: number; translate: number };
   /** Slip in comp pixels per frame after the first, null where too few features were still followed. */
-  series: Array<{ time: number; slip_px: number | null; patch_live: number; ring_live: number }>;
+  series: Array<{ time: number; slip_px: number | null; patch_live: number; ring_live: number; at_least?: boolean; unmeasured?: "unmatched" | "repeating" }>;
   max_slip_px: number | null;
+  /** Against the track: how far from the track's position a match was looked for, in comp pixels. */
+  search_radius_px?: number;
+  /** Against the track: later frames where the picture was not found where the track puts it (poor match), and where only a repeating texture was there. */
+  unmatched_frames?: number;
+  repeating_frames?: number;
+  /** Set when too many frames could not be measured for the slip that was measured to stand for the range. */
+  too_few_measured?: boolean;
 }
 
 interface Follower {
+  /** First-frame pattern at the feature, for matching along the track. */
+  tpl0?: Template;
   x0: number;
   y0: number;
   tracker: PointTracker;
@@ -1114,7 +1225,7 @@ interface Follower {
 export function measureSlip(
   frames: SlipFrame[],
   poly0: Pt[],
-  o: { patchSize: number; searchPx: number; features: number; scale: number; gapPx: number; ringPx: number; reference?: "ring" | "track" }
+  o: { patchSize: number; searchPx: number; features: number; scale: number; gapPx: number; ringPx: number; reference?: "ring" | "track"; searchCompPx?: number }
 ): SlipResult {
   const reference = o.reference ?? "ring";
   const base: SlipResult = { status: "not_measurable", reference, patch_features: 0, ring_features: 0, start_time: frames.length > 0 ? frames[0].time : null, series: [], max_slip_px: null };
@@ -1131,11 +1242,25 @@ export function measureSlip(
     if (sd[i] >= ringEdge && sd[i] <= ringEdge + Math.max(o.patchSize * 2, o.ringPx)) outer[i] = 1;
   }
   const topts = { patchSize: o.patchSize, searchRadius: Math.max(2, Math.round(o.searchPx)), minConfidence: 0.6, adaptBelow: 0.8 };
-  const follow = (gray: GrayImage, mask: Float32Array): Follower[] => {
+  // Against the track the window is small (see slipSearchCompPx), and a feature that repeats inside it is no use.
+  const radiusImg = Math.max(2, Math.round(o.searchCompPx !== undefined ? Math.min(o.searchPx, o.searchCompPx * o.scale) : o.searchPx));
+  let skippedRepeating = 0;
+  const follow = (gray: GrayImage, mask: Float32Array, unique: boolean): Follower[] => {
     const out: Follower[] = [];
-    for (const f of goodFeatures(gray, mask, { count: o.features * 3, minDistancePx: o.patchSize, patchSize: o.patchSize })) {
+    for (const f of goodFeatures(gray, mask, { count: o.features * (unique ? 30 : 3), minDistancePx: o.patchSize, patchSize: o.patchSize })) {
       try {
-        out.push({ x0: f.x, y0: f.y, tracker: new PointTracker(gray, f.x, f.y, topts), dx: 0, dy: 0, lost: false });
+        const tracker = new PointTracker(gray, f.x, f.y, topts);
+        const patchImg = extractPatch(gray, f.x, f.y, o.patchSize);
+        const tpl0 = patchImg ? makeTemplate(patchImg) : undefined;
+        if (unique && tpl0) {
+          // Its own surface within the window: a second peak nearly as good as the feature itself means the texture repeats here.
+          const self = matchTemplateDetailed(gray, tpl0, f.x, f.y, radiusImg);
+          if (self && self.secondScore !== null && self.secondScore >= self.score - SLIP_AMBIGUITY_MARGIN) {
+            skippedRepeating++;
+            continue;
+          }
+        }
+        out.push({ x0: f.x, y0: f.y, tracker, tpl0, dx: 0, dy: 0, lost: false });
       } catch {
         // A flat pattern: nothing to follow at this point.
       }
@@ -1143,15 +1268,19 @@ export function measureSlip(
     }
     return out;
   };
-  const patch = follow(f0.composite, inner);
-  const ring = reference === "track" ? [] : follow(f0.plate, outer);
+  const patch = follow(f0.composite, inner, reference === "track");
+  const ring = reference === "track" ? [] : follow(f0.plate, outer, false);
   const result: SlipResult = { ...base, patch_features: patch.length, ring_features: ring.length };
-  if (patch.length < 3) {
+  // Against the track two features are enough (a frame is measured from two); the ring's fit needs three.
+  if (patch.length < (reference === "track" ? 2 : 3)) {
+    if (reference === "track" && skippedRepeating > 0) {
+      return { ...result, search_radius_px: r2(radiusImg / o.scale), reason: `the texture inside the patch repeats (${skippedRepeating} candidate features each had a second match nearly as good within ${r2(radiusImg / o.scale)}px of where they sit), and nothing in it occurs once, so slip can't be measured; add something that occurs once (a mark, a logo, a title) or judge it by eye. It is not 0` };
+    }
     return { ...result, reason: "the patch has no texture to follow (a flat or nearly flat fill, or a region too small for a pattern), so slip can't be measured; it is not 0" };
   }
   if (reference === "track") {
     if (!frames.every((f) => f.motion)) return { ...result, reason: "slip against the track needs the region's track at every measured frame (region_track), and it has none there" };
-    return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize, "track");
+    return slipAgainstTrack(frames, patch, result, { scale: o.scale, patchSize: o.patchSize, radiusImg, skippedRepeating });
   }
   if (ring.length < 3) return { ...result, reason: "the ring around the patch has no texture to follow, so slip can't be measured" };
   if (frames.every((f) => f.motion)) return slipAlongTrack(frames, patch, ring, result, o.scale, o.patchSize);
@@ -1238,6 +1367,15 @@ export function slipSummary(ok: boolean, reference: "ring" | "track", maxPx: num
   return ok
     ? `The patch stays on the plate (largest slip ${maxPx}px, limit ${limitPx}px, measured against the plate around the patch).`
     : `The patch swims against the plate by up to ${maxPx}px at ${worstTime}s (limit ${limitPx}px, measured against the plate around the patch).`;
+}
+
+/** What to add to the slip sentence: a slip beyond the search window, and frames where the insert's picture was not found. */
+function slipExtra(slip: SlipResult): string {
+  const parts: string[] = [];
+  const far = slip.series.filter((r) => r.at_least).length;
+  if (far > 0) parts.push(`${far} frame${far === 1 ? "" : "s"} read the largest slip the search reaches (${slip.search_radius_px}px) or more: the picture is further off the track than that`);
+  if ((slip.unmatched_frames ?? 0) > 0) parts.push(`${slip.unmatched_frames} frame${slip.unmatched_frames === 1 ? "" : "s"} did not match the first frame's pattern where the track puts it (within ${slip.search_radius_px}px), so slip there is unmeasured: further off the track, or a picture that changes`);
+  return parts.length > 0 ? ` ${parts.join("; ")}.` : "";
 }
 
 export type Verdict = "ok" | "warn" | "fail" | "not_measurable";
@@ -1511,12 +1649,18 @@ export function judgePatch(frames: FrameMetrics[], slip: SlipResult | null, o: {
       let verdict: Verdict = "ok";
       if (slip.max_slip_px > t.slip_px * 2) verdict = "fail";
       else if (slip.max_slip_px > t.slip_px) verdict = "warn";
-      for (const r of slip.series) if (r.slip_px !== null) note(r.time, r.slip_px / t.slip_px, `slip ${r.slip_px}px`);
+      const unmatched = slip.unmatched_frames ?? 0;
+      // Frames where the picture was not found where the track puts it are never a pass: below the share that gives the check up they warn.
+      if (verdict === "ok" && slip.too_few_measured) {
+        checks.push(none("slip", `${slip.reason ?? "Too many frames could not be measured"}, so slip is not verified for the range (the ${slip.series.filter((r) => r.slip_px !== null).length} measured frames read up to ${slip.max_slip_px}px)`));
+      } else {
+      if (verdict === "ok" && unmatched > 0) verdict = "warn";
+      for (const r of slip.series) if (r.slip_px !== null) note(r.time, r.slip_px / t.slip_px, `slip ${r.slip_px}px${r.at_least ? " or more" : ""}`);
       const worst = slip.series.filter((r) => r.slip_px !== null).reduce((a, b) => ((b.slip_px as number) > (a.slip_px as number) ? b : a));
       checks.push({
         check: "slip",
         verdict,
-        summary: slipSummary(verdict === "ok", slip.reference ?? "ring", slip.max_slip_px, worst.time, t.slip_px),
+        summary: slipSummary(verdict === "ok", slip.reference ?? "ring", slip.max_slip_px, worst.time, t.slip_px) + slipExtra(slip),
         numbers: {
           max_slip_px: slip.max_slip_px,
           limit_px: t.slip_px,
@@ -1526,10 +1670,13 @@ export function judgePatch(frames: FrameMetrics[], slip: SlipResult | null, o: {
           reference: slip.reference ?? "ring",
           // Every measured sample, [time, slip px], so a run says where the slip came from.
           samples: slip.series.filter((r) => r.slip_px !== null).map((r) => [r.time, r.slip_px as number]),
+          ...(slip.search_radius_px !== undefined ? { search_radius_px: slip.search_radius_px, unmatched_frames: unmatched, repeating_frames: slip.repeating_frames ?? 0 } : {}),
+          ...(slip.series.some((r) => r.at_least) ? { at_least_times: slip.series.filter((r) => r.at_least).map((r) => r.time) } : {}),
         },
         worst_times: [worst.time],
         fixes: verdict === "ok" ? [] : [{ tool: "ae_track_multi", why: "Track the patch with more points (or a planar track) so it holds to the plate." }],
       });
+      }
     }
   }
 
@@ -2282,7 +2429,7 @@ async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
         }
         try {
           await yieldLoop();
-          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale, reference: args.slip_reference === "track" ? "track" : "ring" });
+          slip = measureSlip(slipFrames, slipPoly0, { patchSize: PATCH_SIZE, searchPx: 16, searchCompPx: slipSearchCompPx(comp.height), features: 8, scale: imgScale, gapPx: (args.ring_gap_px + halfFeather) * imgScale, ringPx: args.ring_px * imgScale, reference: args.slip_reference === "track" ? "track" : "ring" });
           await yieldLoop();
         } catch (err) {
           slip = { status: "not_measurable", reason: `slip failed: ${errMessage(err)}`, patch_features: 0, ring_features: 0, start_time: null, series: [], max_slip_px: null };
@@ -2399,6 +2546,7 @@ async function finishPatchCheck(args: AePatchCheckArgs, run: DoneRun<PatchBody>,
     "Slip follows textured features inside the patch (on the composite) and in the ring (on the plate) from the first sampled frame; it needs texture in both and frames not too far apart. A flat fill is reported as not measurable, never as 0.",
     "Pops and flicker between samples that are not neighbouring frames can't be told from drift: pops are only called between samples at most 3 frames apart, longer jumps are listed as steps, and when no two samples are that close pops are reported not_measurable (never ok). Sample closer frames (every_n 1, or consecutive times) around a suspect stretch. Flicker, pops and drift are judged on luma and on each of R, G and B (patch minus ring), the worst one counts.",
     "Slip is the patch's features against where a similarity fitted to the ring's features puts them (a plain shift with fewer than 4 ring features), so a zoom or turn of the shot is not counted as swimming; a patch that moves differently from the plate on purpose (parallax, a different depth) will read as slip.",
+    "Slip against the track (slip_reference \"track\", used for a screen insert) looks for each feature of the patch in a small window centred on where the track puts it, so a look-alike one period away is never read as a slip; a texture that repeats inside that window with nothing in it that occurs once is not measurable, and a picture not found there reads as at least the window's size or as unmatched.",
     "The thresholds are first guesses (see `thresholds`) and are options: tune them after looking at a few shots you know.",
     "Not measured: real-time looped playback. Loop-play the region once for a final look.",
     ...body.notes,
