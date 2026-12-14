@@ -49,11 +49,12 @@ Claude Code, Claude Desktop, Cursor and Codex go through a small relay that need
 
 ## Status
 
-**v0.11.0, released 2026-12-14** (signed ZXP on the [v0.11.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.11.0)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
+**v0.12.0, 2026-12-14** (signed ZXP on the [v0.12.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.12.0)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
 
-- **199 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,055 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **199 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,094 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **New in 0.12.0:** a second After Effects on the same computer takes the next free port by default (`"next_free_port": false` turns it off), and Claude Code is registered through the relay so each chat reaches the right one. [Notes](docs/releases/0.12.0.md).
 - **New in 0.11.0:** hidden After Effects behind one MCP for agent jobs ([fleet](#several-hidden-after-effects-fleet), Windows only), aerender on Windows with any number of CEP extensions, no false "Connected" in a second After Effects, and an off-by-default `next_free_port` setting. [Notes](docs/releases/0.11.0.md).
-- **Live-tested** on its final code on Windows in After Effects 26.3 (623 of 623 checks) and on macOS in 26.0 (622 of 622).
+- **Live-tested** for 0.11.0, on its final code: on Windows in After Effects 26.3 (623 of 623 checks) and on macOS in 26.0 (622 of 622). 0.12.0 has not had its live run yet.
 
 Earlier releases and what each was tested on: [docs/RELEASES.md](docs/RELEASES.md). Known issues: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 

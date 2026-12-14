@@ -4,6 +4,7 @@ What each release added and what it was tested on. The full notes are on each [G
 
 ## What each release added
 
+- **0.12.0** (2026-12-14): a second After Effects on the same computer takes the next free port by default (`"next_free_port": false` turns it off), and Claude Code is registered through the relay so each chat reaches the right one; `qa/ci-live.mjs` reads the log of the service it talks to. Notes: [releases/0.12.0.md](releases/0.12.0.md).
 - **0.11.0** (2026-12-14): hidden After Effects behind one MCP for agent jobs, Windows only (`ae_fleet`, see [FLEET.md](FLEET.md)); aerender on Windows starts with any number of CEP extensions; the panel no longer shows a false "Connected" in a second After Effects, and names the open project; and an off-by-default `next_free_port` setting. Notes: [releases/0.11.0.md](releases/0.11.0.md).
 - **0.10.1** (2026-12-09): After Effects 2027 on macOS reads popups again (the main window was taken for one). Notes: [releases/0.10.1.md](releases/0.10.1.md).
 - **0.10.0** (2026-12-07): planar tracking and object removal on real footage, automatic roto with SAM 2.1 (`ae_segment`, run on this machine), objects picked by name in Cryptomatte passes, custom effects that hold a rig's controls (`ae_rig_effect`), and everything the MCP writes for a project in one `Chroma/MCP` folder. Notes: [releases/0.10.0.md](releases/0.10.0.md).
