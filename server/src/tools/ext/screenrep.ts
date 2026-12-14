@@ -3455,6 +3455,31 @@ export function cornersNotVerifiedRefusal(o: { measure: PlateMeasure | null; cor
   };
 }
 
+/** One plain line in the panel log when a refusal waits for the user to seat a screen draft. */
+function logDraftNeed(ctx: ToolContext, result: Record<string, unknown>): void {
+  if (result.code === "corners_not_verified" || result.code === "ask_first_draft") ctx.log?.("info", "Screen draft needed: the corners cannot be taken from the picture alone. A draft rectangle is to be seated on the screen.");
+}
+
+/** "Ask first" is on and the corners are the model's own choice: nothing is written until the user seats a draft or says they are fine. */
+export function askFirstDraftRefusal(o: { corners: Vec2[]; refTime?: number; compId: number; plate?: unknown }): Record<string, unknown> {
+  const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
+  return {
+    ok: false,
+    code: "ask_first_draft",
+    error: "ask_first_draft",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: "Ask first is on, so ae_screen_replace does not write from corners the assistant chose itself, even when they check out. Nothing was written. The user seats the corners on a draft rectangle (or says these corners are fine).",
+    report_to_user: "Before I replace the screen I put a rectangle with four nulls on the frame at the corners I found: please drag the four nulls onto the screen's corners (the edge between UL and UR is the top of the picture) and tell me when it sits, or tell me these corners are fine.",
+    next_steps: [
+      `Make the draft at these corners: ae_screen_draft (action create, comp_id ${o.compId}, ${o.plate ? `layer ${JSON.stringify(o.plate)}` : "layer: the plate"}, corners ${JSON.stringify(rounded)}${o.refTime !== undefined ? `, time ${r2(o.refTime)}` : ""}). Tell the user the report_to_user sentence and wait until they say it sits.`,
+      "Then ae_screen_draft read, track the screen again from that frame with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace again with corners_from_draft: true.",
+      "Or, if the user says the corners are fine as they are, call again with user_instruction set to their words.",
+    ],
+  };
+}
+
 /** The corners are a draft the user seated, but the track was made from other corners (its reference frame is another): nothing is written. */
 export function trackFromOtherCornersRefusal(o: { storedRef: number; refTime: number; corners: Vec2[]; compId: number }): Record<string, unknown> {
   const rounded = o.corners.map((p) => [r2(p[0]), r2(p[1])]);
@@ -3541,11 +3566,16 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
   const fromDraft = args.corners_from_draft === true;
   let draftWarnings: string[] = [];
   let draftLayers: Record<string, { id: number; name: string }> = {};
+  let fitResult: Record<string, unknown> | null = null;
 
   // A flag that lets a weaker picture through is the user's to give: refused before anything is read or written.
   const loose = args as unknown as Record<string, unknown>;
   const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_unverified_corners") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
   if (needsUser) return needsUser;
+  // Ask first (the setting): the model does not write from corners it chose itself; the user seats a draft, or says the corners are fine.
+  if (ctx.settings?.get().plan.ask_first === true && !fromDraft && !(typeof args.user_instruction === "string" && args.user_instruction.trim().length > 0)) {
+    return askFirstDraftRefusal({ corners, refTime: args.ref_time, compId: args.comp_id, plate: args.plate });
+  }
   // The checks of the picture that are made before the write (the track, the corners), and what the user accepted.
   const pictureChecks: PictureCheck[] = [];
   const acceptedChecks: string[] = [];
@@ -3661,6 +3691,19 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     const srcW = item.width * (item.pixel_aspect > 0 ? item.pixel_aspect : 1);
     if (Math.abs(item.pixel_aspect - 1) > 1e-6) notes.push(`"${item.name}" has non-square pixels (${r3(item.pixel_aspect)}); its width was scaled by that for the fit.`);
     const insertSize = insertCompSize({ width: srcW, height: item.height }, aspect, args.fit);
+    // An insert of another shape than the screen (a landscape picture into a portrait screen): say how it was fitted.
+    const ia = srcW / item.height;
+    const mismatch = Math.max(ia / aspect, aspect / ia);
+    if (mismatch > 1.15) {
+      const kept = Math.round(100 / mismatch);
+      const shape = (a: number) => (a > 1.05 ? "landscape" : a < 0.95 ? "portrait" : "square");
+      fitResult = { mode: args.fit, insert_aspect: r3(ia), screen_aspect: r3(aspect), shown_share_pct: kept };
+      notes.push(
+        args.fit === "fill"
+          ? `The insert is ${shape(ia)} (${r3(ia)}:1) and the screen is ${shape(aspect)} (${r3(aspect)}:1). With fit "fill" (the default) the insert covers the whole screen and only about ${kept}% of its picture is shown: the rest is cropped at its ${ia > aspect ? "sides" : "top and bottom"}. Pass fit "fit" to show all of it with empty bars.`
+          : `The insert is ${shape(ia)} (${r3(ia)}:1) and the screen is ${shape(aspect)} (${r3(aspect)}:1). With fit "fit" all of the insert is shown and about ${100 - kept}% of the screen is left empty (bars). Pass fit "fill" to cover the screen and crop the picture.`
+      );
+    }
 
     // Measuring: renders of the plate before the write.
     const sheet = args.contact_sheet ? pickSheetFrames({ ...based, frames: okFrames }, corners, refTime) : [];
@@ -4108,7 +4151,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     applied: true,
     comp_id: args.comp_id,
     ref_time: r4(refTime),
-    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit },
+    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit, ...(fitResult ? { fit_result: fitResult } : {}) },
     ...(plan.shape ? { shape: plan.shape } : {}),
     aspect: { used: r3(prep.aspect), estimated: r3(prep.est.aspect), range: [r3(prep.est.range[0]), r3(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
     pin: w.pin,
@@ -4242,9 +4285,13 @@ export const screenrepTools: ToolDefinition<any>[] = [
       const state: ReplaceState = {};
       try {
         const done = await screenReplace(ctx, args, state);
+        logDraftNeed(ctx, done);
         return withCornersProof(done, state.proofPath);
       } catch (err) {
-        if (err instanceof ResultRefusal) return withCornersProof(err.result, state.proofPath);
+        if (err instanceof ResultRefusal) {
+          logDraftNeed(ctx, err.result);
+          return withCornersProof(err.result, state.proofPath);
+        }
         if (err instanceof DraftError) return withCornersProof(draftErrorResult(err), state.proofPath);
         if (err instanceof PlanarError) return withCornersProof(replaceFailure(err), state.proofPath);
         throw err;

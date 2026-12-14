@@ -174,7 +174,8 @@ async function proofOf(ctx: ToolContext, opId: string, comp: { id: number; width
 
 // ---------- create ----------
 
-const SEATING = "Drag the four nulls (orange, named Screen draft UL, UR, LR, LL) onto the screen's corners, at a frame where the picture is sharp, and tell me when it sits.";
+const SEATING =
+  "Drag the four nulls (orange, named Screen draft UL, UR, LR, LL) onto the screen's corners, at a frame where the picture is sharp, and tell me when it sits. The edge between UL and UR (the thick white one) is the TOP of the picture: UL is its top left, UR its top right, LR its bottom right, LL its bottom left, whichever way the screen is turned.";
 
 async function draftCreate(ctx: ToolContext, args: AeScreenDraftArgs): Promise<Record<string, unknown>> {
   const opId = ctx.bridge.newOpId();
@@ -291,6 +292,7 @@ async function draftCreate(ctx: ToolContext, args: AeScreenDraftArgs): Promise<R
     receipt: written.receipt,
     ...(written.user_changed ? { user_changed: written.user_changed } : {}),
   };
+  ctx.log?.("info", "Screen draft made: seat the four nulls on the screen's corners, then tell the assistant it sits.");
   const part = proofImagePart(proofPath);
   return attachImages(result, part ? [part] : []);
 }
@@ -397,7 +399,7 @@ export const screendraftTools: ToolDefinition<any>[] = [
   {
     name: TOOL,
     description:
-      "A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen), and when the user says a screen, sign or patch \"is not sitting right\": do NOT guess new corners, make the draft, let the user seat it, and take the corners from it. " +
+      "A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen) or with ask_first_draft (the Ask first setting is on), and whenever the user, in ANY wording or language, is unhappy with where a replaced screen, sign or patch sits (it slides, floats, is offset, is at the wrong angle, \"is not right\" said about its position; \"that didn't work\", \"olmamış\", \"kaymış\", \"oturmamış\"): do NOT guess new corners, make the draft at the current corners, let the user seat it, and take the corners from it. When the remark does not say whether the position or the look (colour, brightness, blur, grain) is wrong, make the draft anyway (it costs the user nothing to leave it alone) and ask one short question at the same time; if read then says all four nulls are unmoved, treat it as a look problem. The draft takes any convex quad: portrait, landscape, turned by any angle, in perspective, in a comp of any shape. Orientation is carried by the corner names: UL to UR is the TOP edge of the inserted picture (the outline marks it with a thick white segment); nulls seated anticlockwise would mirror the picture, and read refuses that (draft_mirrored). " +
       "create: five guide layers at the top of the comp in one undo group (they never render, are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track's corners). `follow_track` keys the nulls over a stored track's range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen's corners at a frame where the picture is sharp and to say when it sits. " +
       "read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. " +
       "remove: deletes the draft's five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. " +

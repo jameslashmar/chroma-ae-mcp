@@ -53,9 +53,18 @@ describe("screendraftCreate", () => {
     expect(path.expression).toContain("createPath(p, [], [], true)");
     expect(path.expression).toContain("fromComp(L.toComp(L.anchorPoint))");
     for (const role of ROLES) expect(path.expression).toContain(`"Screen draft ${role}"`);
+    // The top edge (UL to UR) is marked by a second, thicker, white segment: orientation is the corner names.
+    const top = contents.property(2);
+    expect(top.name).toBe("Top edge (UL to UR)");
+    const topPath = top.property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
+    expect(topPath.value.closed).toBe(false);
+    expect(topPath.expression).toContain("createPath(p, [], [], false)");
+    expect(topPath.expression).toContain('"Screen draft UL", "Screen draft UR"');
+    const widths = [group, top].map((g: any) => g.property("ADBE Vectors Group").property(2).property("ADBE Vector Stroke Width").value);
+    expect(widths[1]).toBe(widths[0] * 3);
   });
 
-  it("opens and closes its own undo group, and no chained ternary or ES6 is in the file", () => {
+  it("opens and closes its own undo group", () => {
     const { comp, A, undo } = scene();
     const before = { begun: undo.begun, ended: undo.ended };
     A.screendraftCreate({ comp_id: comp.id, corners: CORNERS, time: 0, expect: GUARD });

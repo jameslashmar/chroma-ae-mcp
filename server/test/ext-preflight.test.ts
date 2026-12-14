@@ -200,7 +200,7 @@ function world(opts: { project?: ProjectInfo; comps: CompSpec[]; footage?: Foota
 
 const codes = (r: { findings: Finding[] }) => r.findings.map((f) => f.code);
 const find = (r: { findings: Finding[] }, code: string) => r.findings.filter((f) => f.code === code);
-const PREFLIGHT_HOSTS = new Set(["status", "preflightProject", "preflightItems", "preflightLayers", "layerBoundsAt"]);
+const PREFLIGHT_HOSTS = new Set(["status", "preflightProject", "preflightItems", "preflightLayers", "layerBoundsAt", "screendraftScan"]);
 
 // ---------- schemas ----------
 
@@ -530,7 +530,7 @@ describe("ae_preflight paging", () => {
     const full = (await tool.handler(AePreflightSchema.parse({ naming: { allow_default_names: true } }), whole.ctx)) as any;
     expect(full.complete).toBe(true);
     // project + 2 item pages (161 items, 150 each) + 3 layer pages (65 layers, 30 each).
-    expect(whole.calls.map((c) => c.fn)).toEqual(["preflightProject", "preflightItems", "preflightItems", "preflightLayers", "preflightLayers", "preflightLayers"]);
+    expect(whole.calls.map((c) => c.fn)).toEqual(["preflightProject", "preflightItems", "preflightItems", "preflightLayers", "preflightLayers", "preflightLayers", "screendraftScan"]);
 
     const paged = fakeAe(big());
     const first = (await tool.handler(AePreflightSchema.parse({ naming: { allow_default_names: true }, max_slices: 2 }), paged.ctx)) as any;

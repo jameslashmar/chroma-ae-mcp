@@ -80,7 +80,7 @@ export interface HostDraftRead {
 
 /** An error of the draft that a tool turns into a refusal with this code. */
 export class DraftError extends Error {
-  constructor(readonly code: "no_draft" | "draft_incomplete" | "corners_not_a_quad", message: string, readonly extra: Record<string, unknown> = {}) {
+  constructor(readonly code: "no_draft" | "draft_incomplete" | "corners_not_a_quad" | "draft_mirrored", message: string, readonly extra: Record<string, unknown> = {}) {
     super(message);
     this.name = "DraftError";
   }
@@ -178,6 +178,16 @@ export function draftState(read: HostDraftRead, time: number): DraftState {
       "corners_not_a_quad",
       `The four nulls do not make a convex four-sided shape of sensible size at ${r2(time)} s (${q.ok ? `it covers ${r2(area)} px^2` : q.reason}). Ask the user to drag them onto the screen's corners in the order UL, UR, LR, LL, then read again.`,
       { corners: corners.map((p) => [r2(p[0]), r2(p[1])]), time: r4(time) }
+    );
+  }
+  // UL to UR to LR to LL runs clockwise on screen (y down: a positive area) for a picture that is not mirrored, whatever the
+  // angle, the aspect or the perspective. Anticlockwise would put the insert in mirrored: that needs the user's word.
+  const signed = corners.reduce((s, p, i) => s + (p[0] * corners[(i + 1) % 4][1] - corners[(i + 1) % 4][0] * p[1]), 0);
+  if (signed < 0) {
+    throw new DraftError(
+      "draft_mirrored",
+      `The four nulls run anticlockwise on screen at ${r2(time)} s (UL to UR to LR to LL), so the inserted picture would come out MIRRORED. The edge between UL and UR is the top of the picture. Ask the user to seat the nulls so that UL is the picture's top left, UR its top right, LR its bottom right and LL its bottom left; only if they really want a mirrored picture, call ae_screen_replace with the corners given in that order (corners, not corners_from_draft).`,
+      { corners: corners.map((p) => [r2(p[0]), r2(p[1])]), time: r4(time), mirrored: true }
     );
   }
   const exp = expectedCorners(read, time);

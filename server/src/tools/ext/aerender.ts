@@ -23,6 +23,7 @@ import { preflightRefusal, runPreflightGate, type GateSummary } from "./prefligh
 import { blockCode, finishSequenceCheck, liveDirsFromJobs, prepareSequenceCheck, sequenceStepFrom, SequenceCheckSchema, type PreparedSequenceCheck, type SequenceStepResult } from "./seqcheck.js";
 import { seqscanDeps } from "../../seqscan.js";
 import { resourceWarningsForRender } from "../../system-resources.js";
+import { draftRenderCheck } from "./screendraft-render.js";
 import { renderGate } from "../../render-gate.js";
 import { clampWaitSeconds, waitForChange } from "../../wait-for-change.js";
 
@@ -2780,6 +2781,12 @@ export function createAerenderTools(
         const labelOf = args.whole_queue === true ? "whole queue" : args.rq_index !== undefined ? `rq ${args.rq_index}` : compName;
         // Before the lease: the probe takes about a second and must not hold the queue.
         const resourceWarnings = await resourceWarningsForRender();
+        // A screen draft (ae_screen_draft) in the comp or one nested in it: refused when a queue item's render settings include guide layers.
+        const draftCheck = await draftRenderCheck(ctx, "ae_aerender_start", {
+          ...(fromQueue ? { queue: true, ...(args.rq_index !== undefined ? { queue_indexes: [args.rq_index] } : {}) } : { comp_names: [compName] }),
+        });
+        if (draftCheck.refuse) return { ok: false, started: false, error: "screen_draft_in_render", message: draftCheck.refuse };
+        if (draftCheck.note) resourceWarnings.push(draftCheck.note);
 
         try {
           const ran = await ctx.queue.run(

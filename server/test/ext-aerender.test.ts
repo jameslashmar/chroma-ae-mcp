@@ -646,8 +646,8 @@ describe("w5render: ae_aerender_start from the Render Queue, through a fake brid
     const t = setup();
     const out = (await t.start.handler(AeAerenderStartSchema.parse({ expect: expectArg, rq_index: 1, item_comp_id: 5 }), t.ctx)) as Record<string, any>;
     // preflightItems: the pre-render sequence check lists the footage once (sequence_check defaults to warn).
-    expect(t.calls.map((c) => c.fn)).toEqual(["status", "rqeditRead", "preflightItems"]);
-    expect(t.calls[1].script).toContain('"item_indexes":[1]');
+    expect(t.calls.map((c) => c.fn)).toEqual(["screendraftScan", "status", "rqeditRead", "preflightItems"]);
+    expect(t.calls[2].script).toContain('"item_indexes":[1]');
     expect(t.spawned()!.args).toEqual(["-project", "C:\\Projects\\Demo.aep", "-rqindex", "1"]);
     expect(out).toMatchObject({
       ok: true,
@@ -839,7 +839,7 @@ describe("w5render: ae_aerender_start from the Render Queue, through a fake brid
   it("refuses with a reason and spawns nothing: dirty, wrong comp, not queued, no item, nothing queued", async () => {
     const dirty = setup({ dirty: true });
     await expect(dirty.start.handler(AeAerenderStartSchema.parse({ expect: expectArg, rq_index: 1, item_comp_id: 5 }), dirty.ctx)).rejects.toThrow(/ae_save/);
-    expect(dirty.calls.map((c) => c.fn)).toEqual(["status"]);
+    expect(dirty.calls.map((c) => c.fn)).toEqual(["screendraftScan", "status"]);
     expect(dirty.spawned()).toBeNull();
 
     const refuse = async (args: object, items?: RqItemRead[]) => {
@@ -866,6 +866,6 @@ describe("w5render: ae_aerender_start from the Render Queue, through a fake brid
   it("keeps refusing an unsaved or other project for a queue source", async () => {
     const t = setup({ project: "C:/work/other.aep" });
     await expect(t.start.handler(AeAerenderStartSchema.parse({ expect: expectArg, rq_index: 1, item_comp_id: 5 }), t.ctx)).rejects.toMatchObject({ kind: "guard" });
-    expect(t.calls.map((c) => c.fn)).toEqual(["status"]);
+    expect(t.calls.map((c) => c.fn)).toEqual(["screendraftScan", "status"]);
   });
 });

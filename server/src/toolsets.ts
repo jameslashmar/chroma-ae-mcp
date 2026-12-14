@@ -538,6 +538,7 @@ export function coreInstructions(): string {
     "A result can carry `popups`: what After Effects' popups said and what was pressed (or that one waits for the user). Tell the user in a line, and follow its `next`.",
     "For a time range use ae_contact_sheet or ae_motion_review, not many ae_snapshot_frame calls.",
     "If a result says `not_verified`, `picture_check_failed` or `needs_fix`, tell the user and stop. Do not paper it over with ae_run_jsx.",
+    "Whenever the user, in any words or language (\"it slides\", \"that didn't work\", \"olmamış\", \"kaymış\"), is unhappy with where a replaced screen, sign or patch sits, never guess new corners: ae_screen_draft create at the current corners, the user seats it, take the corners from it. If it may be the look instead, ask which while the draft is up.",
     "Tools shown in this list can be called directly. Every tool that changes the project takes `expect` (project_path, optional comp_id); copy project_path from ae_status. Give each write a unique `idempotency_key`: a resend with it returns the first answer, not a second write.",
     "",
     "Tool groups:",

@@ -3647,3 +3647,102 @@ describe("ae_screen_replace and ae_screen_corners with corners_from_draft", () =
     expect(out.next_steps[0]).toMatch(/ae_screen_draft \(action create, comp_id 1, layer: the plate, corners/);
   });
 });
+
+describe("the draft with portrait, rotated and mirrored quads", () => {
+  const rot = (pts: Vec2[], deg: number, about: Vec2): Vec2[] => {
+    const a = (deg * Math.PI) / 180;
+    return pts.map((p) => [about[0] + (p[0] - about[0]) * Math.cos(a) - (p[1] - about[1]) * Math.sin(a), about[1] + (p[0] - about[0]) * Math.sin(a) + (p[1] - about[1]) * Math.cos(a)] as Vec2);
+  };
+  const read = (draft: DraftSim, comp: Record<string, unknown> = {}) =>
+    tool("ae_screen_draft").handler(tool("ae_screen_draft").schema.parse({ action: "read", comp_id: 1 }), fakeAeBase({ follow: false, draft, comp }).ctx).then((o) => o as Out);
+
+  it("reads portrait, rotated and perspective quads in a 1080 x 1920 comp, and landscape ones too", async () => {
+    const comp = { width: 1080, height: 1920 };
+    const portrait: Vec2[] = [[300, 500], [700, 500], [700, 1400], [300, 1400]];
+    const shapes: Vec2[][] = [portrait, [[200, 400], [900, 400], [900, 800], [200, 800]], rot(portrait, 37, [500, 950]), rot(portrait, 90, [500, 950]), rot(portrait, 180, [500, 950]), [[300, 500], [760, 560], [700, 1500], [250, 1300]]];
+    for (const q of shapes) {
+      const d = new DraftSim({ corners: portrait.map((p) => [p[0] + 9, p[1]] as Vec2) });
+      d.seat(q);
+      const out = await read(d, comp);
+      expect(out.ok, JSON.stringify(q)).toBe(true);
+      out.corners.forEach((p: Vec2, k: number) => expect(dist(p, q[k])).toBeLessThan(0.01));
+    }
+  });
+
+  it("a mirrored seating (anticlockwise on screen) is said plainly, not accepted and not reordered", async () => {
+    const d = new DraftSim({ corners: SCREEN });
+    d.seat([SCREEN[1], SCREEN[0], SCREEN[3], SCREEN[2]]);
+    const out = await read(d);
+    expect(out).toMatchObject({ ok: false, code: "draft_mirrored", outcome: "not_applied", mirrored: true });
+    expect(out.message).toMatch(/MIRRORED/);
+    expect(out.message).toMatch(/UL and UR is the top of the picture/);
+    // The same through ae_screen_replace with corners_from_draft: refused, nothing written.
+    saveTrack(trackOf([0, 1, 2].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_mirror" }));
+    const ae = fakeAeBase({ draft: d, picture: () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 }) });
+    const r = (await tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse({ comp_id: 1, track: { track_id: "trk_mirror" }, corners_from_draft: true, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, match_look: false, contact_sheet: false }), ae.ctx)) as Out;
+    expect(r).toMatchObject({ ok: false, code: "draft_mirrored" });
+    expect(ae.fns()).not.toContain("screenrepApply");
+  });
+
+  it("create's report names the top edge", async () => {
+    const ae = fakeAeBase({ follow: false, draft: new DraftSim() });
+    const out = (await tool("ae_screen_draft").handler(tool("ae_screen_draft").schema.parse({ action: "create", comp_id: 1, corners: SCREEN, expect: expectArg }), ae.ctx)) as Out;
+    expect(out.report_to_user).toMatch(/The edge between UL and UR .* is the TOP of the picture/);
+  });
+
+  it("says how a landscape picture is fitted into a portrait screen: the default fill crops it, fit shows it with bars", async () => {
+    saveTrack(trackOf([0, 1, 2].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_portrait" }));
+    const portrait: Vec2[] = [[100, 20], [160, 20], [160, 180], [100, 180]];
+    const call = (extra: Record<string, unknown>) =>
+      tool("ae_screen_replace")
+        .handler(AeScreenReplaceSchema.parse({ comp_id: 1, track: { track_id: "trk_portrait" }, corners: portrait, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, match_look: false, contact_sheet: false, allow_unverified_corners: true, user_instruction: ACCEPT, ...extra }), fakeAeBase({ picture: () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 }) }).ctx)
+        .then((o) => o as Out);
+    const fill = await call({});
+    expect(fill.ok).toBe(true);
+    expect(fill.insert.fit_result).toMatchObject({ mode: "fill" });
+    expect(fill.insert.fit_result.shown_share_pct).toBeLessThan(40);
+    expect(fill.notes.join(" ")).toMatch(/landscape .* the screen is portrait .* fit "fill" .* cropped at its sides/);
+    const fit = await call({ fit: "fit" });
+    expect(fit.notes.join(" ")).toMatch(/fit "fit" all of the insert is shown/);
+  });
+});
+
+describe("Ask first", () => {
+  const settings = (on: boolean) => ({ get: () => ({ plan: { ask_first: on } }) }) as any;
+  const run = (args: Record<string, unknown>, ask: boolean, opts: AeOpts = {}) => {
+    const ae = fakeAeBase({ follow: true, ...opts });
+    ae.ctx.settings = settings(ask);
+    const logs: string[] = [];
+    ae.ctx.log = (_l: string, m: string) => logs.push(m);
+    return tool("ae_screen_replace").handler(AeScreenReplaceSchema.parse({ comp_id: 1, track: { track_id: "trk_ask" }, ref_time: 0, insert: { item_id: 55 }, expect: expectArg, match_look: false, contact_sheet: false, ...args }), ae.ctx).then((o) => ({ out: o as Out, ae, logs }));
+  };
+  const lit = () => scene(W, H, SCREEN, { sigma: 0.7, outside: 36, inside: content });
+  beforeAll(() => {
+    saveTrack(trackOf([0, 1, 2, 3, 4, 5].map((k) => ({ t: k / 10, H: rotH(0, 1, k * 4, k) })), { track_id: "trk_ask" }));
+  });
+
+  it("on: corners the model chose are not written even when the check would pass; the refusal says how to make the draft, and the log shows it", async () => {
+    const { out, ae, logs } = await run({ corners: SCREEN }, true, { picture: lit });
+    expect(out).toMatchObject({ ok: false, code: "ask_first_draft", outcome: "not_applied", applied: false, needs_user: true });
+    expect(out.next_steps.join(" ")).toMatch(/ae_screen_draft \(action create, comp_id 1/);
+    expect(out.next_steps.join(" ")).toMatch(/corners_from_draft: true/);
+    expect(out.next_steps.join(" ")).toMatch(/user_instruction set to their words/);
+    expect(ae.calls).toEqual([]);
+    expect(logs.join(" ")).toMatch(/Screen draft needed/);
+  });
+
+  it("on: corners from the draft pass, and so do corners the user said are fine", async () => {
+    const draft = new DraftSim({ corners: SCREEN });
+    draft.seat(SCREEN);
+    const fromDraft = await run({ corners_from_draft: true }, true, { draft, picture: () => scene(W, H, SCREEN, { outside: 110, inside: () => 110 }) });
+    expect(fromDraft.out.ok).toBe(true);
+    const said = await run({ corners: SCREEN, user_instruction: "They are fine" }, true, { picture: lit, follow: false });
+    expect(said.out.code).not.toBe("ask_first_draft");
+  });
+
+  it("off: the behaviour is as before: right corners are written", async () => {
+    const { out } = await run({ corners: SCREEN }, false, { picture: lit, follow: true });
+    expect(out.code).not.toBe("ask_first_draft");
+    expect(out.applied).toBe(true);
+  });
+});

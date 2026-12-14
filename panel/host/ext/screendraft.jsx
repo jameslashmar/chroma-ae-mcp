@@ -39,6 +39,7 @@
   var NAMES = { UL: "Screen draft UL", UR: "Screen draft UR", LR: "Screen draft LR", LL: "Screen draft LL", outline: "Screen draft outline" };
   var LABEL_COLOUR = 11;
   var STROKE_COLOUR = [1, 0.45, 0, 1];
+  var TOP_COLOUR = [1, 1, 1, 1];
   var MAX_KEYS = 3000;
 
   function fail(kind, message, extra) {
@@ -173,6 +174,19 @@
     );
   }
 
+  // The same as the outline's, for the two points UL and UR only (an open path).
+  function topExpression() {
+    return (
+      "var n = [\"" + NAMES.UL + "\", \"" + NAMES.UR + "\"];\n" +
+      "var p = [];\n" +
+      "for (var i = 0; i < 2; i++) {\n" +
+      "  var L = thisComp.layer(n[i]);\n" +
+      "  p.push(fromComp(L.toComp(L.anchorPoint)));\n" +
+      "}\n" +
+      "createPath(p, [], [], false);"
+    );
+  }
+
   function clearKeys(prop) {
     var k = prop.numKeys;
     while (k >= 1) {
@@ -230,6 +244,22 @@
     stroke.property("ADBE Vector Stroke Color").setValue(STROKE_COLOUR);
     stroke.property("ADBE Vector Stroke Width").setValue(strokeWidth);
     // No fill: a stroked closed path only. The shape starts as the quad itself; the expression keeps it on the nulls.
+    // The TOP edge of the inserted picture is UL to UR: a second, thicker, white segment along it, so the rectangle cannot be
+    // seated sideways by accident (portrait, rotated or mirrored screens included: orientation is the corner names).
+    var topGrp = root.addProperty("ADBE Vector Group");
+    topGrp.name = "Top edge (UL to UR)";
+    var topContents = topGrp.property("ADBE Vectors Group");
+    var topPath = topContents.addProperty("ADBE Vector Shape - Group");
+    var topStroke = topContents.addProperty("ADBE Vector Graphic - Stroke");
+    topStroke.property("ADBE Vector Stroke Color").setValue(TOP_COLOUR);
+    topStroke.property("ADBE Vector Stroke Width").setValue(strokeWidth * 3);
+    var topShape = new Shape();
+    topShape.vertices = [[points[0][0], points[0][1]], [points[1][0], points[1][1]]];
+    topShape.inTangents = [[0, 0], [0, 0]];
+    topShape.outTangents = [[0, 0], [0, 0]];
+    topShape.closed = false;
+    topPath.property("ADBE Vector Shape").setValue(topShape);
+    topPath.property("ADBE Vector Shape").expression = topExpression();
     var shp = new Shape();
     shp.vertices = [[points[0][0], points[0][1]], [points[1][0], points[1][1]], [points[2][0], points[2][1]], [points[3][0], points[3][1]]];
     shp.inTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
@@ -300,6 +330,8 @@
           outline.locked = false;
           var pp = outline.property("ADBE Root Vectors Group").property(1).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
           pp.expression = outlineExpression();
+          var topP = outline.property("ADBE Root Vectors Group").property(2).property("ADBE Vectors Group").property(1).property("ADBE Vector Shape");
+          topP.expression = topExpression();
         } catch (eO) {
           // The outline was changed by hand beyond repair: make a new one.
           outline.remove();
@@ -361,6 +393,102 @@
       out.layers[r] = rec;
     }
     return out;
+  };
+
+  // The draft's layers in a comp and in every comp nested in it (a precomp layer's source), with the render queue items'
+  // "Guide Layers" render setting: what decides whether a guide layer reaches a render. Reads only.
+  // args: comp_ids, comp_names (the roots), queue (true: the queued items' comps too; queue_indexes narrows them).
+  function nestedDrafts(root, hits, seen, depth) {
+    if (seen[root.id] || depth > 12 || hits.comps > 200) return;
+    seen[root.id] = true;
+    hits.comps++;
+    var layers = [];
+    for (var i = 1; i <= root.numLayers; i++) {
+      var l = root.layer(i);
+      if (roleOf(l) !== null) layers.push({ id: l.id, name: l.name });
+      var src = null;
+      try {
+        src = l.source;
+      } catch (e0) {
+        src = null;
+      }
+      if (src && src instanceof CompItem) nestedDrafts(src, hits, seen, depth + 1);
+    }
+    if (layers.length > 0) hits.list.push({ comp_id: root.id, comp_name: root.name, root_comp_id: hits.root, layers: layers });
+  }
+
+  A.screendraftScan = function (args) {
+    var roots = [];
+    var i;
+    var q = [];
+    if (isArr(args.comp_ids)) {
+      for (i = 0; i < args.comp_ids.length; i++) {
+        var c1 = null;
+        try {
+          c1 = app.project.itemByID(args.comp_ids[i]);
+        } catch (e1) {
+          c1 = null;
+        }
+        if (c1 && c1 instanceof CompItem) roots.push(c1);
+      }
+    }
+    if (isArr(args.comp_names)) {
+      for (i = 1; i <= app.project.numItems; i++) {
+        var it0 = app.project.item(i);
+        if (it0 instanceof CompItem) {
+          for (var n = 0; n < args.comp_names.length; n++) {
+            if (it0.name === args.comp_names[n]) roots.push(it0);
+          }
+        }
+      }
+    }
+    var rq = app.project.renderQueue;
+    for (i = 1; i <= rq.numItems; i++) {
+      var item = rq.item(i);
+      var comp = null;
+      var guide = null;
+      try {
+        comp = item.comp;
+      } catch (e2) {
+        comp = null;
+      }
+      try {
+        guide = String(item.getSettings(GetSettingsFormat.STRING)["Guide Layers"]);
+      } catch (e3) {
+        guide = null;
+      }
+      var wanted = false;
+      if (args.queue === true) {
+        wanted = true;
+        if (isArr(args.queue_indexes)) {
+          wanted = false;
+          for (var k = 0; k < args.queue_indexes.length; k++) {
+            if (args.queue_indexes[k] === i) wanted = true;
+          }
+        } else {
+          try {
+            wanted = item.status === RQItemStatus.QUEUED;
+          } catch (e4) {
+            wanted = true;
+          }
+        }
+      }
+      if (comp) {
+        q.push({ index: i, comp_id: comp.id, guide_layers: guide });
+        if (wanted) roots.push(comp);
+      }
+    }
+    var hits = [];
+    var seen = {};
+    var total = 0;
+    for (i = 0; i < roots.length; i++) {
+      var state = { list: [], comps: 0, root: roots[i].id };
+      var mine = {};
+      nestedDrafts(roots[i], state, mine, 0);
+      total += state.comps;
+      for (var h = 0; h < state.list.length; h++) hits.push(state.list[h]);
+    }
+    return { hits: hits, queue: q, roots: roots.length, comps_scanned: total };
   };
 
   A.screendraftRemove = function (args) {

@@ -23727,6 +23727,50 @@ var init_render_formats = __esm({
   }
 });
 
+// src/tools/ext/screendraft-render.ts
+function guideLayersShow(setting) {
+  if (typeof setting !== "string" || setting === "" || setting === "null") return null;
+  return setting.trim().toLowerCase() !== "all off";
+}
+async function scanDraftsHost(ctx, opId, args, toolName) {
+  try {
+    const res = await ctx.bridge.evalRaw({ id: `${opId}_draftscan`, script: buildJsxCall("screendraftScan", args), label: `${toolName} look for a screen draft`, mutates: false, toolName });
+    return res.result ?? null;
+  } catch {
+    return null;
+  }
+}
+function draftRenderVerdict(scan) {
+  if (!scan || scan.hits.length === 0) return { hits: [], refuse: null, note: null };
+  const showing = [];
+  for (const h of scan.hits) {
+    const settings = scan.queue.filter((q) => q.comp_id === h.root_comp_id).map((q) => guideLayersShow(q.guide_layers));
+    if (settings.some((s) => s === true)) {
+      showing.push(`Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : ` (nested in the rendered comp ${h.root_comp_id})`} holds a screen draft (${layerNames(h)}); its render settings include guide layers, so the outline would show in the output. Remove it with ae_screen_draft remove (comp_id ${h.comp_id}).`);
+    }
+  }
+  const first = scan.hits[0];
+  const note = `A screen draft is still in comp "${first.comp_name}" (${layerNames(first)}${scan.hits.length > 1 ? `, and ${scan.hits.length - 1} more comp(s)` : ""}). The render settings leave guide layers out, so it does not show, but remove it with ae_screen_draft remove (comp_id ${first.comp_id}) when it is no longer needed.`;
+  return { hits: scan.hits, refuse: showing.length ? `${showing.join(" ")} Nothing was started.` : null, note };
+}
+async function draftRenderCheck(ctx, toolName, target) {
+  try {
+    const opId = ctx.bridge.newOpId();
+    const scan = await ctx.queue.run(`${toolName} (look for a screen draft)`, () => scanDraftsHost(ctx, opId, target, toolName));
+    return draftRenderVerdict(scan);
+  } catch {
+    return { hits: [], refuse: null, note: null };
+  }
+}
+var layerNames;
+var init_screendraft_render = __esm({
+  "src/tools/ext/screendraft-render.ts"() {
+    "use strict";
+    init_jsx();
+    layerNames = (h) => h.layers.map((l) => `"${l.name}"`).join(", ");
+  }
+});
+
 // src/tools/ext/preflight.ts
 function sortFindings(list3) {
   return list3.map((f, i) => ({ f, i })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity] || a.i - b.i).map((x) => x.f);
@@ -23853,6 +23897,7 @@ function newScanState(opts, now = Date.now()) {
     force_capped: 0,
     slices: 0,
     sequence_report: null,
+    drafts: null,
     status_path: null
   };
 }
@@ -24251,6 +24296,33 @@ function sequenceInputs(s) {
   }
   return out;
 }
+async function attachDrafts(s, ctx, opId, toolName, holdsLease = false) {
+  if (s.opts.scope !== "delivery" || s.finals.size === 0) return;
+  try {
+    const scan = () => scanDraftsHost(ctx, opId, { comp_ids: [...s.finals], queue: false }, toolName);
+    s.drafts = holdsLease ? await scan() : await ctx.queue.run(`${toolName} (look for a screen draft)`, scan);
+  } catch {
+    s.drafts = null;
+  }
+}
+function draftFindings(s) {
+  const scan = s.drafts;
+  if (!scan || scan.hits.length === 0) return [];
+  const out = [];
+  for (const h of scan.hits) {
+    const settings = scan.queue.filter((q) => q.comp_id === h.root_comp_id).map((q) => guideLayersShow(q.guide_layers));
+    const shows = settings.some((v) => v === true);
+    const layers = h.layers.map((l) => `"${l.name}"`).join(", ");
+    out.push({
+      severity: shows ? "blocker" : "warning",
+      code: "screen_draft_left",
+      message: `Comp "${h.comp_name}"${h.comp_id === h.root_comp_id ? "" : " (nested in a comp that is to be delivered)"} still holds a screen draft (${layers}). ${shows ? "Its render settings include guide layers, so the draft outline would show in the output." : "Its outline is a guide layer, which the render settings leave out, but it is no part of the picture."}`,
+      where: { comp_id: h.comp_id, comp: h.comp_name },
+      fix: { tool: "ae_screen_draft", hint: "Remove the draft with ae_screen_draft action remove.", args: { action: "remove", comp_id: h.comp_id } }
+    });
+  }
+  return out;
+}
 async function attachSequences(s) {
   if (s.opts.sequence_check === false) return;
   try {
@@ -24622,7 +24694,7 @@ function buildFindings(s) {
   for (const name of s.skipped_comps) {
     all.push({ severity: "note", code: "comp_vanished", message: `Comp "${name}" was deleted while the scan ran and was skipped.` });
   }
-  all.push(...projectFindings(s), ...renderQueueFindings(s), ...footageFindings(s), ...sequenceFindings(s), ...layerIssueFindings(s), ...titleSafeFindings(s), ...namingFindings(s));
+  all.push(...projectFindings(s), ...renderQueueFindings(s), ...footageFindings(s), ...sequenceFindings(s), ...layerIssueFindings(s), ...titleSafeFindings(s), ...namingFindings(s), ...draftFindings(s));
   if (s.opts.force_eval && s.force_capped > 0) {
     all.push({
       severity: "note",
@@ -24810,6 +24882,7 @@ async function runPreflightGate(ctx, o) {
   const call2 = makeScanCall(ctx, o.opId, o.toolName);
   const { complete } = await runScan(state, call2, { maxSlices: 300, deadline: Date.now() + 6e4 });
   if (complete) await attachSequences(state);
+  if (complete) await attachDrafts(state, ctx, o.opId, o.toolName, true);
   const findings = buildFindings(state);
   const counts = countSeverities(findings);
   const summary3 = {
@@ -24846,6 +24919,7 @@ var init_preflight = __esm({
     init_jsx();
     init_queue();
     init_seqscan();
+    init_screendraft_render();
     SEVERITY_RANK = { blocker: 0, warning: 1, note: 2 };
     DEFAULT_NAME = /^(?:Comp|Pre-comp|Shape Layer|Null|Adjustment Layer|Camera|Light|Layer|Text|Solid|Footage) \d+$|^.+ Solid \d+$/;
     TEMPLATE_TOKENS = {
@@ -24962,6 +25036,7 @@ var init_preflight = __esm({
             });
             if ("early" in ran) return ran.early;
             if (ran.complete) await attachSequences(ran.state);
+            if (ran.complete) await attachDrafts(ran.state, ctx, opId, "ae_preflight");
             return ran.state.opts.scope === "sequences" ? buildSequencesReport(ran.state, ran.complete, ran.slices) : buildReport(ran.state, ran.complete, ran.slices);
           } catch (err) {
             if (err instanceof QueueWaitError) throw new BridgeError({ kind: "queued", op_id: opId, message: err.message });
@@ -29838,6 +29913,11 @@ function createAerenderTools(options = {}) {
         const compName = args.comp_name ?? "";
         const labelOf2 = args.whole_queue === true ? "whole queue" : args.rq_index !== void 0 ? `rq ${args.rq_index}` : compName;
         const resourceWarnings2 = await resourceWarningsForRender();
+        const draftCheck = await draftRenderCheck(ctx, "ae_aerender_start", {
+          ...fromQueue ? { queue: true, ...args.rq_index !== void 0 ? { queue_indexes: [args.rq_index] } : {} } : { comp_names: [compName] }
+        });
+        if (draftCheck.refuse) return { ok: false, started: false, error: "screen_draft_in_render", message: draftCheck.refuse };
+        if (draftCheck.note) resourceWarnings2.push(draftCheck.note);
         try {
           const ran = await ctx.queue.run(
             `ae_aerender_start(${labelOf2})`,
@@ -30196,6 +30276,7 @@ var init_aerender = __esm({
     init_seqcheck();
     init_seqscan();
     init_system_resources();
+    init_screendraft_render();
     init_render_gate();
     init_wait_for_change();
     WINDOWS_FALLBACK_AERENDER = "C:/Program Files/Adobe/Adobe After Effects 2026/Support Files/aerender.exe";
@@ -48834,6 +48915,9 @@ function createRenderbatch(options = {}) {
         const job = normaliseJob(args);
         let ready;
         const resourceWarnings2 = await resourceWarningsForRender();
+        const draftCheck = await draftRenderCheck(ctx, "ae_render_batch", { ...job.comps.length ? { comp_names: job.comps } : {}, ...job.queue_items.length ? { queue: true, queue_indexes: job.queue_items.map((q) => q.rq_index) } : {} });
+        if (draftCheck.refuse) return { ok: false, error: "screen_draft_in_render", message: draftCheck.refuse };
+        if (draftCheck.note) resourceWarnings2.push(draftCheck.note);
         try {
           ready = await ctx.queue.run(`ae_render_batch(${job.comps.length} comps${job.queue_items.length > 0 ? `, ${job.queue_items.length} queue items` : ""})`, async () => {
             ctx.quarantine.assertClear();
@@ -49183,6 +49267,7 @@ var init_renderbatch = __esm({
     init_preflight();
     init_seqcheck();
     init_system_resources();
+    init_screendraft_render();
     MAX_ITEMS = 500;
     MAX_STRING = 2e4;
     GIB = 1024 * 1024 * 1024;
@@ -51630,6 +51715,7 @@ var init_rqrender = __esm({
     init_queue();
     init_render_gate();
     init_system_resources();
+    init_screendraft_render();
     init_common();
     init_mutate();
     init_instances();
@@ -51912,6 +51998,9 @@ var init_rqrender = __esm({
           const maxHours = args.max_hours ?? 12;
           const opId = ctx.bridge.newOpId();
           const resourceWarnings2 = await resourceWarningsForRender();
+          const draftCheck = await draftRenderCheck(ctx, "ae_render_queue_render", { queue: true, ...args.item_indexes ? { queue_indexes: args.item_indexes } : {} });
+          if (draftCheck.refuse) return { ok: false, started: false, refused: [{ code: "screen_draft_in_render", message: draftCheck.refuse }], message: "Nothing was started. Remove the screen draft and call again." };
+          if (draftCheck.note) resourceWarnings2.push(draftCheck.note);
           let lease;
           try {
             lease = await ctx.queue.acquire("ae_render_queue_render");
@@ -88512,6 +88601,14 @@ function draftState(read4, time3) {
       { corners: corners.map((p) => [r215(p[0]), r215(p[1])]), time: r410(time3) }
     );
   }
+  const signed = corners.reduce((s, p, i) => s + (p[0] * corners[(i + 1) % 4][1] - corners[(i + 1) % 4][0] * p[1]), 0);
+  if (signed < 0) {
+    throw new DraftError(
+      "draft_mirrored",
+      `The four nulls run anticlockwise on screen at ${r215(time3)} s (UL to UR to LR to LL), so the inserted picture would come out MIRRORED. The edge between UL and UR is the top of the picture. Ask the user to seat the nulls so that UL is the picture's top left, UR its top right, LR its bottom right and LL its bottom left; only if they really want a mirrored picture, call ae_screen_replace with the corners given in that order (corners, not corners_from_draft).`,
+      { corners: corners.map((p) => [r215(p[0]), r215(p[1])]), time: r410(time3), mirrored: true }
+    );
+  }
   const exp = expectedCorners(read4, time3);
   const moved_px = corners.map((p, i) => exp.expected[i] ? r215(Math.hypot(p[0] - exp.expected[i][0], p[1] - exp.expected[i][1])) : null);
   const moved = moved_px.map((d) => d !== null && d > DRAFT_MOVED_PX);
@@ -91046,6 +91143,27 @@ function cornersNotVerifiedRefusal(o) {
     ]
   };
 }
+function logDraftNeed(ctx, result) {
+  if (result.code === "corners_not_verified" || result.code === "ask_first_draft") ctx.log?.("info", "Screen draft needed: the corners cannot be taken from the picture alone. A draft rectangle is to be seated on the screen.");
+}
+function askFirstDraftRefusal(o) {
+  const rounded2 = o.corners.map((p) => [r216(p[0]), r216(p[1])]);
+  return {
+    ok: false,
+    code: "ask_first_draft",
+    error: "ask_first_draft",
+    outcome: "not_applied",
+    applied: false,
+    needs_user: true,
+    message: "Ask first is on, so ae_screen_replace does not write from corners the assistant chose itself, even when they check out. Nothing was written. The user seats the corners on a draft rectangle (or says these corners are fine).",
+    report_to_user: "Before I replace the screen I put a rectangle with four nulls on the frame at the corners I found: please drag the four nulls onto the screen's corners (the edge between UL and UR is the top of the picture) and tell me when it sits, or tell me these corners are fine.",
+    next_steps: [
+      `Make the draft at these corners: ae_screen_draft (action create, comp_id ${o.compId}, ${o.plate ? `layer ${JSON.stringify(o.plate)}` : "layer: the plate"}, corners ${JSON.stringify(rounded2)}${o.refTime !== void 0 ? `, time ${r216(o.refTime)}` : ""}). Tell the user the report_to_user sentence and wait until they say it sits.`,
+      "Then ae_screen_draft read, track the screen again from that frame with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace again with corners_from_draft: true.",
+      "Or, if the user says the corners are fine as they are, call again with user_instruction set to their words."
+    ]
+  };
+}
 function trackFromOtherCornersRefusal(o) {
   const rounded2 = o.corners.map((p) => [r216(p[0]), r216(p[1])]);
   return {
@@ -91117,9 +91235,13 @@ async function screenReplace(ctx, args, state) {
   const fromDraft = args.corners_from_draft === true;
   let draftWarnings = [];
   let draftLayers = {};
+  let fitResult = null;
   const loose = args;
   const needsUser = requireUserInstruction(loose, "allow_corner_offset") ?? requireUserInstruction(loose, "allow_unverified_corners") ?? requireUserInstruction(loose, "allow_weak_track") ?? requireUserInstruction(loose, "picture_check", (v) => v === "off");
   if (needsUser) return needsUser;
+  if (ctx.settings?.get().plan.ask_first === true && !fromDraft && !(typeof args.user_instruction === "string" && args.user_instruction.trim().length > 0)) {
+    return askFirstDraftRefusal({ corners, refTime: args.ref_time, compId: args.comp_id, plate: args.plate });
+  }
   const pictureChecks = [];
   const acceptedChecks = [];
   const prep = await queued8(ctx, label2, opId, async () => {
@@ -91224,6 +91346,16 @@ async function screenReplace(ctx, args, state) {
     const srcW = item2.width * (item2.pixel_aspect > 0 ? item2.pixel_aspect : 1);
     if (Math.abs(item2.pixel_aspect - 1) > 1e-6) notes.push(`"${item2.name}" has non-square pixels (${r312(item2.pixel_aspect)}); its width was scaled by that for the fit.`);
     const insertSize2 = insertCompSize({ width: srcW, height: item2.height }, aspect, args.fit);
+    const ia = srcW / item2.height;
+    const mismatch = Math.max(ia / aspect, aspect / ia);
+    if (mismatch > 1.15) {
+      const kept = Math.round(100 / mismatch);
+      const shape2 = (a) => a > 1.05 ? "landscape" : a < 0.95 ? "portrait" : "square";
+      fitResult = { mode: args.fit, insert_aspect: r312(ia), screen_aspect: r312(aspect), shown_share_pct: kept };
+      notes.push(
+        args.fit === "fill" ? `The insert is ${shape2(ia)} (${r312(ia)}:1) and the screen is ${shape2(aspect)} (${r312(aspect)}:1). With fit "fill" (the default) the insert covers the whole screen and only about ${kept}% of its picture is shown: the rest is cropped at its ${ia > aspect ? "sides" : "top and bottom"}. Pass fit "fit" to show all of it with empty bars.` : `The insert is ${shape2(ia)} (${r312(ia)}:1) and the screen is ${shape2(aspect)} (${r312(aspect)}:1). With fit "fit" all of the insert is shown and about ${100 - kept}% of the screen is left empty (bars). Pass fit "fill" to cover the screen and crop the picture.`
+      );
+    }
     const sheet2 = args.contact_sheet ? pickSheetFrames({ ...based2, frames: okFrames2 }, corners, refTime2) : [];
     const needMeasure = args.match_look || args.reflections;
     const planned = needMeasure ? planSampleTimes({ times: okFrames2.map((f) => f.time), refTime: refTime2, sheet: sheet2.map((s) => s.time), maxSamples: args.max_samples, maxRenders: args.max_renders }) : { times: sheet2.map((s) => s.time).slice(0, args.max_renders), trimmed: sheet2.length > args.max_renders };
@@ -91612,7 +91744,7 @@ async function screenReplace(ctx, args, state) {
     applied: true,
     comp_id: args.comp_id,
     ref_time: r411(refTime),
-    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit },
+    insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit, ...fitResult ? { fit_result: fitResult } : {} },
     ...plan2.shape ? { shape: plan2.shape } : {},
     aspect: { used: r312(prep.aspect), estimated: r312(prep.est.aspect), range: [r312(prep.est.range[0]), r312(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
     pin: w.pin,
@@ -91945,9 +92077,13 @@ var init_screenrep = __esm({
           const state = {};
           try {
             const done = await screenReplace(ctx, args, state);
+            logDraftNeed(ctx, done);
             return withCornersProof(done, state.proofPath);
           } catch (err) {
-            if (err instanceof ResultRefusal) return withCornersProof(err.result, state.proofPath);
+            if (err instanceof ResultRefusal) {
+              logDraftNeed(ctx, err.result);
+              return withCornersProof(err.result, state.proofPath);
+            }
             if (err instanceof DraftError) return withCornersProof(draftErrorResult(err), state.proofPath);
             if (err instanceof PlanarError) return withCornersProof(replaceFailure(err), state.proofPath);
             throw err;
@@ -93233,6 +93369,7 @@ async function draftCreate(ctx, args) {
     receipt: written.receipt,
     ...written.user_changed ? { user_changed: written.user_changed } : {}
   };
+  ctx.log?.("info", "Screen draft made: seat the four nulls on the screen's corners, then tell the assistant it sits.");
   const part2 = proofImagePart(proofPath);
   return attachImages(result, part2 ? [part2] : []);
 }
@@ -93364,11 +93501,11 @@ var init_screendraft = __esm({
       if ((a.action === "create" || a.action === "remove") && !a.expect) ctx.addIssue({ code: "custom", path: ["expect"], message: `${a.action} writes to the project, so expect is required (project_path from ae_status).` });
       if (a.action === "create" && !a.corners && !a.insert_layer && !a.track) ctx.addIssue({ code: "custom", path: ["corners"], message: "create needs corners, an insert_layer or a track to say where to put the rectangle." });
     });
-    SEATING = "Drag the four nulls (orange, named Screen draft UL, UR, LR, LL) onto the screen's corners, at a frame where the picture is sharp, and tell me when it sits.";
+    SEATING = "Drag the four nulls (orange, named Screen draft UL, UR, LR, LL) onto the screen's corners, at a frame where the picture is sharp, and tell me when it sits. The edge between UL and UR (the thick white one) is the TOP of the picture: UL is its top left, UR its top right, LR its bottom right, LL its bottom left, whichever way the screen is turned.";
     screendraftTools = [
       {
         name: TOOL4,
-        description: "A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen), and when the user says a screen, sign or patch \"is not sitting right\": do NOT guess new corners, make the draft, let the user seat it, and take the corners from it. create: five guide layers at the top of the comp in one undo group (they never render, are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track's corners). `follow_track` keys the nulls over a stored track's range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen's corners at a frame where the picture is sharp and to say when it sits. read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. remove: deletes the draft's five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. Then: track the screen again FROM THE FRAME the user seated it on with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace (or ae_screen_corners) with corners_from_draft: true; after a successful replace the draft is removed unless keep_draft is true. To correct a replacement that sits wrong: create with insert_layer (and follow_track), the user corrects the nulls at the frame where it is off, read, track again from that frame, then ae_screen_replace with corners_from_draft. ae_screen_replace cannot update an existing insert in place (it has no such option): with corners_from_draft it refuses (insert_exists) when an insert of that name is there, so tell the user and remove the old insert only if they agree, or pass another name on purpose. " + AGENT_SAFETY_GUIDANCE,
+        description: 'A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen) or with ask_first_draft (the Ask first setting is on), and whenever the user, in ANY wording or language, is unhappy with where a replaced screen, sign or patch sits (it slides, floats, is offset, is at the wrong angle, "is not right" said about its position; "that didn\'t work", "olmam\u0131\u015F", "kaym\u0131\u015F", "oturmam\u0131\u015F"): do NOT guess new corners, make the draft at the current corners, let the user seat it, and take the corners from it. When the remark does not say whether the position or the look (colour, brightness, blur, grain) is wrong, make the draft anyway (it costs the user nothing to leave it alone) and ask one short question at the same time; if read then says all four nulls are unmoved, treat it as a look problem. The draft takes any convex quad: portrait, landscape, turned by any angle, in perspective, in a comp of any shape. Orientation is carried by the corner names: UL to UR is the TOP edge of the inserted picture (the outline marks it with a thick white segment); nulls seated anticlockwise would mirror the picture, and read refuses that (draft_mirrored). create: five guide layers at the top of the comp in one undo group (they never render, are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track\'s corners). `follow_track` keys the nulls over a stored track\'s range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen\'s corners at a frame where the picture is sharp and to say when it sits. read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. remove: deletes the draft\'s five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. Then: track the screen again FROM THE FRAME the user seated it on with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace (or ae_screen_corners) with corners_from_draft: true; after a successful replace the draft is removed unless keep_draft is true. To correct a replacement that sits wrong: create with insert_layer (and follow_track), the user corrects the nulls at the frame where it is off, read, track again from that frame, then ae_screen_replace with corners_from_draft. ae_screen_replace cannot update an existing insert in place (it has no such option): with corners_from_draft it refuses (insert_exists) when an insert of that name is there, so tell the user and remove the old insert only if they agree, or pass another name on purpose. ' + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenDraftSchema,
         handler: async (args, ctx) => {
           try {
@@ -99121,7 +99258,7 @@ function createSegmentTools(options = {}) {
         folder: x.dir
       };
     });
-    const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
+    const layerNames2 = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present, unless it left and came back through the frame's edge), jump (the area changes by over 35% while it hardly moves), pop_spike (the outline flickers by more than its motion explains), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run."
@@ -99150,7 +99287,7 @@ function createSegmentTools(options = {}) {
       ...d.auto ? { auto: autoResult(d) } : {},
       next: [
         `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
-        `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
+        `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames2}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
         flaggedAny ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time." : "Nothing was flagged; still check the review sheet at the object's fastest motion."
       ],
       notes
@@ -116989,6 +117126,7 @@ function coreInstructions() {
     "A result can carry `popups`: what After Effects' popups said and what was pressed (or that one waits for the user). Tell the user in a line, and follow its `next`.",
     "For a time range use ae_contact_sheet or ae_motion_review, not many ae_snapshot_frame calls.",
     "If a result says `not_verified`, `picture_check_failed` or `needs_fix`, tell the user and stop. Do not paper it over with ae_run_jsx.",
+    `Whenever the user, in any words or language ("it slides", "that didn't work", "olmam\u0131\u015F", "kaym\u0131\u015F"), is unhappy with where a replaced screen, sign or patch sits, never guess new corners: ae_screen_draft create at the current corners, the user seats it, take the corners from it. If it may be the look instead, ask which while the draft is up.`,
     "Tools shown in this list can be called directly. Every tool that changes the project takes `expect` (project_path, optional comp_id); copy project_path from ae_status. Give each write a unique `idempotency_key`: a resend with it returns the first answer, not a second write.",
     "",
     "Tool groups:",
