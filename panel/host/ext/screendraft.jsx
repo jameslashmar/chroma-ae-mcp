@@ -12,6 +12,8 @@
 // - screendraftRead (read): the draft's layers (found by the comment each carries, not by name) with their transform
 //   chain at a time, so the server can work out where each null sits in the comp. Changes nothing.
 // - screendraftRemove (guarded write): takes the draft's five layers out again and nothing else.
+// - screendraftHide / screendraftShow: switch the draft's layers off for the renders a tool call makes to measure the picture,
+//   and back on when the call ends: one undo entry each, per call, not per render (see the block below).
 //
 // How the tool finds its own layers: every layer it makes carries the comment
 // "Chroma AE MCP: ae_screen_draft <UL|UR|LR|LL|outline>" and, after it, a JSON object with where the null was put
@@ -401,7 +403,7 @@
     for (var r in found.layers) {
       if (!found.layers.hasOwnProperty(r)) continue;
       var l = found.layers[r];
-      var rec = { id: l.id, index: l.index, name: l.name, comment: String(l.comment), guide: l.guideLayer === true, locked: l.locked === true };
+      var rec = { id: l.id, index: l.index, name: l.name, comment: String(l.comment), guide: l.guideLayer === true, locked: l.locked === true, enabled: l.enabled === true };
       if (r !== "outline") {
         try {
           var c = A.compSpaceChain({ comp_id: comp.id, layer: { id: l.id }, time: time });
@@ -515,13 +517,16 @@
     return { hits: hits, queue: q, roots: roots.length, comps_scanned: total };
   };
 
-  // Runs fn while the draft's layers are switched off in `comp` and in every comp nested in it, so a render that measures the
-  // picture never has the outline or the nulls in it (guide layers do show in saveFrameToPng frames). fn(hidden) gets true when
-  // layers were switched off. Each layer goes back to exactly its own state in a finally, also when fn throws: its enabled
-  // switch, and its lock only where the lock had to be opened to switch it. Selection, time and everything else are untouched.
-  // With no draft in the tree nothing is touched at all. Otherwise the switch-off and the switch-back are ONE undo group
-  // (one entry, no net change) opened and closed in this call. info.hidden counts the layers switched off, info.failed those
-  // that could not be switched off or back.
+  // ---- switching the draft off for the renders of ONE tool call ----
+  //
+  // The server (draft-hide.ts) calls screendraftHide once when a tool call is about to render for measuring, and
+  // screendraftShow once when the call ends (in a finally), so the user's Edit > Undo list gets one entry for each, not one per
+  // render. A layer the hide switches off is marked in its own comment (the JSON the draft already carries) with
+  // "hidden_by_tool": {"at": time in ms, "by": the call's session, "was_locked": whether it had to be unlocked}. The mark is
+  // what makes a hide recoverable: if After Effects or the service dies between the two calls, the layers stay off, but they
+  // are marked, and the next read / create / remove / measuring call finds the mark of a session that is no longer running
+  // (it is not in active_sessions) and switches the layers back on. A layer the USER switched off has no mark and is left alone.
+  // With no draft in the comp's tree nothing is touched and no undo group is made.
   function draftLayersIn(root, out, seen, depth) {
     if (seen[root.id] || depth > 12 || out.length > 500) return;
     seen[root.id] = true;
@@ -538,53 +543,179 @@
     }
   }
 
-  A.screendraftWhileHidden = function (comp, fn, info) {
+  var FLAG_RE = /"hidden_by_tool":\{"at":(\d+),"by":"([^"]*)","was_locked":(true|false)\}/;
+
+  // The mark a hide left on a layer, or null.
+  function flagOf(layer) {
+    var c = "";
+    try {
+      c = String(layer.comment);
+    } catch (e) {
+      return null;
+    }
+    var m = FLAG_RE.exec(c);
+    if (!m) return null;
+    return { at: Number(m[1]), by: m[2], was_locked: m[3] === "true" };
+  }
+
+  function stripFlag(comment) {
+    var s = String(comment);
+    var a = s.replace(/,"hidden_by_tool":\{[^}]*\}/, "");
+    if (a !== s) return a;
+    return s.replace(/"hidden_by_tool":\{[^}]*\},?/, "");
+  }
+
+  function addFlag(comment, at, by, wasLocked) {
+    var s = stripFlag(comment);
+    var text = "\"hidden_by_tool\":{\"at\":" + Math.round(at) + ",\"by\":\"" + by + "\",\"was_locked\":" + (wasLocked ? "true" : "false") + "}";
+    var last = s.length - 1;
+    if (last >= 1 && s.charAt(last) === "}") {
+      if (s.charAt(last - 1) === "{") return s.substring(0, last) + text + "}";
+      return s.substring(0, last) + "," + text + "}";
+    }
+    return s + " {" + text + "}";
+  }
+
+  function inList(list, v) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] === v) return true;
+    }
+    return false;
+  }
+
+  function compOrNull(id) {
+    var item = null;
+    try {
+      item = app.project.itemByID(id);
+    } catch (e) {
+      item = null;
+    }
+    if (!item || !(item instanceof CompItem)) return null;
+    return item;
+  }
+
+  // args: comp_id, session (this call's id), active_sessions (the ids of calls running now), at (time in ms), label (the undo entry's name).
+  // Switches off every enabled draft layer in the comp and in the comps nested in it, and marks each. Marked layers that are
+  // already off: kept off and taken over by this session when their session is not running any more (a stale hide), left to
+  // their call when it is still running. Returns the counts: found, hidden, stale (taken over), already, user_off, failed.
+  A.screendraftHide = function (args) {
+    var out = { comp_id: args.comp_id, session: args.session, found: 0, hidden: 0, stale: 0, already: 0, user_off: 0, failed: 0 };
+    var comp = compOrNull(args.comp_id);
+    if (!comp) {
+      out.missing = true;
+      return out;
+    }
     var found = [];
     try {
       draftLayersIn(comp, found, {}, 0);
     } catch (eScan) {
       found = [];
     }
-    if (info) {
-      info.hidden = 0;
-      info.failed = 0;
-    }
-    if (found.length === 0) return fn(false);
-    return A.withUndo("Chroma AE MCP: render without the screen draft", function () {
-      var saved = [];
-      var k;
+    out.found = found.length;
+    var active = isArr(args.active_sessions) ? args.active_sessions : [];
+    var at = isNum(args.at) ? args.at : new Date().getTime();
+    var by = typeof args.session === "string" && args.session !== "" ? args.session : "unknown";
+    var work = [];
+    var k;
+    for (k = 0; k < found.length; k++) {
+      var l = found[k];
+      var enabled = true;
       try {
-        for (k = 0; k < found.length; k++) {
-          var l = found[k];
-          var rec = { layer: l, enabled: true, unlocked: false };
-          try {
-            rec.enabled = l.enabled === true;
-          } catch (e1) {}
-          saved.push(rec);
-          if (!rec.enabled) continue;
-          try {
-            if (l.locked === true) {
-              l.locked = false;
-              rec.unlocked = true;
-            }
-            l.enabled = false;
-            if (info) info.hidden++;
-          } catch (e2) {
-            if (info) info.failed++;
-          }
+        enabled = l.enabled === true;
+      } catch (e1) {}
+      var flag = flagOf(l);
+      if (!enabled) {
+        if (flag === null) {
+          out.user_off++;
+        } else if (inList(active, flag.by)) {
+          out.already++;
+        } else {
+          out.stale++;
+          work.push({ layer: l, adopt: flag });
         }
-        return fn(true);
-      } finally {
-        for (k = saved.length - 1; k >= 0; k--) {
-          try {
-            if (saved[k].enabled) saved[k].layer.enabled = true;
-            if (saved[k].unlocked) saved[k].layer.locked = true;
-          } catch (e3) {
-            if (info) info.failed++;
+      } else {
+        work.push({ layer: l, adopt: null });
+      }
+    }
+    if (work.length === 0) return out;
+    A.withUndo(args.label || "Hide screen draft while measuring", function () {
+      for (var j = 0; j < work.length; j++) {
+        var w = work[j];
+        var layer = w.layer;
+        var unlocked = false;
+        var wasLocked = false;
+        try {
+          if (w.adopt) {
+            layer.comment = addFlag(layer.comment, at, by, w.adopt.was_locked);
+            continue;
           }
+          wasLocked = layer.locked === true;
+          if (wasLocked) {
+            layer.locked = false;
+            unlocked = true;
+          }
+          // Marked before it is switched off: a layer that is off always carries the mark.
+          layer.comment = addFlag(layer.comment, at, by, wasLocked);
+          layer.enabled = false;
+          out.hidden++;
+        } catch (e2) {
+          out.failed++;
+          try {
+            layer.comment = stripFlag(layer.comment);
+            if (unlocked) layer.locked = true;
+          } catch (e3) {}
         }
       }
     });
+    return out;
+  };
+
+  // args: comp_id, session, active_sessions, label. Switches the marked draft layers back on, in the comp and the comps nested
+  // in it: those marked by `session` when it is given (the end of a call), else those whose session is not in active_sessions
+  // (a stale hide). Each goes back to its own state: enabled, locked again where the hide had unlocked it, mark removed.
+  // Nothing is touched, and no undo group is made, when no layer qualifies or the comp is gone (a temporary copy).
+  A.screendraftShow = function (args) {
+    var out = { comp_id: args.comp_id, shown: 0, failed: 0 };
+    var comp = compOrNull(args.comp_id);
+    if (!comp) {
+      out.missing = true;
+      return out;
+    }
+    var found = [];
+    try {
+      draftLayersIn(comp, found, {}, 0);
+    } catch (eScan) {
+      found = [];
+    }
+    var active = isArr(args.active_sessions) ? args.active_sessions : [];
+    var todo = [];
+    for (var k = 0; k < found.length; k++) {
+      var flag = flagOf(found[k]);
+      if (flag === null) continue;
+      var mine = false;
+      if (typeof args.session === "string" && args.session !== "") {
+        mine = flag.by === args.session;
+      } else {
+        mine = !inList(active, flag.by);
+      }
+      if (mine) todo.push({ layer: found[k], flag: flag });
+    }
+    if (todo.length === 0) return out;
+    A.withUndo(args.label || "Show screen draft again", function () {
+      for (var j = todo.length - 1; j >= 0; j--) {
+        var layer = todo[j].layer;
+        try {
+          if (layer.locked === true) layer.locked = false;
+          layer.enabled = true;
+          layer.comment = stripFlag(layer.comment);
+          if (todo[j].flag.was_locked) layer.locked = true;
+          out.shown++;
+        } catch (e) {
+          out.failed++;
+        }
+      }
+    });
+    return out;
   };
 
   A.screendraftRemove = function (args) {

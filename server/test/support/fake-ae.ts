@@ -1039,7 +1039,9 @@ const HOST_DIR = path.resolve(__dirname, "../../../panel/host");
 
 /** Loads core.jsx and the given ext files into a fresh context over `project`. */
 export function loadHost(project: FakeProject, extFiles: string[], extra: Record<string, unknown> = {}) {
-  const undo = { begun: 0, ended: 0 };
+  // `labels` (the name of each undo group) is not enumerable, so a test that compares the counters with toEqual still sees only them.
+  const undo = { begun: 0, ended: 0 } as { begun: number; ended: number; labels: string[] };
+  Object.defineProperty(undo, "labels", { value: [] as string[], enumerable: false });
   strictRefs = project.strictRefs;
   strictAddRefs = project.strictAddRefs;
   const G: Record<string, any> = {
@@ -1065,7 +1067,10 @@ export function loadHost(project: FakeProject, extFiles: string[], extra: Record
     app: {
       project,
       version: "26.2.1",
-      beginUndoGroup: () => undo.begun++,
+      beginUndoGroup: (name?: string) => {
+        undo.begun++;
+        undo.labels.push(String(name));
+      },
       endUndoGroup: () => undo.ended++,
       ...extra,
     },

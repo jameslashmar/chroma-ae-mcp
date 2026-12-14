@@ -12,6 +12,7 @@ import { ALL_TOOLS } from "./tools/registry.js";
 import { isWriteTool } from "./write-tools.js";
 import { takeImages } from "./proof-image.js";
 import { PICTURE_CHECK_FAILED } from "./picture-verdict.js";
+import { runDraftScope } from "./draft-hide.js";
 import { errorKindOf, errorTextOf, pictureVerdictOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
 
 /** Where a call came from, for the usage log only. */
@@ -281,7 +282,13 @@ async function callToolOnce(
   // chart and Log are built from these lines (panel/client/common.js, parseToolLine).
   const started = Date.now();
   try {
-    const output = await tool.handler(parsed.data, ctx);
+    // One hide and one show of the screen draft for the whole call, whatever the number of renders (draft-hide.ts).
+    const scoped = await runDraftScope(ctx, toolName, () => tool.handler(parsed.data, ctx));
+    const output = scoped.value;
+    if (scoped.notes.length > 0 && output && typeof output === "object" && !Array.isArray(output)) {
+      const o = output as { notes?: unknown };
+      o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
+    }
     // A write that was kept but whose picture check failed is logged as failed, so the panel counts it
     // (its TOOL_LINE regex reads "failed"); it is still not an MCP error (the usage line keeps ok:true).
     const pictureFailed = (output as { code?: unknown } | null)?.code === PICTURE_CHECK_FAILED && (output as { ok?: unknown }).ok === false;

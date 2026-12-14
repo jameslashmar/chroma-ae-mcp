@@ -102,6 +102,14 @@ export function currentCall(): CallState | undefined {
 }
 
 /**
+ * Runs fn as if no tool call were running: a cancelled call's own cleanup (putting the screen draft back on) must not be
+ * stopped by the cancellation that ended the call, and sends no progress notification.
+ */
+export function outsideCall<T>(fn: () => T): T {
+  return storage.exit(fn);
+}
+
+/**
  * A running call whose client takes questions on its stream (elicitation), the most recent one; null when
  * none. The popup watcher asks there while a call waits on a popup.
  */

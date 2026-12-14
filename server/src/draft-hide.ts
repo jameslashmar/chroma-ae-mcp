@@ -1,0 +1,226 @@
+/**
+ * server/src/draft-hide.ts
+ *
+ * Keeps the screen draft (ae_screen_draft: guide layers, which DO show in saveFrameToPng frames) out of the frames a tool
+ * renders to measure the picture, with ONE hide and ONE show for each tool call, not one pair for each render. A person
+ * working in After Effects presses Ctrl+Z after a result they do not like, and every undo entry a tool leaves is one more press.
+ *
+ * - tool-call.ts runs every tool call inside runDraftScope. The scope hides nothing by itself.
+ * - captureCompFrame (tools/ext/frames.ts) calls withDraftHidden before it renders a frame that is not made for the user to
+ *   look at. The first such frame of the call, for a comp, hides that comp's draft (one evalScript, one undo entry "Hide screen
+ *   draft while measuring"); the next renders find it hidden and send nothing extra. A call that renders nothing hides nothing.
+ * - When the call ends, runDraftScope shows every comp it hid (one evalScript, one entry "Show screen draft again"), in a
+ *   finally: also when a render or the tool threw, timed out or was cancelled. It sends nothing when the draft is gone (a write
+ *   that took the draft out) or no draft was there.
+ * - Every layer the hide switches off is marked in its own comment (hidden_by_tool: the time, the call's session). If After
+ *   Effects or this service dies between the hide and the show, the mark is what lets the next read / create / remove of the
+ *   draft, or the next measuring call, see that the layers were left off by a call that is no longer running, and switch them
+ *   back on (repairStaleDraft; the hide itself takes stale layers over). A layer the user switched off has no mark and stays off.
+ *
+ * Outside a tool call (a handler called directly, as the tests do) nothing is hidden. A call that has already returned (a
+ * background job that renders on) hides and shows around each of its own renders.
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import * as crypto from "node:crypto";
+import { outsideCall } from "./call-context.js";
+import { BridgeError } from "./host.js";
+import { buildJsxCall } from "./jsx.js";
+import type { ToolContext } from "./tools/common.js";
+
+const PROCESS_ID = crypto.randomBytes(3).toString("hex");
+let sessionSeq = 0;
+
+/** The undo entries' names (what the user reads in Edit > Undo). */
+export const HIDE_LABEL = "Hide screen draft while measuring";
+export const SHOW_LABEL = "Show screen draft again";
+export const REPAIR_LABEL = "Show screen draft again (left off by an earlier call)";
+
+interface HideResult {
+  found?: number;
+  hidden?: number;
+  stale?: number;
+  already?: number;
+  user_off?: number;
+  failed?: number;
+  missing?: boolean;
+}
+interface ShowResult {
+  shown?: number;
+  failed?: number;
+  missing?: boolean;
+}
+
+/** One comp's draft, hidden by one running call. Calls that render the same comp at the same time share it. */
+interface Held {
+  compId: number;
+  session: string;
+  count: number;
+  ready: Promise<void>;
+  /** Something may be switched off and marked: the show is sent. */
+  needShow: boolean;
+}
+
+interface Scope {
+  ctx: ToolContext;
+  held: Map<number, Held>;
+  notes: string[];
+  ended: boolean;
+}
+
+const scopes = new AsyncLocalStorage<Scope>();
+const registries = new WeakMap<object, Map<number, Held>>();
+
+function registryOf(ctx: ToolContext): Map<number, Held> {
+  const key = ctx.bridge as unknown as object;
+  let reg = registries.get(key);
+  if (!reg) {
+    reg = new Map();
+    registries.set(key, reg);
+  }
+  return reg;
+}
+
+/** The sessions of the hides that are running in this service now: their marks are not stale. */
+export function activeDraftSessions(ctx: ToolContext): string[] {
+  return [...registryOf(ctx).values()].map((h) => h.session);
+}
+
+const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const mustPropagate = (err: unknown): boolean => err instanceof BridgeError && (err.kind === "timeout" || err.kind === "unreachable" || err.kind === "queued");
+
+async function evalHost<T>(ctx: ToolContext, id: string, host: string, args: unknown, label: string, toolName: string): Promise<T | undefined> {
+  const res = await ctx.bridge.evalRaw<T>({ id, script: buildJsxCall(host, args), label, mutates: false, toolName });
+  return res?.result;
+}
+
+async function hideNow(ctx: ToolContext, held: Held, toolName: string, opId: string, notes: string[]): Promise<void> {
+  try {
+    const r = await evalHost<HideResult>(
+      ctx,
+      `${opId}_draft_hide_${held.session}`,
+      "screendraftHide",
+      { comp_id: held.compId, session: held.session, active_sessions: activeDraftSessions(ctx), at: Date.now(), label: HIDE_LABEL },
+      `${toolName} switch the screen draft off`,
+      toolName
+    );
+    if (r && typeof r === "object") {
+      held.needShow = (r.hidden ?? 0) > 0 || (r.stale ?? 0) > 0;
+      if ((r.stale ?? 0) > 0) notes.push("The screen draft had been left switched off by an earlier call that did not finish (its layers are marked). It is switched on again when this call ends.");
+      if ((r.failed ?? 0) > 0) notes.push(`${r.failed} screen draft layer(s) could not be switched off, so the draft's outline may show in the frames measured here.`);
+    }
+  } catch (err) {
+    held.needShow = true;
+    if (mustPropagate(err)) throw err;
+    notes.push(`The screen draft could not be switched off for the measuring renders (${errMessage(err)}); its outline may show in the frames measured here.`);
+  }
+}
+
+function acquire(ctx: ToolContext, compId: number, toolName: string, opId: string, notes: string[]): Held {
+  const reg = registryOf(ctx);
+  const existing = reg.get(compId);
+  if (existing) {
+    existing.count++;
+    return existing;
+  }
+  const held: Held = { compId, session: `${PROCESS_ID}-${++sessionSeq}`, count: 1, ready: Promise.resolve(), needShow: false };
+  reg.set(compId, held);
+  held.ready = hideNow(ctx, held, toolName, opId, notes);
+  held.ready.catch(() => undefined);
+  return held;
+}
+
+/** One call lets go of a comp's draft; the last one shows it again. Never throws: a failed show leaves the marks for the next repair. */
+async function release(ctx: ToolContext, held: Held, toolName: string, inLease: boolean, notes: string[]): Promise<void> {
+  held.count--;
+  if (held.count > 0) return;
+  const reg = registryOf(ctx);
+  if (reg.get(held.compId) === held) reg.delete(held.compId);
+  if (!held.needShow) return;
+  const send = async () =>
+    evalHost<ShowResult>(
+      ctx,
+      `draft_show_${held.session}`,
+      "screendraftShow",
+      { comp_id: held.compId, session: held.session, active_sessions: activeDraftSessions(ctx), label: SHOW_LABEL },
+      `${toolName} switch the screen draft on again`,
+      toolName
+    );
+  try {
+    const r = await (inLease ? send() : outsideCall(() => (ctx.queue ? ctx.queue.run(`${toolName} show the screen draft`, send) : send())));
+    if (r && (r.failed ?? 0) > 0) notes.push(`${r.failed} screen draft layer(s) could not be switched on again. They are marked: the next read, create or remove of the draft, or the next measuring call, switches them on.`);
+  } catch (err) {
+    const why = `The screen draft could not be switched on again (${errMessage(err)}). Its layers are marked: the next read, create or remove of the draft, or the next measuring call, switches them on.`;
+    notes.push(why);
+    ctx.log?.("err", why);
+  }
+}
+
+/**
+ * Runs one tool call. When it ends, every draft its renders hid is shown again, in a finally. The notes (a stale hide that was
+ * taken over, a layer that would not switch) belong in the result.
+ */
+export async function runDraftScope<T>(ctx: ToolContext, toolName: string, fn: () => Promise<T>): Promise<{ value: T; notes: string[] }> {
+  const outer = scopes.getStore();
+  if (outer && !outer.ended) return { value: await fn(), notes: [] };
+  const scope: Scope = { ctx, held: new Map(), notes: [], ended: false };
+  try {
+    const value = await scopes.run(scope, fn);
+    return { value, notes: scope.notes };
+  } finally {
+    scope.ended = true;
+    for (const held of scope.held.values()) await release(ctx, held, toolName, false, scope.notes);
+    scope.held.clear();
+  }
+}
+
+/**
+ * Runs `render` (a frame a tool measures) with the comp's draft switched off. Inside a tool call the first render hides it and
+ * the call's end shows it. Outside any call nothing is hidden. After the call has returned (a background job) the draft is
+ * hidden and shown around this one render. Needs the queue lease the render itself needs.
+ */
+export async function withDraftHidden<T>(ctx: ToolContext, compId: number, toolName: string, opId: string, render: () => Promise<T>): Promise<T> {
+  const scope = scopes.getStore();
+  if (!scope) return await render();
+  if (!scope.ended) {
+    let held = scope.held.get(compId);
+    if (!held) {
+      held = acquire(ctx, compId, toolName, opId, scope.notes);
+      scope.held.set(compId, held);
+    }
+    await held.ready;
+    return await render();
+  }
+  const notes: string[] = [];
+  const held = acquire(ctx, compId, toolName, opId, notes);
+  try {
+    await held.ready;
+    return await render();
+  } finally {
+    await release(ctx, held, toolName, true, notes);
+    for (const n of notes) ctx.log?.("warn", n);
+  }
+}
+
+/**
+ * A draft marked as hidden by a call that is no longer running (the service or After Effects died between its hide and its
+ * show) is switched on again: one undo entry, only when there was one. Returns the sentence for the result's notes, or null.
+ * Needs the queue lease. ae_screen_draft read, create and remove call it first.
+ */
+export async function repairStaleDraft(ctx: ToolContext, opId: string, compId: number, toolName: string): Promise<string | null> {
+  try {
+    const r = await evalHost<ShowResult>(
+      ctx,
+      `${opId}_draft_repair`,
+      "screendraftShow",
+      { comp_id: compId, active_sessions: activeDraftSessions(ctx), label: REPAIR_LABEL },
+      `${toolName} switch a left-off screen draft on`,
+      toolName
+    );
+    if (r && (r.shown ?? 0) > 0) return `The screen draft had been left switched off by an earlier call that did not finish (${r.shown} layer(s), marked hidden_by_tool). It is switched on again.`;
+    if (r && (r.failed ?? 0) > 0) return `${r.failed} screen draft layer(s) were left switched off by an earlier call and could not be switched on again.`;
+  } catch (err) {
+    if (mustPropagate(err)) throw err;
+  }
+  return null;
+}

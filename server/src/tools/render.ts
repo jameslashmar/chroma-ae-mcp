@@ -407,7 +407,7 @@ async function saveChosenFrames(args: SnapshotArgs, ctx: ToolContext, framesDir:
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         try {
-          const shot = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: t.time, frameIndex: i, framesDir, toolName: "ae_snapshot_frame" });
+          const shot = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: t.time, frameIndex: i, framesDir, toolName: "ae_snapshot_frame", showDraft: true });
           const bytes = moveRenderedFrame(shot.path, t.dest, overwrite);
           saved.push({ path: t.dest, bytes, frame: t.frame, time: shot.time });
         } catch (err) {

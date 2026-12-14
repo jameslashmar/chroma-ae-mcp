@@ -177,96 +177,159 @@ describe("screendraftRemove", () => {
   });
 });
 
-describe("snapshotFrame with hide_draft", () => {
-  const OUT = path.join(os.tmpdir(), `chroma-draft-hide-${process.pid}.png`);
-  afterEach(() => fs.rmSync(OUT, { force: true }));
+const isDraft = (l: any) => String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft");
 
-  /** A comp whose saveFrameToPng records which draft layers were enabled while it ran, and writes the file. */
-  function renderScene() {
+describe("screendraftHide and screendraftShow", () => {
+  const SESSION = "s-1";
+  const hide = (A: any, compId: number, extra: Record<string, unknown> = {}) => plain(A.screendraftHide({ comp_id: compId, session: SESSION, active_sessions: [SESSION], at: 1_700_000_000_000, ...extra }));
+  const show = (A: any, compId: number, extra: Record<string, unknown> = {}) => plain(A.screendraftShow({ comp_id: compId, session: SESSION, active_sessions: [SESSION], ...extra }));
+  function drafted() {
     const s = scene();
     s.A.screendraftCreate({ comp_id: s.comp.id, corners: CORNERS, time: 0, expect: GUARD });
-    const seen: Array<Record<string, boolean>> = [];
-    const stub = (comp: any) => (_t: number, file: any) => {
-      const states: Record<string, boolean> = {};
-      for (const l of comp.stack) if (String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft")) states[l.name] = l.enabled;
-      seen.push(states);
-      fs.writeFileSync(file.fsName, "png");
-    };
-    s.comp.saveFrameToPng = stub(s.comp);
-    const draftLayers = () => s.comp.stack.filter((l: any) => String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft"));
-    return { ...s, seen, draftLayers, stub };
+    const draftLayers = () => s.comp.stack.filter(isDraft);
+    return { ...s, draftLayers };
   }
-  const snap = (A: any, compId: number, extra: Record<string, unknown> = {}) => plain(A.snapshotFrame({ comp_id: compId, time: 0, scale: 0.5, output_path: OUT, ...extra }));
 
-  it("renders with all five draft layers off and puts them back on, in one undo group", () => {
-    const { comp, A, undo, seen, draftLayers } = renderScene();
-    const begun = undo.begun;
-    const r = snap(A, comp.id, { hide_draft: true });
-    expect(seen).toHaveLength(1);
-    expect(Object.keys(seen[0]).sort()).toEqual(["Screen draft LL", "Screen draft LR", "Screen draft UL", "Screen draft UR", "Screen draft outline"]);
-    expect(Object.values(seen[0]).every((on) => on === false)).toBe(true);
-    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
-    expect(r.draft_hidden).toEqual({ hidden: 5, failed: 0 });
-    // One undo entry that opens and closes inside this call, net no change.
-    expect(undo.begun - begun).toBe(1);
+  it("switches all five layers off in ONE undo group named for the person reading Edit > Undo, and marks each in its own comment", () => {
+    const { comp, A, undo, draftLayers } = drafted();
+    const before = undo.begun;
+    const r = hide(A, comp.id);
+    expect(r).toMatchObject({ found: 5, hidden: 5, stale: 0, already: 0, user_off: 0, failed: 0 });
+    expect(undo.begun - before).toBe(1);
+    expect(undo.labels[undo.labels.length - 1]).toBe("Hide screen draft while measuring");
     expect(undo.ended).toBe(undo.begun);
+    for (const l of draftLayers()) {
+      expect(l.enabled).toBe(false);
+      expect(String(l.comment)).toContain('"hidden_by_tool":{"at":1700000000000,"by":"s-1","was_locked":false}');
+      // The draft's own mark and where it was put are still there.
+      expect(String(l.comment)).toMatch(/^Chroma AE MCP: ae_screen_draft (UL|UR|LR|LL|outline) \{/);
+    }
+    expect(String(comp.stack.find((x: any) => x.name === "Screen draft UL")!.comment)).toContain('"time":0');
+    // Still found and read as the draft.
+    expect(plain(A.screendraftRead({ comp_id: comp.id })).any).toBe(true);
   });
 
-  it("leaves the draft in the frame without hide_draft (a frame for the user to see), and touches no undo group", () => {
-    const { comp, A, undo, seen } = renderScene();
+  it("is ONE hide however many renders follow: a second hide of a hidden draft sends no undo group", () => {
+    const { comp, A, undo } = drafted();
+    hide(A, comp.id);
     const begun = undo.begun;
-    const r = snap(A, comp.id);
-    expect(Object.values(seen[0]).every((on) => on === true)).toBe(true);
-    expect(r.draft_hidden).toBeUndefined();
+    const again = hide(A, comp.id);
+    expect(again).toMatchObject({ hidden: 0, already: 5 });
     expect(undo.begun).toBe(begun);
   });
 
-  it("gives every layer back its own state: one that was off stays off, a locked one is locked again", () => {
-    const { comp, A, seen, draftLayers } = renderScene();
+  it("show switches everything back on, one group, marks removed, the draft's own comment as it was", () => {
+    const { comp, A, undo, draftLayers } = drafted();
+    const originals = draftLayers().map((l: any) => String(l.comment));
+    hide(A, comp.id);
+    const begun = undo.begun;
+    const r = show(A, comp.id);
+    expect(r).toMatchObject({ shown: 5, failed: 0 });
+    expect(undo.begun - begun).toBe(1);
+    expect(undo.labels[undo.labels.length - 1]).toBe("Show screen draft again");
+    expect(undo.ended).toBe(undo.begun);
+    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
+    expect(draftLayers().map((l: any) => String(l.comment))).toEqual(originals);
+  });
+
+  it("gives every layer back its own state: one the USER switched off stays off and unmarked, a locked one is locked again", () => {
+    const { comp, A, draftLayers } = drafted();
     const [a, b] = draftLayers();
     a.enabled = false;
     b.locked = true;
-    const r = snap(A, comp.id, { hide_draft: true });
-    expect(Object.values(seen[0]).every((on) => on === false)).toBe(true);
+    const r = hide(A, comp.id);
+    expect(r).toMatchObject({ hidden: 4, user_off: 1 });
+    expect(b.locked).toBe(false);
+    expect(String(a.comment)).not.toContain("hidden_by_tool");
+    expect(String(b.comment)).toContain('"was_locked":true');
+    show(A, comp.id);
     expect(a.enabled).toBe(false);
     expect(b.enabled).toBe(true);
     expect(b.locked).toBe(true);
-    expect(r.draft_hidden.hidden).toBe(4);
+    expect(String(b.comment)).not.toContain("hidden_by_tool");
     expect(draftLayers().filter((l: any) => l.locked)).toHaveLength(1);
+    expect(draftLayers().filter((l: any) => l.enabled)).toHaveLength(4);
   });
 
-  it("puts the draft back when the render throws", () => {
-    const { comp, A, draftLayers, undo } = renderScene();
-    comp.saveFrameToPng = () => {
-      throw new Error("render failed");
-    };
-    expect(() => snap(A, comp.id, { hide_draft: true })).toThrow(/render failed/);
-    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
-    expect(undo.ended).toBe(undo.begun);
-  });
-
-  it("hides a draft inside a nested comp too, and touches nothing when there is no draft", () => {
-    const { project, comp, A, undo } = scene();
+  it("leaves selection alone and reaches a draft inside a nested comp", () => {
+    const { project, comp, A } = scene();
     const inner = project.addComp("Inner", 480, 270, 4);
-    const innerHost = A;
-    innerHost.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
+    A.screendraftCreate({ comp_id: inner.id, corners: CORNERS, time: 0, expect: GUARD });
     comp.layers.add(inner);
-    const states: boolean[] = [];
+    const plate = comp.stack[comp.stack.length - 1];
+    plate.selected = true;
+    expect(hide(A, comp.id)).toMatchObject({ found: 5, hidden: 5 });
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === false)).toBe(true);
+    expect(show(A, comp.id)).toMatchObject({ shown: 5 });
+    expect(inner.stack.filter(isDraft).every((l: any) => l.enabled === true)).toBe(true);
+    expect(plate.selected).toBe(true);
+  });
+
+  it("touches nothing and makes no undo group when there is no draft in the comp tree, or the comp is gone", () => {
+    const { comp, A, undo } = scene();
+    const begun = undo.begun;
+    expect(hide(A, comp.id)).toMatchObject({ found: 0, hidden: 0 });
+    expect(show(A, comp.id)).toMatchObject({ shown: 0 });
+    expect(hide(A, 99999)).toMatchObject({ missing: true });
+    expect(show(A, 99999)).toMatchObject({ missing: true });
+    expect(undo.begun).toBe(begun);
+  });
+
+  it("a mark whose session is no longer running is stale: show without a session switches it on, one still running is left alone", () => {
+    const { comp, A, undo, draftLayers } = drafted();
+    hide(A, comp.id);
+    // The call that hid it is still running: not stale.
+    const begun = undo.begun;
+    expect(plain(A.screendraftShow({ comp_id: comp.id, active_sessions: [SESSION] }))).toMatchObject({ shown: 0 });
+    expect(undo.begun).toBe(begun);
+    expect(draftLayers().every((l: any) => l.enabled === false)).toBe(true);
+    // The service died: nobody runs that session any more.
+    const r = plain(A.screendraftShow({ comp_id: comp.id, active_sessions: [], label: "Show screen draft again (left off by an earlier call)" }));
+    expect(r).toMatchObject({ shown: 5 });
+    expect(undo.labels[undo.labels.length - 1]).toBe("Show screen draft again (left off by an earlier call)");
+    expect(draftLayers().every((l: any) => l.enabled === true && !String(l.comment).includes("hidden_by_tool"))).toBe(true);
+  });
+
+  it("a new hide takes a stale hide over (the layers stay off, marked by the new session) and the new show restores them", () => {
+    const { comp, A, draftLayers } = drafted();
+    hide(A, comp.id);
+    const r = plain(A.screendraftHide({ comp_id: comp.id, session: "s-2", active_sessions: ["s-2"], at: 1_700_000_001_000 }));
+    expect(r).toMatchObject({ stale: 5, hidden: 0 });
+    expect(draftLayers().every((l: any) => String(l.comment).includes('"by":"s-2"') && !String(l.comment).includes('"by":"s-1"'))).toBe(true);
+    // The old session's show finds nothing of its own.
+    expect(plain(A.screendraftShow({ comp_id: comp.id, session: SESSION, active_sessions: [] }))).toMatchObject({ shown: 0 });
+    expect(plain(A.screendraftShow({ comp_id: comp.id, session: "s-2", active_sessions: [] }))).toMatchObject({ shown: 5 });
+    expect(draftLayers().every((l: any) => l.enabled === true)).toBe(true);
+  });
+
+  it("a layer that is on but still carries an old mark is marked anew and hidden", () => {
+    const { comp, A, draftLayers } = drafted();
+    hide(A, comp.id);
+    const l = draftLayers()[0];
+    l.enabled = true;
+    const r = plain(A.screendraftHide({ comp_id: comp.id, session: "s-3", active_sessions: ["s-3"], at: 5 }));
+    expect(r).toMatchObject({ hidden: 1, already: 0, stale: 4 });
+    expect(String(l.comment).match(/hidden_by_tool/g)).toHaveLength(1);
+    expect(l.enabled).toBe(false);
+  });
+});
+
+describe("snapshotFrame and the screen draft", () => {
+  const OUT = path.join(os.tmpdir(), `chroma-draft-hide-${process.pid}.png`);
+  afterEach(() => fs.rmSync(OUT, { force: true }));
+
+  it("renders what is in the comp: it neither switches draft layers nor opens an undo group (the server hides the draft once per call)", () => {
+    const { comp, A, undo } = scene();
+    A.screendraftCreate({ comp_id: comp.id, corners: CORNERS, time: 0, expect: GUARD });
+    const seen: boolean[][] = [];
     comp.saveFrameToPng = (_t: number, file: any) => {
-      for (const l of inner.stack) if (String(l.comment).startsWith("Chroma AE MCP: ae_screen_draft")) states.push(l.enabled);
+      seen.push(comp.stack.filter(isDraft).map((l: any) => l.enabled));
       fs.writeFileSync(file.fsName, "png");
     };
-    snap(A, comp.id, { hide_draft: true });
-    expect(states).toHaveLength(5);
-    expect(states.every((on) => on === false)).toBe(true);
-    expect(inner.stack.every((l: any) => l.enabled === true)).toBe(true);
-    // No draft anywhere: no undo group, no wait.
-    const clean = scene();
-    clean.comp.saveFrameToPng = (_t: number, file: any) => fs.writeFileSync(file.fsName, "png");
-    const begun = clean.undo.begun;
-    const r = snap(clean.A, clean.comp.id, { hide_draft: true });
-    expect(clean.undo.begun).toBe(begun);
+    const begun = undo.begun;
+    const r = plain(A.snapshotFrame({ comp_id: comp.id, time: 0, scale: 0.5, output_path: OUT, hide_draft: true }));
+    expect(seen).toEqual([[true, true, true, true, true]]);
+    expect(undo.begun).toBe(begun);
     expect(r.draft_hidden).toBeUndefined();
-    expect(undo.ended).toBe(undo.begun);
   });
 });

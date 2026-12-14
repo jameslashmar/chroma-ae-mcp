@@ -24,6 +24,7 @@ import * as path from "node:path";
 import type { PNG } from "pngjs";
 import { z } from "zod";
 import { buildJsxCall } from "../../jsx.js";
+import { repairStaleDraft } from "../../draft-hide.js";
 import { attachImages, proofImagePart } from "../../proof-image.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
@@ -186,6 +187,9 @@ async function draftCreate(ctx: ToolContext, args: AeScreenDraftArgs): Promise<R
 
   const prep = await queued(ctx, label, opId, async () => {
     ctx.quarantine.assertClear();
+    // A draft a tool hid and never showed again (the service or After Effects died in between) is switched on first.
+    const stale = await repairStaleDraft(ctx, opId, args.comp_id, TOOL);
+    if (stale) notes.push(stale);
     const comp = await readComp(ctx, opId, args.comp_id, undefined, TOOL);
     const fps = comp.fps > 0 ? comp.fps : 25;
     const last = Math.max(0, comp.duration - 1 / fps);
@@ -305,6 +309,8 @@ async function draftRead(ctx: ToolContext, args: AeScreenDraftArgs): Promise<Rec
   const label = `${TOOL} read(${args.comp_id})`;
   const notes: string[] = [];
   const ran = await queued(ctx, label, opId, async () => {
+    const stale = await repairStaleDraft(ctx, opId, args.comp_id, TOOL);
+    if (stale) notes.push(stale);
     const read = await readDraftHost(ctx, opId, args.comp_id, args.time, TOOL);
     const time = args.time ?? read.comp.time;
     let state: ReturnType<typeof draftState> | null = null;
@@ -363,7 +369,10 @@ async function draftRead(ctx: ToolContext, args: AeScreenDraftArgs): Promise<Rec
 async function draftRemove(ctx: ToolContext, args: AeScreenDraftArgs): Promise<Record<string, unknown>> {
   const opId = ctx.bridge.newOpId();
   const label = `${TOOL} remove(${args.comp_id})`;
+  const notes: string[] = [];
   const expect: ExpectGuard = { project_path: args.expect!.project_path, comp_id: args.expect!.comp_id ?? args.comp_id };
+  const stale = await queued(ctx, label, opId, () => repairStaleDraft(ctx, opId, args.comp_id, TOOL));
+  if (stale) notes.push(stale);
   const written = (await runGuardedWrite<Record<string, unknown>>(ctx, {
     toolName: TOOL,
     label,
@@ -389,6 +398,7 @@ async function draftRemove(ctx: ToolContext, args: AeScreenDraftArgs): Promise<R
     comp_id: args.comp_id,
     removed,
     message: removed.length ? `Removed the draft's ${removed.length} layers; nothing else was touched.` : "There was no screen draft in this comp: nothing to remove.",
+    ...(notes.length ? { notes } : {}),
     checkpoint: written.checkpoint,
     receipt: written.receipt,
   };
@@ -401,7 +411,7 @@ export const screendraftTools: ToolDefinition<any>[] = [
     name: TOOL,
     description:
       "A draft rectangle with a null at each corner that the USER seats on a screen, sign or patch, and the corners then come from where the nulls ended up. Use it when ae_screen_replace refuses with corners_not_verified (the tool cannot tell whether the corners sit on the screen) or with ask_first_draft (the Ask first setting is on), and whenever the user, in ANY wording or language, is unhappy with where a replaced screen, sign or patch sits (it slides, floats, is offset, is at the wrong angle, \"is not right\" said about its position; \"that didn't work\", \"olmamış\", \"kaymış\", \"oturmamış\"): do NOT guess new corners, make the draft at the current corners, let the user seat it, and take the corners from it. When the remark does not say whether the position or the look (colour, brightness, blur, grain) is wrong, make the draft anyway (it costs the user nothing to leave it alone) and ask one short question at the same time; if read then says all four nulls are unmoved, treat it as a look problem. The draft takes any convex quad: portrait, landscape, turned by any angle, in perspective, in a comp of any shape. Orientation is carried by the corner names: UL to UR is the TOP edge of the inserted picture (the outline marks it with a thick white segment); nulls seated anticlockwise would mirror the picture, and read refuses that (draft_mirrored). " +
-      "create: five guide layers at the top of the comp in one undo group (guide layers: they stay out of a final render, but they DO show in ae_snapshot_frame, ae_contact_sheet and ae_annotate_frame images, which is what the user wants to see; every tool that measures the picture switches the draft off for its own renders and puts it back; the layers are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track's corners). `follow_track` keys the nulls over a stored track's range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen's corners at a frame where the picture is sharp and to say when it sits. " +
+      "create: five guide layers at the top of the comp in one undo group (guide layers: they stay out of a final render, but they DO show in ae_snapshot_frame, ae_contact_sheet and ae_annotate_frame images, which is what the user wants to see; a tool that renders frames to measure the picture switches the draft off once for the whole call (one undo entry, \"Hide screen draft while measuring\") and on again when the call ends (\"Show screen draft again\"), also when it fails; layers it switched off are marked hidden_by_tool in their comments, so a draft left off by a call that never ended is switched on again by the next read, create, remove or measuring call, which says so in notes, and a layer the user switched off is left alone; the layers are not locked or shy): four 2D nulls named Screen draft UL, UR, LR, LL at the corners and a stroked closed shape layer Screen draft outline whose four vertices follow the nulls by expression, so it redraws live while the user drags. Corners: `corners` (comp px at `time`), or `insert_layer` (an existing screen insert: its pinned corners at `time`), or `track` (a stored track's corners). `follow_track` keys the nulls over a stored track's range so the user can scrub, see where the rectangle leaves the screen and correct it at that frame. A draft that is already in the comp is moved to the new corners, not doubled (replace false refuses). It returns the layer ids, the corners, a proof image (the frame with the rectangle) and report_to_user: one sentence to pass on, telling the user to drag the four nulls onto the screen's corners at a frame where the picture is sharp and to say when it sits. " +
       "read: the four corners in comp px at `time` (default the playhead, where the user left it after dragging), whether they make a convex quad of sensible size (else ok false, corners_not_a_quad), how far each null is from where create put it (moved_px; all four unmoved gives a warn: the user has not seated them yet) and a proof image. It writes nothing. " +
       "remove: deletes the draft's five layers and nothing else, in one undo group (no_op when there is none). The layers are found by the comment they carry, not by their name. " +
       "Then: track the screen again FROM THE FRAME the user seated it on with those corners (ae_track_multi, region.area the four corners, ref_time that time), and call ae_screen_replace (or ae_screen_corners) with corners_from_draft: true; after a successful replace the draft is removed unless keep_draft is true. " +
