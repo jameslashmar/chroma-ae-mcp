@@ -48183,6 +48183,7 @@ var init_png_utils = __esm({
       ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
       "?": ["01110", "10001", "00001", "00010", "00100", "00000", "00100"],
       "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
+      "'": ["00100", "00100", "01000", "00000", "00000", "00000", "00000"],
       "#": ["01010", "01010", "11111", "01010", "11111", "01010", "01010"],
       s: ["00000", "00000", "01110", "10000", "01110", "00001", "11110"],
       f: ["00110", "01001", "01000", "11100", "01000", "01000", "01000"],
@@ -58643,6 +58644,50 @@ var init_proof_image = __esm({
   }
 });
 
+// src/tools/ext/proof-labels.ts
+var LABEL_GIVEN, LABEL_MEASURED_ON_EDGES, LABEL_NOT_MEASURED, LABEL_CHOSEN_INNER, LABEL_SNAPPED, LABEL_OUTER, LABEL_DRAFT, LABEL_DRAFT_NOW, LABEL_DRAFT_FIRST, LABEL_MASK_LEGEND_INPUT, LABEL_MASK_LEGEND, LABELS_PHOTOSHOP_SHEET, LABELS_PATCH_CHECK_CELLS, PROOF_LABELS;
+var init_proof_labels = __esm({
+  "src/tools/ext/proof-labels.ts"() {
+    "use strict";
+    LABEL_GIVEN = "given";
+    LABEL_MEASURED_ON_EDGES = "measured on the surface's edges";
+    LABEL_NOT_MEASURED = "not measured here";
+    LABEL_CHOSEN_INNER = "chosen inner";
+    LABEL_SNAPPED = "snapped";
+    LABEL_OUTER = "outer";
+    LABEL_DRAFT = "draft";
+    LABEL_DRAFT_NOW = "draft now";
+    LABEL_DRAFT_FIRST = "first put here";
+    LABEL_MASK_LEGEND_INPUT = "yellow = mask as stored, green = input (comp pixels)";
+    LABEL_MASK_LEGEND = "yellow = mask as stored (comp pixels)";
+    LABELS_PHOTOSHOP_SHEET = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+    LABELS_PATCH_CHECK_CELLS = ["A COMPOSITE", "B PLATE", "DIFF X4", "SEAM +2 STOPS"];
+    PROOF_LABELS = [
+      LABEL_GIVEN,
+      LABEL_MEASURED_ON_EDGES,
+      LABEL_NOT_MEASURED,
+      LABEL_CHOSEN_INNER,
+      LABEL_SNAPPED,
+      LABEL_OUTER,
+      LABEL_DRAFT,
+      LABEL_DRAFT_NOW,
+      LABEL_DRAFT_FIRST,
+      LABEL_MASK_LEGEND_INPUT,
+      LABEL_MASK_LEGEND,
+      ...LABELS_PHOTOSHOP_SHEET,
+      ...LABELS_PATCH_CHECK_CELLS,
+      // The corner names, the sheet's frame tags and the matte and mask lines, with sample numbers and names.
+      "UL UR LR LL",
+      "FIRST REFERENCE LAST FASTEST",
+      "BEFORE t=0.5 AFTER + HOLE OUTLINE",
+      "BEFORE REFERENCE 1.25 S",
+      "PC Box: 0.25 px off",
+      "0.16s: 83% of the outline on an edge (green on, red off)",
+      "#3 f30 1.20s UL UR LR LL SNAPPED"
+    ];
+  }
+});
+
 // src/tools/ext/track.ts
 function toGray(img) {
   const n = img.width * img.height;
@@ -59501,7 +59546,7 @@ function drawProofOutlines(png, masks, factor) {
   drawLabel(png, legend(masks.some((m) => m.input)), 4, Math.max(0, png.height - 14), 1, WHITE2, DARK);
 }
 function legend(hasInput) {
-  return hasInput ? "yellow = mask as stored, green = input (comp pixels)" : "yellow = mask as stored (comp pixels)";
+  return hasInput ? LABEL_MASK_LEGEND_INPUT : LABEL_MASK_LEGEND;
 }
 function drawPolyline(png, pts, closed, thickness, rgba) {
   if (pts.length === 0) return;
@@ -59611,6 +59656,7 @@ var init_comp_space = __esm({
     init_proof_image();
     init_render();
     init_frames();
+    init_proof_labels();
     init_png_utils();
     init_track();
     MAX_DEV_PX = 1.5;
@@ -76860,7 +76906,7 @@ function buildContactSheet2(frames, comp, o) {
       }
       const row = createCanvas(cols * cellW + (cols - 1) * gap, cellH, CELL_BG);
       const cells = [fitCell(ca.img, cellW, cellH), fitCell(cb.img, cellW, cellH), fitCell(differenceImage(ca.img, cb.img, 4), cellW, cellH), fitCell(exposurePush(seamCrop.a, 2), cellW, cellH)];
-      const names = ["A COMPOSITE", "B PLATE", "DIFF X4", "SEAM +2 STOPS"];
+      const names = LABELS_PATCH_CHECK_CELLS;
       cells.forEach((c, i) => {
         drawLabel(c, names[i], 3, 3, 1, INK3, LABEL_BG, 2);
         blit(row, c, i * (cellW + gap), 0);
@@ -77886,6 +77932,7 @@ var init_patchcheck = __esm({
     init_read_back();
     init_render();
     init_frames();
+    init_proof_labels();
     init_png_utils();
     init_region_math();
     init_picture_verdict();
@@ -84483,7 +84530,7 @@ function writeFillProof(before, after, hole, outPath) {
   const tw = tiles[0].width;
   const th = tiles[0].height;
   const sheet = createCanvas(tw * 3 + gap * 4, th + label2 + gap * 2, [24, 24, 24, 255]);
-  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+  const names = LABELS_PHOTOSHOP_SHEET;
   tiles.forEach((t, i) => {
     blit(sheet, t, gap + i * (tw + gap), gap + label2);
     drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);
@@ -84636,6 +84683,7 @@ var init_photoshop = __esm({
     init_proof_image();
     init_win_exe();
     init_png_utils();
+    init_proof_labels();
     init_region_math();
     init_screenfg_math();
     r212 = (v) => Math.round(v * 100) / 100;
@@ -90060,25 +90108,39 @@ function drawCornersProof(frame, compSize, o) {
   if (o.chosenLabel) drawLabel(img, o.chosenLabel.toUpperCase(), 4, 4, 1, [16, 16, 16, 255], GREEN3, 2);
   return img;
 }
+function drawHaloPolygon(img, pts, colour) {
+  drawPolygon(img, pts, 5, HALO_LIGHT);
+  drawPolygon(img, pts, 3, HALO_DARK);
+  drawPolygon(img, pts, 1, colour);
+}
+function drawHaloLabel(img, text, x, y, scale, bg, pad2) {
+  const w = textWidth(text, scale) + pad2 * 2;
+  const h = GLYPH_HEIGHT * scale + pad2 * 2;
+  fillRect(img, x - 2, y - 2, w + 4, h + 4, HALO_LIGHT);
+  fillRect(img, x - 1, y - 1, w + 2, h + 2, HALO_DARK);
+  drawLabel(img, text, x, y, scale, [16, 16, 16, 255], bg, pad2);
+}
 function drawGivenCornersProof(frame, compSize, o) {
   const fit = fitWithin(frame.width, frame.height, o.maxSize);
   const img = resizeArea(frame, fit.width, fit.height);
   const k = fit.width / compSize[0];
   const sc = (p) => [p[0] * k, p[1] * k];
   const found = (o.measured ?? []).filter((p) => p !== null);
-  if (found.length === 4) drawPolygon(img, found.map(sc), 1, CYAN);
+  if (found.length === 4) drawHaloPolygon(img, found.map(sc), CYAN);
   (o.measured ?? []).forEach((p, i) => {
     if (!p) return;
+    drawCross(img, p[0] * k, p[1] * k, 4, 3, HALO_DARK);
     drawCross(img, p[0] * k, p[1] * k, 4, 1, CYAN);
-    drawLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) - 12, 1, [16, 16, 16, 255], CYAN, 1);
+    drawHaloLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) - 12, 1, CYAN, 1);
   });
-  drawPolygon(img, o.given.map(sc), 1, RED3);
+  drawHaloPolygon(img, o.given.map(sc), RED3);
   o.given.forEach((p, i) => {
+    drawCross(img, p[0] * k, p[1] * k, 5, 3, HALO_DARK);
     drawCross(img, p[0] * k, p[1] * k, 5, 1, RED3);
-    drawLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], RED3, 1);
+    drawHaloLabel(img, CORNER_NAMES2[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, RED3, 1);
   });
-  drawLabel(img, o.givenLabel.toUpperCase(), 4, 4, 1, [16, 16, 16, 255], RED3, 2);
-  drawLabel(img, o.measuredLabel.toUpperCase(), 4, 22, 1, [16, 16, 16, 255], CYAN, 2);
+  drawHaloLabel(img, o.givenLabel.toUpperCase(), 4, 4, 1, RED3, 2);
+  if (o.measuredLabel !== "") drawHaloLabel(img, o.measuredLabel.toUpperCase(), 4, 24, 1, CYAN, 2);
   return img;
 }
 function drawBeforeAfterSheet(before, after, maxTile) {
@@ -90474,7 +90536,7 @@ async function screenCorners(ctx, args) {
   }
   let proofPath;
   try {
-    proofPath = writePng2(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? "chosen inner" : "snapped", rival: rival ? { corners: rival.corners, label: "outer" } : null, maxSize: Math.min(args.max_size, 960) }));
+    proofPath = writePng2(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? LABEL_CHOSEN_INNER : LABEL_SNAPPED, rival: rival ? { corners: rival.corners, label: LABEL_OUTER } : null, maxSize: Math.min(args.max_size, 960) }));
   } catch (err) {
     notes.push(`The proof image could not be written: ${errMessage12(err)}`);
   }
@@ -91425,8 +91487,8 @@ async function screenReplace(ctx, args, state) {
         const png = drawGivenCornersProof(shot.image, [comp2.width, comp2.height], {
           given: shot.quad,
           measured: refEntry ? refEntry.measured : null,
-          givenLabel: "given",
-          measuredLabel: refEntry ? "measured on the surface's edges" : "not measured here",
+          givenLabel: LABEL_GIVEN,
+          measuredLabel: refEntry ? LABEL_MEASURED_ON_EDGES : LABEL_NOT_MEASURED,
           maxSize: 1e3
         });
         state.proofPath = writePng2(framesDir, `corners_proof_${opId}`, png);
@@ -91845,7 +91907,7 @@ async function screenReplace(ctx, args, state) {
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
-var fs64, path60, r216, r312, r411, clamp6, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_WIDE, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round27, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, Point3, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, UNJUDGED_REASONS, sideLabel, SHIFTED_SIDE_RATIO, ResultRefusal, UNJUDGED_WORDS, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
+var fs64, path60, r216, r312, r411, clamp6, errMessage12, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median10, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_WIDE, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round27, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, HALO_LIGHT, HALO_DARK, Point3, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, UNJUDGED_REASONS, sideLabel, SHIFTED_SIDE_RATIO, ResultRefusal, UNJUDGED_WORDS, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -91868,6 +91930,7 @@ var init_screenrep = __esm({
     init_png_utils();
     init_region_math();
     init_screen_track();
+    init_proof_labels();
     init_screendraft_core();
     init_vanish();
     init_perspective_math();
@@ -91955,6 +92018,8 @@ var init_screenrep = __esm({
     YELLOW2 = [255, 214, 0, 255];
     CYAN = [0, 220, 255, 255];
     ORANGE = [255, 150, 0, 255];
+    HALO_LIGHT = [255, 255, 255, 255];
+    HALO_DARK = [0, 0, 0, 255];
     Point3 = external_exports.array(external_exports.number().finite()).length(2);
     CornersField = external_exports.array(Point3).length(4).describe("The screen's four corners [UL, UR, LR, LL] in comp pixels (x right, y down, the comp's top-left is [0, 0]) at ref_time, in that order: upper left, upper right, lower right, lower left.");
     AeScreenCornersSchema = external_exports.object({
@@ -93363,7 +93428,7 @@ async function draftCreate(ctx, args) {
     }
   });
   const layers = written.layers ?? {};
-  const proofPath = await queued8(ctx, label2, opId, () => proofOf(ctx, opId, prep.comp, prep.time, prep.corners, null, ["draft", ""], notes)).catch((err) => {
+  const proofPath = await queued8(ctx, label2, opId, () => proofOf(ctx, opId, prep.comp, prep.time, prep.corners, null, [LABEL_DRAFT, ""], notes)).catch((err) => {
     notes.push(`The proof image could not be made: ${errMessage14(err)}`);
     return null;
   });
@@ -93420,7 +93485,7 @@ async function draftRead(ctx, args) {
         const at = (read4.layers[r]?.comment ?? "").match(/"at":\[(-?[\d.]+),(-?[\d.]+)\]/);
         return at ? [Number(at[1]), Number(at[2])] : null;
       });
-      proof = await proofOf(ctx, opId, read4.comp, time3, shown, made, ["draft now", "first put here"], notes);
+      proof = await proofOf(ctx, opId, read4.comp, time3, shown, made, [LABEL_DRAFT_NOW, LABEL_DRAFT_FIRST], notes);
     }
     return { read: read4, time: time3, state, error: error62, proof };
   });
@@ -93502,6 +93567,7 @@ var init_screendraft = __esm({
     init_planar_math();
     init_planar();
     init_png_utils();
+    init_proof_labels();
     init_screenrep();
     init_screendraft_core();
     init_write_runner();

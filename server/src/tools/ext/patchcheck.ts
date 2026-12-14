@@ -61,6 +61,7 @@ import { autoCheckpoint, verifyTargetGuard } from "../mutate.js";
 import { readAfterWrite } from "../read-back.js";
 import { defaultFramesDir } from "../render.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
+import { LABELS_PATCH_CHECK_CELLS } from "./proof-labels.js";
 import {
   blit,
   createCanvas,
@@ -1640,7 +1641,7 @@ export function buildContactSheet(frames: SheetFrame[], comp: { width: number; h
       }
       const row = createCanvas(cols * cellW + (cols - 1) * gap, cellH, CELL_BG);
       const cells = [fitCell(ca.img, cellW, cellH), fitCell(cb.img, cellW, cellH), fitCell(differenceImage(ca.img, cb.img, 4), cellW, cellH), fitCell(exposurePush(seamCrop.a, 2), cellW, cellH)];
-      const names = ["A COMPOSITE", "B PLATE", "DIFF X4", "SEAM +2 STOPS"];
+      const names = LABELS_PATCH_CHECK_CELLS;
       cells.forEach((c, i) => {
         drawLabel(c, names[i], 3, 3, 1, INK, LABEL_BG, 2);
         blit(row, c, i * (cellW + gap), 0);

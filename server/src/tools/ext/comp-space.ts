@@ -28,6 +28,7 @@ import { proofImagePart, type ImagePart } from "../../proof-image.js";
 import { defaultFramesDir } from "../render.js";
 import type { LayerSelector, ToolContext } from "../common.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
+import { LABEL_MASK_LEGEND, LABEL_MASK_LEGEND_INPUT } from "./proof-labels.js";
 import { drawCross, drawLabel, drawLine, drawPolygon, writeScaledCopy, encodePng } from "./png-utils.js";
 import { queued } from "./track.js";
 
@@ -487,7 +488,7 @@ export function drawProofOutlines(png: PNG, masks: Array<{ label: string; comp: 
 }
 
 function legend(hasInput: boolean): string {
-  return hasInput ? "yellow = mask as stored, green = input (comp pixels)" : "yellow = mask as stored (comp pixels)";
+  return hasInput ? LABEL_MASK_LEGEND_INPUT : LABEL_MASK_LEGEND;
 }
 
 function drawPolyline(png: PNG, pts: Pt[], closed: boolean, thickness: number, rgba: [number, number, number, number]): void {

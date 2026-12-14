@@ -27,6 +27,7 @@ import { attachImages, proofImagePart } from "../../proof-image.js";
 import { powershellExe } from "../../win-exe.js";
 import type { ToolContext, ToolDefinition } from "../common.js";
 import { blit, createCanvas, cropImage, drawLabel, encodePng, resizeArea, scaleNearest, type RgbaImage } from "./png-utils.js";
+import { LABELS_PHOTOSHOP_SHEET } from "./proof-labels.js";
 import { rasterizePolygon } from "./region-math.js";
 import { hueSat } from "./screenfg-math.js";
 
@@ -609,7 +610,7 @@ export function writeFillProof(before: RgbaImage, after: RgbaImage, hole: Uint8A
   const tw = tiles[0].width;
   const th = tiles[0].height;
   const sheet = createCanvas(tw * 3 + gap * 4, th + label + gap * 2, [24, 24, 24, 255]);
-  const names = ["BEFORE", "AFTER", "AFTER + HOLE OUTLINE"];
+  const names = LABELS_PHOTOSHOP_SHEET;
   tiles.forEach((t, i) => {
     blit(sheet, t, gap + i * (tw + gap), gap + label);
     drawLabel(sheet, names[i], gap + i * (tw + gap), gap, 1, [255, 255, 255, 255], [24, 24, 24, 255]);

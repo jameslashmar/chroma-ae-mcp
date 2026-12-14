@@ -83,9 +83,10 @@ import { blurrinessFromSigma, coverageSentence, cutSentence, endedAtCutOnly, cre
 import { insertOnly, pictureSampleTimes, pictureVerdict, runPatchCheck } from "./patchcheck.js";
 import { acceptedEcho, requireUserInstruction, withPicture, worstVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { attachImages, proofImagePart, takeImages } from "../../proof-image.js";
-import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
+import { blit, createCanvas, drawCross, drawLabel, drawLine, drawPolygon, encodePng, fillRect, fitWithin, GLYPH_HEIGHT, resizeArea, textWidth, type RgbaImage } from "./png-utils.js";
 import { polygonArea, rasterizePolygon, srgbToLinear } from "./region-math.js";
 import { keyStrength, sampleKey } from "./screen-track.js";
+import { LABEL_CHOSEN_INNER, LABEL_GIVEN, LABEL_MEASURED_ON_EDGES, LABEL_NOT_MEASURED, LABEL_OUTER, LABEL_SNAPPED } from "./proof-labels.js";
 import { DraftError, draftErrorResult, readDraftForUse } from "./screendraft-core.js";
 import { quadLines } from "./vanish.js";
 import { aspectAtFocal, fitQuadToAspect, PERSPECTIVE_CONSISTENT, rectVectors, solvePerspective, type PerspectiveSolve } from "./perspective-math.js";
@@ -1700,25 +1701,47 @@ export function drawCornersProof(frame: RgbaImage, compSize: Vec2, o: { chosen: 
  * The proof of ae_screen_replace's corners, drawn before anything is written: the reference frame with the corners it was
  * given (red, labelled UL UR LR LL) and the corners measured on the surface's own edges where they could be read (cyan).
  */
+const HALO_LIGHT: [number, number, number, number] = [255, 255, 255, 255];
+const HALO_DARK: [number, number, number, number] = [0, 0, 0, 255];
+
+/** A closed outline with a white and a dark edge under its colour, so it reads on a screen of that colour or of any other. */
+function drawHaloPolygon(img: PNG, pts: Array<[number, number]>, colour: [number, number, number, number]): void {
+  drawPolygon(img, pts, 5, HALO_LIGHT);
+  drawPolygon(img, pts, 3, HALO_DARK);
+  drawPolygon(img, pts, 1, colour);
+}
+
+/** A label whose filled box has a dark edge inside a white one. */
+function drawHaloLabel(img: PNG, text: string, x: number, y: number, scale: number, bg: [number, number, number, number], pad: number): void {
+  const w = textWidth(text, scale) + pad * 2;
+  const h = GLYPH_HEIGHT * scale + pad * 2;
+  fillRect(img, x - 2, y - 2, w + 4, h + 4, HALO_LIGHT);
+  fillRect(img, x - 1, y - 1, w + 2, h + 2, HALO_DARK);
+  drawLabel(img, text, x, y, scale, [16, 16, 16, 255], bg, pad);
+}
+
 export function drawGivenCornersProof(frame: RgbaImage, compSize: Vec2, o: { given: Vec2[]; measured: Array<Vec2 | null> | null; givenLabel: string; measuredLabel: string; maxSize: number }): PNG {
   const fit = fitWithin(frame.width, frame.height, o.maxSize);
   const img = resizeArea(frame, fit.width, fit.height);
   const k = fit.width / compSize[0];
   const sc = (p: Vec2): [number, number] => [p[0] * k, p[1] * k];
   const found = (o.measured ?? []).filter((p): p is Vec2 => p !== null);
-  if (found.length === 4) drawPolygon(img, found.map(sc), 1, CYAN);
+  // Outlines and labels carry a white and a dark edge: a red outline on a red screen (an insert already in the frame) must still read.
+  if (found.length === 4) drawHaloPolygon(img, found.map(sc), CYAN);
   (o.measured ?? []).forEach((p, i) => {
     if (!p) return;
+    drawCross(img, p[0] * k, p[1] * k, 4, 3, HALO_DARK);
     drawCross(img, p[0] * k, p[1] * k, 4, 1, CYAN);
-    drawLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) - 12, 1, [16, 16, 16, 255], CYAN, 1);
+    drawHaloLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) - 12, 1, CYAN, 1);
   });
-  drawPolygon(img, o.given.map(sc), 1, RED);
+  drawHaloPolygon(img, o.given.map(sc), RED);
   o.given.forEach((p, i) => {
+    drawCross(img, p[0] * k, p[1] * k, 5, 3, HALO_DARK);
     drawCross(img, p[0] * k, p[1] * k, 5, 1, RED);
-    drawLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, [16, 16, 16, 255], RED, 1);
+    drawHaloLabel(img, CORNER_NAMES[i], Math.round(p[0] * k) + 6, Math.round(p[1] * k) + 4, 1, RED, 1);
   });
-  drawLabel(img, o.givenLabel.toUpperCase(), 4, 4, 1, [16, 16, 16, 255], RED, 2);
-  drawLabel(img, o.measuredLabel.toUpperCase(), 4, 22, 1, [16, 16, 16, 255], CYAN, 2);
+  drawHaloLabel(img, o.givenLabel.toUpperCase(), 4, 4, 1, RED, 2);
+  if (o.measuredLabel !== "") drawHaloLabel(img, o.measuredLabel.toUpperCase(), 4, 24, 1, CYAN, 2);
   return img;
 }
 
@@ -2364,7 +2387,7 @@ async function screenCorners(ctx: ToolContext, args: AeScreenCornersArgs): Promi
   // The proof: the chosen quad (and the other candidate) on the frame, small enough to come back as an image.
   let proofPath: string | undefined;
   try {
-    proofPath = writePng(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? "chosen inner" : "snapped", rival: rival ? { corners: rival.corners, label: "outer" } : null, maxSize: Math.min(args.max_size, 960) }));
+    proofPath = writePng(framesDir, `screencorners_proof_${opId}`, drawCornersProof(ran.frame, [comp.width, comp.height], { chosen: snapped, chosenLabel: rival ? LABEL_CHOSEN_INNER : LABEL_SNAPPED, rival: rival ? { corners: rival.corners, label: LABEL_OUTER } : null, maxSize: Math.min(args.max_size, 960) }));
   } catch (err) {
     notes.push(`The proof image could not be written: ${errMessage(err)}`);
   }
@@ -3764,8 +3787,8 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
         const png = drawGivenCornersProof(shot.image, [comp.width, comp.height], {
           given: shot.quad,
           measured: refEntry ? refEntry.measured : null,
-          givenLabel: "given",
-          measuredLabel: refEntry ? "measured on the surface's edges" : "not measured here",
+          givenLabel: LABEL_GIVEN,
+          measuredLabel: refEntry ? LABEL_MEASURED_ON_EDGES : LABEL_NOT_MEASURED,
           maxSize: 1000,
         });
         state.proofPath = writePng(framesDir, `corners_proof_${opId}`, png);

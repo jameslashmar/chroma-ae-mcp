@@ -32,6 +32,7 @@ import { layerToComp, type ChainLink } from "./comp-space.js";
 import { applyH, frameAt, quadCheck, relativeTo, type PlanarTrack, type Vec2 } from "./planar-math.js";
 import { fail, PlanarError, resolveTrackSource, TrackSourceSchema } from "./planar.js";
 import { encodePng } from "./png-utils.js";
+import { LABEL_DRAFT, LABEL_DRAFT_FIRST, LABEL_DRAFT_NOW } from "./proof-labels.js";
 import { drawGivenCornersProof, queued, readComp, renderFrame } from "./screenrep.js";
 import { DraftError, DRAFT_NAMES, DRAFT_ROLES, draftErrorResult, draftPoints, draftState, readDraftHost, type HostDraftRead } from "./screendraft-core.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
@@ -261,7 +262,7 @@ async function draftCreate(ctx: ToolContext, args: AeScreenDraftArgs): Promise<R
   })) as Record<string, unknown>;
 
   const layers = (written.layers ?? {}) as Record<string, unknown>;
-  const proofPath = await queued(ctx, label, opId, () => proofOf(ctx, opId, prep.comp, prep.time, prep.corners, null, ["draft", ""], notes)).catch((err) => {
+  const proofPath = await queued(ctx, label, opId, () => proofOf(ctx, opId, prep.comp, prep.time, prep.corners, null, [LABEL_DRAFT, ""], notes)).catch((err) => {
     notes.push(`The proof image could not be made: ${errMessage(err)}`);
     return null;
   });
@@ -322,7 +323,7 @@ async function draftRead(ctx: ToolContext, args: AeScreenDraftArgs): Promise<Rec
         const at = (read.layers[r]?.comment ?? "").match(/"at":\[(-?[\d.]+),(-?[\d.]+)\]/);
         return at ? ([Number(at[1]), Number(at[2])] as Vec2) : null;
       });
-      proof = await proofOf(ctx, opId, read.comp, time, shown, made, ["draft now", "first put here"], notes);
+      proof = await proofOf(ctx, opId, read.comp, time, shown, made, [LABEL_DRAFT_NOW, LABEL_DRAFT_FIRST], notes);
     }
     return { read, time, state, error, proof };
   });
