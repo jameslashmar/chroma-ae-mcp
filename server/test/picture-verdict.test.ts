@@ -11,7 +11,7 @@ import { z } from "zod";
 import { resetIdempotency } from "../src/idempotency.js";
 import { QuarantineStore } from "../src/quarantine.js";
 import { SingleWriterQueue } from "../src/queue.js";
-import { acceptedEcho, isPictureCheckFailed, pictureFirst, requireUserInstruction, withPicture, worstVerdict, type PictureBlock } from "../src/picture-verdict.js";
+import { acceptedEcho, isPictureCheckFailed, overallVerdict, pictureFirst, requireUserInstruction, withPicture, worstVerdict, type PictureBlock } from "../src/picture-verdict.js";
 import { callTool } from "../src/tool-call.js";
 import type { ToolContext, ToolDefinition } from "../src/tools/common.js";
 import { ALL_TOOLS } from "../src/tools/registry.js";
@@ -80,6 +80,18 @@ describe("withPicture", () => {
     expect(worstVerdict(["pass", "warn", "not_verified"])).toBe("not_verified");
     expect(worstVerdict(["warn", "fail", "not_verified"])).toBe("fail");
     expect(worstVerdict([])).toBe("pass");
+  });
+});
+
+describe("overallVerdict", () => {
+  const c = (verdict: PictureBlock["verdict"], not_measurable?: boolean) => ({ check: "x", verdict, summary: "s", ...(not_measurable ? { not_measurable } : {}) });
+  it("ranks the checks, leaves out the ones that could not be measured, and is not_verified when nothing is left", () => {
+    expect(overallVerdict([c("pass"), c("warn")])).toBe("warn");
+    expect(overallVerdict([c("pass"), c("not_verified", true)])).toBe("pass");
+    expect(overallVerdict([c("pass"), c("not_verified")])).toBe("not_verified");
+    expect(overallVerdict([c("fail"), c("not_verified")])).toBe("fail");
+    expect(overallVerdict([c("not_verified", true)])).toBe("not_verified");
+    expect(overallVerdict([])).toBe("not_verified");
   });
 });
 

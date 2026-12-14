@@ -99,6 +99,7 @@ import {
   type Pt,
   type RegionSpec,
 } from "./region-math.js";
+import { overallVerdict, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
 import { applyH, goodFeatures, invertH, jacobianAt, mulH, ransacModel, type Mat3, type PlanarTrack } from "./planar-math.js";
 import { createRenderBudget, PlanarError, resolveTrackSource, TrackSourceSchema } from "./planar.js";
 import { beginInflight, endInflight, noteAfterWrite, noteBeforeWrite } from "./session.js";
@@ -2835,6 +2836,132 @@ async function regionStatsHandler(args: AeRegionStatsArgs, ctx: ToolContext) {
 }
 
 // ---------- tools ----------
+
+// ---------- patch check as a function, and its verdict for the picture ----------
+
+/** What runPatchCheck takes: the arguments of ae_patch_check before defaults are applied. */
+export type AePatchCheckInput = z.input<typeof AePatchCheckSchema>;
+
+/**
+ * ae_patch_check as a function, for tools that check their own picture after a write (screen
+ * replacement, clean plates). `args` are the tool's arguments, validated and given their defaults here;
+ * `start` / `end` / `times` take explicit comp times, so a caller can check a layer's in and out or
+ * chosen frames instead of the work area (pictureSampleTimes builds such a list). It takes the write
+ * queue like the tool does (a temporary comp, a checkpoint), so call it after the caller's own write
+ * has finished and released the queue, never from inside it. Returns exactly what ae_patch_check
+ * returns: give it to pictureVerdict().
+ */
+export async function runPatchCheck(args: AePatchCheckInput, ctx: ToolContext) {
+  return patchCheckHandler(AePatchCheckSchema.parse(args), ctx);
+}
+
+/**
+ * Comp times to check a range: `spread` frames evenly from start to end (both ends included), plus
+ * each time in `neighbourAt` with the frame next to it (the one before when it is the last frame), so
+ * a pop between two neighbours can be seen. Snapped to the frame grid, ascending, no duplicates.
+ * Pass the result as `times` (and raise max_samples to at least its length).
+ */
+export function pictureSampleTimes(o: { start: number; end: number; fps: number; spread?: number; neighbourAt?: number[] }): number[] {
+  const fps = o.fps > 0 ? o.fps : 24;
+  const f0 = Math.max(0, Math.round(o.start * fps));
+  const f1 = Math.max(f0, Math.round(o.end * fps));
+  const frames = new Set<number>();
+  const n = Math.max(1, Math.floor(o.spread ?? 16));
+  if (n === 1) frames.add(f0);
+  else for (let i = 0; i < n; i++) frames.add(Math.round(f0 + ((f1 - f0) * i) / (n - 1)));
+  for (const t of o.neighbourAt ?? []) {
+    const f = Math.min(f1, Math.max(f0, Math.round(t * fps)));
+    frames.add(f);
+    frames.add(f < f1 ? f + 1 : Math.max(f0, f - 1));
+  }
+  return [...frames].sort((a, b) => a - b).map((f) => r4(f / fps));
+}
+
+/** The checks that judge where the patch is and whether it holds (a leak, a swim, a jump, a gap in the range): they can be judged at setup. */
+const STRUCTURAL_CHECKS = new Set(["leakage", "effect", "slip", "pops", "coverage"]);
+
+const toPicture = (v: Verdict): PictureVerdictName => (v === "ok" ? "pass" : v === "not_measurable" ? "not_verified" : v);
+
+/**
+ * Maps what ae_patch_check returned (through runPatchCheck or the tool) to the one picture block.
+ * Per check: ok is pass, warn is warn, fail is fail, not_measurable is not_verified (marked
+ * `not_measurable`, listed but not counted on its own). The whole: any fail is fail; else
+ * not_verified when the check was inconclusive, did not run, hit its render budget, or measured fewer
+ * than half of the sampled frames; else warn if any check warns; else pass. A `coverage` check is added
+ * when sampled frames could not be measured: frames where no patch layer shows or the region is lost
+ * (a gap in the range: warn up to a quarter of the frames, then fail), frames the budget skipped, and
+ * frames that could not be rendered. `proof_path` is the contact sheet.
+ */
+export function pictureVerdict(result: unknown): PictureBlock {
+  const r = result && typeof result === "object" && !Array.isArray(result) ? (result as Record<string, any>) : {};
+  const rawChecks: any[] = Array.isArray(r.checks) ? r.checks : [];
+  if (r.ok === false || rawChecks.length === 0) {
+    const why = typeof r.message === "string" && r.message ? r.message : typeof r.error === "string" && r.error ? r.error : "the patch check returned no checks";
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: String(why).slice(0, 300) }] };
+  }
+  const checks: PictureCheck[] = rawChecks.map((c) => {
+    const v = toPicture(c.verdict as Verdict);
+    return {
+      check: String(c.check),
+      verdict: v,
+      summary: String(c.summary ?? ""),
+      ...(Array.isArray(c.worst_times) && c.worst_times.length > 0 ? { worst_times: c.worst_times.slice(0, 5) } : {}),
+      ...(v === "not_verified" ? { not_measurable: true as const } : {}),
+    };
+  });
+  const sampled = r.sampled ?? {};
+  const frames: any[] = Array.isArray(r.unmeasured_frames) ? r.unmeasured_frames : [];
+  const nSampled = typeof sampled.frames_sampled === "number" ? sampled.frames_sampled : 0;
+  const nMeasured = typeof sampled.frames_measured === "number" ? sampled.frames_measured : Math.max(0, nSampled - frames.length);
+  const reasonOf = (f: any) => String(f?.reason ?? "");
+  const skipped = frames.filter((f) => reasonOf(f) === BUDGET_SKIP);
+  const failedRender = frames.filter((f) => /^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const uncovered = frames.filter((f) => reasonOf(f) !== BUDGET_SKIP && !/^(not rendered|this time could not be measured)/.test(reasonOf(f)));
+  const share = (n: number) => (nSampled > 0 ? n / nSampled : 0);
+  const budgetCut = r.render_budget?.cut === true || skipped.length > 0;
+  const mostlyUnmeasured = nSampled > 0 && nMeasured / nSampled < 0.5;
+  if (frames.length > 0 || budgetCut) {
+    let verdict: PictureVerdictName = "pass";
+    const parts: string[] = [];
+    if (uncovered.length > 0) {
+      verdict = share(uncovered.length) > 0.25 ? "fail" : "warn";
+      parts.push(`${uncovered.length} of ${nSampled} sampled frames have no patch to measure (${reasonOf(uncovered[0]).slice(0, 120)}).`);
+    }
+    if (failedRender.length > 0) {
+      if (verdict === "pass") verdict = share(failedRender.length) > 0.25 ? "not_verified" : "warn";
+      parts.push(`${failedRender.length} sampled frames could not be rendered or measured.`);
+    }
+    if (budgetCut) {
+      verdict = verdict === "fail" ? "fail" : "not_verified";
+      parts.push(`The render budget ran out: ${skipped.length} sampled frames were not rendered.`);
+    }
+    const times = [...uncovered, ...failedRender, ...skipped].map((f) => f.time).filter((t): t is number => typeof t === "number").slice(0, 5);
+    checks.push({ check: "coverage", verdict, summary: parts.join(" "), ...(times.length > 0 ? { worst_times: times } : {}) });
+  }
+  let verdict = overallVerdict(checks);
+  if (verdict !== "fail" && (r.verdict === "inconclusive" || r.ae_blocked || mostlyUnmeasured)) verdict = "not_verified";
+  const block: PictureBlock = { verdict, checks };
+  if (Array.isArray(sampled.range) && sampled.range.length === 2) block.range = [sampled.range[0], sampled.range[1]];
+  if (nSampled > 0) block.frames_checked = nMeasured;
+  const proof = r.contact_sheet?.path;
+  if (typeof proof === "string" && proof) block.proof_path = proof;
+  return block;
+}
+
+/**
+ * For a clean plate that is only being set up: grain, colour and finish are not done yet, so only the
+ * structural checks (leakage, effect, slip, pops, coverage of the range) may fail it. The finishing
+ * checks (seam, frozen_grain, flicker, drift, sharpness) move to `pending_finish` and are not counted
+ * in the verdict. `proof_path`, `range` and `frames_checked` are kept.
+ */
+export function structuralOnly(picture: PictureBlock): PictureBlock {
+  const structural = picture.checks.filter((c) => STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check");
+  const pending = picture.checks.filter((c) => !(STRUCTURAL_CHECKS.has(c.check) || c.check === "patch_check"));
+  const out: PictureBlock = { ...picture, checks: structural, verdict: overallVerdict(structural) };
+  if (picture.verdict === "not_verified" && out.verdict !== "fail" && out.verdict !== "not_verified") out.verdict = "not_verified";
+  if (pending.length > 0) out.pending_finish = pending;
+  return out;
+}
 
 export const patchcheckTools: ToolDefinition<any>[] = [
   {

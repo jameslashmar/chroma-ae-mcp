@@ -55,8 +55,12 @@ import {
   judgePatch,
   measureSlip,
   patchcheckTools,
+  pictureSampleTimes,
+  pictureVerdict,
   planSamples,
   polygonAt,
+  runPatchCheck,
+  structuralOnly,
   regionFrameStats,
   seriesStats,
   type FrameMetrics,
@@ -2433,5 +2437,143 @@ describe("slip along the region's track", () => {
     expect(s[0]!).toBeLessThan(1.3);
     expect(s[2]!).toBeGreaterThan(2.5);
     expect(s[2]!).toBeLessThan(3.5);
+  });
+});
+
+// ---------- the picture verdict and runPatchCheck ----------
+
+describe("runPatchCheck and pictureVerdict", () => {
+  /** The result with what differs between two runs removed (ids, file names, elapsed seconds). */
+  const stable = (o: Out) => JSON.stringify(o, (k, v) => (k === "op_id" || k === "checkpoint" || k === "series_path" || k === "temp_comp" || k === "receipt" || k === "seconds" ? undefined : v));
+
+  it("runPatchCheck returns what ae_patch_check returns, byte for byte, from the same arguments", async () => {
+    const a = (await tool("ae_patch_check").handler(checkArgs(FRAME_TIMES), fakeAe({ scene: { delta: 0 } }).ctx)) as Out;
+    // Unparsed arguments: the defaults are filled in by runPatchCheck itself.
+    const b = (await runPatchCheck({ comp_id: 1, patch_layers: [{ name: "Patch" }], expect: expectArg, max_samples: 6, ring_px: 12, contact_sheet: false, ...FRAME_TIMES }, fakeAe({ scene: { delta: 0 } }).ctx)) as Out;
+    expect(stable(b)).toBe(stable(a));
+  });
+
+  it("runPatchCheck refuses bad arguments like the schema does", async () => {
+    await expect(runPatchCheck({ comp_id: 1, patch_layers: [], expect: expectArg } as never, fakeAe().ctx)).rejects.toThrow();
+  });
+
+  it("start and end take explicit times: a layer's in and out instead of the work area", async () => {
+    const { ctx } = fakeAe({ duration: 4 });
+    const out = (await runPatchCheck({ comp_id: 1, patch_layers: [{ name: "Patch" }], expect: expectArg, start: 1, end: 1.2, max_samples: 6, grain_probes: 0, contact_sheet: false, ring_px: 12 }, ctx)) as Out;
+    expect(out.sampled.range).toEqual([1, 1.2]);
+    expect(out.sampled.times[0]).toBe(1);
+    expect(out.sampled.times.at(-1)).toBeCloseTo(1.2, 4);
+  });
+
+  it("a clean patch maps to pass, with the range, the frames and no proof when there is no sheet", async () => {
+    const out = (await tool("ae_patch_check").handler(checkArgs(FRAME_TIMES), fakeAe({ scene: { delta: 0 } }).ctx)) as Out;
+    const p = pictureVerdict(out);
+    expect(p.verdict).toBe("pass");
+    expect(p.frames_checked).toBe(6);
+    expect(p.range).toEqual(out.sampled.range);
+    expect(p.proof_path).toBeUndefined();
+    expect(p.checks.map((c) => c.check)).toEqual(expect.arrayContaining(["leakage", "seam", "slip"]));
+    expect(p.checks.every((c) => c.verdict === "pass" || c.not_measurable === true)).toBe(true);
+  });
+
+  it("the sheet becomes proof_path", async () => {
+    const out = (await tool("ae_patch_check").handler(checkArgs({ ...FRAME_TIMES, contact_sheet: true, sheet_max_size: 900 }), fakeAe({ scene: { delta: 0 } }).ctx)) as Out;
+    expect(pictureVerdict(out).proof_path).toBe(out.contact_sheet.path);
+  });
+
+  it("a failed check maps to fail with its worst times", async () => {
+    const out = (await tool("ae_patch_check").handler(checkArgs(FRAME_TIMES), fakeAe({ scene: (t) => ({ delta: t >= 0.1 ? 14 : 0 }) }).ctx)) as Out;
+    const p = pictureVerdict(out);
+    expect(["warn", "fail"]).toContain(verdictOf(out, "pops"));
+    expect(p.verdict).toBe(out.verdict === "fail" ? "fail" : "warn");
+    const pops = p.checks.find((c) => c.check === "pops")!;
+    expect(pops.verdict).toBe(verdictOf(out, "pops"));
+    expect(pops.worst_times?.length).toBeGreaterThan(0);
+  });
+
+  it("maps every verdict of a check and of the whole (pure)", () => {
+    const check = (c: string, verdict: string) => ({ check: c, verdict, summary: `${c} ${verdict}`, numbers: {}, worst_times: [1], fixes: [] });
+    const base = { ok: true, sampled: { frames_sampled: 10, frames_measured: 10, range: [0, 2] }, unmeasured_frames: [] };
+    const run = (verdict: string, checks: unknown[], more: Record<string, unknown> = {}) => pictureVerdict({ ...base, verdict, checks, ...more });
+    expect(run("ok", [check("seam", "ok"), check("leakage", "ok")]).verdict).toBe("pass");
+    expect(run("warn", [check("seam", "warn"), check("leakage", "ok")]).verdict).toBe("warn");
+    expect(run("fail", [check("seam", "warn"), check("leakage", "fail")]).verdict).toBe("fail");
+    // not measurable: listed as not_verified, flagged, but a measured pass still passes
+    const nm = run("ok", [check("leakage", "ok"), check("slip", "not_measurable")]);
+    expect(nm.verdict).toBe("pass");
+    expect(nm.checks.find((c) => c.check === "slip")).toMatchObject({ verdict: "not_verified", not_measurable: true });
+    // inconclusive: nothing measured
+    expect(run("inconclusive", [check("leakage", "not_measurable"), check("seam", "not_measurable")]).verdict).toBe("not_verified");
+    // blocked AE
+    expect(run("ok", [check("leakage", "ok")], { ae_blocked: "x" }).verdict).toBe("not_verified");
+    // a refusal or a check that did not run
+    expect(pictureVerdict({ ok: false, error: "nothing_to_check", message: "no region" })).toMatchObject({ verdict: "not_verified", checks: [{ check: "patch_check", summary: "no region" }] });
+    expect(pictureVerdict(null).verdict).toBe("not_verified");
+    expect(pictureVerdict({ ok: true, checks: [] }).verdict).toBe("not_verified");
+  });
+
+  it("a budget cut is not_verified, never a pass; fewer than half measured too; a fail still wins", () => {
+    const check = (c: string, verdict: string) => ({ check: c, verdict, summary: "s", numbers: {}, worst_times: [], fixes: [] });
+    const cut = pictureVerdict({
+      ok: true,
+      verdict: "ok",
+      checks: [check("leakage", "ok")],
+      sampled: { frames_sampled: 10, frames_measured: 8, range: [0, 2] },
+      render_budget: { cut: true },
+      unmeasured_frames: [{ time: 1.8, reason: "render budget reached" }, { time: 2, reason: "render budget reached" }],
+    });
+    expect(cut.verdict).toBe("not_verified");
+    expect(cut.checks.find((c) => c.check === "coverage")).toMatchObject({ verdict: "not_verified", worst_times: [1.8, 2] });
+    const half = pictureVerdict({ ok: true, verdict: "ok", checks: [check("leakage", "ok")], sampled: { frames_sampled: 10, frames_measured: 4, range: [0, 2] }, unmeasured_frames: Array.from({ length: 6 }, (_, i) => ({ time: i, reason: "this time could not be measured: x" })) });
+    expect(half.verdict).toBe("not_verified");
+    const failAndCut = pictureVerdict({ ok: true, verdict: "fail", checks: [check("leakage", "fail")], sampled: { frames_sampled: 10, frames_measured: 8, range: [0, 2] }, render_budget: { cut: true }, unmeasured_frames: [{ time: 2, reason: "render budget reached" }] });
+    expect(failAndCut.verdict).toBe("fail");
+  });
+
+  it("frames with no patch showing are a gap in the range: warn up to a quarter, fail beyond", () => {
+    const check = (c: string, verdict: string) => ({ check: c, verdict, summary: "s", numbers: {}, worst_times: [], fixes: [] });
+    const gap = (n: number) =>
+      pictureVerdict({
+        ok: true,
+        verdict: "ok",
+        checks: [check("leakage", "ok")],
+        sampled: { frames_sampled: 20, frames_measured: 20 - n, range: [0, 2] },
+        unmeasured_frames: Array.from({ length: n }, (_, i) => ({ time: i / 10, reason: "Patch: layer not visible at this time" })),
+      });
+    expect(gap(2).checks.find((c) => c.check === "coverage")!.verdict).toBe("warn");
+    expect(gap(2).verdict).toBe("warn");
+    expect(gap(8).verdict).toBe("fail");
+  });
+
+  it("structuralOnly keeps leakage, effect, slip, pops and coverage, and moves the finishing checks to pending_finish", () => {
+    const check = (c: string, verdict: string) => ({ check: c, verdict, summary: "s", numbers: {}, worst_times: [], fixes: [] });
+    const full = pictureVerdict({
+      ok: true,
+      verdict: "fail",
+      sampled: { frames_sampled: 6, frames_measured: 6, range: [0, 1] },
+      unmeasured_frames: [],
+      contact_sheet: { path: "sheet.png" },
+      checks: [check("leakage", "ok"), check("effect", "ok"), check("seam", "fail"), check("flicker", "warn"), check("pops", "ok"), check("drift", "fail"), check("frozen_grain", "fail"), check("slip", "ok"), check("sharpness", "warn")],
+    });
+    expect(full.verdict).toBe("fail");
+    const s = structuralOnly(full);
+    expect(s.verdict).toBe("pass");
+    expect(s.checks.map((c) => c.check)).toEqual(["leakage", "effect", "pops", "slip"]);
+    expect(s.pending_finish!.map((c) => c.check)).toEqual(["seam", "flicker", "drift", "frozen_grain", "sharpness"]);
+    expect(s.proof_path).toBe("sheet.png");
+    expect(s.range).toEqual([0, 1]);
+    // a structural fail still fails
+    const leak = structuralOnly(pictureVerdict({ ok: true, verdict: "fail", sampled: { frames_sampled: 6, frames_measured: 6, range: [0, 1] }, checks: [check("leakage", "fail"), check("seam", "ok")] }));
+    expect(leak.verdict).toBe("fail");
+    // a picture that was not verified stays not verified
+    const nv = structuralOnly(pictureVerdict({ ok: true, verdict: "ok", sampled: { frames_sampled: 10, frames_measured: 3, range: [0, 1] }, unmeasured_frames: Array.from({ length: 7 }, (_, i) => ({ time: i, reason: "render budget reached" })), render_budget: { cut: true }, checks: [check("leakage", "ok")] }));
+    expect(nv.verdict).toBe("not_verified");
+  });
+
+  it("pictureSampleTimes spreads frames and adds neighbour pairs, on the frame grid", () => {
+    const t = pictureSampleTimes({ start: 0, end: 2, fps: 25, spread: 5, neighbourAt: [0.5, 2] });
+    expect(t).toEqual([0, 0.52, 0.56, 1, 1.52, 1.96, 2]);
+    expect(pictureSampleTimes({ start: 1, end: 1, fps: 24, spread: 3 })).toEqual([1]);
+    expect(pictureSampleTimes({ start: 0, end: 1, fps: 24, spread: 16 })).toHaveLength(16);
   });
 });

@@ -75054,6 +75054,15 @@ var init_region_math = __esm({
   }
 });
 
+// src/picture-verdict.ts
+var PICTURE_CHECK_FAILED;
+var init_picture_verdict = __esm({
+  "src/picture-verdict.ts"() {
+    "use strict";
+    PICTURE_CHECK_FAILED = "picture_check_failed";
+  }
+});
+
 // src/tools/ext/patchcheck.ts
 function medianOf(a) {
   if (a.length === 0) return 0;
@@ -76897,6 +76906,7 @@ var init_patchcheck = __esm({
     init_frames();
     init_png_utils();
     init_region_math();
+    init_picture_verdict();
     init_planar_math();
     init_planar();
     init_session();
@@ -113111,8 +113121,8 @@ function takeImages(result) {
   return result && typeof result === "object" ? attached.get(result) ?? [] : [];
 }
 
-// src/picture-verdict.ts
-var PICTURE_CHECK_FAILED = "picture_check_failed";
+// src/tool-call.ts
+init_picture_verdict();
 
 // src/usage-log.ts
 var fs85 = __toESM(require("node:fs"), 1);

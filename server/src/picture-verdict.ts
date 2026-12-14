@@ -27,6 +27,12 @@ export interface PictureCheck {
   summary: string;
   /** Comp times (seconds) where it was worst, at most a handful. */
   worst_times?: number[];
+  /**
+   * True on a `not_verified` check whose measurement simply could not be made here (a flat fill has no
+   * texture to follow, no two samples are neighbours). It is listed, but it does not by itself make the
+   * whole picture `not_verified`: see overallVerdict().
+   */
+  not_measurable?: boolean;
 }
 
 /** What a picture check found, in the same shape for every tool. */
@@ -101,6 +107,17 @@ export function worstVerdict(verdicts: PictureVerdictName[]): PictureVerdictName
   let worst: PictureVerdictName = "pass";
   for (const v of verdicts) if (rank[v] > rank[worst]) worst = v;
   return worst;
+}
+
+/**
+ * The verdict of a list of checks: fail beats not_verified beats warn beats pass. Checks marked
+ * `not_measurable` are listed but left out; when nothing else is left the picture is `not_verified`
+ * (nothing was actually verified).
+ */
+export function overallVerdict(checks: PictureCheck[]): PictureVerdictName {
+  const counted = checks.filter((c) => c.not_measurable !== true);
+  if (counted.length === 0) return "not_verified";
+  return worstVerdict(counted.map((c) => c.verdict));
 }
 
 /** The code of a refusal that asks for the user's own words. */
