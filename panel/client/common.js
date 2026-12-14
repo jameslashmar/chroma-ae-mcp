@@ -441,20 +441,24 @@
     return DEFAULT_PORT;
   }
 
-  // Opt-in: when another After Effects holds the port, take the next free one. Only an exact true in
-  // config.json ("next_free_port") turns it on; settings.json is not used because SettingsStore rewrites it.
+  // On by default: when another After Effects on the same computer holds the port, take the next free one.
+  // Only an exact false in config.json ("next_free_port": false) turns it off; a missing, unreadable or
+  // malformed file, or any other value, leaves it on. An explicit CHROMA_AE_MCP_PORT means that port only, so
+  // it is off then too. settings.json is not used because SettingsStore rewrites it.
   var PORT_CANDIDATES = 10;
   // A fleet instance (instanceIdFrom) never walks: it binds the port it was given and keeps retrying it.
   function readNextFreePort(configPath, env) {
-    if (instanceIdFrom(env || process.env)) return false;
+    var e = env || process.env;
+    if (instanceIdFrom(e)) return false;
+    if (String((e && e.CHROMA_AE_MCP_PORT) || "").trim() !== "") return false;
     try {
       var cfgFile = configPath || getPaths().configPath;
       if (cfgFile && fs.existsSync(cfgFile)) {
         var cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
-        return !!cfg && cfg.next_free_port === true;
+        return !(cfg && cfg.next_free_port === false);
       }
-    } catch (e) {}
-    return false;
+    } catch (err) {}
+    return true;
   }
 
   function portFolder(stateDir, basePort, port) {

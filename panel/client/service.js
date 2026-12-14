@@ -23,8 +23,9 @@
   // host/ext/*.jsx files that failed to load in the last boot: [{ file, line, message }].
   var extLoadFailures = [];
   var paths = common.getPaths();
-  // Opt-in (config.json "next_free_port": true): when another After Effects holds the port, take the next
-  // free one of 10 and keep this service's own files in <stateDir>/ports/<port>/. Off: nothing changes.
+  // On by default (config.json "next_free_port": false turns it off): when another After Effects holds the
+  // port, take the next free one of 10 and keep this service's own files in <stateDir>/ports/<port>/.
+  // Off: nothing changes.
   var nextFreeOn = common.readNextFreePort(paths.configPath);
   // Log lines written before the port is settled wait here, so they land in the log of the service that
   // ends up owning them and not in the log of the service that holds the configured port.
@@ -1211,7 +1212,7 @@
     });
   }
 
-  // ---------- Next free port (opt-in) ----------
+  // ---------- Next free port (on by default) ----------
   function candidateCount() {
     return Math.max(1, Math.min(common.PORT_CANDIDATES, 65536 - basePort));
   }

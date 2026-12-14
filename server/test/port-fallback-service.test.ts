@@ -41,7 +41,7 @@ async function freeBase(): Promise<number> {
   throw new Error("no free port range");
 }
 
-describe("service: next free port (opt-in)", () => {
+describe("service: next free port (on by default)", () => {
   let root = "";
   let extDir = "";
   let base = 0;
@@ -110,18 +110,25 @@ describe("service: next free port (opt-in)", () => {
     const end = Date.now() + ms;
     while (Date.now() < end && !cond()) await new Promise((r) => setImmediate(r));
   };
+  // The test port goes in config.json ("port"), not in CHROMA_AE_MCP_PORT: an explicit environment port turns the
+  // option off, so a service booted with it set never walks. A config without "next_free_port" leaves it on.
   const writeConfig = (cfg: Record<string, unknown>) => {
     fs.mkdirSync(stateDir(), { recursive: true });
-    fs.writeFileSync(path.join(stateDir(), "config.json"), JSON.stringify(cfg));
+    fs.writeFileSync(path.join(stateDir(), "config.json"), JSON.stringify({ port: base, ...cfg }));
   };
   const AE2026 = "C:\\Program Files\\Adobe\\Adobe After Effects 2026\\Support Files";
   const AE2025 = "C:\\Program Files\\Adobe\\Adobe After Effects 2025\\Support Files";
 
   /** Starts one service as the After Effects with this process id; resolves when its core is loaded. */
-  function boot(o: { aePid: number | null; version?: string; hostPath?: string; check?: unknown; noCheck?: boolean; fleet?: boolean; late?: { resolve?: (r: unknown) => void } }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
-    process.env.CHROMA_AE_MCP_PORT = String(base);
-    // A fleet instance: the fleet sets the instance id to the port.
-    if (o.fleet) process.env.CHROMA_AE_MCP_INSTANCE = String(base);
+  function boot(o: { aePid: number | null; version?: string; hostPath?: string; check?: unknown; noCheck?: boolean; fleet?: boolean; envPort?: boolean; late?: { resolve?: (r: unknown) => void } }): { ready: Promise<void>; entry: { handle: Handle; opts: () => any } } {
+    if (o.fleet || o.envPort) {
+      // The fleet sets the port and, for an instance, the instance id to the same number.
+      process.env.CHROMA_AE_MCP_PORT = String(base);
+      if (o.fleet) process.env.CHROMA_AE_MCP_INSTANCE = String(base);
+    } else {
+      delete process.env.CHROMA_AE_MCP_PORT;
+      if (!fs.existsSync(path.join(stateDir(), "config.json"))) writeConfig({});
+    }
     const calls: Array<{ script: string; cb: Cb }> = [];
     const version = o.version ?? "26.0";
     class FakeCSInterface {
@@ -189,12 +196,43 @@ describe("service: next free port (opt-in)", () => {
     return s;
   };
 
-  it("option off (the default): the second After Effects never binds and nothing appears under ports/", async () => {
+  it("no config.json (nothing about the option): the second After Effects takes the next port", async () => {
+    // Only the port is in config.json (the tests cannot use 7790); next_free_port is absent.
+    const a = boot({ aePid: 1101 });
+    await a.ready;
+    await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+    expect(JSON.parse(readFile(path.join(stateDir(), "config.json")))).toEqual({ port: base });
+    const b = boot({ aePid: 1102, version: "25.2", hostPath: AE2025 });
+    await b.ready;
+    await until(() => readFile(path.join(portDir(base + 1), "service.log")).includes("Listening on"));
+    expect((await getHealth(base + 1)).body.instance).toMatchObject({ port: base + 1, ae_pid: 1102 });
+  });
+
+  it("option off (next_free_port false): the second After Effects never binds and nothing appears under ports/", async () => {
+    writeConfig({ next_free_port: false });
     const a = boot({ aePid: 1001 });
     await a.ready;
     await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const b = boot({ aePid: 1002, version: "25.2", hostPath: AE2025 });
+    await b.ready;
+    await spin(4000, () => readFile(path.join(stateDir(), "service.log")).includes("is held by"));
+    vi.advanceTimersByTime(5001);
+    await spin(500);
+    vi.useRealTimers();
+    expect(fs.existsSync(path.join(stateDir(), "ports"))).toBe(false);
+    expect(g.__fakeMcpOpts).toHaveLength(1);
+    expect(readFile(path.join(stateDir(), "service.log"))).toContain("is held by After Effects 2026");
+    expect(readFile(path.join(stateDir(), "service.log"))).not.toContain("using ");
+  });
+
+  it("CHROMA_AE_MCP_PORT set: the option is off, the second After Effects never binds and nothing appears under ports/", async () => {
+    writeConfig({ next_free_port: true });
+    const a = boot({ aePid: 1001, envPort: true });
+    await a.ready;
+    await until(() => readFile(path.join(stateDir(), "service.log")).includes("Listening on"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const b = boot({ aePid: 1002, version: "25.2", hostPath: AE2025, envPort: true });
     await b.ready;
     await spin(4000, () => readFile(path.join(stateDir(), "service.log")).includes("is held by"));
     vi.advanceTimersByTime(5001);
