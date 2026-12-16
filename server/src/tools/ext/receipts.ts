@@ -12,7 +12,7 @@ import {
   type ToolDefinition,
 } from "../common.js";
 import { checkpointDirFor, formatBackupTimestamp, verifyTargetGuard } from "../mutate.js";
-import { legacySubfolder, mcpRelative, readableSubfolders } from "../../project-files.js";
+import { mcpRelative, readableSubfolders } from "../../project-files.js";
 import { readAfterWrite } from "../read-back.js";
 
 export interface FingerprintKeyframe {
@@ -823,7 +823,7 @@ export const receiptsTools: ToolDefinition<any>[] = [
   {
     name: "ae_checkpoint_list",
     description:
-      `List \`.aep\` checkpoint files in \`<projectdir>/${mcpRelative("checkpoints")}\` (and in \`_mcp_checkpoints\` beside the .aep, where earlier versions put them), guarded by \`expect\`. ` +
+      `List \`.aep\` checkpoint files in \`<projectdir>/${mcpRelative("checkpoints")}\` (and in \`Chroma/MCP/checkpoints\` and \`_mcp_checkpoints\` beside the .aep, where earlier versions put them), guarded by \`expect\`. ` +
       AGENT_SAFETY_GUIDANCE,
     schema: AeCheckpointListSchema,
     handler: async (args, ctx) => {
@@ -844,10 +844,13 @@ export const receiptsTools: ToolDefinition<any>[] = [
       }
 
       const checkpointDir = checkpointDirFor(actualProjectPath);
-      // Earlier versions kept checkpoints in _mcp_checkpoints beside the .aep: those are listed too.
+      // Earlier versions kept checkpoints in Chroma/MCP/checkpoints or in _mcp_checkpoints beside the .aep:
+      // those are listed too. older_checkpoint_dir names the first of them that exists, older_checkpoint_dirs all of them.
       const dirs = readableSubfolders(actualProjectPath, "checkpoints").filter((d) => fs.existsSync(d));
-      const older = legacySubfolder(actualProjectPath, "checkpoints");
-      const olderField = dirs.includes(older) ? { older_checkpoint_dir: older } : {};
+      const olderDirs = dirs.filter((d) => d !== checkpointDir);
+      const olderField = olderDirs.length
+        ? { older_checkpoint_dir: olderDirs[0], ...(olderDirs.length > 1 ? { older_checkpoint_dirs: olderDirs } : {}) }
+        : {};
 
       if (dirs.length === 0) {
         return {

@@ -6,6 +6,7 @@ import {
   insideMcpStore,
   legacySubfolder,
   mcpFolder,
+  olderSubfolders,
   mcpRelative,
   mcpSubfolder,
   projectHome,
@@ -35,8 +36,12 @@ describe("project files: everything the MCP writes for a project goes in <projec
   it("names the folders under Chroma/MCP, with / in messages on every platform", () => {
     expect(mcpFolder(aep)).toBe(path.join(job, "Chroma", "MCP"));
     expect(mcpSubfolder(aep, "backups")).toBe(path.join(job, "Chroma", "MCP", "backups"));
-    expect(mcpSubfolder(aep, "checkpoints")).toBe(path.join(job, "Chroma", "MCP", "checkpoints"));
+    // Short, to keep paths short: 0.10.0 and 0.11.0 called it checkpoints.
+    expect(mcpSubfolder(aep, "checkpoints")).toBe(path.join(job, "Chroma", "MCP", "chp"));
+    expect(mcpRelative("checkpoints")).toBe("Chroma/MCP/chp");
     expect(legacySubfolder(aep, "checkpoints")).toBe(path.join(job, "_mcp_checkpoints"));
+    expect(olderSubfolders(aep, "checkpoints")).toEqual([path.join(job, "Chroma", "MCP", "checkpoints"), path.join(job, "_mcp_checkpoints")]);
+    expect(olderSubfolders(aep, "backups")).toEqual([path.join(job, "_mcp_backups")]);
     expect(legacySubfolder(aep, "assets")).toBe(path.join(job, "_assets"));
     expect(legacySubfolder(aep, "skills")).toBe(path.join(job, "ae-skills"));
     expect(projectOutputFolder(aep, "plates")).toBe(path.join(job, "Chroma", "MCP", "Spot plates") + path.sep);
@@ -46,6 +51,7 @@ describe("project files: everything the MCP writes for a project goes in <projec
 
   it("a project open from its own backups or checkpoints, new or old place, belongs to the folder they are kept for", () => {
     for (const inside of [
+      path.join(job, "Chroma", "MCP", "chp"),
       path.join(job, "Chroma", "MCP", "checkpoints"),
       path.join(job, "chroma", "mcp", "Backups"),
       path.join(job, "_mcp_checkpoints"),
@@ -54,7 +60,7 @@ describe("project files: everything the MCP writes for a project goes in <projec
       const copy = path.join(inside, "Spot_20261202-101500_auto-ae_set_property.aep");
       expect(projectHome(copy)).toBe(job);
       // So its checkpoints go to the same folder instead of nesting inside it.
-      expect(checkpointDirFor(copy)).toBe(path.join(job, "Chroma", "MCP", "checkpoints"));
+      expect(checkpointDirFor(copy)).toBe(path.join(job, "Chroma", "MCP", "chp"));
     }
     // A folder that only happens to be called backups is the project's own folder.
     expect(projectHome(path.join(job, "backups", "Spot.aep"))).toBe(path.join(job, "backups"));
@@ -62,12 +68,17 @@ describe("project files: everything the MCP writes for a project goes in <projec
     expect(projectHome(aep)).toBe(job);
   });
 
-  it("listings read the new folder, and the old one when it is there", () => {
+  it("listings read the new folder, and the older ones when they are there", () => {
     const dir = tmp();
     const p = path.join(dir, "Spot.aep");
-    expect(readableSubfolders(p, "checkpoints")).toEqual([path.join(dir, "Chroma", "MCP", "checkpoints")]);
-    fs.mkdirSync(path.join(dir, "_mcp_checkpoints"));
-    expect(readableSubfolders(p, "checkpoints")).toEqual([path.join(dir, "Chroma", "MCP", "checkpoints"), path.join(dir, "_mcp_checkpoints")]);
+    const now = path.join(dir, "Chroma", "MCP", "chp");
+    const earlier = path.join(dir, "Chroma", "MCP", "checkpoints");
+    const old = path.join(dir, "_mcp_checkpoints");
+    expect(readableSubfolders(p, "checkpoints")).toEqual([now]);
+    fs.mkdirSync(old);
+    expect(readableSubfolders(p, "checkpoints")).toEqual([now, old]);
+    fs.mkdirSync(earlier, { recursive: true });
+    expect(readableSubfolders(p, "checkpoints")).toEqual([now, earlier, old]);
   });
 
   it("a folder people put files in stays the old one while only that exists", () => {
@@ -96,6 +107,9 @@ describe("project files: everything the MCP writes for a project goes in <projec
     expect(insideMcpStore("D:\\jobs\\spot\\_MCP_Checkpoints\\a.aep")).toBe("_mcp_checkpoints");
     expect(insideMcpStore("/jobs/spot/Chroma/MCP/backups/a.aep")).toBe("Chroma/MCP/backups");
     expect(insideMcpStore("D:\\jobs\\spot\\chroma\\mcp\\checkpoints\\deep\\a.mov")).toBe("Chroma/MCP/checkpoints");
+    expect(insideMcpStore("/jobs/spot/Chroma/MCP/chp/a.aep")).toBe("Chroma/MCP/chp");
+    expect(insideMcpStore("D:\\jobs\\spot\\Chroma\\MCP\\CHP\\a.aep", ["checkpoints"])).toBe("Chroma/MCP/chp");
+    expect(insideMcpStore("/jobs/spot/Chroma/MCP/chp/a.aep", ["backups"])).toBeNull();
     expect(insideMcpStore("/jobs/spot/Chroma/MCP/checkpoints/a.aep", ["backups"])).toBeNull();
     expect(insideMcpStore("/jobs/spot/Chroma/MCP/Spot plates/a.png")).toBeNull();
     expect(insideMcpStore("/jobs/spot/MCP/backups/a.aep")).toBeNull();
