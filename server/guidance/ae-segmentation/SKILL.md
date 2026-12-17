@@ -147,15 +147,15 @@ You cannot do the first three steps; tell the person, in the chat, what each is:
    huggingface.co/settings/tokens and Hugging Face's own tool keeps it). You never ask for, see or
    handle the token, and this tool never prints or stores it.
 4. Then, with the person's yes in the chat and `segment.allow_install` on (section 1):
-   `ae_segment_setup { action: "install", models: ["sam3"], user_confirmed: true }`. It adds about 3.5 GB
+   `ae_segment_setup { action: "install", models: ["sam3"], user_confirmed: true }`. It adds about 3.4 GB
    beside SAM 2.1 large. The summary `status` gives names the licence and the link: say them.
 
 `ae_segment_setup { action: "status" }` shows `sam3`: whether the weights are here, the Hugging Face login
 and access (true, false, or null when unknown; never the token), the licence, and `next` says which step
 is missing. An install refuses before downloading with `hf_login_missing` (no login: tell them to run
 `hf auth login`), `hf_access_missing` (the account has no access yet: the model page, Meta's approval),
-or `sam3_revision_unset` (this build does not pin the weights' version yet: nothing to do but use SAM 2.1
-and tell the user). Do not retry these in a loop.
+or `sam3_revision_unset` (this build pins no version of the weights: nothing to do but use SAM 2.1 and tell
+the user). Do not retry these in a loop.
 
 ## 2. Prompts: say which thing
 
@@ -232,8 +232,12 @@ one the shot means (ask the user when the sheet does not make it clear), and run
 After a written run, `instances[]` lists every candidate, kept or not (`dropped_because`), and the review
 sheet shows the kept ones with a solid outline and the others dotted and marked `(not kept)`. **Look at
 it every time**: a text prompt can name the right kind of thing and still pick the wrong one of them.
-The flags and `islands` of sections 4 and 5 still apply to each kept instance's matte; SAM 3's scores
-are detection scores and `faint` is not raised for it.
+The flags and `islands` of sections 4 and 5 still apply to each kept instance's matte; `faint` is not
+raised for text instances. A score is the detection score on the frame the instance was first found and
+does not change after. Clear objects scored 0.85 to 0.97 in the tests; a find near 0.5 can be a stray
+sliver of a mask, so when the shot has one obvious thing of that name, `min_score: 0.7` keeps such finds
+out of the choice (they are still listed, as dropped). An instance hidden for a few frames (behind
+something) keeps its id when it comes back: its ranges have a gap there.
 
 Text prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what
 is missing; then use a box or clicks (SAM 2.1), or ask the person to set SAM 3 up.

@@ -99,15 +99,24 @@ run or cannot get SAM 3. Whether SAM 2.1 is removed later is not decided here.
    This product never asks for it, reads it, prints it or stores it: it only points Hugging Face's library at
    the login file it already made, for the download.
 4. Allow the install in the panel's settings menu and agree in the chat, as for SAM 2.1; the agent then runs
-   `ae_segment_setup` with `models: ["sam3"]`. About 3.5 GB more, beside SAM 2.1 `large`.
+   `ae_segment_setup` with `models: ["sam3"]`. About 3.4 GB more, beside SAM 2.1 `large`.
 
 `ae_segment_setup` checks, before it downloads anything and in this order, and refuses with a code:
 `hf_login_missing` (no login on this computer), `hf_access_missing` (logged in, no access to the repository
-yet), `sam3_revision_unset` (this build does not pin the commit of the weights to download yet: reading it needs
-access to the gated repository, which the machine this was written on did not have; a person with access sets
-`SAM3_REVISION` in `server/src/segment/manifest.ts` and the same constant in `chroma_segment.py`), then the
-size and disk checks. `status` shows the login and the access (never the token), the licence and the weights.
-A download is checked against the sizes and SHA-256 hashes Hugging Face lists for that commit.
+yet), `sam3_revision_unset` (only a build that pins no commit gives it), then the size and disk checks.
+`status` shows the login and the access (never the token), the licence and the weights.
+
+**The pinned weights.** The install fetches `facebook/sam3` at commit `3c879f39826c281e95690f02c7821c4de09afae7`
+(`SAM3_REVISION` in `server/src/segment/manifest.ts` and in `chroma_segment.py`; a test checks they agree), and
+only the eight files transformers needs: `config.json`, `model.safetensors` (3,439,938,512 bytes, SHA-256
+`6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a`), `processor_config.json`, `tokenizer.json`,
+`tokenizer_config.json`, `special_tokens_map.json`, `vocab.json`, `merges.txt`: 3,444,996,474 bytes in all. It
+never fetches `sam3.pt` (Meta's own checkpoint format, 3.45 GB more, which transformers does not load). The
+manifest pins every file's size and hash the way SAM 2.1's are (SHA-256 for the weights, the Git blob id for the
+rest); they were read from a snapshot fetched at that commit and match the hub's own listing of it. A download is
+checked twice: by the helper against the sizes and hashes the hub lists for the commit, then by the install
+against the manifest; a mismatch deletes it (`weights_mismatch`). Weights already on the disk are kept only when
+they match the manifest's sizes and hashes.
 
 **Licence.** SAM 3 is under the SAM License: a custom Meta licence, not Apache-2.0 like SAM 2.1. Use,
 modification and distribution are allowed under its own terms, with trade-control restrictions
@@ -118,24 +127,28 @@ and the link.
 **SAM 3.1 is not used.** `facebook/sam3.1` holds only Meta's own checkpoint format (`sam3.1_multiplex.pt`),
 not the transformers format this runtime loads, so it cannot be run through it.
 
-**Which machines.** Meta's README lists a CUDA GPU as a prerequisite. Measured here with randomly initialised
-weights (the real ones could not be downloaded), so these numbers say what the code path costs, not how good
-the masks are:
+**Which machines.** Meta's README lists a CUDA GPU as a prerequisite. Measured with the real weights on an
+RTX 3080 Ti (12 GB, bf16), a 72-frame clip at 1920 x 1080, through the helper, writing the mattes (the CPU row is
+from randomly initialised weights; the cost of the code path does not depend on the weights' values):
 
-| | resolution | model | per frame | GPU memory (peak) |
+| | model | per frame | GPU memory, peak allocated | the process on the GPU |
 |---|---|---|---|---|
-| RTX 4090, bf16 | 1920 x 1080 | box or clicks, 1 object | about 0.13 s through the helper | 1.3 GB |
-| RTX 4090, bf16 | 1920 x 1080 | text, 1 instance | about 0.19 s | 2.1 GB |
-| RTX 4090, bf16 | 1920 x 1080 | text, 3 instances | 0.26 s | 2.7 GB |
-| RTX 4090, bf16 | 960 x 540 | text, 1 or 3 instances | 0.16 s / 0.24 s | 2.1 GB / 2.7 GB |
-| CPU (24 threads), fp32 | 960 x 540 | box, 1 object / text, detector only | 5.7 s / 8.9 s | not applicable |
+| RTX 3080 Ti, bf16 | box or clicks, 1 object | 0.21 s | 1.3 GB | 2.0 GB |
+| RTX 3080 Ti, bf16 | box or clicks, 3 objects | 0.30 s | 1.5 GB | 1.9 GB |
+| RTX 3080 Ti, bf16 | text, 1 phrase, 1 instance | 0.31 s (0.28 s finding, the rest writing) | 2.4 GB | 3.1 GB |
+| RTX 3080 Ti, bf16 | text, 3 phrases, 3 instances | 0.57 s (0.48 s finding) | 2.9 GB | 3.4 GB |
+| CPU (24 threads), fp32, random weights | box, 1 object / text, detector only, 960 x 540 | 5.7 s / 8.9 s | not applicable | |
 
+Loading takes about 3 s (box model) or 5 s (text model) from a warm disk; the model stays loaded between runs.
 The weights take 0.9 GB (box and clicks, 466 M parameters) or 1.7 GB (text, 860 M) in bf16, twice that in
-fp32. Each tracked instance adds about 3.3 MB of state per frame; above 1500 instance-frames the state is kept
-in RAM instead of the GPU. A 12 GB card therefore has room (the text model, 8 instances, a few hundred frames).
-The frames are processed one at a time: transformers' SAM 3 API takes one frame per call, so there is no
-frame batching to size. The time barely depends on the picture's size, because the model always works at
-1008 x 1008.
+fp32. The tracked state grew by about 1 MB per object per frame for boxes and by 3.9 to 4.6 MB per instance per
+frame for text. A text job keeps it on the GPU up to 600 instance-frames (the most it may track: `max_instances`
+on every frame, so 75 frames at the default 8) and in RAM above that: measured on 72 frames with 3 instances, that
+cost 5% of the time (0.51 s a frame instead of 0.48) and saved 0.5 GB of GPU memory. A box job keeps it on the GPU
+up to 1500 object-frames. A 12 GB card therefore has room, also beside After Effects. The frames are processed one
+at a time: transformers' SAM 3 API takes one frame per call, so there is no frame batching to size. The model
+always works at 1008 x 1008, so the time depends little on the picture's size (a 320 x 320 clip took 0.18 to
+0.25 s a frame with a box).
 
 - **NVIDIA GPU (CUDA):** runs. A GPU too small for the weights is refused with `sam3_gpu_too_small`.
 - **CPU:** runs, slowly (the numbers above); it must be asked for (`model: "sam3"`) and the answer carries an
@@ -153,14 +166,56 @@ prompt only limits where instances are accepted. With several instances and no `
 labelled with its id and score) before a wrong one is taken. Each kept instance becomes its own layer
 (`<name> SEG <object> <id>`) or, with `layers: "combined"`, one union layer.
 
-**What is not known yet.** Nothing was run with the real weights. Untested against real output: the loading of
-`facebook/sam3` by the processors (`Sam3VideoProcessor`, `Sam3TrackerVideoProcessor`), the tokenizer files in the
-snapshot, the quality and scores of detections, whether the tracker's mask grid has the frame-edge fall-off SAM 2.1
-has (the edge carry is therefore off by default for SAM 3), the flags' thresholds (calibrated on SAM 2.1; `faint`
-is not raised for SAM 3), and the self-test's pass mark. The text model asks Hugging Face for a small kernel
-(`kernels-community/cv-utils`) at its first use; the helper runs offline, so it brings its own non-maximum
-suppression, and transformers' hole filling and sprinkle removal in new detections' masks stay off. A
-`live` script, `qa/segment-sam3-live.mjs`, checks all of this on a machine that has access.
+**Tested with the real weights** (2026-12-17, RTX 3080 Ti, bf16, transformers 5.25.0, offline, through the
+helper's `serve` protocol as the server drives it). The clips were rendered for the test: a wooden table and a
+wall, with a shaded red ball, a white mug with a handle and a yellow banana, each moving a few pixels a frame,
+1920 x 1080, 12 to 72 frames, with their exact masks. IoU is the matte at p >= 0.5 against the exact mask, at worst
+over the frames.
+
+- **Loading:** both processors and both models load `facebook/sam3` offline from the cache; `probe` reports it
+  present and usable on CUDA.
+- **Box through the SAM 3 tracker:** the ball, boxed on the middle frame of 16 (forward and backward): IoU
+  0.982 at worst, 0.987 mean. Ball, mug and banana boxed on frame 0 in one run: 0.981, 0.988, 0.979 at worst.
+  The self-test's disc: 0.988.
+- **Text:** "red ball", "white mug" and "banana" on the 16-frame clip found one instance each (scores 0.973,
+  0.973, 0.969), on all 16 frames with one id each, IoU 0.983, 0.982, 0.980 at worst; every kept instance's mask
+  was on its own object on every frame. "scissors" and "dog" found nothing (`no_instances`). Two red balls
+  and "red ball" without `select` gave `needs_choice` with both instances (0.969 and 0.973) and wrote nothing;
+  `select: { mode: "nearest" }` with a point on the left ball kept that one (IoU 0.981); `{ mode: "all" }` kept
+  both, each on its own ball on every frame. The same frames gave the same ids and scores in every run.
+- **Late entry and occlusion:** a ball rolling in from beyond the left edge was found on the first frame it
+  showed (half of it), lost while hidden behind the mug (three frames) and found again with the same id when it
+  came out (ranges `[[1, 13], [17, 23]]`; IoU 0.909 at worst, on the frame where only 1,300 px of it showed).
+  Through a box, the tracker's presence logit was -6 to -10 on the hidden frames and 4.6 to 21 where it showed,
+  and the flags said `gap` on the hidden frames, `edge_of_frame` where it entered, and one `pop_spike` where the
+  mug's handle cut it in two.
+- **Scores:** a score is the detection score on the frame the instance was first found, and it stays the same
+  after. Clear objects scored 0.85 to 0.97. The only weak find was "red disc" on the self-test's noise clip: one
+  instance at 0.54 whose mask was a sliver at the disc's edge (IoU 0 with it): a score near 0.5 can be a stray
+  find, and `min_score` is the way to keep such finds out of the choice. No threshold was changed for it.
+- **The frame's edge:** SAM 3's mask reaches it: it covered 100% of the last row of an arm running off the
+  bottom of the frame, at 320 x 320 and 1920 x 1080, with and without the edge carry. The carry stays off for
+  SAM 3 by default.
+- **The review sheet** was opened and looked at for every run: each instance outlined in its own colour on its
+  object and labelled `#id score` above it; kept solid, not kept dotted. A dark edge was added outside the
+  outlines after a dotted red outline was hard to see on the red ball.
+- **The kernel:** transformers asks Hugging Face for `kernels-community/cv-utils` (non-maximum suppression and
+  connected components) at the first use; the helper runs offline and brings its own for both, so transformers'
+  hole filling and speck removal (up to 16 cells of the 288 x 288 mask grid) run as with the kernel. On these
+  clips the model made one detection per object, so the suppression had nothing to remove, and the hole filling
+  changed no IoU; it costs about 30 ms a frame with 3 instances. The self-test checks both through transformers'
+  own functions.
+- **The self-test** passes at IoU 0.9 on every frame for the box and for the phrase "red circle", and the kernel
+  check (measured 0.988 and 0.993, 12 s on CUDA). It does not fail the install when it fails: SAM 3 is then not
+  chosen on its own.
+
+**What still needs real footage or After Effects.** All of the above is on rendered objects with clean edges
+and plain backgrounds, which a detector finds easily. Not known yet: how often "the hand" or "the phone screen"
+picks the right thing in real footage (several hands, a hand holding the phone, a screen showing a hand, motion
+blur, a hand partly out of the frame), the scores real objects get there, whether the suppression and the hole
+filling matter on real masks, and the flags on SAM 3's real masks of people. The whole path in After Effects
+(render, the helper, the SEG layers, `needs_choice` in the answer) is run by `qa/segment-sam3-live.mjs` on a
+machine with SAM 3 installed; it has not been run yet.
 
 ## What it needs
 
