@@ -1,7 +1,12 @@
 """Checks of chroma_segment.py's SAM 3 logic that need nothing but the standard library: no torch, no model.
 Run as: python -I helper-check.py <folder of chroma_segment.py>. Prints {"checks": n} and exits 0 when all hold."""
+import fnmatch
 import json
+import os
+import random
+import shutil
 import sys
+import tempfile
 import types
 
 sys.dont_write_bytecode = True
@@ -125,9 +130,108 @@ check(fp32 is not None and fp32[0] == "sam3_gpu_too_small", "fp32 needs twice th
 mps = cs.sam3_device_problem(t, "mps", "fp32")
 check(mps is not None and mps[0] == "sam3_device_unsupported" and "Apple" in mps[1], "Apple GPUs are refused")
 check(cs.sam3_device_problem(t, "cpu", "fp32") is None, "the CPU is allowed (slowly)")
+# the state's memory per object-frame, measured with the real weights: about 4.7 MB for a text job, 1 MB for a box job
+check(abs(cs.sam3_need_gb("text", 2, 1000) - cs.sam3_need_gb("text", 2) - 1000 * 4.7 / 1024.0) < 1e-9, "a text job's state is 4.7 MB per instance-frame")
+check(abs(cs.sam3_need_gb("tracker", 2, 1000) - cs.sam3_need_gb("tracker", 2) - 1000 * 1.0 / 1024.0) < 1e-9, "a box job's state is 1 MB per object-frame")
+eight = cs.sam3_device_problem(fake_torch(8), "cuda", "bf16", "text", 1500)
+check(eight is not None and eight[0] == "sam3_gpu_too_small", "8 GB is too little for 1500 instance-frames of text state on the GPU")
+check(cs.sam3_device_problem(fake_torch(8), "cuda", "bf16", "text", cs.SAM3_TEXT_STATE_ON_CPU_ABOVE) is None, "8 GB runs a text job at the most state it keeps on the GPU")
+check(cs.sam3_device_problem(fake_torch(8), "cuda", "bf16", "tracker", 1500) is None, "8 GB runs a box job with 1500 object-frames on the GPU")
+# where a text job keeps its state: the GPU up to 600 instance-frames (75 frames at 8 instances), then the CPU
+check(cs.SAM3_TEXT_STATE_ON_CPU_ABOVE == 600 and cs.text_state_device(75, 8, "cuda") == "cuda" and cs.text_state_device(76, 8, "cuda") == "cpu", "the text state moves to the CPU above 600 instance-frames")
+check(cs.text_state_device(300, 2, "cuda") == "cuda", "a short job with few instances keeps it on the GPU")
 cs.sam3_classes = lambda: (False, "this transformers (5.0) has no Sam3VideoModel")
 missing = cs.sam3_device_problem(t, "cuda", "bf16")
 check(missing is not None and missing[0] == "sam3_unavailable", "an old transformers is refused")
+
+# ---- a text job writes mattes only when it keeps instances and nothing waits for a choice
+check(cs.text_writes_mattes([{"id": 1}], []) is True, "kept instances, no choice pending: mattes are written")
+check(cs.text_writes_mattes([{"id": 1}, {"id": 2}], ["ball"]) is False, "needs_choice: no mattes are written")
+check(cs.text_writes_mattes([], []) is False, "nothing kept: no mattes")
+
+# ---- the kernel stand-in's connected components, when this Python has torch and numpy (the helper's runtime does)
+try:
+    import numpy  # noqa: F401
+    import torch
+except Exception:
+    torch = None
+if torch is not None:
+
+    def flood(grid):
+        h, w = len(grid), len(grid[0])
+        size = [[0] * w for _ in range(h)]
+        seen = [[False] * w for _ in range(h)]
+        for y in range(h):
+            for x in range(w):
+                if grid[y][x] and not seen[y][x]:
+                    seen[y][x] = True
+                    todo, part = [(y, x)], []
+                    while todo:
+                        a, b = todo.pop()
+                        part.append((a, b))
+                        for dy in (-1, 0, 1):
+                            for dx in (-1, 0, 1):
+                                c, d = a + dy, b + dx
+                                if 0 <= c < h and 0 <= d < w and grid[c][d] and not seen[c][d]:
+                                    seen[c][d] = True
+                                    todo.append((c, d))
+                    for a, b in part:
+                        size[a][b] = len(part)
+        return size
+
+    rng = random.Random(4)
+    grids = [[[1 if rng.random() < 0.45 else 0 for _ in range(23)] for _ in range(19)] for _ in range(3)]
+    labels, counts = cs.component_counts(torch.tensor(grids, dtype=torch.uint8)[:, None])
+    check(all(counts[i, 0].tolist() == flood(grids[i]) for i in range(3)), "component_counts gives each pixel its 8-connected part's size, 0 off the mask")
+    check(all(int(labels[i, 0, y, x]) == 0 for i in range(3) for y in range(19) for x in range(23) if not grids[i][y][x]), "labels are 0 off the mask")
+    lab = labels[0, 0].tolist()
+    check(all((lab[y][x] == lab[y][x + 1]) for y in range(19) for x in range(22) if grids[0][y][x] and grids[0][y][x + 1]), "neighbours share a label")
+
+# ---- fetch takes the pinned commit and only SAM3_FILES (never sam3.pt), with stand-ins for huggingface_hub and tqdm
+check(cs.SAM3_REVISION == "3c879f39826c281e95690f02c7821c4de09afae7", "the pinned commit")
+listing = {"config.json": 25843, "model.safetensors": 3439938512, "processor_config.json": 1712, "tokenizer.json": 3642073, "tokenizer_config.json": 799, "special_tokens_map.json": 588, "vocab.json": 862328, "merges.txt": 524619, "sam3.pt": 3450062241, "README.md": 26038, "LICENSE": 7352, ".gitattributes": 1519}
+taken = [f for f in listing if any(fnmatch.fnmatch(f, pat) for pat in cs.SAM3_FILES)]
+check(sorted(taken) == sorted(cs.SAM3_FILES) and "sam3.pt" not in taken, "of the repository's files fetch takes SAM3_FILES alone, not sam3.pt")
+calls = {}
+snap = tempfile.mkdtemp(prefix="helper-check-")
+try:
+    for f in cs.SAM3_FILES:
+        with open(os.path.join(snap, f), "w") as fh:
+            fh.write("x")
+
+    def snapshot_download(repo, revision=None, allow_patterns=None, **kw):
+        calls.update(repo=repo, revision=revision, allow_patterns=allow_patterns)
+        return snap
+
+    class HfApi(object):
+        def whoami(self):
+            return {"name": "someone"}
+
+        def auth_check(self, repo):
+            return None
+
+        def model_info(self, repo, revision=None, files_metadata=False):
+            sib = [types.SimpleNamespace(rfilename=f, size=1, lfs=None) for f in cs.SAM3_FILES]
+            return types.SimpleNamespace(siblings=sib)
+
+    hub = types.ModuleType("huggingface_hub")
+    hub.snapshot_download, hub.HfApi, hub.get_token = snapshot_download, HfApi, lambda: "stand-in"
+    tq = types.ModuleType("tqdm")
+
+    class _Bar(object):
+        def __init__(self, *a, **kw):
+            pass
+
+    tq.tqdm = _Bar
+    sys.modules["huggingface_hub"], sys.modules["tqdm"] = hub, tq
+    sent = []
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 0 and calls.get("revision") == cs.SAM3_REVISION and calls.get("allow_patterns") == list(cs.SAM3_FILES), "fetch asks for the pinned commit and the listed files")
+    check(sent[-1].get("verified") is True and sent[-1].get("revision") == cs.SAM3_REVISION, "the fetched files are checked against the hub's listing")
+finally:
+    sys.modules.pop("huggingface_hub", None)
+    sys.modules.pop("tqdm", None)
+    shutil.rmtree(snap, ignore_errors=True)
 
 # ---- fetch refuses without a pinned revision, before anything is downloaded
 sent = []

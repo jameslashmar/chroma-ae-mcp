@@ -313,19 +313,35 @@ export const SAM3_REPO = "facebook/sam3";
 export const SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
 
 /**
- * The commit of facebook/sam3's main branch that an install fetches. NOT SET: the repository is gated (a person asks
- * for access on its model page and Meta approves by hand), reading its commit needs that access, and the machine this
- * was written on has none. Until someone with access sets this (and SAM3_REVISION in panel/tools/segment/
- * chroma_segment.py to the same commit), an install that asks for sam3 is refused with sam3_revision_unset and nothing
- * is downloaded. A fetched snapshot is checked against the sizes and sha256 the hub lists for that commit.
+ * The commit of facebook/sam3's main branch that an install fetches (the same constant is SAM3_REVISION in
+ * panel/tools/segment/chroma_segment.py; a test checks they agree). The repository is gated: a person asks for access
+ * on its model page and Meta approves by hand. null would refuse every SAM 3 install with sam3_revision_unset.
  */
-export const SAM3_REVISION: string | null = null;
+export const SAM3_REVISION: string | null = "3c879f39826c281e95690f02c7821c4de09afae7";
 
 /** Meta's own licence, not Apache-2.0: use, modification and distribution under its terms, with trade-control limits. */
 export const SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" } as const;
 
-/** Size of model.safetensors in transformers format (850 M parameters in fp32); the repository's exact size is known only to those with access. */
-export const SAM3_APPROX_BYTES = 3_450_000_000;
+/**
+ * What the helper's fetch takes at SAM3_REVISION (its SAM3_FILES, by name), with each file's size and hash as SAM 2.1's
+ * are pinned: sha256 for the weights (the Git LFS oid), the Git blob id for the rest. Read from a snapshot fetched at
+ * that commit and matched against the hub's own listing of it (size, blob id, lfs sha256), 2026-12-17. Not taken:
+ * sam3.pt (Meta's own checkpoint format, 3,450,062,241 bytes, which transformers does not load), README.md, LICENSE,
+ * .gitattributes.
+ */
+export const SAM3_FILES: ModelFile[] = [
+  { path: "config.json", bytes: 25_843, git_oid: "3e600e765b0f1b4c52680aed9ad242c9a90f7ed1" },
+  { path: "model.safetensors", bytes: 3_439_938_512, sha256: "6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a" },
+  { path: "processor_config.json", bytes: 1_712, git_oid: "9d3bd6df8a54852cd56087a3ae019cce051de2b2" },
+  { path: "tokenizer.json", bytes: 3_642_073, git_oid: "bd1e367764006ad6a2249b1dcc0b20879c7c211f" },
+  { path: "tokenizer_config.json", bytes: 799, git_oid: "1f20c0274c5d4581b5ccdcbdddd7a22729b5c57b" },
+  { path: "special_tokens_map.json", bytes: 588, git_oid: "cf0682d6de72c1547f41b4f6d7c59f62deffef94" },
+  { path: "vocab.json", bytes: 862_328, git_oid: "182766ce89b439768edadda342519f33802f5364" },
+  { path: "merges.txt", bytes: 524_619, git_oid: "76e821f1b6f0a9709293c3b6b51ed90980b3166b" },
+];
+
+/** The download and the disk SAM 3 takes: the sum of SAM3_FILES (3.44 GB; the weights are 860 M parameters in fp32). */
+export const SAM3_BYTES = SAM3_FILES.reduce((s, f) => s + f.bytes, 0);
 
 /** What a person must do first: no tool can. */
 export const SAM3_ACCESS_STEPS =
@@ -397,7 +413,7 @@ export interface SizeEstimate {
 
 export function estimateSizes(lockSpec: LockSpec, models: SetupModelName[]): SizeEstimate {
   const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_APPROX_BYTES : MODELS[m].bytes), 0);
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_BYTES : MODELS[m].bytes), 0);
   const parts = {
     uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
     python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },

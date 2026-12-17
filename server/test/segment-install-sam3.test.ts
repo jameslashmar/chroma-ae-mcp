@@ -1,10 +1,11 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkSam3, hfTokenPath, helperRunEnv, install, installStatus, planInstall, rootLayout, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
-import { SAM3_LICENSE, SAM3_PAGE_URL } from "../src/segment/manifest.js";
+import { checkSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
+import { SAM3_BYTES, SAM3_FILES, SAM3_LICENSE, SAM3_PAGE_URL, SAM3_REVISION, type ModelFile } from "../src/segment/manifest.js";
 import { fakeMachine, parentEnv } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
@@ -30,10 +31,22 @@ afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const hf = (o: Partial<HfAccess>): InstallDeps["hfAccess"] => async () => ({ checked: true, logged_in: true, access: true, ...o });
 
+const contentOf = (f: string): string => (f === "model.safetensors" ? "weights" : "{}");
+
 function writeSnapshot(hfHome: string, rev: string, files = ["config.json", "model.safetensors", "tokenizer.json", "processor_config.json"]): void {
   const dir = path.join(hfHome, "hub", "models--facebook--sam3", "snapshots", rev);
   fs.mkdirSync(dir, { recursive: true });
-  for (const f of files) fs.writeFileSync(path.join(dir, f), f === "model.safetensors" ? "weights" : "{}");
+  for (const f of files) fs.writeFileSync(path.join(dir, f), contentOf(f));
+}
+
+/** A manifest file list for writeSnapshot's files, pinned the way SAM3_FILES is: sha256 for the weights, git blob ids for the rest. */
+function filesOf(names = ["config.json", "model.safetensors", "tokenizer.json", "processor_config.json"]): ModelFile[] {
+  return names.map((f) => {
+    const body = contentOf(f);
+    return f === "model.safetensors"
+      ? { path: f, bytes: body.length, sha256: crypto.createHash("sha256").update(body).digest("hex") }
+      : { path: f, bytes: body.length, git_oid: crypto.createHash("sha1").update(`blob ${body.length}\0${body}`).digest("hex") };
+  });
 }
 
 describe("planInstall with sam3: login, access, the build's pin, then size and disk", () => {
@@ -58,7 +71,7 @@ describe("planInstall with sam3: login, access, the build's pin, then size and d
 
   it("refuses with sam3_revision_unset when this build pins no commit, after login and access pass", async () => {
     const m = fakeMachine(home);
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}) }, lockDir: LOCK_DIR });
+    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: null }, lockDir: LOCK_DIR });
     expect(plan.refusal?.code).toBe("sam3_revision_unset");
     expect(plan.refusal?.message).toMatch(/SAM 2\.1 still works/);
   });
@@ -78,7 +91,8 @@ describe("planInstall with sam3: login, access, the build's pin, then size and d
     expect(plan.summary).toContain(SAM3_LICENSE.name);
     expect(plan.summary).toContain(SAM3_LICENSE.url);
     expect(plan.summary).toMatch(/not Apache-2\.0/);
-    expect(plan.summary).toMatch(/SAM 3 \(about 3\.5 GB\)/);
+    expect(plan.summary).toMatch(/SAM 3 \(about 3\.4 GB\)/);
+    expect(plan.sam3?.bytes).toBe(SAM3_BYTES);
     expect(plan.summary).toMatch(/never redistributes/);
     expect(plan.sam3?.page).toBe(SAM3_PAGE_URL);
     expect(plan.sizes?.parts.models.names).toEqual(["large", "sam3"]);
@@ -141,6 +155,46 @@ describe("checkSam3", () => {
   });
 });
 
+describe("the pinned SAM 3 snapshot", () => {
+  it("is the commit the helper pins, with every file the helper's fetch takes, and never sam3.pt", () => {
+    const py = fs.readFileSync(path.join(LOCK_DIR, "chroma_segment.py"), "utf8");
+    expect(SAM3_REVISION).toMatch(/^[0-9a-f]{40}$/);
+    expect(py).toContain(`SAM3_REVISION = "${SAM3_REVISION}"`);
+    const listed = /^SAM3_FILES = \(([^)]*)\)/m.exec(py)![1].split(",").map((x) => x.trim().replace(/^"|"$/g, "")).filter(Boolean);
+    expect(listed.sort()).toEqual(SAM3_FILES.map((f) => f.path).sort());
+    expect(SAM3_FILES.map((f) => f.path)).not.toContain("sam3.pt");
+    expect(SAM3_BYTES).toBe(SAM3_FILES.reduce((s, f) => s + f.bytes, 0));
+    expect(SAM3_BYTES).toBe(3_444_996_474);
+    for (const f of SAM3_FILES) {
+      if (f.path === "model.safetensors") expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+      else expect(f.git_oid).toMatch(/^[0-9a-f]{40}$/);
+    }
+    expect(sam3Pin({})).toEqual({ revision: SAM3_REVISION, files: SAM3_FILES });
+    expect(sam3Pin({ sam3Revision: REV })).toEqual({ revision: REV, files: null });
+  });
+
+  it("checkSam3 with the pin's files wants each at its size, and with hash its hash", async () => {
+    const hfHome = path.join(tmp, "hf");
+    const files = filesOf();
+    writeSnapshot(hfHome, REV);
+    expect(await checkSam3(hfHome, nodeFs, HOST, REV, files)).toMatchObject({ ok: true, present: true, revision: REV, bytes: 2 + 7 + 2 + 2 });
+    expect((await checkSam3(hfHome, nodeFs, HOST, REV, files, true)).ok).toBe(true);
+    const more = [...files, { path: "vocab.json", bytes: 2, git_oid: files[0].git_oid }];
+    const missing = await checkSam3(hfHome, nodeFs, HOST, REV, more);
+    expect(missing.ok).toBe(false);
+    expect(missing.problems).toEqual(["vocab.json missing"]);
+    const dir = path.join(hfHome, "hub", "models--facebook--sam3", "snapshots", REV);
+    fs.writeFileSync(path.join(dir, "model.safetensors"), "WEIGHTS");
+    const sized = await checkSam3(hfHome, nodeFs, HOST, REV, files);
+    expect(sized.ok).toBe(true);
+    const hashed = await checkSam3(hfHome, nodeFs, HOST, REV, files, true);
+    expect(hashed.ok).toBe(false);
+    expect(hashed.problems.join(" ")).toMatch(/model\.safetensors sha256/);
+    fs.writeFileSync(path.join(dir, "config.json"), "{ }");
+    expect((await checkSam3(hfHome, nodeFs, HOST, REV, files)).problems.join(" ")).toMatch(/config\.json is 3 bytes, expected 2/);
+  });
+});
+
 describe("install with sam3 (fake programs)", () => {
   function machine(fetch: (rev: string, call: { env: Record<string, string>; args: string[] }) => { stdout: string[]; effect?: () => void }) {
     const seen: { args: string[]; env: Record<string, string | undefined> }[] = [];
@@ -180,6 +234,27 @@ describe("install with sam3 (fake programs)", () => {
     expect(state.sam3).toMatchObject({ repo: "facebook/sam3", revision: REV, selftest: { ok: true } });
     expect(fs.readFileSync(path.join(rootLayout(root, HOST).hfHome, "hub", "models--facebook--sam3", "refs", "main"), "utf8")).toBe(REV);
     expect(JSON.stringify(state)).not.toMatch(/token/i);
+  });
+
+  it("keeps a snapshot already here that matches the manifest's sizes and hashes: no login check, no fetch", async () => {
+    const { m, seen } = machine(good);
+    writeSnapshot(rootLayout(root, HOST).hfHome, REV);
+    let asked = 0;
+    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }), sam3Revision: REV, sam3Files: filesOf() }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(out.error).toBeUndefined();
+    expect(out.ok).toBe(true);
+    expect(seen.some((s) => s.args[3] === "fetch")).toBe(false);
+    expect(asked).toBe(0);
+  });
+
+  it("deletes SAM 3 and fails with weights_mismatch when a fetched file does not match the manifest, though the hub's check passed", async () => {
+    const { m } = machine(good);
+    const files = filesOf().map((f) => (f.path === "model.safetensors" ? { ...f, sha256: "0".repeat(64) } : f));
+    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV, sam3Files: files }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(out.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
+    expect(out.error?.message).toMatch(/does not match the manifest/);
+    expect(out.error?.message).toMatch(/model\.safetensors sha256/);
+    expect(fs.existsSync(path.join(rootLayout(root, HOST).hfHome, "hub", "models--facebook--sam3"))).toBe(false);
   });
 
   it("answers the helper's hf_access_missing with the person's steps, and keeps the failure's code", async () => {
@@ -237,7 +312,7 @@ describe("status shows the same facts, never the token", () => {
     expect(st.sam3.hf).toEqual({ checked: true, logged_in: true, access: false });
     expect(st.sam3.license).toEqual({ name: "SAM License", url: SAM3_LICENSE.url });
     expect(st.sam3.present).toBe(false);
-    expect(st.sam3.pinned_revision).toBeNull();
+    expect(st.sam3.pinned_revision).toBe(SAM3_REVISION);
     expect(JSON.stringify(st.sam3)).not.toMatch(/hf_[A-Za-z0-9]{10}/);
     const quick = await installStatus(root, helper, { deps: m.deps, probe: false });
     expect(quick.sam3.hf).toBeNull();

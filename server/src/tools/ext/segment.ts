@@ -929,7 +929,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     });
     const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
-      ...(d.text ? [`SAM 3 (the ${SAM3_LICENSE.name}, ${SAM3_LICENSE.url}) found the instances; the score is its detection score. Its flags are not calibrated: faint is not raised for it.`] : []),
+      ...(d.text ? [`SAM 3 (the ${SAM3_LICENSE.name}, ${SAM3_LICENSE.url}) found the instances; the score is its detection score on the frame each was first found (it does not change after; on clear objects 0.85-0.97 was measured, and a find near 0.5 may be a stray mask). faint is not raised for text instances; the other flags work as for a box.`] : []),
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present, unless it left and came back through the frame's edge), jump (the area changes by over 35% while it hardly moves), pop_spike (the outline flickers by more than its motion explains), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run.",
     ];

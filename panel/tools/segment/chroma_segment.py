@@ -77,30 +77,34 @@ MODEL_IDS = {
     "sam3": "facebook/sam3",
 }
 # SAM 3 (facebook/sam3, transformers format) is a gated repository: a person asks for access on its model page, Meta
-# approves by hand, and the person is logged in to Hugging Face on this machine. Its revision is the commit of the repo's
-# main branch; reading that needs the same access, which the machine this was written on does not have, so it is not
-# known here. Until a person with access sets it (and server/src/segment/manifest.ts SAM3_REVISION to the same commit)
-# fetch refuses to download SAM 3 (error sam3_revision_unset). Runs load whatever snapshot is in the local cache.
+# approves by hand, and the person is logged in to Hugging Face on this machine. fetch downloads SAM3_REVISION (the same
+# commit as SAM3_REVISION in server/src/segment/manifest.ts, which pins every file's size and hash) and only the files
+# in SAM3_FILES: never sam3.pt, Meta's own checkpoint format, which transformers does not load. Runs load whatever
+# snapshot is in the local cache.
 SAM3_NAME = "sam3"
 SAM3_REPO = "facebook/sam3"
-SAM3_REVISION = None
+SAM3_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
 SAM3_PAGE = "https://huggingface.co/facebook/sam3"
+SAM3_FILES = ("config.json", "model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt")
 # What a complete SAM 3 snapshot holds: these files, one tokenizer file and one processor configuration.
 SAM3_REQUIRED = ("config.json", "model.safetensors")
 SAM3_ONE_OF = (("tokenizer.json", "vocab.json"), ("processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"))
-SAM3_FETCH_PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.model"]
-# Measured with random weights (Sam3VideoConfig / Sam3TrackerVideoConfig defaults) on an RTX 4090, bf16: the text model
-# (detector and tracker) has 860 M parameters, the box and click model 466 M. A run needs the weights, about 1 GB of
-# working memory and about 3.3 MB per tracked object per frame while that state lives on the GPU.
+# The model sizes (860 M parameters for the text model, detector and tracker; 466 M for the box and click model) and the
+# memory a run takes. Measured with the real weights on an RTX 3080 Ti (12 GB), bf16, 1920 x 1080: the process took
+# about 1 GB beside the weights and the state; the state grew by about 1 MB per tracked object per frame for a box job
+# and 3.9 to 4.6 MB per instance per frame for a text job, while it lived on the GPU.
 SAM3_PARAMS = {"text": 859.9e6, "tracker": 465.8e6}
 SAM3_BASE_GB = 1.2
-SAM3_STATE_MB_PER_OBJ_FRAME = 3.3
+SAM3_STATE_MB_PER_OBJ_FRAME = {"text": 4.7, "tracker": 1.0}
 SAM3_MASK_GRID = 288
 # A text job tracks at most this many instances at once (all prompts together); 8 unless the job says more.
 MAX_TEXT_INSTANCES = 16
 DEFAULT_TEXT_INSTANCES = 8
-# The state of the tracked instances stays on the GPU up to this many instance-frames (about 5 GB), then moves to the CPU.
+# The tracked state stays on the GPU up to this many object-frames (instance-frames for a text job), then lives on the
+# CPU. Text: 600 (about 2.8 GB); with the state on the CPU a 72-frame, 3-instance text job took 0.51 s a frame instead
+# of 0.48 and 0.5 GB less GPU memory (measured, real weights). Box and clicks: 1500 (about 1.5 GB), not measured on the CPU.
 SAM3_STATE_ON_CPU_ABOVE = 1500
+SAM3_TEXT_STATE_ON_CPU_ABOVE = 600
 # Low-resolution masks kept for every instance on every frame while a text job runs (fp16, 288 x 288 each, on the CPU).
 MAX_TEXT_CELLS = 12000
 MAX_TEXT_LEN = 120
@@ -388,15 +392,16 @@ def sam3_classes():
 
 
 def sam3_need_gb(kind, dtype_bytes, obj_frames_on_gpu=0):
-    """GPU memory a SAM 3 run needs, in GB: the weights, the working memory measured with random weights, and the
-    tracked state that stays on the GPU. kind is "text" (Sam3VideoModel) or "tracker" (Sam3TrackerVideoModel)."""
-    return SAM3_PARAMS[kind] * dtype_bytes / 2.0**30 + SAM3_BASE_GB + obj_frames_on_gpu * SAM3_STATE_MB_PER_OBJ_FRAME / 1024.0
+    """GPU memory a SAM 3 run needs, in GB: the weights, the working memory, and the tracked state that stays on the
+    GPU (measured with the real weights). kind is "text" (Sam3VideoModel) or "tracker" (Sam3TrackerVideoModel)."""
+    return SAM3_PARAMS[kind] * dtype_bytes / 2.0**30 + SAM3_BASE_GB + obj_frames_on_gpu * SAM3_STATE_MB_PER_OBJ_FRAME[kind] / 1024.0
 
 
 def sam3_device_problem(torch, device, dtype, kind="text", obj_frames_on_gpu=0):
     """None when SAM 3 may run on this device, else (code, message). What is known:
-    cuda: ran with random weights (an RTX 4090); the model needs the weights plus about 1.2 GB plus the tracked state.
-    cpu: ran with random weights, at 5 to 9 s a frame (24 threads); allowed, slow.
+    cuda: ran with the real weights (an RTX 3080 Ti, 12 GB); the model needs the weights plus about 1.2 GB plus the
+    tracked state.
+    cpu: ran with random weights only, at 5 to 9 s a frame (24 threads); allowed, slow.
     mps: could not be tried (no Apple GPU where this was written); Meta lists a CUDA GPU as the requirement. Refused."""
     ok, why = sam3_classes()
     if not ok:
@@ -997,12 +1002,36 @@ def greedy_nms(ious, probs, threshold):
     return sorted(keep)
 
 
+def component_counts(on):
+    """transformers' cc_2d on a bool or 0/1 N x 1 x H x W tensor: (labels, counts), int32 tensors of its shape. A pixel
+    on the mask has a label (1 + an index, the same on its whole 8-connected part, as cc_torch's 8-connectivity) and its
+    part's pixel count; off the mask both are 0. The N masks are labelled as one tall image with an empty row between
+    them (label_parts on a GPU, label_parts_np on the CPU)."""
+    import torch
+
+    n, c, h, w = on.shape
+    m = (on != 0).reshape(n * c, h, w)
+    tall = torch.cat([m, torch.zeros((n * c, 1, w), dtype=torch.bool, device=m.device)], 1).reshape(n * c * (h + 1), w)
+    total = tall.numel()
+    if tall.device.type == "cpu":
+        lab = torch.from_numpy(label_parts_np(tall.numpy())[0])
+    else:
+        lab = label_parts(tall)[0]
+    flat = lab.reshape(-1)
+    key = torch.where(flat >= 0, flat, torch.full_like(flat, total))
+    area = torch.zeros(total + 1, dtype=torch.int64, device=lab.device).scatter_add_(0, key, torch.ones_like(key))
+    area[total] = 0
+    counts = area[key].reshape(n * c, h + 1, w)[:, :h].reshape(n, c, h, w).to(torch.int32)
+    labels = (lab + 1).reshape(n * c, h + 1, w)[:, :h].reshape(n, c, h, w).to(torch.int32)
+    return labels, counts
+
+
 class CvUtilsShim(object):
     """transformers' Sam3VideoModel gets its detection NMS and connected components from a kernel it fetches from the
     Hugging Face hub (kernels-community/cv-utils) at the first use. The helper runs offline, so the fetch fails and
-    transformers then skips the NMS: duplicate detections of one object stay. This stands in for the kernel: generic_nms
-    is done here; cc_2d (hole filling and sprinkle removal in new detections' masks) is not, it raises, which
-    transformers catches and skips as it does without the kernel."""
+    transformers then skips both: duplicate detections of one object stay, and the masks keep the small holes and
+    specks the model's own post-processing removes (up to fill_hole_area cells of its 288 x 288 mask grid: 16 for
+    facebook/sam3). This stands in for the kernel: generic_nms by greedy_nms, cc_2d by component_counts."""
 
     def generic_nms(self, ious, probs, iou_threshold, use_iou_matrix=True):
         import torch
@@ -1010,8 +1039,8 @@ class CvUtilsShim(object):
         keep = greedy_nms(ious.float().cpu().tolist(), probs.float().cpu().tolist(), float(iou_threshold))
         return torch.tensor(keep, dtype=torch.long, device=probs.device)
 
-    def cc_2d(self, *a, **kw):
-        raise NotImplementedError("connected components are not available offline")
+    def cc_2d(self, mask, get_counts=True):
+        return component_counts(mask)
 
 
 def install_cv_shim():
@@ -1020,7 +1049,7 @@ def install_cv_shim():
 
         if mv.cv_utils_kernel is None or mv.cv_utils_kernel is False:
             mv.cv_utils_kernel = CvUtilsShim()
-    except Exception as e:  # without it transformers skips the NMS: a worse result, not a failure
+    except Exception as e:  # without it transformers skips the NMS and the hole filling: a worse result, not a failure
         log("cv-utils stand-in not installed: %s" % e)
 
 
@@ -1165,6 +1194,18 @@ def pick_instances(insts, obj, sx=1.0, sy=1.0):
 def text_choice_needed(obj, kept):
     """True when the caller did not choose (no select) and more than one instance is left after min_score and region."""
     return bool(obj["select"]["implicit"] and len(kept) > 1)
+
+
+def text_writes_mattes(kept_objs, needs_choice):
+    """Whether a text job writes mattes: only when it keeps instances and no object waits for the caller's choice (the
+    server then writes no layers and deletes the sequences, so writing them was wasted time and disk)."""
+    return bool(kept_objs) and not needs_choice
+
+
+def text_state_device(n_frames, max_instances, device):
+    """Where a text job keeps the tracked state: on the device up to SAM3_TEXT_STATE_ON_CPU_ABOVE instance-frames (the
+    most it may track, max_instances on every frame), else on the CPU."""
+    return "cpu" if n_frames * max_instances > SAM3_TEXT_STATE_ON_CPU_ABOVE else device
 
 
 class Progress:
@@ -1703,8 +1744,9 @@ def run_job(engine, job, emit, cancel, replay=None):
         session.video_height, session.video_width = H, W
     else:
         session = lazy = None
-    # The model's mask grid drops its outermost row at the top and the bottom (measured on SAM 2.1); SAM 3's behaviour
-    # there is not measured, so for it the carry is on only when the job asks.
+    # SAM 2.1's mask grid drops its outermost row at the top and the bottom (measured). SAM 3's does not: with the real
+    # weights its mask covered 100% of the last row of an arm running off the frame's bottom (320 x 320 and 1920 x 1080)
+    # without the carry, so for SAM 3 the carry is on only when the job asks.
     carry_on = spec["edge_carry"] if spec["edge_carry"] is not None else not sam3
     carry = edge_carry_rows(H, grid=mask_grid) if carry_on and replay is None else 0
     writer = ThreadPoolExecutor(max_workers=4, thread_name_prefix="write")
@@ -2218,9 +2260,15 @@ def make_instance_review(path, n_tiles, paths, candidates, store, mask_hw, W, H)
                 yy, xx = np.mgrid[0:th, 0:tw]
                 ring &= ((xx + yy) % 8) < 4
             rgb[ring] = np.array(col, np.float32)
+            line = ring
             if kept:
                 ring2 = np.pad(ring, 1)[2:, 1:-1] | np.pad(ring, 1)[:-2, 1:-1] | np.pad(ring, 1)[1:-1, 2:] | np.pad(ring, 1)[1:-1, :-2]
                 rgb[ring2 & ~inside] = np.array(col, np.float32)
+                line = ring | (ring2 & ~inside)
+            # a dark pixel outside the outline, so it reads on an object of its own colour (#0's red on a red ball)
+            p = np.pad(line, 1)
+            halo = (p[2:, 1:-1] | p[:-2, 1:-1] | p[1:-1, 2:] | p[1:-1, :-2]) & ~line & ~inside
+            rgb[halo] = rgb[halo] * 0.25
             ys, xs = np.nonzero(inside)
             if len(xs):
                 marks.append((int(xs.min()), int(ys.min()), "#%d %.2f%s" % (it["iid"], it["score"], "" if kept else " (not kept)"), col))
@@ -2272,7 +2320,7 @@ def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
     text_objs = spec["objects"]
     if n * cap > MAX_TEXT_CELLS:
         raise JobError("bad_request", "%d frames with up to %d instances is more than the %d instance-frames a text job keeps: use fewer frames or a lower max_instances" % (n, cap, MAX_TEXT_CELLS))
-    state_dev = "cpu" if n * cap > SAM3_STATE_ON_CPU_ABOVE else device
+    state_dev = text_state_device(n, cap, device)
     problem = sam3_device_problem(torch, device, dtype, "text", 0 if state_dev == "cpu" else n * cap)
     if problem:
         raise JobError(problem[0], problem[1])
@@ -2411,7 +2459,9 @@ def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
     timing = {"detect_s": round(detect_s, 2)}
     replay = Replay(n, [(o["id"], iid) for o, iid in zip(out_objs, kept_ids)], store, mask_hw, load_s, timing, vram_peak, extra, candidates, [o["text"] for o in text_objs], W, H, sx, sy)
     replay.fields = {"instances": views, "needs_choice": needs_choice, "text": extra}
-    if not out_objs:
+    # Nothing kept, or the caller has to choose first (the server writes no layers then and deletes the sequences): no
+    # mattes are written, only the review sheet of every candidate.
+    if not text_writes_mattes(out_objs, needs_choice):
         review_path = None
         review_note = None
         if spec["review"] and candidates:
@@ -2960,7 +3010,7 @@ def cmd_fetch(args, out):
     patterns = ["*.json", "*.safetensors"]
     if is3:
         revision = revision or SAM3_REVISION
-        patterns = SAM3_FETCH_PATTERNS
+        patterns = list(SAM3_FILES)
         if not revision:
             out.send({"ok": False, "error": "sam3_revision_unset", "message": "SAM 3 is not downloaded: this install does not pin the commit of %s to fetch (the pin needs someone with access to the repository to read it). Nothing was downloaded." % SAM3_REPO})
             return 1
@@ -3158,11 +3208,46 @@ def progress_selfcheck():
     return None
 
 
+def kernel_selfcheck(device):
+    """transformers' own post-processing of SAM 3's masks through the stand-in for its cv-utils kernel (CvUtilsShim): a
+    small hole is filled and a speck removed (fill_holes_in_mask_scores), and of two overlapping detections the weaker
+    goes (nms_masks). Returns None, what failed, or "skipped" without transformers' SAM 3 video module."""
+    import torch
+
+    try:
+        from transformers.models.sam3_video import modeling_sam3_video as mv
+    except Exception:
+        return "skipped"
+    install_cv_shim()
+    problems = []
+    m = torch.full((1, 1, 64, 64), -5.0, device=device)
+    m[..., 10:40, 10:40] = 5.0
+    m[..., 20:23, 20:23] = -5.0  # a hole of 9 cells
+    m[..., 50:52, 50:52] = 5.0  # a speck of 4
+    r = mv.fill_holes_in_mask_scores(m, max_area=16)
+    if not float(r[0, 0, 21, 21]) > 0:
+        problems.append("a small hole was not filled")
+    if not float(r[0, 0, 50, 50]) <= 0:
+        problems.append("a speck stayed")
+    if float(r[0, 0, 30, 30]) != 5.0 or float(r[0, 0, 5, 5]) != -5.0:
+        problems.append("the object or the background changed")
+    masks = torch.full((3, 64, 64), -5.0, device=device)
+    masks[0, 10:40, 10:40] = 5.0
+    masks[1, 12:42, 12:42] = 5.0
+    masks[2, 45:60, 45:60] = 5.0
+    keep = mv.nms_masks(torch.tensor([0.9, 0.8, 0.7], device=device), masks, 0.5, 0.5)
+    if [bool(v) for v in keep.tolist()] != [True, False, True]:
+        problems.append("NMS kept %s of two overlapping detections and one apart" % keep.tolist())
+    return "; ".join(problems) or None
+
+
 def selftest_sam3(args, out, info):
-    """SAM 3 on the synthetic clip: the disc followed from a box (the pass mark: iou >= 0.8 on every frame), and the
-    phrase "circle" run as a text prompt, whose finding is reported and does not decide the result (a noise plate with
-    one flat disc is not what the text model was made for). The checks SAM 2.1's self-test adds (corrections, cleaning,
-    the frame edge) were measured on SAM 2.1 and are not applied."""
+    """SAM 3 on the synthetic clip: the red disc followed from a box through the tracker, and found by the phrase "red
+    circle" through the text model; the pass mark is iou >= 0.9 with the disc on every frame for both, and transformers'
+    mask post-processing working through the kernel stand-in. Measured with the real weights (RTX 3080 Ti, bf16): box
+    iou 0.988 at worst, text 0.993 (one instance, score 0.85). The checks SAM 2.1's self-test adds (corrections,
+    cleaning) were measured on SAM 2.1 and are not applied; SAM 3's mask reaches the frame's edge without help (100% of
+    the edge arm's last row, 1920 x 1080 and 320 x 320)."""
     import numpy as np
 
     sam3 = info.get("sam3") or {}
@@ -3199,15 +3284,19 @@ def selftest_sam3(args, out, info):
             return np.count_nonzero(a & b) / float(u) if u else 1.0
 
         ious = [iou(mask("disc", i), truth[i]["disc"]) for i in range(n)]
-        text = {"ran": False}
+        text = {"ran": False, "iou": None}
         try:
-            tjob = dict(base, objects=[{"id": 1, "name": "circle", "text": "circle", "select": {"mode": "best", "n": 1}}])
+            tjob = dict(base, objects=[{"id": 1, "name": "said", "text": "red circle", "select": {"mode": "best", "n": 1}}])
             tres = run_job(engine, tjob, lambda ev: None, threading.Event())
-            text = {"ran": True, "found": tres.get("text", {}).get("found"), "kept": tres.get("text", {}).get("kept"), "detect_s_per_frame": tres.get("text", {}).get("detect_s_per_frame")}
-        except Exception as e:  # reported, not decisive
-            text = {"ran": False, "error": getattr(e, "code", type(e).__name__), "message": str(e)[:300]}
-        ok = min(ious) >= 0.8
-        out.send({"ok": ok, "iou": round(min(ious), 4), "iou_mean": round(sum(ious) / len(ious), 4), "text": text, "model": SAM3_NAME, "device": res["device"], "dtype": res["dtype"], "seconds": round(time.perf_counter() - t0, 1), "load_s": res["timing"]["load_s"], "vram_peak_gb": res.get("vram_peak_gb")})
+            kept = [v for v in tres.get("instances") or [] if v.get("kept")]
+            t_ious = [iou(mask(kept[0]["layer_name"], i), truth[i]["disc"]) for i in range(n)] if kept else [0.0]
+            text = {"ran": True, "found": tres["text"]["found"].get("said"), "score": kept[0]["score"] if kept else None, "iou": round(min(t_ious), 4), "detect_s_per_frame": tres["text"]["detect_s_per_frame"]}
+        except Exception as e:
+            log(traceback.format_exc())
+            text = {"ran": False, "iou": None, "error": getattr(e, "code", type(e).__name__), "message": str(e)[:300]}
+        kernel = kernel_selfcheck(res["device"])
+        ok = min(ious) >= 0.9 and (text["iou"] or 0.0) >= 0.9 and kernel in (None, "skipped")
+        out.send({"ok": ok, "iou": round(min(ious), 4), "iou_mean": round(sum(ious) / len(ious), 4), "text": text, "kernel": kernel or "ok", "model": SAM3_NAME, "device": res["device"], "dtype": res["dtype"], "seconds": round(time.perf_counter() - t0, 1), "load_s": res["timing"]["load_s"], "vram_peak_gb": res.get("vram_peak_gb")})
         return 0 if ok else 1
     except JobError as e:
         out.send({"ok": False, "error": e.code, "message": str(e)})

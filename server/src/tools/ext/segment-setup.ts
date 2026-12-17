@@ -83,7 +83,7 @@ export const AeSegmentSetupSchema = z.object({
     .max(5)
     .optional()
     .describe(
-      "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large) and/or sam3. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 (Meta's SAM 3, about 3.5 GB, the SAM License) needs a Hugging Face account with access approved by Meta, and a login on this computer: the person does both, and the install refuses with hf_login_missing or hf_access_missing, saying what to do, until they have. It is installed beside SAM 2.1 large, which stays the fallback."
+      "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large) and/or sam3. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 (Meta's SAM 3, about 3.4 GB, the SAM License) needs a Hugging Face account with access approved by Meta, and a login on this computer: the person does both, and the install refuses with hf_login_missing or hf_access_missing, saying what to do, until they have. It is installed beside SAM 2.1 large, which stays the fallback."
     ),
   device: z.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
   reinstall: z.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
@@ -186,7 +186,7 @@ function planView(plan: InstallPlan): Record<string, unknown> {
     backend: plan.backend,
     gpu: plan.gpu,
     models: plan.models,
-    ...(plan.sam3 ? { sam3: { license: plan.sam3.license, model_page: plan.sam3.page, about_gb: gb(plan.sam3.approx_bytes), steps_for_the_person: plan.sam3.steps } } : {}),
+    ...(plan.sam3 ? { sam3: { license: plan.sam3.license, model_page: plan.sam3.page, about_gb: gb(plan.sam3.bytes), steps_for_the_person: plan.sam3.steps } } : {}),
     lock: plan.lock?.file ?? null,
     download_gb: gb(s?.download_bytes),
     disk_gb: gb(s?.disk_bytes),
@@ -556,7 +556,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
         "It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. " +
         "`cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. " +
         "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. " +
-        "`models: [\"sam3\"]` adds SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0; weights are downloaded under the person's own Hugging Face account and never redistributed). It needs a Hugging Face account with access to facebook/sam3 approved by Meta by hand, an NVIDIA GPU as far as is known, and a login (`hf auth login`) on this computer, which only the person can do: before downloading anything the install refuses with `hf_login_missing`, then `hf_access_missing` (the model page's URL and what to do), then `sam3_revision_unset` where this build does not pin the weights' commit yet. `status` shows the login and access (never the token) under `sam3`. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
+        "`models: [\"sam3\"]` adds SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0; weights are downloaded under the person's own Hugging Face account and never redistributed). It needs a Hugging Face account with access to facebook/sam3 approved by Meta by hand, an NVIDIA GPU as far as is known, and a login (`hf auth login`) on this computer, which only the person can do: before downloading anything the install refuses with `hf_login_missing`, then `hf_access_missing` (the model page's URL and what to do), then `sam3_revision_unset` where a build pins no commit of the weights; the download is checked against the pinned sizes and hashes and never takes sam3.pt. `status` shows the login and access (never the token) under `sam3`. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args: AeSegmentSetupArgs, ctx: ToolContext) => {
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
