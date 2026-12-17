@@ -844,8 +844,8 @@ async function segmentStep(expect) {
 
 /**
  * ae_segment with SAM 3, live: an ellipse moving over a noise plate (the same scene as segmentStep's), a box prompt run
- * through SAM 3 (model sam3) and a TEXT prompt for it. It is one extra step: SAM 3 needs a Hugging Face account with access
- * approved by Meta, a login on the machine and `ae_segment_setup` with models ["sam3"], so without SAM 3 installed and usable
+ * through SAM 3 (model sam3) and a TEXT prompt for it. It is one extra step: only a person installs SAM 3, from the panel
+ * (after accepting Meta's licence), so without SAM 3 installed and usable
  * the step is logged as SKIP with what is missing, and the smoke test goes on with SAM 2.1 as before. Run alone on a machine
  * that has access: `node qa/segment-sam3-live.mjs` (= --only segment-sam3).
  *
@@ -867,7 +867,7 @@ async function segmentSam3Step(expect) {
   const status = await call("ae_segment_setup", { action: "status", probe: false });
   const s3 = status.sam3 ?? null;
   if (!s3 || s3.installed !== true || s3.usable !== true) {
-    const why3 = !s3 ? "ae_segment_setup status gave no sam3 block" : s3.installed !== true ? "SAM 3 is not installed (a Hugging Face account with access approved by Meta, `hf auth login`, then ae_segment_setup install with models [sam3])" : "SAM 3 is installed but its self-test failed";
+    const why3 = !s3 ? "ae_segment_setup status gave no sam3 block" : s3.installed !== true ? "SAM 3 is not installed (a person installs it in the panel: settings menu, SAM 3, accept the licence, Download)" : "SAM 3 is installed but its self-test failed";
     skip(step("a box and a text prompt through SAM 3"), why3);
     return;
   }
