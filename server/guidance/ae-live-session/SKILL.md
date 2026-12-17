@@ -59,7 +59,7 @@ listed; some appear there as one tool with an `action` field (`ae_checkpoint { a
 ## 2. Checkpoints and undo
 
 - **Automatic.** Before each write the server copies the saved `.aep` to
-  `<projectdir>/Chroma/MCP/checkpoints/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as
+  `<projectdir>/Chroma/MCP/chp/<name>_<stamp>_auto-<tool>.aep` and puts it in the result as
   `checkpoint`. It is the last save. If the user has unsaved work, `checkpoint.unsaved_changes_not_included`
   is true and the copy lacks it. Writes between two saves share one copy. Unsaved projects and files
   over 250 MB are skipped (`ae_auto_checkpoint { enabled?, max_mb? }`; change it only if the user asks).

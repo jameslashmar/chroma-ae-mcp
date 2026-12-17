@@ -161,18 +161,19 @@ describe("pure logic", () => {
       ["auto_save", "Adobe After Effects 2026 Auto-Save"],
       ["backup", path.join("Chroma", "MCP", "backups")],
       ["backup", "_mcp_backups"],
+      ["checkpoint", path.join("Chroma", "MCP", "chp")],
       ["checkpoint", path.join("Chroma", "MCP", "checkpoints")],
       ["checkpoint", "_mcp_checkpoints"],
     ]);
     // From inside a checkpoint folder, new or old, the project's own folder is searched.
-    for (const inside of [path.join(base, "_mcp_checkpoints"), path.join(base, "Chroma", "MCP", "checkpoints"), path.join(base, "Chroma", "MCP", "backups")]) {
+    for (const inside of [path.join(base, "_mcp_checkpoints"), path.join(base, "Chroma", "MCP", "chp"), path.join(base, "Chroma", "MCP", "checkpoints"), path.join(base, "Chroma", "MCP", "backups")]) {
       const from = recoveryDirs(path.join(inside, "show_x.aep"));
       expect(from.filter((d) => d.source === "backup").map((d) => d.dir)).toEqual([path.join(base, "Chroma", "MCP", "backups"), path.join(base, "_mcp_backups")]);
     }
     expect(recoveryDirs("<unsaved>")).toEqual([]);
     const custom = recoveryDirs("<unsaved>", undefined, "D:/saves");
     expect(custom).toEqual([{ source: "auto_save", dir: "D:/saves" }]);
-    expect(recoveryDirs("<unsaved>", base).map((d) => d.source)).toEqual(["auto_save", "backup", "backup", "checkpoint", "checkpoint"]);
+    expect(recoveryDirs("<unsaved>", base).map((d) => d.source)).toEqual(["auto_save", "backup", "backup", "checkpoint", "checkpoint", "checkpoint"]);
   });
 
   it("scanRecoveryFiles lists project files newest first and flags files newer than the project", () => {

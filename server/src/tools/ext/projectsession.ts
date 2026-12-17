@@ -281,8 +281,10 @@ export function recoveryDirs(
     // Chroma/MCP first, then the old folders beside the .aep from earlier versions.
     for (const kind of ["backups", "checkpoints"] as const) {
       const source = kind === "backups" ? "backup" : "checkpoint";
-      out.push({ source, dir: path.join(base, CHROMA_FOLDER, MCP_FOLDER, MCP_SUBFOLDERS[kind].name) });
-      out.push({ source, dir: path.join(base, MCP_SUBFOLDERS[kind].legacy) });
+      const { name, earlier, legacy } = MCP_SUBFOLDERS[kind];
+      out.push({ source, dir: path.join(base, CHROMA_FOLDER, MCP_FOLDER, name) });
+      if (earlier) out.push({ source, dir: path.join(base, CHROMA_FOLDER, MCP_FOLDER, earlier) });
+      out.push({ source, dir: path.join(base, legacy) });
     }
   }
   return out;
