@@ -40,4 +40,16 @@ describe("createPanelMcp: the panel's Allow segmentation install switch", () => 
     expect(js).toMatch(/function openSettings\(\)[^}]*refreshSegmentInstall\(\)/);
     expect(js).toContain('requestService("POST", "/admin/segment", { allow_install: want }');
   });
+
+  it("the settings menu has the SAM 3 section: licence, an unticked checkbox, and Download off until it is ticked", () => {
+    const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "client");
+    const html = fs.readFileSync(path.join(client, "index.html"), "utf8");
+    expect(html).toContain('id="sam3-section"');
+    expect(html).toContain("I accept Meta's SAM License");
+    expect(html.match(/<input id="sam3-accept"[^>]*>/)?.[0]).not.toContain("checked");
+    expect(html.match(/<button id="sam3-download"[^>]*>/)?.[0]).toContain("disabled");
+    const js = fs.readFileSync(path.join(client, "panel.js"), "utf8");
+    expect(js).toContain('download.disabled = sam3Busy || !!v.blocked || !el("sam3-accept").checked;');
+    expect(js).toContain('postSam3({ action: "download", accept_license: el("sam3-accept").checked === true });');
+  });
 });

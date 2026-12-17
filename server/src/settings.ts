@@ -128,6 +128,14 @@ export interface SegmentSettings {
   model: string | null;
   /** Whether ae_segment_setup may install (0.6 to about 5 GB). Off by default; only a person switches it on. */
   allow_install: boolean;
+  /** When the person accepted Meta's licence in the panel before a SAM 3 download. Only the panel writes it; no tool can. */
+  sam3_license_accepted?: Sam3LicenseAcceptance;
+}
+
+export interface Sam3LicenseAcceptance {
+  license: string;
+  url: string;
+  accepted_at: string;
 }
 
 /** The models the helper knows by name (SAM 2.1 sizes, and sam3); anything else must be a Hugging Face repo id ("owner/name"). */
@@ -273,8 +281,16 @@ export class SettingsStore {
     return this.get();
   }
 
+  /** The panel's SAM 3 licence checkbox (segment/sam3-panel.ts, on Download). No tool calls this. */
+  recordSam3LicenseAcceptance(acceptance: Sam3LicenseAcceptance): Settings {
+    this.refreshIfChanged();
+    this.settings = { ...this.settings, segment: { ...this.settings.segment, sam3_license_accepted: { ...acceptance } } };
+    this.saveToDisk();
+    return this.get();
+  }
+
   /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
-  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install">>): Settings {
+  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install" | "sam3_license_accepted">>): Settings {
     this.refreshIfChanged();
     const next = { ...this.settings.segment };
     if (patch.python !== undefined) {

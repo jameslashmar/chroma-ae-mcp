@@ -1,6 +1,6 @@
 # Object segmentation
 
-`ae_segment` makes a matte of something that moves through a shot (a hand, a person, a pole, a car) from a box or a few clicks on one frame, or with no clicks at all from what passes in front of a tracked surface. It runs SAM 2.1 (Meta's Segment Anything Model 2.1, through Hugging Face transformers) on this machine, in a helper the MCP installs only after you agree in the chat. Nothing is uploaded.
+`ae_segment` makes a matte of something that moves through a shot (a hand, a person, a pole, a car) from a box or a few clicks on one frame, or with no clicks at all from what passes in front of a tracked surface. It runs SAM 2.1 (Meta's Segment Anything Model 2.1, through Hugging Face transformers) on this machine, in a helper the MCP installs only after you agree in the chat. It can also run SAM 3, which you install yourself from the panel ([below](#sam-3-text-prompts-optional)). Nothing is uploaded.
 
 This page is for the people who use it. The tools' parameters are in [TOOLS.md](TOOLS.md), the safety rules in [SAFETY.md](SAFETY.md#outside-programs), and how it was decided and measured in [HANDOVER.md](HANDOVER.md) (2026-12-02).
 
@@ -90,44 +90,53 @@ instance of the phrase in the shot, tracks each one, and gives each a score and 
 or clicks still work with it (a SAM 3 tracker), and SAM 2.1 stays the fallback for every machine that cannot
 run or cannot get SAM 3. Whether SAM 2.1 is removed later is not decided here.
 
-**What a person has to do first, because no tool can:**
+**How to install it.** Only you can; no tool does.
 
-1. Make a Hugging Face account (huggingface.co).
-2. Open [huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3) and request access (it asks for
-   contact details and agreement to the licence). Meta approves each request by hand; it can take time.
-3. Log in on the computer, once, in a terminal: `hf auth login`. Hugging Face's own tool keeps the token.
-   This product never asks for it, reads it, prints it or stores it: it only points Hugging Face's library at
-   the login file it already made, for the download.
-4. Allow the install in the panel's settings menu and agree in the chat, as for SAM 2.1; the agent then runs
-   `ae_segment_setup` with `models: ["sam3"]`. About 3.4 GB more, beside SAM 2.1 `large`.
+1. In After Effects, open the Chroma AE MCP panel's settings (gear) menu and open **SAM 3**.
+2. Read the licence summary and tick **I accept Meta's SAM License**.
+3. Press **Download**. It is 3.44 GB. If the segmentation runtime is not installed yet, it is installed too,
+   with SAM 2.1 `large`; the panel says how much that adds.
 
-`ae_segment_setup` checks, before it downloads anything and in this order, and refuses with a code:
-`hf_login_missing` (no login on this computer), `hf_access_missing` (logged in, no access to the repository
-yet), `sam3_revision_unset` (only a build that pins no commit gives it), then the size and disk checks.
-`status` shows the login and the access (never the token), the licence and the weights.
+No Hugging Face account or token is needed. The menu shows the progress; you can close it. **Cancel** stops the
+download, and **Remove** deletes SAM 3 and keeps the runtime and SAM 2.1. The panel records when you accepted
+the licence in `settings.json` (`segment.sam3_license_accepted`). "Allow segmentation install" is not needed for
+this: the button is your consent.
 
-**The pinned weights.** The install fetches `facebook/sam3` at commit `3c879f39826c281e95690f02c7821c4de09afae7`
-(`SAM3_REVISION` in `server/src/segment/manifest.ts` and in `chroma_segment.py`; a test checks they agree), and
-only the eight files transformers needs: `config.json`, `model.safetensors` (3,439,938,512 bytes, SHA-256
+The agent cannot do this. `ae_segment_setup` refuses to install SAM 3 (`sam3_install_in_panel`) or to remove it
+(`sam3_remove_in_panel`, also for a removal of the whole runtime while SAM 3 is installed). Its `status` shows
+whether SAM 3 is installed, its revision, size, source and licence.
+
+**Where it comes from.** A public, unmodified copy of Meta's files:
+[huggingface.co/Madbadx/sam3-mirror](https://huggingface.co/Madbadx/sam3-mirror) at commit
+`75a86d9aefe72dde06902f745ee90884ef5796ce`. It holds the eight transformers files of `facebook/sam3` at commit
+`3c879f39826c281e95690f02c7821c4de09afae7`, byte for byte, with Meta's `LICENSE` from the same commit. It is not
+gated, and no login is sent to it.
+
+**If the copy is gone** (deleted, renamed or made private), the download goes to `facebook/sam3` at that commit.
+That repository is gated, so then you need your own access: make a Hugging Face account, request access on
+[huggingface.co/facebook/sam3](https://huggingface.co/facebook/sam3) (Meta approves each request by hand; it can
+take time), and log in once with `hf auth login` in a terminal. Without that the download stops with
+`hf_login_missing` or `hf_access_missing` and says what to do. The product never asks for, reads, prints or
+stores a token. A network failure does not switch source: the panel says the download failed.
+
+**The pinned files.** Both sources are checked against the same list (`SAM3_FILES` in
+`server/src/segment/manifest.ts`): `config.json`, `model.safetensors` (3,439,938,512 bytes, SHA-256
 `6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a`), `processor_config.json`, `tokenizer.json`,
-`tokenizer_config.json`, `special_tokens_map.json`, `vocab.json`, `merges.txt`: 3,444,996,474 bytes in all. It
-never fetches `sam3.pt` (Meta's own checkpoint format, 3.45 GB more, which transformers does not load). The
-manifest pins every file's size and hash the way SAM 2.1's are (SHA-256 for the weights, the Git blob id for the
-rest); they were read from a snapshot fetched at that commit and match the hub's own listing of it. A download is
-checked twice: by the helper against the sizes and hashes the hub lists for the commit, then by the install
-against the manifest; a mismatch deletes it (`weights_mismatch`). Weights already on the disk are kept only when
-they match the manifest's sizes and hashes.
+`tokenizer_config.json`, `special_tokens_map.json`, `vocab.json`, `merges.txt`: 3,444,996,474 bytes in all, with
+the Git blob id of each small file. `sam3.pt` (Meta's own checkpoint format, which transformers does not load) is
+never fetched. The helper checks a download against what the hub lists for the commit, then the install checks it
+against the manifest; a mismatch deletes it (`weights_mismatch`). The `LICENSE` file stays next to the weights,
+and `state.json` records which source was used. Weights already on the disk are kept when they match.
 
-**Licence.** SAM 3 is under the SAM License: a custom Meta licence, not Apache-2.0 like SAM 2.1. Use,
-modification and distribution are allowed under its own terms, with trade-control restrictions
-([licence](https://github.com/facebookresearch/sam3/blob/main/LICENSE)). This product never redistributes the
-weights; each person downloads them under their own acceptance, and the install's summary names the licence
-and the link.
+**Licence.** SAM 3 is under the SAM License: a custom Meta licence, not Apache-2.0 like SAM 2.1
+([licence](https://github.com/facebookresearch/sam3/blob/main/LICENSE)). In short: you may use, change and share
+it under its terms; not for anyone under trade sanctions; not for military, warfare, nuclear, espionage or
+weapons purposes; it comes with no warranty. The licence text is what counts.
 
 **SAM 3.1 is not used.** `facebook/sam3.1` holds only Meta's own checkpoint format (`sam3.1_multiplex.pt`),
 not the transformers format this runtime loads, so it cannot be run through it.
 
-**Which machines.** Meta's README lists a CUDA GPU as a prerequisite. Measured with the real weights on an
+**Which machines.** The panel downloads SAM 3 only where an NVIDIA GPU is found. Meta's README lists a CUDA GPU as a prerequisite. Measured with the real weights on an
 RTX 3080 Ti (12 GB, bf16), a 72-frame clip at 1920 x 1080, through the helper, writing the mattes (the CPU row is
 from randomly initialised weights; the cost of the code path does not depend on the weights' values):
 
@@ -239,7 +248,7 @@ machine with SAM 3 installed; it has not been run yet.
   - **uv:** `github.com`, which redirects the download to GitHub's release-asset hosts (the code follows up to 5 https redirects and checks the file's SHA-256 whatever host serves it; the repo does not name those hosts, so allow what GitHub's release downloads use, `github.com` and `*.githubusercontent.com`).
   - **Python 3.12:** `releases.astral.sh`, where uv 0.13.12 fetches the pinned python-build-standalone release.
   - **Packages:** `pypi.org` (index) and `files.pythonhosted.org` (the wheels, PyPI's file host), and on a machine with an NVIDIA GPU or on Linux CPU (the locks with an `--extra-index-url`) `download.pytorch.org` for torch and torchvision. The Mac and Windows-CPU locks use PyPI only.
-  - **Weights:** `huggingface.co`. Hugging Face redirects file downloads to its own CDN hosts, which the repo does not list: if the weights fail behind a firewall that allows only `huggingface.co`, the failure is in `logs/install.log` and the firewall's own log names the host to add.
+  - **Weights:** `huggingface.co` (SAM 2.1, and SAM 3 when you download it in the panel). Hugging Face redirects file downloads to its own CDN hosts, which the repo does not list: if the weights fail behind a firewall that allows only `huggingface.co`, the failure is in `logs/install.log` and the firewall's own log names the host to add.
   - Nothing else: after the install a run is offline.
 
   The SAM 2.1 weights are Apache-2.0 and ungated: no Hugging Face account or token is needed.
@@ -294,7 +303,7 @@ For a studio that manages its own Python, or for development:
   - **What is not an object:** prompted on a passer-by's shadow, SAM drifted onto a lit patch of the wall and held it for 150 frames with full confidence and no flag. A flag-free result is not proof; look at the review sheet, and `ae_occluder_matte`'s self-check reports a matte that covers what matches the clean surface.
 - **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, under an arm held close.
 - **Neighbours.** Two objects that touch leave a band of 2-5 px between them that is in neither matte.
-- **Prompts.** Boxes and clicks with SAM 2.1 or SAM 3; text prompts ("the woman in red") with SAM 3 only, which needs a Hugging Face account approved by Meta and is under Meta's SAM License (see above).
+- **Prompts.** Boxes and clicks with SAM 2.1 or SAM 3; text prompts ("the woman in red") with SAM 3 only, which you install in the panel and which is under Meta's SAM License (see above).
 - **Size of a run.** Up to 8 objects and 3000 frames. The render holds the After Effects queue for at most `max_seconds` (540 s) a call. A range that takes longer stops with `render_budget`, which says about how many frames fit in one call.
 - **The comp, not the footage.** SAM sees the comp as it renders, so switch off what covers the object (`hide_layers`). The SEG layer has the comp's size and frame rate and must stay as it was added: not moved, scaled, stretched, time-remapped, parented or 3D (`ae_occluder_matte` refuses it otherwise).
 - **A saved project.** The mattes are written beside it.

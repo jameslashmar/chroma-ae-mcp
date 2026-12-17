@@ -21,6 +21,9 @@
  *   deletes what the install and the helper made in the folder (removeRuntime: only a folder marked .chroma-seg, only
  *   entries it knows, never through a link). With the segment.python setting, only the managed parts go (scope
  *   managed): the weights, which that Python uses too, stay.
+ * SAM 3 is the exception: installing and removing it is the panel's alone (segment/sam3-panel.ts, after the person
+ * accepted Meta's licence). install and remove with sam3 among the models are refused (sam3_install_in_panel,
+ * sam3_remove_in_panel), as is a remove that would take an installed SAM 3 with it. status shows it.
  * At the panel's shutdown a running install is killed (worker.ts onSegmentShutdown): on Windows uv and Python would
  * outlive Node.
  */
@@ -30,11 +33,14 @@ import { z } from "zod";
 import {
   InstallError,
   cancelInstall,
+  findSam3,
   installStatus,
   killInstallsSync,
   planInstall,
   removeRuntime,
   runningInstall,
+  nodeFs,
+  rootLayout,
   startInstall,
   type InstallDeps,
   type InstallJob,
@@ -45,7 +51,7 @@ import {
   type StepTimeouts,
 } from "../../segment/install.js";
 import { MAX_JOB_WAIT_S } from "../../segment/jobs.js";
-import type { SetupModelName } from "../../segment/manifest.js";
+import { SAM3_PANEL_STEPS, type SetupModelName } from "../../segment/manifest.js";
 import { locateHelper, resolveRuntime, segRoot, workerLogPath } from "../../segment/paths.js";
 import { instanceId } from "../../instance.js";
 import { onSegmentShutdown, segmentWorkers } from "../../segment/worker.js";
@@ -61,8 +67,14 @@ const SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"] as const;
  */
 export function defaultInstallModels(seg: Pick<SegmentSettings, "model"> | null): SetupModelName[] {
   const m = seg?.model ?? DEFAULT_SEGMENT_MODEL;
-  return [(SETUP_MODELS as readonly string[]).includes(m) ? (m as SetupModelName) : DEFAULT_SEGMENT_MODEL];
+  // SAM 3 is installed from the panel only: with segment.model sam3, an install here fetches SAM 2.1.
+  return [m !== "sam3" && (SETUP_MODELS as readonly string[]).includes(m) ? (m as SetupModelName) : DEFAULT_SEGMENT_MODEL];
 }
+
+export const SAM3_INSTALL_IN_PANEL_MESSAGE =
+  `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings → SAM 3 → accept the licence → Download). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
+export const SAM3_REMOVE_IN_PANEL_MESSAGE =
+  "SAM 3 is removed in the panel only (panel settings → SAM 3 → Remove). Nothing was deleted.";
 
 export const AeSegmentSetupSchema = z.object({
   action: z
@@ -83,7 +95,7 @@ export const AeSegmentSetupSchema = z.object({
     .max(5)
     .optional()
     .describe(
-      "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large) and/or sam3. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 (Meta's SAM 3, about 3.4 GB, the SAM License) needs a Hugging Face account with access approved by Meta, and a login on this computer: the person does both, and the install refuses with hf_login_missing or hf_access_missing, saying what to do, until they have. It is installed beside SAM 2.1 large, which stays the fallback."
+      "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large). Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 is refused here (sam3_install_in_panel; for remove, sam3_remove_in_panel): only the person installs or removes SAM 3, in the panel's settings."
     ),
   device: z.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
   reinstall: z.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
@@ -102,6 +114,8 @@ export interface InstallerApi {
   runningInstall: typeof runningInstall;
   removeRuntime: typeof removeRuntime;
   killInstallsSync: typeof killInstallsSync;
+  /** Whether SAM 3's checked weights are in the root. */
+  sam3Installed: (root: string, deps?: Partial<InstallDeps>) => Promise<boolean>;
 }
 
 /** What the tool needs of a running segmentation helper (segment/worker.ts SegmentWorker). */
@@ -207,8 +221,13 @@ function planView(plan: InstallPlan): Record<string, unknown> {
   };
 }
 
+async function sam3Installed(root: string, deps: Partial<InstallDeps> = {}): Promise<boolean> {
+  const platform = deps.platform ?? process.platform;
+  return (await findSam3(rootLayout(root, platform).hfHome, { ...deps, fs: deps.fs ?? nodeFs, platform })).ok;
+}
+
 export function createSegmentSetupTools(options: SegmentSetupOptions = {}): ToolDefinition<any>[] {
-  const api: InstallerApi = { installStatus, planInstall, startInstall, cancelInstall, runningInstall, removeRuntime, killInstallsSync, ...(options.installer ?? {}) };
+  const api: InstallerApi = { installStatus, planInstall, startInstall, cancelInstall, runningInstall, removeRuntime, killInstallsSync, sam3Installed, ...(options.installer ?? {}) };
   const workers = options.workers ?? (() => segmentWorkers());
   const onShutdown = options.onShutdown ?? onSegmentShutdown;
   const records = new Map<string, JobRecord>();
@@ -359,10 +378,7 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
     }
     if (w.seg?.python && st.installed) next.push(`The segment.python setting is set: ae_segment runs ${w.seg.python}, not this install, until the user removes the setting.`);
     if (st.supported && !st.sam3.present) {
-      const hf = st.sam3.hf;
-      if (hf?.checked && hf.logged_in === false) next.push(`SAM 3 is not installed, and there is no Hugging Face login on this computer: the person logs in with \`hf auth login\` in a terminal (this tool never asks for a token). ${st.sam3.steps}`);
-      else if (hf?.checked && hf.access === false) next.push(`SAM 3 is not installed: the logged-in Hugging Face account has no access to ${st.sam3.repo} yet. The person requests it on ${st.sam3.page}; Meta approves by hand, which can take time.`);
-      else next.push(`SAM 3 (text prompts: "the hand", "phone screen") is not installed; SAM 2.1 boxes and clicks work without it. It is optional: ${st.sam3.steps} Then ae_segment_setup { action: "install", models: ["sam3"] } with the user's yes (licence: ${st.sam3.license.name}, ${st.sam3.license.url}).`);
+      next.push(`SAM 3 (text prompts: "the hand", "phone screen") is not installed; SAM 2.1 boxes and clicks work without it. It is optional, and only the person can install it: ${SAM3_PANEL_STEPS} Licence: ${st.sam3.license.name}, ${st.sam3.license.url}. Do not try to install it with this tool.`);
     }
     if (w.settingsError) next.push(`settings.json could not be read (${w.settingsError}): the segment settings from before that edit apply. Tell the user; the file is theirs to fix.`);
     return {
@@ -386,9 +402,11 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
       sam3: {
         installed: st.sam3.present,
         usable: st.sam3.usable,
+        revision: st.sam3.revision,
+        bytes: st.sam3.bytes,
+        source: st.sam3.source,
         license: st.sam3.license,
         model_page: st.sam3.page,
-        huggingface: st.sam3.hf ? { checked: st.sam3.hf.checked, logged_in: st.sam3.hf.logged_in, access: st.sam3.hf.access, ...(st.sam3.hf.note ? { note: st.sam3.hf.note } : {}) } : null,
         pinned: st.sam3.pinned_revision !== null,
         ...(st.sam3.selftest ? { selftest: st.sam3.selftest } : {}),
         steps_for_the_person: st.sam3.steps,
@@ -499,6 +517,10 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
   async function remove(args: AeSegmentSetupArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const w = where(ctx);
     const scope = w.seg?.python ? "managed" : "all";
+    // Removing the whole runtime takes SAM 3 with it, so that waits until the person has removed SAM 3.
+    if (scope === "all" && (await api.sam3Installed(w.root, options.installDeps))) {
+      return { ok: false, tool: TOOL, action: "remove", error: "sam3_remove_in_panel", folder: w.root, message: `${SAM3_REMOVE_IN_PANEL_MESSAGE} SAM 3 is installed in ${w.root}, and removing the runtime would delete it too: ask the person to remove SAM 3 in the panel first, then call remove again.` };
+    }
     const what =
       scope === "managed"
         ? "the managed Python, packages and caches (the segment.python setting is set: the weights it uses stay)"
@@ -556,9 +578,21 @@ export function createSegmentSetupTools(options: SegmentSetupOptions = {}): Tool
         "It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. " +
         "`cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. " +
         "The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. " +
-        "`models: [\"sam3\"]` adds SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0; weights are downloaded under the person's own Hugging Face account and never redistributed). It needs a Hugging Face account with access to facebook/sam3 approved by Meta by hand, an NVIDIA GPU as far as is known, and a login (`hf auth login`) on this computer, which only the person can do: before downloading anything the install refuses with `hf_login_missing`, then `hf_access_missing` (the model page's URL and what to do), then `sam3_revision_unset` where a build pins no commit of the weights; the download is checked against the pinned sizes and hashes and never takes sam3.pt. `status` shows the login and access (never the token) under `sam3`. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
+        "SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings → SAM 3 → accept the licence → Download (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args: AeSegmentSetupArgs, ctx: ToolContext) => {
+        // Before anything else: SAM 3 is the person's to install and remove, in the panel.
+        if ((args.action === "install" || args.action === "remove") && args.models?.includes("sam3")) {
+          const install_ = args.action === "install";
+          return {
+            ok: false,
+            tool: TOOL,
+            action: args.action,
+            state: "refused",
+            error: install_ ? "sam3_install_in_panel" : "sam3_remove_in_panel",
+            message: install_ ? SAM3_INSTALL_IN_PANEL_MESSAGE : SAM3_REMOVE_IN_PANEL_MESSAGE,
+          };
+        }
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
           // Two installers (or an installer and a remover) in one shared root would corrupt it.
           return {

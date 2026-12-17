@@ -85,6 +85,12 @@ SAM3_NAME = "sam3"
 SAM3_REPO = "facebook/sam3"
 SAM3_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
 SAM3_PAGE = "https://huggingface.co/facebook/sam3"
+# A public, unmodified copy of Meta's files (the eight above, byte for byte, and Meta's LICENSE), not gated: fetched
+# first, with no token. facebook/sam3 only when the copy is gone. The same constants are in manifest.ts. Each source
+# keeps its own cache folder; sam3_snapshot finds whichever is there.
+SAM3_MIRROR_REPO = "Madbadx/sam3-mirror"
+SAM3_MIRROR_REVISION = "75a86d9aefe72dde06902f745ee90884ef5796ce"
+SAM3_LICENSE_FILE = "LICENSE"
 SAM3_FILES = ("config.json", "model.safetensors", "processor_config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt")
 # What a complete SAM 3 snapshot holds: these files, one tokenizer file and one processor configuration.
 SAM3_REQUIRED = ("config.json", "model.safetensors")
@@ -300,14 +306,50 @@ MODEL_FILES = ("config.json", "model.safetensors", "processor_config.json")
 
 def snapshot_complete(repo, files_present):
     """True when the files a snapshot of repo needs are there; files_present(name) says whether one is."""
-    if repo == SAM3_REPO:
+    if repo in (SAM3_REPO, SAM3_MIRROR_REPO):
         return all(files_present(f) for f in SAM3_REQUIRED) and all(any(files_present(f) for f in group) for group in SAM3_ONE_OF)
     return all(files_present(f) for f in MODEL_FILES)
+
+
+def sam3_snapshot(revision=None, hub_cache=None):
+    """The folder of a complete SAM 3 snapshot in the local cache, from either source, or None. The public copy's pinned
+    commit first, then facebook/sam3's, then (with no revision asked for) any other complete one of facebook/sam3. The
+    two pinned commits hold the same files, so asking for either finds either."""
+    if hub_cache is None:
+        try:
+            from huggingface_hub import constants
+
+            hub_cache = constants.HF_HUB_CACHE
+        except Exception:
+            return None
+
+    def folder(repo, rev):
+        d = os.path.join(hub_cache, "models--" + repo.replace("/", "--"), "snapshots", rev)
+        return d if snapshot_complete(repo, lambda f: os.path.isfile(os.path.join(d, f))) else None
+
+    pinned = [(SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION), (SAM3_REPO, SAM3_REVISION)]
+    if revision and revision not in (SAM3_MIRROR_REVISION, SAM3_REVISION):
+        return folder(SAM3_REPO, revision) or folder(SAM3_MIRROR_REPO, revision)
+    for repo, rev in pinned:
+        found = folder(repo, rev)
+        if found:
+            return found
+    if revision:
+        return None
+    root = os.path.join(hub_cache, "models--" + SAM3_REPO.replace("/", "--"), "snapshots")
+    try:
+        others = [folder(SAM3_REPO, d) for d in os.listdir(root)]
+    except OSError:
+        return None
+    others = [d for d in others if d]
+    return max(others, key=os.path.getmtime) if others else None
 
 
 def model_cached(repo, revision=None):
     """True when the weights and configs are in the local cache (no network): at that revision, or with none at main
     or else any complete snapshot (weights fetched at a pinned revision leave no refs/main)."""
+    if repo == SAM3_REPO:
+        return sam3_snapshot(revision) is not None
     try:
         from huggingface_hub import try_to_load_from_cache
     except Exception:
@@ -326,7 +368,11 @@ def model_cached(repo, revision=None):
 
 
 def cached_snapshot(repo):
-    """The commit of a complete snapshot of repo in the local cache, or None; the newest when there are several."""
+    """The commit of a complete snapshot of repo in the local cache, or None; the newest when there are several. For
+    SAM 3, the one sam3_snapshot picks, from either source."""
+    if repo == SAM3_REPO:
+        found = sam3_snapshot()
+        return os.path.basename(found) if found else None
     try:
         from huggingface_hub import constants
 
@@ -341,6 +387,8 @@ def load_revision(repo, revision):
     """The revision to load offline: the one asked for; else main when the cache has it, else a cached snapshot."""
     if revision:
         return revision
+    if repo == SAM3_REPO:
+        return cached_snapshot(repo)
     try:
         from huggingface_hub import try_to_load_from_cache
 
@@ -1074,9 +1122,15 @@ class Engine:
             model_cls, proc_cls = getattr(transformers, model_cls_name), getattr(transformers, proc_cls_name)
         except AttributeError:
             raise JobError("sam3_unavailable", "this transformers (%s) has no %s" % (transformers.__version__, model_cls_name))
+        # SAM 3 loads from the snapshot's folder, whichever source it came from.
+        source, at = repo, revision
+        if repo == SAM3_REPO:
+            folder = sam3_snapshot(revision)
+            if folder:
+                source, at = folder, None
         try:
-            proc = proc_cls.from_pretrained(repo, revision=revision)
-            model = model_cls.from_pretrained(repo, revision=revision, dtype=dtype)
+            proc = proc_cls.from_pretrained(source, revision=at)
+            model = model_cls.from_pretrained(source, revision=at, dtype=dtype)
         except (OSError, ValueError) as e:
             offline = os.environ.get("HF_HUB_OFFLINE") in ("1", "true", "True", "YES", "yes")
             raise JobError(
@@ -2971,12 +3025,12 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def verify_snapshot(repo, revision, folder):
+def verify_snapshot(repo, revision, folder, token=None):
     """Checks a downloaded snapshot against what the hub lists for that revision: every file's size, and for the large
     files (Git LFS) the sha256 the hub holds. Returns (files, problems); files lists {path, bytes, sha256 or None}."""
     from huggingface_hub import HfApi
 
-    info = HfApi().model_info(repo, revision=revision, files_metadata=True)
+    info = HfApi().model_info(repo, revision=revision, files_metadata=True, token=token)
     files, problems = [], []
     for sib in info.siblings or []:
         name = sib.rfilename
@@ -2999,6 +3053,22 @@ def verify_snapshot(repo, revision, folder):
     return files, problems
 
 
+def repo_gone(e):
+    """True when the hub answered that the repository, the commit or a file is not to be had (deleted, renamed, made
+    private or gated, taken down). False for anything that says nothing about that: no network, a timeout, a server
+    error, too many requests. LocalEntryNotFoundError is such a case: the library could not reach the hub."""
+    names = [c.__name__ for c in type(e).__mro__]
+    if "LocalEntryNotFoundError" in names:
+        return False
+    if any(n in names for n in ("RepositoryNotFoundError", "RevisionNotFoundError", "RemoteEntryNotFoundError", "GatedRepoError")):
+        return True
+    return _status_of(e) in (401, 403, 404, 410, 451)
+
+
+def _error_line(e):
+    return "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:400] if str(e) else "")
+
+
 def cmd_fetch(args, out):
     try:
         repo = resolve_repo(args.model)
@@ -3006,11 +3076,15 @@ def cmd_fetch(args, out):
         out.send({"ok": False, "error": e.code, "message": str(e)})
         return 1
     is3 = repo == SAM3_REPO
+    mirror = is3 and args.source == "mirror"
     revision = args.revision
     patterns = ["*.json", "*.safetensors"]
+    token = None
     if is3:
-        revision = revision or SAM3_REVISION
-        patterns = list(SAM3_FILES)
+        revision = revision or (SAM3_MIRROR_REVISION if mirror else SAM3_REVISION)
+        patterns = list(SAM3_FILES) + [SAM3_LICENSE_FILE]
+        if mirror:
+            repo, token = SAM3_MIRROR_REPO, False  # never send a login to the public copy
         if not revision:
             out.send({"ok": False, "error": "sam3_revision_unset", "message": "SAM 3 is not downloaded: this install does not pin the commit of %s to fetch (the pin needs someone with access to the repository to read it). Nothing was downloaded." % SAM3_REPO})
             return 1
@@ -3019,7 +3093,16 @@ def cmd_fetch(args, out):
     except Exception as e:
         out.send({"ok": False, "error": "import_failed", "message": "huggingface_hub could not be imported: %s" % e})
         return 1
-    if is3:
+    if mirror:
+        # Asked first, by itself: snapshot_download would fall back to the local cache and blur "gone" with "offline".
+        try:
+            from huggingface_hub import HfApi
+
+            HfApi().model_info(repo, revision=revision, token=False)
+        except Exception as e:
+            out.send({"ok": False, "error": "mirror_gone" if repo_gone(e) else "fetch_failed", "message": _error_line(e)})
+            return 1
+    elif is3:
         st = hf_status(SAM3_REPO)
         if st["logged_in"] is False:
             out.send({"ok": False, "error": "hf_login_missing", "message": st.get("message") or HF_LOGIN_MESSAGE, "page": SAM3_PAGE})
@@ -3036,12 +3119,19 @@ def cmd_fetch(args, out):
             log("no progress lines: %s" % e)
             progress_cls = None
         kw = {"tqdm_class": progress_cls} if progress_cls is not None else {}
+        if token is False:
+            kw["token"] = False
         path = snapshot_download(repo, revision=revision, allow_patterns=patterns, **kw)
     except Exception as e:
         code = "fetch_failed"
-        if is3 and (type(e).__name__ == "GatedRepoError" or _status_of(e) in (401, 403)):
+        if mirror and repo_gone(e):
+            code = "mirror_gone"
+        elif is3 and not mirror and (type(e).__name__ == "GatedRepoError" or _status_of(e) in (401, 403)):
             code = "hf_access_missing"
-        out.send({"ok": False, "error": code, "message": "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:400] if str(e) else "")})
+        out.send({"ok": False, "error": code, "message": _error_line(e)})
+        return 1
+    if is3 and not os.path.isfile(os.path.join(path, SAM3_LICENSE_FILE)):
+        out.send({"ok": False, "error": "fetch_failed", "message": "Meta's %s file did not come with the weights from %s" % (SAM3_LICENSE_FILE, repo)})
         return 1
     size = 0
     for root, _, fs in os.walk(path):
@@ -3053,7 +3143,7 @@ def cmd_fetch(args, out):
     done = {"ok": True, "event": "done", "model": args.model, "repo": repo, "path": path, "bytes": size, "seconds": round(time.perf_counter() - t0, 1), "cached": model_cached(repo, revision)}
     if is3:
         try:
-            files, problems = verify_snapshot(repo, revision, path)
+            files, problems = verify_snapshot(repo, revision, path, token)
             done.update(verified=not problems, files=files, problems=problems, revision=revision)
         except Exception as e:
             done.update(verified=False, files=[], problems=["the files could not be checked against the hub: %s" % (str(e).splitlines()[0][:200] if str(e) else type(e).__name__)], revision=revision)
@@ -3657,6 +3747,7 @@ def main(argv=None):
     f = sub.add_parser("fetch")
     f.add_argument("--model", default="large")
     f.add_argument("--revision", default=None)
+    f.add_argument("--source", choices=("mirror", "meta"), default="mirror", help="sam3 only: the public copy, or facebook/sam3 (needs a login)")
     s = sub.add_parser("selftest")
     s.add_argument("--model", default=None)
     s.add_argument("--device", default=None, choices=["cuda", "mps", "cpu"])

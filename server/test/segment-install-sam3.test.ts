@@ -4,8 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
-import { SAM3_BYTES, SAM3_FILES, SAM3_LICENSE, SAM3_PAGE_URL, SAM3_REVISION, type ModelFile } from "../src/segment/manifest.js";
+import { checkSam3, findSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, removeSam3, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
+import { SAM3_BYTES, SAM3_FILES, SAM3_LICENSE, SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION, SAM3_PAGE_URL, SAM3_REVISION, type ModelFile } from "../src/segment/manifest.js";
 import { fakeMachine, parentEnv } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
@@ -33,8 +33,11 @@ const hf = (o: Partial<HfAccess>): InstallDeps["hfAccess"] => async () => ({ che
 
 const contentOf = (f: string): string => (f === "model.safetensors" ? "weights" : "{}");
 
-function writeSnapshot(hfHome: string, rev: string, files = ["config.json", "model.safetensors", "tokenizer.json", "processor_config.json"]): void {
-  const dir = path.join(hfHome, "hub", "models--facebook--sam3", "snapshots", rev);
+const META = "facebook/sam3";
+const repoDir = (hfHome: string, repo: string): string => path.join(hfHome, "hub", `models--${repo.replace("/", "--")}`);
+
+function writeSnapshot(hfHome: string, rev: string, files = ["config.json", "model.safetensors", "tokenizer.json", "processor_config.json"], repo = META): void {
+  const dir = path.join(repoDir(hfHome, repo), "snapshots", rev);
   fs.mkdirSync(dir, { recursive: true });
   for (const f of files) fs.writeFileSync(path.join(dir, f), contentOf(f));
 }
@@ -49,31 +52,26 @@ function filesOf(names = ["config.json", "model.safetensors", "tokenizer.json", 
   });
 }
 
-describe("planInstall with sam3: login, access, the build's pin, then size and disk", () => {
-  it("refuses with hf_login_missing first, and says to use `hf auth login` without taking a token", async () => {
-    const m = fakeMachine(home, { freeBytes: 1e9 });
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({ logged_in: false, access: null }), sam3Revision: REV }, lockDir: LOCK_DIR });
-    expect(plan.ok).toBe(false);
-    // the disk is too small too, but the person can act on the login first
-    expect(plan.refusal?.code).toBe("hf_login_missing");
-    expect(plan.refusal?.message).toMatch(/hf auth login/);
-    expect(plan.refusal?.message).toMatch(/never asks for, takes, prints or stores a token/);
+describe("planInstall with sam3: the GPU, then size and disk; no Hugging Face login", () => {
+  it("never asks Hugging Face: the public copy needs no login", async () => {
+    const m = fakeMachine(home);
+    let asked = 0;
+    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }), sam3Revision: REV }, lockDir: LOCK_DIR });
+    expect(plan.ok).toBe(true);
+    expect(asked).toBe(0);
   });
 
-  it("refuses with hf_access_missing when logged in without access: the model page, Meta's manual approval", async () => {
-    const m = fakeMachine(home);
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({ access: false }), sam3Revision: REV }, lockDir: LOCK_DIR });
-    expect(plan.refusal?.code).toBe("hf_access_missing");
-    expect(plan.refusal?.message).toContain(SAM3_PAGE_URL);
-    expect(plan.refusal?.message).toMatch(/by hand/);
-    expect(plan.refusal?.message).toMatch(/can take time/);
-  });
-
-  it("refuses with sam3_revision_unset when this build pins no commit, after login and access pass", async () => {
-    const m = fakeMachine(home);
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: null }, lockDir: LOCK_DIR });
-    expect(plan.refusal?.code).toBe("sam3_revision_unset");
-    expect(plan.refusal?.message).toMatch(/SAM 2\.1 still works/);
+  it("refuses without an NVIDIA GPU, and on Apple silicon", async () => {
+    const none = fakeMachine(home, { gpu: null });
+    const plan = await planInstall(root, helper, { models: ["sam3"], deps: none.deps, lockDir: LOCK_DIR });
+    expect(plan.refusal?.code).toBe("sam3_device_unsupported");
+    expect(plan.refusal?.message).toMatch(/NVIDIA GPU/);
+    const mac = fakeMachine(home, { platform: "darwin", gpu: null });
+    const onMac = await planInstall("/Users/x/seg", helper, { models: ["sam3"], deps: mac.deps, lockDir: LOCK_DIR });
+    expect(onMac.refusal?.code).toBe("sam3_device_unsupported");
+    expect(onMac.refusal?.message).toMatch(/Apple GPUs/);
+    // SAM 2.1 alone is still allowed without a GPU
+    expect((await planInstall(root, helper, { deps: none.deps, lockDir: LOCK_DIR })).ok).toBe(true);
   });
 
   it("then checks the disk as for any model", async () => {
@@ -82,9 +80,9 @@ describe("planInstall with sam3: login, access, the build's pin, then size and d
     expect(plan.refusal?.code).toBe("disk_space");
   });
 
-  it("is allowed when everything holds: SAM 2.1 large comes along, and the summary names the licence and the person's own account", async () => {
+  it("is allowed when everything holds: SAM 2.1 large comes along, and the summary names the licence and the public copy", async () => {
     const m = fakeMachine(home);
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR });
+    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, sam3Revision: REV }, lockDir: LOCK_DIR });
     expect(plan.refusal).toBeUndefined();
     expect(plan.ok).toBe(true);
     expect(plan.models).toEqual(["large", "sam3"]);
@@ -93,32 +91,17 @@ describe("planInstall with sam3: login, access, the build's pin, then size and d
     expect(plan.summary).toMatch(/not Apache-2\.0/);
     expect(plan.summary).toMatch(/SAM 3 \(about 3\.4 GB\)/);
     expect(plan.sam3?.bytes).toBe(SAM3_BYTES);
-    expect(plan.summary).toMatch(/never redistributes/);
+    expect(plan.summary).toMatch(/public, unmodified copy of Meta's files \(Madbadx\/sam3-mirror/);
     expect(plan.sam3?.page).toBe(SAM3_PAGE_URL);
     expect(plan.sizes?.parts.models.names).toEqual(["large", "sam3"]);
     expect(plan.sizes!.parts.models.download_bytes).toBeGreaterThan(4.3e9);
     expect(plan.notes.join(" ")).toMatch(/fallback/);
   });
 
-  it("does not ask Hugging Face when the weights are already here, and leaves SAM 2.1 plans alone", async () => {
-    const m = fakeMachine(home);
+  it("needs no GPU for weights that are already here", async () => {
+    const m = fakeMachine(home, { gpu: null });
     writeSnapshot(rootLayout(root, HOST).hfHome, REV);
-    let asked = 0;
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }), sam3Revision: REV }, lockDir: LOCK_DIR });
-    expect(plan.ok).toBe(true);
-    expect(asked).toBe(0);
-    const plain = await planInstall(root, helper, { deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }) }, lockDir: LOCK_DIR });
-    expect(plain.ok).toBe(true);
-    expect(plain.models).toEqual(["large"]);
-    expect(plain.sam3).toBeUndefined();
-    expect(asked).toBe(0);
-  });
-
-  it("with no runtime to ask, the login is checked just before the download and the plan says so", async () => {
-    const m = fakeMachine(home);
-    const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => ({ checked: false, logged_in: null, access: null, note: "The runtime is not installed yet" }), sam3Revision: REV }, lockDir: LOCK_DIR });
-    expect(plan.ok).toBe(true);
-    expect(plan.notes.join(" ")).toMatch(/not installed yet/);
+    expect((await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, sam3Revision: REV }, lockDir: LOCK_DIR })).ok).toBe(true);
   });
 });
 
@@ -195,137 +178,191 @@ describe("the pinned SAM 3 snapshot", () => {
   });
 });
 
-describe("install with sam3 (fake programs)", () => {
-  function machine(fetch: (rev: string, call: { env: Record<string, string>; args: string[] }) => { stdout: string[]; effect?: () => void }) {
+describe("install with sam3 (fake programs): the public copy first", () => {
+  type Fetch = (source: "mirror" | "meta", rev: string, env: Record<string, string>) => { stdout: string[]; effect?: () => void };
+  function machine(fetch: Fetch, selftest: Record<string, unknown> = { ok: true, iou: 0.93 }) {
     const seen: { args: string[]; env: Record<string, string | undefined> }[] = [];
     const m = fakeMachine(home, {
       override: (base, args, call) => {
-        if (base === "python" && args[3] === "fetch" && args[args.indexOf("--model") + 1] === "sam3") {
+        const sam3 = base === "python" && args[args.indexOf("--model") + 1] === "sam3";
+        if (sam3 && args[3] === "fetch") {
           seen.push({ args, env: call.env });
-          return fetch(args[args.indexOf("--revision") + 1], { env: call.env as Record<string, string>, args });
+          return fetch(args[args.indexOf("--source") + 1] as "mirror" | "meta", args[args.indexOf("--revision") + 1], call.env);
         }
-        if (base === "python" && args[3] === "selftest" && args[args.indexOf("--model") + 1] === "sam3") {
+        if (sam3 && args[3] === "selftest") {
           seen.push({ args, env: call.env });
-          return { stdout: [JSON.stringify({ ok: true, iou: 0.93, model: "sam3", device: args[args.indexOf("--device") + 1] })] };
+          return { stdout: [JSON.stringify({ model: "sam3", device: args[args.indexOf("--device") + 1], ...selftest })] };
         }
         return undefined;
       },
     });
-    return { m, seen };
+    const fetches = () => seen.filter((x) => x.args[3] === "fetch").map((x) => x.args[x.args.indexOf("--source") + 1]);
+    return { m, seen, fetches };
   }
-  const good = (rev: string, c: { env: Record<string, string> }) => ({
+  const repoOf = (source: string): string => (source === "mirror" ? SAM3_MIRROR_REPO : META);
+  const answer = (o: Record<string, unknown>) => ({ stdout: [JSON.stringify(o)] });
+  const good: Fetch = (source, rev, env) => ({
     stdout: [JSON.stringify({ event: "progress", phase: "download", done: 1, total: 2 }), JSON.stringify({ ok: true, event: "done", verified: true, problems: [], revision: rev })],
-    effect: () => writeSnapshot(c.env.HF_HOME, rev),
+    effect: () => writeSnapshot(env.HF_HOME, rev, undefined, repoOf(source)),
   });
+  const goneThen = (next: Fetch): Fetch => (source, rev, env) => (source === "mirror" ? answer({ ok: false, error: "mirror_gone", message: "RepositoryNotFoundError: 404" }) : next(source, rev, env));
+  const run = (deps: Partial<InstallDeps>, extra: Partial<InstallDeps> = {}) =>
+    install(root, helper, { models: ["sam3"], deps: { ...deps, sam3Revision: REV, ...extra }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+  const stateOf = () => JSON.parse(fs.readFileSync(path.join(root, "state.json"), "utf8")) as InstallState;
+  const hfHome = () => rootLayout(root, HOST).hfHome;
 
-  it("fetches at the pinned commit with the login's path, checks it, records it and runs SAM 3's own self-test", async () => {
-    const { m, seen } = machine(good);
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+  it("fetches the public copy at its pinned commit without any login, records the source and runs SAM 3's self-test", async () => {
+    const { m, seen, fetches } = machine(good);
+    let asked = 0;
+    const out = await run(m.deps, { hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }) });
     expect(out.error).toBeUndefined();
     expect(out).toMatchObject({ ok: true, status: "complete", models: ["large", "sam3"] });
-    const fetchCall = seen.find((s) => s.args[3] === "fetch")!;
-    expect(fetchCall.args).toEqual(expect.arrayContaining(["--model", "sam3", "--revision", REV]));
-    expect(fetchCall.env.HF_TOKEN_PATH).toBe(hfTokenPath(m.deps as InstallDeps));
-    expect(fetchCall.env.HF_HUB_OFFLINE).toBeUndefined();
-    const selftest = seen.find((s) => s.args[3] === "selftest")!;
+    expect(fetches()).toEqual(["mirror"]);
+    expect(asked).toBe(0);
+    const fetchCall = seen.find((x) => x.args[3] === "fetch")!;
+    expect(fetchCall.args).toEqual(expect.arrayContaining(["--model", "sam3", "--revision", SAM3_MIRROR_REVISION]));
+    expect(fetchCall.env.HF_TOKEN_PATH).toBeUndefined();
+    expect(fetchCall.env.HF_TOKEN).toBeUndefined();
+    const selftest = seen.find((x) => x.args[3] === "selftest")!;
     expect(selftest.env.HF_HUB_OFFLINE).toBe("1");
-    expect(selftest.env.HF_TOKEN_PATH).toBeUndefined();
-    const state = JSON.parse(fs.readFileSync(path.join(root, "state.json"), "utf8")) as InstallState;
-    expect(state.sam3).toMatchObject({ repo: "facebook/sam3", revision: REV, selftest: { ok: true } });
-    expect(fs.readFileSync(path.join(rootLayout(root, HOST).hfHome, "hub", "models--facebook--sam3", "refs", "main"), "utf8")).toBe(REV);
-    expect(JSON.stringify(state)).not.toMatch(/token/i);
+    expect(stateOf().sam3).toMatchObject({ source: "mirror", repo: SAM3_MIRROR_REPO, revision: SAM3_MIRROR_REVISION, selftest: { ok: true } });
+    const st = await installStatus(root, helper, { deps: { ...m.deps, sam3Revision: REV }, probe: false });
+    expect(st.sam3).toMatchObject({ present: true, usable: true, source: { kind: "mirror", repo: SAM3_MIRROR_REPO, revision: SAM3_MIRROR_REVISION }, license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url } });
+    expect(JSON.stringify(stateOf())).not.toMatch(/token/i);
   });
 
-  it("keeps a snapshot already here that matches the manifest's sizes and hashes: no login check, no fetch", async () => {
-    const { m, seen } = machine(good);
-    writeSnapshot(rootLayout(root, HOST).hfHome, REV);
-    let asked = 0;
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }), sam3Revision: REV, sam3Files: filesOf() }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+  it("goes to facebook/sam3, with the login, only when the copy is gone", async () => {
+    const { m, seen, fetches } = machine(goneThen(good));
+    const out = await run(m.deps, { hfAccess: hf({}) });
     expect(out.error).toBeUndefined();
-    expect(out.ok).toBe(true);
-    expect(seen.some((s) => s.args[3] === "fetch")).toBe(false);
+    expect(fetches()).toEqual(["mirror", "meta"]);
+    const meta = seen.filter((x) => x.args[3] === "fetch")[1];
+    expect(meta.args).toEqual(expect.arrayContaining(["--revision", REV]));
+    expect(meta.env.HF_TOKEN_PATH).toBe(hfTokenPath(m.deps as InstallDeps));
+    expect(stateOf().sam3).toMatchObject({ source: "meta", repo: META, revision: REV });
+    expect(fs.readFileSync(path.join(repoDir(hfHome(), META), "refs", "main"), "utf8")).toBe(REV);
+  });
+
+  it("does not fall back when the download merely failed", async () => {
+    const { m, fetches } = machine(() => answer({ ok: false, error: "fetch_failed", message: "ConnectError: no route" }));
+    let asked = 0;
+    const out = await run(m.deps, { hfAccess: async () => (asked++, { checked: true, logged_in: true, access: true }) });
+    expect(out.error).toMatchObject({ code: "fetch_failed", step: "weights" });
+    expect(out.error?.message).toMatch(/download of SAM 3 from Madbadx\/sam3-mirror failed/);
+    expect(fetches()).toEqual(["mirror"]);
     expect(asked).toBe(0);
   });
 
-  it("deletes SAM 3 and fails with weights_mismatch when a fetched file does not match the manifest, though the hub's check passed", async () => {
-    const { m } = machine(good);
-    const files = filesOf().map((f) => (f.path === "model.safetensors" ? { ...f, sha256: "0".repeat(64) } : f));
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV, sam3Files: files }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
-    expect(out.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
-    expect(out.error?.message).toMatch(/does not match the manifest/);
-    expect(out.error?.message).toMatch(/model\.safetensors sha256/);
-    expect(fs.existsSync(path.join(rootLayout(root, HOST).hfHome, "hub", "models--facebook--sam3"))).toBe(false);
+  it.each([
+    ["hf_login_missing", { logged_in: false, access: null }, /hf auth login/],
+    ["hf_access_missing", { access: false }, /by hand/],
+  ] as const)("in the fallback, refuses with %s and its message, fetching nothing from facebook/sam3", async (code, access, text) => {
+    const { m, fetches } = machine(goneThen(good));
+    const out = await run(m.deps, { hfAccess: hf(access) });
+    expect(out.error).toMatchObject({ code, step: "weights" });
+    expect(out.error?.message).toMatch(/public copy of SAM 3 .* is gone/);
+    expect(out.error?.message).toMatch(text);
+    expect(fetches()).toEqual(["mirror"]);
   });
 
-  it("answers the helper's hf_access_missing with the person's steps, and keeps the failure's code", async () => {
-    const { m } = machine(() => ({ stdout: [JSON.stringify({ ok: false, error: "hf_access_missing", message: "x" })] }));
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
-    expect(out.ok).toBe(false);
+  it("in the fallback, refuses with sam3_revision_unset when this build pins no commit", async () => {
+    const { m, fetches } = machine(goneThen(good));
+    const out = await run(m.deps, { hfAccess: hf({}), sam3Revision: null });
+    expect(out.error?.code).toBe("sam3_revision_unset");
+    expect(fetches()).toEqual(["mirror"]);
+  });
+
+  it("answers the helper's hf_access_missing from facebook/sam3 with the person's steps", async () => {
+    const { m } = machine(goneThen(() => answer({ ok: false, error: "hf_access_missing", message: "x" })));
+    const out = await run(m.deps, { hfAccess: hf({}) });
     expect(out.error).toMatchObject({ code: "hf_access_missing", step: "weights" });
     expect(out.error?.message).toContain(SAM3_PAGE_URL);
   });
 
-  it("deletes SAM 3 and fails with weights_mismatch when the hub's sizes or hashes do not match", async () => {
-    const { m } = machine((rev, c) => ({
-      stdout: [JSON.stringify({ ok: true, event: "done", verified: false, problems: ["model.safetensors sha256 aa, the hub lists bb"], revision: rev })],
-      effect: () => writeSnapshot(c.env.HF_HOME, rev),
-    }));
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+  it.each(["mirror", "meta"] as const)("checks a download from %s against SAM3_FILES' sizes and hashes, and deletes a mismatch", async (from) => {
+    const { m } = machine(from === "mirror" ? good : goneThen(good));
+    const files = filesOf().map((f) => (f.path === "model.safetensors" ? { ...f, sha256: "0".repeat(64) } : f));
+    const out = await run(m.deps, { hfAccess: hf({}), sam3Files: files });
     expect(out.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
-    expect(out.error?.message).toMatch(/sha256 aa/);
-    expect(fs.existsSync(path.join(rootLayout(root, HOST).hfHome, "hub", "models--facebook--sam3"))).toBe(false);
+    expect(out.error?.message).toMatch(/does not match the manifest/);
+    expect(out.error?.message).toMatch(/model\.safetensors sha256/);
+    expect(fs.existsSync(repoDir(hfHome(), repoOf(from)))).toBe(false);
   });
 
-  it("refuses at the weights step when the login vanished since the plan (checked again before the download)", async () => {
-    let calls = 0;
-    const { m, seen } = machine(good);
-    const flip: InstallDeps["hfAccess"] = async () => (++calls <= 1 ? { checked: true, logged_in: true, access: true } : { checked: true, logged_in: false, access: null });
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: flip, sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
-    expect(out.error).toMatchObject({ code: "hf_login_missing", step: "weights" });
-    expect(seen.some((s) => s.args[3] === "fetch")).toBe(false);
+  it.each(["mirror", "meta"] as const)("deletes a download from %s whose sizes or hashes the hub does not confirm", async (from) => {
+    const bad: Fetch = (source, rev, env) => ({ ...answer({ ok: true, event: "done", verified: false, problems: ["model.safetensors sha256 aa, the hub lists bb"] }), effect: () => writeSnapshot(env.HF_HOME, rev, undefined, repoOf(source)) });
+    const { m } = machine(from === "mirror" ? bad : goneThen(bad));
+    const out = await run(m.deps, { hfAccess: hf({}) });
+    expect(out.error).toMatchObject({ code: "weights_mismatch", step: "weights" });
+    expect(out.error?.message).toMatch(/sha256 aa/);
+    expect(fs.existsSync(repoDir(hfHome(), repoOf(from)))).toBe(false);
+  });
+
+  it("keeps a snapshot already here, from either source, that matches the manifest: no fetch", async () => {
+    for (const [repo, rev] of [[META, REV], [SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION]]) {
+      fs.rmSync(root, { recursive: true, force: true });
+      const { m, fetches } = machine(good);
+      writeSnapshot(hfHome(), rev, undefined, repo);
+      const out = await run(m.deps, { sam3Files: filesOf() });
+      expect(out.error).toBeUndefined();
+      expect(fetches()).toEqual([]);
+      expect(stateOf().sam3).toMatchObject({ repo, revision: rev });
+    }
   });
 
   it("a failed SAM 3 self-test is recorded and does not fail the install", async () => {
-    const m = fakeMachine(home, {
-      override: (base, args, call) => {
-        if (base === "python" && args[3] === "fetch" && args[args.indexOf("--model") + 1] === "sam3") return good(args[args.indexOf("--revision") + 1], { env: call.env as Record<string, string> });
-        if (base === "python" && args[3] === "selftest" && args[args.indexOf("--model") + 1] === "sam3") return { stdout: [JSON.stringify({ ok: false, error: "failed", message: "boom" })] };
-        return undefined;
-      },
-    });
-    const out = await install(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    const { m } = machine(good, { ok: false, error: "failed", message: "boom" });
+    const out = await run(m.deps);
     expect(out.ok).toBe(true);
     expect(out.notes.join(" ")).toMatch(/self-test failed/);
-    const st = await installStatus(root, helper, { deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, probe: false });
+    const st = await installStatus(root, helper, { deps: { ...m.deps, sam3Revision: REV }, probe: false });
     expect(st.sam3).toMatchObject({ present: true, usable: false });
+  });
+
+  it("removeSam3 deletes SAM 3 alone, from both sources, and its state entry", async () => {
+    const { m } = machine(good);
+    await run(m.deps);
+    writeSnapshot(hfHome(), REV);
+    fs.mkdirSync(path.join(hfHome(), "hub", "models--facebook--sam2.1-hiera-large"), { recursive: true });
+    const out = await removeSam3(root, { deps: m.deps });
+    expect(out.ok).toBe(true);
+    expect(out.removed).toHaveLength(2);
+    expect((await findSam3(hfHome(), { fs: nodeFs, platform: HOST, sam3Revision: REV })).present).toBe(false);
+    expect(fs.existsSync(path.join(hfHome(), "hub", "models--facebook--sam2.1-hiera-large"))).toBe(true);
+    expect(stateOf().sam3).toBeUndefined();
+    expect(stateOf().status).toBe("complete");
   });
 });
 
-describe("status shows the same facts, never the token", () => {
-  it("reports licence, the weights, the login and the access", async () => {
+describe("status shows the same facts", () => {
+  it("reports the licence, that nothing is installed, and where the person installs it, without asking Hugging Face", async () => {
     const m = fakeMachine(home);
-    fs.mkdirSync(rootLayout(root, HOST).venv, { recursive: true });
-    const py = rootLayout(root, HOST).venvPython;
-    fs.mkdirSync(path.dirname(py), { recursive: true });
-    fs.writeFileSync(py, "py");
-    const st = await installStatus(root, helper, { deps: { ...m.deps, fs: (await import("../src/segment/install.js")).nodeFs, hfAccess: hf({ access: false }) }, probe: true });
-    expect(st.sam3.hf).toEqual({ checked: true, logged_in: true, access: false });
+    let asked = 0;
+    const st = await installStatus(root, helper, { deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: true, access: true }) }, probe: true, lockDir: LOCK_DIR });
     expect(st.sam3.license).toEqual({ name: "SAM License", url: SAM3_LICENSE.url });
-    expect(st.sam3.present).toBe(false);
-    expect(st.sam3.pinned_revision).toBe(SAM3_REVISION);
-    expect(JSON.stringify(st.sam3)).not.toMatch(/hf_[A-Za-z0-9]{10}/);
-    const quick = await installStatus(root, helper, { deps: m.deps, probe: false });
-    expect(quick.sam3.hf).toBeNull();
+    expect(st.sam3).toMatchObject({ present: false, source: null, revision: null, pinned_revision: SAM3_REVISION });
+    expect(st.sam3.steps).toMatch(/settings \(gear\) menu/);
+    expect(asked).toBe(0);
+  });
+});
+
+describe("the public copy's pin", () => {
+  it("is the same in the manifest and the helper", () => {
+    const py = fs.readFileSync(path.join(LOCK_DIR, "chroma_segment.py"), "utf8");
+    expect(SAM3_MIRROR_REPO).toBe("Madbadx/sam3-mirror");
+    expect(SAM3_MIRROR_REVISION).toBe("75a86d9aefe72dde06902f745ee90884ef5796ce");
+    expect(py).toContain(`SAM3_MIRROR_REPO = "${SAM3_MIRROR_REPO}"`);
+    expect(py).toContain(`SAM3_MIRROR_REVISION = "${SAM3_MIRROR_REVISION}"`);
   });
 });
 
 describe("ae_segment_setup knows sam3", () => {
-  it("takes it as a model and describes what only the person can do", async () => {
+  it("describes that only the person installs it, and never picks it for an install of its own", async () => {
     const { AeSegmentSetupSchema, createSegmentSetupTools, defaultInstallModels } = await import("../src/tools/ext/segment-setup.js");
     expect(AeSegmentSetupSchema.parse({ action: "install", models: ["sam3"] }).models).toEqual(["sam3"]);
-    expect(defaultInstallModels({ model: "sam3" } as never)).toEqual(["sam3"]);
+    expect(defaultInstallModels({ model: "sam3" } as never)).toEqual(["large"]);
     expect(defaultInstallModels(null)).toEqual(["large"]);
     const desc = createSegmentSetupTools()[0].description;
-    for (const part of ["hf_login_missing", "hf_access_missing", "hf auth login", "approved by Meta", "SAM 3.1 is not used", "SAM License"]) expect(desc).toContain(part);
+    for (const part of ["sam3_install_in_panel", "sam3_remove_in_panel", "panel settings → SAM 3", "SAM 3.1 is not used", "SAM License"]) expect(desc).toContain(part);
   });
 });

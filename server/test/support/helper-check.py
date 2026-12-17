@@ -110,6 +110,42 @@ check(not cs.snapshot_complete(cs.SAM3_REPO, have("config.json", "tokenizer.json
 check(cs.snapshot_complete("facebook/sam2.1-hiera-large", have("config.json", "model.safetensors", "processor_config.json")), "SAM 2.1's rule is unchanged")
 check(cs.resolve_repo("sam3") == "facebook/sam3" and cs.family_of("facebook/sam3", True) == "text" and cs.family_of("facebook/sam3") == "tracker" and cs.family_of("facebook/sam2.1-hiera-large") == "sam2", "models and their classes")
 
+# ---- SAM 3 is found in either source's cache folder
+hubdir = tempfile.mkdtemp(prefix="chroma_seg_hub_")
+try:
+    def put(repo, rev, names=("config.json", "model.safetensors", "tokenizer.json", "processor_config.json")):
+        d = os.path.join(hubdir, "models--" + repo.replace("/", "--"), "snapshots", rev)
+        os.makedirs(d)
+        for name in names:
+            open(os.path.join(d, name), "w").close()
+        return d
+
+    check(cs.sam3_snapshot(hub_cache=hubdir) is None, "an empty cache holds no SAM 3")
+    other = put(cs.SAM3_REPO, "1" * 40)
+    check(cs.sam3_snapshot(hub_cache=hubdir) == other and cs.sam3_snapshot("1" * 40, hub_cache=hubdir) == other, "another complete commit of facebook/sam3")
+    meta = put(cs.SAM3_REPO, cs.SAM3_REVISION)
+    check(cs.sam3_snapshot(hub_cache=hubdir) == meta, "the pinned commit first")
+    check(cs.sam3_snapshot(cs.SAM3_MIRROR_REVISION, hub_cache=hubdir) == meta, "either pinned commit names the same files")
+    copy = put(cs.SAM3_MIRROR_REPO, cs.SAM3_MIRROR_REVISION)
+    check(cs.sam3_snapshot(hub_cache=hubdir) == copy and cs.sam3_snapshot(cs.SAM3_REVISION, hub_cache=hubdir) == copy, "the public copy's folder")
+    check(cs.sam3_snapshot("2" * 40, hub_cache=hubdir) is None, "a commit that is not there")
+finally:
+    shutil.rmtree(hubdir, ignore_errors=True)
+
+
+def hub_error(name, status=None, base=Exception):
+    e = type(name, (base,), {})("x")
+    if status is not None:
+        e.response = types.SimpleNamespace(status_code=status)
+    return e
+
+
+gone = type("EntryNotFoundError", (Exception,), {})
+check(all(cs.repo_gone(hub_error(n)) for n in ("RepositoryNotFoundError", "RevisionNotFoundError", "GatedRepoError", "RemoteEntryNotFoundError")), "a deleted or gated copy is gone")
+check(all(cs.repo_gone(hub_error("HfHubHTTPError", s)) for s in (401, 403, 404, 410, 451)), "so are those answers")
+check(not any(cs.repo_gone(hub_error("HfHubHTTPError", s)) for s in (429, 500, 503)), "a busy or broken hub is not")
+check(not cs.repo_gone(hub_error("ConnectError")) and not cs.repo_gone(hub_error("LocalEntryNotFoundError", base=gone)), "nor is no network")
+
 # ---- device policy, with a stand-in for torch
 cs.sam3_classes = lambda: (True, None)
 
@@ -195,12 +231,12 @@ check(sorted(taken) == sorted(cs.SAM3_FILES) and "sam3.pt" not in taken, "of the
 calls = {}
 snap = tempfile.mkdtemp(prefix="helper-check-")
 try:
-    for f in cs.SAM3_FILES:
+    for f in cs.SAM3_FILES + ("LICENSE",):
         with open(os.path.join(snap, f), "w") as fh:
             fh.write("x")
 
     def snapshot_download(repo, revision=None, allow_patterns=None, **kw):
-        calls.update(repo=repo, revision=revision, allow_patterns=allow_patterns)
+        calls.update(kw, repo=repo, revision=revision, allow_patterns=allow_patterns)
         return snap
 
     class HfApi(object):
@@ -210,7 +246,7 @@ try:
         def auth_check(self, repo):
             return None
 
-        def model_info(self, repo, revision=None, files_metadata=False):
+        def model_info(self, repo, revision=None, files_metadata=False, **kw):
             sib = [types.SimpleNamespace(rfilename=f, size=1, lfs=None) for f in cs.SAM3_FILES]
             return types.SimpleNamespace(siblings=sib)
 
@@ -225,9 +261,30 @@ try:
     tq.tqdm = _Bar
     sys.modules["huggingface_hub"], sys.modules["tqdm"] = hub, tq
     sent = []
-    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None), types.SimpleNamespace(send=lambda o: sent.append(o)))
-    check(rc == 0 and calls.get("revision") == cs.SAM3_REVISION and calls.get("allow_patterns") == list(cs.SAM3_FILES), "fetch asks for the pinned commit and the listed files")
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="meta"), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 0 and calls.get("revision") == cs.SAM3_REVISION and calls.get("allow_patterns") == list(cs.SAM3_FILES) + ["LICENSE"], "fetch asks for the pinned commit and the listed files")
     check(sent[-1].get("verified") is True and sent[-1].get("revision") == cs.SAM3_REVISION, "the fetched files are checked against the hub's listing")
+    # the public copy: its own pinned commit, no token
+    sent[:] = []
+    calls.clear()
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="mirror"), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 0 and calls.get("repo") == cs.SAM3_MIRROR_REPO and calls.get("revision") == cs.SAM3_MIRROR_REVISION and calls.get("token") is False, "the public copy is fetched with no token")
+
+    def missing(*a, **kw):
+        raise hub_error("RepositoryNotFoundError", 404)
+
+    hub.HfApi = lambda: types.SimpleNamespace(model_info=missing)
+    sent[:] = []
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="mirror"), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 1 and sent[-1]["error"] == "mirror_gone", "a missing copy says so")
+
+    def offline(*a, **kw):
+        raise hub_error("ConnectError")
+
+    hub.HfApi = lambda: types.SimpleNamespace(model_info=offline)
+    sent[:] = []
+    rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="mirror"), types.SimpleNamespace(send=lambda o: sent.append(o)))
+    check(rc == 1 and sent[-1]["error"] == "fetch_failed", "no network is a failed download, not a missing copy")
 finally:
     sys.modules.pop("huggingface_hub", None)
     sys.modules.pop("tqdm", None)
@@ -237,7 +294,7 @@ finally:
 sent = []
 out = types.SimpleNamespace(send=lambda o: sent.append(o))
 cs.SAM3_REVISION = None
-rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None), out)
+rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="meta"), out)
 check(rc == 1 and sent[-1]["error"] == "sam3_revision_unset", "fetch sam3 with no revision is refused")
 check("hf auth login" in cs.HF_LOGIN_MESSAGE and "https://huggingface.co/facebook/sam3" in cs.HF_ACCESS_MESSAGE and "by hand" in cs.HF_ACCESS_MESSAGE, "the refusal texts say what to do")
 

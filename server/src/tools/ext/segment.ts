@@ -31,7 +31,7 @@ import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
-import { SAM3_ACCESS_STEPS, SAM3_LICENSE, SAM3_PAGE_URL } from "../../segment/manifest.js";
+import { SAM3_LICENSE, SAM3_PAGE_URL, SAM3_PANEL_STEPS } from "../../segment/manifest.js";
 import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type RequestOptions, type WorkerMessage } from "../../segment/worker.js";
 import { DEFAULT_SEGMENT_MODEL, isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
 import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
@@ -512,7 +512,7 @@ async function readHost<T>(ctx: ToolContext, opId: string, tag: string, host: st
 // ---------- the model ----------
 
 const SAM3_MISSING =
-  `SAM 3 is not installed (its weights are not in the model cache). ae_segment_setup { action: "status" } says which step is missing: ${SAM3_ACCESS_STEPS} Only the person can do those; then ae_segment_setup { action: "install", models: ["sam3"] } with the user's yes in the chat.`;
+  `SAM 3 is not installed (its weights are not in the model cache). Only the person can install it, in the panel: ${SAM3_PANEL_STEPS} Tell them that; no tool installs SAM 3.`;
 
 /**
  * The model a run uses. The call's \`model\`, else the segment.model setting, else SAM 3 when it is installed and runs
@@ -1027,7 +1027,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     if (job.state !== "done") {
       const err = job.error ?? { code: "failed", message: "the run failed" };
       let hint = "";
-      if (err.code === "model_missing") hint = " ae_segment_setup { action: \"install\", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).";
+      if (err.code === "model_missing") hint = " ae_segment_setup { action: \"install\", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size). SAM 3 is the exception: the person installs it in the panel's settings (SAM 3), no tool does.";
       if (err.code === "cancelled") hint = " Its partial sequences were deleted.";
       return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra };
     }
@@ -1259,7 +1259,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       description:
         "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
         "A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. " +
-        "Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 needs a Hugging Face account with access approved by Meta, a login on the computer and ae_segment_setup install with models [\"sam3\"] (only the person can do the first two; status says where it stands), and an NVIDIA GPU as far as is known (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. " +
+        "Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 is installed only by the person, in the panel (settings → SAM 3 → accept Meta's licence → Download; no Hugging Face account): tell them that and never try to install it. Its download needs an NVIDIA GPU (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. " +
         "No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. " +
         "The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. " +
         "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +

@@ -221,8 +221,8 @@ describe("the model a run uses", () => {
   it("refuses sam3 where it cannot run, with the helper's code, and where it is not installed, with the steps only the person can do", () => {
     const gone = chooseModel("sam3", probe({ present: false, usable: false, device_ok: true }), false);
     expect(gone).toMatchObject({ ok: false, error: "model_missing" });
-    expect((gone as { message: string }).message).toMatch(/Hugging Face account with access approved by Meta|approves each request by hand/);
-    expect((gone as { message: string }).message).toMatch(/ae_segment_setup/);
+    expect((gone as { message: string }).message).toMatch(/Only the person can install it, in the panel/);
+    expect((gone as { message: string }).message).toMatch(/no tool installs SAM 3/);
     const mps = chooseModel("sam3", probe({ present: true, usable: false, device_ok: false, device_code: "sam3_device_unsupported", reason: "SAM 3 is not run on Apple GPUs" }), false);
     expect(mps).toMatchObject({ ok: false, error: "sam3_device_unsupported" });
     expect((mps as { message: string }).message).toMatch(/Apple GPUs/);

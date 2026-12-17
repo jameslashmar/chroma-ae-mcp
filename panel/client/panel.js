@@ -226,10 +226,12 @@
     setSettingsStatus("");
     refreshCodeMode();
     refreshSegmentInstall();
+    sam3Refused = "";
     $settingsMenu.hidden = false;
     $settingsBtn.setAttribute("aria-expanded", "true");
     var items = settingsItems();
     if (items.length) items[0].focus();
+    refreshSam3();
   }
 
   function closeSettings(returnFocus) {
@@ -1279,6 +1281,172 @@
     });
   }
 
+  // ---------- SAM 3 (gear menu) ----------
+  // The one place SAM 3 is installed or removed: the service's GET / POST /admin/sam3. No MCP tool can do either.
+  var $sam3 = el("sam3-section");
+  var sam3View = null;
+  var sam3Open = false;
+  var sam3Busy = false;
+  var sam3Loading = false;
+  var sam3Timer = null;
+  var sam3Refused = "";
+
+  function sam3Gb(bytes) {
+    return (bytes / 1e9).toFixed(2) + " GB";
+  }
+
+  function sam3Running() {
+    return !!(sam3View && sam3View.job && sam3View.job.state === "running");
+  }
+
+  function sam3Progress(job) {
+    if (job.step === "weights" && job.download_percent !== null) return { text: "Downloading " + job.download_percent + "%", value: job.download_percent };
+    if (job.step === "weights") return { text: "Downloading and checking", value: null };
+    if (job.step === "selftest") return { text: "Testing SAM 3", value: null };
+    if (job.step === "prune") return { text: "Finishing", value: null };
+    return { text: "Installing the runtime: " + job.step + ", " + Math.round(job.percent) + "%", value: job.percent };
+  }
+
+  function renderSam3() {
+    if (!$sam3) return;
+    var v = sam3View;
+    $sam3.hidden = !v;
+    if (!v) return;
+    var running = sam3Running();
+    var failed = !running && !v.installed && v.job && v.job.state === "failed";
+    var cancelled = !running && !v.installed && v.job && v.job.state === "cancelled";
+    var progress = running ? sam3Progress(v.job) : null;
+    var state = running ? progress.text : v.installed ? "installed, " + sam3Gb(v.bytes) : failed ? "failed" : "not installed";
+    el("sam3-state").textContent = state;
+    el("sam3-toggle").setAttribute("aria-expanded", sam3Open ? "true" : "false");
+    el("sam3-body").hidden = !sam3Open;
+
+    var detail;
+    if (running) detail = progress.text + ". You can close this menu.";
+    else if (v.installed) {
+      detail = "Installed, " + sam3Gb(v.bytes) + (v.source ? ", from " + v.source.repo : "") + ".";
+      if (!v.usable) detail += " Its self-test failed, so it is not used on its own: " + v.selftest_message;
+    } else {
+      detail = (cancelled ? "Cancelled. " : "") + "Not installed. Download: " + sam3Gb(v.size.sam3_bytes);
+      if (v.size.extra_bytes > 0) detail += ", plus about " + sam3Gb(v.size.extra_bytes) + " for the segmentation runtime and SAM 2.1";
+      detail += ". No Hugging Face account is needed.";
+    }
+    el("sam3-detail").textContent = detail;
+
+    var bar = el("sam3-bar");
+    bar.hidden = !running;
+    if (running) {
+      if (progress.value === null) bar.removeAttribute("value");
+      else bar.value = progress.value;
+    }
+
+    var error = sam3Refused;
+    if (!error && failed) error = "Failed: " + v.job.error;
+    if (!error && !running && !v.installed && v.blocked) error = v.blocked.message;
+    el("sam3-error").textContent = error || "";
+    el("sam3-error").hidden = !error;
+
+    el("sam3-license").hidden = v.installed || running;
+    var list = el("sam3-limits");
+    if (!list.childNodes.length) {
+      for (var i = 0; i < v.license.limits.length; i++) {
+        var li = document.createElement("li");
+        li.textContent = v.license.limits[i];
+        list.appendChild(li);
+      }
+    }
+    el("sam3-copy-link").textContent = v.copy.repo;
+
+    var download = el("sam3-download");
+    download.hidden = v.installed || running;
+    download.disabled = sam3Busy || !!v.blocked || !el("sam3-accept").checked;
+    el("sam3-cancel").hidden = !running;
+    el("sam3-cancel").disabled = sam3Busy;
+    el("sam3-remove").hidden = !v.installed;
+    el("sam3-remove").disabled = sam3Busy;
+  }
+
+  function scheduleSam3() {
+    if (sam3Timer) clearTimeout(sam3Timer);
+    sam3Timer = null;
+    if (settingsOpen() && sam3Running()) sam3Timer = setTimeout(refreshSam3, 1000);
+  }
+
+  function applySam3(err, statusCode, body) {
+    if (!err && body && body.ok === true) {
+      var wasRunning = sam3Running();
+      sam3View = body;
+      if (sam3Running() && !wasRunning) sam3Open = true;
+    } else if (!err && body && body.error) {
+      sam3Refused = body.error.message;
+    }
+    renderSam3();
+    scheduleSam3();
+  }
+
+  function refreshSam3() {
+    if (!$sam3 || sam3Loading) return;
+    sam3Loading = true;
+    requestService("GET", "/admin/sam3", function (err, statusCode, body) {
+      sam3Loading = false;
+      applySam3(err, statusCode, body);
+    }, 30000);
+  }
+
+  function postSam3(request) {
+    if (sam3Busy) return;
+    sam3Busy = true;
+    sam3Refused = "";
+    renderSam3();
+    requestService("POST", "/admin/sam3", request, function (err, statusCode, body) {
+      sam3Busy = false;
+      if (err) sam3Refused = err.message;
+      if (request.action === "remove") el("sam3-accept").checked = false;
+      applySam3(err, statusCode, body);
+      if (sam3Refused) {
+        logUi("err", "SAM 3: " + sam3Refused);
+        refreshSam3();
+      }
+    }, 60000);
+  }
+
+  function openLink(url) {
+    if (typeof cep !== "undefined" && cep.util && cep.util.openURLInDefaultBrowser) cep.util.openURLInDefaultBrowser(url);
+    else if (typeof window !== "undefined") window.open(url);
+  }
+
+  function bindSam3() {
+    if (!$sam3) return;
+    el("sam3-toggle").addEventListener("click", function () {
+      sam3Open = !sam3Open;
+      renderSam3();
+    });
+    el("sam3-accept").addEventListener("change", renderSam3);
+    el("sam3-license-link").addEventListener("click", function () {
+      if (sam3View) openLink(sam3View.license.url);
+    });
+    el("sam3-copy-link").addEventListener("click", function () {
+      if (sam3View) openLink(sam3View.copy.url);
+    });
+    el("sam3-download").addEventListener("click", function () {
+      postSam3({ action: "download", accept_license: el("sam3-accept").checked === true });
+    });
+    el("sam3-cancel").addEventListener("click", function () {
+      postSam3({ action: "cancel" });
+    });
+    el("sam3-remove").addEventListener("click", function () {
+      closeSettings(false);
+      confirmInPanel({
+        title: "Remove SAM 3?",
+        body: "Deletes SAM 3's weights (" + (sam3View ? sam3Gb(sam3View.bytes) : "3.44 GB") + "). The segmentation runtime and SAM 2.1 stay.",
+        yes: "Remove",
+        focusBack: $settingsBtn
+      }, function () {
+        postSam3({ action: "remove" });
+      });
+    });
+  }
+
   // One AI is chosen at a time; Copy puts that AI's setup on the clipboard.
   var CLIENT_KEY = "chroma-ae-mcp.client";
   var $setupWhere = el("setup-where");
@@ -2218,6 +2386,7 @@
     renderRegister();
     bindCodeMode();
     bindSegmentInstall();
+    bindSam3();
     refreshCodeMode();
     relayout();
 

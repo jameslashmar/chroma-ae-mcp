@@ -319,6 +319,26 @@ export const SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
  */
 export const SAM3_REVISION: string | null = "3c879f39826c281e95690f02c7821c4de09afae7";
 
+/**
+ * A public, unmodified copy of Meta's files: the eight transformers files of facebook/sam3 at SAM3_REVISION, byte for
+ * byte, with Meta's LICENSE from the same commit. Not gated, so it downloads with no Hugging Face account. The helper
+ * pins the same two constants (a test checks they agree). facebook/sam3 is used only when this copy is gone.
+ */
+export const SAM3_MIRROR_REPO = "Madbadx/sam3-mirror";
+export const SAM3_MIRROR_REVISION = "75a86d9aefe72dde06902f745ee90884ef5796ce";
+
+/** The licence's main limits in plain words, shown in the panel before a download. The licence text itself governs. */
+export const SAM3_LICENSE_LIMITS = [
+  "You may use, change and share it under the terms of the licence.",
+  "Not for anyone under trade sanctions.",
+  "Not for military, warfare, nuclear, espionage or weapons purposes.",
+  "It comes with no warranty.",
+];
+
+/** Where the person installs SAM 3. No tool can. */
+export const SAM3_PANEL_STEPS =
+  "In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, accept Meta's SAM License and press Download. No Hugging Face account is needed.";
+
 /** Meta's own licence, not Apache-2.0: use, modification and distribution under its terms, with trade-control limits. */
 export const SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" } as const;
 
@@ -343,7 +363,7 @@ export const SAM3_FILES: ModelFile[] = [
 /** The download and the disk SAM 3 takes: the sum of SAM3_FILES (3.44 GB; the weights are 860 M parameters in fp32). */
 export const SAM3_BYTES = SAM3_FILES.reduce((s, f) => s + f.bytes, 0);
 
-/** What a person must do first: no tool can. */
+/** Only for the fallback, when the public copy is gone: what a person must do to fetch from facebook/sam3. */
 export const SAM3_ACCESS_STEPS =
   "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
 

@@ -1,6 +1,6 @@
 ---
 name: ae-segmentation
-description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3's Hugging Face access (the person's step), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."
+description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."
 metadata:
   version: "1.1.0"
 ---
@@ -124,38 +124,31 @@ Other answers:
 - A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in
   `settings.json` in the same data folder. That file is theirs to edit, not yours.
 
-## 1a. SAM 3: what only the person can do
+## 1a. SAM 3: only the person installs it
 
 SAM 3 is optional. SAM 2.1 (section 1) stays the fallback and runs without it. `ae_segment` picks SAM 3
 on its own when it is installed and runs on this computer's GPU; otherwise SAM 2.1 large. `model: "sam3"`
 asks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "large"` forces SAM 2.1.
 
-SAM 3 is Meta's, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1: use, modification
-and distribution are allowed under its own terms, with trade-control restrictions). Its weights are
-gated: they cannot be downloaded without a Hugging Face account that Meta has approved. This product
-never redistributes them; each person downloads them under their own acceptance. It needs an NVIDIA GPU
-as far as is known (Meta lists a CUDA GPU; Apple GPUs are refused here because it was never tried
-there; a small GPU is refused with `sam3_gpu_too_small`). SAM 3.1 is not used: its repository holds
-Meta's own checkpoint format, not the transformers format this runtime loads.
+**Never try to install or remove SAM 3.** `ae_segment_setup` refuses both (`sam3_install_in_panel`,
+`sam3_remove_in_panel`), and there is no other way for you: do not download the weights yourself, do not run
+the helper's fetch, do not edit `settings.json`, do not press the panel's button for them. Accepting Meta's
+licence is the person's act. When they want SAM 3, tell them where the button is:
 
-You cannot do the first three steps; tell the person, in the chat, what each is:
+> Open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, read the licence, tick "I accept Meta's
+> SAM License" and press Download (3.44 GB). No Hugging Face account is needed.
 
-1. Make a Hugging Face account (huggingface.co).
-2. Open https://huggingface.co/facebook/sam3 and request access (it asks for contact details). Meta
-   approves each request by hand: it can take time. Nothing works until it shows access granted.
-3. Log in on this computer once, in a terminal: `hf auth login` (it asks for a token from
-   huggingface.co/settings/tokens and Hugging Face's own tool keeps it). You never ask for, see or
-   handle the token, and this tool never prints or stores it.
-4. Then, with the person's yes in the chat and `segment.allow_install` on (section 1):
-   `ae_segment_setup { action: "install", models: ["sam3"], user_confirmed: true }`. It adds about 3.4 GB
-   beside SAM 2.1 large. The summary `status` gives names the licence and the link: say them.
+SAM 3 is Meta's, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from
+a public, unmodified copy of Meta's files. Only if that copy is gone does the panel need the person's own
+Hugging Face access to `facebook/sam3` and `hf auth login`; the panel's message then says so. You never ask
+for, see or handle a token. The panel downloads it only where an NVIDIA GPU is found (Apple GPUs are refused
+here because it was never tried there; a GPU too small is refused at run time with `sam3_gpu_too_small`).
+SAM 3.1 is not used: its repository holds Meta's own checkpoint format, not the transformers format this
+runtime loads.
 
-`ae_segment_setup { action: "status" }` shows `sam3`: whether the weights are here, the Hugging Face login
-and access (true, false, or null when unknown; never the token), the licence, and `next` says which step
-is missing. An install refuses before downloading with `hf_login_missing` (no login: tell them to run
-`hf auth login`), `hf_access_missing` (the account has no access yet: the model page, Meta's approval),
-or `sam3_revision_unset` (this build pins no version of the weights: nothing to do but use SAM 2.1 and tell
-the user). Do not retry these in a loop.
+`ae_segment_setup { action: "status" }` shows `sam3`: whether it is installed, the revision, size, source
+and licence. To remove the whole runtime while SAM 3 is installed, the person removes SAM 3 in the panel
+first.
 
 ## 2. Prompts: say which thing
 
@@ -240,7 +233,7 @@ out of the choice (they are still listed, as dropped). An instance hidden for a 
 something) keeps its id when it comes back: its ranges have a gap there.
 
 Text prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what
-is missing; then use a box or clicks (SAM 2.1), or ask the person to set SAM 3 up.
+is missing; then use a box or clicks (SAM 2.1), or tell the person where the panel's SAM 3 Download button is (section 1a).
 
 ## 3. The run
 
