@@ -24,6 +24,7 @@ import {
   pictureCheck,
   pictureNearTop,
   pictureProblems,
+  pixelDifference,
   polygonWithTangents,
   shiftPoints,
   // @ts-expect-error plain ES module without types
@@ -252,5 +253,27 @@ describe("outline vertex and check lines", () => {
   it("prints every check", () => {
     expect(pictureCheckLines({ verdict: "warn", checks: [{ check: "grain", verdict: "warn", summary: "flat" }, { check: "seam", verdict: "pass", summary: "ok" }] })).toBe("warn: grain=warn (flat) | seam=pass (ok)");
     expect(pictureCheckLines(undefined)).toBe("no picture block");
+  });
+});
+
+describe("pixelDifference", () => {
+  const image = (width: number, height: number, set: Record<string, number> = {}) => {
+    const data = Buffer.alloc(width * height * 3, 100);
+    for (const [at, v] of Object.entries(set)) {
+      const [x, y] = at.split(",").map(Number);
+      data[(y * width + x) * 3 + 1] = v;
+    }
+    return { width, height, channels: 3, data };
+  };
+  const quad = [[2, 2], [18, 2], [18, 18], [2, 18]];
+  it("reports the largest difference, the pixels that differ and those over the tolerance near the outline", () => {
+    const got = pixelDifference(image(30, 30), image(30, 30, { "5,2": 101, "6,2": 180, "28,28": 90 }), { tolerance: 1, quad, band: 3 });
+    expect(got).toEqual({ comparable: true, max: 80, differing: 3, over: 2, nearOutline: 1 });
+  });
+  it("says identical images are identical", () => {
+    expect(pixelDifference(image(4, 4), image(4, 4))).toEqual({ comparable: true, max: 0, differing: 0, over: 0, nearOutline: 0 });
+  });
+  it("does not compare images of different sizes", () => {
+    expect(pixelDifference(image(4, 4), image(5, 4)).comparable).toBe(false);
   });
 });

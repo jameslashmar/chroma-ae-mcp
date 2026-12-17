@@ -385,3 +385,46 @@ export function fillStill() {
   });
   return { png, size, polygon: [[100, 100], [156, 100], [156, 156], [100, 156]] };
 }
+
+/** The distance from a point to the closed outline through `quad` (comp px). */
+function distanceToOutline(x, y, quad) {
+  let best = Infinity;
+  for (let i = 0; i < quad.length; i++) {
+    const [ax, ay] = quad[i];
+    const [bx, by] = quad[(i + 1) % quad.length];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = dx * dx + dy * dy;
+    const t = len > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return best;
+}
+
+/**
+ * Two decoded images ({ width, height, channels, data }) compared pixel by pixel. `max` is the largest difference of any one
+ * channel (levels of 255), `differing` how many pixels differ at all, `over` how many differ by more than `tolerance`, and,
+ * when `quad` is given, `nearOutline` how many of those lie within `band` px of its outline. A different size or channel
+ * count is not compared: `comparable` is false.
+ */
+export function pixelDifference(a, b, { tolerance = 1, quad = null, band = 6 } = {}) {
+  if (!a || !b || a.width !== b.width || a.height !== b.height || a.channels !== b.channels) return { comparable: false, max: null, differing: null, over: null, nearOutline: null };
+  let max = 0;
+  let differing = 0;
+  let over = 0;
+  let nearOutline = 0;
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      const at = (y * a.width + x) * a.channels;
+      let d = 0;
+      for (let c = 0; c < a.channels; c++) d = Math.max(d, Math.abs(a.data[at + c] - b.data[at + c]));
+      if (d > 0) differing++;
+      if (d > max) max = d;
+      if (d > tolerance) {
+        over++;
+        if (quad && distanceToOutline(x + 0.5, y + 0.5, quad) <= band) nearOutline++;
+      }
+    }
+  }
+  return { comparable: true, max, differing, over, nearOutline };
+}

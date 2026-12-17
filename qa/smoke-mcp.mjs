@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPng } from "./bench/png.mjs";
 import { writePsd } from "./psd-writer.mjs";
-import { acceptedShortTrackProblems, askFirstGateProblems, bowtieOf, boxCorners, callChosenCorners, chainFromRows, coveringLayers, compPositionOf, cornerRefusalProblems, endedEarlyRefusalProblems, fillStill, maxPointDistance, outlineVertexProblems, pathDeviation, pictureCheck, pictureCheckLines, pictureNearTop, pictureProblems, polygonWithTangents, shiftPoints, standInNote } from "./picture-checks.mjs";
+import { acceptedShortTrackProblems, askFirstGateProblems, bowtieOf, boxCorners, callChosenCorners, chainFromRows, coveringLayers, compPositionOf, cornerRefusalProblems, endedEarlyRefusalProblems, fillStill, maxPointDistance, outlineVertexProblems, pathDeviation, pictureCheck, pictureCheckLines, pictureNearTop, pictureProblems, pixelDifference, polygonWithTangents, shiftPoints, standInNote } from "./picture-checks.mjs";
 import { createClient, DEFAULT_HOST, DEFAULT_PORT, readToken } from "./client.js";
 import { assertSafeInitialProject, resetQaProject } from "./runner.js";
 
@@ -926,7 +926,8 @@ const MAX_DEV_LIMIT_PX = 1.5;
  *
  * It builds its own scenes (comps named "PC ..."): a textured 640 x 360 plate with a dark 160 x 90 "screen" panel that
  * pans 24 px right and 12 px down over 3 s inside a 480 x 270 shot (the panel's corners at time 0 are the known rectangle),
- * a second copy of that plate with a flat grey solid over everything from 1.0 to 1.9 s (the weak track), and masks on a
+ * a second copy of that plate with a flat grey solid over everything from 1.0 to 1.9 s (the track that stops at a cut), a
+ * third one where only the screen and a margin are covered, wiped in from the left (the track that loses its surface), and masks on a
  * layer that is scaled, rotated and parented to a moved null. Every item it made is removed again at the end, so the
  * project is as it was (the last step says so); the files the tools wrote under Chroma/MCP stay, as after any other step.
  * Also runs alone: --only pictures.
@@ -945,6 +946,9 @@ async function pictureChecksStep(expect) {
     const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks layer exists", code: `var c = app.project.itemByID(${compId}); for (var i = 1; i <= c.numLayers; i++) { if (c.layer(i).id === ${layerId}) return true; } return false;` });
     return q.result === true;
   };
+  /** Where each direction of a track stopped, and why. */
+  const stopsOf = (t) => ["forward", "backward"].map((d) => t.directions?.[d]?.stop).filter(Boolean);
+  const stopText = (stops) => stops.map((x) => `${x.reason} at ${x.time}`).join(", ") || "none";
   const maskCount = async (compId, layerName) => {
     const q = await call("ae_run_jsx", { mutates: false, label: "qa smoke: picture checks mask count", code: `return app.project.itemByID(${compId}).layer(${JSON.stringify(layerName)}).property("ADBE Mask Parade").numProperties;` });
     return typeof q.result === "number" ? q.result : null;
@@ -961,6 +965,45 @@ async function pictureChecksStep(expect) {
   // A write goes directly above its plate, so an insert written earlier on the same screen sits above it and hides it (and the effect check is right to say so): switch the earlier ones off while the next is written.
   const setLayersEnabled = async (compId, names, on) =>
     call("ae_run_jsx", { mutates: true, label: `qa smoke: switch ${on ? "on" : "off"} the earlier inserts`, expect, code: `var c = app.project.itemByID(${compId}); var want = ${JSON.stringify(names)}; var n = 0; for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i); for (var k = 0; k < want.length; k++) { if (l.name === want[k]) { l.enabled = ${on ? "true" : "false"}; n++; } } } return n;` });
+  /**
+   * One frame (time 0) of a comp rendered by After Effects itself through the render queue tools, Best Settings (Guide Layers:
+   * All Off) unless `renderSettings` says otherwise, into a PNG of its own. The queue item is removed again. Returns
+   * { file, guide } when the frame is on disk, newer than the request and not empty; { refused } when the render tool started
+   * nothing; { error } otherwise.
+   */
+  const renderFrame = async (compId, tag, renderSettings) => {
+    const stamp = `pc_${tag}_${Date.now()}`;
+    fs.mkdirSync(RENDER, { recursive: true });
+    const add = await call("ae_render_queue_add", { comp_id: compId, output_path: path.join(RENDER, `${stamp}.mov`), expect });
+    if (add.applied !== true || typeof add.index !== "number") return { error: `ae_render_queue_add: ${why(add) || brief(add)}` };
+    const index = add.index;
+    try {
+      const t = await call("ae_run_jsx", { mutates: false, label: "qa smoke: output module templates", code: `var t = app.project.renderQueue.item(${index}).outputModule(1).templates; var out = []; for (var i = 0; i < t.length; i++) out.push(t[i]); return out;` });
+      const template = (t.result ?? []).find((n) => /png/i.test(n));
+      if (!template) return { error: "no PNG sequence output module template" };
+      const edit = await call("ae_render_queue_edit", { item_index: index, comp_id: compId, render_settings_template: "Best Settings", time_span: { start: 0, duration: 0.04 }, output_modules: [{ index: 1, template, file: path.join(RENDER, `${stamp}_[#####].png`) }], ...(renderSettings ? { render_settings: renderSettings } : {}), queued: true, expect });
+      if (!okWrite(edit)) return { error: `ae_render_queue_edit: ${why(edit) || brief(edit)}` };
+      const seen = await call("ae_render_queue_inspect", { item_index: index, settings: true });
+      const guide = String(seen.items?.[0]?.render_settings?.["Guide Layers"] ?? "");
+      const asked = Date.now();
+      let st = await call("ae_render_queue_render", { item_indexes: [index], expect });
+      if (st.started !== true) return { refused: st, guide };
+      const jobId = st.job_id;
+      for (let i = 0; i < 150; i++) {
+        st = await call("ae_render_queue_render_status", { job_id: jobId });
+        if (st.state && st.state !== "running") break;
+        await sleep(2000);
+      }
+      if (st.state !== "finished" || st.render_ok !== true) return { error: `the render ended ${st.state}: ${st.summary ?? st.error ?? why(st)}` };
+      const file = path.join(RENDER, `${stamp}_00000.png`);
+      const info = fs.existsSync(file) ? fs.statSync(file) : null;
+      // The file system's clock and this process's can differ by a little.
+      if (!info || info.size === 0 || info.mtimeMs < asked - 2000) return { error: info ? `the frame is ${info.size} bytes, written ${Math.round(asked - info.mtimeMs)} ms before the request` : "the frame was not written" };
+      return { file, guide };
+    } finally {
+      await call("ae_render_queue_edit", { remove: [{ index, comp_id: compId }], expect });
+    }
+  };
   const itemsBefore = await items();
   /** Removes every item this step made. Never throws. */
   const cleanup = async () => {
@@ -998,7 +1041,7 @@ async function pictureChecksStep(expect) {
       "var ids = {};",
       // Marks stay clear of the panel's zone (x 220 to 420, y 115 to 245), so nothing hides one of its edges.
       "var MARKS = [[60, 50], [200, 60], [420, 70], [560, 60], [80, 180], [150, 300], [300, 320], [470, 300], [560, 190], [580, 300], [100, 110], [500, 120]];",
-      "function plateSrc(name, flat) {",
+      "function plateSrc(name, flat, covered) {",
       "  var s = mk(name, 640, 360, 3);",
       '  var tex = s.layers.addSolid([0.5, 0.5, 0.5], "Texture", 640, 360, 1);',
       '  try { var nz = tex.property("ADBE Effect Parade").addProperty("ADBE Fractal Noise"); try { nz.property("Contrast").setValue(120); } catch (e1) {} try { nz.property("Scale").setValue(30); } catch (e2) {} try { nz.property("Complexity").setValue(6); } catch (e3) {} } catch (e0) {}',
@@ -1020,6 +1063,17 @@ async function pictureChecksStep(expect) {
       '    var fl = s.layers.addSolid([0.5, 0.5, 0.5], "Flat", 640, 360, 1);',
       "    fl.inPoint = 1.0; fl.outPoint = 1.9;",
       "  }",
+      // The covered plate: a grey solid over the panel and a margin around it only (220 x 150, the panel is 160 x 90), wiped in by a
+      // mask from 1.0 to 1.8 s and held to 1.9 s. Its edge is slanted, so the tracked points go a few at a time (all of them on one
+      // frame would read as a cut), and the rest of the frame stays as it is.
+      "  if (covered) {",
+      '    var cv = s.layers.addSolid([0.5, 0.5, 0.5], "Cover", 220, 150, 1);',
+      '    cv.property("ADBE Transform Group").property("ADBE Position").setValue([320, 180]);',
+      '    var mp = cv.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape");',
+      "    var wipe = function (x) { var sh = new Shape(); sh.vertices = [[-100, 0], [x, 0], [x - 80, 150], [-100, 150]]; sh.closed = true; return sh; };",
+      "    mp.setValueAtTime(1.0, wipe(0)); mp.setValueAtTime(1.8, wipe(310));",
+      "    cv.inPoint = 1.0; cv.outPoint = 1.9;",
+      "  }",
       "  return s;",
       "}",
       // A 480 x 270 shot: the plate pans [240,135] -> [264,147] in 3 s (linear keys). At time 0 the panel's corners are [160,90] [320,90] [320,180] [160,180].
@@ -1038,13 +1092,17 @@ async function pictureChecksStep(expect) {
       'ids.shot_c = shot("PC Shot C", src).id;',
       'var wsrc = plateSrc("PC Weak Src", true); ids.weak_src = wsrc.id;',
       'ids.weak = shot("PC Weak Shot", wsrc).id;',
+      'var lsrc = plateSrc("PC Lost Src", false, true); ids.lost_src = lsrc.id;',
+      'ids.lost = shot("PC Lost Shot", lsrc).id;',
+      // A shot of its own for the patch that cannot follow its plate.
+      'ids.shot_d = shot("PC Shot D", src).id;',
       // The insert is a picture, not a flat fill: a red field with a dark checkerboard over it (cells of a few pixels once scaled to the screen) and a white mark, so the patch check has texture to follow (slip is measured).
       'var ins = mk("PC Insert", 640, 360, 3); var ifill = ins.layers.addSolid([0.9, 0.2, 0.2], "Insert Fill", 640, 360, 1); try { var ck = ifill.property("ADBE Effect Parade").addProperty("ADBE Checkerboard"); try { ck.property("Color").setValue([0.3, 0.04, 0.04, 1]); } catch (e1) {} } catch (e0) {} ins.layers.addSolid([1, 1, 1], "Insert Mark", 120, 60, 1); ids.insert = ins.id;',
       "return ids;",
     ].join("\n"),
   });
   const S = scene.result ?? {};
-  if (typeof S.shot_a !== "number" || typeof S.insert !== "number" || typeof S.weak !== "number" || typeof S.shot_b !== "number" || typeof S.shot_c !== "number") {
+  if (typeof S.shot_a !== "number" || typeof S.insert !== "number" || typeof S.weak !== "number" || typeof S.shot_b !== "number" || typeof S.shot_c !== "number" || typeof S.shot_d !== "number" || typeof S.lost !== "number") {
     check(step("the screen scene"), false, `could not be built: ${why(scene) || brief(scene)}`);
     await cleanup();
     return;
@@ -1198,8 +1256,36 @@ async function pictureChecksStep(expect) {
       const pf = await call("ae_preflight", { comp_names: ["PC Shot B"] });
       const found = Array.isArray(pf.findings) && pf.findings.some((f) => f.code === "screen_draft_left");
       check(step("ae_preflight reports a screen draft left in a comp that is to be delivered"), found, `found ${found}; verdict ${pf.verdict}; ${why(pf).slice(0, 100)}`);
-      skip(step("a frame rendered like a final render does not show the draft outline (guide layers off)"), "needs a real render with default settings read back and compared with the frame after remove; not reliable in the smoke, see qa/LIVE-CHECKLIST.md (screen draft)");
-      await call("ae_screen_draft", { action: "remove", comp_id: B, expect });
+      const renderStep = step("a frame rendered like a final render does not show the draft outline (guide layers off)");
+      const controlStep = step("the same comparison does see the outline once it reaches the render (control: the outline made a normal layer for one render)");
+      const refusedStep = step("ae_render_queue_render refuses a comp with a screen draft when the render settings include guide layers (screen_draft_in_render)");
+      if (process.env.CHROMA_SMOKE_RENDER_IN_AE !== "1") {
+        for (const name of [renderStep, controlStep, refusedStep]) skip(name, "opt-in: set CHROMA_SMOKE_RENDER_IN_AE=1 (After Effects is busy for the render)");
+        await call("ae_screen_draft", { action: "remove", comp_id: B, expect });
+      } else {
+        const setOutlineGuide = (on) =>
+          call("ae_run_jsx", { mutates: true, label: `qa smoke: make the draft outline a ${on ? "guide" : "normal"} layer`, expect, code: `var l = app.project.itemByID(${B}).layer("Screen draft outline"); l.guideLayer = ${on}; return l.guideLayer === true;` });
+        const withDraft = await renderFrame(B, "draft");
+        let control = { error: "the outline could not be made a normal layer" };
+        try {
+          const off = await setOutlineGuide(false);
+          if (off.result === false) control = await renderFrame(B, "control");
+        } finally {
+          await setOutlineGuide(true);
+        }
+        const guided = await renderFrame(B, "guides_on", { "Guide Layers": "Current Settings" });
+        const code = guided.refused?.refused?.[0]?.code;
+        check(refusedStep, code === "screen_draft_in_render" && guided.refused.started === false, `guide layers ${guided.guide}; ${code ? `code ${code}` : guided.file ? "it rendered" : guided.error ?? brief(guided.refused)}`);
+        await call("ae_screen_draft", { action: "remove", comp_id: B, expect });
+        const clean = await renderFrame(B, "clean");
+        const failed = (x) => x.error ?? (x.refused ? `refused: ${brief(x.refused)}` : null);
+        const read = (x) => (x.file ? readPng(x.file) : null);
+        const name = (x) => (x.file ? path.basename(x.file) : "none");
+        const same = pixelDifference(read(withDraft), read(clean), { tolerance: 1 });
+        check(renderStep, same.comparable && same.max <= 1 && /all off/i.test(withDraft.guide) && /all off/i.test(clean.guide), same.comparable ? `guide layers ${withDraft.guide} / ${clean.guide}; largest difference ${same.max} level(s), ${same.differing} pixel(s) differ; ${name(withDraft)} against ${name(clean)}` : `no comparison: draft ${failed(withDraft) ?? "rendered"}; clean ${failed(clean) ?? "rendered"}`);
+        const seenBy = pixelDifference(read(control), read(clean), { tolerance: 1, quad: trueCorners, band: 6 });
+        check(controlStep, seenBy.comparable && seenBy.nearOutline >= 100, seenBy.comparable ? `largest difference ${seenBy.max} level(s), ${seenBy.over} pixel(s) over 1, ${seenBy.nearOutline} of them within 6 px of the outline's path; ${name(control)}` : `no comparison: control ${failed(control) ?? "rendered"}; clean ${failed(clean) ?? "rendered"}`);
+      }
     }
     // ---------- the Ask first gate itself ----------
     // The other steps run under whatever the setting is (replaceChosen stands in for the user when it is on). This one needs it on: when
@@ -1262,17 +1348,13 @@ async function pictureChecksStep(expect) {
       if (!(wt.ok === true && typeof wt.track_id === "string")) {
         skip(step("a track that ends in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early)"), `the tracker gave no track over the flat range (${why(wt).slice(0, 100) || "no message"}), so there is nothing to replace on`);
       } else {
-        // The flat solid is inside the plate's own comp ("PC Weak Src"). A tracker that loses the surface STOPS (the direction ends with
-        // reason "lost" and the frames after are not in the track): that is a track that ends in the middle of the shot, which
-        // ae_screen_replace refuses as ended_early. A track with no lost stop (the tracker carried on) is not that case: it skips.
-        const stops = ["forward", "backward"].map((d) => wt.directions?.[d]?.stop).filter(Boolean);
-        const lostStop = stops.find((x) => x.reason === "lost");
+        // The flat solid is inside the plate's own comp ("PC Weak Src"), and it covers everything at once: the tracker takes that
+        // for a CUT and stops there ("complete" does not hide it). The insert is written and the picture says so (ended_at_cut,
+        // warn, with the covered range).
+        const stops = stopsOf(wt);
         const cutStop = stops.find((x) => x.reason === "cut");
-        const where = `${wt.frames} frames, ${lost} not solved, complete ${wt.complete}, stops: ${stops.map((x) => `${x.reason} at ${x.time}`).join(", ") || "none"}`;
-        // The tracker may take the change to the flat solid for a CUT and stop there ("complete" does not hide it): the insert is written and the
-        // picture says so (ended_at_cut, warn, with the covered range). A real loss is refused as ended_early; this plate does not make the tracker
-        // report "lost" reliably, so that case is a labelled skip here and is covered in the unit tests.
-        if (cutStop && !lostStop) {
+        const where = `${wt.frames} frames, ${lost} not solved, complete ${wt.complete}, stops: ${stopText(stops)}`;
+        if (cutStop && !stops.some((x) => x.reason === "lost")) {
           const before = await layerCount(S.weak);
           r = await replaceChosen({ ...screenArgs(S.weak, wt.track_id), corners: trueCorners, picture_check: "quick" });
           const problems = [];
@@ -1284,22 +1366,37 @@ async function pictureChecksStep(expect) {
           if (typeof r.report_to_user !== "string" || !/stops at a cut at/.test(r.report_to_user) || !/insert covers/.test(r.report_to_user)) problems.push(`report_to_user ${js(r.report_to_user, 160)}`);
           if ((await layerCount(S.weak)) !== (before ?? -9) + 1) problems.push("no insert layer was added");
           check(step("a track that stops at a cut is written with an ended_at_cut warn, the covered range and a report_to_user"), problems.length === 0, `${standInNote(r)}${where}; ${js(c, 220)}; ${problems.join("; ")}`);
-          skip(step("a track lost in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early)"), "this plate's tracker reports the flat stretch as a cut, not as a lost surface; the refusal and the accepted variant are in the unit tests (ext-screen-picture, ext-screenrep)");
-        } else if (lostStop) {
-          const before = await layerCount(S.weak);
-          r = await replaceChosen({ ...screenArgs(S.weak, wt.track_id), corners: trueCorners });
-          const problems = endedEarlyRefusalProblems(r);
-          if ((r.code ?? r.error) === "ask_first_draft") problems.push("refused at the Ask first gate, not by the track gate");
-          if ((await layerCount(S.weak)) !== before) problems.push("an insert layer was added");
-          check(step("a track lost in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early, not_applied, no insert layer)"), problems.length === 0, `${standInNote(r)}${where}; gate ${js(r.gate, 200)}; ${problems.join("; ")}`);
-          const words = "qa smoke: the user said the insert may stop where the track stops";
-          r = await call("ae_screen_replace", { ...screenArgs(S.weak, wt.track_id), corners: trueCorners, allow_weak_track: true, user_instruction: words, picture_check: "quick" });
-          const accepted = acceptedShortTrackProblems(r, words);
-          if ((await layerCount(S.weak)) !== (before ?? -9) + 1) accepted.push("no insert layer was added");
-          check(step("the short track accepted with allow_weak_track and user_instruction is written with a coverage warn and the covered range"), accepted.length === 0, `verdict ${verdictLine(r)}; ${js(pictureCheck(r, "coverage"), 200)}; ${accepted.join("; ")}`);
         } else {
-          skip(step("a track that ends in the middle of the shot is refused or warned"), `the tracker did not stop early on this plate (${where})`);
+          skip(step("a track that stops at a cut is written with an ended_at_cut warn"), `the tracker did not stop at a cut on the flat plate (${where})`);
         }
+      }
+    }
+
+    // ---------- 7b: a surface lost in the middle of the shot ----------
+    {
+      // "PC Lost Src" covers only the screen, a few points at a time, so the tracker loses the surface and stops ("lost"): the
+      // frames after are not in the track, which ae_screen_replace refuses as ended_early unless the user accepts the short one.
+      const lt = await trackScreen(S.lost, [160, 90, 160, 90], 2.5);
+      const stops = stopsOf(lt);
+      const where = `${lt.frames ?? "?"} frames, ${lt.frames_ok ?? "?"} solved, complete ${lt.complete}, stops: ${stopText(stops)}`;
+      const refusal = step("a track lost in the middle of the shot makes ae_screen_replace refuse (track_quality, ended_early, not_applied, no insert layer)");
+      const acceptance = step("the short track accepted with allow_weak_track and user_instruction is written with a coverage warn and the covered range");
+      if (lt.ok === true && typeof lt.track_id === "string" && stops.some((x) => x.reason === "lost")) {
+        const before = await layerCount(S.lost);
+        r = await replaceChosen({ ...screenArgs(S.lost, lt.track_id), corners: trueCorners });
+        const problems = endedEarlyRefusalProblems(r);
+        if ((r.code ?? r.error) === "ask_first_draft") problems.push("refused at the Ask first gate, not by the track gate");
+        if ((await layerCount(S.lost)) !== before) problems.push("an insert layer was added");
+        check(refusal, problems.length === 0, `${standInNote(r)}${where}; gate ${js(r.gate, 200)}; ${problems.join("; ")}`);
+        const words = "qa smoke: the user said the insert may stop where the track stops";
+        r = await call("ae_screen_replace", { ...screenArgs(S.lost, lt.track_id), corners: trueCorners, allow_weak_track: true, user_instruction: words, picture_check: "quick" });
+        const accepted = acceptedShortTrackProblems(r, words);
+        if ((await layerCount(S.lost)) !== (before ?? -9) + 1) accepted.push("no insert layer was added");
+        check(acceptance, accepted.length === 0, `verdict ${verdictLine(r)}; ${js(pictureCheck(r, "coverage"), 200)}; ${accepted.join("; ")}`);
+      } else {
+        const reason = `the tracker did not stop with "lost" on the covered plate (${why(lt).slice(0, 100) || where})`;
+        skip(refusal, reason);
+        skip(acceptance, reason);
       }
     }
 
@@ -1318,7 +1415,20 @@ async function pictureChecksStep(expect) {
       if (!measuredBad && r.needs_fix === true) problems.push(`needs_fix with a ${verdict} picture and clean_frame: ${r.needs_fix_reason}`);
       if (r.needs_fix === true && !/picture_check/.test(String(r.needs_fix_reason))) problems.push(`needs_fix_reason ${r.needs_fix_reason}`);
       check(step("ae_cleanplate_setup with clean_frame: picture, report_to_user, and needs_fix only from a measured fail or not_verified"), problems.length === 0, `verdict ${verdict}; needs_fix ${r.needs_fix} (${r.needs_fix_reason ?? "no reason"}); pending ${(r.picture?.pending_finish ?? []).map((c) => c.check).join(",")}; ${problems.join("; ")}`);
-      skip(step("clean_frame true does not clear a measured fail (forced)"), "the smoke has no cheap way to make the patch check fail on a real patch; the line above holds for whatever verdict the patch gets, and the forced case is in the unit tests (needsFixFrom)");
+    }
+
+    // ---------- clean plate: a patch that cannot follow its plate, so the measured fail stays ----------
+    {
+      // A frozen patch with no track on a textured area of a panning shot: it stays put while the picture under it moves
+      // 24 px, so it slips. clean_frame: true speaks only for what the frozen frame shows, never for the measured picture.
+      r = await call("ae_cleanplate_setup", { comp_id: S.shot_d, plate: { name: "Plate" }, source: "freeze", ref_time: 0, region: { rect: [20, 30, 120, 90] }, clean_frame: true, name: "PC Slip", expect });
+      const verdict = r.picture?.verdict;
+      const problems = [];
+      if (r.applied !== true) problems.push(`not applied: ${r.code ?? r.error ?? "?"} ${why(r).slice(0, 100)}`);
+      if (verdict !== "fail" && verdict !== "not_verified") problems.push(`the picture verdict is ${verdict}, not fail or not_verified`);
+      if (r.needs_fix !== true) problems.push(`needs_fix is ${r.needs_fix}`);
+      if (r.needs_fix_reason !== "picture_check") problems.push(`needs_fix_reason is ${r.needs_fix_reason}, not picture_check`);
+      check(step("clean_frame true does not clear a measured fail (forced)"), problems.length === 0, `verdict ${verdict}; needs_fix ${r.needs_fix} (${r.needs_fix_reason ?? "no reason"}); ${pictureCheckLines(r.picture, 110)}; ${problems.join("; ")}`);
     }
 
     // ---------- masks and paths in comp pixels ----------
