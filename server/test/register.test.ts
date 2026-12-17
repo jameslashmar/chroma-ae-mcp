@@ -265,6 +265,8 @@ describe("register.cjs config editing", () => {
       ...env,
       exec: async (_f: string, args: string[]) => {
         calls.push(args);
+        // like the real CLI, the remove takes the entry out of the file
+        if (args[1] === "remove") fs.writeFileSync(claudeJsonPath, JSON.stringify({ mcpServers: {} }));
         if (args[1] === "add") return { status: 1, stdout: "", stderr: "boom" };
         return { status: 0, stdout: "", stderr: "" };
       },
@@ -292,7 +294,10 @@ describe("register.cjs config editing", () => {
     fs.writeFileSync(claudeJsonPath, JSON.stringify({ mcpServers: { "chroma-ae": oldEntry } }));
     const flaky = {
       ...env,
-      exec: async (_f: string, args: string[]) => (args[1] === "add" ? { status: 1, stdout: "", stderr: "boom" } : { status: 0, stdout: "", stderr: "" }),
+      exec: async (_f: string, args: string[]) => {
+        if (args[1] === "remove") fs.writeFileSync(claudeJsonPath, JSON.stringify({ mcpServers: {} }));
+        return args[1] === "add" ? { status: 1, stdout: "", stderr: "boom" } : { status: 0, stdout: "", stderr: "" };
+      },
     };
     await expect(register.setRegistered("claude-code", true, { port: 7790, token: "b".repeat(64) }, flaky)).rejects.toThrow(/old registration was restored/);
     const restored = JSON.parse(fs.readFileSync(claudeJsonPath, "utf8"));
@@ -515,12 +520,14 @@ describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () =
    * A fake machine whose `claude` CLI is a stub that edits the fake ~/.claude.json the way `claude mcp` does
    * (user scope = the top-level mcpServers). Nothing here starts a real process or touches a real config.
    */
-  function claudeMachine(opts: { entry?: unknown; projects?: unknown; failAdd?: boolean; withClaude?: boolean; withNode?: boolean } = {}) {
+  function claudeMachine(opts: { entry?: unknown; projects?: unknown; failAdd?: boolean; withClaude?: boolean; withNode?: boolean; configDir?: boolean } = {}) {
     const m = fakeEnv();
     const { env } = m;
     if (opts.withClaude !== false) fs.writeFileSync(path.join(env.pathEnv, process.platform === "win32" ? "claude.exe" : "claude"), "");
     if (opts.withNode === false) fs.rmSync(m.node);
-    const file = path.join(env.home, ".claude.json");
+    const cfgDir = opts.configDir ? path.join(env.home, "custom-claude") : env.home;
+    fs.mkdirSync(cfgDir, { recursive: true });
+    const file = path.join(cfgDir, ".claude.json");
     const cfg: Record<string, unknown> = { numStartups: 3 };
     if (opts.entry !== undefined) cfg.mcpServers = { other: { command: "x" }, "chroma-ae": opts.entry };
     if (opts.projects !== undefined) cfg.projects = opts.projects;
@@ -546,7 +553,8 @@ describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () =
       fs.writeFileSync(file, JSON.stringify(now, null, 2));
       return { status: 0, stdout: "", stderr: "" };
     };
-    return { ...m, env: { ...env, exec }, calls, file, read: () => JSON.parse(fs.readFileSync(file, "utf8")) };
+    const envOut = opts.configDir ? { ...env, exec, claudeJsonDir: cfgDir } : { ...env, exec };
+    return { ...m, env: envOut, calls, file, read: () => JSON.parse(fs.readFileSync(file, "utf8")) };
   }
 
   it("tells a direct entry from a relay entry, and anything else from both", () => {
@@ -663,6 +671,156 @@ describe("Claude Code's chroma-ae entry: relay or direct, and the upgrade", () =
     const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, broken);
     expect(r.status).toBe("failed");
     expect(m.read().mcpServers["chroma-ae"]).toEqual(old);
+  });
+
+  it("reads and writes .claude.json in CLAUDE_CONFIG_DIR when it is set, and in the home folder when not", async () => {
+    expect(register.claudeJsonPath({ home: "/h", claudeJsonDir: "" })).toBe(path.join("/h", ".claude.json"));
+    expect(register.claudeJsonPath({ home: "/h", claudeJsonDir: "/c" })).toBe(path.join("/c", ".claude.json"));
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old, configDir: true });
+    expect(m.file).toContain("custom-claude");
+    expect(register.claudeCodeState(m.env).kind).toBe("http");
+    expect(register.status(m.env).find((c: any) => c.id === "claude-code")).toMatchObject({ registered: true, entry: "http" });
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, m.env)).status).toBe("upgraded");
+    expect(m.read().mcpServers["chroma-ae"].args).toEqual([m.relayPath]);
+    expect(fs.existsSync(path.join(m.env.home, ".claude.json"))).toBe(false);
+    // A failed add restores into the same folder, not the home folder.
+    const f = claudeMachine({ entry: old, configDir: true, failAdd: true });
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, f.env);
+    expect(r.message).toContain("old registration was restored");
+    expect(f.read().mcpServers["chroma-ae"]).toEqual(old);
+    expect(fs.existsSync(path.join(f.env.home, ".claude.json"))).toBe(false);
+    expect(register.defaultEnv().claudeJsonDir).toBe(process.env.CLAUDE_CONFIG_DIR || "");
+  });
+
+  it("two upgrades at once end with one relay entry and one switch", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    const slow = { ...m.env, exec: async (f: string, a: string[]) => { await new Promise((r) => setTimeout(r, 20)); return m.env.exec(f, a); } };
+    const [a, b] = await Promise.all([register.upgradeClaudeCodeEntry({ basePort: 7790 }, slow), register.upgradeClaudeCodeEntry({ basePort: 7790 }, slow)]);
+    expect([a.status, b.status].sort()).toEqual(["skipped", "upgraded"]);
+    expect([a, b].find((x: any) => x.status === "skipped")).toMatchObject({ reason: "busy", message: "" });
+    expect(m.calls.map((c) => c[1])).toEqual(["remove", "add"]);
+    expect(m.read().mcpServers["chroma-ae"].args).toEqual([m.relayPath]);
+    expect(fs.existsSync(m.file + ".chroma-lock")).toBe(false);
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(false);
+  });
+
+  it("a Register click during a switch is refused with a readable message, not run beside it", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    fs.writeFileSync(m.file + ".chroma-lock", JSON.stringify({ pid: process.pid, at: Date.now() }));
+    await expect(register.setRegistered("claude-code", true, { port: 7790, token: "b".repeat(64) }, m.env)).rejects.toThrow(/right now/);
+    expect(m.calls).toEqual([]);
+  });
+
+  it("an add that fails with 'already exists' while a relay entry is there does not put the old entry back", async () => {
+    const m = claudeMachine({ entry: httpEntry(7790) });
+    const relayEntry = { type: "stdio", command: m.node, args: [m.relayPath], env: {} };
+    const racing = {
+      ...m.env,
+      exec: async (_f: string, args: string[]) => {
+        m.calls.push(args);
+        if (args[1] === "remove") return { status: 0, stdout: "", stderr: "" };
+        // another process added the relay entry between our remove and our add
+        const now = m.read();
+        now.mcpServers["chroma-ae"] = relayEntry;
+        fs.writeFileSync(m.file, JSON.stringify(now));
+        return { status: 1, stdout: "", stderr: "MCP server chroma-ae already exists in user config" };
+      },
+    };
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, racing);
+    expect(r).toMatchObject({ status: "skipped", reason: "already_relay" });
+    expect(m.read().mcpServers["chroma-ae"]).toEqual(relayEntry);
+    // The same through a Register click: the error says the entry was left alone.
+    await expect(register.setRegistered("claude-code", true, {}, racing)).rejects.toThrow(/left as it is now/);
+    expect(m.read().mcpServers["chroma-ae"]).toEqual(relayEntry);
+  });
+
+  it("writes the old entry to a journal before the remove, and repairs a switch cut off after it", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old });
+    // The process dies right after the remove: the exec for the add never returns an answer.
+    const dying = {
+      ...m.env,
+      exec: async (f: string, a: string[]) => {
+        if (a[1] === "add") throw new Error("process gone");
+        return m.env.exec(f, a);
+      },
+    };
+    const r = await register.upgradeClaudeCodeEntry({ basePort: 7790 }, dying);
+    expect(r.status).toBe("failed");
+    // Simulate the real death: no restore ran, the lock and the journal stay behind.
+    const cut = claudeMachine({ entry: old });
+    const journal = JSON.stringify({ old, pid: 99999999, at: Date.now() });
+    const cfg = cut.read();
+    delete cfg.mcpServers["chroma-ae"];
+    fs.writeFileSync(cut.file, JSON.stringify(cfg));
+    fs.writeFileSync(cut.file + ".chroma-switch", journal);
+    fs.writeFileSync(cut.file + ".chroma-lock", JSON.stringify({ pid: 99999999, at: Date.now() }));
+    expect(register.claudeCodeState(cut.env).kind).toBe("none");
+    const fixed = await register.repairClaudeCodeEntry(cut.env);
+    expect(fixed.status).toBe("repaired");
+    expect(fixed.message).toContain("put back");
+    expect(cut.read().mcpServers["chroma-ae"]).toEqual(old);
+    expect(cut.read().mcpServers.other).toEqual({ command: "x" });
+    expect(fs.existsSync(cut.file + ".chroma-switch")).toBe(false);
+    expect(fs.existsSync(cut.file + ".chroma-lock")).toBe(false);
+    // Nothing more to do on the next start.
+    expect((await register.repairClaudeCodeEntry(cut.env)).status).toBe("skipped");
+  });
+
+  it("the journal holds the old entry while the CLI runs, and a repair leaves an existing entry alone", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old });
+    let seen: any = null;
+    const peek = {
+      ...m.env,
+      exec: async (f: string, a: string[]) => {
+        if (a[1] === "remove") seen = JSON.parse(fs.readFileSync(m.file + ".chroma-switch", "utf8"));
+        return m.env.exec(f, a);
+      },
+    };
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, peek)).status).toBe("upgraded");
+    expect(seen.old).toEqual(old);
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(false);
+    // A leftover journal with an entry present is dropped, the entry kept.
+    fs.writeFileSync(m.file + ".chroma-switch", JSON.stringify({ old, pid: 1, at: 1 }));
+    expect((await register.repairClaudeCodeEntry(m.env)).status).toBe("skipped");
+    expect(register.claudeCodeState(m.env).kind).toBe("relay");
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(false);
+  });
+
+  it("a repair waits while a live switch holds the lock", async () => {
+    const old = httpEntry(7790);
+    const m = claudeMachine({ entry: old });
+    const cfg = m.read();
+    delete cfg.mcpServers["chroma-ae"];
+    fs.writeFileSync(m.file, JSON.stringify(cfg));
+    fs.writeFileSync(m.file + ".chroma-switch", JSON.stringify({ old, pid: process.pid, at: Date.now() }));
+    fs.writeFileSync(m.file + ".chroma-lock", JSON.stringify({ pid: process.pid, at: Date.now() }));
+    expect((await register.repairClaudeCodeEntry(m.env)).status).toBe("skipped");
+    expect(register.claudeCodeState(m.env).kind).toBe("none");
+    expect(fs.existsSync(m.file + ".chroma-switch")).toBe(true);
+  });
+
+  it("a lock that is older than the timeout, or whose owner is gone, is taken over; a fresh live one is not", async () => {
+    const old = httpEntry(7790);
+    // Old by the clock, owner alive: stale after the timeout.
+    const a = claudeMachine({ entry: old });
+    fs.writeFileSync(a.file + ".chroma-lock", JSON.stringify({ pid: process.pid, at: 1 }));
+    const longAgo = new Date(Date.now() - 10 * 60 * 1000);
+    fs.utimesSync(a.file + ".chroma-lock", longAgo, longAgo);
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, a.env)).status).toBe("upgraded");
+    // Fresh, but the owner process is gone.
+    const b = claudeMachine({ entry: old });
+    fs.writeFileSync(b.file + ".chroma-lock", JSON.stringify({ pid: 99999999, at: Date.now() }));
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, b.env)).status).toBe("upgraded");
+    // Fresh and alive: respected, and the timeout can be tuned per env.
+    const c = claudeMachine({ entry: old });
+    fs.writeFileSync(c.file + ".chroma-lock", JSON.stringify({ pid: process.pid, at: Date.now() }));
+    expect(await register.upgradeClaudeCodeEntry({ basePort: 7790 }, c.env)).toMatchObject({ status: "skipped", reason: "busy" });
+    const past = new Date(Date.now() - 5000);
+    fs.utimesSync(c.file + ".chroma-lock", past, past);
+    expect((await register.upgradeClaudeCodeEntry({ basePort: 7790 }, { ...c.env, lockStaleMs: 1000 })).status).toBe("upgraded");
   });
 
   // ---- the panel's new-token handling (panel.js reregisterClaudeCode, run with stubs) ----

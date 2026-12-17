@@ -1448,7 +1448,7 @@
       writeOwnerFile();
       // A second After Effects on this computer: Claude Code's direct entry can reach only the main port, so it
       // is moved to the relay now. After the bind, in the background; never in a fleet instance or with the option off.
-      if (nextFreeOn && boundPort !== basePort && !common.instanceIdFrom(process.env)) upgradeClaudeCodeEntryOnce();
+      if (!common.instanceIdFrom(process.env)) upgradeClaudeCodeEntryOnce(Boolean(nextFreeOn && boundPort !== basePort));
       // Load the MCP bundle only once this instance owns the port. Creating it starts the asset
       // watcher, which polls evalScript every 5 s while asset_watch is on in the shared
       // settings.json; an instance that never got the port must not poll or import.
@@ -1460,7 +1460,7 @@
   // tools/register.cjs does the work (one `claude mcp remove` and one `claude mcp add`, each with its own
   // timeout, the old entry put back when the add fails). Once per service, and silent when there is nothing to do.
   var claudeCodeUpgradeStarted = false;
-  function upgradeClaudeCodeEntryOnce() {
+  function upgradeClaudeCodeEntryOnce(secondAe) {
     if (claudeCodeUpgradeStarted) return;
     claudeCodeUpgradeStarted = true;
     setTimeout(function () {
@@ -1471,8 +1471,14 @@
       } catch (e) {
         return;
       }
-      if (!reg || typeof reg.upgradeClaudeCodeEntry !== "function") return;
-      reg.upgradeClaudeCodeEntry({ basePort: basePort }).then(
+      if (!reg) return;
+      // First put back an entry that a cut-off switch left missing (any start), then switch when this is a second After Effects.
+      var repaired = typeof reg.repairClaudeCodeEntry === "function" ? reg.repairClaudeCodeEntry() : Promise.resolve(null);
+      repaired.then(function (rr) {
+        if (rr && rr.message) log("warn", rr.message);
+        if (!secondAe || typeof reg.upgradeClaudeCodeEntry !== "function") return null;
+        return reg.upgradeClaudeCodeEntry({ basePort: basePort });
+      }).then(
         function (r) {
           if (!r || !r.message) return;
           log(r.status === "upgraded" ? "ok" : "warn", r.message);
