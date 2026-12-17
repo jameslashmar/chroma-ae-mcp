@@ -1538,10 +1538,11 @@ export interface VersionReport {
     frames?: number;
   }>;
   /**
-   * count is every checkpoint, latest the newest five as full paths. older_dir and older_count say how many of
-   * them are in the _mcp_checkpoints an earlier version made beside the .aep, not in dir.
+   * count is every checkpoint, latest the newest five as full paths. older_count says how many of them are in a
+   * folder an earlier version used (Chroma/MCP/checkpoints, or _mcp_checkpoints beside the .aep), not in dir;
+   * older_dir names the first of those folders, older_dirs all of them when there are two.
    */
-  checkpoints: { dir: string; count: number; latest: string[]; older_dir?: string; older_count?: number };
+  checkpoints: { dir: string; count: number; latest: string[]; older_dir?: string; older_count?: number; older_dirs?: string[] };
   collect: { dest: string; complete: boolean; files: number; relinked: boolean; updated: string } | null;
   /** The manifest stamp this report was made for: a later collect with the same stamp keeps this report as the diff baseline. */
   collect_stamp?: string | null;
@@ -1682,8 +1683,8 @@ async function buildReport(
   let checkpoints: VersionReport["checkpoints"] = { dir: "", count: 0, latest: [] };
   if (project !== "<unsaved>") {
     const dir = checkpointDirFor(project);
-    // The old _mcp_checkpoints beside the .aep counts too, and each file keeps its folder: the report says where they are.
-    const older = legacySubfolder(project, "checkpoints");
+    // The folders earlier versions used (Chroma/MCP/checkpoints, _mcp_checkpoints beside the .aep) count too, and each
+    // file keeps its folder: the report says where they are. older_dir names the first that holds any, older_dirs all.
     const found: Array<{ dir: string; name: string }> = [];
     for (const d of readableSubfolders(project, "checkpoints")) {
       try {
@@ -1693,12 +1694,15 @@ async function buildReport(
       }
     }
     found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const olderCount = found.filter((f) => f.dir === older).length;
+    const olderFound = found.filter((f) => f.dir !== dir);
+    const olderDirs = readableSubfolders(project, "checkpoints").filter((d) => d !== dir && olderFound.some((f) => f.dir === d));
     checkpoints = {
       dir,
       count: found.length,
       latest: found.slice(-5).reverse().map((f) => path.join(f.dir, f.name)),
-      ...(olderCount ? { older_dir: older, older_count: olderCount } : {}),
+      ...(olderFound.length
+        ? { older_dir: olderDirs[0], older_count: olderFound.length, ...(olderDirs.length > 1 ? { older_dirs: olderDirs } : {}) }
+        : {}),
     };
   }
   const m = opts.manifest === undefined ? await readManifest(opts.dest) : opts.manifest;
@@ -1770,7 +1774,7 @@ export function renderReportMarkdown(r: VersionReport): string {
   L.push("", "## Checkpoints", "");
   const cp = r.checkpoints;
   const where = cp.older_count
-    ? `${cp.count - cp.older_count} in \`${cp.dir}\`, ${cp.older_count} in \`${cp.older_dir}\` (from earlier versions)`
+    ? `${cp.count - cp.older_count} in \`${cp.dir}\`, ${cp.older_count} in ${(cp.older_dirs ?? [cp.older_dir]).map((d) => `\`${d}\``).join(" and ")} (from earlier versions)`
     : `${cp.count} in \`${cp.dir || "-"}\``;
   L.push(`${where}${cp.latest.length ? `; latest: ${cp.latest.map((p) => `\`${p}\``).join(", ")}` : ""}`);
   if (r.changes_since_last_report) {

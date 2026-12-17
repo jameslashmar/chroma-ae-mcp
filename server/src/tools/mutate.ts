@@ -370,9 +370,9 @@ export function resetAutoCheckpointMemory(): void {
 }
 
 /**
- * The checkpoints folder for a project path: `<project folder>/Chroma/MCP/checkpoints`.
+ * The checkpoints folder for a project path: `<project folder>/Chroma/MCP/chp`.
  * A project open from a checkpoint (ae_checkpoint_revert opens the checkpoint file
- * itself, not a copy) or a backup, in the new place or the old `_mcp_checkpoints` /
+ * itself, not a copy) or a backup, in the new place or an older one (`Chroma/MCP/checkpoints`, `_mcp_checkpoints` /
  * `_mcp_backups` beside the .aep, belongs to the folder they are kept for, so its
  * checkpoints go to the same folder instead of nesting inside it.
  */
@@ -381,7 +381,7 @@ export function checkpointDirFor(projectPath: string): string {
 }
 
 /**
- * Copies the saved project to `<projectdir>/Chroma/MCP/checkpoints/<name>_<stamp>_auto-<tool>.aep`
+ * Copies the saved project to `<projectdir>/Chroma/MCP/chp/<name>_<stamp>_auto-<tool>.aep`
  * before a write, so the write can be undone across sessions with
  * ae_checkpoint_revert. AE can't write its in-memory state to another file
  * without retargeting the project (Save As), so this copies the last save

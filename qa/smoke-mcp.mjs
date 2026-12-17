@@ -4007,7 +4007,7 @@ async function main() {
     const left = old.filter((n) => fs.existsSync(path.join(ROOT, n)));
     const mcp = path.join(ROOT, "Chroma", "MCP");
     const inside = fs.existsSync(mcp) ? fs.readdirSync(mcp).sort() : [];
-    check("project folder (the MCP's files in Chroma/MCP, none of its own beside the .aep)", left.length === 0 && ["backups", "checkpoints"].every((n) => inside.includes(n)), left.length ? `left beside the .aep: ${left.join(", ")}` : `Chroma/MCP: ${inside.join(", ")}`);
+    check("project folder (the MCP's files in Chroma/MCP, none of its own beside the .aep)", left.length === 0 && ["backups", "chp"].every((n) => inside.includes(n)) && !inside.includes("checkpoints"), left.length ? `left beside the .aep: ${left.join(", ")}` : `Chroma/MCP: ${inside.join(", ")}`);
   }
 }
 

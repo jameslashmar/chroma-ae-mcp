@@ -155,7 +155,7 @@ const jobFields = {
     .describe(
       "Render specs: free-form {name, render_settings_template, output_module_template, extension, sequence} objects, not ae_delivery_specs ids (those carry a resize, channels and audio that aerender cannot apply here; pass the installed template an entry names as output_module_template). Every comp is rendered once per spec. Omit for one render per comp with After Effects' default templates (or the comp's queued item); an extension is then required."
     ),
-  output_dir: z.string().min(1).describe("Absolute folder the renders go into (created when missing). Never inside the MCP's backups or checkpoints (Chroma/MCP/backups, Chroma/MCP/checkpoints, or the old _mcp_backups and _mcp_checkpoints)."),
+  output_dir: z.string().min(1).describe("Absolute folder the renders go into (created when missing). Never inside the MCP's backups or checkpoints (Chroma/MCP/backups, Chroma/MCP/chp, or the older Chroma/MCP/checkpoints, _mcp_backups and _mcp_checkpoints)."),
   name_template: z
     .string()
     .min(1)
