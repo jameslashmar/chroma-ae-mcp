@@ -1,12 +1,17 @@
 // One-click registration of the chroma-ae MCP with the clients on this
 // machine, for the panel's Register buttons. No dependencies.
 //
-// - Claude Code: `claude mcp add --scope user --transport http chroma-ae ...`
-//   with the Bearer token (the CLI owns ~/.claude.json, so it is never
-//   edited by hand). Regenerating the token means registering again.
-// - Claude Desktop, Cursor and Codex: the stdio relay next to this file,
-//   started with the machine's Node. The relay reads the token itself, so
-//   their config files never hold it and a new token needs no change.
+// - Claude Code: `claude mcp add --scope user chroma-ae -- <node> <stdio-relay.cjs>`
+//   (the CLI owns .claude.json, so only a restore after a cut-off switch writes it). The relay routes
+//   each chat to the right After Effects when several are open, and reads the
+//   token itself, so a new token needs no change. Without Node it falls back to
+//   `--transport http` with the Bearer token: one After Effects (the main port)
+//   and a new token means registering again.
+// - Claude Desktop, Cursor and Codex: the same relay, started with the machine's
+//   Node. Their config files never hold the token.
+// - An existing direct (http) Claude Code entry is switched to the relay by
+//   upgradeClaudeCodeEntry, which the service calls once a second After Effects
+//   binds a port past the main one; a single After Effects is never touched.
 //
 // Config files are backed up (<file>.chroma-bak) before they are written,
 // and only the chroma-ae entry is touched.
@@ -19,17 +24,66 @@ const path = require("path");
 
 const NAME = "chroma-ae";
 
+// The folder in `root` named like a Node version (v20.11.1) with the highest version, compared by
+// number (v9 is older than v18), or null. `sub` is added after it (nvm keeps node in <version>/bin).
+function newestVersionDir(root, sub) {
+  let names;
+  try {
+    names = fs.readdirSync(root);
+  } catch (e) {
+    return null;
+  }
+  let best = null;
+  let bestParts = null;
+  for (const name of names) {
+    const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name);
+    if (!m) continue;
+    const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
+    let newer = bestParts === null;
+    for (let i = 0; !newer && i < 3; i++) {
+      if (parts[i] !== bestParts[i]) {
+        newer = parts[i] > bestParts[i];
+        break;
+      }
+    }
+    if (newer) {
+      best = name;
+      bestParts = parts;
+    }
+  }
+  return best === null ? null : path.join(root, best, sub || "");
+}
+
 // Where Node and the Claude Code CLI usually live when PATH (which CEP may
-// not share with the user's shell) doesn't have them.
-function usualDirs(platform, home, appData) {
+// not share with the user's shell) doesn't have them. Existence checks only; `vars` is the
+// environment (process.env). The first entries are the ones checked before any later addition.
+function usualDirs(platform, home, appData, vars) {
+  const v = vars || {};
   if (platform === "win32") {
+    const node = ["C:\\Program Files\\nodejs", path.join(appData, "nvm", "current")];
+    // nvm-windows: NVM_SYMLINK is the folder it links to the active version; NVM_HOME holds one folder per version.
+    if (v.NVM_SYMLINK) node.push(v.NVM_SYMLINK);
+    if (v.NVM_HOME) {
+      const newest = newestVersionDir(v.NVM_HOME, "");
+      if (newest) node.push(newest);
+    }
+    node.push(path.join(v.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Volta", "bin"));
+    node.push("C:\\Program Files (x86)\\nodejs");
+    node.push(path.join(home, "scoop", "shims"));
     return {
-      node: ["C:\\Program Files\\nodejs", path.join(appData, "nvm", "current")],
+      node,
       claude: [path.join(home, ".local", "bin"), path.join(appData, "npm")],
     };
   }
+  const node = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", path.join(home, ".volta", "bin")];
+  const nvm = newestVersionDir(path.join(home, ".nvm", "versions", "node"), "bin");
+  if (nvm) node.push(nvm);
+  node.push(path.join(home, ".local", "share", "fnm", "aliases", "default", "bin"));
+  node.push(path.join(home, "Library", "Application Support", "fnm", "aliases", "default", "bin"));
+  node.push(path.join(home, ".asdf", "shims"));
+  node.push(path.join(home, ".local", "bin"));
   return {
-    node: ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", path.join(home, ".volta", "bin")],
+    node,
     claude: [path.join(home, ".local", "bin"), path.join(home, ".claude", "local"), "/opt/homebrew/bin", "/usr/local/bin"],
   };
 }
@@ -43,8 +97,11 @@ function defaultEnv() {
     appData,
     // Claude Code's own config folder (settings.json): CLAUDE_CONFIG_DIR moves it, as in Claude Code.
     claudeConfigDir: process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"),
+    // Where Claude Code keeps .claude.json (the user-scope MCP entries): inside CLAUDE_CONFIG_DIR when that is
+    // set, else in the home folder (not in ~/.claude). "" means the home folder.
+    claudeJsonDir: process.env.CLAUDE_CONFIG_DIR || "",
     pathEnv: process.env.PATH || "",
-    dirs: usualDirs(process.platform, home, appData),
+    dirs: usualDirs(process.platform, home, appData, process.env),
     relayPath: path.join(__dirname, "stdio-relay.cjs"),
     // Asynchronous, so the panel stays responsive while a CLI runs.
     // Resolves { status, stdout, stderr, error }; never rejects.
@@ -298,9 +355,11 @@ function stdioEntry(env) {
 // Stdio clients may load every tool schema into context, so they get the small "core" toolset.
 // A NEW Desktop entry gets CHROMA_AE_MCP_TOOLSET=core written into its env
 // (explicit, and harmless). An entry without the variable gets core anyway: with the variable
-// unset, the relay picks core for every client except Claude Code (clientInfo.name "claude-code"),
-// which defers tool schemas itself and gets full. Cursor and Codex launch the same relay and get
-// core too; Claude Code connects over HTTP and gets the full list. An entry the user already has keeps its env (and any other keys);
+// unset, the relay sends core for every client, Claude Code included (stdio-relay.cjs, resolveToolset).
+// The panel serves core too when a request has no X-Chroma-Toolset header (toolsets.ts, parseToolset),
+// so a Claude Code chat gets the same tool list over HTTP and through the relay. Only a direct entry
+// with an X-Chroma-Toolset: full header differs; the upgrade carries that over as CHROMA_AE_MCP_TOOLSET=full.
+// An entry the user already has keeps its env (and any other keys);
 // a toolset the user set themselves, even "full", is left as it is.
 const TOOLSET_ENV = "CHROMA_AE_MCP_TOOLSET";
 
@@ -361,10 +420,16 @@ function redact(text, secrets) {
   return out;
 }
 
-// The user-scope entry `claude mcp add --scope user` keeps in ~/.claude.json.
+// Where Claude Code's user config (.claude.json) lives: CLAUDE_CONFIG_DIR/.claude.json when that variable is
+// set, else ~/.claude.json. Every read and write of the user-scope entry goes through here.
+function claudeJsonPath(env) {
+  return path.join(env.claudeJsonDir ? env.claudeJsonDir : env.home, ".claude.json");
+}
+
+// The user-scope entry `claude mcp add --scope user` keeps in .claude.json.
 function claudeCodeEntry(env) {
   try {
-    const cfg = readJson(path.join(env.home, ".claude.json"));
+    const cfg = readJson(claudeJsonPath(env));
     return (cfg.mcpServers && cfg.mcpServers[NAME]) || null;
   } catch (e) {
     return null;
@@ -375,47 +440,261 @@ function claudeCodeRegistered(env) {
   return Boolean(claudeCodeEntry(env));
 }
 
+// What a user-scope chroma-ae entry is: { kind: "none" | "relay" | "http" | "other", port, toolset }.
+// "relay": a stdio entry that starts stdio-relay.cjs. "http": the direct entry this panel used to write,
+// to a port on this computer (port is its port, toolset the value of an X-Chroma-Toolset header, or "").
+// "other": anything else (a remote url, a hand-written stdio entry); it is never touched.
+function describeClaudeCodeEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { kind: "none", port: 0, toolset: "" };
+  const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a).replace(/^"|"$/g, "")) : [];
+  if (typeof entry.command === "string" && args.some((a) => /stdio-relay\.cjs$/i.test(a))) return { kind: "relay", port: 0, toolset: "" };
+  if (typeof entry.url === "string" && (entry.type === undefined || entry.type === "http")) {
+    try {
+      const u = new URL(entry.url);
+      if (u.hostname === "127.0.0.1" || u.hostname === "localhost") {
+        let toolset = "";
+        const headers = entry.headers && typeof entry.headers === "object" ? entry.headers : {};
+        for (const k of Object.keys(headers)) {
+          if (k.toLowerCase() === "x-chroma-toolset") toolset = String(headers[k]).trim().toLowerCase();
+        }
+        return { kind: "http", port: Number(u.port) || 80, toolset };
+      }
+    } catch (e) {
+      // not a url
+    }
+  }
+  return { kind: "other", port: 0, toolset: "" };
+}
+
+function claudeCodeState(env) {
+  return describeClaudeCodeEntry(claudeCodeEntry(env));
+}
+
+// The relay as `claude mcp add` takes it ({ command, relayPath }), or null when Node or the relay
+// file can't be found: Claude Code then keeps the direct http entry.
+function claudeCodeRelay(env) {
+  try {
+    const entry = stdioEntry(env);
+    return { command: entry.command, relayPath: entry.args[0] };
+  } catch (e) {
+    return null;
+  }
+}
+
+// The Authorization header's token of an http entry, so an error text can be cleaned of it.
+function entryToken(entry) {
+  const headers = entry && typeof entry === "object" && entry.headers && typeof entry.headers === "object" ? entry.headers : {};
+  for (const k of Object.keys(headers)) {
+    const m = /^Bearer\s+(\S+)/i.exec(String(headers[k]));
+    if (k.toLowerCase() === "authorization" && m) return m[1];
+  }
+  return "";
+}
+
+// Writes the exact old entry straight back into ~/.claude.json, through the same backup-first,
+// atomic-rename path the other hosts use (backupAndWrite), instead of reconstructing a
+// `claude mcp add` command. That reconstruction only ever covered the http shape; restoring the
+// raw JSON is shape-agnostic. Returns whether it worked.
+function restoreClaudeCodeEntry(env, old) {
+  try {
+    const file = claudeJsonPath(env);
+    const cfg = readJson(file);
+    if (!cfg.mcpServers || typeof cfg.mcpServers !== "object") cfg.mcpServers = {};
+    cfg.mcpServers[NAME] = old;
+    backupAndWrite(file, JSON.stringify(cfg, null, 2) + "\n");
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const EXISTS_NOTE = "If Claude Code says the entry already exists, run claude mcp remove chroma-ae --scope user first.";
+const DIRECT_NOTE = "Claude Code is connected directly and reaches only the After Effects on the main port.";
+const UPGRADED_MESSAGE =
+  "Claude Code now reaches every open After Effects (its chroma-ae entry goes through the relay). Start a new Claude Code session to use it.";
+
+// ---------- Claude Code's entry: lock and journal ----------
+// The switch is a `claude mcp remove` then a `claude mcp add`, a second or more apart. Two things guard it:
+//  - a lock file next to .claude.json (created exclusively; owner pid and time inside; stale after a timeout
+//    or when the owner is gone), so two After Effects or a Register click never run it at once;
+//  - a journal file next to it holding the old entry, written before anything is removed and deleted when the
+//    switch ends, so an After Effects that closes mid-switch cannot leave Claude Code with no entry: the next
+//    service start puts the old entry back (repairClaudeCodeEntry).
+// A file edit of .claude.json while the CLI runs could lose a write of a running Claude Code, so the normal
+// path stays with the CLI; only a restore writes the file (as it already did).
+const LOCK_STALE_MS = 120000;
+
+function lockPath(env) {
+  return claudeJsonPath(env) + ".chroma-lock";
+}
+function journalPath(env) {
+  return claudeJsonPath(env) + ".chroma-switch";
+}
+
+function pidAlive(pid) {
+  if (!pid || typeof pid !== "number") return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return Boolean(e && e.code === "EPERM");
+  }
+}
+
+// Takes the lock; returns a release function, or null when another live switch holds it.
+function acquireSwitchLock(env) {
+  const file = lockPath(env);
+  const staleMs = typeof env.lockStaleMs === "number" ? env.lockStaleMs : LOCK_STALE_MS;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(file, "wx");
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+      } finally {
+        fs.closeSync(fd);
+      }
+      return () => {
+        try {
+          fs.unlinkSync(file);
+        } catch (e) {
+          // already gone
+        }
+      };
+    } catch (e) {
+      if (!e || e.code !== "EEXIST") throw e;
+      let stale = false;
+      try {
+        let owner = {};
+        try {
+          owner = JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (err) {
+          owner = {};
+        }
+        stale = Date.now() - fs.statSync(file).mtimeMs > staleMs || !pidAlive(owner.pid);
+      } catch (err) {
+        stale = true; // vanished meanwhile: try again
+      }
+      if (!stale) return null;
+      try {
+        fs.unlinkSync(file);
+      } catch (err) {
+        // someone else removed it
+      }
+    }
+  }
+  return null;
+}
+
+function writeJournal(env, old) {
+  const file = journalPath(env);
+  const tmp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify({ old, pid: process.pid, at: Date.now() }), "utf8");
+  fs.renameSync(tmp, file);
+}
+function readJournal(env) {
+  try {
+    const j = JSON.parse(fs.readFileSync(journalPath(env), "utf8"));
+    return j && j.old && typeof j.old === "object" ? j : null;
+  } catch (e) {
+    return null;
+  }
+}
+function dropJournal(env) {
+  try {
+    fs.unlinkSync(journalPath(env));
+  } catch (e) {
+    // already gone
+  }
+}
+
+const BUSY_MESSAGE = "Another After Effects is changing Claude Code's chroma-ae entry right now; try again in a minute.";
+
+/**
+ * Repairs a switch that was cut off (the After Effects closed between `claude mcp remove` and `claude mcp add`):
+ * entry missing and a journal present means the old entry goes back. Resolves { status, message }:
+ * "repaired" (message is the line for the panel log), or "skipped" (nothing to do, or a live switch is running).
+ * Never rejects.
+ */
+async function repairClaudeCodeEntry(env) {
+  const e = env || defaultEnv();
+  try {
+    if (!fs.existsSync(journalPath(e))) return { status: "skipped", message: "" };
+    const release = acquireSwitchLock(e);
+    if (!release) return { status: "skipped", message: "" };
+    try {
+      const j = readJournal(e);
+      if (!j) {
+        dropJournal(e);
+        return { status: "skipped", message: "" };
+      }
+      if (claudeCodeEntry(e)) {
+        dropJournal(e); // the switch finished, or another entry is there: nothing to put back
+        return { status: "skipped", message: "" };
+      }
+      if (!restoreClaudeCodeEntry(e, j.old)) return { status: "skipped", message: "" };
+      dropJournal(e);
+      return { status: "repaired", message: "Claude Code's chroma-ae entry was missing after an interrupted switch; the old registration was put back." };
+    } finally {
+      release();
+    }
+  } catch (err) {
+    return { status: "skipped", message: "" };
+  }
+}
+
+// The switch itself; the caller holds the lock. The old entry goes into the journal first, so a process that
+// dies after the remove leaves what repairClaudeCodeEntry needs. A failed add puts the old entry back only
+// when there is no entry at all: an entry that appeared meanwhile (another switch's relay) is never overwritten.
+async function registerClaudeCodeLocked(env, opts) {
+  const old = claudeCodeEntry(env);
+  const relay = opts.direct ? null : claudeCodeRelay(env);
+  if (old) writeJournal(env, old);
+  await runClaude(env, ["mcp", "remove", NAME, "--scope", "user"]);
+  let args;
+  if (relay) {
+    args = ["mcp", "add", "--scope", "user", NAME];
+    if (String(opts.toolset || "").toLowerCase() === "full") args.push("-e", TOOLSET_ENV + "=full");
+    args.push("--", relay.command, relay.relayPath);
+  } else {
+    const url = "http://127.0.0.1:" + opts.port + "/mcp";
+    args = ["mcp", "add", "--scope", "user", "--transport", "http", NAME, url, "--header", "Authorization: Bearer " + opts.token];
+  }
+  const res = await runClaude(env, args);
+  if (res.error || res.status !== 0) {
+    const secrets = [opts.token, entryToken(old)];
+    let note = "";
+    if (old) {
+      if (claudeCodeEntry(env)) note = " Claude Code's chroma-ae entry was left as it is now.";
+      else note = restoreClaudeCodeEntry(env, old) ? " The old registration was restored." : " The old registration could not be restored.";
+      dropJournal(env);
+    }
+    throw new Error("claude mcp add failed: " + redact(res.out.trim() || String(res.error), secrets) + note);
+  }
+  dropJournal(env);
+  if (relay) return "Registered at user scope through the relay, so each chat reaches the right After Effects. New Claude Code sessions get the ae_* tools.";
+  return "Registered at user scope. " + DIRECT_NOTE + " New Claude Code sessions get the ae_* tools.";
+}
+
 const CLIENTS = {
   "claude-code": {
     label: "Claude Code",
     registered: claudeCodeRegistered,
+    // opts: { port, token } for the direct form; { toolset: "full" } carries a full tool list onto the relay entry;
+    // { direct: true } keeps (or writes) the direct form even when Node is found (a new token for a direct entry).
     async register(env, opts) {
-      const old = claudeCodeEntry(env);
-      await runClaude(env, ["mcp", "remove", NAME, "--scope", "user"]);
-      const url = "http://127.0.0.1:" + opts.port + "/mcp";
-      const res = await runClaude(env, ["mcp", "add", "--scope", "user", "--transport", "http", NAME, url, "--header", "Authorization: Bearer " + opts.token]);
-      if (res.error || res.status !== 0) {
-        const secrets = [opts.token];
-        let note = "";
-        if (old) {
-          // Write the exact old entry straight back into ~/.claude.json,
-          // through the same backup-first, atomic-rename path the other
-          // three hosts use (backupAndWrite), instead of reconstructing a
-          // `claude mcp add` command. That reconstruction only ever covered
-          // the http-transport shape; any other shape (stdio, sse, or
-          // anything a future Claude Code CLI adds) silently skipped the
-          // restore entirely and still claimed "could not be restored"
-          // without having tried. Restoring the raw JSON is shape-agnostic.
-          let restored = false;
-          try {
-            const file = path.join(env.home, ".claude.json");
-            const cfg = readJson(file);
-            if (!cfg.mcpServers || typeof cfg.mcpServers !== "object") cfg.mcpServers = {};
-            cfg.mcpServers[NAME] = old;
-            backupAndWrite(file, JSON.stringify(cfg, null, 2) + "\n");
-            restored = true;
-          } catch (e) {
-            restored = false;
-          }
-          note = restored ? " The old registration was restored." : " The old registration could not be restored.";
-        }
-        throw new Error("claude mcp add failed: " + redact(res.out.trim() || String(res.error), secrets) + note);
+      const release = acquireSwitchLock(env);
+      if (!release) throw new Error(BUSY_MESSAGE);
+      try {
+        return await registerClaudeCodeLocked(env, opts);
+      } finally {
+        release();
       }
-      return "Registered at user scope. New Claude Code sessions get the ae_* tools.";
     },
     async unregister(env) {
       const res = await runClaude(env,["mcp", "remove", NAME, "--scope", "user"]);
       if (res.error || res.status !== 0) throw new Error("claude mcp remove failed: " + res.out.trim());
+      dropJournal(env);
       return "Removed from Claude Code.";
     },
   },
@@ -490,12 +769,23 @@ function setupText(id, opts, env) {
   const o = opts || {};
   const quote = (s) => '"' + String(s).replace(/"/g, '\\"') + '"';
   if (id === "claude-code") {
+    const relay = claudeCodeRelay(e);
+    if (relay) {
+      return {
+        kind: "command",
+        via: "relay",
+        text: "claude mcp add --scope user " + NAME + " -- " + quote(relay.command) + " " + quote(relay.relayPath),
+        where: "Paste it into a terminal, then start a new Claude Code session. " + EXISTS_NOTE,
+      };
+    }
+    // No Node: the direct entry, as before.
     return {
       kind: "command",
+      via: "direct",
       text:
         "claude mcp add --scope user --transport http " + NAME + " http://127.0.0.1:" + o.port +
         '/mcp --header "Authorization: Bearer ' + o.token + '"',
-      where: "Paste it into a terminal, then start a new Claude Code session.",
+      where: "Paste it into a terminal, then start a new Claude Code session. Node.js was not found, so " + DIRECT_NOTE + " " + EXISTS_NOTE,
     };
   }
   const entry = stdioEntry(e);
@@ -537,6 +827,13 @@ function status(env) {
       registered = false;
     }
     const row = { id, label: CLIENTS[id].label, registered };
+    if (id === "claude-code" && registered) {
+      try {
+        row.entry = claudeCodeState(e).kind;
+      } catch (err) {
+        row.entry = "other";
+      }
+    }
     if (id === "claude-desktop") {
       try {
         row.toolset = desktopState(e).toolset;
@@ -556,8 +853,64 @@ async function setRegistered(id, on, opts, env) {
   return on ? client.register(e, opts || {}) : client.unregister(e, opts || {});
 }
 
+/**
+ * Switches an existing direct (http) Claude Code entry to the relay, once a second After Effects is open.
+ * The service calls it after it binds a port past the main one. opts: { basePort } (the main port of this
+ * computer). Resolves { status, message }:
+ *   "upgraded": the entry now goes through the relay (message is the line for the panel log);
+ *   "failed": the change did not work and the old entry was put back (message is the warning line);
+ *   "skipped": nothing was touched (reason says why: no_entry, already_relay, other_entry, other_port,
+ *     no_node, no_claude).
+ * Only the user-scope entry is read or changed. Never rejects.
+ */
+async function upgradeClaudeCodeEntry(opts, env) {
+  const e = env || defaultEnv();
+  const o = opts || {};
+  const skipped = (reason) => ({ status: "skipped", reason, message: "" });
+  let release = null;
+  try {
+    const first = describeClaudeCodeEntry(claudeCodeEntry(e));
+    if (first.kind === "none") return skipped("no_entry");
+    if (first.kind === "relay") return skipped("already_relay");
+    if (first.kind !== "http") return skipped("other_entry");
+    if (first.port !== o.basePort) return skipped("other_port");
+    if (!claudeCodeRelay(e)) return skipped("no_node");
+    if (!findClaude(e)) return skipped("no_claude");
+    release = acquireSwitchLock(e);
+    if (!release) return skipped("busy"); // another After Effects (or a Register click) is doing it
+    // Read again under the lock: the other switch may have finished just before.
+    const old = claudeCodeEntry(e);
+    const state = describeClaudeCodeEntry(old);
+    if (state.kind === "relay") return skipped("already_relay");
+    if (state.kind !== "http" || state.port !== o.basePort) return skipped("other_entry");
+    try {
+      await registerClaudeCodeLocked(e, { toolset: state.toolset === "full" ? "full" : "" });
+    } catch (err) {
+      if (describeClaudeCodeEntry(claudeCodeEntry(e)).kind === "relay") return skipped("already_relay");
+      const why = err && err.message ? String(err.message) : String(err);
+      return {
+        status: "failed",
+        reason: "add_failed",
+        message: "Claude Code's chroma-ae entry could not be switched to the relay (" + redact(why, [entryToken(old)]) + "). Claude Code still reaches only the After Effects on port " + state.port + ".",
+      };
+    }
+    return { status: "upgraded", reason: "", message: UPGRADED_MESSAGE };
+  } catch (err) {
+    return { status: "failed", reason: "error", message: "Claude Code's chroma-ae entry was not checked: " + (err && err.message ? err.message : String(err)) };
+  } finally {
+    if (release) release();
+  }
+}
+
 module.exports = {
   NAME,
+  describeClaudeCodeEntry,
+  claudeCodeState,
+  upgradeClaudeCodeEntry,
+  repairClaudeCodeEntry,
+  claudeJsonPath,
+  UPGRADED_MESSAGE,
+  DIRECT_NOTE,
   status,
   setRegistered,
   setupText,
@@ -566,6 +919,7 @@ module.exports = {
   codexTable,
   tomlString,
   findNode,
+  usualDirs,
   defaultEnv,
   CODE_MODE_VAR,
   CODE_MODE_MIN_VERSION,

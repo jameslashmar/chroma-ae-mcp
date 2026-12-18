@@ -45,15 +45,17 @@ All of it in detail, with every tool by group: [docs/TOOLS.md](docs/TOOLS.md).
 4. **Under Register with**, pick your AI (Claude Code, Claude Desktop, Cursor or Codex), click **Copy**, and paste it where the line under the button says.
 5. **Restart the client** (in Claude Code, `/mcp`). The `ae_*` tools appear.
 
-Claude Code needs nothing but After Effects. Claude Desktop, Cursor and Codex go through a small relay that needs Node 16 or later. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
+Claude Code, Claude Desktop, Cursor and Codex go through a small relay that needs Node 18 or newer; without Node, Claude Code is registered directly with the token and reaches only the first After Effects. The panel's controls, updates, the token, registering by hand and toolsets: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Status
 
-**v0.11.0, released 2026-12-14** (signed ZXP on the [v0.11.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.11.0)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
+**v0.12.0, 2026-12-14** (signed ZXP on the [v0.12.0 release](https://github.com/jameslashmar/chroma-ae-mcp/releases/tag/v0.12.0)). The panel [updates itself](docs/INSTALL.md#updates) from GitHub releases.
 
-- **199 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,055 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **199 tools.** Every client gets a core list of 37 by default, and three of them (`ae_search_tools`, `ae_get_tool_schema`, `ae_invoke_tool`) reach the rest. 8,114 unit tests and the ExtendScript lint pass, and CI runs the in-panel MCP end to end on AE's own Node (17.7.2).
+- **New in 0.12.0:** a second After Effects on the same computer takes the next free port by default (`"next_free_port": false` turns it off), and Claude Code is registered through the relay so each chat reaches the right one. [Notes](docs/releases/0.12.0.md).
 - **New in 0.11.0:** hidden After Effects behind one MCP for agent jobs ([fleet](#several-hidden-after-effects-fleet), Windows only), aerender on Windows with any number of CEP extensions, no false "Connected" in a second After Effects, and an off-by-default `next_free_port` setting. [Notes](docs/releases/0.11.0.md).
-- **Live-tested** on its final code on Windows in After Effects 26.3 (623 of 623 checks) and on macOS in 26.0 (622 of 622).
+- **Live-tested** for 0.12.0, on its final code (`8fc8871`): on Windows in After Effects 27.0 (634 of 634 checks, 6 skipped); before `main` was merged in, also on Windows 11 in After Effects 27.0.1 (634 of 634 checks, 6 skipped), run on port 7791 in a second After Effects beside another After Effects on 7790. Also live: two After Effects of the same version, Claude Desktop through the relay, no Node, and Premiere Pro 2026 Dynamic Link beside a second After Effects. Not run: macOS, Cursor and Codex. [Notes](docs/releases/0.12.0.md#tested).
+- For 0.11.0, on its final code: on Windows in After Effects 26.3 (623 of 623 checks) and on macOS in 26.0 (622 of 622).
 
 Earlier releases and what each was tested on: [docs/RELEASES.md](docs/RELEASES.md). Known issues: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
@@ -91,7 +93,7 @@ The server logs each tool call on this machine (tool, time, outcome, size and cl
 ## Troubleshooting
 
 - **Tools fail with `unreachable`:** check that the panel shows Connected. The service starts about 30 s after After Effects.
-- **401 errors:** the token was regenerated. Copy the setup command from the panel again.
+- **401 errors:** the token was regenerated. A Claude Code entry that goes through the relay needs nothing; for a direct entry, copy the setup command from the panel again.
 - **Something is stuck:** click **Save diagnostics** in the gear menu. The file says which call is in flight and which popup is open.
 
 Everything else, from the Store build of Claude Desktop to aerender and CEP extensions: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

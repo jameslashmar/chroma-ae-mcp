@@ -135,13 +135,23 @@ describe("one folder per service: where each kind of file lands", () => {
 });
 
 describe("a fleet instance never walks ports", () => {
-  it("readNextFreePort is false in a fleet instance even with next_free_port on, true for a person's After Effects", () => {
+  it("readNextFreePort is false in a fleet instance even with the option on, true for a person's After Effects", () => {
     const cfg = path.join(tmp, "config.json");
     fs.writeFileSync(cfg, JSON.stringify({ next_free_port: true }));
     expect(common.readNextFreePort(cfg, {})).toBe(true);
     expect(common.readNextFreePort(cfg, { [INSTANCE_ENV]: "7801", [PORT_ENV]: "7801" })).toBe(false);
-    // An instance id that does not match the port is ignored (the fleet always sets both alike).
-    expect(common.readNextFreePort(cfg, { [INSTANCE_ENV]: "7801", [PORT_ENV]: "7790" })).toBe(true);
+    // An instance id that does not match the port is not a fleet instance (the fleet always sets both alike), but
+    // the explicit port still means that port only.
+    expect(common.readNextFreePort(cfg, { [INSTANCE_ENV]: "7801", [PORT_ENV]: "7790" })).toBe(false);
+    expect(common.readNextFreePort(cfg, { [INSTANCE_ENV]: "7801" })).toBe(true);
+    // With no config file the default is on for a person's After Effects, and still off in an instance.
+    const none = path.join(tmp, "none.json");
+    expect(common.readNextFreePort(none, {})).toBe(true);
+    expect(common.readNextFreePort(none, { [INSTANCE_ENV]: "7801", [PORT_ENV]: "7801" })).toBe(false);
+    // "next_free_port": false turns it off for a person's After Effects too.
+    const off = path.join(tmp, "off.json");
+    fs.writeFileSync(off, JSON.stringify({ next_free_port: false }));
+    expect(common.readNextFreePort(off, {})).toBe(false);
     asInstance("7801");
     expect(common.readNextFreePort(cfg)).toBe(false);
   });

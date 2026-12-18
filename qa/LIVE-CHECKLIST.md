@@ -100,7 +100,7 @@ Run on a throwaway project in `_work/live-check-pr10/`, partly over Remote Deskt
 - [ ] Which CSXS version each AE reads for `PlayerDebugMode`.
 - [ ] What `getSystemPath("hostApplication")` returns.
 - [ ] How an aerender engine looks in the process list.
-- [ ] Two AEs: the log names the owner, and the loser's panel says "Other AE has the connection".
+- [ ] Two AEs (for example 2026 beside 2027): the second takes the next free port, its log says "using 7791", its files are in `ports/7791/`, and a new Claude Code session reaches the project open in each. With `"next_free_port": false`: the log names the owner, and the loser's panel says "Other AE has the connection". Run `qa/ci-live.mjs` with `CHROMA_AE_MCP_PORT=7791` against the second one.
 - [ ] AE 2024 is reported as unsupported.
 - [ ] A stale-token 401 gives `token_rejected`.
 - [ ] `service.js` and `common.js` run under CEP's Node 17.7.2.

@@ -93,11 +93,22 @@ describe("listServiceFolders (one helper for the service, the panel and the serv
     const f = common.findOwnFolder(root, 7, { basePort: BASE, isPidAlive: (p: number) => alive.has(p) });
     expect(f).toMatchObject({ port: BASE + 2, dir: portDir(BASE + 2) });
     expect(common.findOwnFolder(root, 99, { basePort: BASE })).toBeNull();
-    expect(common.readNextFreePort(path.join(root, "none.json"))).toBe(false);
-    fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ next_free_port: "true" }));
-    expect(common.readNextFreePort(path.join(root, "c.json"))).toBe(false);
+    // On by default: no file, an unreadable file or any value but exactly false leaves it on.
+    expect(common.readNextFreePort(path.join(root, "none.json"), {})).toBe(true);
+    fs.writeFileSync(path.join(root, "c.json"), "{ not json");
+    expect(common.readNextFreePort(path.join(root, "c.json"), {})).toBe(true);
+    fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ next_free_port: "false" }));
+    expect(common.readNextFreePort(path.join(root, "c.json"), {})).toBe(true);
+    fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ port: 41000 }));
+    expect(common.readNextFreePort(path.join(root, "c.json"), {})).toBe(true);
     fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ next_free_port: true }));
-    expect(common.readNextFreePort(path.join(root, "c.json"))).toBe(true);
+    expect(common.readNextFreePort(path.join(root, "c.json"), {})).toBe(true);
+    fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ next_free_port: false }));
+    expect(common.readNextFreePort(path.join(root, "c.json"), {})).toBe(false);
+    // An explicit CHROMA_AE_MCP_PORT means that port only.
+    fs.writeFileSync(path.join(root, "c.json"), JSON.stringify({ next_free_port: true }));
+    expect(common.readNextFreePort(path.join(root, "c.json"), { CHROMA_AE_MCP_PORT: "41000" })).toBe(false);
+    expect(common.readNextFreePort(path.join(root, "none.json"), { CHROMA_AE_MCP_PORT: "41000" })).toBe(false);
   });
 });
 
@@ -203,7 +214,7 @@ describe("session state: write only your own, read everyone's", () => {
     expect(JSON.parse(fs.readFileSync(young, "utf8")).ops.map((o: any) => o.op_id)).toEqual(["op_young"]);
   });
 
-  it("with the option off (no ports/ folder) the files are where they were, in the state folder, and nothing else is made", () => {
+  it("with no ports/ folder (only one After Effects served) the files are where they were, in the state folder, and nothing else is made", () => {
     const run = (dir: string, withNew: boolean) => {
       fs.mkdirSync(dir, { recursive: true });
       const t = new SessionTracker({

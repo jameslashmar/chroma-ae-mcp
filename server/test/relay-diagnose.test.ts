@@ -135,6 +135,7 @@ describe("decide: one case per code, each message carries its fix", () => {
     {
       code: "other_ae_holds_port",
       facts: {
+        next_free_port: false,
         health: chromaHealth(),
         processes: { interactive: [proc("2026", 18420), proc("2025", 9120)], engines: [] },
       },
@@ -179,6 +180,42 @@ describe("decide: one case per code, each message carries its fix", () => {
         "token_rejected",
       ].sort()
     );
+  });
+
+  describe("another After Effects beside the one that holds the base port", () => {
+    const two = { health: chromaHealth(), processes: { interactive: [proc("2026", 18420), proc("2025", 9120)], engines: [] } };
+    const liveOwner = (label: string, pid: number) => ({ present: true, instance: { pid, ae_label: label }, pid_alive: true, age_ms: 1000 });
+
+    it("option on and the other one serves on its own port: ok, and says where", () => {
+      const res = diag.decide(facts({ ...two, next_free_port: true, ports: [{ port: 7791, owner: liveOwner("2026", 4242) }] }));
+      expect(res.code).toBe("ok");
+      expect(res.ok).toBe(true);
+      expect(res.message).toMatch(/connected to After Effects 2025/);
+      expect(res.message).toMatch(/Also serving: After Effects 2026 on port 7791/);
+      expect(res.message).not.toMatch(/cannot serve/);
+      expect(res.facts_summary.join("\n")).toContain("ports/7791/owner.json: After Effects 2026, service pid 4242");
+    });
+
+    it("option on and the other one has no service yet: still ok, tells how it gets one", () => {
+      const res = diag.decide(facts({ ...two, next_free_port: true, ports: [] }));
+      expect(res.code).toBe("ok");
+      expect(res.message).toMatch(/1 more After Effects has no service of its own yet/);
+      expect(res.message).not.toMatch(/cannot serve|first to start/);
+    });
+
+    it("a ports/ owner whose service is gone does not count as serving", () => {
+      const gone = { present: true, instance: { pid: 1, ae_label: "2026" }, pid_alive: false, age_ms: 1000 };
+      const res = diag.decide(facts({ ...two, next_free_port: true, ports: [{ port: 7791, owner: gone }] }));
+      expect(res.message).not.toMatch(/Also serving/);
+      expect(res.message).toMatch(/no service of its own yet/);
+    });
+
+    it("option off (false): the old advice stays", () => {
+      const res = diag.decide(facts({ ...two, next_free_port: false }));
+      expect(res.code).toBe("other_ae_holds_port");
+      expect(res.message).toMatch(/also running and cannot serve MCP/);
+      expect(res.fix.join(" ")).toMatch(/first to start keeps the port/);
+    });
   });
 
   it("a render engine is not the user's After Effects", () => {
@@ -320,6 +357,24 @@ describe("gather with injected probes (no process is started, no socket opened)"
     expect(f.debug_mode).toEqual({ "11": false, "12": true, "13": true });
     expect(f.port_holder).toMatchObject({ pid: 555, name: "nginx" });
     expect(diag.decide(f).code).toBe("port_other_program");
+  });
+
+  it("gather: the option is on with no config file, off with false or with CHROMA_AE_MCP_PORT set, and ports/ owners are listed", async () => {
+    const dir = emptyHome();
+    const base = { dataDir: dir, port: 7790, quick: true, exec: noExec, httpGet: async () => ({ status: 404, text: "" }) };
+    const env = { APPDATA: dir, LOCALAPPDATA: dir, "CommonProgramFiles(x86)": dir, CommonProgramFiles: dir };
+    expect((await diag.gather({ ...base, env })).next_free_port).toBe(true);
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ next_free_port: false }));
+    expect((await diag.gather({ ...base, env })).next_free_port).toBe(false);
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ port: 7790 }));
+    expect((await diag.gather({ ...base, env })).next_free_port).toBe(true);
+    expect((await diag.gather({ ...base, env: { ...env, CHROMA_AE_MCP_PORT: "7790" } })).next_free_port).toBe(false);
+    fs.mkdirSync(path.join(dir, "ports", "7791"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "ports", "junk"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ports", "7791", "owner.json"), JSON.stringify({ instance: { pid: process.pid, ae_label: "2027" }, written_at: new Date().toISOString() }));
+    const f = await diag.gather({ ...base, env });
+    expect(f.ports).toHaveLength(1);
+    expect(f.ports[0]).toMatchObject({ port: 7791, owner: { present: true, pid_alive: true, instance: { ae_label: "2027" } } });
   });
 
   it("a probe that throws gives a degraded result, never an exception", async () => {

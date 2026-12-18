@@ -14,7 +14,7 @@ Windows only. On macOS After Effects has no `-m` switch to start a second copy, 
 ## Requirements
 
 - Windows.
-- Node 16 or later on your system Node. `fleet.cjs` has no dependencies.
+- Node 18 or newer on your system Node. `fleet.cjs` has no dependencies.
 - The Chroma AE MCP extension. `fleet.cjs` ships in it, next to `stdio-relay.cjs`, at `%APPDATA%\Adobe\CEP\extensions\london.chroma.aemcp\tools\fleet.cjs`.
 
 ## Start the fleet
@@ -126,7 +126,7 @@ A hidden After Effects showed no popups at all in tests (After Effects 26.3). Ev
 
 - `fleet.json` in the data folder (`%LOCALAPPDATA%\chroma-ae-mcp`) lists the ports, pids, states, whether each instance is rendering and whether it reads popups while the fleet runs, with the fleet's own pid, process start time and random id. It never holds the token. The fleet removes it on exit.
 - Each hidden After Effects keeps its own runtime files in `%LOCALAPPDATA%\chroma-ae-mcp\instances\<port>\`: `service.log`, `owner.json`, `quarantine.json`, session state and render job records.
-- An instance never takes another port: if the `next_free_port` option is on in `config.json`, it is ignored in an instance, which keeps retrying the port it was given. Instances are not siblings of your own After Effects either: the services of a person's After Effects (the base port and `ports\<port>\`) never look in `instances\`, and an instance looks in no other folder.
+- An instance never takes another port: taking the next free port (the default for an After Effects of your own, `"next_free_port": false` in `config.json` turns it off) does not apply in an instance, which keeps retrying the port it was given. Instances are not siblings of your own After Effects either: the services of a person's After Effects (the base port and `ports\<port>\`) never look in `instances\`, and an instance looks in no other folder.
 - The token, settings, saved skills and other user content stay shared.
 - Watching a folder for new assets (`ae_import_assets` with watch) is kept per instance. It is never written to the shared settings.
 - The segmentation runtime is shared. Install or remove it from your own After Effects, not from a fleet instance. See [SEGMENTATION.md](SEGMENTATION.md).

@@ -1107,7 +1107,7 @@
         closeSettings(false);
         confirmInPanel({
           title: "Make a new token?",
-          body: "Claude Code's chroma-ae entry is registered again automatically. Claude Desktop, Cursor and Codex use the relay and need nothing.",
+          body: "A Claude Code entry that holds the token (a direct one) is registered again automatically. Entries that go through the relay (Claude Code, Claude Desktop, Cursor, Codex) need nothing.",
           yes: "Make new token",
           focusBack: $settingsBtn
         }, regenerateToken);
@@ -1463,16 +1463,22 @@
     }
   }
 
-  // Claude Code holds the token itself, so a new token means registering again.
+  // A direct Claude Code entry holds the token itself, so a new token means registering again (as a direct
+  // entry: a single After Effects is never moved to the relay by a new token). An entry that goes through the
+  // relay holds no token and needs nothing.
   function reregisterClaudeCode() {
     if (!loadRegister()) return;
     var cc = register.status().filter(function (c) { return c.id === "claude-code"; })[0];
     if (!cc || !cc.registered) return;
+    if (cc.entry === "relay") {
+      logUi("ok", "Claude Code needs nothing: its chroma-ae entry goes through the relay, which reads the new token itself");
+      return;
+    }
     if (!common.isValidToken(sessionToken)) {
       logUi("err", "Claude Code was not registered again: the new token could not be read from " + paths.tokenPath + ". Copy the setup command instead.");
       return;
     }
-    register.setRegistered("claude-code", true, { port: boundPort, token: sessionToken }).then(
+    register.setRegistered("claude-code", true, { port: boundPort, token: sessionToken, direct: true }).then(
       function () {
         logUi("ok", "Claude Code registered again with the new token");
         renderRegister();
