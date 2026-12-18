@@ -41,6 +41,8 @@ export interface PictureCheck {
   reference_frame?: { time: number; method: string; verdict: PictureVerdictName };
   /** What measured the rest of the shot when method is user_draft. */
   elsewhere_method?: string;
+  /** The tools that fix what the check found (the occlusion check names ae_occluder_matte and ae_screen_foreground). */
+  fixes?: Array<{ tool: string; why: string }>;
   /** The slip check: what it was measured against, "ring" (the plate around the patch) or "track". */
   reference?: string;
   /** The slip check: every measured sample as [time, slip px]. */

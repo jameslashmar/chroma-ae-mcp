@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { OcclusionCollector, occlusionCheck, squareToQuad } from "../src/tools/ext/occlusion.js";
+
+// Synthetic frames only: a textured wall with a quad on it, a dark blob that comes in over its right edge, an insert painted in the quad.
+const W = 240;
+const H = 180;
+const QUAD: Array<[number, number]> = [[50, 40], [170, 40], [170, 140], [50, 140]];
+
+function texture(x: number, y: number): number {
+  return 110 + 40 * Math.sin(x * 0.21) * Math.cos(y * 0.17) + 25 * Math.sin((x + y) * 0.07);
+}
+
+interface Opts {
+  blobX?: number;
+  holdout?: boolean;
+  /** Per frame: replaces the picture inside the quad (a screen showing video). */
+  content?: (t: number, x: number, y: number) => number;
+  gain?: number;
+}
+
+function frame(t: number, o: Opts) {
+  const plate = { width: W, height: H, data: Buffer.alloc(W * H * 4) };
+  const comp = { width: W, height: H, data: Buffer.alloc(W * H * 4) };
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const k = (y * W + x) * 4;
+      const inQuad = x >= 50 && x < 170 && y >= 40 && y < 140;
+      let v = texture(x, y) * (o.gain ?? 1);
+      if (inQuad && o.content) v = o.content(t, x, y);
+      let rgb = [v, v * 0.9, v * 0.8];
+      const blob = o.blobX !== undefined && x >= o.blobX && x < o.blobX + 70 && y >= 70 && y < 110;
+      if (blob) rgb = [20, 20, 25];
+      plate.data.set([rgb[0], rgb[1], rgb[2], 255], k);
+      let c = rgb;
+      if (inQuad && !(blob && o.holdout)) c = [230, 40, 160];
+      comp.data.set([c[0], c[1], c[2], 255], k);
+    }
+  }
+  return { plate, composite: comp };
+}
+
+function run(times: number[], make: (i: number) => Opts) {
+  const col = new OcclusionCollector();
+  times.forEach((t, i) => {
+    const f = frame(t, make(i));
+    col.add({ time: t, plate: f.plate, composite: f.composite, quad: QUAD, comp: { width: W, height: H } });
+  });
+  return occlusionCheck(col.result());
+}
+
+const T = Array.from({ length: 12 }, (_, i) => i * 0.2);
+
+describe("occlusion check", () => {
+  it("fails a blob that crosses the quad's edge on several frames, and names the times", () => {
+    // Frames 3 to 8 have the blob at x 120..190, crossing the right edge (170).
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined }));
+    expect(c.verdict).toBe("fail");
+    expect(c.summary).toMatch(/0\.6/);
+    expect(c.worst_times?.length).toBeGreaterThan(0);
+    expect(c.fixes?.map((f) => f.tool)).toContain("ae_occluder_matte");
+  });
+  it("warns for a small share on one frame", () => {
+    const c = run(T, (i) => ({ blobX: i === 4 ? 160 : undefined }));
+    expect(["warn", "pass"]).toContain(c.verdict);
+    expect(c.verdict).not.toBe("fail");
+  });
+  it("passes a static scene", () => {
+    expect(run(T, () => ({})).verdict).toBe("pass");
+  });
+  it("passes a picture whose brightness changes over time", () => {
+    expect(run(T, (i) => ({ gain: 0.8 + 0.04 * i })).verdict).toBe("pass");
+  });
+  it("does not alarm for a screen whose whole picture changes: pass or not measured, never warn or fail", () => {
+    const c = run(T, (i) => ({ content: (_t, x, y) => 100 + 80 * Math.sin(x * 0.3 * (i + 1) + y * 0.11 * i) }));
+    expect(["pass", "not_verified"]).toContain(c.verdict);
+    if (c.verdict === "not_verified") expect(c.not_measurable).toBe(true);
+  });
+  it("passes when a holdout above the insert shows the blob again", () => {
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, holdout: true }));
+    expect(c.verdict).toBe("pass");
+    expect(c.summary).toMatch(/hold/);
+  });
+  it("is not verified with too few frames", () => {
+    const c = run(T.slice(0, 3), () => ({ blobX: 120 }));
+    expect(c.verdict).toBe("not_verified");
+    expect(c.not_measurable).toBe(true);
+  });
+  it("maps the unit square onto the quad", () => {
+    const m = squareToQuad(QUAD) as number[];
+    expect(m[2]).toBeCloseTo(50);
+    expect(m[5]).toBeCloseTo(40);
+  });
+});

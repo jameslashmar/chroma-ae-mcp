@@ -313,6 +313,13 @@ export const FILL_GRAIN_HIGH_WARN = 1.8;
 export const FILL_GRAIN_HIGH_FAIL = 3;
 /** A ring grain under this (levels) is a plate with no grain to compare: the check is listed as not measurable. */
 export const FILL_GRAIN_MIN_RING_LEVELS = 1;
+/**
+ * Texture: the same ratio at a coarser scale (residual of the pixel against its 7 x 7 mean). Soft footage (an upscaled
+ * SD plate, a lawn) has almost no 3 x 3 grain but plenty of texture a few pixels wide, so a smooth fill reads as flat
+ * only at this scale. Same limits as the grain; the ring needs at least FILL_TEXTURE_MIN_RING_LEVELS of it.
+ */
+export const FILL_TEXTURE_RADIUS = 3;
+export const FILL_TEXTURE_MIN_RING_LEVELS = 1;
 /** Correlation of the before and after structure inside the hole at or above which the object is still there (fail) or mostly there (warn). */
 export const FILL_ORIGINAL_FAIL_CORR = 0.85;
 export const FILL_ORIGINAL_WARN_CORR = 0.6;
@@ -370,7 +377,7 @@ const invert = (a: Uint8Array): Uint8Array => {
 };
 
 /** `region` without the pixels whose 3 x 3 window leaves it (for a residual that stays inside the region). */
-const eroded = (region: Uint8Array, w: number, h: number): Uint8Array => minus(region, growSelection(invert(region), w, h, 1));
+const eroded = (region: Uint8Array, w: number, h: number, r = 1): Uint8Array => minus(region, growSelection(invert(region), w, h, r));
 
 /** RMS of the 3 x 3 residual (pixel minus its window's mean) over `region`, in levels; null under FILL_MIN_PIXELS pixels. */
 function grainOf(g: Float32Array, mean3: Float32Array, region: Uint8Array): number | null {
@@ -397,6 +404,10 @@ export interface FillMeasure {
   fill_grain: number | null;
   ring_grain: number | null;
   grain_ratio: number | null;
+  /** Local detail at the coarser scale (residual against the 7 x 7 mean, levels) of the fill and of the ring round it. */
+  fill_texture: number | null;
+  ring_texture: number | null;
+  texture_ratio: number | null;
   /** Correlation of the before and after structure inside the hole (-1..1); null when the original had no structure there. */
   original_correlation: number | null;
   changed_share: number;
@@ -461,6 +472,14 @@ export function measureFill(before: RgbaImage, after: RgbaImage, hole: Uint8Arra
   if (countOf(ringRegion) < FILL_MIN_PIXELS) ringRegion = ring;
   const fillGrain = grainOf(ga, mean3, fillRegion);
   const ringGrain = grainOf(ga, mean3, ringRegion);
+  const meanT = boxMean(ga, w, h, FILL_TEXTURE_RADIUS);
+  let fillRegionT = eroded(hole, w, h, FILL_TEXTURE_RADIUS);
+  if (countOf(fillRegionT) < FILL_MIN_PIXELS) fillRegionT = fillRegion;
+  let ringRegionT = eroded(ring, w, h, FILL_TEXTURE_RADIUS);
+  if (countOf(ringRegionT) < FILL_MIN_PIXELS) ringRegionT = ringRegion;
+  const fillTexture = grainOf(ga, meanT, fillRegionT);
+  const ringTexture = grainOf(ga, meanT, ringRegionT);
+  const textureRatio = fillTexture !== null && ringTexture !== null && ringTexture >= FILL_TEXTURE_MIN_RING_LEVELS ? fillTexture / ringTexture : null;
   const grainRatio = fillGrain !== null && ringGrain !== null && ringGrain >= FILL_GRAIN_MIN_RING_LEVELS ? fillGrain / ringGrain : null;
   // (c) How much of the original's structure is still in the hole: correlation of both stills' detail (pixel minus its 9 x 9 mean).
   const hb = boxMean(gb, w, h, 4);
@@ -506,12 +525,15 @@ export function measureFill(before: RgbaImage, after: RgbaImage, hole: Uint8Arra
     fill_grain: fillGrain === null ? null : r3(fillGrain),
     ring_grain: ringGrain === null ? null : r3(ringGrain),
     grain_ratio: grainRatio === null ? null : r3(grainRatio),
+    fill_texture: fillTexture === null ? null : r3(fillTexture),
+    ring_texture: ringTexture === null ? null : r3(ringTexture),
+    texture_ratio: textureRatio === null ? null : r3(textureRatio),
     original_correlation: corr === null ? null : r3(corr),
     changed_share: n > 0 ? r3(changed / n) : 0,
   };
 }
 
-/** The four checks of a measured fill, as picture checks. */
+/** The five checks of a measured fill (seam, colour, grain, texture, original_remains), as picture checks. */
 export function fillChecks(m: FillMeasure): PictureCheck[] {
   const checks: PictureCheck[] = [];
   const unmeasurable = (check: string, summary: string): PictureCheck => ({ check, verdict: "not_verified", summary, not_measurable: true });
@@ -529,13 +551,27 @@ export function fillChecks(m: FillMeasure): PictureCheck[] {
     const v = m.colour_diff_levels > FILL_COLOUR_FAIL_LEVELS ? "fail" : m.colour_diff_levels > FILL_COLOUR_WARN_LEVELS ? "warn" : "pass";
     checks.push({ check: "colour", verdict: v, summary: `The fill's mean colour is ${m.colour_diff_levels} levels from the ring round it (warn above ${FILL_COLOUR_WARN_LEVELS}, fail above ${FILL_COLOUR_FAIL_LEVELS}).` });
   }
-  // grain
+  // grain (the finest scale, 3 x 3)
   if (m.grain_ratio === null) {
-    checks.push(unmeasurable("grain", m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure grain."));
+    const fine = m.ring_grain !== null && m.ring_grain < FILL_GRAIN_MIN_RING_LEVELS;
+    checks.push(unmeasurable("grain", fine ? `The surroundings have almost no pixel-level grain (${m.ring_grain} levels) to compare the fill with${m.texture_ratio !== null ? "; the texture check compares the coarser detail" : ""}.` : "The fill or its ring is too small to measure grain."));
   } else {
     const g = m.grain_ratio;
     const v = g < FILL_GRAIN_LOW_FAIL || g > FILL_GRAIN_HIGH_FAIL ? "fail" : g < FILL_GRAIN_LOW_WARN || g > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
     checks.push({ check: "grain", verdict: v, summary: `The fill's grain is ${g} times the surroundings' (${m.fill_grain} against ${m.ring_grain} levels)${v === "pass" ? "" : g < 1 ? ": too flat for this plate" : ": busier than this plate"}.` });
+  }
+  // texture (the coarser scale, 7 x 7)
+  if (m.texture_ratio === null) {
+    checks.push(unmeasurable("texture", m.ring_texture !== null && m.ring_texture < FILL_TEXTURE_MIN_RING_LEVELS ? "The surroundings have no grain or texture to compare the fill with." : "The fill or its ring is too small to measure texture."));
+  } else {
+    const t = m.texture_ratio;
+    const v = t < FILL_GRAIN_LOW_FAIL || t > FILL_GRAIN_HIGH_FAIL ? "fail" : t < FILL_GRAIN_LOW_WARN || t > FILL_GRAIN_HIGH_WARN ? "warn" : "pass";
+    const what = t < 1 ? "smoother" : "busier";
+    checks.push({
+      check: "texture",
+      verdict: v,
+      summary: v === "pass" ? `The fill's local detail is ${t} times the surroundings' (${m.fill_texture} against ${m.ring_texture} levels).` : `The fill is ${what} than its surroundings (${m.fill_texture} vs ${m.ring_texture} levels of local detail, ratio ${t}).`,
+    });
   }
   // original remains
   if (m.changed_share < FILL_MIN_CHANGED_SHARE) {
@@ -548,6 +584,22 @@ export function fillChecks(m: FillMeasure): PictureCheck[] {
     checks.push({ check: "original_remains", verdict: v, summary: `The fill's detail matches the original object's by ${c} (fail at ${FILL_ORIGINAL_FAIL_CORR}, warn at ${FILL_ORIGINAL_WARN_CORR}); ${Math.round(m.changed_share * 100)}% of the hole changed${v === "pass" ? "" : ": the object is still mostly in place"}.` });
   }
   return checks;
+}
+
+/**
+ * The part of a fill's answer that says what was checked, built from the checks themselves: the ones that passed are
+ * named, the ones that could not be measured are named as not measured. Never claims a match a check did not make.
+ */
+export function fillPassedPhrase(checks: PictureCheck[]): string {
+  const label: Record<string, string> = { seam: "seam", colour: "colour", grain: "grain", texture: "texture", original_remains: "the original object's detail gone from the hole" };
+  const name = (c: PictureCheck): string => label[c.check] ?? c.check;
+  const list = (xs: string[]): string => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const passed = checks.filter((c) => c.verdict === "pass" && c.not_measurable !== true).map(name);
+  const skipped = checks.filter((c) => c.not_measurable === true).map((c) => c.check);
+  const parts: string[] = [];
+  parts.push(passed.length > 0 ? `these checks passed: ${list(passed)}` : "no check passed");
+  if (skipped.length > 0) parts.push(`not measured: ${list(skipped)}`);
+  return parts.join("; ");
 }
 
 /** The picture block of a measured fill. */
@@ -650,7 +702,7 @@ function measuredFill(result: Record<string, unknown>, before: PNG, file: string
   const head = `Photoshop's Content-Aware Fill (not Generative Fill) filled ${px} px of the still`;
   const report =
     picture.verdict === "pass"
-      ? `${head}; measured on the still: no visible seam, the fill's colour and grain match the surroundings and the original object's detail is gone from the hole. Look at the proof image before calling the removal done.`
+      ? `${head}; measured on the still, ${fillPassedPhrase(picture.checks)}. Look at the proof image before calling the removal done.`
       : picture.verdict === "warn"
         ? `${head}; the measurement found a warning: ${first ? first.summary : "see picture.checks"} Look at the proof image.`
         : `${head}, but the measurement did not pass: ${first ? first.summary : "see picture.checks"} The original is kept at ${backup}; do not report the removal as done.`;

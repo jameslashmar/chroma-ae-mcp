@@ -2217,7 +2217,7 @@ function probeIndexes(n: number, probes: number): Set<number> {
   return out;
 }
 
-async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
+async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext, extras?: PatchCheckExtras) {
   const toolName = "ae_patch_check";
   const label = `ae_patch_check(${args.comp_id})`;
   const framesDir = defaultFramesDir();
@@ -2386,6 +2386,8 @@ async function patchCheckHandler(args: AePatchCheckArgs, ctx: ToolContext) {
               notes.push(`The probe frame next to ${time}s could not be rendered: ${errMessage(err)}`);
             }
           }
+          // The occlusion check of a screen insert reuses this pair of renders: the comp as it is and the copy with the insert off.
+          extras?.onPair?.({ time: pair.time, composite: orig, plate, comp });
           const metrics = analyseFrame({ time: pair.time, composite: orig, plate, neighbour, polyComp: poly, comp, opts: fopts, featherPx: feathers[ti] });
           await yieldLoop();
           frames.push(metrics);
@@ -3047,6 +3049,11 @@ async function regionStatsHandler(args: AeRegionStatsArgs, ctx: ToolContext) {
 
 // ---------- patch check as a function, and its verdict for the picture ----------
 
+/** For callers that use the renders the patch check makes anyway (ae_screen_replace's occlusion check): called for every rendered pair. Not part of the tool's arguments. */
+export interface PatchCheckExtras {
+  onPair?: (p: { time: number; composite: RgbaImage; plate: RgbaImage; comp: { width: number; height: number } }) => void;
+}
+
 /** What runPatchCheck takes: the arguments of ae_patch_check before defaults are applied. */
 export type AePatchCheckInput = z.input<typeof AePatchCheckSchema>;
 
@@ -3059,8 +3066,8 @@ export type AePatchCheckInput = z.input<typeof AePatchCheckSchema>;
  * has finished and released the queue, never from inside it. Returns exactly what ae_patch_check
  * returns: give it to pictureVerdict().
  */
-export async function runPatchCheck(args: AePatchCheckInput, ctx: ToolContext) {
-  return patchCheckHandler(AePatchCheckSchema.parse(args), ctx);
+export async function runPatchCheck(args: AePatchCheckInput, ctx: ToolContext, extras?: PatchCheckExtras) {
+  return patchCheckHandler(AePatchCheckSchema.parse(args), ctx, extras);
 }
 
 /**

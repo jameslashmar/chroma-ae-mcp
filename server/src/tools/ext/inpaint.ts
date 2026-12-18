@@ -52,7 +52,7 @@ import { relativeTo, frameAt, type Mat3, type PlanarTrack } from "./planar-math.
 import { createRenderBudget, platesFolderFor, PlanarError, RegionSchema, resolveTrackSource, TrackSourceSchema, withIsolatedPlate, type Region } from "./planar.js";
 import { blit, createCanvas, drawLabel, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
 import { regionToPolygon, type Pt, type RegionSpec } from "./region-math.js";
-import { FILL_MIN_CHANGED_SHARE, fillChecks, measureFill } from "./photoshop.js";
+import { FILL_MIN_CHANGED_SHARE, fillChecks, fillPassedPhrase, measureFill } from "./photoshop.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
@@ -750,6 +750,8 @@ const VERDICT_RANK: Record<PictureVerdictName, number> = { pass: 0, warn: 1, not
 
 /** A check no worse than `worst`, with the reason added to its summary when it was lowered. */
 function cappedAt(check: PictureCheck, worst: PictureVerdictName, reason: string): PictureCheck {
+  // A check that could not be measured stays as it is: lowering it to "warn" would show a warning the verdict never counts.
+  if (check.not_measurable === true) return check;
   if (VERDICT_RANK[check.verdict] <= VERDICT_RANK[worst]) return check;
   return { ...check, verdict: worst, summary: `${check.summary} ${reason}` };
 }
@@ -773,7 +775,7 @@ export function measureInpaintFill(res: Pick<FillResult, "refCrop" | "fillCrop" 
     }
     const m = measureFill(res.refCrop, res.fillCrop, hole);
     return fillChecks(m).map((c) => {
-      if (c.check === "grain") return cappedAt(c, INPAINT_GRAIN_WORST, "(Shown as a warning, not a failure: this tool's fills are smoother than the plate by design, and the limit is not tuned for them yet.)");
+      if (c.check === "grain" || c.check === "texture") return cappedAt(c, INPAINT_GRAIN_WORST, "(Shown as a warning, not a failure: this tool's fills are smoother than the plate by design, and the limit is not tuned for them yet.)");
       if (c.check === "original_remains" && unfilled === 0 && m.changed_share < FILL_MIN_CHANGED_SHARE) {
         return cappedAt(c, INPAINT_UNCHANGED_WORST, "(Every pixel of the hole was filled by this tool, so this is a fill that looks like what was there, not a hole left alone; look at the preview.)");
       }
@@ -801,16 +803,17 @@ export function inpaintPicture(lowConfidenceShare: number, previewPath: string |
 }
 
 /** The finished result through withPicture, with the preview as an image when it is small enough. */
-function withInpaintPicture(result: Record<string, unknown>, built: { report: Record<string, unknown>; fillChecks?: PictureCheck[] }): Record<string, unknown> {
+export function withInpaintPicture(result: Record<string, unknown>, built: { report: Record<string, unknown>; fillChecks?: PictureCheck[] }): Record<string, unknown> {
   const filled = built.report.filled as { temporal_low_confidence_share?: number } | undefined;
   const preview = typeof built.report.preview_path === "string" ? built.report.preview_path : null;
   const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview, built.fillChecks ?? []);
   const worst = (v: PictureVerdictName) => picture.checks.find((x) => x.verdict === v && x.not_measurable !== true);
   const c = worst("fail") ?? worst("warn") ?? worst("not_verified") ?? picture.checks[0];
+  const others = picture.checks.filter((x) => x !== c && (x.verdict === "warn" || x.verdict === "fail") && x.not_measurable !== true);
   const report =
     picture.verdict === "pass"
-      ? "The clean plate was made in Node (not Generative Fill) and imported; the fill's seam, colour and grain match its surroundings and the share of the fill with low confidence is within the limit. That does not show it looks right: look at the preview before calling the removal done."
-      : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.check}: ${c.summary} Do not report the removal as done without looking at the preview.`;
+      ? `The clean plate was made in Node (not Generative Fill) and imported; ${fillPassedPhrase(picture.checks)}. That does not show it looks right: look at the preview before calling the removal done.`
+      : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.check}: ${c.summary}${others.map((x) => ` Also ${x.check}: ${x.summary}`).join("")} For the rest, ${fillPassedPhrase(picture.checks)}. Do not report the removal as done without looking at the preview.`;
   const out = withPicture(result, picture, report);
   const part = proofImagePart(picture.proof_path);
   return attachImages(out, part ? [part] : []);

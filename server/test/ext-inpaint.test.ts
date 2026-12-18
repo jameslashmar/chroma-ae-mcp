@@ -41,6 +41,7 @@ import {
   INPAINT_GRAIN_WORST,
   INPAINT_UNCHANGED_WORST,
   inpaintTools,
+  withInpaintPicture,
   measureInpaintFill,
   planPlacement,
   planSamples,
@@ -887,11 +888,13 @@ describe("ae_inpaint_plate against a fake bridge", () => {
     expect(out.fill.notes.join(" ")).toMatch(/locked off/);
     // The picture: the low-confidence share is a check, the keys come first, the preview goes out as an image, nothing says generative.
     expect(out.ok).toBe(true);
-    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["low_confidence", "seam", "colour", "grain", "original_remains"]);
+    expect(out.picture.checks.map((c: any) => c.check)).toEqual(["low_confidence", "seam", "colour", "grain", "texture", "original_remains"]);
     expect(out.picture.verdict).toBe("pass");
     expect(out.picture.proof_path).toBe(out.fill.preview_path);
     expect(Object.keys(out).slice(0, 5)).toEqual(["ok", "outcome", "applied", "picture", "report_to_user"]);
     expect(out.report_to_user).toMatch(/not Generative Fill/);
+    expect(out.report_to_user).toMatch(/these checks passed: low_confidence, seam, colour, grain, texture/);
+    expect(out.report_to_user).not.toMatch(/match/);
     expect(out.fill.notes.join(" ")).not.toMatch(/low confidence/);
     expect(takeImages(out).length).toBeLessThanOrEqual(1);
     // The still: in 'Chroma/MCP/<project> plates/', named after the plate and frame, with the hole filled.
@@ -1369,8 +1372,8 @@ describe("the fill measured against its surroundings (a spatial fill has no temp
   it("a seamless fill of the plate's own kind passes every check, original_remains included", () => {
     const after = plate(2);
     const checks = measureInpaintFill({ refCrop: before, fillCrop: after, classes: classes() });
-    expect(checks.map((c) => c.check)).toEqual(["seam", "colour", "grain", "original_remains"]);
-    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "pass", original_remains: "pass" });
+    expect(checks.map((c) => c.check)).toEqual(["seam", "colour", "grain", "texture", "original_remains"]);
+    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "pass", texture: "pass", original_remains: "pass" });
     expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
   });
 
@@ -1381,7 +1384,7 @@ describe("the fill measured against its surroundings (a spatial fill has no temp
     expect(grain.verdict).toBe("warn");
     expect(grain.summary).toMatch(/too flat for this plate/);
     expect(grain.summary).toMatch(/smoother than the plate by design/);
-    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "warn", original_remains: "pass" });
+    expect(verdicts(checks)).toEqual({ seam: "pass", colour: "pass", grain: "warn", texture: "warn", original_remains: "pass" });
     const pic = inpaintPicture(0, null, checks);
     expect(pic.verdict).toBe("warn");
     expect(pic.checks[0]).toMatchObject({ check: "low_confidence", verdict: "pass" });
@@ -1427,5 +1430,94 @@ describe("the fill measured against its surroundings (a spatial fill has no temp
     const checks = measureInpaintFill({ refCrop: before, fillCrop: { width: 3, height: 3, data: new Uint8Array(36) }, classes: classes() });
     expect(checks).toEqual([expect.objectContaining({ check: "fill_measure", verdict: "not_verified", not_measurable: true })]);
     expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
+  });
+});
+
+describe("texture: a fill smoother than its surroundings is reported, and the sentence says only what was checked", () => {
+  const N = 140;
+  const HOLE = { x0: 50, y0: 50, x1: 90, y1: 90 };
+  const hash = (x: number, y: number, s: number): number => {
+    let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177;
+    return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000 - 0.5;
+  };
+  /** Soft texture: value noise on a 4 px grid, bilinear, so almost no 3 x 3 grain but detail a few pixels wide (an upscaled plate). */
+  const soft = (x: number, y: number, s: number, amp = 14): number => {
+    const gx = Math.floor(x / 4);
+    const gy = Math.floor(y / 4);
+    const fx = (x % 4) / 4;
+    const fy = (y % 4) / 4;
+    const a = hash(gx, gy, s) * (1 - fx) + hash(gx + 1, gy, s) * fx;
+    const b = hash(gx, gy + 1, s) * (1 - fx) + hash(gx + 1, gy + 1, s) * fx;
+    return 110 + amp * (a * (1 - fy) + b * fy);
+  };
+  const inHole = (x: number, y: number) => x >= HOLE.x0 && x < HOLE.x1 && y >= HOLE.y0 && y < HOLE.y1;
+  const img = (fn: (x: number, y: number) => number): RgbaImage => {
+    const data = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const v = Math.max(0, Math.min(255, Math.round(fn(x, y))));
+        data.set([v, v, v, 255], (y * N + x) * 4);
+      }
+    }
+    return { width: N, height: N, data };
+  };
+  const classes = (): Uint8Array => {
+    const c = new Uint8Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (inHole(x, y)) c[y * N + x] = CLS.SPATIAL;
+    return c;
+  };
+  // Before: the textured plate with a dark box where the object was.
+  const before = img((x, y) => (inHole(x, y) ? 50 + 40 * ((x >> 1) & 1) : soft(x, y, 1)));
+  const checksFor = (hole: (x: number, y: number) => number) => measureInpaintFill({ refCrop: before, fillCrop: img((x, y) => (inHole(x, y) ? hole(x, y) : soft(x, y, 1))), classes: classes() });
+  const by = (checks: ReturnType<typeof measureInpaintFill>, name: string) => checks.find((c) => c.check === name)!;
+
+  it("a smooth hole in a textured ring is a texture warning: smoother, with both numbers", () => {
+    const checks = checksFor(() => 110);
+    const t = by(checks, "texture");
+    expect(t.verdict).toBe("warn");
+    expect(t.summary).toMatch(/The fill is smoother than its surroundings \(\d+(\.\d+)? vs \d+(\.\d+)? levels/);
+    expect(inpaintPicture(0, null, checks).verdict).toBe("warn");
+  });
+
+  it("the plate's soft texture is not read as 'no texture': the ring has detail at the coarser scale", () => {
+    const checks = checksFor(() => 110);
+    expect(by(checks, "texture").not_measurable).toBeUndefined();
+    expect(by(checks, "texture").summary).not.toMatch(/no grain or texture/);
+  });
+
+  it("a hole with the same texture passes the texture check", () => {
+    const checks = checksFor((x, y) => soft(x, y, 7));
+    expect(by(checks, "texture").verdict).toBe("pass");
+    expect(by(checks, "original_remains").verdict).toBe("pass");
+  });
+
+  it("a flat ring with a flat hole stays 'no texture to compare', not a warning, and does not change the verdict", () => {
+    const flatBefore = img((x, y) => (inHole(x, y) ? 50 + 40 * ((x >> 1) & 1) : 110));
+    const checks = measureInpaintFill({ refCrop: flatBefore, fillCrop: img(() => 110), classes: classes() });
+    for (const n of ["grain", "texture"]) {
+      expect(by(checks, n).not_measurable).toBe(true);
+      expect(by(checks, n).verdict).toBe("not_verified");
+    }
+    expect(by(checks, "texture").summary).toMatch(/no grain or texture to compare/);
+    expect(inpaintPicture(0, null, checks).verdict).toBe("pass");
+  });
+
+  it("a smooth fill makes the answer a warning, and the sentence names the warning and never claims a match", () => {
+    const checks = checksFor(() => 110);
+    const out = withInpaintPicture({ ok: true }, { report: { filled: { temporal_low_confidence_share: 0 } }, fillChecks: checks }) as any;
+    expect(out.ok).toBe(true);
+    expect(out.picture.verdict).toBe("warn");
+    expect(out.report_to_user).toMatch(/smoother than its surroundings/);
+    expect(out.report_to_user).not.toMatch(/grain match|match its surroundings/);
+    expect(out.report_to_user).not.toMatch(/these checks passed:[^.;]*texture/);
+  });
+
+  it("when nothing could be measured the sentence says so and claims no match", () => {
+    const flatBefore = img((x, y) => (inHole(x, y) ? 50 + 40 * ((x >> 1) & 1) : 110));
+    const checks = measureInpaintFill({ refCrop: flatBefore, fillCrop: img(() => 110), classes: classes() });
+    const out = withInpaintPicture({ ok: true }, { report: { filled: { temporal_low_confidence_share: 0 } }, fillChecks: checks }) as any;
+    expect(out.report_to_user).toMatch(/not measured: grain and texture/);
+    expect(out.report_to_user).not.toMatch(/grain.{0,30}match|match its surroundings/);
   });
 });

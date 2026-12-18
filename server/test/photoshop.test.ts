@@ -530,7 +530,7 @@ describe("the fill is measured on the returned still", () => {
   it("a seamless fill that continues the wall passes every check", () => {
     const before = withObject();
     const v = verdicts(before, filled(wall));
-    expect(v).toEqual({ seam: "pass", colour: "pass", grain: "pass", original_remains: "pass" });
+    expect(v).toEqual({ seam: "pass", colour: "pass", grain: "pass", texture: "pass", original_remains: "pass" });
     expect(fillPicture(measureFill(before, filled(wall), hole01())).verdict).toBe("pass");
   });
 
@@ -631,7 +631,7 @@ describe("the fill is measured on the returned still", () => {
       const { res, dir } = await run(from(wall));
       expect(res).toMatchObject({ ok: true, fill_kind: "content_aware" });
       expect(res.picture.verdict).toBe("pass");
-      expect(res.picture.checks.map((c: any) => c.check)).toEqual(["seam", "colour", "grain", "original_remains"]);
+      expect(res.picture.checks.map((c: any) => c.check)).toEqual(["seam", "colour", "grain", "texture", "original_remains"]);
       expect(Object.keys(res).slice(0, 4)).toEqual(["ok", "picture", "report_to_user", "undo"]);
       expect(res.report_to_user).toMatch(/Content-Aware Fill \(not Generative Fill\)/);
       expect(JSON.stringify(res).replace(/not Generative Fill|no generative fill/gi, "")).not.toMatch(/generative/i);
