@@ -175,6 +175,15 @@ prompt only limits where instances are accepted. With several instances and no `
 labelled with its id and score) before a wrong one is taken. Each kept instance becomes its own layer
 (`<name> SEG <object> <id>`) or, with `layers: "combined"`, one union layer.
 
+**Direction.** SAM 3 finds the instances going forward through the range, and it only reports an instance from the
+frame its detector is sure of it (often not the first: on the test plate the ellipse was found on frame 14 of 24,
+where the detector's score first passed its 0.5 threshold; the model's hotstart delay only holds results back, it
+does not blank earlier frames). So each kept instance first found after the range's first frame is then tracked
+backward from that frame with the box tracker, as a box prompt's object is, and its matte covers the frames
+before it too. Where the tracker does not see it there, those frames stay empty, so `first_time` is where it
+really enters. This costs one extra tracking pass over the frames before the instance's first frame (one per
+distinct first frame) and loading the box model once, reported as `backward_s` in the result's `timing.helper`.
+
 **Tested with the real weights** (2026-12-17, RTX 3080 Ti, bf16, transformers 5.25.0, offline, through the
 helper's `serve` protocol as the server drives it). The clips were rendered for the test: a wooden table and a
 wall, with a shaded red ball, a white mug with a handle and a yellow banana, each moving a few pixels a frame,

@@ -2102,7 +2102,7 @@ def run_job(engine, job, emit, cancel, replay=None):
     }
     if replay is not None:
         timing.update(replay.timing)
-        timing["s_per_frame"] = round((replay.timing.get("detect_s", 0.0) + t_prop + t_write) / n, 4)
+        timing["s_per_frame"] = round((replay.timing.get("detect_s", 0.0) + replay.timing.get("backward_s", 0.0) + t_prop + t_write) / n, 4)
     run = {
         "helper": HELPER_VERSION,
         "model": model_name,
@@ -2356,10 +2356,99 @@ def make_instance_review(path, n_tiles, paths, candidates, store, mask_hw, W, H)
     return path
 
 
+def backward_plan(seeds):
+    """Which kept text instances need tracking backward, grouped by the frame they are tracked from. seeds: [(object id,
+    instance id, first detected frame, box)]. The text pass runs forward, so an instance first detected on frame s > 0 has
+    no mask before s: it is followed backward from s with a box prompt, like a box job's object. Returns [(frame, [(object
+    id, instance id, box)])], the earliest seed frame first; instances detected on frame 0 need nothing."""
+    groups = {}
+    for oid, iid, frame, box in seeds:
+        if frame > 0:
+            groups.setdefault(int(frame), []).append((oid, iid, box))
+    return [(f, sorted(groups[f], key=lambda t: t[0])) for f in sorted(groups)]
+
+
+def track_backward(engine, torch, plan, paths, W, H, device, dtype, revision, store, mask_hw, cancel, progress):
+    """Follows each planned instance from its first detected frame back to frame 0 with the box tracker (the model a box
+    job uses), and puts the frames where the tracker still sees it into store like the text pass's own. One pass per
+    seed frame, over the frames before it; the frames from the seed on stay the text pass's. Returns (seconds, tracker
+    load seconds, frames written)."""
+    import torch.nn.functional as F
+
+    n = len(paths)
+    total = sum(f for f, _ in plan)
+    t0 = time.perf_counter()
+    load_s, _ = engine.ensure(torch, SAM3_REPO, revision, device, dtype, "tracker")
+    model, proc = engine.model, engine.proc
+    dev = torch.device(device)
+    written = 0
+    done = 0
+    progress("backward", 0, total, force=True)
+    for seed, group in plan:
+        problem = sam3_device_problem(torch, device, dtype, "tracker", n * len(group) if n * len(group) <= SAM3_STATE_ON_CPU_ABOVE else 0)
+        if problem:
+            raise JobError(problem[0], problem[1])
+        state_dev = "cpu" if n * len(group) > SAM3_STATE_ON_CPU_ABOVE else device
+        ids = {oid: iid for oid, iid, _ in group}
+        lazy = LazyFrames(paths, proc.video_processor, dev, dtype)
+        session = None
+        try:
+            with torch.inference_mode():
+                session = proc.init_video_session(inference_device=dev, inference_state_device=state_dev, video_storage_device=dev, dtype=dtype)
+                session.processed_frames = lazy
+                session.video_height, session.video_width = H, W
+                # one object at a time: add_inputs overwrites obj_with_new_inputs, so add -> run
+                for oid, iid, box in group:
+                    if cancel.is_set():
+                        raise Cancelled()
+                    proc.add_inputs_to_inference_session(inference_session=session, frame_idx=seed, obj_ids=oid, **prompt_kwargs({"points": [], "labels": [], "box": box}, 1.0, 1.0))
+                    model(inference_session=session, frame_idx=seed)
+                it = model.propagate_in_video_iterator(session, start_frame_idx=seed, reverse=True)
+                while True:
+                    out = next(it, None)
+                    if out is None:
+                        break
+                    if cancel.is_set():
+                        raise Cancelled()
+                    f = int(out.frame_idx)
+                    if f >= seed:
+                        continue  # the seed frame itself is the text pass's
+                    pm = out.pred_masks.float()
+                    pm = pm.reshape(pm.shape[0], pm.shape[-2], pm.shape[-1])
+                    if [int(pm.shape[-2]), int(pm.shape[-1])] != list(mask_hw):
+                        pm = F.interpolate(pm[:, None], size=tuple(mask_hw), mode="bilinear", align_corners=False)[:, 0]
+                    sc = out.object_score_logits.float().reshape(-1)
+                    for j, oid in enumerate(int(i) for i in out.object_ids):
+                        iid = ids.get(oid)
+                        # where the tracker says the object is not there, or its mask is empty, the frame stays empty
+                        if iid is None or float(sc[j]) < 0 or not bool((pm[j] > 0).any()):
+                            continue
+                        store.setdefault(f, {})[iid] = pm[j].clamp(-16.0, 16.0).half().cpu()
+                        written += 1
+                    done += 1
+                    progress("backward", done, total)
+        finally:
+            lazy.close()
+            try:
+                if session is not None:
+                    session.processed_frames = None
+            except Exception:
+                pass
+            del session
+            gc.collect()
+            if device == "cuda":
+                torch.cuda.empty_cache()
+    progress("backward", total, total, force=True)
+    return time.perf_counter() - t0, load_s, written
+
+
 def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
     """A text job: Sam3VideoModel finds every instance of each phrase over the whole clip (detector and tracker, frame by
-    frame, forward); the instances are kept as the objects' select and region say; the kept ones' masks are then written
-    through run_job like a box job's (one matte per instance, files <object>_<instance id>)."""
+    frame, forward); the instances are kept as the objects' select and region say. The text pass only knows an instance
+    from the frame the detector first found it on (often not frame 0: the detector must be sure of it), so each kept
+    instance first found after frame 0 is then followed backward from that frame with the box tracker, as a box job's
+    object is, and where the tracker loses it the frames stay empty. The kept ones' masks are then written through
+    run_job like a box job's (one matte per instance, files <object>_<instance id>)."""
     import numpy as np
     import torch
 
@@ -2544,6 +2633,25 @@ def run_text_job(engine, job, spec, paths, emit, cancel, t_start):
             res["review_note"] = review_note
         res.update(replay.result_fields())
         return res
+    # The text pass ran forward: an instance first found on frame s > 0 has no mask before s. Follow it backward from s.
+    seeds = [(o["id"], iid, o["prompts"][0]["frame"], o["prompts"][0]["box"]) for o, iid in zip(out_objs, kept_ids)]
+    plan = backward_plan(seeds)
+    if plan:
+        model = proc = None
+        back_s, back_load_s, back_frames = track_backward(engine, torch, plan, paths, W, H, device, dtype, load_revision(SAM3_REPO, spec["revision"]), store, mask_hw, cancel, progress)
+        timing["backward_s"] = round(back_s, 2)
+        timing["backward_load_s"] = round(back_load_s, 2)
+        timing["backward_frames"] = back_frames
+        # the instances list says where each kept instance is now: its detected frames and the ones tracked back to it
+        # (box_first stays the box it was found with)
+        for v in views:
+            if v["kept"]:
+                fr = sorted(f for f, per in store.items() if v["instance"] in per)
+                if fr:
+                    v["first"], v["last"], v["frames"], v["ranges"] = fr[0], fr[-1], len(fr), _ranges_of(fr)
+        if cuda:
+            vram_peak = max(vram_peak or 0.0, round(torch.cuda.max_memory_allocated() / 2.0**30, 2))
+            replay.vram_peak = vram_peak
     dj = dict(job)
     dj["objects"] = out_objs
     dj["model"] = SAM3_NAME

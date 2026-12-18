@@ -298,4 +298,84 @@ rc = cs.cmd_fetch(types.SimpleNamespace(model="sam3", revision=None, source="met
 check(rc == 1 and sent[-1]["error"] == "sam3_revision_unset", "fetch sam3 with no revision is refused")
 check("hf auth login" in cs.HF_LOGIN_MESSAGE and "https://huggingface.co/facebook/sam3" in cs.HF_ACCESS_MESSAGE and "by hand" in cs.HF_ACCESS_MESSAGE, "the refusal texts say what to do")
 
+# ---- a text job follows an instance first found after frame 0 backward from there (the text pass runs forward)
+plan = cs.backward_plan([(101, 0, 0, [1, 1, 5, 5]), (102, 1, 8, [10, 10, 40, 40]), (103, 2, 8, [50, 10, 80, 40]), (104, 3, 5, [0, 0, 9, 9])])
+check([f for f, _ in plan] == [5, 8], "instances first found on frame 0 need nothing; the others are grouped by their first frame, earliest first")
+check(plan[1][1] == [(102, 1, [10, 10, 40, 40]), (103, 2, [50, 10, 80, 40])], "a group lists its instances by object id with their boxes")
+check(cs.backward_plan([(1, 0, 0, [0, 0, 1, 1])]) == [] and cs.backward_plan([]) == [], "no late instance: no backward pass")
+if torch is not None:
+    import threading
+
+    h = w = 12
+    seen_by = {5: range(2, 5), 8: range(3, 8)}  # the frames each seed frame's object is really on, before the seed
+    log = {"ensure": [], "inputs": [], "sessions": 0, "iter": []}
+
+    class FakeProc(object):
+        video_processor = None
+
+        def init_video_session(self, **kw):
+            log["sessions"] += 1
+            return types.SimpleNamespace(processed_frames=None, seeds=[])
+
+        def add_inputs_to_inference_session(self, inference_session, frame_idx, obj_ids, input_boxes=None, **kw):
+            log["inputs"].append((frame_idx, obj_ids, input_boxes))
+            inference_session.seeds.append((frame_idx, obj_ids))
+
+    class FakeTracker(object):
+        def __call__(self, inference_session, frame_idx):
+            return None
+
+        def propagate_in_video_iterator(self, session, start_frame_idx=0, reverse=False, **kw):
+            log["iter"].append((start_frame_idx, reverse))
+            ids = [o for _, o in session.seeds]
+            for f in range(start_frame_idx, -1, -1) if reverse else range(start_frame_idx, 20):
+                masks = torch.full((len(ids), 1, h, w), -9.0)
+                scores = torch.full((len(ids),), -8.0)
+                for k, oid in enumerate(ids):
+                    # the object is on its frames and on the seed frame; empty-but-"present" on frame 0 of the 8-group
+                    # (a score above 0 with nothing in the mask: the frame must stay empty)
+                    on = f == start_frame_idx or f in seen_by[start_frame_idx]
+                    if on:
+                        masks[k, 0, 2:6, 3:7] = 9.0
+                        scores[k] = 5.0
+                    elif f == 0 and start_frame_idx == 8:
+                        scores[k] = 5.0
+                yield types.SimpleNamespace(frame_idx=f, object_ids=ids, pred_masks=masks, object_score_logits=scores)
+
+    class FakeEngine(object):
+        def __init__(self):
+            self.model, self.proc = FakeTracker(), FakeProc()
+
+        def ensure(self, torch_, repo, revision, device, dtype, family="sam2"):
+            log["ensure"].append((repo, revision, device, family))
+            return 0.25, False
+
+    saved_classes = cs.sam3_classes
+    cs.sam3_classes = lambda: (True, None)
+    try:
+        store = {8: {1: "from the text pass"}}
+        events = []
+        secs, load_s, got = cs.track_backward(
+            FakeEngine(), torch, cs.backward_plan([(102, 1, 8, [10, 10, 40, 40]), (103, 2, 8, [50, 10, 80, 40]), (104, 3, 5, [0, 0, 9, 9])]),
+            ["f%d.png" % i for i in range(20)], 64, 48, "cpu", torch.float32, "rev", store, [h, w], threading.Event(), lambda *a, **kw: events.append(a),
+        )
+        check(log["ensure"] == [(cs.SAM3_REPO, "rev", "cpu", "tracker")] and load_s == 0.25, "the box tracker is loaded once, not the text model")
+        check(log["sessions"] == 2 and log["iter"] == [(5, True), (8, True)], "one backward pass per seed frame, from the seed, in reverse")
+        check(log["inputs"] == [(5, 104, [[[0.0, 0.0, 9.0, 9.0]]]), (8, 102, [[[10.0, 10.0, 40.0, 40.0]]]), (8, 103, [[[50.0, 10.0, 80.0, 40.0]]])], "each instance is prompted with its first frame's box on that frame")
+        check(sorted(f for f in store if f != 8 and 1 in store[f]) == [3, 4, 5, 6, 7], "instance 1 has masks on the frames the tracker sees it before frame 8, none on 0-2")
+        check(sorted(f for f in store if 3 in store[f]) == [2, 3, 4], "instance 3 (seed 5) has masks on frames 2-4")
+        check(store[8] == {1: "from the text pass"} and 2 in store[3], "the seed frame itself stays the text pass's")
+        check(0 not in store and 1 not in store, "a frame where the score says present but the mask is empty stays empty (frame 0 of the 8-group)")
+        check(got == 5 * 2 + 3 and store[4][1].dtype == torch.float16 and tuple(store[4][1].shape) == (h, w), "frames written: both instances of the 8-group (5 each) and the one of the 5-group (3); fp16 at the mask size")
+        check(events[-1] == ("backward", 13, 13), "the progress ends at the frames before the seeds, counted once per pass")
+        cancel = threading.Event()
+        cancel.set()
+        try:
+            cs.track_backward(FakeEngine(), torch, cs.backward_plan([(1, 0, 8, [1, 1, 3, 3])]), ["f%d.png" % i for i in range(20)], 64, 48, "cpu", torch.float32, "rev", {}, [h, w], cancel, lambda *a, **kw: None)
+            check(False, "a cancelled job stops the backward pass")
+        except cs.Cancelled:
+            check(True, "a cancelled job stops the backward pass")
+    finally:
+        cs.sam3_classes = saved_classes
+
 print(json.dumps({"checks": checks}))

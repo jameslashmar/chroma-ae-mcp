@@ -100,7 +100,7 @@ const SelectSchema = z
 
 const PromptSchema = z.object({
   name: z.string().min(1).max(40).describe("The object's name: its layer is '<name> SEG <this>'. Unique in the call."),
-  text: z.string().min(1).max(120).optional().describe("SAM 3 only: a short noun phrase for a thing that has a name (\"the hand\", \"phone screen\"). SAM 3 finds every instance of it in the shot and tracks each: one matte per instance you keep. Instead of a box or clicks (a `box` here only limits where instances are accepted: those whose centre is inside it at `time`)."),
+  text: z.string().min(1).max(120).optional().describe("SAM 3 only: a short noun phrase for a thing that has a name (\"the hand\", \"phone screen\"). SAM 3 finds every instance of it in the shot and tracks each, forwards and backwards from the frame it is first found on: one matte per instance you keep. Instead of a box or clicks (a `box` here only limits where instances are accepted: those whose centre is inside it at `time`)."),
   select: SelectSchema.optional(),
   min_score: z.number().min(0).max(1).optional().describe("text: drop instances scored below this (0 to 1)."),
   time: z.number().min(0).optional().describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen. Needed unless this is a text prompt."),
