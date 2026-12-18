@@ -3217,6 +3217,7 @@ describe("ae_screen_replace: the picture after the write", () => {
     const wr = ae.calls.find((c) => c.fn === "screenrepApply")!.args;
     expect(wr.trim_to_keys).toBe(true);
     expect(out.coverage).toMatchObject({ insert: [0, 0.6], plate_layer: [0, 1], track_covers: [0, 0.6], comp_duration: 1, covers_all: false });
+    expect(out.expansion_pct).toBe(1);
     expect(out.coverage.sentence).toBe("The insert covers 0 to 0.6 s of the plate layer's 0 to 1 s: the track does not reach 0.6 to 1 s, so the old screen shows there and is not replaced.");
     const c = out.picture.checks.find((x: Out) => x.check === "coverage");
     expect(c).toMatchObject({ verdict: "warn", summary: out.coverage.sentence });

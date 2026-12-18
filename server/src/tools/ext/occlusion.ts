@@ -22,7 +22,7 @@
  *   5. The composite gets its own clean look the same way (per-cell median over the judged frames, after the same gain and
  *      offset fit). In a blob, the plate's change from its clean look is set against the composite's change from its own: a
  *      cell is covered when the plate changed there and the composite did not follow (the share of the plate's change that
- *      shows in the composite, over a 3x3 neighbourhood, is under OCCLUSION_CARRY) and the composite is not the plate
+ *      shows in the composite, over a 5x5 neighbourhood (radius OCCLUSION_CARRY_RADIUS), is under OCCLUSION_CARRY) and the composite is not the plate
  *      itself there. An insert always differs from the plate, so a plate change that crosses the quad is not covered just
  *      for that: with a glare layer that puts the plate's highlights back over the insert (reflections) the composite
  *      carries the change, and with a holdout above the insert it shows the plate.
@@ -512,7 +512,7 @@ export class OcclusionCollector {
         present++;
         sumNum += cp[k];
         sumDen += pp[k];
-        // The share of the plate's change that the composite shows, over the blob cells of the 3x3 neighbourhood.
+        // The share of the plate's change that the composite shows, over the blob cells of the 5x5 neighbourhood (radius OCCLUSION_CARRY_RADIUS).
         const ki = k % NX;
         const kj = (k - ki) / NX;
         let num = 0;
@@ -644,7 +644,7 @@ const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 
 /** The tools the check names when it fails or warns. */
 export const OCCLUSION_FIXES = [
-  { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert (pass the insert, the plate, the same track and region = the insert's four corners; when it has written the holdout it judges the insert again and returns `picture`), built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
+  { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert (pass the insert, the plate, the same track, region = the insert's four corners and the same expansion_pct; when it has written the holdout it judges the insert again and returns `picture`), built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
   { tool: "ae_screen_foreground", why: "a hand or object over a green or blue screen: a measured key limited to the insert keeps it over the new picture" },
 ];
 
@@ -718,7 +718,7 @@ export function occlusionCheck(res: OcclusionResult): PictureCheck {
   return {
     check,
     verdict,
-    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct(worst.covered)} of the quad at ${r2(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (insert, plate, the same track, region = the insert's four corners: it then judges the insert again and returns the new picture; a hand over a green or blue screen: ae_screen_foreground).`,
+    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct(worst.covered)} of the quad at ${r2(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (insert, plate, the same track, region = the insert's four corners and the same expansion_pct: it then judges the insert again and returns the new picture; a hand over a green or blue screen: ae_screen_foreground).`,
     worst_times: times,
     samples: judged.map((f) => [r2(f.time), r4(f.covered)] as [number, number]),
     fixes: OCCLUSION_FIXES,

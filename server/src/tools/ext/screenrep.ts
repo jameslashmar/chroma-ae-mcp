@@ -3358,7 +3358,7 @@ export function screenReport(picture: PictureBlock, checkpoint?: unknown): strin
   const covText = cov ? ` ${first(cov.summary)}.` : "";
   // Something stands in front of the surface: the way out, and how it is judged again.
   const occ = picture.checks.find((c) => c.check === "occlusion" && (c.verdict === "fail" || c.verdict === "warn"));
-  const occText = occ ? " To hold it out: ae_occluder_matte with this insert, the plate, the same track and region = the insert's four corners; it judges the insert again when it is done and returns `picture` (rejudge)." : "";
+  const occText = occ ? " To hold it out: ae_occluder_matte with this insert, the plate, the same track, region = the insert's four corners and the same expansion_pct; it judges the insert again when it is done and returns `picture` (rejudge)." : "";
   if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r2(picture.range[0])}-${r2(picture.range[1])} s)` : ""}.${covText}`;
   if (picture.verdict === "warn") {
     const c = worstOf("warn");
@@ -4261,6 +4261,7 @@ async function screenReplace(ctx: ToolContext, args: AeScreenReplaceArgs, state:
     applied: true,
     comp_id: args.comp_id,
     ref_time: r4(refTime),
+    expansion_pct: args.expansion_pct,
     insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit, ...(fitResult ? { fit_result: fitResult } : {}) },
     ...(plan.shape ? { shape: plan.shape } : {}),
     aspect: { used: r3(prep.aspect), estimated: r3(prep.est.aspect), range: [r3(prep.est.range[0]), r3(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },

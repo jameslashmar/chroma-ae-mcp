@@ -24,9 +24,11 @@ interface Opts {
   /** Per frame: replaces the picture inside the quad (a screen showing video). */
   content?: (t: number, x: number, y: number) => number;
   gain?: number;
+  /** Per frame index: the insert is itself a moving picture (the comp inside the quad), instead of one flat colour. */
+  insert?: (i: number, x: number, y: number) => number;
 }
 
-function frame(t: number, o: Opts) {
+function frame(t: number, o: Opts, i = 0) {
   const plate = { width: W, height: H, data: Buffer.alloc(W * H * 4) };
   const comp = { width: W, height: H, data: Buffer.alloc(W * H * 4) };
   for (let y = 0; y < H; y++) {
@@ -41,7 +43,10 @@ function frame(t: number, o: Opts) {
       plate.data.set([rgb[0], rgb[1], rgb[2], 255], k);
       let c = rgb;
       if (inQuad) {
-        c = [150, 40, 150];
+        if (o.insert) {
+          const sv = o.insert(i, x, y);
+          c = [sv, sv * 0.8 + 20, 255 - sv];
+        } else c = [150, 40, 150];
         if (blob && o.holdout && (o.holdUntil === undefined || x < o.holdUntil)) c = rgb;
         else if (blob && o.carry) c = [0, 1, 2].map((q) => Math.max(0, Math.min(255, [150, 40, 150][q] + o.carry! * (rgb[q] - [v, v * 0.9, v * 0.8][q]))));
       }
@@ -55,7 +60,7 @@ function run(times: number[], make: (i: number) => Opts) {
   const dbg = process.env.DBG;
   const col = new OcclusionCollector();
   times.forEach((t, i) => {
-    const f = frame(t, make(i));
+    const f = frame(t, make(i), i);
     col.add({ time: t, plate: f.plate, composite: f.composite, quad: QUAD, comp: { width: W, height: H } });
   });
   const r = col.result();
@@ -66,6 +71,16 @@ function run(times: number[], make: (i: number) => Opts) {
 const T = Array.from({ length: 12 }, (_, i) => i * 0.2);
 
 describe("occlusion check", () => {
+  it("still fails when the insert is a panning picture", () => {
+    const pan = (i: number, x: number, y: number) => 128 + 90 * Math.sin((x + i * 9) * 0.12) * Math.cos(y * 0.09);
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, insert: pan }));
+    expect(c.verdict).toBe("fail");
+  });
+  it("still fails when the insert is noisy video", () => {
+    const noise = (i: number, x: number, y: number) => 128 + 100 * Math.sin(x * 0.37 * (i + 1) + y * 0.23 * (i + 2));
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, insert: noise }));
+    expect(c.verdict).toBe("fail");
+  });
   it("fails a blob that crosses the quad's edge on several frames, and names the times", () => {
     // Frames 3 to 8 have the blob at x 120..190, crossing the right edge (170).
     const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined }));
