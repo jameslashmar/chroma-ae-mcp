@@ -18,6 +18,8 @@ import { coverEdge, dilateMask, edgeMatte, erodeMask, gaussBlur, labOf, lightGai
 import { buildJsxCall } from "../../jsx.js";
 import { measureImportLut, type ImportLut } from "./import-lut.js";
 import { resolveSeg, SegReader, segCheck, segInBox, segToRef, type SegRead, type SegSource } from "./occluder-seg.js";
+import { insertPatchCheck } from "./screenrep.js";
+import { withPicture, type PictureBlock } from "../../picture-verdict.js";
 import { hAt, plateRun, plateTail, planFrameTimes, refTimeFor, regionPolygon, resolveTrack } from "./patchfit.js";
 import { RegionShapeSchema } from "./patchcheck.js";
 import { applyH, invertH, type Mat3, type PlanarTrack } from "./planar-math.js";
@@ -107,6 +109,11 @@ export const AeOccluderMatteSchema = z.object({
     .default(false)
     .describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
   name: z.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
+  rejudge: z
+    .boolean()
+    .default(true)
+    .describe("When the insert is a screen insert ae_screen_replace made (its name ends in ' INSERT') and region is its four corners: after the write, judge the insert's picture again with the holdout in place (the same picture check as ae_screen_replace: corners, leaks, slip, and whether something still stands in front of the surface that the insert covers) and return it as `picture` and `report_to_user`. This is how an occlusion fail of ae_screen_replace is closed: the answer says whether the holdout fixed it. It renders the insert's range again (a few minutes on a long one). Default true; false only to skip it."),
+  expansion_pct: z.number().min(0).max(10).default(1).describe("The overscan the insert was written with (ae_screen_replace's `expansion_pct`, default 1), used only by the re-judge: pass the same value as that call, so leaks are measured against the right edge."),
   replace_existing: z.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp that this tool made for this insert (its layers' comment says so). Without it, a comp that has one is refused before anything is rendered; a layer that only has one of those names (another tool's, the user's, a set made for another insert of the same name) is refused either way: pass another name. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
   max_renders: z.number().int().min(10).max(3000).default(800).describe("The most renders: each sampled frame once, then every frame of the range once. A range that needs more is refused before anything is rendered. Default 800."),
   max_seconds: z.number().min(10).max(MAX_SECONDS_CAP).default(1800).describe(`The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time: tell the user After Effects is busy for a long range). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 1800 (a 1080-line shot of about 200 frames takes 10-30 min), at most ${MAX_SECONDS_CAP}.`),
@@ -1160,7 +1167,7 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     if (!body.envelope) notes.push("The surface without reflections could not be fitted (too few of its pixels): no reflections layer was written.");
     else notes.push(`'${prep.name} REFLECTIONS' adds the glass's reflections over the insert (Add mode): the plate less the surface's darkest look, never below 0. ${info.comp.linear_blending ? "The project blends at gamma 1.0: the reflections add as light does." : "The project blends encoded values: exact where the new picture is as light as the old surface, a little weaker over a darker picture than glass would show them ('Blend colors using 1.0 gamma' makes them add as light does)."}`);
   }
-  return {
+  const final: Record<string, unknown> = {
     ok: true,
     tool: TOOL,
     name: prep.name,
@@ -1201,6 +1208,48 @@ async function occluder(ctx: ToolContext, args: AeOccluderMatteArgs): Promise<Re
     notes,
     ...tail,
   };
+  return await rejudgeInsert(ctx, args, { prep, info, final, expect });
+}
+
+/**
+ * The holdout is written: when the insert is a screen insert (ae_screen_replace's ' INSERT' layer) and the region is its four corners,
+ * judge its picture again, so the occlusion fail that sent the caller here is answered. The patch check runs after the write has released
+ * the queue, on the insert's own range, with the track and corners of this call. Other layers, other regions and rejudge false: the answer as it is.
+ */
+async function rejudgeInsert(
+  ctx: ToolContext,
+  args: AeOccluderMatteArgs,
+  o: { prep: Prep; info: { layer: { id: number; name: string; in_point: number; out_point: number }; comp: { fps: number } }; final: Record<string, unknown>; expect: ExpectGuard }
+): Promise<Record<string, unknown>> {
+  const { final } = o;
+  if (args.rejudge === false) return final;
+  if (!/ INSERT$/.test(o.info.layer.name)) return { ...final, rejudge: { done: false, why: "the insert layer's name does not end in ' INSERT': it is not a screen insert made by ae_screen_replace, so its picture is not judged again" } };
+  if (o.prep.polyRef.length !== 4) return { ...final, rejudge: { done: false, why: "region is not four corners: pass the insert's four corners (UL, UR, LR, LL) as region to have its picture judged again" } };
+  const frames = o.prep.track.frames.filter((f) => f.ok && f.H);
+  if (frames.length === 0) return { ...final, rejudge: { done: false, why: "the track has no solved frame to judge the insert on" } };
+  let block: PictureBlock;
+  try {
+    block = await insertPatchCheck(ctx, {
+      compId: args.comp_id,
+      expect: { project_path: o.expect.project_path, comp_id: o.expect.comp_id },
+      insertId: o.info.layer.id,
+      inOut: [o.info.layer.in_point, o.info.layer.out_point],
+      fps: o.info.comp.fps,
+      refTime: o.prep.refTime,
+      corners: o.prep.polyRef as Array<[number, number]>,
+      expansionPct: args.expansion_pct,
+      frames,
+      based: o.prep.track,
+    });
+  } catch (err) {
+    return { ...final, rejudge: { done: false, why: `the picture check could not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) } };
+  }
+  const occ = block.checks.find((c) => c.check === "occlusion");
+  const sentence =
+    block.verdict === "pass" || block.verdict === "warn"
+      ? `The holdout is in and I judged the insert again: ${occ ? occ.summary : "the picture check passed"} (picture ${block.verdict}).`
+      : `The holdout is in, but the insert still does not pass when judged again (picture ${block.verdict}): ${(block.checks.filter((c) => c.verdict === "fail" || c.verdict === "not_verified")[0] ?? occ)?.summary ?? "see picture"}`;
+  return withPicture({ ...final, rejudge: { done: true, expansion_pct: args.expansion_pct } }, block, sentence);
 }
 
 interface OccluderRead {
@@ -1280,6 +1329,7 @@ export const occluderTools: ToolDefinition<any>[] = [
       "With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). " +
       "A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. " +
       "Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS), ae_screen_replace's reflections layer on the insert and seg_layer's layers are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). " +
+      "Closing an occlusion fail of ae_screen_replace: when `insert` is ae_screen_replace's layer (its name ends in ' INSERT') and `region` is its four corners (pass the same `expansion_pct` as that call), the answer judges the insert again after the holdout is written (`rejudge`, on by default) and carries `picture` and `report_to_user` like ae_screen_replace's: pass or warn means the holdout fixed it. Another layer or another region: no re-judgement, as before. " +
       "Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeOccluderMatteSchema,

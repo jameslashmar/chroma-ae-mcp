@@ -28,7 +28,7 @@
  * Mask, Mocha AE or the 3D Camera Tracker (their results are read with
  * ae_track_read once the user has made them), and reading Mocha's project
  * data or the Warp Stabilizer solve. Points must lie on one plane, or the
- * pattern slides (parallax). Comps with non-square pixels are refused.
+ * pattern slides (parallax). When a direction stops before the end of the asked range (lost, a cut, the surface leaving the frame), the result says so at the top (report_to_user, covered_range, asked_range, ended_early), also when complete is true. Comps with non-square pixels are refused.
  *
  * Unmeasured on AE 26: the Tracker's property match names and whether
  * Feature Center is in layer space, Corner Pin point order (-0003 = Lower
@@ -113,7 +113,11 @@ export class PlanarError extends Error {
   }
 }
 
-const fail = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, message: (e as Error).message });
+/**
+ * A PlanarError as a tool result. A PlanarError is thrown before anything is written, so the result
+ * says `outcome: "not_applied"` (an idempotent resend runs again once the cause is fixed).
+ */
+export const fail = (e: unknown) => ({ ok: false as const, error: (e as PlanarError).code, outcome: "not_applied" as const, message: (e as Error).message });
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const r2 = (v: number): number => Math.round(v * 100) / 100;
@@ -1918,6 +1922,347 @@ export function trackSummary(track: PlanarTrack, maxFrames = 500): Record<string
   };
 }
 
+// ---------- the track gate (before a screen is written) ----------
+
+/**
+ * Limits of the track gate, FIRST VALUES TO BE TUNED ON REAL PLATES: nothing here was measured on footage
+ * yet. `warn` goes into the result's picture checks, `refuse` stops ae_screen_replace before it writes
+ * (unless the user accepts the weak track). The pixel limits are for a 1080-line comp and grow with the
+ * comp's height above that (they are not made smaller for a smaller comp: point noise does not shrink).
+ */
+export const TRACK_QUALITY_LIMITS = {
+  /** Share of the range's frames that are not ok. */
+  notOkShare: { warn: 0.03, refuse: 0.1 },
+  /** The longest stretch (seconds) of not-ok frames that AE interpolates across. */
+  interpolatedRunS: { warn: 0.2, refuse: 0.5 },
+  /** The worst expected_error_px of an ok frame, px at 1080 lines. */
+  expectedErrorPx: { warn: 2, refuse: 4 },
+  /** corner_jitter_px of the whole track (px, not scaled). */
+  cornerJitterPx: { warn: 1.5, refuse: 3 },
+  /** The worst jump of a corner against its neighbours (path_check), px at 1080 lines. No warn level. */
+  pathJumpPx: { refuse: 8 },
+} as const;
+
+export type TrackCheckName = "not_ok_share" | "longest_interpolated_run" | "worst_expected_error" | "corner_jitter" | "path_jump" | "ended_early" | "ended_at_cut";
+
+/** One check of the track: what was measured, against which limits, and where in time. */
+export interface TrackCheckRow {
+  check: TrackCheckName;
+  verdict: "pass" | "warn" | "refuse";
+  measured: number;
+  unit: "share" | "s" | "px";
+  /** Null where the check has no warn level. */
+  warn_limit: number | null;
+  refuse_limit: number;
+  /** Comp times (s) where it is worst, or the stretch it covers. */
+  from?: number;
+  to?: number;
+  summary: string;
+  /** ended_early and ended_at_cut only: what the track covers against what was asked, and how each direction ended. */
+  coverage?: TrackCoverage;
+}
+
+export interface TrackQuality {
+  /** The worst of the checks: refuse beats warn beats pass. */
+  verdict: "pass" | "warn" | "refuse";
+  checks: TrackCheckRow[];
+  frames: number;
+  frames_ok: number;
+}
+
+/** Frames inside `range` (seconds), half a frame of slack at both ends; all frames without a range. */
+function framesInRange(track: PlanarTrack, range?: { start: number; end: number }): PlanarFrame[] {
+  if (!range) return track.frames;
+  const half = 0.5 / (track.fps > 0 ? track.fps : 25);
+  return track.frames.filter((f) => f.time >= range.start - half && f.time <= range.end + half);
+}
+
+/** One direction of a track that stopped before the end of the range that was asked for. */
+export interface TrackEnd {
+  direction: "forward" | "backward";
+  /** What the tracker recorded: lost (too few points or frames in a row that did not line up), cut, degenerate. */
+  reason: "lost" | "cut" | "degenerate";
+  /**
+   * lost: the surface was lost in the middle of the picture (a refusal for a screen replacement);
+   * left_frame: it was lost with the surface's quad leaving the comp (a warning: the shot's own motion took it out);
+   * cut: the footage cuts there (a warning).
+   */
+  kind: "lost" | "left_frame" | "cut";
+  /** The comp time the direction stopped at. */
+  at: number;
+  /** The last solved frame before it. */
+  last_solved: number;
+  /** How much of the asked range lies beyond it, seconds. */
+  missing_s: number;
+  why?: string;
+}
+
+/** What a track covers against the range that was asked for, when a direction ended early. */
+export interface TrackCoverage {
+  /** The asked range: the track's own range, cut to the range the caller gives. */
+  asked: [number, number];
+  /** First and last solved frame inside it. */
+  covered: [number, number];
+  missing_s: number;
+  missing_share: number;
+  ends: TrackEnd[];
+}
+
+/** A direction that ended this much (frames) before the end of the asked range is not counted as ended early. */
+const ENDED_EARLY_SLACK_FRAMES = 1;
+
+/** How far (px) the quad's corners lie outside the comp rectangle: the largest overshoot of any corner. */
+function overshootPx(quad: Vec2[], H: Mat3 | null, size: Vec2): number {
+  let worst = 0;
+  for (const c of quad) {
+    const p = H ? applyH(H, c) : c;
+    if (!p) continue;
+    worst = Math.max(worst, -p[0], p[0] - size[0], -p[1], p[1] - size[1]);
+  }
+  return Math.max(0, worst);
+}
+
+/**
+ * Whether a stored track ends before the end of the range that was asked for, and why. Reads what
+ * ae_track_multi records in `tracking`: the range asked (`range`) and, per direction, how it ended
+ * (`stop.reason`: end = reached the end of the range, lost, cut, degenerate). A direction that ended with
+ * `end` never counts. For lost and degenerate the surface's quad on the last frames is looked at: a corner out
+ * of the comp (further than at the reference frame) says the surface left the frame, a warning and not a loss.
+ * A track without `tracking` (one read from the project) or without a stop in a direction is judged as before:
+ * null. `range` narrows the asked range (the caller asked for a shorter one on purpose). Pure.
+ */
+export function trackCoverage(track: PlanarTrack, range?: { start: number; end: number }): TrackCoverage | null {
+  const tr = track.tracking;
+  if (!tr || !tr.range) return null;
+  const fps = track.fps > 0 ? track.fps : 25;
+  const askedStart = Math.max(tr.range.start, range ? range.start : -Infinity);
+  const askedEnd = Math.min(tr.range.end, range ? range.end : Infinity);
+  if (!(askedEnd > askedStart)) return null;
+  const slack = ENDED_EARLY_SLACK_FRAMES / fps + 1e-6;
+  const size: Vec2 = track.comp_size ?? [0, 0];
+  const quad = tr.quad && tr.quad.length === 4 ? tr.quad : boundingQuad(track.ref_points);
+  const refOver = overshootPx(quad, null, size);
+  const okFrames = track.frames.filter((f) => f.ok);
+  const ends: TrackEnd[] = [];
+  for (const dir of ["forward", "backward"] as const) {
+    const d = tr[dir];
+    const stop = d?.stop;
+    if (!d || !d.done || !stop || (stop.reason as string) === "end") continue;
+    if (stop.reason !== "lost" && stop.reason !== "cut" && stop.reason !== "degenerate") continue;
+    let lastSolved: number;
+    let missing: number;
+    if (dir === "forward") {
+      const before = okFrames.filter((f) => f.time <= stop.time + 1e-6);
+      if (before.length === 0) continue;
+      lastSolved = Math.max(...before.map((f) => f.time));
+      missing = askedEnd - lastSolved;
+    } else {
+      const after = okFrames.filter((f) => f.time >= stop.time - 1e-6);
+      if (after.length === 0) continue;
+      lastSolved = Math.min(...after.map((f) => f.time));
+      missing = lastSolved - askedStart;
+    }
+    if (missing <= slack) continue;
+    let kind: TrackEnd["kind"] = "lost";
+    if (stop.reason === "cut") kind = "cut";
+    else {
+      // The quad on the last frames the tracker had a motion for, solved or not.
+      const near = track.frames.filter((f) => f.H && (dir === "forward" ? f.time <= stop.time + 1e-6 && f.time >= lastSolved - 1e-6 : f.time >= stop.time - 1e-6 && f.time <= lastSolved + 1e-6));
+      const end = near.length ? near.reduce((a, f) => (dir === "forward" ? (f.time > a.time ? f : a) : f.time < a.time ? f : a), near[0]) : null;
+      const over = end ? Math.max(overshootPx(quad, end.H, size), 0) : 0;
+      if (over > 0 && over > refOver + 1) kind = "left_frame";
+    }
+    ends.push({ direction: dir, reason: stop.reason, kind, at: r4(stop.time), last_solved: r4(lastSolved), missing_s: r4(missing), ...(stop.why ? { why: stop.why } : {}) });
+  }
+  if (ends.length === 0) return null;
+  const from = ends.some((e) => e.direction === "backward") ? Math.min(...ends.filter((e) => e.direction === "backward").map((e) => e.last_solved)) : askedStart;
+  const to = ends.some((e) => e.direction === "forward") ? Math.max(...ends.filter((e) => e.direction === "forward").map((e) => e.last_solved)) : askedEnd;
+  // Frames of the other direction that reach further than the stop of this one (ref in the middle): covered is the solved span.
+  const inAsked = okFrames.filter((f) => f.time >= askedStart - 1e-6 && f.time <= askedEnd + 1e-6);
+  const covFrom = inAsked.length ? Math.min(...inAsked.map((f) => f.time)) : from;
+  const covTo = inAsked.length ? Math.max(...inAsked.map((f) => f.time)) : to;
+  const missing = ends.reduce((a, e) => a + e.missing_s, 0);
+  return { asked: [r4(askedStart), r4(askedEnd)], covered: [r4(covFrom), r4(covTo)], missing_s: r4(missing), missing_share: r4(missing / (askedEnd - askedStart)), ends };
+}
+
+/** The sentence ae_track_multi puts at the top of its result when a direction stopped before the end of the asked range. */
+export function trackEndedReport(c: TrackCoverage): string {
+  if (endedAtCutOnly(c)) return cutSentence(c);
+  const lost = c.ends.some((e) => e.kind === "lost");
+  const tail = lost
+    ? "Frames past it are not tracked: track that part again from a reference frame inside it and join the tracks with ae_track_join, or shorten the range on purpose."
+    : c.ends.some((e) => e.kind === "left_frame")
+      ? "The surface is out of the frame there; an insert written from this track covers only the solved part."
+      : "The footage cuts there; an insert written from this track covers only the solved part.";
+  return `${coverageSentence(c)} ${tail}`;
+}
+
+/** True when every direction that ended early ended at a detected cut. */
+export function endedAtCutOnly(c: TrackCoverage): boolean {
+  return c.ends.length > 0 && c.ends.every((e) => e.kind === "cut");
+}
+
+/** The plain sentence for a track that stops at a detected cut before the end of the asked range. */
+export function cutSentence(c: TrackCoverage): string {
+  const at = [...new Set(c.ends.map((e) => r2(e.at)))].join(" s and ");
+  return `The track stops at a cut at ${at} s; the insert covers ${r2(c.covered[0])} to ${r2(c.covered[1])} s of ${r2(c.asked[0])} to ${r2(c.asked[1])} s (${r2(c.missing_s)} s, ${r2(c.missing_share * 100)}%, is not covered); if that is not a cut, track the rest and join it.`;
+}
+
+/** The words for a coverage: where the track covers, how much is missing, and why each direction stopped. */
+export function coverageSentence(c: TrackCoverage): string {
+  const why = c.ends
+    .map((e) => {
+      const what = e.kind === "left_frame" ? "the surface left the frame" : e.kind === "cut" ? "the footage cuts" : e.why ?? "the surface was lost (gone, covered, or too few points left)";
+      return `${e.direction === "forward" ? "forwards" : "backwards"} it stopped at ${r2(e.at)} s: ${what}`;
+    })
+    .join("; ");
+  return `The track covers ${r2(c.covered[0])}-${r2(c.covered[1])} s of the ${r2(c.asked[0])}-${r2(c.asked[1])} s asked; ${r2(c.missing_s)} s (${r2(c.missing_share * 100)}%) is missing (${why}).`;
+}
+
+/**
+ * Whether a planar track is good enough to write a screen replacement from, before anything is written.
+ * Pure. Looks at the frames inside `range` (all of them without it): the share of frames that are not ok,
+ * the longest stretch of not-ok frames AE would interpolate across (between two ok frames), the worst
+ * expected_error_px, and from the whole track the corner jitter and the worst corner jump of path_check.
+ * Limits: TRACK_QUALITY_LIMITS, each compared with "more than". `verdict` is the worst row.
+ */
+export function trackQuality(track: PlanarTrack, range?: { start: number; end: number }): TrackQuality {
+  const L = TRACK_QUALITY_LIMITS;
+  const fps = track.fps > 0 ? track.fps : 25;
+  const scale = Math.max(1, (track.comp_size?.[1] ?? 1080) / 1080);
+  const frames = framesInRange(track, range);
+  const rows: TrackCheckRow[] = [];
+  const verdictOf = (v: number, warn: number | null, refuse: number): "pass" | "warn" | "refuse" => (v > refuse ? "refuse" : warn !== null && v > warn ? "warn" : "pass");
+  const ok = frames.filter((f) => f.ok);
+
+  if (frames.length > 0) {
+    // Share of frames that are not ok, from the first solved frame to the last: frames before and after the
+    // solved span are not interpolated (the insert is cut to its keys there; a screen leaving the frame is no weak track).
+    const firstOk = frames.findIndex((f) => f.ok);
+    const lastOk = frames.length - 1 - [...frames].reverse().findIndex((f) => f.ok);
+    const span = firstOk < 0 ? [] : frames.slice(firstOk, lastOk + 1);
+    const bad = span.filter((f) => !f.ok);
+    const share = span.length ? bad.length / span.length : 1;
+    const v1 = verdictOf(share, L.notOkShare.warn, L.notOkShare.refuse);
+    rows.push({
+      check: "not_ok_share",
+      verdict: v1,
+      measured: r4(share),
+      unit: "share",
+      warn_limit: L.notOkShare.warn,
+      refuse_limit: L.notOkShare.refuse,
+      ...(bad.length ? { from: r4(bad[0].time), to: r4(bad[bad.length - 1].time) } : {}),
+      summary: span.length ? `${bad.length} of ${span.length} frames between the first and last solved frame are not solved (${r2(share * 100)}%; over ${L.notOkShare.warn * 100}% warns, over ${L.notOkShare.refuse * 100}% refuses).` : "No frame of the track is solved here.",
+    });
+
+    // The longest stretch of not-ok frames between two ok ones: what AE interpolates across.
+    let best: { frames: number; from: number; to: number } | null = null;
+    let run: PlanarFrame[] = [];
+    let seenOk = false;
+    for (const f of frames) {
+      if (f.ok) {
+        if (seenOk && run.length > 0 && (best === null || run.length > best.frames)) best = { frames: run.length, from: run[0].time, to: run[run.length - 1].time };
+        run = [];
+        seenOk = true;
+      } else {
+        run.push(f);
+      }
+    }
+    const runS = best ? best.frames / fps : 0;
+    const v2 = verdictOf(runS, L.interpolatedRunS.warn, L.interpolatedRunS.refuse);
+    rows.push({
+      check: "longest_interpolated_run",
+      verdict: v2,
+      measured: r4(runS),
+      unit: "s",
+      warn_limit: L.interpolatedRunS.warn,
+      refuse_limit: L.interpolatedRunS.refuse,
+      ...(best ? { from: r4(best.from), to: r4(best.to) } : {}),
+      summary: best ? `The insert would be interpolated across ${r2(runS)} s (${best.frames} frames) without a solved track, ${r2(best.from)}-${r2(best.to)} s.` : "No stretch of unsolved frames lies between solved ones.",
+    });
+
+    // Worst expected error.
+    const exp = ok.filter((f) => typeof f.expected_px === "number" && f.time !== track.ref_time);
+    if (exp.length > 0) {
+      const worst = exp.reduce((w, f) => ((f.expected_px as number) > (w.expected_px as number) ? f : w), exp[0]);
+      const m = worst.expected_px as number;
+      const v3 = verdictOf(m, L.expectedErrorPx.warn * scale, L.expectedErrorPx.refuse * scale);
+      rows.push({
+        check: "worst_expected_error",
+        verdict: v3,
+        measured: r2(m),
+        unit: "px",
+        warn_limit: r2(L.expectedErrorPx.warn * scale),
+        refuse_limit: r2(L.expectedErrorPx.refuse * scale),
+        from: r4(worst.time),
+        to: r4(worst.time),
+        summary: `The surface is likely up to ${r2(m)} px off the true motion at ${r2(worst.time)} s (expected error).`,
+      });
+    }
+  }
+
+  // Corner jitter, over the whole track.
+  const quad = track.tracking?.quad ?? boundingQuad(track.ref_points);
+  const jitter = cornerJitter(track, quad);
+  if (jitter !== null) {
+    rows.push({
+      check: "corner_jitter",
+      verdict: verdictOf(jitter, L.cornerJitterPx.warn, L.cornerJitterPx.refuse),
+      measured: jitter,
+      unit: "px",
+      warn_limit: L.cornerJitterPx.warn,
+      refuse_limit: L.cornerJitterPx.refuse,
+      summary: `The surface's corners shake ${jitter} px from frame to frame beyond the motion (whole track).`,
+    });
+  }
+
+  // The worst jump of a corner (path_check): the stored one, or the track's own corners checked now.
+  const stored = track.tracking?.path_check as { per_corner?: Record<string, { worst_jump_px: number; worst_jump_frame: number | null }> } | undefined;
+  let per: Array<{ worst_jump_px: number; worst_jump_frame: number | null }> = [];
+  if (stored?.per_corner) per = Object.values(stored.per_corner);
+  else {
+    const { res } = pathCheckOf(track);
+    if (res) per = res.per_corner.map((c) => ({ worst_jump_px: c.worst_jump_px, worst_jump_frame: c.worst_jump_frame }));
+  }
+  if (per.length > 0) {
+    const top = per.reduce((w, c) => (c.worst_jump_px > w.worst_jump_px ? c : w), per[0]);
+    const limit = L.pathJumpPx.refuse * scale;
+    const at = top.worst_jump_frame !== null && top.worst_jump_frame !== undefined ? r4(top.worst_jump_frame / fps) : undefined;
+    rows.push({
+      check: "path_jump",
+      verdict: top.worst_jump_px > limit ? "refuse" : "pass",
+      measured: r2(top.worst_jump_px),
+      unit: "px",
+      warn_limit: null,
+      refuse_limit: r2(limit),
+      ...(at !== undefined ? { from: at, to: at } : {}),
+      summary: `A corner jumps up to ${r2(top.worst_jump_px)} px against its neighbours${at !== undefined ? ` at ${r2(at)} s` : ""}.`,
+    });
+  }
+
+  // The track ends before the end of the range that was asked for (the surface was lost mid-shot).
+  const cov = trackCoverage(track, range);
+  if (cov) {
+    const lost = cov.ends.some((e) => e.kind === "lost");
+    const atCut = endedAtCutOnly(cov);
+    rows.unshift({
+      check: atCut ? "ended_at_cut" : "ended_early",
+      verdict: lost ? "refuse" : "warn",
+      measured: cov.missing_s,
+      unit: "s",
+      warn_limit: null,
+      refuse_limit: r4(ENDED_EARLY_SLACK_FRAMES / fps),
+      from: cov.covered[0],
+      to: cov.covered[1],
+      summary: atCut ? cutSentence(cov) : `${coverageSentence(cov)} The insert would stop where the track stops${lost ? ", and the screen is missed for the rest of the shot" : ""}.`,
+      coverage: cov,
+    });
+  }
+
+  const verdict = rows.some((r) => r.verdict === "refuse") ? "refuse" : rows.some((r) => r.verdict === "warn") ? "warn" : "pass";
+  return { verdict, checks: rows, frames: frames.length, frames_ok: ok.length };
+}
+
 interface SheetTile {
   image: RgbaImage;
   frame: PlanarFrame | null;
@@ -3211,8 +3556,21 @@ async function trackMulti(ctx: ToolContext, args: AeTrackMultiArgs): Promise<Rec
       message: `The temporary comp (id ${ran.temp.copy_id}) was not removed${ran.temp.error ? `: ${ran.temp.error}` : ""}. Delete it in the Project panel; its name starts with "_chroma_plate_".`,
     });
   }
+  // A direction that stopped before the end of the asked range is said at the top, not only in the directions below.
+  const coverage = trackCoverage(track);
+  const nothingSolved = coverage !== null && track.frames.filter((f) => f.ok).length <= 1;
+  const coverageTop: Record<string, unknown> = coverage
+    ? {
+        report_to_user: trackEndedReport(coverage),
+        covered_range: { from: coverage.covered[0], to: coverage.covered[1] },
+        asked_range: { from: coverage.asked[0], to: coverage.asked[1] },
+        ended_early: { missing_s: coverage.missing_s, missing_share: coverage.missing_share, ends: coverage.ends },
+      }
+    : {};
   const result: Record<string, unknown> = {
-    ok: true,
+    ok: !nothingSolved,
+    ...(nothingSolved ? { code: "nothing_solved", error: "nothing_solved" } : {}),
+    ...coverageTop,
     ...trackSummary(track),
     complete: finished,
     directions: {

@@ -565,7 +565,7 @@ describe("ae_render_batch", () => {
     const r = rig();
     const out = await r.tool("ae_render_batch").handler(startArgs(r), r.ctx);
     // preflightItems: the pre-render sequence check lists the footage once (sequence_check defaults to warn).
-    expect(r.calls).toEqual(["status", "renderbatchRead", "preflightItems"]);
+    expect(r.calls).toEqual(["screendraftScan", "status", "renderbatchRead", "preflightItems"]);
     expect(out).toMatchObject({ ok: true, applied: true, state: "running", counts: { running: 1, pending: 1 } });
     expect(fs.readFileSync(out.frozen_project, "utf8")).toBe("aep-bytes");
     expect(out.frozen_project).not.toBe(r.project);
@@ -855,7 +855,7 @@ describe("the batch runner", () => {
     expect(s.free_space.status).toBe("ok");
     expect(fs.readFileSync(r.rb.getStore().jsonPath(id), "utf8")).toBe(before);
     expect(r.spawned).toHaveLength(1);
-    expect(r.calls.filter((c) => c !== "status" && c !== "renderbatchRead" && c !== "preflightItems")).toEqual([]);
+    expect(r.calls.filter((c) => c !== "status" && c !== "renderbatchRead" && c !== "preflightItems" && c !== "screendraftScan")).toEqual([]);
     expect(s.runner_active).toBe(false); // autoTick is off in tests, so nothing holds a timer
     expect(s.advice).toContain("ae_render_batch_resume");
     const list = await r.tool("ae_render_batch_status").handler({}, r.ctx);
@@ -1547,7 +1547,7 @@ describe("w5render: batch with queue items through a fake bridge", () => {
     const r = queueRig();
     const out = await r.tool("ae_render_batch").handler(args(r), r.ctx);
     // preflightItems: the pre-render sequence check lists the footage once (sequence_check defaults to warn).
-    expect(r.calls).toEqual(["status", "renderbatchRead", "preflightItems"]);
+    expect(r.calls).toEqual(["screendraftScan", "status", "renderbatchRead", "preflightItems"]);
     expect(out).toMatchObject({ ok: true, state: "running", counts: { running: 1 } });
     expect(out.items[0]).toMatchObject({ rq_index: 2, output_paths: r.files, spec: "rq2", comp: "Hero" });
     const a = r.spawned[0].args;

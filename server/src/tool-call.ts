@@ -10,7 +10,10 @@ import { HEADLESS_NOTE, isHeadless } from "./instance.js";
 import { badIdempotencyKey, recordRecentOp, summariseWrite, withIdempotency } from "./idempotency.js";
 import { ALL_TOOLS } from "./tools/registry.js";
 import { isWriteTool } from "./write-tools.js";
-import { errorKindOf, errorTextOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
+import { takeImages } from "./proof-image.js";
+import { PICTURE_CHECK_FAILED } from "./picture-verdict.js";
+import { runDraftScope } from "./draft-hide.js";
+import { errorKindOf, errorTextOf, pictureVerdictOf, recordUsage, resultCharsOf, resultFailureOf, runJsxFields, type UsageEntry } from "./usage-log.js";
 
 /** Where a call came from, for the usage log only. */
 export interface CallOptions {
@@ -138,7 +141,7 @@ async function withPopupReport(response: ToolCallResult, ctx: ToolContext): Prom
       // not JSON after all: a separate block below
     }
   }
-  return { ...response, content: [...(response.content ?? []), { type: "text", text: JSON.stringify({ popups: report }) }] };
+  return { ...response, content: [...(response.content ?? []), { type: "text", text: JSON.stringify({ popups: report }) }] } as ToolCallResult;
 }
 
 /**
@@ -181,7 +184,12 @@ export const ENVELOPE_OUTPUT_SCHEMA = {
   additionalProperties: true,
 } as const;
 
-const NOT_APPLIED_CODES = new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard"]);
+/**
+ * Codes that mean "refused before anything was written". "refused" is every pre-write refusal of the
+ * planar and patch tools (planar.ts fail()); track_quality and needs_user_instruction are the gates
+ * of the picture-verified tools. A result that says `applied: true` is never given not_applied.
+ */
+const NOT_APPLIED_CODES = new Set(["invalid_args", "unknown_tool", "quarantined", "queued", "guard", "refused", "track_quality", "needs_user_instruction", "corners_not_verified", "track_from_other_corners", "insert_exists", "no_draft", "draft_incomplete"]);
 
 /**
  * One envelope for every result, added to what the tool returned (nothing is moved or renamed):
@@ -229,7 +237,7 @@ export function envelope(response: ToolCallResult, toolName: string): ToolCallRe
   }
   const code = (extra.code ?? body.code) as string | undefined;
   if (!ok && body.outcome === undefined && isWriteTool(toolName)) {
-    if (code && NOT_APPLIED_CODES.has(code)) extra.outcome = "not_applied";
+    if (code && NOT_APPLIED_CODES.has(code) && body.applied !== true) extra.outcome = "not_applied";
     else if (code === "timeout" || body.kind === "timeout") extra.outcome = "unknown";
   }
   const out = { ok, ...extra, ...body, ...(body.ok === undefined ? {} : { ok }) };
@@ -245,7 +253,7 @@ async function callToolOnce(
   opts: CallOptions = {}
 ): Promise<ToolCallResult> {
   const via = opts.via ?? "direct";
-  const usage = (e: Pick<UsageEntry, "ms" | "ok" | "errorKind" | "error" | "resultOk" | "resultKind" | "resultError" | "waitedMs">, extra?: Partial<UsageEntry>, response?: ToolCallResult) =>
+  const usage = (e: Pick<UsageEntry, "ms" | "ok" | "errorKind" | "error" | "resultOk" | "resultKind" | "resultError" | "waitedMs" | "verdict">, extra?: Partial<UsageEntry>, response?: ToolCallResult) =>
     recordUsage(ctx, { tool: toolName, toolset: opts.toolset, client: opts.client, via, ...extra, ...e, resultChars: resultCharsOf(response) });
   const tool = findTool(toolName);
   if (!tool) {
@@ -274,16 +282,27 @@ async function callToolOnce(
   // chart and Log are built from these lines (panel/client/common.js, parseToolLine).
   const started = Date.now();
   try {
-    const output = await tool.handler(parsed.data, ctx);
-    ctx.log?.("ok", `tool ${toolName} ok (${Date.now() - started}ms)`);
+    // One hide and one show of the screen draft for the whole call, whatever the number of renders (draft-hide.ts).
+    const scoped = await runDraftScope(ctx, toolName, () => tool.handler(parsed.data, ctx));
+    const output = scoped.value;
+    if (scoped.notes.length > 0 && output && typeof output === "object" && !Array.isArray(output)) {
+      const o = output as { notes?: unknown };
+      o.notes = Array.isArray(o.notes) ? [...o.notes, ...scoped.notes] : scoped.notes;
+    }
+    // A write that was kept but whose picture check failed is logged as failed, so the panel counts it
+    // (its TOOL_LINE regex reads "failed"); it is still not an MCP error (the usage line keeps ok:true).
+    const pictureFailed = (output as { code?: unknown } | null)?.code === PICTURE_CHECK_FAILED && (output as { ok?: unknown }).ok === false;
+    if (pictureFailed) ctx.log?.("err", `tool ${toolName} failed (${Date.now() - started}ms): ${PICTURE_CHECK_FAILED}`);
+    else ctx.log?.("ok", `tool ${toolName} ok (${Date.now() - started}ms)`);
     // `ok` means no MCP error. A handler that returns { ok: false } without throwing is a failure the report must see.
     const failure = resultFailureOf(output);
+    const verdict = pictureVerdictOf(output);
     const waitedMs = waitedMsOf(output);
-    const response = envelope(formatToolResponse(output), toolName);
+    const response = envelope(formatToolResponse(output, takeImages(output)), toolName);
     usage(
       failure
-        ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure.kind, resultError: failure.error, waitedMs }
-        : { ms: Date.now() - started, ok: true, waitedMs },
+        ? { ms: Date.now() - started, ok: true, resultOk: false, resultKind: failure.kind, resultError: failure.error, waitedMs, verdict }
+        : { ms: Date.now() - started, ok: true, waitedMs, verdict },
       extra,
       response
     );

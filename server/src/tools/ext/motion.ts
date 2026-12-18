@@ -1235,7 +1235,7 @@ export const motionTools: ToolDefinition<any>[] = [
     description:
       "READ-ONLY. Shows how a comp moves over time in ONE image: samples 2 to 24 frames (default 12, evenly across the work area, or a `start`/`end` range, or explicit `times`), renders each at full resolution with saveFrameToPng, shrinks them on the server and tiles them into a single PNG with frame/time labels. " +
       "Transparency shows as a checkerboard; blank, black or fully transparent frames get a red border and are listed in `flagged_frames`. Look at the returned `path` to judge timing, spacing and composition across the shot; each tile's full-resolution PNG is in `frames[].path`. " +
-      "Every frame is a render, so heavy comps take a while: start with fewer frames. The comp is never modified. " +
+      "Every frame is a render, so heavy comps take a while: start with fewer frames. This is how to look at a time range in one call, instead of many ae_snapshot_frame calls. The comp is never modified. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeContactSheetSchema,
     handler: async (args: AeContactSheetArgs, ctx: ToolContext) => {
@@ -1272,6 +1272,8 @@ export const motionTools: ToolDefinition<any>[] = [
             frameIndex: i,
             framesDir,
             toolName: "ae_contact_sheet",
+            // A sheet for the user to look at: a screen draft they have in the comp shows in it.
+            showDraft: true,
           });
           shots.push({ ...samples[i], path: snap.path });
         }
@@ -1408,6 +1410,7 @@ export const motionTools: ToolDefinition<any>[] = [
       "Choreography checks (from keyframe data, no render; thresholds from the brief's motion spec, see ae_brief, else the brand_film defaults; `checks` picks a subset): ease_monotony (more than max_same_ease tweens sharing one ease and duration), direction (an entrance that eases in only, an exit that eases out only), exit_ratio (exit not the spec's fraction of its entrance), frame_zero (a move starting on the layer's first frame), stagger (uneven offsets or spread over the budget among siblings), density (over a third of siblings moving at once), landed_text (text still moving after it landed, or wiggle/loop expressions on it), long_tween (a position move longer than the register allows). The result's `spec` shows the register and thresholds used; the handmade register relaxes monotony and the linear checks. " +
       "Findings are sorted most severe first. Medium means motion properties (position, scale, rotation); linear opacity or effect keys are low, since they are often deliberate. Each finding names the layer, property, keys and time. " +
       "Most carry `fix`: a ready ae_set_keyframe_ease call with easy_ease, or with the handle lengths of the user's preferred ease when ae_taste has one. The review also follows ae_taste on linear opacity and effect timing and on overshoot; `taste` in the result shows what applied. " +
+      "To look at a time range, use this or ae_contact_sheet, not many ae_snapshot_frame calls. " +
       "Show the findings to the user and apply fixes only once they agree, then run ae_motion_review again to confirm. ae_motion_graph shows any one property in detail. The comp is never modified. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeMotionReviewSchema,

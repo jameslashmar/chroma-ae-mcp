@@ -1,4 +1,5 @@
 import { checkCancelled } from "../../call-context.js";
+import { withDraftHidden } from "../../draft-hide.js";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -421,7 +422,19 @@ export async function captureCompFrame(params: {
   framesDir: string;
   waitMs?: number;
   toolName?: string;
+  /**
+   * Leave the screen draft (ae_screen_draft: guide layers, which do show in saveFrameToPng frames) in the frame. Default false:
+   * every tool that measures the picture renders with the draft's layers switched off, so its outline never reads as part of the
+   * surface. The draft is switched off once for the whole tool call and on again when it ends (draft-hide.ts), not for each frame.
+   * Only a frame made for the user to look at asks for it.
+   */
+  showDraft?: boolean;
 }): Promise<{ path: string; time: number }> {
+  if (params.showDraft) return await captureCompFrameNow(params);
+  return await withDraftHidden(params.ctx, params.compId, params.toolName ?? "ae_compare_frames", params.opId, () => captureCompFrameNow(params));
+}
+
+async function captureCompFrameNow(params: Parameters<typeof captureCompFrame>[0]): Promise<{ path: string; time: number }> {
   const { ctx, opId, compId, time, frameIndex, framesDir } = params;
   const toolName = params.toolName ?? "ae_compare_frames";
   // A frame AE has not written yet may still be rendering: nothing more is sent on top of it (AE 26.3 crashed).

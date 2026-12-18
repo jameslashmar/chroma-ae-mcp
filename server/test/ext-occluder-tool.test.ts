@@ -386,11 +386,59 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
   return { ctx, calls, state, fns: () => calls.map((c) => c.fn) };
 }
 
+const insertPatchCheckMock = vi.hoisted(() => vi.fn());
+vi.mock("../src/tools/ext/screenrep.js", async (orig) => ({ ...(await orig<typeof import("../src/tools/ext/screenrep.js")>()), insertPatchCheck: insertPatchCheckMock }));
+
 const tool = occluderTools[0];
 const argsFor = (projPath: string, extra: Record<string, unknown> = {}) =>
-  AeOccluderMatteSchema.parse({ comp_id: 1, insert: { id: 100 }, plate: { id: 101 }, track: { track_id: "trk_occ_test" }, region: { kind: "polygon", points: REGION }, sample_every: 2, expect: { project_path: projPath }, ...extra });
+  AeOccluderMatteSchema.parse({ comp_id: 1, insert: { id: 100 }, plate: { id: 101 }, track: { track_id: "trk_occ_test" }, region: { kind: "polygon", points: REGION }, sample_every: 2, rejudge: false, expect: { project_path: projPath }, ...extra });
 
 describe("ae_occluder_matte", () => {
+  it("judges a screen insert again after the holdout is written (rejudge): the picture block and the sentence come with the answer", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    insertPatchCheckMock.mockReset();
+    insertPatchCheckMock.mockResolvedValueOnce({ verdict: "pass", checks: [{ check: "occlusion", verdict: "pass", summary: "Nothing stands in front of the surface where the insert covers it on 22 judged frames." }] });
+    const ae = fakeAe(proj);
+    const out = (await tool.handler(argsFor(proj, { rejudge: true }), ae.ctx)) as Record<string, any>;
+    expect(out.ok).toBe(true);
+    expect(out.picture.verdict).toBe("pass");
+    expect(out.report_to_user).toMatch(/judged the insert again/);
+    expect(out.rejudge).toEqual({ done: true, expansion_pct: 1 });
+    const call = insertPatchCheckMock.mock.calls[0][1];
+    expect(call.expansionPct).toBe(1);
+    expect(call.insertId).toBe(100);
+    expect(call.corners).toHaveLength(4);
+    expect(call.frames.length).toBeGreaterThan(0);
+  });
+  it("the re-judge uses the overscan the insert was written with (expansion_pct) and echoes it", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    insertPatchCheckMock.mockReset();
+    insertPatchCheckMock.mockResolvedValueOnce({ verdict: "pass", checks: [{ check: "occlusion", verdict: "pass", summary: "Nothing stands in front of the surface." }] });
+    const out = (await tool.handler(argsFor(proj, { rejudge: true, expansion_pct: 3 }), fakeAe(proj).ctx)) as Record<string, any>;
+    expect(out.rejudge).toEqual({ done: true, expansion_pct: 3 });
+    expect(insertPatchCheckMock.mock.calls[0][1].expansionPct).toBe(3);
+  });
+  it("a failing re-judgement keeps the holdout and says the insert still fails (picture_check_failed)", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    insertPatchCheckMock.mockReset();
+    insertPatchCheckMock.mockResolvedValueOnce({ verdict: "fail", checks: [{ check: "occlusion", verdict: "fail", summary: "Something stands in front of the surface." }] });
+    const out = (await tool.handler(argsFor(proj, { rejudge: true }), fakeAe(proj).ctx)) as Record<string, any>;
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe("picture_check_failed");
+    expect(out.report_to_user).toMatch(/still does not pass/);
+  });
+  it("rejudge is off for a layer that is not a screen insert, and when asked", async () => {
+    const proj = path.join(tmp("proj"), "show.aep");
+    trackOf("trk_occ_test");
+    insertPatchCheckMock.mockReset();
+    const out = (await tool.handler(argsFor(proj), fakeAe(proj).ctx)) as Record<string, any>;
+    expect(out.ok).toBe(true);
+    expect(out.picture).toBeUndefined();
+    expect(insertPatchCheckMock).not.toHaveBeenCalled();
+  });
   it("writes the solid inside and the soft edge, imports both, the edge written through AE's import curve", async () => {
     const proj = path.join(tmp("proj"), "show.aep");
     trackOf("trk_occ_test");

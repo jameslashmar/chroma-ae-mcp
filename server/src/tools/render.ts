@@ -407,7 +407,7 @@ async function saveChosenFrames(args: SnapshotArgs, ctx: ToolContext, framesDir:
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         try {
-          const shot = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: t.time, frameIndex: i, framesDir, toolName: "ae_snapshot_frame" });
+          const shot = await captureCompFrame({ ctx, opId, compId: args.comp_id, time: t.time, frameIndex: i, framesDir, toolName: "ae_snapshot_frame", showDraft: true });
           const bytes = moveRenderedFrame(shot.path, t.dest, overwrite);
           saved.push({ path: t.dest, bytes, frame: t.frame, time: shot.time });
         } catch (err) {
@@ -443,6 +443,7 @@ export const renderTools: ToolDefinition<any>[] = [
       "A frame AE never wrote is not retried (that second render crashed AE 26.3): it reports `frame_not_written`, and frame renders are refused with `frame_render_pending` until that file appears or After Effects is restarted. " +
       "On AE 26.3 an Advanced 3D comp whose environment light takes its image from a layer, with another 3D layer, is refused before anything renders (`render_hang_env_light`): AE never finishes that render. " +
       "`path` is the PNG at the requested `scale` or `max_size` (shrunk on the server), `full_path` the full-resolution render. " +
+      "For a time range use ae_contact_sheet or ae_motion_review, not many ae_snapshot_frame calls. " +
       "To keep chosen frames (a plate, a check frame) pass `save_to: {folder, overwrite?}` and `frames` or `times` (up to 50): full-resolution `<comp>_<frame>.png` files in that existing folder. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeSnapshotFrameSchema,

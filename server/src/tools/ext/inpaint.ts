@@ -39,6 +39,8 @@ import { PNG } from "pngjs";
 import { z } from "zod";
 import { BridgeError } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
+import { overallVerdict, withPicture, type PictureBlock, type PictureCheck, type PictureVerdictName } from "../../picture-verdict.js";
+import { attachImages, proofImagePart } from "../../proof-image.js";
 import { QueueWaitError } from "../../queue.js";
 import type { ReceiptMismatch } from "../../receipts.js";
 import { AGENT_SAFETY_GUIDANCE, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type ToolContext, type ToolDefinition } from "../common.js";
@@ -50,6 +52,7 @@ import { relativeTo, frameAt, type Mat3, type PlanarTrack } from "./planar-math.
 import { createRenderBudget, platesFolderFor, PlanarError, RegionSchema, resolveTrackSource, TrackSourceSchema, withIsolatedPlate, type Region } from "./planar.js";
 import { blit, createCanvas, drawLabel, encodePng, fitWithin, resizeArea, type RgbaImage } from "./png-utils.js";
 import { regionToPolygon, type Pt, type RegionSpec } from "./region-math.js";
+import { FILL_MIN_CHANGED_SHARE, fillChecks, fillPassedPhrase, measureFill } from "./photoshop.js";
 import { noteAfterWrite, noteBeforeWrite, type WriteInfo } from "./session.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
@@ -347,6 +350,8 @@ interface Built {
   placement: Placement | null;
   placementWhy: string | null;
   stillSize: [number, number];
+  /** The fill measured against its surroundings (seam, colour, grain, original_remains), or the one check that says why it could not be. */
+  fillChecks: PictureCheck[];
 }
 
 /** The word PATCH set off by spaces, underscores, dots, dashes or the ends of the name: "Plate A PATCH f42", "PATCH Shot_01", "_patch". */
@@ -615,7 +620,6 @@ async function buildPlate(ctx: ToolContext, opId: string, args: AeInpaintPlateAr
       );
     }
   }
-  if (s.temporal_low_confidence_share > 0.1) notes.push(`${r2(s.temporal_low_confidence_share * 100)}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track. Check the track or shrink the range.`);
   if (s.unfilled_share > 0) notes.push(`${r2(s.unfilled_share * 100)}% of the hole was not filled (method temporal). Use method auto for a spatial fill of the rest.`);
   notes.push(...fill.notes);
 
@@ -658,7 +662,7 @@ async function buildPlate(ctx: ToolContext, opId: string, args: AeInpaintPlateAr
     confidence_legend: "green temporal, red low-confidence temporal, yellow spatial, magenta unfilled",
     notes,
   };
-  return { pngPath, frame, report, placement, placementWhy, stillSize: [fill.image.width, fill.image.height] };
+  return { pngPath, frame, report, placement, placementWhy, stillSize: [fill.image.width, fill.image.height], fillChecks: measureInpaintFill(fill) };
   };
   return { finish };
 }
@@ -713,19 +717,121 @@ export function inpaintMismatches(beforeRaw: unknown, afterRaw: unknown, written
   return m;
 }
 
+// ---------- the picture check ----------
+
+/**
+ * Share of the hole filled from temporal samples that disagree with each other (red in the preview) above which the
+ * fill gets a warning. 0.1 is the limit the tool always used for its note.
+ */
+export const INPAINT_LOW_CONFIDENCE_WARN = 0.1;
+/**
+ * Share above which it fails: when nearly a third of the hole is built from samples that disagree (parallax, a moving
+ * object, a loose track), a visible blotch is likely rather than a few doubtful pixels. A first guess, to be tuned.
+ */
+export const INPAINT_LOW_CONFIDENCE_FAIL = 0.3;
+
+/**
+ * The worst verdict the grain check may give an inpaint fill. The grain limits are the Photoshop fill's (a Content-Aware
+ * Fill that synthesises texture). This tool's own fills are smoother than the plate by design: `diffuse` is a harmonic
+ * fill ("texture inside the hole comes out smooth"), and the median of several samples averages the grain away. So a
+ * plain "too flat" is the expected cost of those methods, not proof of a bad fill. It is shown as a warning, not a failure,
+ * until limits have been tuned on real plates. A first value.
+ */
+export const INPAINT_GRAIN_WORST: PictureVerdictName = "warn";
+/**
+ * The worst verdict `original_remains` may give when the fill left the hole (nearly) as it was but every pixel of it WAS
+ * filled by this tool (no unfilled pixel). The Photoshop check cannot know that and reads "unchanged" as "the fill did
+ * nothing"; here a fill of a hole in uniform texture can legitimately look like what was there. Unfilled pixels, and a fill
+ * whose detail still matches the original's (the correlation test), keep their own verdicts. A first value.
+ */
+export const INPAINT_UNCHANGED_WORST: PictureVerdictName = "warn";
+
+const VERDICT_RANK: Record<PictureVerdictName, number> = { pass: 0, warn: 1, not_verified: 2, fail: 3 };
+
+/** A check no worse than `worst`, with the reason added to its summary when it was lowered. */
+function cappedAt(check: PictureCheck, worst: PictureVerdictName, reason: string): PictureCheck {
+  // A check that could not be measured stays as it is: lowering it to "warn" would show a warning the verdict never counts.
+  if (check.not_measurable === true) return check;
+  if (VERDICT_RANK[check.verdict] <= VERDICT_RANK[worst]) return check;
+  return { ...check, verdict: worst, summary: `${check.summary} ${reason}` };
+}
+
+/**
+ * The fill measured the way a Photoshop fill is (seam, colour, grain, original_remains; the named constants and the
+ * functions of photoshop.ts), with the two limits above lowered for this tool's own fills. The tool holds, over the crop
+ * round the hole, the reference frame as it was (refCrop) and the filled frame (fillCrop), and the hole as every crop
+ * pixel with a class: so all four checks can be measured, original_remains included. The crop reaches the ring (24 px)
+ * round the hole, so the seam, the colour and the grain are compared with the plate's own pixels next to it. A spatial
+ * fill has no temporal pixels, so these are its only checks.
+ * Pure; one not_verified check when the measure fails.
+ */
+export function measureInpaintFill(res: Pick<FillResult, "refCrop" | "fillCrop" | "classes">): PictureCheck[] {
+  try {
+    const hole = new Uint8Array(res.classes.length);
+    let unfilled = 0;
+    for (let i = 0; i < hole.length; i++) {
+      if (res.classes[i] !== CLS.OUTSIDE) hole[i] = 1;
+      if (res.classes[i] === CLS.UNFILLED) unfilled++;
+    }
+    const m = measureFill(res.refCrop, res.fillCrop, hole);
+    return fillChecks(m).map((c) => {
+      if (c.check === "grain" || c.check === "texture") return cappedAt(c, INPAINT_GRAIN_WORST, "(Shown as a warning, not a failure: this tool's fills are smoother than the plate by design, and the limit is not tuned for them yet.)");
+      if (c.check === "original_remains" && unfilled === 0 && m.changed_share < FILL_MIN_CHANGED_SHARE) {
+        return cappedAt(c, INPAINT_UNCHANGED_WORST, "(Every pixel of the hole was filled by this tool, so this is a fill that looks like what was there, not a hole left alone; look at the preview.)");
+      }
+      return c;
+    });
+  } catch (err) {
+    return [{ check: "fill_measure", verdict: "not_verified", summary: `The fill could not be measured against its surroundings: ${errMessage(err)}`, not_measurable: true }];
+  }
+}
+
+/** The picture block of a finished fill: the low-confidence share as one check, then the fill's own checks. proof_path is the preview when there is one. */
+export function inpaintPicture(lowConfidenceShare: number, previewPath: string | null, measured: PictureCheck[] = []): PictureBlock {
+  const pct = Math.round(lowConfidenceShare * 1000) / 10;
+  const v = lowConfidenceShare > INPAINT_LOW_CONFIDENCE_FAIL ? "fail" : lowConfidenceShare > INPAINT_LOW_CONFIDENCE_WARN ? "warn" : "pass";
+  const check: PictureCheck = {
+    check: "low_confidence",
+    verdict: v,
+    summary:
+      v === "pass"
+        ? `${pct}% of the hole is temporal but low confidence (warn above ${INPAINT_LOW_CONFIDENCE_WARN * 100}%).`
+        : `${pct}% of the hole is temporal but low confidence (red in the preview): parallax, a moving object or a loose track (${v === "fail" ? "fail" : "warn"} above ${(v === "fail" ? INPAINT_LOW_CONFIDENCE_FAIL : INPAINT_LOW_CONFIDENCE_WARN) * 100}%). Check the track or shrink the range.`,
+  };
+  const checks = [check, ...measured];
+  return { verdict: overallVerdict(checks), checks, ...(previewPath ? { proof_path: previewPath } : {}) };
+}
+
+/** The finished result through withPicture, with the preview as an image when it is small enough. */
+export function withInpaintPicture(result: Record<string, unknown>, built: { report: Record<string, unknown>; fillChecks?: PictureCheck[] }): Record<string, unknown> {
+  const filled = built.report.filled as { temporal_low_confidence_share?: number } | undefined;
+  const preview = typeof built.report.preview_path === "string" ? built.report.preview_path : null;
+  const picture = inpaintPicture(filled?.temporal_low_confidence_share ?? 0, preview, built.fillChecks ?? []);
+  const worst = (v: PictureVerdictName) => picture.checks.find((x) => x.verdict === v && x.not_measurable !== true);
+  const c = worst("fail") ?? worst("warn") ?? worst("not_verified") ?? picture.checks[0];
+  const others = picture.checks.filter((x) => x !== c && (x.verdict === "warn" || x.verdict === "fail") && x.not_measurable !== true);
+  const report =
+    picture.verdict === "pass"
+      ? `The clean plate was made in Node (not Generative Fill) and imported; ${fillPassedPhrase(picture.checks)}. That does not show it looks right: look at the preview before calling the removal done.`
+      : `The clean plate was made in Node (not Generative Fill) and imported, but ${c.check}: ${c.summary}${others.map((x) => ` Also ${x.check}: ${x.summary}`).join("")} For the rest, ${fillPassedPhrase(picture.checks)}. Do not report the removal as done without looking at the preview.`;
+  const out = withPicture(result, picture, report);
+  const part = proofImagePart(picture.proof_path);
+  return attachImages(out, part ? [part] : []);
+}
+
 // ---------- the tool ----------
 
 export const inpaintTools: ToolDefinition<any>[] = [
   {
     name: "ae_inpaint_plate",
     description:
-      "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). " +
+      "Remove something from a shot by making a clean plate in the MCP's own Node, the scriptable stand-in for Content-Aware Fill (which has no scripting API). This is not Generative Fill: there is no generative fill in this server. " +
       "Give the plate layer, the hole (up to 16 rect / ellipse / polygon regions in comp pixels at ref_time, grown by grow_px) and, for a moving camera, the plane's track (track_id from ae_track_multi / ae_track_read). " +
       "TEMPORAL: renders up to max_frames frames spread across the shot (of a temporary copy of the comp that shows only the plate layer), carries each into the reference frame through the track, matches its exposure to the reference in the ring around the hole, and takes for every hole pixel the median of the samples that show background (with object_moves false, samples that still look like the object do not vote, and a pixel where the voters' median still sits near the reference is judged to be the object and left to the spatial fill; grain much above a third of object_tolerance can make background pixels look like the object and send them to the spatial fill, and under grain a static object can also leak, so a few percent of the hole may keep the object's colour and still count as temporal fill. Raise object_tolerance to about 3 times the grain's sigma to fix both, use enough frames (the object check is weaker under about 20 samples), and look at the before/after preview to check the fill for leftover object colour; objects close in colour to the background are not measured and may be filled spatially or leave object colour). " +
       "SPATIAL, for pixels no frame reveals: `diffuse` (harmonic fill: wires, rigs, blemishes) or `patch` (exemplar fill from the ring: logos and larger objects on texture). method auto does temporal first, spatial for the rest. " +
       "The result is the reference frame with the hole filled, an 8-bit sRGB PNG in 'Chroma/MCP/<project> plates/' in the project's folder (the project must be saved; a file is never overwritten), imported as a still in one undo step and, with place_in_comp, put on top of a patch comp: unmasked in a comp whose name has the word PATCH (the precomp ae_cleanplate_setup makes), else with one feathered mask per hole region and positioned by offset_px. " +
       "To build a new rig around it, import with this tool, then call ae_cleanplate_setup with still_footage_id set to the returned item id. " +
-      "It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. " +
+      "It reports how much of the hole was filled temporally, spatially and with low confidence, the samples per pixel, a preview (reference, fill, confidence map) and notes. The fill is also measured against its surroundings (seam, colour, grain, and whether the original object is still there: the checks and limits of ae_photoshop_fill, except that too flat a grain, and a hole this tool filled that looks like it did before, are warnings, not failures: its own fills are smoother than the plate by design), so a purely spatial fill, which has no low-confidence pixels, is judged too. The low-confidence share is a picture check: over 10% of the hole is a warning, over 30% a failure (ok:false, code picture_check_failed, the still is imported and kept: do not report the removal as done), and the preview is returned as an image. A static object on a locked-off or purely panning shot is never revealed, so everything is spatial and only small or thin holes come out well: read the temporal share. " +
       "Limits: the hole is at most 25% of the frame; the render budget (max_frames, max_seconds) holds the AE queue only while the frames are rendered (the median, the spatial fill and the PNG write run afterwards in Node, with the queue released, and are not counted in max_seconds), and when it runs out the fill uses the samples it got; a plate at opacity 0 at ref_time is refused when isolate_plate is on; 16/32 bpc projects get an 8-bit still. " +
       AGENT_SAFETY_GUIDANCE,
     schema: AeInpaintPlateSchema,
@@ -788,7 +894,8 @@ export const inpaintTools: ToolDefinition<any>[] = [
             }),
           present: (_before, _after, w) => ({ item: w.item, layer: w.layer, placed_in: w.placed_in, mode: w.mode, masks: w.masks, png_path: w.png_path }),
         });
-        return { ...applied, ...mergeSession(state.sessionFields, applied), fill: built.report, ...(built.placementWhy ? { placement_why: built.placementWhy } : {}) };
+        const done = { ...applied, ...mergeSession(state.sessionFields, applied), fill: built.report, ...(built.placementWhy ? { placement_why: built.placementWhy } : {}) } as Record<string, unknown>;
+        return withInpaintPicture(done, built);
       } catch (err) {
         // Phase 1 already wrote (a checkpoint, the plate copy and its removal), so answer with what happened instead of throwing.
         const unsure = err instanceof BridgeError && err.kind === "timeout";

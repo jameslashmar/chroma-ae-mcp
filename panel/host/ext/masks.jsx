@@ -5,7 +5,8 @@
 //   expansion, feather falloff, motion blur, colour, lock, RotoBezier and the
 //   path's box
 // - maskEdit (guarded write): add (rectangle, ellipse or a free path), change,
-//   duplicate, reorder (moveTo) and remove masks
+//   duplicate, reorder (moveTo) and remove masks. With space "comp" the shapes
+//   are comp pixels, converted to layer pixels inside the same undo group (see compspace.jsx)
 // - textAnimators (read): a text layer's animators, their properties, their
 //   selectors (range, wiggly, expression, with every child property) and the
 //   layer's More Options
@@ -445,6 +446,38 @@
     }
   }
 
+  // A copy of a mask spec with its shape fields replaced by the converted ones (layer pixels).
+  function withShape(spec, shaped) {
+    var out = {};
+    var key;
+    for (key in spec) {
+      if (spec.hasOwnProperty(key)) out[key] = spec[key];
+    }
+    delete out.box;
+    delete out.vertices;
+    delete out.in_tangents;
+    delete out.out_tangents;
+    delete out.closed;
+    for (key in shaped) {
+      if (shaped.hasOwnProperty(key)) out[key] = shaped[key];
+    }
+    return out;
+  }
+
+  // What the server needs of a conversion: the model, its checks, and the map between the two spaces.
+  function describeConversion(conv) {
+    return {
+      model: conv.model,
+      probes: conv.probes,
+      probe_batches: conv.probe_batches,
+      fit_max_px: conv.fit_max_px,
+      round_trip_max_px: conv.round_trip_max_px,
+      layer_3d: conv.layer_3d,
+      camera: conv.camera,
+      h: conv.h
+    };
+  }
+
   A.maskEdit = function (args) {
     assertGuard(args.expect);
     var comp = requireComp(args.comp_id);
@@ -506,6 +539,18 @@
     for (i = 0; i < moves.length; i++) {
       if (moves[i].to > stackAfter) fail("bad_args", "move_to index " + moves[i].to + " is past the last mask (" + stackAfter + " after the removals and copies).");
     }
+    // space "comp": the shapes are given in comp pixels and converted to layer pixels inside the undo group below.
+    var spaceComp = args.space === "comp";
+    if (present(args.space) && args.space !== "comp" && args.space !== "layer") fail("bad_args", "space is \"layer\" or \"comp\".");
+    if (present(args.time) && !isNum(args.time)) fail("bad_args", "time must be a number of seconds.");
+    var shapeCount = 0;
+    for (i = 0; i < adds.length; i++) {
+      if (present(adds[i].shape)) shapeCount++;
+    }
+    for (s = 0; s < sets.length; s++) {
+      if (present(sets[s].spec.shape)) shapeCount++;
+    }
+    if (spaceComp && shapeCount > 0) A.compSpacePrecheck(layer);
     var anyWork = adds.length > 0 || drops.length > 0 || dups.length > 0;
     for (s = 0; s < sets.length; s++) {
       if (specHasChange(sets[s].spec)) anyWork = true;
@@ -541,6 +586,41 @@
       var ni;
       var node;
       var srcName;
+      var space = null;
+      var convertedAdd = [];
+      var convertedSet = [];
+      if (spaceComp && shapeCount > 0) {
+        // One batch for every shape of this call: the null and its probes are added and removed inside this group.
+        var when = comp.time;
+        if (present(args.time)) when = args.time;
+        var toConvert = [];
+        var where = [];
+        for (i = 0; i < adds.length; i++) {
+          if (present(adds[i].shape)) {
+            toConvert.push(adds[i]);
+            where.push({ list: "add", at: i });
+          }
+        }
+        for (s = 0; s < sets.length; s++) {
+          if (present(sets[s].spec.shape)) {
+            toConvert.push(sets[s].spec);
+            where.push({ list: "set", at: s });
+          }
+        }
+        var conv = A.compSpaceSpecs(comp, layer, when, toConvert);
+        adds = adds.slice(0);
+        for (i = 0; i < where.length; i++) {
+          if (where[i].list === "add") {
+            adds[where[i].at] = withShape(adds[where[i].at], conv.specs[i]);
+            convertedAdd[where[i].at] = conv.specs[i];
+          } else {
+            sets[where[i].at] = { index: sets[where[i].at].index, spec: withShape(sets[where[i].at].spec, conv.specs[i]) };
+            convertedSet[where[i].at] = conv.specs[i];
+          }
+        }
+        for (i = 0; i < conv.warnings.length; i++) warnings.push(conv.warnings[i]);
+        space = { time: when, conversion: conv.conversion };
+      }
       for (c = 1; c <= n0; c++) cur.push(c);
       for (s = 0; s < sets.length; s++) {
         applyMask(layer, sets[s].index, sets[s].spec, notes);
@@ -603,10 +683,18 @@
         applyMask(layer, idx, adds[a], notes);
         added.push({ index: idx, name: parade(layer).property(idx).name });
       }
-      return {
+      var result = {
         changed: changed, removed: removed, added: added, duplicated: duplicated, moved: moved, order: order, plan_order: planOrder,
         count: parade(layer).numProperties, unsupported: notes.skipped, warnings: notes.warnings
       };
+      if (space) {
+        result.space = "comp";
+        result.space_time = space.time;
+        result.transform_animated = space.conversion.transform_animated === true;
+        result.converted = { add: convertedAdd, set: convertedSet };
+        result.conversion = describeConversion(space.conversion);
+      }
+      return result;
     });
   };
 

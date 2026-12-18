@@ -60,6 +60,8 @@ import * as path from "node:path";
 import { z } from "zod";
 import { BridgeError, SLOW_TIMEOUT_MS } from "../../host.js";
 import { buildJsxCall } from "../../jsx.js";
+import { acceptedEcho, requireUserInstruction, withPicture, type PictureBlock } from "../../picture-verdict.js";
+import { attachImages, proofImagePart } from "../../proof-image.js";
 import { QueueWaitError } from "../../queue.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import {
@@ -73,6 +75,7 @@ import {
 import { autoCheckpoint, verifyTargetGuard } from "../mutate.js";
 import { defaultFramesDir } from "../render.js";
 import { captureCompFrame, decodePngFile } from "./frames.js";
+import { pictureSampleTimes, pictureVerdict, runPatchCheck, structuralOnly } from "./patchcheck.js";
 import {
   applyH,
   frameAt,
@@ -856,6 +859,12 @@ export const AeCleanplateSetupSchema = z
     range: z.object({ start: z.number().min(0), end: z.number().min(0) }).optional().describe("build: write track keys only for frames in this range (seconds). Needed when the track has more than 3000 frames (1000 for clone_offset)."),
     footage_id: z.number().int().optional().describe("reload: the footage item to reload."),
     patch_comp_id: z.number().int().optional().describe("reload: a patch precomp; the first still image (file footage with a still source) in it is reloaded. A freeze or clone patch holds the plate's movie, not a still, and is refused."),
+    patch_layer: LayerSelectorSchema.optional().describe("reload: the patch layer in comp_id whose picture is checked after the reload. Default: the layer that shows `patch_comp_id`, or the one layer in the comp named '... PATCH f<frame>'."),
+    picture_check: z
+      .enum(["full", "off"])
+      .default("full")
+      .describe("full (default): after the write, measure the patch layer over its whole in/out (leak, slip, pops, uncovered frames; the finishing checks are listed as pending_finish at setup) and put the verdict in `picture`. off: skip it; needs `user_instruction`."),
+    user_instruction: z.string().max(2000).optional().describe("The user's own words, required with picture_check 'off'."),
     expect: ExpectSchema,
   })
   .refine((v) => v.action !== "build" || v.plate !== undefined, { message: "build needs `plate`." })
@@ -1477,6 +1486,135 @@ function needsFixList(args: AeCleanplateSetupArgs, cloneFix: "small" | "time" | 
   ];
 }
 
+// ---------- the picture check after a setup or a reload ----------
+
+/** The patch check this tool runs after its write. A seam so a test can stand in for it; nothing else changes it. */
+export const cleanplateDeps = { runPatchCheck };
+
+/** The longest the patch check may take after a setup or reload, in seconds. */
+export const PICTURE_CHECK_MAX_SECONDS = 120;
+/** The most frames the check samples (16 spread over the range plus a neighbour pair at the start and the middle). */
+const PICTURE_SPREAD = 16;
+
+/** Why `needs_fix` is set: the arguments (the patch still shows the object), the measured picture, or both. */
+export type NeedsFixReason = "frozen_or_unpainted_frame" | "clone_offset_does_not_clear_hole" | "picture_check";
+
+/** The comp times [start, end] to check: the patch layer's in to its last frame, inside the comp. */
+export function patchCheckRange(o: { inPoint: number; outPoint: number; fps: number; duration: number }): [number, number] {
+  const fd = 1 / (o.fps > 0 ? o.fps : 25);
+  const start = Math.max(0, o.inPoint);
+  const last = Math.min(o.outPoint, o.duration > 0 ? o.duration : o.outPoint) - fd;
+  return [r4(start), r4(Math.max(start, last))];
+}
+
+/**
+ * needs_fix = the arguments say the patch still shows the object OR the measured picture is fail or
+ * not_verified. `clean_frame: true` only clears the first part, never a measured fail.
+ */
+export function needsFixFrom(argsReason: NeedsFixReason | null, picture: PictureBlock | null): { needs_fix: boolean; reason: string | null } {
+  const measured = picture !== null && (picture.verdict === "fail" || picture.verdict === "not_verified");
+  const reasons: string[] = [];
+  if (argsReason) reasons.push(argsReason);
+  if (measured) reasons.push("picture_check");
+  return { needs_fix: reasons.length > 0, reason: reasons.length > 0 ? reasons.join(",") : null };
+}
+
+/** The one sentence for the user. A pass says what was measured, never that the object is gone. */
+export function cleanplateReport(picture: PictureBlock, o: { action: "build" | "reload"; argsFix: boolean }): string {
+  const range = picture.range ? ` over ${r2(picture.range[0])}-${r2(picture.range[1])} s` : "";
+  const frames = picture.frames_checked !== undefined ? ` (${picture.frames_checked} frames)` : "";
+  const first = picture.checks.find((c) => c.verdict === "fail") ?? picture.checks.find((c) => c.verdict === "not_verified" && c.not_measurable !== true) ?? picture.checks.find((c) => c.verdict === "warn");
+  const where = o.action === "reload" ? "after the reload" : "on the patch";
+  const still = o.argsFix ? " The patch is still flagged needs_fix: it may show the object, so the removal is not done." : "";
+  if (picture.verdict === "pass") {
+    return `No leak, slip or pop was measured ${where}${range}${frames}; this does not show the object is gone, so look at the proof sheet.${still}${picture.pending_finish ? " Seam, grain and flicker are judged after ae_patch_color_match, ae_patch_grain and ae_patch_finish." : ""}`;
+  }
+  if (picture.verdict === "warn") {
+    return `The patch check ${where}${range}${frames} found a warning: ${first ? first.summary : "see picture.checks"}. No fail was measured; look at the proof sheet.${still}`;
+  }
+  if (picture.verdict === "fail") {
+    return `The patch is in the project but the picture check failed ${where}${range}${frames}: ${first ? first.summary : "see picture.checks"}. Fix it or undo through the checkpoint; do not report the removal as done.`;
+  }
+  return `The patch is in the project but its picture could not be verified ${where}${range}${frames}: ${first ? first.summary : "see picture.checks"}. Do not report the removal as done; look at the proof sheet or check again with ae_patch_check.`;
+}
+
+/**
+ * Runs the patch check over `range` for one patch layer and maps it to the picture block, with only
+ * the structural checks counted (the finishing checks are listed in pending_finish). Never throws:
+ * a check that could not run is `not_verified`.
+ */
+async function patchPicture(ctx: ToolContext, o: { compId: number; layerId: number | undefined; expect: AeCleanplateSetupArgs["expect"]; range: [number, number]; fps: number }): Promise<PictureBlock> {
+  if (typeof o.layerId !== "number") {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: "The patch layer was not found, so its picture was not checked. Run ae_patch_check on it." }] };
+  }
+  try {
+    const times = pictureSampleTimes({ start: o.range[0], end: o.range[1], fps: o.fps, spread: PICTURE_SPREAD, neighbourAt: [o.range[0], (o.range[0] + o.range[1]) / 2] });
+    const res = await cleanplateDeps.runPatchCheck(
+      { comp_id: o.compId, patch_layers: [{ id: o.layerId }], expect: o.expect, times, max_samples: Math.min(60, Math.max(2, times.length)), max_seconds: PICTURE_CHECK_MAX_SECONDS },
+      ctx
+    );
+    return structuralOnly(pictureVerdict(res));
+  } catch (err) {
+    return { verdict: "not_verified", checks: [{ check: "patch_check", verdict: "not_verified", summary: `The patch check could not run: ${errMessage(err).slice(0, 200)}` }] };
+  }
+}
+
+/** Puts the picture, needs_fix and the proof image on a finished setup or reload result. */
+function finishPicture(base: Record<string, unknown>, picture: PictureBlock, o: { action: "build" | "reload"; argsReason: NeedsFixReason | null; args: AeCleanplateSetupArgs }): Record<string, unknown> {
+  const nf = needsFixFrom(o.argsReason, picture);
+  const proof = picture.proof_path;
+  const pictureOnly = nf.needs_fix && o.argsReason === null;
+  const extra: Record<string, unknown> = pictureOnly
+    ? {
+        needs_fix_message: "The picture check did not pass (see picture.checks and the proof sheet). Do not report the removal as done until it is fixed or the user has seen it.",
+        fixes_in_order: ["Look at picture.proof_path and the failing checks.", "Fix the cause (a leak or slip: the mask, expansion or track; a gap in the range: the patch layer's in/out or the track), then run ae_patch_check on the patch layer again.", "Or undo the patch through the checkpoint in `undo`."],
+      }
+    : {};
+  const out = withPicture({ ...base, ...extra, needs_fix: nf.needs_fix, ...(nf.reason ? { needs_fix_reason: nf.reason } : {}) }, picture, cleanplateReport(picture, { action: o.action, argsFix: o.argsReason !== null }));
+  // A reload re-reads the painted file; it is not an undo step, so the failed message must not promise one.
+  if (o.action === "reload" && out.ok === false) {
+    out.message = "The painted still was reloaded and stays in the project (a reload is not an undo step), but the picture check did not pass. Do not retry the reload as it is. Tell the user what report_to_user says, then repaint the still and reload again, or stop.";
+  }
+  const part = proofImagePart(proof);
+  return attachImages(out, part ? [part] : []);
+}
+
+/**
+ * source "still", before it is painted: the tool rendered a frame for a person or Photoshop to paint, so nothing is
+ * filled and there is nothing to verify. ok:true with needs_fix, and a warn that says the check runs on reload.
+ */
+export function pictureNotPainted(base: Record<string, unknown>): Record<string, unknown> {
+  const picture: PictureBlock = {
+    verdict: "warn",
+    checks: [{ check: "still_not_painted", verdict: "warn", summary: "The still is not painted yet, so there is nothing filled to check. The picture check runs when you reload the painted still (action 'reload')." }],
+  };
+  return withPicture(
+    { ...base, needs_fix: true, needs_fix_reason: "frozen_or_unpainted_frame" },
+    picture,
+    "The still is rendered but not painted yet, so the removal is not done and nothing was checked. Paint it, then call ae_cleanplate_setup with action 'reload'; the picture check runs then."
+  );
+}
+
+/** picture_check "off": the user's words are needed, and the result says the picture was not measured. */
+function pictureSkipped(base: Record<string, unknown>, o: { argsReason: NeedsFixReason | null; args: AeCleanplateSetupArgs }): Record<string, unknown> {
+  const nf = needsFixFrom(o.argsReason, null);
+  const picture: PictureBlock = {
+    verdict: "warn",
+    checks: [{ check: "picture_check", verdict: "warn", summary: "The picture check was switched off on the user's instruction: no leak, slip or pop was measured on this patch, so this verdict is not a measurement." }],
+  };
+  return withPicture(
+    {
+      ...base,
+      needs_fix: nf.needs_fix,
+      ...(nf.reason ? { needs_fix_reason: nf.reason } : {}),
+      picture_check: "off",
+      accepted: acceptedEcho(["picture_check"], o.args as unknown as Record<string, unknown>),
+    },
+    picture,
+    "The picture check was switched off at the user's instruction: no leak, slip or pop was measured on this patch."
+  );
+}
+
 async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promise<Record<string, unknown>> {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
@@ -1816,7 +1954,12 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
         : `The trim of the patch layer to the keyed span (${r2(trimExpect.start)}-${r2(trimExpect.end)} s) was NOT confirmed by the read-back: AE holds the last key over the uncovered stretch until you trim the layer's in and out points to that span yourself.`
     );
   }
-  const needsFix = ((args.source === "freeze" || args.source === "still") && args.clean_frame !== true && args.still_footage_id === undefined) || (args.source === "clone_offset" && prep.cloneFix !== null);
+  const freezeFix = (args.source === "freeze" || args.source === "still") && args.clean_frame !== true && args.still_footage_id === undefined;
+  const cloneFixed = args.source === "clone_offset" && prep.cloneFix !== null;
+  // A still rendered for painting has nothing filled yet: it is never clean, whatever clean_frame says, and there is no picture to measure.
+  const stillUnpainted = args.source === "still" && args.still_footage_id === undefined;
+  const argsReason: NeedsFixReason | null = freezeFix || stillUnpainted ? "frozen_or_unpainted_frame" : cloneFixed ? "clone_offset_does_not_clear_hole" : null;
+  const argsFix = argsReason !== null;
   const hostNotes = Array.isArray(w.notes) ? (w.notes as string[]) : [];
   // Ready-to-call blocks: the patch tools take their own region format (rect as corners) and the track re-based on THIS ref_time.
   const patchRegions = regionList.map(toSpec);
@@ -1843,7 +1986,14 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
       `${patchRegions.length} regions: ae_patch_color_match, ae_patch_grain and ae_patch_finish take one region at a time. next_steps carries the first; the rest are in patch_regions (repeat those three calls with each). ae_patch_check runs once: it carries no region and reads every mask of the patch layer.`
     );
   }
-  return {
+  // The picture check: after the write and with the queue released, over the patch layer's whole in/out (not the work area).
+  let picture: PictureBlock | null = null;
+  if (args.picture_check !== "off" && !stillUnpainted) {
+    const fd = c.frame_duration > 0 ? c.frame_duration : 1 / prep.fps;
+    const range = patchCheckRange({ inPoint: readPatch?.in_point ?? prep.trim?.start ?? c.work_area_start, outPoint: readPatch?.out_point ?? (prep.trim ? prep.trim.end + fd : c.work_area_start + c.work_area_duration), fps: prep.fps, duration: c.duration });
+    picture = await patchPicture(ctx, { compId: args.comp_id, layerId: w.patch_layer?.id, expect: args.expect, range, fps: prep.fps });
+  }
+  const built: Record<string, unknown> = {
     ok: true,
     op_id: w.op_id,
     applied: true,
@@ -1861,8 +2011,7 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
     ...(w.imported_item ? { imported_item: w.imported_item } : {}),
     ...(prep.stillPath ? { still_path: prep.stillPath } : {}),
     ...(w.holdout ? { holdout: w.holdout } : {}),
-    needs_fix: needsFix,
-    ...(needsFix
+    ...(argsFix
       ? {
           needs_fix_message:
             args.source === "clone_offset"
@@ -1884,6 +2033,9 @@ async function setupBuild(ctx: ToolContext, args: AeCleanplateSetupArgs): Promis
     receipt: w.receipt,
     ...(w.user_changed ? { user_changed: w.user_changed } : {}),
   };
+  if (picture === null && stillUnpainted) return pictureNotPainted(built);
+  if (picture === null) return pictureSkipped(built, { argsReason, args });
+  return finishPicture(built, picture, { action: "build", argsReason, args });
 }
 
 /** Where the still's copy as rendered is kept, next to it. */
@@ -2030,6 +2182,22 @@ export function checkPaintedStill(orig: { width: number; height: number; data: U
   };
 }
 
+/** The layer of a layerStack read that is the patch layer to check after a reload, or null. Pure. */
+export function pickPatchLayer(
+  layers: Array<{ index?: number; id?: number; name?: string; inPoint?: number; outPoint?: number; sourceId?: number }>,
+  o: { patch_layer?: { index?: number; id?: number; name?: string }; patch_comp_id?: number }
+): { id: number; inPoint?: number; outPoint?: number } | null {
+  const ok = (l: (typeof layers)[number] | undefined) => (l && typeof l.id === "number" ? { id: l.id, inPoint: l.inPoint, outPoint: l.outPoint } : null);
+  const sel = o.patch_layer;
+  if (sel) return ok(layers.find((l) => (sel.id !== undefined && l.id === sel.id) || (sel.id === undefined && sel.index !== undefined && l.index === sel.index) || (sel.id === undefined && sel.index === undefined && l.name === sel.name)));
+  if (o.patch_comp_id !== undefined) {
+    const bySource = layers.filter((l) => l.sourceId === o.patch_comp_id);
+    if (bySource.length > 0) return ok(bySource[0]);
+  }
+  const byName = layers.filter((l) => typeof l.name === "string" && / PATCH f\d+/.test(l.name));
+  return byName.length === 1 ? ok(byName[0]) : null;
+}
+
 async function setupReload(ctx: ToolContext, args: AeCleanplateSetupArgs): Promise<Record<string, unknown>> {
   const toolName = "ae_cleanplate_setup";
   const opId = ctx.bridge.newOpId();
@@ -2099,7 +2267,7 @@ async function setupReload(ctx: ToolContext, args: AeCleanplateSetupArgs): Promi
   } else {
     painted.findings.push("There is no copy of the still as rendered (it was made before this check existed, or placed with still_footage_id), so the painted file was not compared.");
   }
-  return {
+  const base: Record<string, unknown> = {
     ok: true,
     op_id: w.op_id,
     applied: true,
@@ -2114,6 +2282,21 @@ async function setupReload(ctx: ToolContext, args: AeCleanplateSetupArgs): Promi
     receipt: w.receipt,
     ...(w.user_changed ? { user_changed: w.user_changed } : {}),
   };
+  if (args.picture_check === "off") return pictureSkipped(base, { argsReason: null, args });
+  // The picture check: after the reload and with the queue released, over the patch layer's whole in/out.
+  const comp = prep.info.comp;
+  let layer: ReturnType<typeof pickPatchLayer> = null;
+  try {
+    const stack = await queued(ctx, `${label} find patch`, opId, () => readHost<{ layers?: Array<Record<string, unknown>> }>(ctx, opId, "stack", "layerStack", { comp_id: args.comp_id }, toolName));
+    layer = pickPatchLayer((stack?.layers ?? []) as Parameters<typeof pickPatchLayer>[0], { patch_layer: args.patch_layer, patch_comp_id: args.patch_comp_id });
+  } catch {
+    layer = null;
+  }
+  const fps = comp.fps > 0 ? comp.fps : 25;
+  const range = patchCheckRange({ inPoint: layer?.inPoint ?? comp.work_area_start, outPoint: layer?.outPoint ?? comp.work_area_start + comp.work_area_duration, fps, duration: comp.duration });
+  let picture = await patchPicture(ctx, { compId: args.comp_id, layerId: layer?.id, expect: args.expect, range, fps });
+  if (!layer) picture = { ...picture, checks: [{ check: "patch_check", verdict: "not_verified", summary: "The patch layer was not found in the comp (give `patch_layer`), so its picture was not checked. Run ae_patch_check on it." }] };
+  return finishPicture(base, picture, { action: "reload", argsReason: null, args });
 }
 
 // ---------- tools ----------
@@ -2151,6 +2334,7 @@ export const cleanplateTools: ToolDefinition<any>[] = [
       "The source goes into a comp-size patch precomp '<plate> PATCH f<frame>' (identity transform, so layer space = comp space), where paint, solids or a cleaned PNG can be added. In the shot comp the patch layer sits directly above the plate with a mask from `region` / `regions` (up to 16 Add masks), expansion at least half the feather (enforced), feather default 2% of the diagonal, bicubic sampling, and is tracked back from ref_time: translate/similarity tracks key the transform (motion blur on), affine/perspective add a Corner Pin; the mask rides the pin. `holdout` is an inverted alpha track matte (AE 23+) so the patch never covers something crossing in front. " +
       "A freeze or still shows the object unless the frame is clean in the hole: the result has needs_fix: true with the fixes in order (ae_inpaint_plate into the PATCH precomp, Clone Stamp in the PATCH precomp, paint the PNG and `action: 'reload'`, or clone_offset); never report the removal done while needs_fix is true. Say `clean_frame: true` when the frozen frame is clean. " +
       "ref_time is snapped to the frame grid and must be inside the plate's in/out. A freeze bakes the plate copy's keyed or expression-driven effect parameters (Corner Pin, CC Power Pin, Transform ...) and Opacity to their value at ref_time (a stabilize rig's Corner Pin and 'Show Stabilized Plate' switch would otherwise warp or hide the frozen frame); a clone keeps its effects. Where the track (or range) does not cover the plate's in/out, the patch layer is trimmed to the keyed span and the uncovered ranges are returned (AE would otherwise hold the last key): continue the track or re-track. What is NOT measured: whether the frozen or cloned pixels are clean (needs_fix says so; a clone_offset whose spatial offset does not clear the hole plus the mask rim is flagged unless clean_frame: true), and rotation, zoom or perspective of a tracked clone. next_steps are ready-to-call argument blocks for the patch tools, with your track source as you gave it (ae_patch_check gets no region: it reads the footprint from the patch layer's masks, which includes the expansion and half the feather). The patch layer's trim is reported as confirmed only when a separate read-back shows its in/out points at the keyed span (patch_trimmed, trim_confirmed). " +
+      "After the write (and after a reload) the patch layer is checked over its whole in/out, not the work area: leak outside the hole, slip against the plate, pops, frames with no patch. The answer carries `picture` (verdict, checks, proof_path, and the finishing checks seam, grain, flicker, drift and sharpness under `pending_finish`: they are judged after ae_patch_color_match, ae_patch_grain and ae_patch_finish, not now) and `report_to_user`; the proof sheet is also returned as an image. A failed or unverified picture gives ok:false, code picture_check_failed, with the patch kept (undo through `undo.checkpoint`): do not retry, fix it or tell the user. needs_fix is true when the arguments say the patch still shows the object OR the picture is fail or not_verified (needs_fix_reason says which); clean_frame: true cannot clear a measured fail. A pass means no leak, slip or pop was measured, NOT that the object is gone: look at the sheet. `picture_check: 'off'` skips it and needs `user_instruction` with the user's words. " +
       "Renders the reference, first and last frame before the write and again after it (a separate evalScript) and returns a before/after contact sheet. Locked and 3D plates, a locked holdout, plates with separated X/Y Position (freeze, clone), parented plates (freeze, clone), a ref_time past the comp's end and an unsaved project (still) are refused. A still is an 8-bit sRGB PNG: in 16/32 bpc or linear projects prefer freeze. " +
       "action 'reload' reloads a painted still (FootageItem.mainSource.reload(), no dialog; not an undo step), re-renders the sheet, and compares the painted file with the still as it was rendered (`painted_check`: a different size, a colour shift everywhere from a colour profile, the whole picture moved, and where the paint is), because any of those makes the patch differ from the plate outside the hole. For a steady shot pass the work comp from ae_stabilize_roundtrip as comp_id and omit `track`; its plate copy must be visible (not a hidden or guide layer), or the still and the before/after sheets render empty. " +
       CHAIN_NOTE +
@@ -2158,6 +2342,8 @@ export const cleanplateTools: ToolDefinition<any>[] = [
     schema: AeCleanplateSetupSchema,
     handler: async (args: AeCleanplateSetupArgs, ctx: ToolContext) => {
       try {
+        const refused = requireUserInstruction(args as unknown as Record<string, unknown>, "picture_check", (v) => v === "off");
+        if (refused) return refused;
         return args.action === "reload" ? await setupReload(ctx, args) : await setupBuild(ctx, args);
       } catch (err) {
         if (err instanceof PlanarError) return failOut(err);

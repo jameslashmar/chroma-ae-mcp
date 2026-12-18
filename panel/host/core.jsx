@@ -2175,6 +2175,7 @@
     var f = new File(args.output_path);
     var dir = f.parent;
     if (dir && !dir.exists) dir.create();
+    // The screen draft is switched off for the whole tool call by the server (screendraftHide / screendraftShow), not per frame.
     c.saveFrameToPng(t, f);
     // At 32 bpc the PNG holds a tenth of each colour channel: the server restores it (tools/frame-depth.ts).
     var bpc = null;

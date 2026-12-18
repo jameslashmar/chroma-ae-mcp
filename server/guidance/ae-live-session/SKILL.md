@@ -88,6 +88,8 @@ Every write result has `ok` and, for writes, `outcome`:
 | `not_applied` | Refused before anything changed: invalid arguments, a failed guard, quarantine, a busy or queued refusal. | Fix the cause (the message names it), then call again. |
 | `unknown` | The call timed out or failed after sending. Part of it may be in the project. | Never resend. Read state, then decide. |
 
+**A write whose picture check failed.** Tools that look at the picture after they write (`ae_screen_replace`, `ae_cleanplate_setup`, `ae_inpaint_plate`, `ae_photoshop_fill`, `ae_mask`, `ae_path_write` in comp pixels) can answer `ok: false`, `code: "picture_check_failed"` with `outcome: "applied"`. The write is in the project and is kept (one undo step, the checkpoint is under `undo`); it is not an error and nothing is quarantined. The result starts with `picture` (`verdict` `fail` or `not_verified`, and the checks) and `report_to_user`. Tell the user what `report_to_user` says. Do not retry the write, and do not paper over it with `ae_run_jsx`: fix the cause and write again, or undo, or stop. Only the user can accept a weaker picture (`allow_corner_offset`, `allow_weak_track`, `picture_check: "off"`, each with a `user_instruction` quoting them). A `warn` stays `ok: true` with the same fields first, and `needs_fix` on a clean plate means the patch is not done.
+
 `next_steps` in a result is a list of what to do next (for `unknown`: read the state with `ae_comp_diff`
 or the read tools, one Ctrl+Z removes the call's undo group, the checkpoint holds the project as it
 was). Follow it.
