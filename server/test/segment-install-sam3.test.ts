@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkSam3, findSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, removeSam3, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
+import { HF_LOGIN_MESSAGE, checkSam3, findSam3, hfTokenPath, helperRunEnv, install, installStatus, nodeFs, planInstall, removeSam3, rootLayout, sam3Pin, type HfAccess, type InstallDeps, type InstallState } from "../src/segment/install.js";
 import { SAM3_BYTES, SAM3_FILES, SAM3_LICENSE, SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION, SAM3_PAGE_URL, SAM3_REVISION, type ModelFile } from "../src/segment/manifest.js";
 import { fakeMachine, parentEnv } from "./support/fake-seg-machine.js";
 
@@ -204,7 +204,8 @@ describe("install with sam3 (fake programs): the public copy first", () => {
     return { m, seen, fetches };
   }
   const repoOf = (source: string): string => (source === "mirror" ? SAM3_MIRROR_REPO : META);
-  const answer = (o: Record<string, unknown>) => ({ stdout: [JSON.stringify(o)] });
+  // Like the real helper: an answer with ok:false exits 1.
+  const answer = (o: Record<string, unknown>) => ({ stdout: [JSON.stringify(o)], code: o.ok === false ? 1 : 0 });
   const good: Fetch = (source, rev, env) => ({
     stdout: [JSON.stringify({ event: "progress", phase: "download", done: 1, total: 2 }), JSON.stringify({ ok: true, event: "done", verified: true, problems: [], revision: rev })],
     effect: () => writeSnapshot(env.HF_HOME, rev, undefined, repoOf(source)),
@@ -266,6 +267,36 @@ describe("install with sam3 (fake programs): the public copy first", () => {
     expect(out.error).toMatchObject({ code, step: "weights" });
     expect(out.error?.message).toMatch(/public copy of SAM 3 .* is gone/);
     expect(out.error?.message).toMatch(text);
+    expect(fetches()).toEqual(["mirror"]);
+  });
+
+  it("copy gone (exit 1), then facebook/sam3 behind no login: hf_login_missing with its message, nothing fetched from Meta", async () => {
+    const { m, fetches } = machine(goneThen(good));
+    const out = await run(m.deps, { hfAccess: hf({ logged_in: false, access: null }) });
+    expect(out.error).toMatchObject({ code: "hf_login_missing", step: "weights" });
+    expect(out.error?.message).toContain(HF_LOGIN_MESSAGE);
+    expect(fetches()).toEqual(["mirror"]);
+  });
+
+  it("copy gone (exit 1), then facebook/sam3 answering hf_access_missing with exit 1", async () => {
+    const { m, fetches } = machine(goneThen(() => answer({ ok: false, error: "hf_access_missing", message: "gated" })));
+    const out = await run(m.deps, { hfAccess: hf({}) });
+    expect(out.error).toMatchObject({ code: "hf_access_missing", step: "weights" });
+    expect(fetches()).toEqual(["mirror", "meta"]);
+  });
+
+  it("the copy answering fetch_failed with exit 1: fetch_failed, facebook/sam3 never tried", async () => {
+    const { m, fetches } = machine(() => answer({ ok: false, error: "fetch_failed", message: "ConnectError" }));
+    const out = await run(m.deps, { hfAccess: hf({}) });
+    expect(out.error).toMatchObject({ code: "fetch_failed", step: "weights" });
+    expect(fetches()).toEqual(["mirror"]);
+  });
+
+  it("exit 1 with no JSON answer: fetch_failed with the program's last lines", async () => {
+    const { m, fetches } = machine(() => ({ stdout: ["Traceback (most recent call last):", "boom in the helper"], code: 1 }));
+    const out = await run(m.deps, { hfAccess: hf({}) });
+    expect(out.error).toMatchObject({ code: "fetch_failed", step: "weights" });
+    expect(out.error?.message).toMatch(/exit 1.*boom in the helper/);
     expect(fetches()).toEqual(["mirror"]);
   });
 

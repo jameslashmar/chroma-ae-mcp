@@ -98139,7 +98139,11 @@ async function saveState2(ctx) {
   ctx.state.updated_at = iso(ctx.deps.now());
   await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
 }
-async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine) {
+function exitError(step3, code, r) {
+  const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
+  return new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
+}
+async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine, returnOnExit = false) {
   ctx.log(`$ ${[file2, ...args].map((a) => /\s/.test(a) ? `"${a}"` : a).join(" ")}
 `);
   ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}
@@ -98159,10 +98163,7 @@ async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine) {
 `);
   if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step3}`, step3);
   if (r.timedOut) throw new InstallError("timeout", `${step3} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`, step3);
-  if (r.code !== 0) {
-    const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
-    throw new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
-  }
+  if (r.code !== 0 && !returnOnExit) throw exitError(step3, code, r);
   return r;
 }
 async function renameRetry(fsx, from, to, tries = 5, delayMs = 400) {
@@ -98310,8 +98311,10 @@ async function fetchSam3(ctx, helperScript, source, revision, before, total2) {
       stepProgress(ctx, "weights", (before + SAM3_BYTES * fraction) / total2);
     } catch {
     }
-  });
-  return lastJson(r.stdout);
+  }, true);
+  const answer = lastJson(r.stdout);
+  if (r.code !== 0 && !(answer && answer.ok === false && typeof answer.error === "string")) throw exitError("weights", "fetch_failed", r);
+  return answer;
 }
 async function stepSam3Weights(ctx, helperScript, before, total2) {
   const { deps, layout } = ctx;

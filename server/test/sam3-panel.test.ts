@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { InstallDeps } from "../src/segment/install.js";
+import { HF_LOGIN_MESSAGE, type InstallDeps } from "../src/segment/install.js";
 import { SAM3_BYTES, SAM3_LICENSE, SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION } from "../src/segment/manifest.js";
 import { createSam3Panel, type Sam3Panel, type Sam3PanelAnswer, type Sam3PanelView } from "../src/segment/sam3-panel.js";
 import { SettingsStore } from "../src/settings.js";
@@ -36,7 +36,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 /** A machine whose helper fetches SAM 3 from the public copy (a small stand-in snapshot, so the pin is a test commit). */
-function machine(o: MachineOptions = {}) {
+function machine(o: MachineOptions = {}, gone = false) {
   const fetches: string[][] = [];
   const m = fakeMachine(home, {
     platform: CUDA_PLATFORM,
@@ -45,6 +45,8 @@ function machine(o: MachineOptions = {}) {
       if (base !== "python" || args[args.indexOf("--model") + 1] !== "sam3") return undefined;
       if (args[3] === "selftest") return { stdout: [JSON.stringify({ ok: true, iou: 0.95, model: "sam3", device: "cuda" })] };
       fetches.push(args);
+      // Like the real helper: an error answer exits 1.
+      if (gone && args[args.indexOf("--source") + 1] === "mirror") return { stdout: [JSON.stringify({ ok: false, error: "mirror_gone", message: "RepositoryNotFoundError: 404" })], code: 1 };
       const rev = args[args.indexOf("--revision") + 1];
       return {
         stdout: [JSON.stringify({ ok: true, event: "done", verified: true, problems: [], revision: rev })],
@@ -60,8 +62,9 @@ function machine(o: MachineOptions = {}) {
   return { ...m, deps, fetches };
 }
 
-function panel(o: MachineOptions = {}) {
-  const m = machine(o);
+function panel(o: MachineOptions = {}, gone = false, installDeps: Partial<InstallDeps> = {}) {
+  const m = machine(o, gone);
+  m.deps = { ...m.deps, ...installDeps };
   const settings = new SettingsStore(path.join(dataDir, "settings.json"));
   return { m, settings, sam3: createSam3Panel({ settings, dataDir, installDeps: m.deps, helper, lockDir: LOCK_DIR, timeouts: { killGraceMs: 50 } }) };
 }
@@ -119,6 +122,14 @@ describe("the panel's SAM 3 section", () => {
     const after = view(await sam3.remove());
     expect(after).toMatchObject({ installed: false, source: null });
     expect(fs.existsSync(path.join(root, "state.json"))).toBe(true);
+  });
+
+  it("when the public copy is gone and there is no Hugging Face login, the job fails with the login message", async () => {
+    const { sam3, m } = panel({}, true, { hfAccess: async () => ({ checked: true, logged_in: false, access: null }) });
+    view(await sam3.download({ accept_license: true }));
+    const v = await ended(sam3);
+    expect(v.job).toMatchObject({ state: "failed", error: expect.stringContaining(HF_LOGIN_MESSAGE) });
+    expect(m.fetches.map((a) => a[a.indexOf("--source") + 1])).toEqual(["mirror"]);
   });
 
   it("keeps Download off where SAM 3 cannot run, and says why", async () => {

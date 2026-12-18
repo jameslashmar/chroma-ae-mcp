@@ -1884,8 +1884,17 @@ async function saveState(ctx: Ctx): Promise<void> {
   await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
 }
 
-/** Runs a program for a step; a non-zero exit is an InstallError with the program's last lines. */
-async function runStep(ctx: Ctx, step: StepName, code: InstallErrorCode, file: string, args: string[], env: Record<string, string>, timeoutMs: number, onLine?: (line: string, stream: "stdout" | "stderr") => void): Promise<RunResult> {
+function exitError(step: StepName, code: InstallErrorCode, r: RunResult): InstallError {
+  const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
+  return new InstallError(code, `${step} failed (exit ${r.code}): ${tail || "no output"}`, step);
+}
+
+/**
+ * Runs a program for a step; a non-zero exit is an InstallError with the program's last lines. With returnOnExit the
+ * result comes back whatever the exit code (cancel and timeout still throw), for a caller that reads the program's own
+ * answer: the helper exits 1 when it answers with ok:false.
+ */
+async function runStep(ctx: Ctx, step: StepName, code: InstallErrorCode, file: string, args: string[], env: Record<string, string>, timeoutMs: number, onLine?: (line: string, stream: "stdout" | "stderr") => void, returnOnExit = false): Promise<RunResult> {
   ctx.log(`$ ${[file, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}\n`);
   ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}\n`);
   const r = await runProgram(ctx.deps, file, args, {
@@ -1901,10 +1910,7 @@ async function runStep(ctx: Ctx, step: StepName, code: InstallErrorCode, file: s
   ctx.log(`  exit ${r.code}${r.signal ? ` (${r.signal})` : ""}${r.timedOut ? " (timed out)" : ""}${r.cancelled ? " (cancelled)" : ""}\n`);
   if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step}`, step);
   if (r.timedOut) throw new InstallError("timeout", `${step} took longer than ${Math.round(timeoutMs / 1000)} s and was stopped`, step);
-  if (r.code !== 0) {
-    const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
-    throw new InstallError(code, `${step} failed (exit ${r.code}): ${tail || "no output"}`, step);
-  }
+  if (r.code !== 0 && !returnOnExit) throw exitError(step, code, r);
   return r;
 }
 
@@ -2066,8 +2072,11 @@ async function fetchSam3(ctx: Ctx, helperScript: string, source: Sam3SourceKind,
     } catch {
       // not a protocol line
     }
-  });
-  return lastJson(r.stdout);
+  }, true);
+  // The helper exits 1 with an {"ok": false, "error": ...} line; that answer is what the caller acts on.
+  const answer = lastJson(r.stdout);
+  if (r.code !== 0 && !(answer && answer.ok === false && typeof answer.error === "string")) throw exitError("weights", "fetch_failed", r);
+  return answer;
 }
 
 /**
