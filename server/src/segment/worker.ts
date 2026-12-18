@@ -49,6 +49,8 @@ export interface ProbeInfo extends WorkerMessage {
   vram_gb?: number | null;
   default_model?: string;
   models?: Record<string, boolean>;
+  /** SAM 3: the weights are in the cache, this machine can run them (usable), and why not (device_code, reason). slow: on the CPU. */
+  sam3?: { present?: boolean; usable?: boolean; slow?: boolean; device_ok?: boolean; device_code?: string | null; reason?: string | null; classes?: boolean; cached_revision?: string | null; page?: string };
   hf_home?: string;
   torch?: string;
   transformers?: string;

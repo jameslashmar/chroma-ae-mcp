@@ -42,7 +42,7 @@ describe("service: the panel's Ask first button", () => {
     fs.writeFileSync(path.join(extDir, "host", "core.jsx"), "// fake");
     fs.writeFileSync(
       path.join(extDir, "client", "mcp-bundle.cjs"),
-      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; var seg = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; }, segmentSettings: function () { return { allow_install: seg }; }, setAllowSegmentInstall: function (on) { seg = on; return { allow_install: seg }; } }; } };"
+      process.env.CHROMA_TEST_OLD_BUNDLE === "1" ? "module.exports = { createPanelMcp: function () { return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; } }; } };" : "module.exports = { createPanelMcp: function (opts) { var ask = false; var seg = false; return { handleHttp: function () {}, stop: function () {}, renderLock: function () { return null; }, planSettings: function () { return { ask_first: ask }; }, setAskFirst: function (on) { ask = on; return { ask_first: ask }; }, segmentSettings: function () { return { allow_install: seg }; }, setAllowSegmentInstall: function (on) { seg = on; return { allow_install: seg }; }, sam3: { status: function () { return Promise.resolve({ ok: true, installed: false }); }, download: function (r) { return Promise.resolve(r.accept_license === true ? { ok: true, installed: false } : { ok: false, error: { kind: \'license_not_accepted\', message: \'tick the box\' } }); }, cancel: function () { return Promise.resolve({ ok: true }); }, remove: function () { return Promise.resolve({ ok: true }); } } }; } };"
     );
     for (const k of envKeys) savedEnv[k] = process.env[k];
     process.env.LOCALAPPDATA = root;
@@ -170,6 +170,19 @@ describe("service: the panel's Ask first button", () => {
     const bad = await request(port, "POST", "/admin/segment", { allow_install: "yes" });
     expect(bad.status).toBe(400);
     expect(bad.body.error.message).toContain("allow_install");
+  });
+
+  it("GET / POST /admin/sam3: a download without the licence accepted is refused, and only known actions pass", async () => {
+    const port = 47954;
+    await startService(port);
+    expect((await request(port, "GET", "/admin/sam3")).body).toEqual({ ok: true, installed: false });
+    const no = await request(port, "POST", "/admin/sam3", { action: "download" });
+    expect(no.status).toBe(409);
+    expect(no.body.error.kind).toBe("license_not_accepted");
+    expect((await request(port, "POST", "/admin/sam3", { action: "download", accept_license: true })).status).toBe(200);
+    expect((await request(port, "POST", "/admin/sam3", { action: "cancel" })).status).toBe(200);
+    expect((await request(port, "POST", "/admin/sam3", { action: "remove" })).status).toBe(200);
+    expect((await request(port, "POST", "/admin/sam3", { action: "install" })).status).toBe(400);
   });
 
   it("answers 503 with a bundle that has no Ask first (an older panel bundle)", async () => {

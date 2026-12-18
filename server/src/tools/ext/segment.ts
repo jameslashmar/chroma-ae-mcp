@@ -1,8 +1,11 @@
 /**
  * server/src/tools/ext/segment.ts
  *
- * ae_segment: a clean matte of an object in a shot (a hand, a person, a pole), made by SAM 2.1 on this machine from a
- * box or a few clicks on one frame, and followed through the whole range.
+ * ae_segment: a clean matte of an object in a shot (a hand, a person, a pole), made by SAM 2.1 or SAM 3 on this machine
+ * from a box or a few clicks on one frame, or (SAM 3) from a short noun phrase ("the hand"), and followed through the
+ * whole range. A text prompt finds every instance of the phrase; the result lists them with their scores and a review
+ * sheet outlines and labels each, and when the caller did not say which to keep and several came back, nothing is
+ * written (needs_choice).
  *
  * - Render: inside one queue lease, the comp with its own mattes off (earlier SEG layers, the occluder's FG, MATTE,
  *   EDGE and REFLECTIONS, `hide_layers`) is rendered frame by frame from a temporary copy (patchfit.ts compPlateRun:
@@ -28,13 +31,14 @@ import { buildJsxCall } from "../../jsx.js";
 import { buildReceipt, type ReceiptMismatch } from "../../receipts.js";
 import { HOLD_MAX_MS, SegmentJobs, newSegJobId, type SegJob } from "../../segment/jobs.js";
 import { frameName, jobDir, pruneJobs, resolveRuntime, type RuntimeCheck, type SegmentRuntime } from "../../segment/paths.js";
+import { SAM3_LICENSE, SAM3_PAGE_URL, SAM3_PANEL_STEPS } from "../../segment/manifest.js";
 import { SegmentWorker, SegmentWorkerError, type ProbeInfo, type RequestOptions, type WorkerMessage } from "../../segment/worker.js";
 import { DEFAULT_SEGMENT_MODEL, isSegmentModel, SEGMENT_MODEL_NAMES } from "../../settings.js";
 import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ToolContext, type ToolDefinition } from "../common.js";
 import { captureCompFrame } from "./frames.js";
 import { compPlateRun, planFrameTimes, type CompHostInfo } from "./patchfit.js";
 import { PlanarError, platesFolderFor } from "./planar.js";
-import { AUTO_NAME, autoLayerObjects, autoResult, FromOccludersSchema, newAutoRun, prepareAuto, startAuto, UNION_OBJ, type AutoPrep, type AutoRun } from "./segment-auto.js";
+import { AUTO_NAME, autoLayerObjects, autoResult, FromOccludersSchema, newAutoRun, prepareAuto, startAuto, UNION_OBJ, writeUnionSequence, type AutoPrep, type AutoRun, type MatteSource } from "./segment-auto.js";
 import { expectThat, runGuardedWrite } from "./write-runner.js";
 
 const TOOL = "ae_segment";
@@ -50,7 +54,7 @@ const KEEP_JOBS = 5;
 const MATTE_LO = 0.05;
 const MATTE_HI = 0.35;
 /** Seconds a frame SAM 2.1 takes on a CPU (a machine without a supported GPU), measured: large and tiny. */
-const CPU_S_PER_FRAME: Readonly<Record<string, number>> = { large: 8.9, tiny: 3.4 };
+const CPU_S_PER_FRAME: Readonly<Record<string, number>> = { large: 8.9, tiny: 3.4, sam3: 8.9 };
 /** Seconds a frame is allowed on a GPU in the helper's deadline: about 20 times what was measured (6 frames a second end to end). */
 const GPU_DEADLINE_S_PER_FRAME = 3;
 /** The helper's deadline for one request is never below this (a model load, a slow first frame) ... */
@@ -83,9 +87,23 @@ const MoreSchema = z.object({
   points: z.array(PointSchema).max(10).optional().describe("Clicks that refine the mask the track has on that frame: one background click alone cuts a leak off."),
 });
 
+const SelectSchema = z
+  .object({
+    mode: z.enum(["all", "best", "nearest", "inside", "ids"]).describe("all: every instance. best: the n with the highest scores. nearest: the n whose mask is nearest `point` at `time`. inside: the n most inside `box` at `time` (only instances whose centre is in it). ids: the instances with these ids (ids of an earlier run of the same call: the same model and frames give the same ids)."),
+    n: z.number().int().min(1).max(16).optional().describe("best, nearest, inside: how many to keep. Default 1."),
+    point: z.object({ x: z.number(), y: z.number() }).optional().describe("nearest: a point on the thing wanted (comp px)."),
+    box: BoxSchema.optional().describe("inside: a box round the thing wanted (comp px)."),
+    time: z.number().min(0).optional().describe("The frame point or box are drawn on, comp seconds. Default: the prompt's time, else the run's first frame."),
+    ids: z.array(z.number().int().min(0)).min(1).max(16).optional().describe("ids: the instance ids to keep."),
+  })
+  .describe("Which of the instances a text prompt finds to keep. Leave it out when you do not know: with several instances found the result is needs_choice and nothing is written.");
+
 const PromptSchema = z.object({
   name: z.string().min(1).max(40).describe("The object's name: its layer is '<name> SEG <this>'. Unique in the call."),
-  time: z.number().min(0).describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen."),
+  text: z.string().min(1).max(120).optional().describe("SAM 3 only: a short noun phrase for a thing that has a name (\"the hand\", \"phone screen\"). SAM 3 finds every instance of it in the shot and tracks each, forwards and backwards from the frame it is first found on: one matte per instance you keep. Instead of a box or clicks (a `box` here only limits where instances are accepted: those whose centre is inside it at `time`)."),
+  select: SelectSchema.optional(),
+  min_score: z.number().min(0).max(1).optional().describe("text: drop instances scored below this (0 to 1)."),
+  time: z.number().min(0).optional().describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen. Needed unless this is a text prompt."),
   box: BoxSchema.optional(),
   points: z.array(PointSchema).max(10).optional().describe("Up to 10 clicks; with a box they refine it (a background click inside the box cuts out what is not the object)."),
   more: z
@@ -105,7 +123,9 @@ export const AeSegmentSchema = z
     start: z.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
     end: z.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
     hide_layers: z.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
-    model: z.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
+    model: z.string().min(1).max(100).optional().describe("sam3 (Meta's SAM 3: boxes, clicks and text prompts), tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting; else sam3 when it is installed and runs on this machine's GPU; else SAM 2.1 large. A smaller SAM 2.1 model is faster with rougher edges: only when the user asks for it. A text prompt needs sam3."),
+    layers: z.enum(["separate", "combined"]).optional().describe("Text prompts: 'separate' (default): one SEG layer per kept instance, '<name> SEG <object> <instance id>', so each can be used or left out on its own; 'combined': one layer per text object, the union of its kept instances."),
+    max_instances: z.number().int().min(1).max(16).optional().describe("Text prompts: the most instances tracked at once, all phrases together. Default 8."),
     name: z.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
     replace_existing: z.boolean().optional().describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them). Default false. With job_id it overrides the run's own setting for the write (a write that failed because layers of that name are in the comp is retried with it true)."),
     wait_s: z.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
@@ -132,11 +152,30 @@ export const AeSegmentSchema = z
     }
     if (v.start !== undefined && v.end !== undefined && v.end < v.start) issue("end is before start.", ["end"]);
     const seen = new Set<string>();
+    const texts = (v.prompts ?? []).filter((p) => p.text !== undefined).length;
+    if (texts > 0 && texts !== (v.prompts ?? []).length) issue("Text prompts and box or click prompts go in separate calls: SAM 3 runs them as different jobs.", ["prompts"]);
+    if (texts > 0 && v.from_occluders !== undefined) issue("from_occluders prompts the objects itself: give it no text prompts.", ["from_occluders"]);
+    if (texts === 0 && (v.layers !== undefined || v.max_instances !== undefined)) issue("layers and max_instances belong to text prompts.", ["layers"]);
+    const seenText = new Set<string>();
     (v.prompts ?? []).forEach((p, k) => {
       const key = fileSafe(p.name).toLowerCase();
       if (seen.has(key)) issue(`Two objects are named "${p.name}" (or the same once made safe for a file name).`, ["prompts", k, "name"]);
       seen.add(key);
-      if (!hasPrompt(p)) issue(`"${p.name}" needs a box or at least one point labelled 'object'.`, ["prompts", k]);
+      if (p.text !== undefined) {
+        const t = p.text.trim().replace(/\s+/g, " ").toLowerCase();
+        if (!t) issue(`"${p.name}": text is empty.`, ["prompts", k, "text"]);
+        if (seenText.has(t)) issue(`Two objects have the text "${p.text}".`, ["prompts", k, "text"]);
+        seenText.add(t);
+        if ((p.points ?? []).length || (p.more ?? []).length) issue(`"${p.name}" is a text prompt: points and more belong to box and click prompts. A box only limits where instances are accepted; select chooses among them.`, ["prompts", k]);
+        const s = p.select;
+        if (s?.mode === "nearest" && !s.point) issue(`"${p.name}": select mode nearest needs select.point.`, ["prompts", k, "select"]);
+        if (s?.mode === "inside" && !s.box) issue(`"${p.name}": select mode inside needs select.box.`, ["prompts", k, "select"]);
+        if (s?.mode === "ids" && !s.ids) issue(`"${p.name}": select mode ids needs select.ids.`, ["prompts", k, "select"]);
+        return;
+      }
+      if (p.select !== undefined || p.min_score !== undefined) issue(`"${p.name}": select and min_score belong to text prompts.`, ["prompts", k]);
+      if (p.time === undefined) issue(`"${p.name}" needs time: the frame its box and points are drawn on.`, ["prompts", k, "time"]);
+      if (!hasPrompt(p)) issue(`"${p.name}" needs a box or at least one point labelled 'object', or a text (SAM 3).`, ["prompts", k]);
       (p.more ?? []).forEach((m, j) => {
         if (m.box === undefined && !(m.points ?? []).length) issue(`"${p.name}" more[${j}] needs a box or at least one point.`, ["prompts", k, "more", j]);
       });
@@ -205,7 +244,7 @@ export function requestTimeoutMs(frames: number, again: number, auto: boolean, d
 export function correctionPassFrames(objects: HelperObject[]): number {
   const fixes = objects.flatMap((o) => o.prompts.slice(1).map((p) => p.frame));
   if (!fixes.length) return 0;
-  const first = Math.min(...objects.map((o) => o.prompts[0].frame));
+  const first = Math.min(...objects.filter((o) => o.prompts.length).map((o) => o.prompts[0].frame));
   const after = fixes.filter((f) => f >= first);
   const before = fixes.filter((f) => f < first);
   return (after.length ? Math.max(...after) - first + 1 : 0) + (before.length ? first - Math.min(...before) + 1 : 0);
@@ -235,12 +274,22 @@ export interface HelperPrompt {
   labels?: number[];
 }
 
+/** A text prompt as the helper takes it: frames are indexes into the rendered frames, comp px. */
+export interface HelperText {
+  text: string;
+  region?: { box: [number, number, number, number]; frame?: number };
+  select?: { mode: string; n?: number; point?: [number, number]; box?: [number, number, number, number]; frame?: number; ids?: number[] };
+  min_score?: number;
+}
+
 export interface HelperObject {
   id: number;
   /** The file-safe name (folders, file names); `display` is the layer's. */
   name: string;
   display: string;
   prompts: HelperPrompt[];
+  /** A text prompt (SAM 3): no prompts; the helper finds the instances. */
+  text?: HelperText;
 }
 
 /**
@@ -269,10 +318,40 @@ export function helperObjects(prompts: PromptArgs[], o: { fps: number; f0: numbe
     }
     return out;
   };
+  const inComp = (what: string, b: Box): [number, number, number, number] => {
+    if (!(b.right > b.left && b.bottom > b.top)) throw new PlanarError("bad_args", `${what} needs right > left and bottom > top.`);
+    if (b.right <= 0 || b.bottom <= 0 || b.left >= o.width || b.top >= o.height) throw new PlanarError("bad_args", `${what} is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+    return [b.left, b.top, b.right, b.bottom];
+  };
+  const frameAt = (what: string, t: number): number => {
+    const frame = Math.round(t * o.fps) - o.f0;
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `${what} at ${t} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the time.`);
+    return frame;
+  };
   return prompts.map((p, k) => {
+    if (p.text !== undefined) {
+      const text: HelperText = { text: p.text.trim().replace(/\s+/g, " ") };
+      if (p.box) text.region = { box: inComp(`"${p.name}"'s box`, p.box), ...(p.time !== undefined ? { frame: frameAt(`"${p.name}"`, p.time) } : {}) };
+      if (p.min_score !== undefined) text.min_score = p.min_score;
+      const s = p.select;
+      if (s) {
+        const sel: NonNullable<HelperText["select"]> = { mode: s.mode };
+        if (s.n !== undefined) sel.n = s.n;
+        if (s.point) {
+          if (s.point.x < 0 || s.point.y < 0 || s.point.x > o.width || s.point.y > o.height) throw new PlanarError("bad_args", `"${p.name}"'s select point (${s.point.x}, ${s.point.y}) is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+          sel.point = [s.point.x, s.point.y];
+        }
+        if (s.box) sel.box = inComp(`"${p.name}"'s select box`, s.box);
+        if (s.ids) sel.ids = s.ids;
+        const at = s.time ?? p.time;
+        if (at !== undefined) sel.frame = frameAt(`"${p.name}"'s select`, at);
+        text.select = sel;
+      }
+      return { id: k + 1, name: fileSafe(p.name), display: p.name, prompts: [], text };
+    }
     // Corrections on the same frame as another prompt merge into it (a frame's inputs replace each other).
     const byFrame = new Map<number, HelperPrompt>();
-    for (const q of [{ time: p.time, box: p.box, points: p.points }, ...(p.more ?? [])]) {
+    for (const q of [{ time: p.time as number, box: p.box, points: p.points }, ...(p.more ?? [])]) {
       const h = one(p.name, q);
       const was = byFrame.get(h.frame);
       if (!was) byFrame.set(h.frame, h);
@@ -430,6 +509,43 @@ async function readHost<T>(ctx: ToolContext, opId: string, tag: string, host: st
   return res.result;
 }
 
+// ---------- the model ----------
+
+const SAM3_MISSING =
+  `SAM 3 is not installed (its weights are not in the model cache). Only the person can install it, in the panel: ${SAM3_PANEL_STEPS} Tell them that; no tool installs SAM 3.`;
+
+/**
+ * The model a run uses. The call's \`model\`, else the segment.model setting, else SAM 3 when it is installed and runs
+ * on this machine's GPU (not slowly on the CPU: that has to be asked for), else SAM 2.1 large. A text prompt needs
+ * SAM 3: without it the answer says what is missing. SAM 3 asked for but not usable here is refused with the helper's
+ * code (sam3_device_unsupported, sam3_gpu_too_small, sam3_unavailable) or model_missing.
+ */
+export function chooseModel(asked: string | null | undefined, probe: ProbeInfo, hasText: boolean): { ok: true; model: string; chosen_by: string } | { ok: false; error: string; message: string } {
+  const s3 = probe.sam3;
+  let model: string;
+  let by: string;
+  if (asked) {
+    model = asked;
+    by = "asked";
+  } else if (s3?.usable && !s3.slow) {
+    model = "sam3";
+    by = "default: SAM 3 is installed and runs on this machine's GPU";
+  } else {
+    model = DEFAULT_SEGMENT_MODEL;
+    by = "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
+  }
+  if (hasText && model !== "sam3") {
+    const why = asked ? `you asked for the model ${asked}` : s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING;
+    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${asked ? ". Leave model out, or pass sam3." : ""} Boxes and clicks work with SAM 2.1 without it.` };
+  }
+  if (model === "sam3") {
+    if (!s3) return { ok: false, error: "sam3_unavailable", message: "This segmentation helper does not know SAM 3: ae_segment_setup { action: \"install\", reinstall: true } updates the runtime (with the user's yes), or the segment.python setting points at an older one." };
+    if (!s3.present) return { ok: false, error: "model_missing", message: SAM3_MISSING };
+    if (s3.device_ok === false) return { ok: false, error: s3.device_code ?? "sam3_unavailable", message: `${s3.reason ?? "SAM 3 cannot run on this machine."} SAM 2.1 (boxes and clicks) still works: pass model large.` };
+  }
+  return { ok: true, model, chosen_by: by };
+}
+
 // ---------- jobs ----------
 
 /** What a run keeps to be finished by a later call. */
@@ -451,6 +567,8 @@ interface RunData {
   segDir: string;
   plates: string;
   model: string;
+  /** How the model was chosen (chooseModel). */
+  modelChosenBy: string;
   /** On a machine where SAM runs on the CPU: how long the run should take (cpuEstimate). */
   estimate: ReturnType<typeof cpuEstimate> | null;
   render: Record<string, unknown>;
@@ -465,6 +583,32 @@ interface RunData {
   writeMaybeApplied: boolean;
   /** from_occluders (segment-auto.ts): the detection, the prompts it made, the coverage check; null with prompts. */
   auto: AutoRun | null;
+  /** Text prompts (SAM 3): how the instances become layers, and what the helper found; null with boxes and clicks. */
+  text: TextRun | null;
+}
+
+/** The instances of a text run as the result tells them: comp seconds and comp px. */
+export interface InstanceView {
+  object: string;
+  instance: number;
+  layer: string | null;
+  kept: boolean;
+  score: number;
+  first_time: number | null;
+  last_time: number | null;
+  frames: number;
+  box: number[] | null;
+  dropped_because?: string;
+}
+
+interface TextRun {
+  layers: "separate" | "combined";
+  texts: Array<{ name: string; display: string; text: string }>;
+  /** Set when the run ends without layers: the caller must choose, or nothing was found or kept. */
+  outcome: "needs_choice" | "none_found" | "none_kept" | null;
+  instances: InstanceView[];
+  found: Record<string, number>;
+  needsChoice: string[];
 }
 
 type RunJob = SegJob<RunData, WorkerMessage>;
@@ -549,6 +693,69 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     }
   }
 
+  /**
+   * A text run's helper answer into what the write needs: the instances in comp seconds and comp px, and the layer
+   * objects (one per kept instance, or, with layers combined, one union per text object). Runs that end without layers
+   * (the caller must choose; nothing found; nothing kept) say so in d.text.outcome.
+   */
+  async function finishText(job: RunJob, m: WorkerMessage): Promise<WorkerMessage> {
+    const d = job.data;
+    const t = d.text as TextRun;
+    const raw = Array.isArray(m.instances) ? (m.instances as Array<Record<string, any>>) : [];
+    const displayOf = (obj: string): string => t.texts.find((x) => x.name === obj)?.display ?? obj;
+    t.found = (m.text as { found?: Record<string, number> } | undefined)?.found ?? {};
+    t.needsChoice = Array.isArray(m.needs_choice) ? (m.needs_choice as string[]) : [];
+    t.instances = raw.map((i) => {
+      const display = displayOf(String(i.object));
+      return {
+        object: display,
+        instance: Number(i.instance),
+        layer: i.kept ? (t.layers === "combined" ? `${d.name} SEG ${display}` : `${d.name} SEG ${display} ${i.instance}`) : null,
+        kept: i.kept === true,
+        score: Number(i.score),
+        first_time: timeOf(d, i.first),
+        last_time: timeOf(d, i.last),
+        frames: Number(i.frames) || 0,
+        box: Array.isArray(i.box_first) ? (i.box_first as number[]) : null,
+        ...(i.dropped_because ? { dropped_because: String(i.dropped_because) } : {}),
+      };
+    });
+    const kept = raw.filter((i) => i.kept === true);
+    if (t.needsChoice.length) t.outcome = "needs_choice";
+    else if (!raw.length) t.outcome = "none_found";
+    else if (!kept.length) t.outcome = "none_kept";
+    if (t.outcome) return m;
+    const helperObjs = Array.isArray(m.objects) ? (m.objects as Array<Record<string, any>>) : [];
+    if (t.layers === "separate") {
+      d.objects = helperObjs.map((h) => {
+        const inst = kept.find((i) => i.layer_name === h.name);
+        const base = String(inst?.object ?? h.name);
+        return { id: Number(h.id), name: String(h.name), display: `${displayOf(base)} ${inst?.instance ?? h.id}`, prompts: [] };
+      });
+      return m;
+    }
+    // combined: one union per text object, from its kept instances' sequences
+    const unions: Array<Record<string, any>> = [];
+    const layerObjs: HelperObject[] = [];
+    for (const x of t.texts) {
+      const mine = kept.filter((i) => i.object === x.name);
+      if (!mine.length) continue;
+      const sources: MatteSource[] = mine.map((i) => {
+        const h = helperObjs.find((o) => o.name === i.layer_name) ?? {};
+        const out = (Array.isArray(h.outputs) ? h.outputs : []).find((q: any) => q.kind === "matte_rgba");
+        return { dir: out?.dir ?? path.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
+      });
+      const dir = path.join(d.segDir, x.name);
+      const base = `${d.fileBase}_${x.name}`;
+      const u = await writeUnionSequence({ sources, frames: d.frames, dir, base, isCancelled: () => d.cancelRequested });
+      const id = d.objects.find((o) => o.name === x.name)?.id ?? unions.length + 1;
+      unions.push({ id, name: x.name, first: u.first, last: u.last, frames: u.frames, flag_counts: null, stretches: [], outputs: [{ kind: "matte_rgba", dir, base, files: d.frames }] });
+      layerObjs.push({ id, name: x.name, display: x.display, prompts: [] });
+    }
+    d.objects = layerObjs;
+    return { ...m, objects: [...helperObjs, ...unions] };
+  }
+
   function launch(job: RunJob, payload: Record<string, unknown>): void {
     const d = job.data;
     // The frames were only for the helper (the write imports the sequences): they go as soon as it is done, and a run
@@ -573,8 +780,18 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         { timeoutMs: d.timeoutMs }
       )
       .then(
-        (m) => {
+        async (m0) => {
           dropFrames();
+          let m = m0;
+          if (m.ok === true && d.text) {
+            try {
+              m = await finishText(job, m);
+            } catch (err) {
+              discard(job);
+              jobs.finish(job.id, "failed", { error: { code: "failed", message: `The instances were found but their layers could not be prepared: ${errMessage(err)}` } });
+              return;
+            }
+          }
           if (m.ok === true) {
             // held: not evicted before its layers are written (a call without job_id would find unknown_job)
             jobs.finish(job.id, "done", { result: m, hold: true });
@@ -631,7 +848,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
 
   async function writeRun(job: RunJob, args: AeSegmentArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
     const d = job.data;
-    const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string };
+    const r = job.result as WorkerMessage & { objects?: Array<Record<string, any>>; review_path?: string | null; stats_path?: string | null; timing?: Record<string, unknown>; device?: string; dtype?: string; model?: string; vram_peak_gb?: number | null };
     const helperObjs = Array.isArray(r.objects) ? r.objects : [];
     const layerObjs = [...d.objects, ...autoLayerObjects(d.auto)];
     const objects = layerObjs.map((o) => {
@@ -712,6 +929,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     });
     const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
+      ...(d.text ? [`SAM 3 (the ${SAM3_LICENSE.name}, ${SAM3_LICENSE.url}) found the instances; the score is its detection score on the frame each was first found (it does not change after; on clear objects 0.85-0.97 was measured, and a find near 0.5 may be a stray mask). faint is not raised for text instances; the other flags work as for a box.`] : []),
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present, unless it left and came back through the frame's edge), jump (the area changes by over 35% while it hardly moves), pop_spike (the outline flickers by more than its motion explains), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run.",
     ];
@@ -725,7 +943,9 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       job_id: job.id,
       name: d.name,
       model: r.model ?? d.model,
+      model_chosen: d.modelChosenBy,
       device: r.device ?? null,
+      ...(typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}),
       frames: d.frames,
       range: [r4(d.f0 / d.fps), r4((d.f0 + d.frames - 1) / d.fps)],
       objects: outObjects,
@@ -737,8 +957,11 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       ...(d.estimate ? { estimate: d.estimate } : {}),
       write: written,
       ...(d.auto ? { auto: autoResult(d) } : {}),
+      ...(d.text ? { instances: d.text.instances, found: d.text.found, layers_mode: d.text.layers } : {}),
       next: [
-        `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
+        d.text
+          ? `Look at review_path: every instance the text found outlined in its own colour and labelled #id and score (kept ones solid, the others dotted and marked "(not kept)"), on frames spread over the shot. Check it is the right thing before using the layers; if not, run again with another select.`
+          : `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
         `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
         flaggedAny
           ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time."
@@ -747,6 +970,44 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       notes,
     };
     return result;
+  }
+
+  /** A text run that ends without layers: the caller must choose, nothing was found, or nothing was kept. */
+  function textOutcome(job: RunJob, t: TextRun): Record<string, unknown> {
+    const d = job.data;
+    const r = job.result as WorkerMessage & { review_path?: string | null; timing?: Record<string, unknown>; device?: string; vram_peak_gb?: number | null };
+    const phrases = t.texts.map((x) => `"${x.text}"`).join(", ");
+    const base = { tool: TOOL, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, ...(typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}), frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
+    if (t.outcome === "needs_choice") {
+      const n = t.instances.filter((i) => i.kept).length;
+      return {
+        ok: true,
+        state: "needs_choice",
+        needs_choice: true,
+        ...base,
+        message:
+          `NEEDS A CHOICE: SAM 3 found ${n} instances of ${phrases} and no select was given, so nothing was written (no layers; the sequences were deleted). ` +
+          `Look at review_path: every instance is outlined and labelled #id and score on several frames. Decide which one the shot needs, then run again (it renders and segments again, the same time) with select on that prompt: ` +
+          `{ mode: "best", n: 1 } for the highest score, { mode: "nearest", point: {x, y}, time } for the one at a spot (comp px), { mode: "inside", box, time } for the one in a box, { mode: "ids", ids: [..] } for these instances (ids repeat on the same model and frames), or { mode: "all" } to keep every one (one layer each, or layers: "combined").`,
+        next: ["Show or describe the review sheet to the user if the choice is not obvious from it: the wrong pick is the usual way a text prompt goes wrong."],
+      };
+    }
+    if (t.outcome === "none_found") {
+      return {
+        ok: false,
+        state: "done",
+        error: "no_instances",
+        ...base,
+        message: `SAM 3 found nothing for ${phrases} in these frames. A text prompt works for things with a common name that are in view: try another word ("hand", "person", "screen"), a frame range where it shows, or draw a box or clicks for it (SAM 3 or SAM 2.1). Nothing was written.`,
+      };
+    }
+    return {
+      ok: false,
+      state: "done",
+      error: "no_instances_kept",
+      ...base,
+      message: `SAM 3 found instances of ${phrases}, but min_score, the box or select kept none of them (see instances: dropped_because, and review_path, which outlines every candidate). Nothing was written. Loosen the choice and run again.`,
+    };
   }
 
   async function respond(job: RunJob, args: AeSegmentArgs, ctx: ToolContext, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -766,11 +1027,17 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     if (job.state !== "done") {
       const err = job.error ?? { code: "failed", message: "the run failed" };
       let hint = "";
-      if (err.code === "model_missing") hint = " ae_segment_setup { action: \"install\", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).";
+      if (err.code === "model_missing") hint = " ae_segment_setup { action: \"install\", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size). SAM 3 is the exception: the person installs it in the panel's settings (SAM 3), no tool does.";
       if (err.code === "cancelled") hint = " Its partial sequences were deleted.";
       return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra };
     }
     if (d.final) return { ...d.final, already_written: true };
+    if (d.text?.outcome) {
+      const res = textOutcome(job, d.text);
+      discard(job);
+      jobs.release(job.id);
+      return { ...res, ...extra };
+    }
     if (!d.writing) {
       // A cancel that came in as the helper finished: the run was cancelled, whichever call sees it done first.
       if (d.cancelRequested) {
@@ -810,9 +1077,12 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     } catch (err) {
       return startFailure(err, rt.runtime);
     }
-    // large on every device unless the call or the setting names another (the helper's probe default is not used)
-    const model = args.model ?? ctx.settings?.get().segment.model ?? DEFAULT_SEGMENT_MODEL;
-    if ((SEGMENT_MODEL_NAMES as readonly string[]).includes(model) && probe.models && probe.models[model] === false) {
+    // the call's model, the setting's, else sam3 when installed and usable on a GPU, else large (the helper's probe default is not used)
+    const hasText = (prompts ?? []).some((p) => p.text !== undefined);
+    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText);
+    if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
+    const model = chosen.model;
+    if (model !== "sam3" && (SEGMENT_MODEL_NAMES as readonly string[]).includes(model) && probe.models && probe.models[model] === false) {
       const have = Object.entries(probe.models).filter(([, v]) => v).map(([k]) => k);
       return {
         ok: false,
@@ -934,7 +1204,8 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
       model,
       // Prompts are comp px; the helper scales them to the frames when AE rendered another size.
       size: [prep.width, prep.height],
-      objects: prep.objects.map((o) => ({ id: o.id, name: o.name, prompts: o.prompts })),
+      objects: prep.objects.map((o) => (o.text ? { id: o.id, name: o.name, text: o.text.text, ...(o.text.region ? { region: o.text.region } : {}), ...(o.text.select ? { select: o.text.select } : {}), ...(o.text.min_score !== undefined ? { min_score: o.text.min_score } : {}) } : { id: o.id, name: o.name, prompts: o.prompts })),
+      ...(hasText ? { max_instances: args.max_instances ?? 8 } : {}),
       outputs: [{ kind: "matte_rgba", dir: path.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
       // the helper cleans by default
       ...(args.clean === false ? { clean: false } : {}),
@@ -961,6 +1232,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         segDir,
         plates: prep.plates,
         model,
+        modelChosenBy: chosen.chosen_by,
         estimate: probe.device === "cpu" ? cpuEstimate(model, n, correctionPassFrames(prep.objects), prep.auto !== null) : null,
         render: renderInfo,
         worker,
@@ -971,6 +1243,7 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
         timeoutMs: requestTimeoutMs(n, correctionPassFrames(prep.objects), prep.auto !== null, probe.device),
         writeMaybeApplied: false,
         auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null,
+        text: hasText ? { layers: args.layers ?? "separate", texts: prep.objects.map((o) => ({ name: o.name, display: o.display, text: o.text?.text ?? "" })), outcome: null, instances: [], found: {}, needsChoice: [] } : null,
       },
       jobId
     );
@@ -984,14 +1257,16 @@ export function createSegmentTools(options: SegmentToolsOptions = {}): ToolDefin
     {
       name: TOOL,
       description:
-        "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
+        "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. " +
+        "A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. " +
+        "Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 is installed only by the person, in the panel (settings → SAM 3 → accept Meta's licence → Download; no Hugging Face account): tell them that and never try to install it. Its download needs an NVIDIA GPU (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. " +
         "No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. " +
         "The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. " +
         "The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. " +
         "The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. " +
         "SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. " +
         "Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. " +
-        "The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " +
+        "Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. A smaller SAM 2.1 model (tiny, small, base-plus) is faster with rougher edges: only when the user asks for it. " +
         AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,
       handler: async (args: AeSegmentArgs, ctx: ToolContext) => {

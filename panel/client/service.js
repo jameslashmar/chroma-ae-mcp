@@ -970,6 +970,47 @@
       return;
     }
 
+    // The settings menu's SAM 3 section: state, and the person's Download (with the licence accepted), Cancel and
+    // Remove. GET answers the state; POST takes { action: "download" | "cancel" | "remove", accept_license }.
+    // No MCP tool reaches these: ae_segment_setup refuses to install or remove SAM 3.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam3") {
+      var mcpSam3 = getPanelMcp();
+      if (!mcpSam3 || !mcpSam3.sam3) {
+        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
+        return;
+      }
+      var answerSam3 = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
+      if (req.method === "GET") {
+        answerSam3(mcpSam3.sam3.status());
+        return;
+      }
+      readRequestBody(req, res, function (rawBody) {
+        var wantedSam3 = null;
+        try {
+          wantedSam3 = JSON.parse(rawBody);
+        } catch (e) {
+          wantedSam3 = null;
+        }
+        var action = wantedSam3 && typeof wantedSam3 === "object" ? wantedSam3.action : null;
+        if (action !== "download" && action !== "cancel" && action !== "remove") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam3 requires JSON {action: \"download\"|\"cancel\"|\"remove\"}" } });
+          return;
+        }
+        if (action === "download") answerSam3(mcpSam3.sam3.download({ accept_license: wantedSam3.accept_license }));
+        else if (action === "cancel") answerSam3(mcpSam3.sam3.cancel());
+        else answerSam3(mcpSam3.sam3.remove());
+      });
+      return;
+    }
+
     // Save diagnostics button: the same file as the ae_diagnostics tool.
     if (req.method === "POST" && reqUrl === "/admin/diagnostics") {
       readRequestBody(req, res, function () {

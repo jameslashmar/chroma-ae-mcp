@@ -51,7 +51,10 @@ Reports are written to `qa/out/junit.xml` and `qa/out/report.md`.
 node qa/smoke-mcp.mjs                       # work dir: <tmp>/_work/qa/mcp-smoke/<stamp>
 node qa/smoke-mcp.mjs --dir D:/_work/qa/smoke
 node qa/smoke-mcp.mjs --only segment        # the ae_segment step alone (see Wave 8 step)
+node qa/segment-sam3-live.mjs               # the SAM 3 step alone (--only segment-sam3): needs SAM 3 installed, see below
 ```
+
+- The whole run has one extra step with SAM 3 (a box prompt and a text prompt on the moving-ellipse plate, the choice rule, timings and GPU memory): it runs when `ae_segment_setup status` shows SAM 3 installed and usable, and is logged as `SKIP` with what is missing otherwise, so the smoke test keeps running with SAM 2.1 on a machine without it. SAM 3 needs a Hugging Face account with access approved by Meta and `hf auth login` (docs/SEGMENTATION.md); `qa/segment-sam3-live.mjs` is for the machine that has them.
 
 - It uses the same isolation guard as `runner.js`, so it refuses to start if anything but an empty, QA-owned or `/_work/qa` project is open.
 - The project it leaves open sits under `/_work/qa`, so it can be run again straight away.

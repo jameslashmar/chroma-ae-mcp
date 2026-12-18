@@ -2,7 +2,7 @@
 // qa/smoke-mcp.mjs — live smoke test of every chroma-ae-mcp tool, through the
 // panel's MCP endpoint (POST /mcp), against the After Effects on this machine.
 //
-//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment]
+//   node qa/smoke-mcp.mjs [--dir <work dir>] [--only segment | segment-sam3]
 //
 // It follows the harness's isolation rules: it refuses to start unless AE has
 // an unsaved empty project, a QA-owned one, or one under /_work/qa open, and
@@ -10,7 +10,7 @@
 // <tmp>/_work/qa/mcp-smoke/<stamp>, so the project it leaves open passes the
 // guard on the next run. Writes qa/out/smoke.json and exits 1 on any failure.
 // --only <step> runs one step by itself in a project of its own (ONLY_STEPS:
-// segment), for working on that step: its results go to qa/out/smoke-only.json,
+// segment, segment-sam3), for working on that step: its results go to qa/out/smoke-only.json,
 // it exits 1 when that step was skipped as well, and the evidence a pull request
 // needs still takes the whole run.
 // Plain Node 20, no dependencies.
@@ -841,8 +841,138 @@ async function segmentStep(expect) {
   }
 }
 
+
+/**
+ * ae_segment with SAM 3, live: an ellipse moving over a noise plate (the same scene as segmentStep's), a box prompt run
+ * through SAM 3 (model sam3) and a TEXT prompt for it. It is one extra step: only a person installs SAM 3, from the panel
+ * (after accepting Meta's licence), so without SAM 3 installed and usable
+ * the step is logged as SKIP with what is missing, and the smoke test goes on with SAM 2.1 as before. Run alone on a machine
+ * that has access: `node qa/segment-sam3-live.mjs` (= --only segment-sam3).
+ *
+ * The plate has no nameable object, so the text run tries "ellipse", then "circle" and "oval": a phrase that finds nothing
+ * is reported as it is (the model's answer, not a failure of the tool); a phrase that finds several instances must end in
+ * needs_choice with nothing written (checked), and a run again with select best is written and measured. Timings and the
+ * GPU memory peak (the helper's own) are printed for each run.
+ */
+async function segmentSam3Step(expect) {
+  const CW = 640;
+  const CH = 360;
+  const FPS = 24;
+  const N = FPS;
+  const RX = 80;
+  const RY = 55;
+  const FROM = [210, 150];
+  const TO = [410, 195];
+  const step = (what) => `ae_segment sam3 (${what})`;
+  const status = await call("ae_segment_setup", { action: "status", probe: false });
+  const s3 = status.sam3 ?? null;
+  if (!s3 || s3.installed !== true || s3.usable !== true) {
+    const why3 = !s3 ? "ae_segment_setup status gave no sam3 block" : s3.installed !== true ? "SAM 3 is not installed (a person installs it in the panel: settings menu, SAM 3, accept the licence, Download)" : "SAM 3 is installed but its self-test failed";
+    skip(step("a box and a text prompt through SAM 3"), why3);
+    return;
+  }
+  const scene = await call("ae_run_jsx", {
+    mutates: true,
+    label: "qa smoke: segment sam3 scene",
+    expect,
+    code: [
+      `var c = app.project.items.addComp("W8 Seg3", ${CW}, ${CH}, 1, 1, ${FPS});`,
+      `var bg = c.layers.addSolid([0.5, 0.5, 0.5], "Seg Plate", ${CW}, ${CH}, 1);`,
+      'try { bg.property("ADBE Effect Parade").addProperty("ADBE Fractal Noise"); } catch (e0) {}',
+      'var s = c.layers.addShape(); s.name = "Seg Ellipse";',
+      'var g = s.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");',
+      `g.addProperty("ADBE Vector Shape - Ellipse").property("ADBE Vector Ellipse Size").setValue([${2 * RX}, ${2 * RY}]);`,
+      'g.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([0.95, 0.3, 0.1, 1]);',
+      'var p = s.property("ADBE Transform Group").property("ADBE Position");',
+      `p.setValueAtTime(0, [${FROM.join(", ")}]); p.setValueAtTime(1, [${TO.join(", ")}]);`,
+      "p.setInterpolationTypeAtKey(1, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "p.setInterpolationTypeAtKey(2, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);",
+      "return { comp_id: c.id };",
+    ].join("\n"),
+  });
+  const SG = scene.result?.comp_id;
+  if (typeof SG !== "number") {
+    check(step("the scene for it"), false, `could not be built: ${why(scene) || brief(scene)}`);
+    return;
+  }
+  const ellipseAt = (f) => ({ cx: FROM[0] + ((TO[0] - FROM[0]) * f) / N, cy: FROM[1] + ((TO[1] - FROM[1]) * f) / N, rx: RX, ry: RY });
+  const MID = N / 2;
+  const at = ellipseAt(MID);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const box = { left: r2(at.cx - RX - 4), top: r2(at.cy - RY - 4), right: r2(at.cx + RX + 4), bottom: r2(at.cy + RY + 4) };
+  const timing = (d) => `${d.timing?.helper?.s_per_frame ?? "?"} s a frame (helper), ${d.timing?.helper?.total_s ?? "?"} s in the helper, GPU peak ${d.vram_peak_gb ?? "?"} GB, ${d.device ?? "?"}`;
+  /** IoU of the written matte files with the ellipse on five frames spread over the run. */
+  const measure = (dir) => {
+    const files = listDir(dir).filter(isPng).sort();
+    const rows = [...new Set([0, 0.25, 0.5, 0.75, 1].map((u) => Math.round(u * (files.length - 1))))].map((i) => {
+      try {
+        return { frame: i, iou: ellipseIou(readPng(path.join(dir, files[i])), ellipseAt(i), CW, CH) };
+      } catch (e) {
+        return { frame: i, iou: null, err: shortErr(e) };
+      }
+    });
+    return { ok: files.length === N && rows.every((r) => typeof r.iou === "number" && r.iou >= SEG_MIN_IOU), note: `${files.length} files; IoU ${rows.map((r) => `${r.frame}: ${r.iou === null ? "unread" : r.iou.toFixed(3)}`).join(", ")}` };
+  };
+
+  // ---- a box prompt through SAM 3 ----
+  const box3 = await segmentRun({ comp_id: SG, prompts: [{ name: "ellipse", time: MID / FPS, box }], name: "Seg3Box", model: "sam3", max_seconds: 120, wait_s: 0, expect }, expect);
+  const d1 = box3.last;
+  const m1 = d1.ok === true && d1.state === "written" ? measure(String(d1.objects?.[0]?.folder ?? "")) : { ok: false, note: "not written" };
+  check(
+    step("a box prompt: the matte is the ellipse (IoU 0.9 or more on 5 frames), the answer names the model that ran"),
+    d1.ok === true && d1.state === "written" && d1.model === "sam3" && m1.ok,
+    d1.ok === true ? `model ${d1.model} (${d1.model_chosen}); ${m1.note}; ${timing(d1)}; ${box3.seconds} s end to end` : `${[d1.state, d1.error].filter(Boolean).join(" ") || "no answer"}: ${why(d1)}`
+  );
+
+  // ---- a text prompt: the first phrase that finds something ----
+  const phrases = ["ellipse", "circle", "oval"];
+  let found = null;
+  for (const text of phrases) {
+    const run = await segmentRun({ comp_id: SG, prompts: [{ name: "shape", text }], name: "Seg3Text", max_instances: 4, max_seconds: 120, wait_s: 0, expect }, expect);
+    const d = run.last;
+    if (d.error === "no_instances") {
+      console.log(`INFO  SAM 3 found nothing for "${text}" on the ellipse plate (${timing(d)})`);
+      continue;
+    }
+    found = { text, run, d };
+    break;
+  }
+  if (!found) {
+    skip(step('a text prompt on the plate: "ellipse", "circle" and "oval" found no instance'), "the model found nothing (its answer; the text path ran and answered no_instances)");
+    return;
+  }
+  const { text, run, d } = found;
+  if (d.state === "needs_choice") {
+    check(
+      step(`text "${text}" found several instances: needs_choice first, nothing written, every instance listed with a score`),
+      d.needs_choice === true &&
+        /^NEEDS A CHOICE/.test(String(d.message)) &&
+        Array.isArray(d.instances) &&
+        d.instances.length > 1 &&
+        d.instances.every((i) => typeof i.score === "number" && typeof i.instance === "number") &&
+        fs.existsSync(String(d.review_path)),
+      `${d.instances?.length} instances ${js(d.instances?.map((i) => [i.instance, i.score]), 120)}; review sheet ${fs.existsSync(String(d.review_path)) ? "written" : "missing"}; ${timing(d)}`
+    );
+    const again = await segmentRun({ comp_id: SG, prompts: [{ name: "shape", text, select: { mode: "best" } }], name: "Seg3Text", max_instances: 4, max_seconds: 120, wait_s: 0, expect }, expect);
+    return reportText(again.last, `${text} + select best`, again);
+  }
+  return reportText(d, text, run);
+
+  function reportText(done, label, r) {
+    const inst = (done.instances ?? []).filter((i) => i.kept);
+    const m = done.ok === true && done.state === "written" ? measure(String(done.objects?.[0]?.folder ?? "")) : { ok: false, note: "not written" };
+    check(
+      step(`text "${label}": one instance kept, its layer written, the matte is the ellipse, the review sheet written`),
+      done.ok === true && done.state === "written" && done.model === "sam3" && inst.length === 1 && m.ok && fs.existsSync(String(done.review_path)),
+      done.ok === true
+        ? `${(done.instances ?? []).length} instance(s) ${js((done.instances ?? []).map((i) => [i.instance, i.score, i.kept]), 100)}; layer ${inst[0]?.layer}; ${m.note}; ${timing(done)}; ${r.seconds} s end to end`
+        : `${[done.state, done.error].filter(Boolean).join(" ") || "no answer"}: ${why(done)}`
+    );
+  }
+}
+
 /** Steps that can run by themselves (--only <name>), each given the expect guard of the project named for it. */
-const ONLY_STEPS = { segment: segmentStep };
+const ONLY_STEPS = { segment: segmentStep, "segment-sam3": segmentSam3Step };
 
 async function main() {
   if (ONLY !== null && !Object.hasOwn(ONLY_STEPS, ONLY)) throw new Error(`--only takes one of: ${Object.keys(ONLY_STEPS).join(", ")} (got "${ONLY}"). Nothing was run.`);
@@ -2423,6 +2553,8 @@ async function main() {
   // ---------- wave 8: a matte of an object from SAM 2.1, run on this machine (ae_segment) ----------
   // In a comp of its own; logged as SKIP when this machine has no segmentation runtime. Also runs alone: --only segment.
   await segmentStep(expect);
+  // One extra step with SAM 3 (a box and a text prompt) when SAM 3 is installed and usable here; SKIP with what is missing otherwise.
+  await segmentSam3Step(expect);
 
   // ---------- wave 6: tool families, 3D projection, camera solve check, element colour match, slip along a track ----------
   {

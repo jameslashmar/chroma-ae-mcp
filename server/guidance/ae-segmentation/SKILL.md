@@ -1,8 +1,8 @@
 ---
 name: ae-segmentation
-description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."
+description: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Segmentation: a matte of what passes in front
@@ -10,8 +10,8 @@ metadata:
 A hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new
 picture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.
 
-- `ae_segment` runs SAM 2.1 on this machine (nothing is uploaded). From a box or a few clicks on one
-  frame it follows each object through the range and adds one matte layer per object, named
+- `ae_segment` runs SAM 3 or SAM 2.1 on this machine (nothing is uploaded). From a name, a box or a
+  few clicks on one frame it follows each object through the range and adds one matte layer per object, named
   `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.
 - `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the
   surface's track.
@@ -124,10 +124,45 @@ Other answers:
 - A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in
   `settings.json` in the same data folder. That file is theirs to edit, not yours.
 
+## 1a. SAM 3: only the person installs it
+
+SAM 3 is optional. SAM 2.1 (section 1) stays the fallback and runs without it. `ae_segment` picks SAM 3
+on its own when it is installed and runs on this computer's GPU; otherwise SAM 2.1 large. `model: "sam3"`
+asks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "large"` forces SAM 2.1.
+
+**Never try to install or remove SAM 3.** `ae_segment_setup` refuses both (`sam3_install_in_panel`,
+`sam3_remove_in_panel`), and there is no other way for you: do not download the weights yourself, do not run
+the helper's fetch, do not edit `settings.json`, do not press the panel's button for them. Accepting Meta's
+licence is the person's act. When they want SAM 3, tell them where the button is:
+
+> Open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, read the licence, tick "I accept Meta's
+> SAM License" and press Download (3.44 GB). No Hugging Face account is needed.
+
+SAM 3 is Meta's, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from
+a public, unmodified copy of Meta's files. Only if that copy is gone does the panel need the person's own
+Hugging Face access to `facebook/sam3` and `hf auth login`; the panel's message then says so. You never ask
+for, see or handle a token. The panel downloads it only where an NVIDIA GPU is found (Apple GPUs are refused
+here because it was never tried there; a GPU too small is refused at run time with `sam3_gpu_too_small`).
+SAM 3.1 is not used: its repository holds Meta's own checkpoint format, not the transformers format this
+runtime loads.
+
+`ae_segment_setup { action: "status" }` shows `sam3`: whether it is installed, the revision, size, source
+and licence. To remove the whole runtime while SAM 3 is installed, the person removes SAM 3 in the panel
+first.
+
 ## 2. Prompts: say which thing
 
-A prompt marks the object on one frame. SAM follows it through the range, forwards and backwards,
-and finds where it enters and leaves.
+First choose the kind of prompt:
+
+- **A thing that has a name** ("the hand", "phone screen", "the person in the red coat"): a **text
+  prompt**, `{ name, text: "the hand" }`, section 2a. SAM 3 finds every instance of it and tracks each.
+  Prefer it: you do not have to read coordinates off a half-size picture, and a wrong coordinate is how
+  the wrong thing gets cut out.
+- **A thing that has no name** (a shadow, a patch of surface, one of ten identical cups, a part of an
+  object): a **box** or **clicks**, below. They work with SAM 3 and SAM 2.1.
+
+A box or click prompt marks the object on one frame. SAM follows it through the range, forwards and
+backwards, and finds where it enters and leaves.
 
 - **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its
   surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and
@@ -158,6 +193,47 @@ and finds where it enters and leaves.
   particular thing, or before there is a track. Its result's `auto` says what it found (`objects`,
   `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed
   (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.
+
+## 2a. Text prompts (SAM 3)
+
+`prompts: [{ name: "hand", text: "the hand" }]`. No `time`, no box. The whole range is searched: SAM 3
+finds every instance of the phrase on every frame and follows each, with a stable instance id, a score
+and the frames it is on. Short noun phrases work best ("hand", "phone screen", "red car"); one phrase,
+one kind of thing. A phrase for something not in the shot finds nothing (`no_instances`): try another
+word, or use a box.
+
+Which instances to keep, per prompt:
+
+- `select: { mode: "best", n: 1 }`: the highest scores. `{ mode: "nearest", point: {x, y}, time }`: the one
+  nearest a point you read off the frame (`ae_annotate_frame` grid, comp px, full size): this is how
+  "the hand over the screen" is told from another hand. `{ mode: "inside", box, time }`: the one in a
+  box. `{ mode: "ids", ids: [..] }`: instance ids from an earlier run (same model and frames give the
+  same ids). `{ mode: "all" }`: every instance.
+- `box` (with `time`) on a text prompt only limits where instances are accepted: those whose centre is
+  inside it on that frame. `min_score` drops weak ones.
+- `layers: "separate"` (default): one layer per kept instance, `<name> SEG <object> <id>`, so each can be
+  used or left out; `"combined"`: one layer per phrase, the union of its kept instances.
+- `max_instances` (default 8) bounds the instances tracked at once.
+
+**When several instances come back and you gave no `select`, nothing is written.** The answer is
+`state: "needs_choice"`, with the message first, `instances[]` (id, score, `first_time`, `last_time`,
+`box` in comp px) and `review_path`. Do not pick one yourself without looking: open the sheet, which
+shows each instance outlined in its own colour and labelled `#id score` on several frames, decide which
+one the shot means (ask the user when the sheet does not make it clear), and run again with that
+`select`. The second run costs the same time as the first. One instance found needs no choice.
+
+After a written run, `instances[]` lists every candidate, kept or not (`dropped_because`), and the review
+sheet shows the kept ones with a solid outline and the others dotted and marked `(not kept)`. **Look at
+it every time**: a text prompt can name the right kind of thing and still pick the wrong one of them.
+The flags and `islands` of sections 4 and 5 still apply to each kept instance's matte; `faint` is not
+raised for text instances. A score is the detection score on the frame the instance was first found and
+does not change after. Clear objects scored 0.85 to 0.97 in the tests; a find near 0.5 can be a stray
+sliver of a mask, so when the shot has one obvious thing of that name, `min_score: 0.7` keeps such finds
+out of the choice (they are still listed, as dropped). An instance hidden for a few frames (behind
+something) keeps its id when it comes back: its ranges have a gap there.
+
+Text prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what
+is missing; then use a box or clicks (SAM 2.1), or tell the person where the panel's SAM 3 Download button is (section 1a).
 
 ## 3. The run
 
@@ -377,6 +453,8 @@ After Effects), or the result as it is, with what is wrong with it named.
 
 ## Short rules
 
+0. A thing with a name: a text prompt (SAM 3). A thing with none: a box or clicks. Several instances
+   and no `select`: `needs_choice`, nothing written: look at the sheet, choose, run again.
 1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a
    roto layer first.
 2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install

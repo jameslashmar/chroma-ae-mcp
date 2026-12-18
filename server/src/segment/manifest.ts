@@ -304,6 +304,69 @@ export const MODELS: Record<ModelName, ModelSpec> = {
 
 export const MODEL_NAMES = Object.keys(MODELS) as ModelName[];
 
+// ---------- SAM 3 ----------
+
+/** A model ae_segment_setup can install: a SAM 2.1 size or SAM 3. */
+export type SetupModelName = ModelName | "sam3";
+
+export const SAM3_REPO = "facebook/sam3";
+export const SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
+
+/**
+ * The commit of facebook/sam3's main branch that an install fetches (the same constant is SAM3_REVISION in
+ * panel/tools/segment/chroma_segment.py; a test checks they agree). The repository is gated: a person asks for access
+ * on its model page and Meta approves by hand. null would refuse every SAM 3 install with sam3_revision_unset.
+ */
+export const SAM3_REVISION: string | null = "3c879f39826c281e95690f02c7821c4de09afae7";
+
+/**
+ * A public, unmodified copy of Meta's files: the eight transformers files of facebook/sam3 at SAM3_REVISION, byte for
+ * byte, with Meta's LICENSE from the same commit. Not gated, so it downloads with no Hugging Face account. The helper
+ * pins the same two constants (a test checks they agree). facebook/sam3 is used only when this copy is gone.
+ */
+export const SAM3_MIRROR_REPO = "Madbadx/sam3-mirror";
+export const SAM3_MIRROR_REVISION = "75a86d9aefe72dde06902f745ee90884ef5796ce";
+
+/** The licence's main limits in plain words, shown in the panel before a download. The licence text itself governs. */
+export const SAM3_LICENSE_LIMITS = [
+  "You may use, change and share it under the terms of the licence.",
+  "Not for anyone under trade sanctions.",
+  "Not for military, warfare, nuclear, espionage or weapons purposes.",
+  "It comes with no warranty.",
+];
+
+/** Where the person installs SAM 3. No tool can. */
+export const SAM3_PANEL_STEPS =
+  "In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM 3, accept Meta's SAM License and press Download. No Hugging Face account is needed.";
+
+/** Meta's own licence, not Apache-2.0: use, modification and distribution under its terms, with trade-control limits. */
+export const SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" } as const;
+
+/**
+ * What the helper's fetch takes at SAM3_REVISION (its SAM3_FILES, by name), with each file's size and hash as SAM 2.1's
+ * are pinned: sha256 for the weights (the Git LFS oid), the Git blob id for the rest. Read from a snapshot fetched at
+ * that commit and matched against the hub's own listing of it (size, blob id, lfs sha256), 2026-12-17. Not taken:
+ * sam3.pt (Meta's own checkpoint format, 3,450,062,241 bytes, which transformers does not load), README.md, LICENSE,
+ * .gitattributes.
+ */
+export const SAM3_FILES: ModelFile[] = [
+  { path: "config.json", bytes: 25_843, git_oid: "3e600e765b0f1b4c52680aed9ad242c9a90f7ed1" },
+  { path: "model.safetensors", bytes: 3_439_938_512, sha256: "6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a" },
+  { path: "processor_config.json", bytes: 1_712, git_oid: "9d3bd6df8a54852cd56087a3ae019cce051de2b2" },
+  { path: "tokenizer.json", bytes: 3_642_073, git_oid: "bd1e367764006ad6a2249b1dcc0b20879c7c211f" },
+  { path: "tokenizer_config.json", bytes: 799, git_oid: "1f20c0274c5d4581b5ccdcbdddd7a22729b5c57b" },
+  { path: "special_tokens_map.json", bytes: 588, git_oid: "cf0682d6de72c1547f41b4f6d7c59f62deffef94" },
+  { path: "vocab.json", bytes: 862_328, git_oid: "182766ce89b439768edadda342519f33802f5364" },
+  { path: "merges.txt", bytes: 524_619, git_oid: "76e821f1b6f0a9709293c3b6b51ed90980b3166b" },
+];
+
+/** The download and the disk SAM 3 takes: the sum of SAM3_FILES (3.44 GB; the weights are 860 M parameters in fp32). */
+export const SAM3_BYTES = SAM3_FILES.reduce((s, f) => s + f.bytes, 0);
+
+/** Only for the fallback, when the public copy is gone: what a person must do to fetch from facebook/sam3. */
+export const SAM3_ACCESS_STEPS =
+  "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
+
 /**
  * The weights an install fetches unless asked for others: SAM 2.1 large on every device, the model ae_segment runs
  * unless a call or the segment.model setting names another (settings.ts DEFAULT_SEGMENT_MODEL). A smaller one only
@@ -364,13 +427,13 @@ export interface SizeEstimate {
     uv: { download_bytes: number; disk_bytes: number };
     python: { download_bytes: number; disk_bytes: number };
     packages: { download_bytes: number; disk_bytes: number; lock: string };
-    models: { download_bytes: number; disk_bytes: number; names: ModelName[] };
+    models: { download_bytes: number; disk_bytes: number; names: SetupModelName[] };
   };
 }
 
-export function estimateSizes(lockSpec: LockSpec, models: ModelName[]): SizeEstimate {
+export function estimateSizes(lockSpec: LockSpec, models: SetupModelName[]): SizeEstimate {
   const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + MODELS[m].bytes, 0);
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_BYTES : MODELS[m].bytes), 0);
   const parts = {
     uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
     python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
