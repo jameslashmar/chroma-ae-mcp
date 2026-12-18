@@ -13,6 +13,14 @@ function texture(x: number, y: number): number {
 interface Opts {
   blobX?: number;
   holdout?: boolean;
+  /** The share of the plate's blob that the comp shows over the insert (a glare layer for a reflection: 0 = nothing, 1 = all). */
+  carry?: number;
+  /** The holdout only reaches up to this x (a partial holdout). */
+  holdUntil?: number;
+  /** A bright band instead of a dark blob (a reflection of a door). */
+  bright?: boolean;
+  /** The blob only exists inside the quad (a reflection on glass stops at the rim). */
+  clip?: boolean;
   /** Per frame: replaces the picture inside the quad (a screen showing video). */
   content?: (t: number, x: number, y: number) => number;
   gain?: number;
@@ -28,11 +36,15 @@ function frame(t: number, o: Opts) {
       let v = texture(x, y) * (o.gain ?? 1);
       if (inQuad && o.content) v = o.content(t, x, y);
       let rgb = [v, v * 0.9, v * 0.8];
-      const blob = o.blobX !== undefined && x >= o.blobX && x < o.blobX + 70 && y >= 70 && y < 110;
-      if (blob) rgb = [20, 20, 25];
+      const blob = o.blobX !== undefined && x >= o.blobX && x < o.blobX + 70 && y >= 70 && y < 110 && (!o.clip || inQuad);
+      if (blob) rgb = o.bright ? [235, 235, 240] : [20, 20, 25];
       plate.data.set([rgb[0], rgb[1], rgb[2], 255], k);
       let c = rgb;
-      if (inQuad && !(blob && o.holdout)) c = [230, 40, 160];
+      if (inQuad) {
+        c = [150, 40, 150];
+        if (blob && o.holdout && (o.holdUntil === undefined || x < o.holdUntil)) c = rgb;
+        else if (blob && o.carry) c = [0, 1, 2].map((q) => Math.max(0, Math.min(255, [150, 40, 150][q] + o.carry! * (rgb[q] - [v, v * 0.9, v * 0.8][q]))));
+      }
       comp.data.set([c[0], c[1], c[2], 255], k);
     }
   }
@@ -40,12 +52,15 @@ function frame(t: number, o: Opts) {
 }
 
 function run(times: number[], make: (i: number) => Opts) {
+  const dbg = process.env.DBG;
   const col = new OcclusionCollector();
   times.forEach((t, i) => {
     const f = frame(t, make(i));
     col.add({ time: t, plate: f.plate, composite: f.composite, quad: QUAD, comp: { width: W, height: H } });
   });
-  return occlusionCheck(col.result());
+  const r = col.result();
+  if (dbg) console.log(JSON.stringify(r.frames.map((f) => [f.time, f.state, +f.present.toFixed(3), +f.covered.toFixed(3), +f.inside_only.toFixed(3)])));
+  return occlusionCheck(r);
 }
 
 const T = Array.from({ length: 12 }, (_, i) => i * 0.2);
@@ -79,6 +94,22 @@ describe("occlusion check", () => {
     const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, holdout: true }));
     expect(c.verdict).toBe("pass");
     expect(c.summary).toMatch(/hold/);
+  });
+  it("passes a reflection the glare layer carries over the insert (a bright band across the edge, the comp shows most of it)", () => {
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, bright: true, carry: 0.7 }));
+    expect(c.verdict).toBe("pass");
+  });
+  it("fails the same reflection when nothing carries it", () => {
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, bright: true }));
+    expect(c.verdict).toBe("fail");
+  });
+  it("passes a reflection on the glass that runs to the quad's edge but stops at the rim, even when the glare layer carries none of it", () => {
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, bright: true, clip: true }));
+    expect(c.verdict).toBe("pass");
+  });
+  it("a partial holdout leaves what it does not reach as covered: a warn, not a pass and not a fail", () => {
+    const c = run(T, (i) => ({ blobX: i >= 3 && i <= 6 ? 120 : undefined, holdout: true, holdUntil: 150 }));
+    expect(c.verdict).toBe("warn");
   });
   it("is not verified with too few frames", () => {
     const c = run(T.slice(0, 3), () => ({ blobX: 120 }));

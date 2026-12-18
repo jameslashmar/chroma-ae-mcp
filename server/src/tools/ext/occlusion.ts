@@ -19,8 +19,13 @@
  *   4. A blob is something in FRONT of the surface when it reaches across the quad's edge: it has cells inside the quad and
  *      cells in the ring just outside it (or leaves the frame there). A change that stays inside the quad (a reflection
  *      on glass, a light, the screen's own moving picture) is not counted: a thing standing in front comes from outside.
- *   5. Of the cells of such blobs, the ones the composite does NOT show as the plate are covered: the insert is painted
- *      over them. With a holdout above the insert the composite shows the plate there, so a correct holdout reads clean.
+ *   5. The composite gets its own clean look the same way (per-cell median over the judged frames, after the same gain and
+ *      offset fit). In a blob, the plate's change from its clean look is set against the composite's change from its own: a
+ *      cell is covered when the plate changed there and the composite did not follow (the share of the plate's change that
+ *      shows in the composite, over a 3x3 neighbourhood, is under OCCLUSION_CARRY) and the composite is not the plate
+ *      itself there. An insert always differs from the plate, so a plate change that crosses the quad is not covered just
+ *      for that: with a glare layer that puts the plate's highlights back over the insert (reflections) the composite
+ *      carries the change, and with a holdout above the insert it shows the plate.
  *   6. A frame whose cells are nearly all different is a picture that changes everywhere (a screen showing video, a
  *      cut): it is not judged. Too few judged frames, or such frames on half of them, is not measured.
  *
@@ -43,8 +48,14 @@ export const OCCLUSION_GRID_LONG = 96;
 export const OCCLUSION_MIN_FRAMES = 6;
 /** 8-bit levels the plate may lie outside the clean look's 3x3 envelope before a cell is "in front". */
 export const OCCLUSION_DIFF_LEVELS = 28;
-/** 8-bit levels the composite must differ from the plate for the insert to count as covering a cell. */
+/** 8-bit levels the composite may differ from the plate for it to count as showing the plate at a cell (a holdout above the insert). */
 export const OCCLUSION_COVER_LEVELS = 24;
+/** A cell counts as held out when the composite shows the plate on at least this share of the frames where the plate agrees with its clean look. */
+export const OCCLUSION_HELD_SHARE = 0.5;
+/** The neighbourhood the carried share is read over: cells each way (2 = 5x5). */
+export const OCCLUSION_CARRY_RADIUS = 2;
+/** The share of the plate's change (from its clean look) that the composite must show, over a cell's neighbourhood, for the change to count as carried (not covered). */
+export const OCCLUSION_CARRY = 0.05;
 /** A blob smaller than this share of the quad is not something in front (grain, a look-alike speck). */
 export const OCCLUSION_MIN_BLOB_SHARE = 0.01;
 /** A frame with more than this share of the quad "in front" changes everywhere (video, a cut): it is not judged. */
@@ -198,6 +209,8 @@ export interface OcclusionFrame {
   covered: number;
   /** The share of the quad that differs from the clean look without reaching across its edge (a reflection, a light, the screen's own picture): not counted. */
   inside_only: number;
+  /** The share of the plate's change (from its clean look) over the cells in front that the composite shows: 1 = all of it (a holdout), 0 = none (the insert is painted over it). */
+  carry?: number;
   /** The covered cells' bounding box in comp pixels [x0, y0, x1, y1]. */
   bbox?: [number, number, number, number];
 }
@@ -318,57 +331,97 @@ export class OcclusionCollector {
     }
     const usable = usableIdx.map((gi) => this.grids[gi]);
     // The clean look: per-cell median over the usable frames, the brightness and colour of every frame fitted to it, twice.
-    const gains = usable.map(() => [
-      { a: 1, b: 0 },
-      { a: 1, b: 0 },
-      { a: 1, b: 0 },
-    ]);
-    const bg = new Float32Array(n * 3);
+    // Built for the plate and, the same way, for the composite.
     const bgValid = new Uint8Array(n);
-    const buildBackground = () => {
+    const cleanLook = (pick: (g: FrameGrid) => Float32Array) => {
+      const gains = usable.map(() => [
+        { a: 1, b: 0 },
+        { a: 1, b: 0 },
+        { a: 1, b: 0 },
+      ]);
+      const bg = new Float32Array(n * 3);
+      const buildBackground = () => {
+        const col: number[] = [];
+        for (let k = 0; k < n; k++) {
+          if (!inside[k]) continue;
+          let cnt = 0;
+          for (const g of usable) if (g.valid[k]) cnt++;
+          bgValid[k] = cnt >= Math.max(3, Math.ceil(usable.length / 2)) ? 1 : 0;
+          if (!bgValid[k]) continue;
+          for (let c = 0; c < 3; c++) {
+            col.length = 0;
+            for (let f = 0; f < usable.length; f++) {
+              const g = usable[f];
+              if (!g.valid[k]) continue;
+              const gn = gains[f][c];
+              col.push((pick(g)[k * 3 + c] - gn.b) / gn.a);
+            }
+            bg[k * 3 + c] = median(col);
+          }
+        }
+      };
+      buildBackground();
+      for (let iter = 0; iter < 2; iter++) {
+        for (let f = 0; f < usable.length; f++) {
+          const g = usable[f];
+          for (let c = 0; c < 3; c++) {
+            const x = new Float64Array(n);
+            const y = new Float64Array(n);
+            const v = new Uint8Array(n);
+            for (let k = 0; k < n; k++) {
+              x[k] = bg[k * 3 + c];
+              y[k] = pick(g)[k * 3 + c];
+              v[k] = inside[k] && g.valid[k] && bgValid[k] ? 1 : 0;
+            }
+            gains[f][c] = robustGainOffset(x, y, v);
+          }
+        }
+        buildBackground();
+      }
+      return { bg, gains };
+    };
+    const { bg, gains } = cleanLook((g) => g.plate);
+    const { bg: cbg, gains: cgains } = cleanLook((g) => g.comp);
+    // The ring outside the quad gets a clean look of its own (same fits, median of the frames), so that a change that runs on past the edge
+    // can be told from one that stops at it: a reflection on glass does not change the rim round it.
+    const ringBg = new Float32Array(n * 3);
+    const ringValid = new Uint8Array(n);
+    {
       const col: number[] = [];
       for (let k = 0; k < n; k++) {
-        if (!inside[k]) continue;
+        if (inside[k]) continue;
         let cnt = 0;
         for (const g of usable) if (g.valid[k]) cnt++;
-        bgValid[k] = cnt >= Math.max(3, Math.ceil(usable.length / 2)) ? 1 : 0;
-        if (!bgValid[k]) continue;
+        if (cnt < Math.max(3, Math.ceil(usable.length / 2))) continue;
+        ringValid[k] = 1;
         for (let c = 0; c < 3; c++) {
           col.length = 0;
           for (let f = 0; f < usable.length; f++) {
             const g = usable[f];
-            if (!g.valid[k]) continue;
-            const gn = gains[f][c];
-            col.push((g.plate[k * 3 + c] - gn.b) / gn.a);
+            if (g.valid[k]) col.push((g.plate[k * 3 + c] - gains[f][c].b) / gains[f][c].a);
           }
-          bg[k * 3 + c] = median(col);
+          ringBg[k * 3 + c] = median(col);
         }
       }
-    };
-    buildBackground();
-    for (let iter = 0; iter < 2; iter++) {
-      for (let f = 0; f < usable.length; f++) {
-        const g = usable[f];
-        for (let c = 0; c < 3; c++) {
-          const x = new Float64Array(n);
-          const y = new Float64Array(n);
-          const v = new Uint8Array(n);
-          for (let k = 0; k < n; k++) {
-            x[k] = bg[k * 3 + c];
-            y[k] = g.plate[k * 3 + c];
-            v[k] = inside[k] && g.valid[k] && bgValid[k] ? 1 : 0;
-          }
-          gains[f][c] = robustGainOffset(x, y, v);
-        }
-      }
-      buildBackground();
     }
+    // Pass 1: per frame, the cells that differ from the plate's clean look, and the blobs of them that stand in front.
+    const stash: Array<{ pred: Float32Array; predC: Float32Array; mask: Uint8Array; front: Uint8Array; usableCells: number; rawInside: number } | undefined> = [];
     for (let f = 0; f < usable.length; f++) {
       const g = usable[f];
-      const out = frames[usableIdx[f]];
       // Expected plate: the clean look through this frame's fit, and its 3x3 envelope per channel.
       const pred = new Float32Array(n * 3);
-      for (let k = 0; k < n; k++) if (inside[k]) for (let c = 0; c < 3; c++) pred[k * 3 + c] = gains[f][c].a * bg[k * 3 + c] + gains[f][c].b;
+      const predC = new Float32Array(n * 3);
+      const ringPred = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) {
+        if (inside[k]) {
+          for (let c = 0; c < 3; c++) {
+            pred[k * 3 + c] = gains[f][c].a * bg[k * 3 + c] + gains[f][c].b;
+            predC[k * 3 + c] = cgains[f][c].a * cbg[k * 3 + c] + cgains[f][c].b;
+          }
+        } else if (ringValid[k]) {
+          for (let c = 0; c < 3; c++) ringPred[k * 3 + c] = gains[f][c].a * ringBg[k * 3 + c] + gains[f][c].b;
+        }
+      }
       let mask: Uint8Array = new Uint8Array(n);
       let usableCells = 0;
       for (let j = ring; j < ring + ny; j++) {
@@ -403,22 +456,85 @@ export class OcclusionCollector {
       let rawInside = 0;
       for (let k = 0; k < n; k++) if (mask[k]) rawInside++;
       // Blobs that stand in front: they run on past the quad's edge.
-      const front = frontBlobs(mask, g, NX, NY, ring, Math.max(3, Math.round(OCCLUSION_MIN_BLOB_SHARE * usableCells)));
+      const front = frontBlobs(mask, g, NX, NY, ring, Math.max(3, Math.round(OCCLUSION_MIN_BLOB_SHARE * usableCells)), ringPred, ringValid);
+      stash[f] = { pred, predC, mask, front, usableCells, rawInside };
+    }
+    // A cell whose clean look is itself the thing in front (it stands there on most of the judged frames, so the median is it): where the plate
+    // agrees with the clean look the composite already shows the plate (a holdout above the insert). The frames that differ from it are then the
+    // empty surface, not something in front, and nothing there is covered.
+    const held = new Uint8Array(n);
+    for (let k = 0; k < n; k++) {
+      if (!inside[k] || !bgValid[k]) continue;
+      let agree = 0;
+      let shown = 0;
+      for (let f = 0; f < usable.length; f++) {
+        const st = stash[f];
+        const g = usable[f];
+        if (!st || !g.valid[k] || st.mask[k]) continue;
+        agree++;
+        let d = 0;
+        for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
+        if (d <= OCCLUSION_COVER_LEVELS) shown++;
+      }
+      if (agree >= 3 && shown >= OCCLUSION_HELD_SHARE * agree) held[k] = 1;
+    }
+    // Pass 2: where the composite does not follow the plate's change.
+    for (let f = 0; f < usable.length; f++) {
+      const st = stash[f];
+      if (!st) continue;
+      const g = usable[f];
+      const out = frames[usableIdx[f]];
+      const { pred, predC, mask, usableCells, rawInside } = st;
+      const front = st.front.slice();
+      for (let k = 0; k < n; k++) if (held[k]) front[k] = 0;
       let present = 0;
       let covered = 0;
+      let sumNum = 0;
+      let sumDen = 0;
       let x0 = Infinity;
       let y0 = Infinity;
       let x1 = -Infinity;
       let y1 = -Infinity;
+      // The change of the plate from its clean look, and of the composite from its own, per cell (summed over the three channels as a dot product).
+      const pp = new Float32Array(n);
+      const cp = new Float32Array(n);
+      for (let k = 0; k < n; k++) {
+        if (!front[k]) continue;
+        for (let c = 0; c < 3; c++) {
+          const dp = g.plate[k * 3 + c] - pred[k * 3 + c];
+          const dc = g.comp[k * 3 + c] - predC[k * 3 + c];
+          pp[k] += dp * dp;
+          cp[k] += dp * dc;
+        }
+      }
       for (let k = 0; k < n; k++) {
         if (!front[k]) continue;
         present++;
-        let d = 0;
-        for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
-        if (d > OCCLUSION_COVER_LEVELS) {
+        sumNum += cp[k];
+        sumDen += pp[k];
+        // The share of the plate's change that the composite shows, over the blob cells of the 3x3 neighbourhood.
+        const ki = k % NX;
+        const kj = (k - ki) / NX;
+        let num = 0;
+        let den = 0;
+        for (let dj = -OCCLUSION_CARRY_RADIUS; dj <= OCCLUSION_CARRY_RADIUS; dj++) {
+          for (let di = -OCCLUSION_CARRY_RADIUS; di <= OCCLUSION_CARRY_RADIUS; di++) {
+            const ii = ki + di;
+            const jj = kj + dj;
+            if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue;
+            const kk = jj * NX + ii;
+            if (!front[kk]) continue;
+            num += cp[kk];
+            den += pp[kk];
+          }
+        }
+        // Carried: the composite shows the plate itself there (a holdout above the insert), or follows the plate's change (a glare layer's highlights).
+        let shows = 0;
+        for (let c = 0; c < 3; c++) shows = Math.max(shows, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
+        if (shows > OCCLUSION_COVER_LEVELS && (!(den > 0) || num / den < OCCLUSION_CARRY)) {
           covered++;
-          const i = (k % NX) - ring;
-          const j = (k - (k % NX)) / NX - ring;
+          const i = ki - ring;
+          const j = kj - ring;
           const p = mapPoint(g.map, (i + 0.5) / nx, (j + 0.5) / ny);
           if (p) {
             x0 = Math.min(x0, p[0]);
@@ -428,6 +544,7 @@ export class OcclusionCollector {
           }
         }
       }
+      if (sumDen > 0) out.carry = sumNum / sumDen;
       out.present = present / usableCells;
       out.covered = covered / usableCells;
       out.inside_only = Math.max(0, rawInside - present) / usableCells;
@@ -465,9 +582,9 @@ function open4(m: Uint8Array, nx: number, ny: number): Uint8Array {
  * run on past the quad's edge. From each blob cell on the quad's edge a walk goes outward through the ring while the plate keeps
  * the colour of that cell (within OCCLUSION_CONTINUE_LEVELS); a walk that gets OCCLUSION_RING_DEPTH cells out (or meets the
  * frame's edge) is a crossing, and a blob with OCCLUSION_MIN_CROSSINGS of them, and `minInside` cells, is in front. A reflection
- * on glass or a highlight stops at the rim, which has another colour. Returns the mask of the cells of those blobs.
+ * on glass or a highlight stops at the rim: that has another colour, or does not change from its own clean look. Returns the mask of the cells of those blobs.
  */
-function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: number, minInside: number): Uint8Array {
+function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: number, minInside: number, ringPred: Float32Array, ringValid: Uint8Array): Uint8Array {
   const seen = new Uint8Array(m.length);
   const out = new Uint8Array(m.length);
   const stack: number[] = [];
@@ -482,6 +599,12 @@ function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: n
       kk += di + dj * NX;
       if (!g.valid[kk]) return step > 1;
       for (let c = 0; c < 3; c++) if (Math.abs(g.plate[kk * 3 + c] - c0[c]) > OCCLUSION_CONTINUE_LEVELS) return false;
+      // It must also differ from the ring cell's own clean look: the thing goes on over the rim, it is not a reflection that stops at it.
+      if (ringValid[kk]) {
+        let d = 0;
+        for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.plate[kk * 3 + c] - ringPred[kk * 3 + c]));
+        if (d <= OCCLUSION_DIFF_LEVELS) return false;
+      }
     }
     return true;
   };
@@ -516,18 +639,37 @@ function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: n
 // ---------- the verdict ----------
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 
 /** The tools the check names when it fails or warns. */
 export const OCCLUSION_FIXES = [
-  { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert, built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
+  { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert (pass the insert, the plate, the same track and region = the insert's four corners; when it has written the holdout it judges the insert again and returns `picture`), built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
   { tool: "ae_screen_foreground", why: "a hand or object over a green or blue screen: a measured key limited to the insert keeps it over the new picture" },
 ];
 
-function timesText(times: number[]): string {
-  const t = times.map((x) => `${r2(x)}`);
-  if (t.length <= 1) return `${t[0] ?? ""} s`;
-  return `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]} s`;
+/**
+ * Where the flagged frames are, as runs of consecutive judged frames ("0 to 0.4 s, 2.5 to 5.16 s"), not as one range from the first to the last:
+ * the frames between two runs were judged clean. At most four runs, then a count of the rest.
+ */
+function runsText(judged: OcclusionFrame[]): string {
+  const sorted = judged.slice().sort((a, b) => a.time - b.time);
+  const runs: Array<[number, number]> = [];
+  let open: [number, number] | null = null;
+  for (const f of sorted) {
+    if (f.covered >= OCCLUSION_WARN_SHARE) {
+      if (open) open[1] = f.time;
+      else open = [f.time, f.time];
+    } else if (open) {
+      runs.push(open);
+      open = null;
+    }
+  }
+  if (open) runs.push(open);
+  const one = (r: [number, number]) => (r[0] === r[1] ? `${r2(r[0])}` : `${r2(r[0])} to ${r2(r[1])}`);
+  const shown = runs.slice(0, 4).map(one).join(", ");
+  const more = runs.length > 4 ? ` and ${runs.length - 4} more stretch${runs.length - 4 === 1 ? "" : "es"}` : "";
+  return `${runs.length === 1 && runs[0][0] === runs[0][1] ? "at" : "over"} ${shown}${more} s`;
 }
 
 /**
@@ -567,13 +709,13 @@ export function occlusionCheck(res: OcclusionResult): PictureCheck {
   const worst = hit[0];
   const where = worst.bbox ? `, around x ${worst.bbox[0]} to ${worst.bbox[2]}, y ${worst.bbox[1]} to ${worst.bbox[3]} in comp pixels` : "";
   const verdict = strong.length >= OCCLUSION_FAIL_FRAMES ? "fail" : "warn";
-  const all = hit.map((f) => f.time).sort((a, b) => a - b);
-  const frameList = all.length <= 6 ? `at ${timesText(all)}` : `from ${r2(all[0])} to ${r2(all[all.length - 1])} s`;
+  const frameList = runsText(judged);
   return {
     check,
     verdict,
-    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct(worst.covered)} of the quad at ${r2(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (a hand over a green or blue screen: ae_screen_foreground).`,
+    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct(worst.covered)} of the quad at ${r2(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (insert, plate, the same track, region = the insert's four corners: it then judges the insert again and returns the new picture; a hand over a green or blue screen: ae_screen_foreground).`,
     worst_times: times,
+    samples: judged.map((f) => [r2(f.time), r4(f.covered)] as [number, number]),
     fixes: OCCLUSION_FIXES,
   };
 }

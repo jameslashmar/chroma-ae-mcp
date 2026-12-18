@@ -70102,8 +70102,8 @@ function pyrDown(img) {
     const r15 = refl(c - 1, h) * ow;
     const r223 = refl(c, h) * ow;
     const r314 = refl(c + 1, h) * ow;
-    const r419 = refl(c + 2, h) * ow;
-    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r15 + x] + 6 * tmp[r223 + x] + 4 * tmp[r314 + x] + tmp[r419 + x]) / 16;
+    const r420 = refl(c + 2, h) * ow;
+    for (let x = 0; x < ow; x++) out[y * ow + x] = (tmp[r0 + x] + 4 * tmp[r15 + x] + 6 * tmp[r223 + x] + 4 * tmp[r314 + x] + tmp[r420 + x]) / 16;
   }
   return { width: ow, height: oh, data: out };
 }
@@ -89094,7 +89094,7 @@ function open4(m, nx, ny) {
   }
   return out;
 }
-function frontBlobs(m, g, NX, NY, ring, minInside) {
+function frontBlobs(m, g, NX, NY, ring, minInside, ringPred, ringValid) {
   const seen = new Uint8Array(m.length);
   const out = new Uint8Array(m.length);
   const stack = [];
@@ -89108,6 +89108,11 @@ function frontBlobs(m, g, NX, NY, ring, minInside) {
       kk += di + dj * NX;
       if (!g.valid[kk]) return step3 > 1;
       for (let c = 0; c < 3; c++) if (Math.abs(g.plate[kk * 3 + c] - c0[c]) > OCCLUSION_CONTINUE_LEVELS) return false;
+      if (ringValid[kk]) {
+        let d = 0;
+        for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.plate[kk * 3 + c] - ringPred[kk * 3 + c]));
+        if (d <= OCCLUSION_DIFF_LEVELS) return false;
+      }
     }
     return true;
   };
@@ -89138,10 +89143,24 @@ function frontBlobs(m, g, NX, NY, ring, minInside) {
   }
   return out;
 }
-function timesText(times) {
-  const t = times.map((x) => `${r215(x)}`);
-  if (t.length <= 1) return `${t[0] ?? ""} s`;
-  return `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]} s`;
+function runsText(judged) {
+  const sorted = judged.slice().sort((a, b) => a.time - b.time);
+  const runs = [];
+  let open2 = null;
+  for (const f of sorted) {
+    if (f.covered >= OCCLUSION_WARN_SHARE) {
+      if (open2) open2[1] = f.time;
+      else open2 = [f.time, f.time];
+    } else if (open2) {
+      runs.push(open2);
+      open2 = null;
+    }
+  }
+  if (open2) runs.push(open2);
+  const one = (r) => r[0] === r[1] ? `${r215(r[0])}` : `${r215(r[0])} to ${r215(r[1])}`;
+  const shown = runs.slice(0, 4).map(one).join(", ");
+  const more = runs.length > 4 ? ` and ${runs.length - 4} more stretch${runs.length - 4 === 1 ? "" : "es"}` : "";
+  return `${runs.length === 1 && runs[0][0] === runs[0][1] ? "at" : "over"} ${shown}${more} s`;
 }
 function occlusionCheck(res) {
   const check2 = "occlusion";
@@ -89175,17 +89194,17 @@ function occlusionCheck(res) {
   const worst = hit[0];
   const where = worst.bbox ? `, around x ${worst.bbox[0]} to ${worst.bbox[2]}, y ${worst.bbox[1]} to ${worst.bbox[3]} in comp pixels` : "";
   const verdict2 = strong.length >= OCCLUSION_FAIL_FRAMES ? "fail" : "warn";
-  const all = hit.map((f) => f.time).sort((a, b) => a - b);
-  const frameList = all.length <= 6 ? `at ${timesText(all)}` : `from ${r215(all[0])} to ${r215(all[all.length - 1])} s`;
+  const frameList = runsText(judged);
   return {
     check: check2,
     verdict: verdict2,
-    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct3(worst.covered)} of the quad at ${r215(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (a hand over a green or blue screen: ae_screen_foreground).`,
+    summary: `Something stands in front of the surface on ${hit.length} of ${judged.length} judged frames, ${frameList}, and the insert is painted over it (up to ${pct3(worst.covered)} of the quad at ${r215(worst.time)} s${where}).${evText} Hold it out with ae_occluder_matte (insert, plate, the same track, region = the insert's four corners: it then judges the insert again and returns the new picture; a hand over a green or blue screen: ae_screen_foreground).`,
     worst_times: times,
+    samples: judged.map((f) => [r215(f.time), r410(f.covered)]),
     fixes: OCCLUSION_FIXES
   };
 }
-var OCCLUSION_GRID_LONG, OCCLUSION_MIN_FRAMES, OCCLUSION_DIFF_LEVELS, OCCLUSION_COVER_LEVELS, OCCLUSION_MIN_BLOB_SHARE, OCCLUSION_EVERYWHERE_SHARE, OCCLUSION_RING_DEPTH, OCCLUSION_CONTINUE_LEVELS, OCCLUSION_MIN_CROSSINGS, OCCLUSION_WARN_SHARE, OCCLUSION_FAIL_SHARE, OCCLUSION_FAIL_FRAMES, OcclusionCollector, r215, pct3, OCCLUSION_FIXES;
+var OCCLUSION_GRID_LONG, OCCLUSION_MIN_FRAMES, OCCLUSION_DIFF_LEVELS, OCCLUSION_COVER_LEVELS, OCCLUSION_HELD_SHARE, OCCLUSION_CARRY_RADIUS, OCCLUSION_CARRY, OCCLUSION_MIN_BLOB_SHARE, OCCLUSION_EVERYWHERE_SHARE, OCCLUSION_RING_DEPTH, OCCLUSION_CONTINUE_LEVELS, OCCLUSION_MIN_CROSSINGS, OCCLUSION_WARN_SHARE, OCCLUSION_FAIL_SHARE, OCCLUSION_FAIL_FRAMES, OcclusionCollector, r215, r410, pct3, OCCLUSION_FIXES;
 var init_occlusion = __esm({
   "src/tools/ext/occlusion.ts"() {
     "use strict";
@@ -89193,6 +89212,9 @@ var init_occlusion = __esm({
     OCCLUSION_MIN_FRAMES = 6;
     OCCLUSION_DIFF_LEVELS = 28;
     OCCLUSION_COVER_LEVELS = 24;
+    OCCLUSION_HELD_SHARE = 0.5;
+    OCCLUSION_CARRY_RADIUS = 2;
+    OCCLUSION_CARRY = 0.05;
     OCCLUSION_MIN_BLOB_SHARE = 0.01;
     OCCLUSION_EVERYWHERE_SHARE = 0.9;
     OCCLUSION_RING_DEPTH = 3;
@@ -89304,56 +89326,92 @@ var init_occlusion = __esm({
           return { measured: false, reason: `${usableIdx.length} frame${usableIdx.length === 1 ? "" : "s"} with the quad inside the picture (at least ${OCCLUSION_MIN_FRAMES} are needed to tell what the surface looks like without anything in front of it)`, frames, grid: [nx, ny] };
         }
         const usable = usableIdx.map((gi) => this.grids[gi]);
-        const gains = usable.map(() => [
-          { a: 1, b: 0 },
-          { a: 1, b: 0 },
-          { a: 1, b: 0 }
-        ]);
-        const bg = new Float32Array(n * 3);
         const bgValid = new Uint8Array(n);
-        const buildBackground = () => {
+        const cleanLook2 = (pick6) => {
+          const gains2 = usable.map(() => [
+            { a: 1, b: 0 },
+            { a: 1, b: 0 },
+            { a: 1, b: 0 }
+          ]);
+          const bg2 = new Float32Array(n * 3);
+          const buildBackground = () => {
+            const col = [];
+            for (let k = 0; k < n; k++) {
+              if (!inside[k]) continue;
+              let cnt = 0;
+              for (const g of usable) if (g.valid[k]) cnt++;
+              bgValid[k] = cnt >= Math.max(3, Math.ceil(usable.length / 2)) ? 1 : 0;
+              if (!bgValid[k]) continue;
+              for (let c = 0; c < 3; c++) {
+                col.length = 0;
+                for (let f = 0; f < usable.length; f++) {
+                  const g = usable[f];
+                  if (!g.valid[k]) continue;
+                  const gn = gains2[f][c];
+                  col.push((pick6(g)[k * 3 + c] - gn.b) / gn.a);
+                }
+                bg2[k * 3 + c] = median10(col);
+              }
+            }
+          };
+          buildBackground();
+          for (let iter = 0; iter < 2; iter++) {
+            for (let f = 0; f < usable.length; f++) {
+              const g = usable[f];
+              for (let c = 0; c < 3; c++) {
+                const x = new Float64Array(n);
+                const y = new Float64Array(n);
+                const v = new Uint8Array(n);
+                for (let k = 0; k < n; k++) {
+                  x[k] = bg2[k * 3 + c];
+                  y[k] = pick6(g)[k * 3 + c];
+                  v[k] = inside[k] && g.valid[k] && bgValid[k] ? 1 : 0;
+                }
+                gains2[f][c] = robustGainOffset(x, y, v);
+              }
+            }
+            buildBackground();
+          }
+          return { bg: bg2, gains: gains2 };
+        };
+        const { bg, gains } = cleanLook2((g) => g.plate);
+        const { bg: cbg, gains: cgains } = cleanLook2((g) => g.comp);
+        const ringBg = new Float32Array(n * 3);
+        const ringValid = new Uint8Array(n);
+        {
           const col = [];
           for (let k = 0; k < n; k++) {
-            if (!inside[k]) continue;
+            if (inside[k]) continue;
             let cnt = 0;
             for (const g of usable) if (g.valid[k]) cnt++;
-            bgValid[k] = cnt >= Math.max(3, Math.ceil(usable.length / 2)) ? 1 : 0;
-            if (!bgValid[k]) continue;
+            if (cnt < Math.max(3, Math.ceil(usable.length / 2))) continue;
+            ringValid[k] = 1;
             for (let c = 0; c < 3; c++) {
               col.length = 0;
               for (let f = 0; f < usable.length; f++) {
                 const g = usable[f];
-                if (!g.valid[k]) continue;
-                const gn = gains[f][c];
-                col.push((g.plate[k * 3 + c] - gn.b) / gn.a);
+                if (g.valid[k]) col.push((g.plate[k * 3 + c] - gains[f][c].b) / gains[f][c].a);
               }
-              bg[k * 3 + c] = median10(col);
+              ringBg[k * 3 + c] = median10(col);
             }
           }
-        };
-        buildBackground();
-        for (let iter = 0; iter < 2; iter++) {
-          for (let f = 0; f < usable.length; f++) {
-            const g = usable[f];
-            for (let c = 0; c < 3; c++) {
-              const x = new Float64Array(n);
-              const y = new Float64Array(n);
-              const v = new Uint8Array(n);
-              for (let k = 0; k < n; k++) {
-                x[k] = bg[k * 3 + c];
-                y[k] = g.plate[k * 3 + c];
-                v[k] = inside[k] && g.valid[k] && bgValid[k] ? 1 : 0;
-              }
-              gains[f][c] = robustGainOffset(x, y, v);
-            }
-          }
-          buildBackground();
         }
+        const stash = [];
         for (let f = 0; f < usable.length; f++) {
           const g = usable[f];
-          const out = frames[usableIdx[f]];
           const pred = new Float32Array(n * 3);
-          for (let k = 0; k < n; k++) if (inside[k]) for (let c = 0; c < 3; c++) pred[k * 3 + c] = gains[f][c].a * bg[k * 3 + c] + gains[f][c].b;
+          const predC = new Float32Array(n * 3);
+          const ringPred = new Float32Array(n * 3);
+          for (let k = 0; k < n; k++) {
+            if (inside[k]) {
+              for (let c = 0; c < 3; c++) {
+                pred[k * 3 + c] = gains[f][c].a * bg[k * 3 + c] + gains[f][c].b;
+                predC[k * 3 + c] = cgains[f][c].a * cbg[k * 3 + c] + cgains[f][c].b;
+              }
+            } else if (ringValid[k]) {
+              for (let c = 0; c < 3; c++) ringPred[k * 3 + c] = gains[f][c].a * ringBg[k * 3 + c] + gains[f][c].b;
+            }
+          }
           let mask = new Uint8Array(n);
           let usableCells = 0;
           for (let j = ring; j < ring + ny; j++) {
@@ -89387,22 +89445,78 @@ var init_occlusion = __esm({
           mask = open4(mask, NX, NY);
           let rawInside = 0;
           for (let k = 0; k < n; k++) if (mask[k]) rawInside++;
-          const front = frontBlobs(mask, g, NX, NY, ring, Math.max(3, Math.round(OCCLUSION_MIN_BLOB_SHARE * usableCells)));
+          const front = frontBlobs(mask, g, NX, NY, ring, Math.max(3, Math.round(OCCLUSION_MIN_BLOB_SHARE * usableCells)), ringPred, ringValid);
+          stash[f] = { pred, predC, mask, front, usableCells, rawInside };
+        }
+        const held = new Uint8Array(n);
+        for (let k = 0; k < n; k++) {
+          if (!inside[k] || !bgValid[k]) continue;
+          let agree = 0;
+          let shown = 0;
+          for (let f = 0; f < usable.length; f++) {
+            const st = stash[f];
+            const g = usable[f];
+            if (!st || !g.valid[k] || st.mask[k]) continue;
+            agree++;
+            let d = 0;
+            for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
+            if (d <= OCCLUSION_COVER_LEVELS) shown++;
+          }
+          if (agree >= 3 && shown >= OCCLUSION_HELD_SHARE * agree) held[k] = 1;
+        }
+        for (let f = 0; f < usable.length; f++) {
+          const st = stash[f];
+          if (!st) continue;
+          const g = usable[f];
+          const out = frames[usableIdx[f]];
+          const { pred, predC, mask, usableCells, rawInside } = st;
+          const front = st.front.slice();
+          for (let k = 0; k < n; k++) if (held[k]) front[k] = 0;
           let present2 = 0;
           let covered = 0;
+          let sumNum = 0;
+          let sumDen = 0;
           let x0 = Infinity;
           let y0 = Infinity;
           let x1 = -Infinity;
           let y1 = -Infinity;
+          const pp = new Float32Array(n);
+          const cp = new Float32Array(n);
+          for (let k = 0; k < n; k++) {
+            if (!front[k]) continue;
+            for (let c = 0; c < 3; c++) {
+              const dp = g.plate[k * 3 + c] - pred[k * 3 + c];
+              const dc = g.comp[k * 3 + c] - predC[k * 3 + c];
+              pp[k] += dp * dp;
+              cp[k] += dp * dc;
+            }
+          }
           for (let k = 0; k < n; k++) {
             if (!front[k]) continue;
             present2++;
-            let d = 0;
-            for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
-            if (d > OCCLUSION_COVER_LEVELS) {
+            sumNum += cp[k];
+            sumDen += pp[k];
+            const ki = k % NX;
+            const kj = (k - ki) / NX;
+            let num5 = 0;
+            let den = 0;
+            for (let dj = -OCCLUSION_CARRY_RADIUS; dj <= OCCLUSION_CARRY_RADIUS; dj++) {
+              for (let di = -OCCLUSION_CARRY_RADIUS; di <= OCCLUSION_CARRY_RADIUS; di++) {
+                const ii = ki + di;
+                const jj = kj + dj;
+                if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue;
+                const kk = jj * NX + ii;
+                if (!front[kk]) continue;
+                num5 += cp[kk];
+                den += pp[kk];
+              }
+            }
+            let shows = 0;
+            for (let c = 0; c < 3; c++) shows = Math.max(shows, Math.abs(g.comp[k * 3 + c] - g.plate[k * 3 + c]));
+            if (shows > OCCLUSION_COVER_LEVELS && (!(den > 0) || num5 / den < OCCLUSION_CARRY)) {
               covered++;
-              const i = k % NX - ring;
-              const j = (k - k % NX) / NX - ring;
+              const i = ki - ring;
+              const j = kj - ring;
               const p = mapPoint(g.map, (i + 0.5) / nx, (j + 0.5) / ny);
               if (p) {
                 x0 = Math.min(x0, p[0]);
@@ -89412,6 +89526,7 @@ var init_occlusion = __esm({
               }
             }
           }
+          if (sumDen > 0) out.carry = sumNum / sumDen;
           out.present = present2 / usableCells;
           out.covered = covered / usableCells;
           out.inside_only = Math.max(0, rawInside - present2) / usableCells;
@@ -89423,9 +89538,10 @@ var init_occlusion = __esm({
       }
     };
     r215 = (v) => Math.round(v * 100) / 100;
+    r410 = (v) => Math.round(v * 1e4) / 1e4;
     pct3 = (v) => `${Math.round(v * 1e3) / 10}%`;
     OCCLUSION_FIXES = [
-      { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert, built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
+      { tool: "ae_occluder_matte", why: "keeps what stands in front of the surface in front of the insert (pass the insert, the plate, the same track and region = the insert's four corners; when it has written the holdout it judges the insert again and returns `picture`), built from the shot itself (a printed truck side, a screen showing a picture or a key colour); seg_layer from ae_segment can say what stands in front" },
       { tool: "ae_screen_foreground", why: "a hand or object over a green or blue screen: a measured key limited to the insert keeps it over the new picture" }
     ];
   }
@@ -89515,7 +89631,7 @@ function draftState(read4, time3) {
     throw new DraftError(
       "corners_not_a_quad",
       `The four nulls do not make a convex four-sided shape of sensible size at ${r216(time3)} s (${q.ok ? `it covers ${r216(area)} px^2` : q.reason}). Ask the user to drag them onto the screen's corners in the order UL, UR, LR, LL, then read again.`,
-      { corners: corners.map((p) => [r216(p[0]), r216(p[1])]), time: r410(time3) }
+      { corners: corners.map((p) => [r216(p[0]), r216(p[1])]), time: r411(time3) }
     );
   }
   const signed = corners.reduce((s, p, i) => s + (p[0] * corners[(i + 1) % 4][1] - corners[(i + 1) % 4][0] * p[1]), 0);
@@ -89523,7 +89639,7 @@ function draftState(read4, time3) {
     throw new DraftError(
       "draft_mirrored",
       `The four nulls run anticlockwise on screen at ${r216(time3)} s (UL to UR to LR to LL), so the inserted picture would come out MIRRORED. The edge between UL and UR is the top of the picture. Ask the user to seat the nulls so that UL is the picture's top left, UR its top right, LR its bottom right and LL its bottom left; only if they really want a mirrored picture, call ae_screen_replace with the corners given in that order (corners, not corners_from_draft).`,
-      { corners: corners.map((p) => [r216(p[0]), r216(p[1])]), time: r410(time3), mirrored: true }
+      { corners: corners.map((p) => [r216(p[0]), r216(p[1])]), time: r411(time3), mirrored: true }
     );
   }
   const exp = expectedCorners(read4, time3);
@@ -89547,7 +89663,7 @@ async function readDraftForUse(ctx, opId, compId, time3, toolName) {
   const read4 = await readDraftHost(ctx, opId, compId, time3, toolName);
   return draftState(read4, time3 ?? read4.comp.time);
 }
-var DRAFT_MARK, DRAFT_ROLES, DRAFT_NAMES, DRAFT_MOVED_PX, DRAFT_MIN_AREA_SHARE, r216, r410, DraftError;
+var DRAFT_MARK, DRAFT_ROLES, DRAFT_NAMES, DRAFT_MOVED_PX, DRAFT_MIN_AREA_SHARE, r216, r411, DraftError;
 var init_screendraft_core = __esm({
   "src/tools/ext/screendraft-core.ts"() {
     "use strict";
@@ -89567,7 +89683,7 @@ var init_screendraft_core = __esm({
     DRAFT_MOVED_PX = 0.5;
     DRAFT_MIN_AREA_SHARE = 1 / 2e3;
     r216 = (v) => Math.round(v * 100) / 100;
-    r410 = (v) => Math.round(v * 1e4) / 1e4;
+    r411 = (v) => Math.round(v * 1e4) / 1e4;
     DraftError = class extends Error {
       constructor(code, message, extra2 = {}) {
         super(message);
@@ -90850,7 +90966,7 @@ function buildInsertKeys(a) {
     times,
     exact,
     expanded,
-    ...a.transform ? { transform: { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r411), scale: tr.scale } } : {},
+    ...a.transform ? { transform: { position: tr.position, rotation: unwrapDegrees(tr.rotation).map(r412), scale: tr.scale } } : {},
     skipped,
     max_fit_px: r217(maxFit)
   };
@@ -91402,7 +91518,7 @@ async function screenCorners(ctx, args) {
     } : {},
     ...ran.temp ? {} : { read_only: true },
     comp: { id: comp.id, name: comp.name, width: comp.width, height: comp.height },
-    ref_time: r411(ran.refTime),
+    ref_time: r412(ran.refTime),
     image_scale: r312(scale),
     edge_used: ran.edgeUsed,
     corners: cornerRows,
@@ -91605,7 +91721,7 @@ function snapCornerFrameWhy(gray, quad, scale, t) {
   if (!quadCheck(measured).ok) return { entry: null, reason: "not_convex", detail };
   const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
   const sides = per.map((_, i) => Math.max(per[i], per[(i + 1) % 4]) > CORNER_OFF_PX2 ? "off" : "on_edge");
-  return { entry: { time: r411(t), source: "edges", max_px: r217(Math.max(...per)), per_corner: per.map(r217), measured: measured.map((m) => [r217(m[0]), r217(m[1])]), sides }, reason: null, detail };
+  return { entry: { time: r412(t), source: "edges", max_px: r217(Math.max(...per)), per_corner: per.map(r217), measured: measured.map((m) => [r217(m[0]), r217(m[1])]), sides }, reason: null, detail };
 }
 function sideReason(x) {
   if (x.status !== "none") return null;
@@ -91634,14 +91750,14 @@ function cornerFrameAt(image, quad, scale, t, isRef2) {
     if (!fit?.corners) return { entry: null, noEdges: false, reason: "no_intersection", detail: [] };
     const measured = fit.corners.map((c) => [(c[0] + 0.5) / scale, (c[1] + 0.5) / scale]);
     const per = measured.map((m, k) => Math.hypot(m[0] - quad[k][0], m[1] - quad[k][1]));
-    return { entry: { time: r411(t), source: "outline", max_px: r217(Math.max(...per)), per_corner: per.map(r217), measured: measured.map((m) => [r217(m[0]), r217(m[1])]) }, noEdges: false };
+    return { entry: { time: r412(t), source: "outline", max_px: r217(Math.max(...per)), per_corner: per.map(r217), measured: measured.map((m) => [r217(m[0]), r217(m[1])]) }, noEdges: false };
   }
   const gray = toGray(image);
   const entryOf2 = (se2) => {
     const per = se2.corners.map((c) => c.off_px === null ? null : r217(c.off_px / scale));
     const known = per.filter((v) => v !== null);
     return {
-      time: r411(t),
+      time: r412(t),
       source: "edges",
       max_px: known.length ? Math.max(...known) : 0,
       per_corner: per,
@@ -91671,7 +91787,7 @@ function cornerFrameAt(image, quad, scale, t, isRef2) {
   if (L?.aligned) {
     const al = L.aligned.map((p) => [r217((p[0] + 0.5) / scale), r217((p[1] + 0.5) / scale)]);
     const per = al.map((p, k) => r217(Math.hypot(p[0] - quad[k][0], p[1] - quad[k][1])));
-    return { entry: { time: r411(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) }, noEdges: true };
+    return { entry: { time: r412(t), source: "lines", max_px: Math.max(...per), per_corner: per, measured: al, sides: L.turn_deg.map((d) => `turns ${d} deg`) }, noEdges: true };
   }
   const cornerReasons = CORNER_NAMES2.map((_, k) => sideReason(wide.sides[(k + 3) % 4]) ?? sideReason(wide.sides[k]));
   let reason = mainReason(cornerReasons);
@@ -91764,18 +91880,18 @@ async function measureLook(ctx, p) {
         continue;
       }
       const scale = snap.image.width / p.comp.width;
-      if (t === refNearest) out.ref_shot = { time: r411(t), image: snap.image, quad };
+      if (t === refNearest) out.ref_shot = { time: r412(t), image: snap.image, quad };
       if (wantCorner) {
         if (!cornersInsideComp(quad, p.comp.width, p.comp.height)) {
           out.corners_outside = (out.corners_outside ?? 0) + 1;
         } else {
-          (out.corner_times ??= []).push(r411(t));
+          (out.corner_times ??= []).push(r412(t));
           const got = cornerFrameAt(snap.image, quad, scale, t, t === refNearest);
           if (got.entry) (out.corner_check ??= []).push(got.entry);
           else {
             out.corners_unjudged = (out.corners_unjudged ?? 0) + 1;
             countReason(out, got.reason ?? "no_intersection");
-            if (t === refNearest) out.ref_unjudged = { time: r411(t), reason: got.reason ?? null, detail: got.detail ?? [] };
+            if (t === refNearest) out.ref_unjudged = { time: r412(t), reason: got.reason ?? null, detail: got.detail ?? [] };
           }
           if (got.noEdges) out.edges_unjudged = (out.edges_unjudged ?? 0) + 1;
         }
@@ -91796,7 +91912,7 @@ async function measureLook(ctx, p) {
       const quadImg = quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]);
       const sk = sampleKey(snap.image, quadImg);
       if (sk && isKeyHue(sk.rgb)) keyFrames++;
-      out.per_frame.push({ time: r411(t), p02: r411(stats.values[0]), p50: r411(stats.values[1]), p98: r411(stats.values[3]), visible_share: r312(Math.min(1, share)) });
+      out.per_frame.push({ time: r412(t), p02: r412(stats.values[0]), p50: r412(stats.values[1]), p98: r412(stats.values[3]), visible_share: r312(Math.min(1, share)) });
       if (!edgeDone && t === refNearest) {
         edgeDone = true;
         out.edge = quadEdgeSigma(toGray(snap.image), quad.map((q) => [q[0] * scale - 0.5, q[1] * scale - 0.5]), scale);
@@ -91984,14 +92100,16 @@ function screenReport(picture, checkpoint) {
   const undo = checkpoint ? ` Undo goes through the checkpoint.` : "";
   const cov = picture.checks.find((c2) => c2.check === "coverage" || c2.check === "ended_at_cut");
   const covText = cov ? ` ${first(cov.summary)}.` : "";
+  const occ2 = picture.checks.find((c2) => c2.check === "occlusion" && (c2.verdict === "fail" || c2.verdict === "warn"));
+  const occText = occ2 ? " To hold it out: ae_occluder_matte with this insert, the plate, the same track and region = the insert's four corners; it judges the insert again when it is done and returns `picture` (rejudge)." : "";
   if (picture.verdict === "pass") return `Screen replaced and the picture check passed over ${picture.frames_checked ?? "the checked"} frames${picture.range ? ` (${r217(picture.range[0])}-${r217(picture.range[1])} s)` : ""}.${covText}`;
   if (picture.verdict === "warn") {
     const c2 = worstOf2("warn");
-    return `Screen replaced; the picture check passed with a warning${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${c2?.check === "coverage" || c2?.check === "ended_at_cut" ? "" : covText}`;
+    return `Screen replaced; the picture check passed with a warning${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${c2?.check === "coverage" || c2?.check === "ended_at_cut" ? "" : covText}${occText}`;
   }
   if (picture.verdict === "fail") {
     const c2 = worstOf2("fail");
-    return `The insert is written and kept, but the picture check failed${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${undo}${covText}`;
+    return `The insert is written and kept, but the picture check failed${c2 ? `: ${c2.check}: ${first(c2.summary)}${where(c2)}` : ""}.${undo}${covText}${occText}`;
   }
   const c = worstOf2("not_verified");
   return `The insert is written and kept, but the picture could not be verified${c ? `: ${c.check}: ${first(c.summary)}${where(c)}` : ""}.${undo}${covText}`;
@@ -92023,7 +92141,7 @@ function insertCoverageSpan(o) {
   const before = Math.max(0, covered[0] - lo);
   const after = Math.max(0, hi - covered[1]);
   const slack = 0.5 * o.fd + 1e-6;
-  return { plate: [lo, hi], covered, missing_before_s: r411(before), missing_after_s: r411(after), missing_s: r411(before + after), trim: before > slack || after > slack };
+  return { plate: [lo, hi], covered, missing_before_s: r412(before), missing_after_s: r412(after), missing_s: r412(before + after), trim: before > slack || after > slack };
 }
 function insertCoverageCheck(o) {
   const slack = 0.5 * o.fd + 1e-6;
@@ -92154,8 +92272,8 @@ function trackFromOtherCornersRefusal(o) {
     outcome: "not_applied",
     applied: false,
     message: `The stored track was made from the frame at ${r217(o.storedRef)} s, with other corners, and the draft's corners are the ones at ${r217(o.refTime)} s. Pinning that track to these corners would carry its drift from the old ones into the replacement. Nothing was written: track the screen again from ${r217(o.refTime)} s with these corners.`,
-    track_ref_time: r411(o.storedRef),
-    draft_time: r411(o.refTime),
+    track_ref_time: r412(o.storedRef),
+    draft_time: r412(o.refTime),
     corners: rounded2,
     next_steps: [
       `Track the screen again from ${r217(o.refTime)} s with the draft's corners: ae_track_multi { comp_id: ${o.compId}, region: { area: ${JSON.stringify(rounded2)} }, ref_time: ${r217(o.refTime)} } (finish it with continue_track_id if it returns one).`,
@@ -92188,7 +92306,7 @@ function userDraftCheck(base, refTime) {
     verdict: not_measurable ? "pass" : base.verdict,
     method: "user_draft",
     ...base.method ? { elsewhere_method: base.method } : {},
-    reference_frame: { time: r411(refTime), method: "user_draft", verdict: "pass" },
+    reference_frame: { time: r412(refTime), method: "user_draft", verdict: "pass" },
     summary: `${refSentence} ${elsewhere}`
   };
 }
@@ -92726,7 +92844,7 @@ async function screenReplace(ctx, args, state) {
     op_id: w.op_id,
     applied: true,
     comp_id: args.comp_id,
-    ref_time: r411(refTime),
+    ref_time: r412(refTime),
     insert: { comp: w.insert_comp, layer: w.insert_layer, source: w.source_item ?? { id: item.item_id, name: item.name, kind: item.kind }, size: insertSize, fit: args.fit, ...fitResult ? { fit_result: fitResult } : {} },
     ...plan2.shape ? { shape: plan2.shape } : {},
     aspect: { used: r312(prep.aspect), estimated: r312(prep.est.aspect), range: [r312(prep.est.range[0]), r312(prep.est.range[1])], given: args.insert_aspect ?? null, method: prep.est.method },
@@ -92734,19 +92852,19 @@ async function screenReplace(ctx, args, state) {
     written: w.written,
     look: {
       ...w.look ?? {},
-      ...levels ? { levels_plan: { in_black: r411(levels.in_black), in_white: r411(levels.in_white), out_black: r411(levels.out_black), out_white: r411(levels.out_white) } } : {},
+      ...levels ? { levels_plan: { in_black: r412(levels.in_black), in_white: r412(levels.in_white), out_black: r412(levels.out_black), out_white: r412(levels.out_white) } } : {},
       ...blurSigma !== null ? { blur_sigma_px: r312(blurSigma), ...blurSigmaLayer !== null ? { blur_sigma_layer_px: r312(blurSigmaLayer) } : {}, blurriness } : {}
     },
     motion_blur: w.motion_blur ?? { mode: args.motion_blur },
     ...w.source_layer ? { source_layer: w.source_layer } : {},
-    track: { track_id: based.track_id, model: based.model, frames_written: keys.times.length, ...keys.skipped.length ? { frames_skipped: keys.skipped.slice(0, 100).map(r411), frames_skipped_total: keys.skipped.length } : {} },
+    track: { track_id: based.track_id, model: based.model, frames_written: keys.times.length, ...keys.skipped.length ? { frames_skipped: keys.skipped.slice(0, 100).map(r412), frames_skipped_total: keys.skipped.length } : {} },
     ...measure2 ? {
       measured: {
         frames_measured: measure2.frames_measured,
-        plate_black: measure2.black === null ? null : r411(measure2.black),
-        plate_white: measure2.white === null ? null : r411(measure2.white),
+        plate_black: measure2.black === null ? null : r412(measure2.black),
+        plate_white: measure2.white === null ? null : r412(measure2.white),
         plate_white_share: measure2.white_share === null ? null : r312(measure2.white_share),
-        plate_p95: measure2.p95 === null ? null : r411(measure2.p95),
+        plate_p95: measure2.p95 === null ? null : r412(measure2.p95),
         edge: measure2.edge,
         ...measure2.corner_check?.length ? {
           corner_check: {
@@ -92786,10 +92904,10 @@ async function screenReplace(ctx, args, state) {
     const already = pictureChecks.some((c) => c.check === "coverage" || c.check === "ended_at_cut");
     if (cc && !args.range && !already) pictureChecks.push(cc);
     final.coverage = {
-      insert: [r411(insertRange[0]), r411(insertRange[1])],
-      plate_layer: [r411(planCov.plate[0]), r411(planCov.plate[1])],
-      track_covers: [r411(planCov.covered[0]), r411(planCov.covered[1])],
-      comp_duration: r411(comp.duration),
+      insert: [r412(insertRange[0]), r412(insertRange[1])],
+      plate_layer: [r412(planCov.plate[0]), r412(planCov.plate[1])],
+      track_covers: [r412(planCov.covered[0]), r412(planCov.covered[1])],
+      comp_duration: r412(comp.duration),
       covers_all: cc === null,
       sentence: cc ? cc.summary : `The insert covers ${r217(insertRange[0])} to ${r217(insertRange[1])} s, the plate layer's whole range (${r217(planCov.plate[0])} to ${r217(planCov.plate[1])} s).`
     };
@@ -92819,7 +92937,7 @@ async function screenReplace(ctx, args, state) {
   const image = proofImagePart(picture.proof_path);
   return attachImages(answer, image ? [image] : []);
 }
-var fs64, path60, r217, r312, r411, clamp6, errMessage13, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median11, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_WIDE, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round27, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, HALO_LIGHT, HALO_DARK, Point3, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, UNJUDGED_REASONS, sideLabel, SHIFTED_SIDE_RATIO, ResultRefusal, UNJUDGED_WORDS, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
+var fs64, path60, r217, r312, r412, clamp6, errMessage13, yieldLoop7, failure2, replaceFailure, snapFrame3, MAX_KEYS3, CORNER_NAMES2, median11, mean2, MIN_CORNER_SCORE, KEY_QUAD_TOL, KEY_QUAD_RAYS, KEY_QUAD_SPAN, KEY_QUAD_MIN_RAYS, KEY_QUAD_MIN_SHARE, SIDE_EDGE_SAMPLES, SIDE_EDGE_SPAN, SIDE_EDGE_KEEP, SIDE_EDGE_MIN, SIDE_EDGE_ON_PX, SIDE_EDGE_OWN_SHARE, SIDE_EDGE_JUDGE_ON, SIDE_EDGE_JUDGE_CLEAR, SIDE_EDGE_RIVAL, SIDE_EDGE_APART, SIDE_EDGE_BAND, SIDE_EDGE_BAND_WIDE, SIDE_EDGE_BAND_MIN, SIDE_EDGE_BAND_MAX, CORNER_OFF_PX2, LINES_AGREE_DEG, CORNER_REFUSE_SHARE, CORNER_REFUSE_MAX_PX, CORNER_UNJUDGED_SHARE, CORNER_FRAMES_MIN, CORNER_FRAMES_MAX, PERSPECTIVE_FRAMES, PERSPECTIVE_ASPECT_NOTE, cross33, dot32, COMMON_RATIOS, MIN_QUAD_AREA_SHARE, MIN_QUAD_EDGE_PX, RIVAL_RECT_APART_PX, WHITE_NEAR, WHITE_NEUTRAL, WHITE_SHARE_MIN, round27, SHAPE_MASK_NAME, RED3, GREEN3, YELLOW2, CYAN, ORANGE, HALO_LIGHT, HALO_DARK, Point3, CornersField, AeScreenCornersSchema, ASPECT_FIT_TOLERANCE, InsertSchema, AeScreenReplaceSchema, COLOUR_NOTE2, ROLES, sampleIdx3, near7, CORNER_SNAP_SEARCH_PX, CORNER_SNAP_MIN_LINE_SHARE, CORNER_SNAP_MAX_COMPETING, UNJUDGED_REASONS, sideLabel, SHIFTED_SIDE_RATIO, ResultRefusal, UNJUDGED_WORDS, PICTURE_SPREAD2, PICTURE_PAIRS, PICTURE_SECONDS, MAX_REGION_TRACK, FOLLOW_UPS, screenrepTools;
 var init_screenrep = __esm({
   "src/tools/ext/screenrep.ts"() {
     "use strict";
@@ -92854,7 +92972,7 @@ var init_screenrep = __esm({
     init_edges();
     r217 = (v) => Math.round(v * 100) / 100;
     r312 = (v) => Math.round(v * 1e3) / 1e3;
-    r411 = (v) => Math.round(v * 1e4) / 1e4;
+    r412 = (v) => Math.round(v * 1e4) / 1e4;
     clamp6 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     errMessage13 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop7 = () => new Promise((r) => setImmediate(r));
@@ -92924,7 +93042,7 @@ var init_screenrep = __esm({
     WHITE_NEAR = 0.85;
     WHITE_NEUTRAL = 0.18;
     WHITE_SHARE_MIN = 0.15;
-    round27 = (v) => [r411(v[0]), r411(v[1])];
+    round27 = (v) => [r412(v[0]), r412(v[1])];
     SHAPE_MASK_NAME = "Screen shape";
     RED3 = [255, 60, 60, 255];
     GREEN3 = [80, 255, 120, 255];
@@ -93074,7 +93192,7 @@ var init_screenrep = __esm({
       },
       {
         name: "ae_screen_replace",
-        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps, and occlusion: something standing in front of the surface that the insert now covers, fail from 8% of the quad on 2 judged frames (fixes ae_occluder_matte; ae_screen_foreground for a hand over a green or blue screen); no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. The insert layer exists only where the track covers it: when the plate layer runs longer than the track, the insert (and its reflection layer) is cut to the track's frames, nothing is pinned by held keys beyond them, and `coverage` (insert, plate_layer, track_covers, covers_all, sentence) plus a coverage warn say from when to when it covers; the old screen shows in the rest. The slip check of the insert is measured against the track (where the pinned picture should be on each frame), not against the plate around it. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
+        description: "Replace a screen, sign or poster on a tracked plane in ONE undo step, from a planar track (ae_track_multi / ae_track_read) and the screen's four corners [UL, UR, LR, LL] at the reference frame (ae_screen_corners). It makes: (1) an insert precomp '<name> INSERT' at the screen's aspect (estimated from the corners in perspective, or `insert_aspect`) holding the footage or comp at 100%, filled or fitted (`fit`) so it keeps its proportions; (2) the insert layer directly above `plate`, with CC Power Pin (default) or Corner Pin keyed to the corners moved by the track, in the layer's own space, with `expansion_pct` (default 1: each edge pushed out by 1% of the screen's width or height) of overscan under the bezel; (3) the look, measured from the plate on rendered frames before the write: Levels so the insert's blacks sit at the screen's black (2nd percentile luma inside the moved screen, over `max_samples` frames) and, where the old surface is lit print with a white of its own (a licence plate, a sign), its white at the old white (`white_mode`) and a 0-2 px Gaussian Blur from the softness of the bezel's edge; (4) optionally `reflections`: a duplicate of the plate above the insert in Screen mode with Levels that keep only its highlights, track-matted by the insert's alpha, so glare follows without mask keys; (5) optionally `motion_blur`: transform_pin keys the similarity part of the track on the layer's Position / Rotation / Scale (so layer motion blur works) and the residual perspective in the pin, or force adds CC Force Motion Blur centred on the frame. Effects follow the shared order (colour, blur, pin, motion blur). After the write it renders the first, reference, last and fastest frame again and writes a before / after sheet (`sheet_path`). The result lists the follow-ups: hands or objects crossing a green or blue screen (ae_screen_foreground) and grain (ae_patch_grain). PICTURE: the track is judged before anything is written (code track_quality, nothing written, when it is too weak), the corners are checked against the surface's own edges on frames spread over the whole shot (check_every_s) whatever match_look says, and after the write the insert is checked on renders over its whole range (picture_check full: slip along the track, leaks, whether the insert shows, pops, gaps, and occlusion: something standing in front of the surface that the insert now covers, fail from 8% of the quad on 2 judged frames, when the plate changed there and the comp did not follow it (so a reflection the glare layer carries, or a holdout above the insert, is not covered) (fixes ae_occluder_matte, whose answer then judges the insert again: pass insert, plate, the same track and region = the four corners; ae_screen_foreground for a hand over a green or blue screen); no seam, grain or sharpness check, since the insert is a different picture; quick: the corner check and track gate only; off needs the user). The answer starts with `picture` (verdict pass / warn / fail / not_verified and its checks) and `report_to_user`. A result with code picture_check_failed means the insert IS written and kept (one undo step, undo.checkpoint) but the picture did not pass or could not be verified: tell the user what report_to_user says, do NOT retry the write, and do not paper it over with ae_run_jsx. A track that was LOST before the end of the asked range is refused too (gate.check ended_early: the covered and the missing range; track the rest from a later reference frame and join with ae_track_join, or shorten the range); one that stops at a detected cut or where the surface leaves the frame is written with a warn (ended_at_cut, coverage) and report_to_user says how much of the shot the insert covers. The insert layer exists only where the track covers it: when the plate layer runs longer than the track, the insert (and its reflection layer) is cut to the track's frames, nothing is pinned by held keys beyond them, and `coverage` (insert, plate_layer, track_covers, covers_all, sentence) plus a coverage warn say from when to when it covers; the old screen shows in the rest. The slip check of the insert is measured against the track (where the pinned picture should be on each frame), not against the plate around it. Corners off the surface, a weak track and a switched-off check can only be accepted by the USER: allow_corner_offset, allow_weak_track and picture_check off each need user_instruction quoting what they said. CORNERS PROOF: before it writes (and also when it refuses) it renders the reference frame and returns it as an image and as corners_proof_path: the corners you gave in red, the corners it measured on the surface's own edges in cyan, labelled. Look at it. A frame it could not judge says why in picture.checks[corners].unjudged_reasons (counts per reason: no_intersection, faint_edge, short_edge, competing_edge, not_convex, corner_outside_comp, not_rendered) and reference_detail (each corner), and the summary names the main reason. When the corners cannot be judged AT ALL at the reference frame (no edge of its own it can read, a corner outside the comp, no render) the call is refused before writing too: code corners_not_verified, outcome not_applied, needs_user, with those reasons, the proof image and next_steps. The user seats the corners: make a draft with ae_screen_draft at these corners, have them drag its four nulls onto the screen's corners, track from that frame, and call again with corners_from_draft: true. Only if the user says the corners are right as they are, call again with allow_unverified_corners: true and user_instruction quoting them. A frame judged by the surface's lines counts as judged. Refuses before touching the project when the corners do not make a quad, when the track has no solved motion at ref_time or is a perspective track with fewer than 4 points, on locked or missing layers, motion_blur transform_pin in a comp with non-square pixels, and reflections without AE 23+ track mattes. In a comp with non-square pixels the screen's aspect is worked out as the picture shows (each comp pixel its pixel aspect wide) and the square-pixel insert is pinned so it shows at that aspect. The core (comp, layer, pin, keys) is all or nothing; the look steps are best effort and report what they could not do (look_skipped) with the effect's parameter table, because CC Power Pin's and Levels' parameters are unmeasured on this AE. The receipt checks the layer order, the insert comp's size, the key counts and sample values, every Levels, blur and reflection-Levels parameter written, CC Power Pin's Expansion, the Screen mode, opacity and matte of the reflection, and the motion blur switches. " + AGENT_SAFETY_GUIDANCE,
         schema: AeScreenReplaceSchema,
         handler: async (args, ctx) => {
           const state = {};
@@ -93397,7 +93515,7 @@ function plainMarkerMismatches(read4, frames, start, mode = "cut") {
 async function plainMarkerPass(p) {
   const notes = [];
   const base = sanitizeCompName(p.name);
-  const markersOut0 = p.plain.map((mk) => ({ u: r412(mk.u), v: r412(mk.v), r: r412(mk.r), seen: mk.seen }));
+  const markersOut0 = p.plain.map((mk) => ({ u: r413(mk.u), v: r413(mk.v), r: r413(mk.r), seen: mk.seen }));
   let plates;
   try {
     plates = platesFolderFor(p.args.expect.project_path);
@@ -94066,7 +94184,7 @@ async function screenForeground(ctx, args) {
       ...plateOut ? { plate: plateOut } : {},
       parts: partsOut,
       key: {
-        screen_colour: key.rgb.map(r412),
+        screen_colour: key.rgb.map(r413),
         screen_colour_8bit: key.rgb.map((v) => Math.round(v * 255)),
         screen: key.dom === 1 ? "green" : "blue",
         coverage: r313(key.coverage),
@@ -94077,10 +94195,10 @@ async function screenForeground(ctx, args) {
         plain_markers: plainOut,
         markers: markers ? { colour_8bit: markers.rgb.map((v) => Math.round(v * 255)), hue_deg: r218(markers.hue), spread_deg: r218(markers.spread_deg), blobs: markers.blobs, hue_tolerance: markerPlan?.hue_tolerance ?? null, left_pct: markersLeft } : null
       },
-      wrap: { strength: r412(strength), map_radius_px: mapRadius, light_radius_px: lightRadius, fit: wrapFit },
+      wrap: { strength: r413(strength), map_radius_px: mapRadius, light_radius_px: lightRadius, fit: wrapFit },
       insert_motion_blur: { set: mb2.set, speed_px_per_frame: speed },
-      check: { frames: finals.map((f) => r412(used[f.i].time)), quality, edge: rim, note: "quality is judged on pixels the plate says are surely screen or surely foreground. edge: plate_share_pct is how much of the old screen's colour the subject's edge holds over its middle (brightness aside), and swapped_pct how much of it the comp replaced with the insert's colour next to the edge (100 a full swap, under it some old screen left, over it too much)." },
-      measured_on: used.map((f) => r412(f.time)),
+      check: { frames: finals.map((f) => r413(used[f.i].time)), quality, edge: rim, note: "quality is judged on pixels the plate says are surely screen or surely foreground. edge: plate_share_pct is how much of the old screen's colour the subject's edge holds over its middle (brightness aside), and swapped_pct how much of it the comp replaced with the insert's colour next to the edge (100 a full swap, under it some old screen left, over it too much)." },
+      measured_on: used.map((f) => r413(f.time)),
       ...sheetPath ? { sheet_path: sheetPath } : {},
       budget: { ...budget.used, max_renders: args.max_renders, max_seconds: args.max_seconds },
       notes,
@@ -94091,7 +94209,7 @@ async function screenForeground(ctx, args) {
     return stopped(err instanceof PlanarError ? err.code : "failed", `Stopped after the parts were made: ${errMessage14(err)}`);
   }
 }
-var fs66, path62, import_pngjs9, TOOL3, r218, r313, r412, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
+var fs66, path62, import_pngjs9, TOOL3, r218, r313, r413, failure3, DEFAULT_CLIP_WHITE, DEFAULT_WRAP, MIN_WRAP, MB_SPEED_PX, AeScreenForegroundSchema, MINIMAX_ALPHA, screenfgTools;
 var init_screenfg = __esm({
   "src/tools/ext/screenfg.ts"() {
     "use strict";
@@ -94117,7 +94235,7 @@ var init_screenfg = __esm({
     TOOL3 = "ae_screen_foreground";
     r218 = (v) => Math.round(v * 100) / 100;
     r313 = (v) => Math.round(v * 1e3) / 1e3;
-    r412 = (v) => Math.round(v * 1e4) / 1e4;
+    r413 = (v) => Math.round(v * 1e4) / 1e4;
     failure3 = (e) => ({ ok: false, error: e.code, message: e.message });
     DEFAULT_CLIP_WHITE = 90;
     DEFAULT_WRAP = 0.3;
@@ -94232,8 +94350,8 @@ function followKeys(track, corners, time3, duration3) {
   for (const f of frames) {
     const q = corners.map((c) => applyH(f.H, c));
     if (q.some((p) => p === null)) continue;
-    times.push(r413(f.time));
-    out.push(q.map((p) => [r413(p[0]), r413(p[1])]));
+    times.push(r414(f.time));
+    out.push(q.map((p) => [r414(p[0]), r414(p[1])]));
   }
   return times.length >= 2 ? { times, corners: out } : null;
 }
@@ -94356,7 +94474,7 @@ async function draftCreate(ctx, args) {
     applied: true,
     outcome: written.outcome,
     comp_id: args.comp_id,
-    time: r413(prep.time),
+    time: r414(prep.time),
     corners: roundCorners,
     corners_from: prep.source,
     layers,
@@ -94417,7 +94535,7 @@ async function draftRead(ctx, args) {
     action: "read",
     read_only: true,
     comp_id: args.comp_id,
-    time: r413(ran.time),
+    time: r414(ran.time),
     corners: s.corners.map((p) => [r219(p[0]), r219(p[1])]),
     quad: { convex: true },
     layers: s.layers,
@@ -94473,7 +94591,7 @@ async function draftRemove(ctx, args) {
     receipt: written.receipt
   };
 }
-var fs67, path63, TOOL4, r219, r413, errMessage15, MAX_KEYS4, Point4, AeScreenDraftSchema, SEATING, screendraftTools;
+var fs67, path63, TOOL4, r219, r414, errMessage15, MAX_KEYS4, Point4, AeScreenDraftSchema, SEATING, screendraftTools;
 var init_screendraft = __esm({
   "src/tools/ext/screendraft.ts"() {
     "use strict";
@@ -94495,7 +94613,7 @@ var init_screendraft = __esm({
     init_write_runner();
     TOOL4 = "ae_screen_draft";
     r219 = (v) => Math.round(v * 100) / 100;
-    r413 = (v) => Math.round(v * 1e4) / 1e4;
+    r414 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage15 = (err) => err instanceof Error ? err.message : String(err);
     MAX_KEYS4 = 3e3;
     Point4 = external_exports.array(external_exports.number().finite()).length(2);
@@ -94651,7 +94769,7 @@ function joinTracks(base, add, opts) {
   let blended = 0;
   for (const k of all) {
     const src = source.get(k);
-    const time3 = r414(k / fps);
+    const time3 = r415(k / fps);
     if (src === "none") {
       const f = bAt.get(k) ?? aAt.get(k);
       out.push({ ...f, time: time3, ok: false, H: null, note: f.note ?? "neither track solved this frame" });
@@ -94683,7 +94801,7 @@ function joinTracks(base, add, opts) {
     if (s) blended++;
     out.push(s ? { ...fb, time: time3, H: s.H, points: base.ref_points.map((p) => applyH(s.H, p)) } : { ...fb, time: time3 });
   }
-  const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r414(d.k / fps), px: r220(d.px) }));
+  const worst = [...dis].sort((a, b) => b.px - a.px).slice(0, 5).map((d) => ({ time: r415(d.k / fps), px: r220(d.px) }));
   const sharedSize = median12(shared.map((k) => sizeIn(bAt.get(k).H, quad)).filter((v) => v !== null));
   const sizes = (keys, H) => keys.map((k) => sizeIn(H(k), quad)).filter((v) => v !== null);
   const addOnly = all.filter((k) => source.get(k) === "add");
@@ -94702,7 +94820,7 @@ function joinTracks(base, add, opts) {
         neither: [...source.values()].filter((v) => v === "none").length,
         blended
       },
-      seams: [...new Set(seams)].sort((a, b) => a - b).map((k) => r414(k / fps)),
+      seams: [...new Set(seams)].sort((a, b) => a - b).map((k) => r415(k / fps)),
       carried: { ratio_add: r220(ratioAdd), carried_px: r220(ratioAdd * med), ratio_swapped: r220(ratioSwap), swapped_px: r220(ratioSwap * med) }
     }
   };
@@ -94761,12 +94879,12 @@ async function trackJoin(ctx, args) {
     first_time: joined.frames.length ? joined.frames[0].time : null,
     last_time: joined.frames.length ? joined.frames[joined.frames.length - 1].time : null,
     join: report2,
-    ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r414(f.frame / fps), kind: f.kind, px: r220(f.px), limit_px: r220(f.limit_px) })) } } : {},
+    ...pc ? { path_check: { frames_checked: pc.frames_checked, frames_flagged: pc.flags.length, flags: pc.flags.slice(0, 12).map((f) => ({ time: r415(f.frame / fps), kind: f.kind, px: r220(f.px), limit_px: r220(f.limit_px) })) } } : {},
     notes,
     next: "Use the track_id like any other: ae_screen_replace / ae_track_apply with the base's corners at its ref_time. Foreground parts already built on the insert are copies of it as it was: remove them (ae_screen_foreground remove: true) and build them again; an ae_occluder_matte made with the old track is made again (replace_existing)."
   };
 }
-var r220, r414, failure4, AeTrackJoinSchema, trackJoinTools;
+var r220, r415, failure4, AeTrackJoinSchema, trackJoinTools;
 var init_track_join = __esm({
   "src/tools/ext/track-join.ts"() {
     "use strict";
@@ -94775,7 +94893,7 @@ var init_track_join = __esm({
     init_planar_math();
     init_planar();
     r220 = (v) => Math.round(v * 100) / 100;
-    r414 = (v) => Math.round(v * 1e4) / 1e4;
+    r415 = (v) => Math.round(v * 1e4) / 1e4;
     failure4 = (e) => ({ ok: false, error: e.code, message: e.message });
     AeTrackJoinSchema = external_exports.object({
       comp_id: external_exports.number().int(),
@@ -95484,7 +95602,7 @@ async function trackEdges(ctx, args) {
         const c = correctQuad(pred, m.lines, gate);
         lastLines = m.lines;
         lastImage = { image, scale };
-        return { time: r415(t), pred, got: c.corners, from: c.from, sides: m.sides.map((s, i) => m.lines[i] && !c.used[i] ? "too far" : s), used: c.used, followed, ...followed ? { how: "sides" } : {} };
+        return { time: r416(t), pred, got: c.corners, from: c.from, sides: m.sides.map((s, i) => m.lines[i] && !c.used[i] ? "too far" : s), used: c.used, followed, ...followed ? { how: "sides" } : {} };
       };
       const diag = (q) => Math.max(dist2(q[0], q[2]), dist2(q[1], q[3]));
       const byMarkers = (r, est, prev) => {
@@ -95618,7 +95736,7 @@ async function trackEdges(ctx, args) {
       rows = await measure2(args.comp_id);
     }
     const measuredAt = new Set(rows.map((r) => r.time));
-    const missed = tracked.filter((t) => !measuredAt.has(r415(t)));
+    const missed = tracked.filter((t) => !measuredAt.has(r416(t)));
     const why = blocked ? "After Effects stopped responding during a render (often a modal dialog): check ae_dialogs" : budgetHit ? `the render budget ran out (max_renders ${args.max_renders}, max_seconds ${args.max_seconds})` : "their renders failed (see skipped)";
     if (!rows.length) {
       return {
@@ -95650,10 +95768,10 @@ async function trackEdges(ctx, args) {
       final.set(r.time, { quad: holdToMeasured([between], [r])[0], row: r });
     }
     for (const r of rows.filter((x) => x.followed)) final.set(r.time, { quad: r.got, row: r });
-    const atRef = final.get(r415(refTime));
+    const atRef = final.get(r416(refTime));
     const refCorners = atRef ? atRef.quad.map((p) => [p[0], p[1]]) : corners;
     const frames = based.frames.map((f) => {
-      const got = final.get(r415(f.time));
+      const got = final.get(r416(f.time));
       if (!got) return f;
       const sol = solveModel("perspective", refCorners, got.quad);
       return sol ? { ...f, ok: true, H: sol.H, note: "corners on the surface's own sides (ae_track_edges)" } : f;
@@ -95708,7 +95826,7 @@ async function trackEdges(ctx, args) {
       complete,
       track_id: out.track_id,
       source_track: src.track_id,
-      ref_time: r415(refTime),
+      ref_time: r416(refTime),
       // The corners to pin with this track at ref_time: the given ones put on the surface's sides there.
       corners: refCorners.map((p) => [r221(p[0]), r221(p[1])]),
       corners_moved_px: r221(Math.max(...refCorners.map((p, k) => dist2(p, corners[k])))),
@@ -95716,8 +95834,8 @@ async function trackEdges(ctx, args) {
       frames_measured: rows.length,
       frames_followed: followedN,
       markers_found: markersFound,
-      first_time: frames.length ? r415(frames[0].time) : null,
-      last_time: frames.length ? r415(frames[frames.length - 1].time) : null,
+      first_time: frames.length ? r416(frames[0].time) : null,
+      last_time: frames.length ? r416(frames[frames.length - 1].time) : null,
       moved: { worst: { time: worst.time, max_px: worst.max_px }, frames_over_1px: trackedMoves.filter((m) => m.max_px > 1).length },
       per_frame: moved.slice(0, 400).map((m) => ({ time: m.time, max_px: m.max_px, sides: m.sides.map((s, i) => `${SIDE_NAMES[i]} ${s}`), ...m.followed ? { followed: m.how ?? "sides" } : {} })),
       stops,
@@ -95730,7 +95848,7 @@ async function trackEdges(ctx, args) {
     };
   });
 }
-var fs68, r221, r415, errMessage16, yieldLoop8, dist2, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point5, AeTrackEdgesSchema, trackEdgesTools;
+var fs68, r221, r416, errMessage16, yieldLoop8, dist2, CORNER_NAMES3, SIDE_NAMES, EDGE_GATE_SHARE, EDGE_GATE_MIN, FOLLOW_GATE_GAIN, FOLLOW_MIN_SHARE, FOLLOW_BLIND, FOLLOW_MIN_SHOWN, SMOOTH_HOLD_PX, MARKER_FIT_RMS, SMOOTH_MEDIAN_HALF, Point5, AeTrackEdgesSchema, trackEdgesTools;
 var init_track_edges = __esm({
   "src/tools/ext/track-edges.ts"() {
     "use strict";
@@ -95748,7 +95866,7 @@ var init_track_edges = __esm({
     init_session();
     init_track();
     r221 = (v) => Math.round(v * 100) / 100;
-    r415 = (v) => Math.round(v * 1e4) / 1e4;
+    r416 = (v) => Math.round(v * 1e4) / 1e4;
     errMessage16 = (err) => err instanceof Error ? err.message : String(err);
     yieldLoop8 = () => new Promise((r) => setImmediate(r));
     dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -97791,7 +97909,7 @@ async function occluder(ctx, args) {
         const H = hAt(prep2.track, t);
         const fc = H ? cropFrame2(await env.snap("plate", t), H, prep2.polyRef, cw, ch) : null;
         if (!fc) {
-          stats.push({ time: r416(t), px: 0, dropped: 0, filled: 0, soft: 0, skipped: "the track has no motion here: an empty matte" });
+          stats.push({ time: r417(t), px: 0, dropped: 0, filled: 0, soft: 0, skipped: "the track has no motion here: an empty matte" });
         } else {
           const { fb, rgb: crop } = fc;
           const fn = fb.w * fb.h;
@@ -97862,7 +97980,7 @@ async function occluder(ctx, args) {
               }
             }
           }
-          stats.push({ time: r416(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r222(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...m.hiddenPx ? { unseen_px: m.hiddenPx } : {}, ...reflPng ? { refl_mean: r222(reflMean), refl_peak: Math.round(reflPeak) } : {}, ...segStat });
+          stats.push({ time: r417(t), px, dropped: res.dropped, filled: res.filledPx, soft: em.softPx, peeled, align_px: r222(shiftPx), sharpen_px: sharpen.sigmaA > 0 ? sharpen.sigmaA : -sharpen.sigmaB, ...m.hiddenPx ? { unseen_px: m.hiddenPx } : {}, ...reflPng ? { refl_mean: r222(reflMean), refl_peak: Math.round(reflPeak) } : {}, ...segStat });
           if (!best || px > best.px) {
             const prevPng = new import_pngjs11.PNG({ width: fb.w, height: fb.h });
             const prev = prevPng.data;
@@ -97991,13 +98109,13 @@ async function occluder(ctx, args) {
     if (!body.envelope) notes.push("The surface without reflections could not be fitted (too few of its pixels): no reflections layer was written.");
     else notes.push(`'${prep.name} REFLECTIONS' adds the glass's reflections over the insert (Add mode): the plate less the surface's darkest look, never below 0. ${info.comp.linear_blending ? "The project blends at gamma 1.0: the reflections add as light does." : "The project blends encoded values: exact where the new picture is as light as the old surface, a little weaker over a darker picture than glass would show them ('Blend colors using 1.0 gamma' makes them add as light does)."}`);
   }
-  return {
+  const final = {
     ok: true,
     tool: TOOL5,
     name: prep.name,
     frames: nFrames,
-    range: [r416(prep.times[0]), r416(prep.times[prep.times.length - 1])],
-    ref_time: r416(prep.refTime),
+    range: [r417(prep.times[0]), r417(prep.times[prep.times.length - 1])],
+    ref_time: r417(prep.refTime),
     clean_look_from: prep.samples.length,
     ...prep.cleanSet ? { clean_frames_samples: prep.cleanSet.filter(Boolean).length } : {},
     ...segBlock ? { seg: { ...segBlock, edge_out_px: edgeOut } } : {},
@@ -98014,7 +98132,7 @@ async function occluder(ctx, args) {
       residual_shift_px_max: r222(Math.max(0, ...body.stats.map((s) => s.align_px ?? 0))),
       frames_sharpened: body.stats.filter((s) => (s.sharpen_px ?? 0) !== 0).length
     },
-    ...body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r416(body.fixedPx / Math.max(1, body.surfacePx)) } } : {},
+    ...body.fixedPx !== null ? { fixed: { px_at_ref: body.fixedPx, share_of_surface: r417(body.fixedPx / Math.max(1, body.surfacePx)) } } : {},
     ...body.reflFiles.length ? {
       reflections: {
         folder: path65.join(body.dir, REFLECTION_FOLDER),
@@ -98030,6 +98148,35 @@ async function occluder(ctx, args) {
     notes,
     ...tail
   };
+  return await rejudgeInsert(ctx, args, { prep, info, final, expect });
+}
+async function rejudgeInsert(ctx, args, o) {
+  const { final } = o;
+  if (args.rejudge === false) return final;
+  if (!/ INSERT$/.test(o.info.layer.name)) return { ...final, rejudge: { done: false, why: "the insert layer's name does not end in ' INSERT': it is not a screen insert made by ae_screen_replace, so its picture is not judged again" } };
+  if (o.prep.polyRef.length !== 4) return { ...final, rejudge: { done: false, why: "region is not four corners: pass the insert's four corners (UL, UR, LR, LL) as region to have its picture judged again" } };
+  const frames = o.prep.track.frames.filter((f) => f.ok && f.H);
+  if (frames.length === 0) return final;
+  let block;
+  try {
+    block = await insertPatchCheck(ctx, {
+      compId: args.comp_id,
+      expect: { project_path: o.expect.project_path, comp_id: o.expect.comp_id },
+      insertId: o.info.layer.id,
+      inOut: [o.info.layer.in_point, o.info.layer.out_point],
+      fps: o.info.comp.fps,
+      refTime: o.prep.refTime,
+      corners: o.prep.polyRef,
+      expansionPct: 1,
+      frames,
+      based: o.prep.track
+    });
+  } catch (err) {
+    return { ...final, rejudge: { done: false, why: `the picture check could not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) } };
+  }
+  const occ2 = block.checks.find((c) => c.check === "occlusion");
+  const sentence = block.verdict === "pass" || block.verdict === "warn" ? `The holdout is in and I judged the insert again: ${occ2 ? occ2.summary : "the picture check passed"} (picture ${block.verdict}).` : `The holdout is in, but the insert still does not pass when judged again (picture ${block.verdict}): ${(block.checks.filter((c) => c.verdict === "fail" || c.verdict === "not_verified")[0] ?? occ2)?.summary ?? "see picture"}`;
+  return withPicture({ ...final, rejudge: { done: true } }, block, sentence);
 }
 function occluderMismatches(after, w, frames) {
   const m = [];
@@ -98066,7 +98213,7 @@ function occluderMismatches(after, w, frames) {
   }
   return m;
 }
-var fs70, path65, import_pngjs11, TOOL5, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r222, r416, yieldLoop9, MAX_SECONDS_CAP, AeOccluderMatteSchema, interleave, planesOf, BAND_PX, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
+var fs70, path65, import_pngjs11, TOOL5, EDGE_FOLDER, EDGE_IN_PX, EDGE_OUT_PX, SEG_EDGE_OUT_PX, PEEL_DEPTH_PX, CLOSE_PX, DEEP_SAMPLE_PX, SEG_SAMPLE_REACH_PX, REFLECTION_FOLDER, FLOOR_QUANTILE, r222, r417, yieldLoop9, MAX_SECONDS_CAP, AeOccluderMatteSchema, interleave, planesOf, BAND_PX, PERSIST_QUANTILE, PERSIST_WINDOW_S, COVER_GROW_PX, occluderTools;
 var init_occluder = __esm({
   "src/tools/ext/occluder.ts"() {
     "use strict";
@@ -98079,6 +98226,8 @@ var init_occluder = __esm({
     init_jsx();
     init_import_lut();
     init_occluder_seg();
+    init_screenrep();
+    init_picture_verdict();
     init_patchfit();
     init_patchcheck();
     init_planar_math();
@@ -98099,7 +98248,7 @@ var init_occluder = __esm({
     REFLECTION_FOLDER = "reflections";
     FLOOR_QUANTILE = 0.1;
     r222 = (v) => Math.round(v * 100) / 100;
-    r416 = (v) => Math.round(v * 1e4) / 1e4;
+    r417 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop9 = () => new Promise((r) => setImmediate(r));
     MAX_SECONDS_CAP = 3600;
     AeOccluderMatteSchema = external_exports.object({
@@ -98122,6 +98271,7 @@ var init_occluder = __esm({
       fixed: external_exports.boolean().default(false).describe("Also keep in front what is fixed to the surface and stands before it all shot: a picture frame's letters or ornaments over its opening, the rim round it, a sticker on a screen's glass. Those are the spots whose fine structure moves exactly with the track in every sampled frame; the surface behind a glass does not (its reflections slide over it), and a plain surface has no structure. So the surface must be plain or behind glass: print on it is fixed too. A fixed part's outline is where the track carries it (anti-aliased, the plate's own colour): its colour is not unmixed, since a rigid part may have the surface's colour. Default false."),
       reflections: external_exports.boolean().default(false).describe("The surface is behind glass: what the glass reflects (light added over it: a lamp, a door, the room) goes over the new picture as '<name> REFLECTIONS', a layer in Add mode directly above the insert, so the picture sits behind the same glass. The surface without reflections is a smooth fit under its darkest look over the shot: each part of it must be clear of bright reflections in some sampled frames. Set `moving` false unless something passes in front. Default false."),
       name: external_exports.string().min(1).max(120).optional().describe("Base name: '<name> FG', '<name> MATTE', '<name> EDGE', '<name> REFLECTIONS' and the sequence folder. Default: the insert layer's name without ' INSERT', then ' occluder'. A name of only dots and spaces is refused."),
+      rejudge: external_exports.boolean().default(true).describe("When the insert is a screen insert ae_screen_replace made (its name ends in ' INSERT') and region is its four corners: after the write, judge the insert's picture again with the holdout in place (the same picture check as ae_screen_replace: corners, leaks, slip, and whether something still stands in front of the surface that the insert covers) and return it as `picture` and `report_to_user`. This is how an occlusion fail of ae_screen_replace is closed: the answer says whether the holdout fixed it. It renders the insert's range again (a few minutes on a long one). Default true; false only to skip it."),
       replace_existing: external_exports.boolean().default(false).describe("Replace an earlier '<name> FG', MATTE, EDGE and REFLECTIONS set in this comp that this tool made for this insert (its layers' comment says so). Without it, a comp that has one is refused before anything is rendered; a layer that only has one of those names (another tool's, the user's, a set made for another insert of the same name) is refused either way: pass another name. The earlier sequences stay on disk (Undo and the checkpoint use them)."),
       max_renders: external_exports.number().int().min(10).max(3e3).default(800).describe("The most renders: each sampled frame once, then every frame of the range once. A range that needs more is refused before anything is rendered. Default 800."),
       max_seconds: external_exports.number().min(10).max(MAX_SECONDS_CAP).default(1800).describe(`The most seconds the call measures for, its renders and its per-frame work (it holds AE's queue all that time: tell the user After Effects is busy for a long range). When they run out it stops and writes nothing, and says about how many frames of the range fit in one call. Default 1800 (a 1080-line shot of about 200 frames takes 10-30 min), at most ${MAX_SECONDS_CAP}.`),
@@ -98144,7 +98294,7 @@ var init_occluder = __esm({
     occluderTools = [
       {
         name: TOOL5,
-        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (a temporary comp copy with the insert switched off, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not; where the frame cuts the surface off, the frame's edge is its edge), thin necks cut, holes inside the silhouette filled. Surface that was out of frame at ref_time and comes into view later has no clean look: nothing is looked for there (the result counts it per frame; a ref_time with all of the surface in view avoids it). The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and `edge_out_px` out (4 by default) at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS), ae_screen_replace's reflections layer on the insert and seg_layer's layers are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " + AGENT_SAFETY_GUIDANCE,
+        description: "Keep whatever passes in front of a replaced surface in front of the new picture (a person walking past a truck's side, a hand over a sign, a passer-by in front of a screen): a matte from the shot itself, no roto. The surface's clean look is built from the plate (a temporary comp copy with the insert switched off, removed again) carried by its planar track: the per-pixel median of every `sample_every`th frame, then again from only the frames where nothing was in front of each pixel. Every frame is compared with that look: the colour difference in Lab (the smallest over a pixel's shift, since a track is not exact to the pixel; the look's lightness scaled to the frame's, measured only where nothing is in front), plus the difference in local structure, less the surface's own spots that differ in every frame (thin print); then hysteresis, only the parts that reach the surface's edge (whatever passes in front comes in from outside it; print inside it does not; where the frame cuts the surface off, the frame's edge is its edge), thin necks cut, holes inside the silhouette filled. Surface that was out of frame at ref_time and comes into view later has no clean look: nothing is looked for there (the result counts it per frame; a ref_time with all of the surface in view avoids it). The occluder's inside is solid (the plate as it is). The strip of surface the matte took in along its outline is peeled off first (up to 16 px deep at 1080 lines); the edge, 3 px in and `edge_out_px` out (4 by default) at 1080 lines, is then a soft alpha from the clean look: each pixel is a mix of one of the occluder's own colours from its solid inside and the surface behind it, and its colour is that mix with the surface's share taken out, so fine hair over old print is hair over the new picture (a binary matte kept the old letters inside a veil of hair, and a red fringe of the old panel round a head). Hair deeper than that inside the outline is not unmixed. On HCW's U-Haul plate this kept the woman whole where a difference matte lost her sweater over the dark wheel well and the top of her hair over the boat picture. Leave out of `region` what is not the surface (a wheel well, a window): a dark sweater over a dark wheel well cannot be told apart. With `seg_layer` (the '<name> SEG <obj>' layer ae_segment made) the segmentation decides what is in front instead of the colour difference: no part is lost for sharing the surface's colour, no clean_frames are needed when someone stays over one spot (the clean look leaves out what seg covers), and the soft edge and its colour are still read against the clean look, `edge_out_px` out. The result's `seg.check` lists the frames where seg and the colour difference disagree (seg in front where the frame matches the clean look; a large part the difference finds that seg lacks). A picture behind glass (a photo frame, a shop window): `fixed` keeps what is fixed to the surface in front all shot (a frame's letters over its opening, the rim), found as the spots rigid with the track in every sampled frame while the reflections slide over the glass; `reflections` puts what the glass reflects over the new picture as '<name> REFLECTIONS' in Add mode (the plate less a smooth fit under the surface's darkest look), so it sits behind the same glass. With those, set `moving` false unless something passes in front. Each call writes its PNG sequences into a new folder of its own, 'Chroma/MCP/<project> plates/<name>/' ('<name> 2/', '<name> 3/' ... when that is taken; nothing already on disk is emptied or written over), the solid inside there, the edge in 'edge/', the reflections in 'reflections/'; and, directly above `insert` (or above the reflections layer ae_screen_replace put on it), '<name> REFLECTIONS' (Add mode, with `reflections`) under '<name> FG' (a copy of the plate, luma-matted by '<name> MATTE', the solid inside) under '<name> EDGE' (the edge, RGBA), in one undo step; the read-back checks them. The tool's own earlier layers (FG, MATTE, EDGE, REFLECTIONS), ae_screen_replace's reflections layer on the insert and seg_layer's layers are left out of the plate it measures (other overlays above the plate, such as ae_screen_foreground's parts, go in hide_layers); without `replace_existing` a comp that has them is refused before anything is rendered, as is a locked plate, a locked layer of the set being replaced, or a layer with a set's name that the tool did not make for this insert (its comment says what it made; only that, and only its own sequence items, are ever removed). If a step of the write fails, what it made is taken away again and the earlier set stays. A call that stops, or whose write is not applied, removes the files it wrote. A saved project is needed (the sequences go next to it). Closing an occlusion fail of ae_screen_replace: when `insert` is ae_screen_replace's layer (its name ends in ' INSERT') and `region` is its four corners, the answer judges the insert again after the holdout is written (`rejudge`, on by default) and carries `picture` and `report_to_user` like ae_screen_replace's: pass or warn means the holdout fixed it. Another layer or another region: no re-judgement, as before. Renders every sampled frame and every frame of the range once, and the work on each takes seconds (measured: about 6 s a sampled frame and 8 s a frame at 1080 lines over a 900 x 500 px surface): a range that needs more renders than max_renders is refused before it starts, and when max_seconds runs out the call stops, writes nothing and says how many frames fit; do a longer range in parts, each with its own name.  " + AGENT_SAFETY_GUIDANCE,
         schema: AeOccluderMatteSchema,
         handler: async (args, ctx) => {
           try {
@@ -99833,7 +99983,7 @@ function autoLayerObjects(auto) {
 }
 function autoResult(d) {
   const a = d.auto;
-  const t = (i) => r417((d.f0 + i) / d.fps);
+  const t = (i) => r418((d.f0 + i) / d.fps);
   const p = a.prep;
   const final = a.finalPrompts?.objects ?? [];
   const planned = a.plan?.objects ?? [];
@@ -99859,7 +100009,7 @@ function autoResult(d) {
   if (a.coverage && a.coverage.uncovered.length && !a.coverage.secondPass) notes.push("Detected parts SAM did not cover got no prompt (none was left to add): look at them (coverage.uncovered); light or print the clean look does not match is found too.");
   if (a.coverage?.after && a.coverage.after.uncovered) notes.push(`After the second pass ${a.coverage.after.uncovered} detected part(s) are still not covered (no third pass): look at those frames; prompt them yourself (as_prompts plus a \`more\` prompt) if SAM is wrong there.`);
   return {
-    ref_time: r417(p.refTime),
+    ref_time: r418(p.refTime),
     sampled: { frames: a.read?.frames ?? p.at.length, sample_every: p.sampleEvery, ...p.wanted > p.at.length ? { spread_every: step3, capped_from: p.wanted } : {}, ...p.cleanSet ? { clean_frames_samples: p.cleanSet.filter(Boolean).length } : {}, ...a.read?.untracked ? { untracked: a.read.untracked } : {} },
     objects: final.map((ob) => {
       const pl = planned.find((x) => x.id === ob.id);
@@ -99888,7 +100038,7 @@ function autoResult(d) {
     notes
   };
 }
-var fs73, path68, import_pngjs12, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r417, yieldLoop10, errMessage17, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs73, path68, import_pngjs12, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r418, yieldLoop10, errMessage17, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
@@ -99908,7 +100058,7 @@ var init_segment_auto = __esm({
     MAX_LISTED = 8;
     UNION_OBJ = "all";
     AUTO_NAME = "in front";
-    r417 = (v) => Math.round(v * 1e4) / 1e4;
+    r418 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop10 = () => new Promise((r) => setImmediate(r));
     errMessage17 = (err) => err instanceof Error ? err.message : String(err);
     pad5 = (i) => String(i).padStart(5, "0");
@@ -99977,8 +100127,8 @@ function fileSafe2(s) {
   return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i.test(t) ? `_${t}` : t;
 }
 function helperObjects(prompts, o) {
-  const first = r418(o.f0 / o.fps);
-  const last = r418((o.f0 + o.n - 1) / o.fps);
+  const first = r419(o.f0 / o.fps);
+  const last = r419((o.f0 + o.n - 1) / o.fps);
   const one = (name, q) => {
     const frame = Math.round(q.time * o.fps) - o.f0;
     if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `"${name}" at ${q.time} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the prompt.`);
@@ -100005,7 +100155,7 @@ function helperObjects(prompts, o) {
       const was = byFrame.get(h.frame);
       if (!was) byFrame.set(h.frame, h);
       else {
-        if (was.box && h.box) throw new PlanarError("bad_args", `"${p.name}" has two boxes on the frame at ${r418((o.f0 + h.frame) / o.fps)} s (a \`more\` prompt on the same frame as another prompt that has a box): give the correction its own frame, or points only.`);
+        if (was.box && h.box) throw new PlanarError("bad_args", `"${p.name}" has two boxes on the frame at ${r419((o.f0 + h.frame) / o.fps)} s (a \`more\` prompt on the same frame as another prompt that has a box): give the correction its own frame, or points only.`);
         if (!was.box && h.box) was.box = h.box;
         if (h.points) {
           was.points = [...was.points ?? [], ...h.points];
@@ -100166,7 +100316,7 @@ function createSegmentTools(options = {}) {
       }
     );
   }
-  const timeOf = (d, i) => typeof i === "number" ? r418((d.f0 + i) / d.fps) : null;
+  const timeOf = (d, i) => typeof i === "number" ? r419((d.f0 + i) / d.fps) : null;
   function progressOf(job) {
     const p = job.progress;
     if (!p) return null;
@@ -100288,7 +100438,7 @@ function createSegmentTools(options = {}) {
       model: r.model ?? d.model,
       device: r.device ?? null,
       frames: d.frames,
-      range: [r418(d.f0 / d.fps), r418((d.f0 + d.frames - 1) / d.fps)],
+      range: [r419(d.f0 / d.fps), r419((d.f0 + d.frames - 1) / d.fps)],
       objects: outObjects,
       review_path: r.review_path ?? null,
       stats_path: r.stats_path ?? null,
@@ -100569,7 +100719,7 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs74, path69, TOOL6, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r418, yieldLoop11, errMessage18, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
+var fs74, path69, TOOL6, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r419, yieldLoop11, errMessage18, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
@@ -100601,7 +100751,7 @@ var init_segment = __esm({
     MIN_REQUEST_MS = 15 * 6e4;
     MAX_REQUEST_MS = 6 * 36e5;
     MAX_CPU_REQUEST_MS = HOLD_MAX_MS;
-    r418 = (v) => Math.round(v * 1e4) / 1e4;
+    r419 = (v) => Math.round(v * 1e4) / 1e4;
     yieldLoop11 = () => new Promise((r) => setImmediate(r));
     errMessage18 = (err) => err instanceof Error ? err.message : String(err);
     BoxSchema2 = external_exports.object({ left: external_exports.number(), top: external_exports.number(), right: external_exports.number(), bottom: external_exports.number() }).describe("A box round the object at that time, comp px (right > left, bottom > top).");
@@ -108518,16 +108668,16 @@ function measureKey(before, after, screen, edge = 3) {
     }
   }
   const pct4 = (v, of) => of > 0 ? Math.round(v / of * 1e4) / 100 : 0;
-  const r419 = (v) => Math.round(v * 1e4) / 1e4;
+  const r420 = (v) => Math.round(v * 1e4) / 1e4;
   return {
     screen_pixels_pct: pct4(screenCount, n),
     subject_pixels_pct: pct4(subject, n),
     screen_left_pct: pct4(screenLeft, screenCount),
-    screen_residual_alpha: screenCount ? r419(residual / screenCount) : 0,
+    screen_residual_alpha: screenCount ? r420(residual / screenCount) : 0,
     holes_pct: pct4(holes, subject),
-    spill_before: spillN ? r419(spillB / spillN) : 0,
-    spill_after: spillN ? r419(spillA / spillN) : 0,
-    subject_color_shift: spillN ? r419(shift / spillN) : 0,
+    spill_before: spillN ? r420(spillB / spillN) : 0,
+    spill_after: spillN ? r420(spillA / spillN) : 0,
+    subject_color_shift: spillN ? r420(shift / spillN) : 0,
     recoloured_pct: pct4(recoloured, spillN)
   };
 }

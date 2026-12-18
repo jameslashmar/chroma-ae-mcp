@@ -45,7 +45,7 @@ export interface PictureCheck {
   fixes?: Array<{ tool: string; why: string }>;
   /** The slip check: what it was measured against, "ring" (the plate around the patch) or "track". */
   reference?: string;
-  /** The slip check: every measured sample as [time, slip px]. */
+  /** The slip check: every measured sample as [time, slip px]. The occlusion check: every judged frame as [time, share of the quad the insert covers where something stands in front]. */
   samples?: Array<[number, number]>;
   /** What the check measured on the reference frame when it could not judge it: one entry per corner. */
   reference_detail?: unknown[];
