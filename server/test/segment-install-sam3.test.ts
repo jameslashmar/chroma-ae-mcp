@@ -10,6 +10,9 @@ import { fakeMachine, parentEnv } from "./support/fake-seg-machine.js";
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
 const HOST = process.platform;
+// A machine that can run CUDA, whatever the host is: macOS has no CUDA, so the fake machine is a Linux one there (same posix paths).
+const CUDA_PLATFORM: NodeJS.Platform = HOST === "darwin" ? "linux" : HOST;
+const CUDA = { platform: CUDA_PLATFORM } as const;
 const REV = "0123456789abcdef0123456789abcdef01234567";
 const fastTimeouts = { killGraceMs: 50 };
 
@@ -54,7 +57,7 @@ function filesOf(names = ["config.json", "model.safetensors", "tokenizer.json", 
 
 describe("planInstall with sam3: the GPU, then size and disk; no Hugging Face login", () => {
   it("never asks Hugging Face: the public copy needs no login", async () => {
-    const m = fakeMachine(home);
+    const m = fakeMachine(home, CUDA);
     let asked = 0;
     const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: false, access: null }), sam3Revision: REV }, lockDir: LOCK_DIR });
     expect(plan.ok).toBe(true);
@@ -62,7 +65,7 @@ describe("planInstall with sam3: the GPU, then size and disk; no Hugging Face lo
   });
 
   it("refuses without an NVIDIA GPU, and on Apple silicon", async () => {
-    const none = fakeMachine(home, { gpu: null });
+    const none = fakeMachine(home, { ...CUDA, gpu: null });
     const plan = await planInstall(root, helper, { models: ["sam3"], deps: none.deps, lockDir: LOCK_DIR });
     expect(plan.refusal?.code).toBe("sam3_device_unsupported");
     expect(plan.refusal?.message).toMatch(/NVIDIA GPU/);
@@ -75,13 +78,13 @@ describe("planInstall with sam3: the GPU, then size and disk; no Hugging Face lo
   });
 
   it("then checks the disk as for any model", async () => {
-    const m = fakeMachine(home, { freeBytes: 5e9 });
+    const m = fakeMachine(home, { ...CUDA, freeBytes: 5e9 });
     const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, hfAccess: hf({}), sam3Revision: REV }, lockDir: LOCK_DIR });
     expect(plan.refusal?.code).toBe("disk_space");
   });
 
   it("is allowed when everything holds: SAM 2.1 large comes along, and the summary names the licence and the public copy", async () => {
-    const m = fakeMachine(home);
+    const m = fakeMachine(home, CUDA);
     const plan = await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, sam3Revision: REV }, lockDir: LOCK_DIR });
     expect(plan.refusal).toBeUndefined();
     expect(plan.ok).toBe(true);
@@ -99,17 +102,17 @@ describe("planInstall with sam3: the GPU, then size and disk; no Hugging Face lo
   });
 
   it("needs no GPU for weights that are already here", async () => {
-    const m = fakeMachine(home, { gpu: null });
-    writeSnapshot(rootLayout(root, HOST).hfHome, REV);
+    const m = fakeMachine(home, { ...CUDA, gpu: null });
+    writeSnapshot(rootLayout(root, CUDA_PLATFORM).hfHome, REV);
     expect((await planInstall(root, helper, { models: ["sam3"], deps: { ...m.deps, sam3Revision: REV }, lockDir: LOCK_DIR })).ok).toBe(true);
   });
 });
 
 describe("the login's path, never its token", () => {
   it("is the file hf auth login writes, and only for online runs that ask for it", () => {
-    const deps = { ...fakeMachine(home).deps, env: { ...parentEnv(HOST), HF_TOKEN: "hf_secret_value" } } as InstallDeps;
-    const layout = rootLayout(root, HOST);
-    const p = HOST === "win32" ? path.win32 : path.posix;
+    const deps = { ...fakeMachine(home, CUDA).deps, env: { ...parentEnv(CUDA_PLATFORM), HF_TOKEN: "hf_secret_value" } } as InstallDeps;
+    const layout = rootLayout(root, CUDA_PLATFORM);
+    const p = CUDA_PLATFORM === "win32" ? path.win32 : path.posix;
     expect(hfTokenPath(deps)).toBe(p.join(home, ".cache", "huggingface", "token"));
     const withLogin = helperRunEnv(deps, layout, true, true);
     expect(withLogin.HF_TOKEN_PATH).toBe(hfTokenPath(deps));
@@ -183,6 +186,7 @@ describe("install with sam3 (fake programs): the public copy first", () => {
   function machine(fetch: Fetch, selftest: Record<string, unknown> = { ok: true, iou: 0.93 }) {
     const seen: { args: string[]; env: Record<string, string | undefined> }[] = [];
     const m = fakeMachine(home, {
+      ...CUDA,
       override: (base, args, call) => {
         const sam3 = base === "python" && args[args.indexOf("--model") + 1] === "sam3";
         if (sam3 && args[3] === "fetch") {
@@ -209,7 +213,7 @@ describe("install with sam3 (fake programs): the public copy first", () => {
   const run = (deps: Partial<InstallDeps>, extra: Partial<InstallDeps> = {}) =>
     install(root, helper, { models: ["sam3"], deps: { ...deps, sam3Revision: REV, ...extra }, lockDir: LOCK_DIR, timeouts: fastTimeouts });
   const stateOf = () => JSON.parse(fs.readFileSync(path.join(root, "state.json"), "utf8")) as InstallState;
-  const hfHome = () => rootLayout(root, HOST).hfHome;
+  const hfHome = () => rootLayout(root, CUDA_PLATFORM).hfHome;
 
   it("fetches the public copy at its pinned commit without any login, records the source and runs SAM 3's self-test", async () => {
     const { m, seen, fetches } = machine(good);
@@ -336,7 +340,7 @@ describe("install with sam3 (fake programs): the public copy first", () => {
 
 describe("status shows the same facts", () => {
   it("reports the licence, that nothing is installed, and where the person installs it, without asking Hugging Face", async () => {
-    const m = fakeMachine(home);
+    const m = fakeMachine(home, CUDA);
     let asked = 0;
     const st = await installStatus(root, helper, { deps: { ...m.deps, hfAccess: async () => (asked++, { checked: true, logged_in: true, access: true }) }, probe: true, lockDir: LOCK_DIR });
     expect(st.sam3.license).toEqual({ name: "SAM License", url: SAM3_LICENSE.url });

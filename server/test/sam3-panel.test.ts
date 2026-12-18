@@ -15,6 +15,9 @@ import { fakeMachine, waitFor, type MachineOptions } from "./support/fake-seg-ma
 
 const LOCK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "panel", "tools", "segment");
 
+// A machine that can run CUDA, whatever the host is: macOS has no CUDA, so the fake machine is a Linux one there.
+const CUDA_PLATFORM: NodeJS.Platform = process.platform === "darwin" ? "linux" : process.platform;
+
 let tmp: string;
 let home: string;
 let dataDir: string;
@@ -36,6 +39,7 @@ afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 function machine(o: MachineOptions = {}) {
   const fetches: string[][] = [];
   const m = fakeMachine(home, {
+    platform: CUDA_PLATFORM,
     ...o,
     override: (base, args, call) => {
       if (base !== "python" || args[args.indexOf("--model") + 1] !== "sam3") return undefined;
