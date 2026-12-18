@@ -89188,7 +89188,12 @@ function occlusionCheck(res) {
   if (hit.length === 0) {
     const worst2 = judged.reduce((m, f) => Math.max(m, f.covered), 0);
     const heldText = held.length > 0 ? ` Something does stand in front on ${held.length} of them, and the layers above the insert hold it out (the render shows it).` : "";
-    return { check: check2, verdict: "pass", summary: `Nothing stands in front of the surface where the insert covers it on ${judged.length} judged frames (most covered ${pct3(worst2)} of the quad).${heldText}${evText}` };
+    return {
+      check: check2,
+      verdict: "pass",
+      summary: `Nothing stands in front of the surface where the insert covers it on ${judged.length} judged frames (most covered ${pct3(worst2)} of the quad).${heldText}${evText}`,
+      samples: judged.map((f) => [r215(f.time), r410(f.covered)])
+    };
   }
   const times = hit.slice(0, 5).map((f) => f.time).sort((a, b) => a - b);
   const worst = hit[0];

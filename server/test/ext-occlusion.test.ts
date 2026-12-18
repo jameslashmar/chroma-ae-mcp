@@ -72,7 +72,16 @@ describe("occlusion check", () => {
     expect(c.verdict).toBe("fail");
     expect(c.summary).toMatch(/0\.6/);
     expect(c.worst_times?.length).toBeGreaterThan(0);
+    // the flagged frames come as stretches, not one range from the first to the last
+    expect(c.samples?.filter((x) => x[1] > 0.08)).toHaveLength(4);
+    expect(c.samples?.[0][1]).toBe(0);
     expect(c.fixes?.map((f) => f.tool)).toContain("ae_occluder_matte");
+  });
+  it("names two separate stretches as two, not as one range that takes in the clean frames between", () => {
+    const c = run(T, (i) => ({ blobX: i === 1 || i === 2 || i === 9 || i === 10 ? 120 : undefined }));
+    expect(c.verdict).toBe("fail");
+    expect(c.summary).toMatch(/over 0\.2 to 0\.4, 1\.8 to 2 s/);
+    expect(c.summary).not.toMatch(/0\.2 to 2 s/);
   });
   it("warns for a small share on one frame", () => {
     const c = run(T, (i) => ({ blobX: i === 4 ? 160 : undefined }));
@@ -80,7 +89,11 @@ describe("occlusion check", () => {
     expect(c.verdict).not.toBe("fail");
   });
   it("passes a static scene", () => {
-    expect(run(T, () => ({})).verdict).toBe("pass");
+    const c = run(T, () => ({}));
+    expect(c.verdict).toBe("pass");
+    // every judged frame as [time, covered share], on a pass as well as on a fail
+    expect(c.samples).toHaveLength(T.length);
+    expect(c.samples?.[0]).toEqual([0, 0]);
   });
   it("passes a picture whose brightness changes over time", () => {
     expect(run(T, (i) => ({ gain: 0.8 + 0.04 * i })).verdict).toBe("pass");
