@@ -301,6 +301,31 @@ describe("SegmentWorker", () => {
     expect(w.starts).toBe(4);
   });
 
+  it("starts the helper on the GPU pickGpu names, unless the panel's environment already names one", async () => {
+    const uuid = "GPU-11111111-2222-3333-4444-555555555555";
+    const clean = { ...process.env };
+    for (const k of Object.keys(clean)) if (/^cuda_(visible_devices|device_order)$/i.test(k)) delete clean[k];
+    const pinned = worker({}, { baseEnv: clean, pickGpu: async () => uuid });
+    expect(await pinned.w.start()).toMatchObject({ cuda_visible_devices: uuid, cuda_device_order: "PCI_BUS_ID" });
+    const theirs = worker({}, { baseEnv: { ...clean, CUDA_VISIBLE_DEVICES: "1" }, pickGpu: async () => uuid });
+    expect(await theirs.w.start()).toMatchObject({ cuda_visible_devices: "1", cuda_device_order: null });
+    // nvidia-smi failing, or no NVIDIA GPU: unpinned, as before.
+    const failed = worker({}, { baseEnv: clean, pickGpu: async () => Promise.reject(new Error("nvidia-smi: not found")) });
+    expect(await failed.w.start()).toMatchObject({ cuda_visible_devices: null });
+    const none = worker({}, { baseEnv: clean, pickGpu: async () => null });
+    expect(await none.w.start()).toMatchObject({ cuda_visible_devices: null });
+  });
+
+  it("starts nothing when it is stopped while the GPU is being asked for", async () => {
+    let answer!: (v: string | null) => void;
+    const { w } = worker({}, { pickGpu: () => new Promise<string | null>((r) => (answer = r)) });
+    const started = w.start();
+    await w.stop();
+    answer("GPU-11111111-2222-3333-4444-555555555555");
+    await expect(started).rejects.toMatchObject({ code: "stopped" });
+    expect(w.starts).toBe(0);
+  });
+
   it("keeps the helper's model cache inside segRoot whatever the panel's environment says", async () => {
     const elsewhere = tmp("elsewhere");
     const { w, root } = worker({}, { baseEnv: { ...process.env, HUGGINGFACE_HUB_CACHE: elsewhere, HF_HUB_CACHE: path.join(elsewhere, "hub"), HF_HOME: elsewhere } });
@@ -328,7 +353,8 @@ describe("SegmentWorker", () => {
   });
 
   it("shutdownSegment runs the shutdown hooks and kills every helper without restarting it; what was in flight fails as stopped", async () => {
-    const a = worker({ FAKE_SEG_FRAME_MS: "50" }).w;
+    const logs: Array<[string, string]> = [];
+    const a = worker({ FAKE_SEG_FRAME_MS: "50" }, { log: (level: string, msg: string) => logs.push([level, msg]) }).w;
     const b = worker().w;
     await Promise.all([a.start(), b.start()]);
     expect(segmentWorkers()).toEqual(expect.arrayContaining([a, b]));
@@ -346,6 +372,8 @@ describe("SegmentWorker", () => {
     expect([a.starts, b.starts]).toEqual([1, 1]);
     expect(segmentWorkers()).not.toContain(a);
     expect(segmentWorkers()).not.toContain(b);
+    // a helper the panel killed on purpose is logged as stopped, not as a crash (no yellow line on every reload)
+    expect(logs.filter(([, m]) => !m.startsWith("segment helper started"))).toEqual([["info", expect.stringMatching(/^segment helper stopped \(/)]]);
     shutdownSegment();
     expect(hooks).toBe(1);
   });

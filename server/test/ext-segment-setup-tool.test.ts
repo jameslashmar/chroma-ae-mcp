@@ -161,8 +161,10 @@ describe("ae_segment_setup install", () => {
     for (const args of [{ action: "install" }, { action: "install", user_confirmed: true }, { action: "install", user_confirmed: true, reinstall: true }]) {
       const out = await s.call(args);
       expect(out).toMatchObject({ ok: false, action: "install", state: "refused", error: "install_not_allowed", folder: root });
-      expect(out.message).toMatch(/^Nothing was installed\. Installing is switched off/);
-      expect(out.message).toContain("Allow segmentation install");
+      expect(out.message).toMatch(/^Nothing was installed: this tool installs only where the person has set segment\.allow_install/);
+      // the panel's own button first
+      expect(out.message).toContain("settings (gear) menu, SAM, Install");
+      expect(out.message).not.toContain("Allow segmentation install");
       expect(out.message).toContain(path.join(dataDir, "settings.json"));
       expect(out.message).toContain('"segment": { "allow_install": true }');
       expect(out.message).toMatch(/Downloads about \d+\.\d GB/);

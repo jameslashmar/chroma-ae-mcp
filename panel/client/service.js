@@ -940,33 +940,86 @@
       return;
     }
 
-    // The settings menu's "Allow segmentation install": whether ae_segment_setup may download the runtime (off by
-    // default). Only a person's click gets here; no MCP tool can write it. GET answers { ok, allow_install };
-    // POST takes { allow_install: true | false } and answers the state after it.
-    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/segment") {
-      var mcpSeg = getPanelMcp();
-      if (!mcpSeg || typeof mcpSeg.segmentSettings !== "function" || typeof mcpSeg.setAllowSegmentInstall !== "function") {
+    // The settings menu's SAM section, SAM 3: state, and the person's download (Install or Add SAM 3, with the
+    // licence accepted), Cancel and Remove SAM 3. GET answers the state; POST takes { action: "download" | "cancel" | "remove", accept_license }.
+    // No MCP tool reaches these: ae_segment_setup refuses to install or remove SAM 3.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam3") {
+      var mcpSam3 = getPanelMcp();
+      if (!mcpSam3 || !mcpSam3.sam3) {
         sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
         return;
       }
+      var answerSam3 = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
       if (req.method === "GET") {
-        sendJson(res, 200, { ok: true, allow_install: mcpSeg.segmentSettings().allow_install });
+        answerSam3(mcpSam3.sam3.status());
         return;
       }
       readRequestBody(req, res, function (rawBody) {
-        var wantedSeg = null;
+        var wantedSam3 = null;
         try {
-          wantedSeg = JSON.parse(rawBody);
+          wantedSam3 = JSON.parse(rawBody);
         } catch (e) {
-          wantedSeg = null;
+          wantedSam3 = null;
         }
-        if (!wantedSeg || typeof wantedSeg !== "object" || typeof wantedSeg.allow_install !== "boolean") {
-          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/segment requires JSON {allow_install: true|false}" } });
+        var action = wantedSam3 && typeof wantedSam3 === "object" ? wantedSam3.action : null;
+        if (action !== "download" && action !== "cancel" && action !== "remove") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam3 requires JSON {action: \"download\"|\"cancel\"|\"remove\"}" } });
           return;
         }
-        var afterSeg = mcpSeg.setAllowSegmentInstall(wantedSeg.allow_install);
-        log("ok", "Segmentation install " + (afterSeg.allow_install ? "allowed: ae_segment_setup may download the runtime once the user confirms in the chat" : "not allowed"));
-        sendJson(res, 200, { ok: true, allow_install: afterSeg.allow_install });
+        if (action === "download") answerSam3(mcpSam3.sam3.download({ accept_license: wantedSam3.accept_license }));
+        else if (action === "cancel") answerSam3(mcpSam3.sam3.cancel());
+        else answerSam3(mcpSam3.sam3.remove());
+      });
+      return;
+    }
+
+    // The settings menu's SAM section, SAM 2.1 and the runtime: state, what an install would download here, and the
+    // person's Install, Cancel and Remove, and the folder it goes in ({ action: "folder", folder: path | null });
+    // SAM 3 is /admin/sam3. GET answers the state; POST takes { action: "install" | "cancel" | "remove" }. The person's
+    // own buttons: segment.allow_install governs only the agent's ae_segment_setup.
+    if ((req.method === "GET" || req.method === "POST") && reqUrl === "/admin/sam2") {
+      var mcpSam2 = getPanelMcp();
+      if (!mcpSam2 || !mcpSam2.sam2) {
+        sendJson(res, 503, { ok: false, error: { kind: "unavailable", message: "The MCP bundle is not loaded" } });
+        return;
+      }
+      var answerSam2 = function (promise) {
+        Promise.resolve(promise)
+          .then(function (out) {
+            sendJson(res, out && out.ok === false ? 409 : 200, out);
+          })
+          .catch(function (err) {
+            sendJson(res, 500, { ok: false, error: { kind: "internal", message: err && err.message ? err.message : String(err) } });
+          });
+      };
+      if (req.method === "GET") {
+        answerSam2(mcpSam2.sam2.status());
+        return;
+      }
+      readRequestBody(req, res, function (rawBody) {
+        var wantedSam2 = null;
+        try {
+          wantedSam2 = JSON.parse(rawBody);
+        } catch (e) {
+          wantedSam2 = null;
+        }
+        var sam2Action = wantedSam2 && typeof wantedSam2 === "object" ? wantedSam2.action : null;
+        if (sam2Action !== "install" && sam2Action !== "cancel" && sam2Action !== "remove" && sam2Action !== "folder") {
+          sendJson(res, 400, { ok: false, error: { kind: "invalid_request", message: "POST /admin/sam2 requires JSON {action: \"install\"|\"cancel\"|\"remove\"|\"folder\"}" } });
+          return;
+        }
+        if (sam2Action === "install") answerSam2(mcpSam2.sam2.install());
+        else if (sam2Action === "folder") answerSam2(mcpSam2.sam2.setFolder({ folder: wantedSam2.folder }));
+        else if (sam2Action === "cancel") answerSam2(mcpSam2.sam2.cancel());
+        else answerSam2(mcpSam2.sam2.remove());
       });
       return;
     }

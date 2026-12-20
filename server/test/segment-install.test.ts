@@ -33,8 +33,11 @@ import {
   longPathNeed,
   nodeFs,
   parseDfAvailableBytes,
+  helperGpu,
+  helperRunEnv,
   parseNvidiaSmi,
   planInstall,
+  rankGpus,
   removeRuntime,
   removeTree,
   rootLayout,
@@ -77,6 +80,11 @@ function readStateFile(): InstallState {
 
 const hostLock = HOST === "win32" ? LOCKS["win-cu128"] : HOST === "linux" ? LOCKS["linux-cu128"] : LOCKS["mac-arm64"];
 const fastTimeouts = { killGraceMs: 50 };
+const GPU_A = "GPU-11111111-2222-3333-4444-555555555555";
+const GPU_B = "GPU-66666666-7777-8888-9999-aaaaaaaaaaaa";
+/** PRISM's pair: nvidia-smi lists the 4090 first, but the 5090 is the one chooseBuild builds for. */
+const TWO_GPUS = `NVIDIA GeForce RTX 4090, 24564, 8.9, 591.86, ${GPU_A}\nNVIDIA GeForce RTX 5090, 32607, 12.0, 591.86, ${GPU_B}`;
+const CUDA_HOST: NodeJS.Platform = HOST === "darwin" ? "linux" : HOST;
 
 // ---------- download ----------
 
@@ -263,6 +271,22 @@ describe("chooseBuild", () => {
     expect(chooseBuild({ platform: "win32", arch: "arm64", gpus: [] }).supported).toBe(false);
   });
 
+  it("reads each GPU's UUID, ranks the most capable first, and keeps the helper on the install's card", async () => {
+    const gpus = parseNvidiaSmi(TWO_GPUS);
+    expect(gpus.map((g) => [g.name, g.uuid])).toEqual([["NVIDIA GeForce RTX 4090", GPU_A], ["NVIDIA GeForce RTX 5090", GPU_B]]);
+    expect(parseNvidiaSmi(`Quadro K2200, 4096, 471.41, ${GPU_A}`, false)).toEqual([{ name: "Quadro K2200", memory_mb: 4096, compute_capability: null, driver: "471.41", uuid: GPU_A }]);
+    expect(rankGpus(gpus).map((g) => g.uuid)).toEqual([GPU_B, GPU_A]);
+    const deps = fakeMachine(home, { platform: CUDA_HOST, gpu: TWO_GPUS }).deps;
+    // The install's card while nvidia-smi lists it; state from before 0.12 has no UUID: the card of the same name.
+    expect(await helperGpu(gpus[0], deps)).toBe(GPU_A);
+    expect(await helperGpu({ name: "NVIDIA GeForce RTX 4090", memory_mb: 24564, compute_capability: "8.9", driver: "591.86" }, deps)).toBe(GPU_A);
+    // No state, or a card that is gone: the one chooseBuild would build for now. A stale UUID would hide every GPU from CUDA.
+    expect(await helperGpu(null, deps)).toBe(GPU_B);
+    expect(await helperGpu({ name: "Gone", memory_mb: 1, compute_capability: "9.0", driver: "1", uuid: "GPU-00000000-0000-0000-0000-000000000000" }, deps)).toBe(GPU_B);
+    expect(await helperGpu(null, fakeMachine(home, { platform: CUDA_HOST, gpu: null }).deps)).toBeNull();
+    expect(await helperGpu(null, fakeMachine(home, { platform: CUDA_HOST }).deps)).toBeNull();
+  });
+
   it("reads nvidia-smi's CSV, old drivers without compute_cap included", () => {
     expect(parseNvidiaSmi("NVIDIA GeForce RTX 3080 Ti, 12288, 8.6, 610.88\r\nTesla T4, 15360, 7.5, 535.104.05\n")).toEqual([
       { name: "NVIDIA GeForce RTX 3080 Ti", memory_mb: 12288, compute_capability: "8.6", driver: "610.88" },
@@ -396,6 +420,19 @@ describe("isolated environments", () => {
 // ---------- install ----------
 
 describe("install (fake programs, real folders)", () => {
+  it("runs the self-test on the GPU it installed for, unless the person's environment names one", async () => {
+    const m = fakeMachine(home, { platform: CUDA_HOST, gpu: TWO_GPUS });
+    const out = await install(root, helper, { deps: m.deps, lockDir: LOCK_DIR, timeouts: fastTimeouts });
+    expect(out.error).toBeUndefined();
+    const selftest = m.sys.calls.find((c) => c.base === "python" && c.args[3] === "selftest");
+    expect(selftest?.args).toContain("cuda");
+    expect(selftest?.env).toMatchObject({ CUDA_VISIBLE_DEVICES: GPU_B, CUDA_DEVICE_ORDER: "PCI_BUS_ID" });
+    const layout = rootLayout(root, CUDA_HOST);
+    const theirs = helperRunEnv({ ...m.deps, env: { ...m.deps.env, CUDA_VISIBLE_DEVICES: "1", CUDA_DEVICE_ORDER: "FASTEST_FIRST" } }, layout, false, false, GPU_B);
+    expect([theirs.CUDA_VISIBLE_DEVICES, theirs.CUDA_DEVICE_ORDER]).toEqual(["1", "FASTEST_FIRST"]);
+    expect(helperRunEnv(m.deps, layout, false).CUDA_VISIBLE_DEVICES).toBeUndefined();
+  });
+
   it("runs every step in order with absolute programs and isolated uv, and leaves state.json complete", async () => {
     const m = fakeMachine(home);
     const progress: InstallProgress[] = [];

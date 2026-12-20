@@ -30,7 +30,31 @@
           <button id="diagnostics-btn" class="menu-item" type="button" role="menuitem" title="Save versions, queue, popups and the log to one file">Save diagnostics</button>
           <button id="update-check-btn" class="menu-item" type="button" role="menuitem" title="Look for a newer release on GitHub">Check for updates</button>
           <button id="code-mode-btn" class="menu-item menu-check" type="button" role="menuitemcheckbox" aria-checked="false" title="Experimental. Claude Code writes JavaScript that makes several tool calls in one step. Changes Claude Code's settings.json; new Claude Code terminal sessions only (not the Desktop app or VS Code)." hidden>Code Mode for Claude Code <span class="menu-tag">experimental</span></button>
-          <button id="segment-install-btn" class="menu-item menu-check" type="button" role="menuitemcheckbox" aria-checked="false" title="Lets the agent's ae_segment_setup tool download and install the segmentation runtime (a Python, PyTorch and the SAM 2.1 weights: about 0.6 GB on a Mac or without an NVIDIA GPU, up to about 5 GB with one). Off by default; it still asks you in the chat first. Settings.json: segment.allow_install." hidden>Allow segmentation install</button>
+          <div id="sam-section" class="sam3" role="group" aria-label="SAM" hidden>
+            <div class="seg-row">
+              <button id="sam-toggle" class="menu-item sam3-toggle" type="button" role="menuitem" aria-expanded="false" aria-controls="sam-body">SAM <span id="sam-state" class="sam3-state"></span></button>
+              <button id="sam-info" class="info-i" type="button" aria-label="About SAM" aria-describedby="info-tip" aria-expanded="false">i</button>
+            </div>
+            <div id="sam-body" class="sam3-body" hidden>
+              <div id="sam-detail" class="sam3-text" role="status" aria-live="polite"></div>
+              <progress id="sam-bar" class="sam3-bar" max="100" value="0" aria-label="SAM install" hidden></progress>
+              <div id="sam-error" class="sam3-text sam3-error" hidden></div>
+              <div id="sam3-offer" class="sam3-license" hidden>
+                <label class="sam3-accept"><input id="sam3-accept" type="checkbox" /> <span id="sam3-accept-label">Include SAM 3 (text prompts): I accept Meta's SAM License</span></label>
+                <div class="sam3-text">Licence: <button id="sam3-license-link" class="btn-link" type="button">SAM License (Meta)</button></div>
+                <ul id="sam3-limits" class="sam3-limits"></ul>
+                <div class="sam3-text">SAM 3 comes from a public, unmodified copy of Meta's files: <button id="sam3-copy-link" class="btn-link" type="button"></button></div>
+              </div>
+              <div id="sam-size" class="sam3-text"></div>
+              <div id="sam-folder" class="sam3-text">Folder: <span id="sam-folder-path" class="sam-path"></span> <button id="sam-folder-change" class="btn-link" type="button" hidden>Change…</button> <button id="sam-folder-default" class="btn-link" type="button" hidden>Use the default</button></div>
+              <div class="sam3-actions">
+                <button id="sam-install" class="btn btn-primary btn-small" type="button" hidden>Install</button>
+                <button id="sam-cancel" class="btn btn-small" type="button" hidden>Cancel</button>
+                <button id="sam3-remove" class="btn btn-small" type="button" hidden>Remove SAM 3</button>
+                <button id="sam-remove" class="btn btn-small" type="button" hidden>Remove</button>
+              </div>
+            </div>
+          </div>
           <div id="settings-status" class="settings-status" role="status" aria-live="polite"></div>
           <div id="settings-version" class="settings-version">Chroma AE MCP</div>
         </div>
@@ -142,6 +166,7 @@
     </div>
   </div>
 
+  <div id="info-tip" class="info-tip" role="tooltip" hidden></div>
   <script src="./common.js"></script>
   <script src="./panel.js"></script>
 </body>

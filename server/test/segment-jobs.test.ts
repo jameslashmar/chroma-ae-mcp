@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MAX_JOB_WAIT_S, newSegJobId, SegmentJobs } from "../src/segment/jobs.js";
-import { frameName, helperEnv, helperSpawnEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, sweepJobFrames, workerLogPath } from "../src/segment/paths.js";
+import { frameName, gpuPinEnv, helperEnv, helperSpawnEnv, HELPER_SCRIPT, jobDir, locateHelper, managedPython, pruneJobs, resolveRuntime, segRoot, sweepJobFrames, workerLogPath } from "../src/segment/paths.js";
 import { DEFAULT_SETTINGS, isSegmentModel, SettingsStore } from "../src/settings.js";
 import { clampWaitSeconds, MAX_WAIT_SECONDS, waitForChange } from "../src/wait-for-change.js";
 
@@ -93,6 +93,15 @@ describe("segment paths", () => {
     expect(env).toMatchObject({ HF_HOME: path.join("R", "hf"), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1", PYTORCH_ENABLE_MPS_FALLBACK: "1", HF_HUB_DISABLE_TELEMETRY: "1" });
     expect(env.TORCH_HOME).toBe(path.join("R", "torch"));
     expect(env.CUDA_CACHE_PATH).toBe(path.join("R", "cuda"));
+  });
+
+  it("pins the helper to a GPU by nvidia-smi's UUID, never over the person's own CUDA_VISIBLE_DEVICES", () => {
+    const u = "GPU-11111111-2222-3333-4444-555555555555";
+    expect(gpuPinEnv(u, {}, "win32")).toEqual({ CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: u });
+    expect(gpuPinEnv(u, { cuda_visible_devices: "0" }, "win32")).toEqual({});
+    expect(gpuPinEnv(u, { cuda_visible_devices: "0" }, "linux")).toEqual({ CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: u });
+    expect(gpuPinEnv(u, { CUDA_VISIBLE_DEVICES: "" }, "linux")).toMatchObject({ CUDA_VISIBLE_DEVICES: u });
+    for (const bad of [null, undefined, "", "0", "GPU-1", `${u};x`]) expect(gpuPinEnv(bad)).toEqual({});
   });
 
   it("starts the helper with its own model cache, whatever the panel's environment says", () => {

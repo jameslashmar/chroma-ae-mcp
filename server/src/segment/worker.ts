@@ -27,7 +27,7 @@
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { helperDirs, helperSpawnEnv, sweepJobFrames, workerLogPath } from "./paths.js";
+import { gpuPinEnv, helperDirs, helperSpawnEnv, sweepJobFrames, workerLogPath } from "./paths.js";
 
 export type SpawnLike = (command: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess;
 
@@ -49,6 +49,8 @@ export interface ProbeInfo extends WorkerMessage {
   vram_gb?: number | null;
   default_model?: string;
   models?: Record<string, boolean>;
+  /** SAM 3: the weights are in the cache, this machine can run them (usable), and why not (device_code, reason). slow: on the CPU. */
+  sam3?: { present?: boolean; usable?: boolean; slow?: boolean; device_ok?: boolean; device_code?: string | null; reason?: string | null; classes?: boolean; cached_revision?: string | null; page?: string };
   hf_home?: string;
   torch?: string;
   transformers?: string;
@@ -76,6 +78,11 @@ export interface SegmentWorkerOptions {
   env?: Record<string, string>;
   /** The environment the helper's is added to; default process.env. */
   baseEnv?: NodeJS.ProcessEnv;
+  /**
+   * The UUID of the GPU to start the helper on (paths.ts gpuPinEnv), asked before each start. Default none: the helper
+   * starts unpinned (tests). The tool passes install.ts helperGpu with the install's choice.
+   */
+  pickGpu?: () => Promise<string | null>;
   spawn?: SpawnLike;
   /** The helper exits after this long with nothing to do. Default 600. */
   idleSeconds?: number;
@@ -405,7 +412,18 @@ export class SegmentWorker {
     // The first start of a session (or after an install) is cold: Python imports torch while antivirus scans its DLLs.
     const cold = !this.answeredOnce || this.invalidated;
     const startMs = cold ? (this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS) : (this.o.startTimeoutMs ?? 120000);
-    const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
+    const base = this.o.baseEnv ?? process.env;
+    let pin: Record<string, string> = {};
+    if (this.o.pickGpu) {
+      try {
+        pin = gpuPinEnv(await this.o.pickGpu(), base);
+      } catch {
+        pin = {};
+      }
+      // stop() while nvidia-smi was asked: nothing has started, so nothing starts.
+      if (this.stopping) throw new SegmentWorkerError("stopped", "The segmentation helper was stopped.");
+    }
+    const env = helperSpawnEnv(base, this.root, { ...pin, ...(this.o.env ?? {}) });
     this.announcedExit = null;
     this.buf = "";
     // Taken before the helper reads the cache: a change after this point restarts it once more, never too few times.
@@ -580,7 +598,8 @@ export class SegmentWorker {
     this.probe = null;
     const announced = this.announcedExit;
     const why = announced ? `exited (${announced})` : `exited with ${signal ?? `code ${code}`}`;
-    this.o.log?.(announced ? "info" : "warn", `segment helper ${why}`);
+    // A helper this side stopped (stop(), or halt() at the panel's shutdown or reload) is not a crash: info, not warn.
+    this.o.log?.(announced || this.stopping ? "info" : "warn", `segment helper ${this.stopping && !announced ? `stopped (${signal ?? `code ${code}`})` : why}`);
     const left = [...this.pending.values()];
     if (!left.length) return;
     // An announced exit (idle, end of input) raced a request: send it again without counting it. A crash sends

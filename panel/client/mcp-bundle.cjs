@@ -350,10 +350,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path82) {
-  if (!path82)
+function getElementAtPath(obj, path83) {
+  if (!path83)
     return obj;
-  return path82.reduce((acc, key) => acc?.[key], obj);
+  return path83.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -612,11 +612,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path82, issues) {
+function prefixIssues(path83, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path82);
+    iss.path.unshift(path83);
     return iss;
   });
 }
@@ -1149,16 +1149,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path82 = []) => {
+  const processError = (error63, path83 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path82, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path83, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else {
-        const fullpath = [...path82, ...issue2.path];
+        const fullpath = [...path83, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1197,17 +1197,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path82 = []) => {
+  const processError = (error63, path83 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path82, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path83, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path82, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path83, ...issue2.path]);
       } else {
-        const fullpath = [...path82, ...issue2.path];
+        const fullpath = [...path83, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1246,8 +1246,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path82 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path82) {
+  const path83 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path83) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -19279,13 +19279,13 @@ function resolveRef(ref3, ctx) {
   if (!ref3.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path82 = ref3.slice(1).split("/").filter(Boolean);
-  if (path82.length === 0) {
+  const path83 = ref3.slice(1).split("/").filter(Boolean);
+  if (path83.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path82[0] === defsKey) {
-    const key = path82[1] === void 0 ? void 0 : decodeJSONPointerSegment(path82[1]);
+  if (path83[0] === defsKey) {
+    const key = path83[1] === void 0 ? void 0 : decodeJSONPointerSegment(path83[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref3}`);
     }
@@ -22915,7 +22915,7 @@ var init_settings = __esm({
     ];
     TASTE_CONFIDENCE = ["low", "medium", "high"];
     MAX_TASTE_RULES = 50;
-    SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large"];
+    SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large", "sam3"];
     DEFAULT_SEGMENT_MODEL = "large";
     SEGMENT_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;
     DEFAULT_SETTINGS = {
@@ -22970,12 +22970,19 @@ var init_settings = __esm({
         return true;
       }
       /**
-       * The panel's "Allow segmentation install" menu item. Only the panel (panel-entry.ts setAllowSegmentInstall) calls
-       * this; no tool does, so an agent cannot give itself the consent.
+       * segment.allow_install, for tests and code that stands in for a person's hand edit. No tool and no panel route calls
+       * this, so an agent cannot give itself the consent.
        */
       setSegmentAllowInstall(on) {
         this.refreshIfChanged();
         this.settings = { ...this.settings, segment: { ...this.settings.segment, allow_install: on === true } };
+        this.saveToDisk();
+        return this.get();
+      }
+      /** The panel's SAM 3 licence checkbox (segment/sam3-panel.ts, on Download). No tool calls this. */
+      recordSam3LicenseAcceptance(acceptance) {
+        this.refreshIfChanged();
+        this.settings = { ...this.settings, segment: { ...this.settings.segment, sam3_license_accepted: { ...acceptance } } };
         this.saveToDisk();
         return this.get();
       }
@@ -23098,6 +23105,10 @@ var init_settings = __esm({
           if (absolutePath(sg.root)) next.segment.root = sg.root;
           if (isSegmentModel(sg.model)) next.segment.model = sg.model;
           if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
+          const lic = sg.sam3_license_accepted;
+          if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
+            next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+          }
         }
         if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
         this.settings = next;
@@ -28347,13 +28358,13 @@ async function respondToDialog(args) {
   } else {
     const psArgs = ["-Mode", "respond", "-Handle", String(args.handle), "-Button", args.button, ...aePidArgs()];
     let early = null;
-    const refuse2 = (error62, message, extra2 = {}) => {
+    const refuse4 = (error62, message, extra2 = {}) => {
       early = { ok: false, error: error62, message: `"${args.button}" was NOT pressed: ${message}`, handle: args.handle, button: args.button, ...extra2 };
     };
     if (meta3?.painted || meta3?.shown?.painted) {
       const seen = meta3.shown;
       if (!seen) {
-        refuse2("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
+        refuse4("dialog_not_listed", "ae_dialogs has not shown this dialog yet. Call ae_dialogs, read it, then answer.");
       } else {
         const fresh = await listDialogsInternal({ screenshots: true });
         if (!fresh.ok) {
@@ -28363,15 +28374,15 @@ async function respondToDialog(args) {
           if (!d) {
             early = { ok: false, error: "dialog_gone", handle: args.handle, button: args.button };
           } else if (d.unattended === void 0) {
-            refuse2("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
+            refuse4("dialog_changed", "this window is no longer an AE-painted dialog the way ae_dialogs showed it. List the dialogs again.");
           } else {
             shown = d;
             const cancelOnly = labelKey(args.button) === "cancel";
             const sameText3 = textKey(d.text, cancelOnly) === textKey(seen.text, cancelOnly);
             if (d.title !== seen.title || !sameText3 || d.buttons.map((b) => b.name).join("|") !== seen.buttons || (d.default_button ?? null) !== seen.default_button || (d.window_rect ?? "") !== seen.rect) {
-              refuse2("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
+              refuse4("dialog_changed", "this dialog is not the one ae_dialogs showed (its title, text, buttons, default button or position differ now). List the dialogs again.");
             } else if (fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle) {
-              refuse2("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+              refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
             } else {
               const decision = decidePaintedKey(d.buttons, args.button);
               if (decision.action === "refuse") {
@@ -28386,29 +28397,29 @@ async function respondToDialog(args) {
                   ...d.unattended ? { unattended: d.unattended } : {}
                 };
               } else if (args.check) {
-                refuse2("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
+                refuse4("checkbox_not_found", "an AE-painted dialog has no checkbox that can be toggled without focusing AE.");
               } else if (decision.action === "click" && !d.window_rect) {
-                refuse2("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
+                refuse4("dialog_changed", "the dialog's place on the screen could not be read, so a click on it cannot be aimed. Ask the user to click it.");
               } else if (
                 // The label as read, not only the name asked for: "Deete" asked matches a "De|ete" read as Delete.
                 [d.buttons[decision.index].name, d.buttons[decision.index].raw_name ?? ""].some(isDestructiveButton) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)
               ) {
-                refuse2(
+                refuse4(
                   "refused_destructive_button",
                   `its label "${d.buttons[decision.index].name}" reads as a destructive button: ${DESTRUCTIVE_WORDS_SAID} require BOTH allow_destructive: true AND a non-empty user_instruction quoting the user's explicit instruction.`
                 );
               } else if ((d.buttons.length > 1 || d.other_pill_unread === true) && [args.button, d.buttons[decision.index].name].some((n) => isSaveQuestionAnswer(`${d.title} ${d.text}`, n)) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse2(
+                refuse4(
                   "refused_destructive_dialog",
                   `the text of this dialog asks about saving or about changes, so every answer except Cancel and Close ("${d.buttons[decision.index].name}" included) saves over a file or discards work: it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
               } else if (decision.action === "click" && !KNOWN_ANSWER.test(labelKey(d.buttons[decision.index].name)) && (args.user_instruction ?? "").trim().length === 0) {
-                refuse2(
+                refuse4(
                   "refused_unverified_button",
                   `on a dialog AE painted itself only OK, Yes, Continue, Cancel, No and Close are clicked without the user. "${d.buttons[decision.index].name}" (another button, the same words in another language, or a label OCR may have misread) is clicked only with a user_instruction quoting the user's pick: ask the user which button (the screenshot shows the dialog), then answer with their words.`
                 );
               } else if ((decision.action === "enter" || decision.action === "click" && OK_LIKE.test(labelKey(args.button))) && (d.buttons.length > 1 || d.other_pill_unread === true) && DESTRUCTIVE_BODY_PATTERN.test(d.text) && !(args.allow_destructive === true && (args.user_instruction ?? "").trim().length > 0)) {
-                refuse2(
+                refuse4(
                   "refused_destructive_dialog",
                   `the text of this dialog talks about replacing, overwriting, deleting, discarding or losing something, so OK on it needs BOTH allow_destructive: true AND a non-empty user_instruction quoting the user.`
                 );
@@ -28426,7 +28437,7 @@ async function respondToDialog(args) {
     } else {
       const fresh = await listDialogsInternal({ screenshots: false });
       if (fresh.ok && fresh.dialogs.length > 1 && fresh.dialogs[0].handle !== args.handle && fresh.dialogs.some((x) => x.handle === args.handle)) {
-        refuse2("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
+        refuse4("dialog_not_topmost", `another dialog is open above this one ("${fresh.dialogs[0].title}"). Answer the topmost dialog first, or ask the user.`);
       } else if (args.check) {
         psArgs.push("-Check", args.check);
       }
@@ -33203,8 +33214,8 @@ async function runGuardedWrite(ctx, spec) {
     throw withOutcome(new BridgeError({ kind: "evalscript_error", op_id: opId, message }), sent ? "unknown" : "not_applied", spec.label, checkpointPath);
   }
 }
-function expectThat(mismatches, ok, path82, expected, actual, message) {
-  if (!ok) mismatches.push({ path: path82, expected, actual, message });
+function expectThat(mismatches, ok, path83, expected, actual, message) {
+  if (!ok) mismatches.push({ path: path83, expected, actual, message });
 }
 var init_write_runner = __esm({
   "src/tools/ext/write-runner.ts"() {
@@ -34219,7 +34230,7 @@ var init_content_generated = __esm({
         "SKILL.md": '---\nname: ae-rig-effects\ndescription: "Build custom effects (pseudo effects: one effect with many controls in folding groups) in After Effects, and convert a layer\'s loose Expression Controls into one, with ae_rig_effect. Load before building or converting a rig\'s controls with ae_rig_effect."\nmetadata:\n  version: "1.0.0"\n---\n\n# Custom effects for rigs\n\nA custom effect (a "pseudo effect") is one effect on a layer that holds many controls: sliders with\nreal ranges, checkboxes, colours, popups, in folding groups. It replaces a pile of loose Expression\nControls on a controller null. Two jobs:\n\n- **Build** one from a spec and add it to a layer (`ae_rig_effect` action `build`).\n- **Convert** the loose Expression Controls already on a layer into one, keeping values, keyframes\n  and expressions, and rewriting every expression that read the old controls (action `convert`).\n\n`read` looks at an applied effect, an .ffx file or the saved effects (action `read`).\n\n## Reaching the tool\n\n`ae_rig_effect` is **not** a core tool. It sits in the `rig_paths` group, so on the default toolset\nreach it through the meta-tools:\n\n- `ae_search_tools { query: "custom effect" }` (or `group: "rig_paths"`) to find it.\n- `ae_get_tool_schema { name: "ae_rig_effect" }` for the full schema. Read it before first use.\n- `ae_invoke_tool { name: "ae_rig_effect", arguments: { action: "build", ... } }` to call it. The\n  member names `ae_rig_effect_build`, `ae_rig_effect_convert` and `ae_rig_effect_read` work too, with\n  the same arguments minus `action`. If the full toolset is loaded, call them directly.\n\nEvery write takes `expect`: `{ project_path, comp_id? }`. Copy `project_path` from `ae_status`\nexactly as it comes back (the open .aep\'s path, or the marker it gives for a project never saved).\nNever type a marker yourself. Give each write a unique `idempotency_key`. Read state again before\nwriting: the person may be editing live.\n\n## Build, convert, or re-apply\n\n- **Build** when the controls are new: a fresh rig, or a clean version of an old one.\n- **Convert** when the layer already has loose Expression Controls and expressions point at them.\n  Convert keeps the animation and fixes the expressions. Never rebuild by hand what convert can do.\n- **Re-apply a saved effect** (`saved: "Hex Rig"`) to give another layer the same effect. See Saving.\n\n## The control vocabulary\n\nEvery control has `type` and `name`. Fields not listed for a type are refused. Examples:\n\n```json\n{ "type": "slider", "name": "Size", "default": 50, "valid_min": 0, "valid_max": 500,\n  "slider_min": 0, "slider_max": 200, "precision": 1 }\n{ "type": "slider", "name": "Mix", "default": 100, "valid_min": 0, "valid_max": 100, "precision": 0, "percent": true }\n{ "type": "angle", "name": "Rotation", "default": 0 }\n{ "type": "checkbox", "name": "Enable Glow", "default": true, "label": "On" }\n{ "type": "color", "name": "Tint", "default": "#FF8800" }\n{ "type": "point", "name": "Origin", "default": [50, 50] }\n{ "type": "popup", "name": "Shape", "items": ["Circle", "Square", "(-", "Star"], "default": 1 }\n{ "type": "layer", "name": "Target", "default_self": true }\n{ "type": "group", "name": "Shape", "controls": [ { "type": "slider", "name": "Size" } ] }\n{ "type": "label", "name": "Timing" }\n```\n\nNotes per type:\n\n- **slider**: defaults valid -1000000 to 1000000, slider 0 to 100, precision 2. `percent` shows a %,\n  `pixel` shows px; not both. The slider range must sit inside the valid range, and the default\n  inside the valid range.\n- **angle**: degrees.\n- **checkbox**: `label` is the text beside the box (up to 31 ASCII characters, same rules as names).\n- **color**: `[r, g, b]` in 0..1, or `"#RRGGBB"`. Default white.\n- **point**: a default in **percent of the comp\'s size** (50, 50 is the comp\'s centre), not pixels.\n  It is the comp\'s size whatever the layer\'s: [25, 75] in a 1920x1080 comp is 480, 810.\n- **popup**: `items` are the choices; `"(-"` is a separator line. `default` is a **1-based** item\n  number and must not point at a separator. Items must be unique and not contain `|`.\n- **layer**: a layer picker. Default None, or `default_self: true` for the layer the effect goes on\n  (the tool sets it after applying, because After Effects ignores that default in a preset).\n- **group**: folds its `controls`. Groups nest up to 8 deep.\n- **label**: a line of text that works as a sub-heading. It has no value.\n- Every value control but the layer picker takes `keyframes: false` (no stopwatch). Slider, angle,\n  colour, point and popup also take `hold: true` (hold keyframes only).\n\n**Not supported yet** (a spec that sets them is refused): `point3d`, `invisible`, `collapsed` groups,\ndimmed labels (`dim`), a slider with percent and pixel together, and angle or point defaults beyond\n32767. A spec may hold at most 300 parameters; a group or label counts as two. Convert refuses a\n3D Point Control for the same reason: leave it out of the sections and it stays on the layer.\n\n## Laying out the sections\n\nOrder sections the way an animator works: the main look first, then shape, then timing, then colour,\nthen advanced options last.\n\n- 3 to 8 controls per group. More than that, split the group.\n- Use labels as sub-headings inside a long group.\n- Keep only the 1 to 3 most used controls at the top level, above the groups.\n- Names are short and in Title Case: 31 ASCII characters at most, no `"` and no `\\`. No leading or\n  trailing space.\n- Names are unique across the whole effect, **group and label names included**. "Size" the slider\n  and "Size" the group clash.\n- The effect\'s name is up to 63 characters, with no `"` or `\\`. Pick it once: expressions use it.\n\n## Ranges\n\n- `valid_min` / `valid_max` are what the rig can take. `slider_min` / `slider_max` are the useful\n  range an animator drags through. Typing a value past the slider range still works inside the\n  valid range.\n- Precision 0 for counts and indices. 1 or 2 for sizes and distances. `percent: true` with precision 0\n  for 0 to 100 mixes.\n- Do not leave the valid range at the default of plus or minus a million when the rig breaks outside\n  a sensible range.\n- Convert widens a slider so its current value and keys fit and reports it in `notes`. A value outside\n  an explicit valid range is a refusal.\n\n## Convert workflow\n\n1. Inspect the layer to get the exact control names: `ae_rig { action: "list" }` or\n   `ae_get_layer_props`. Names are matched exactly.\n2. Plan the grouping on paper: sections in the order above.\n3. Run convert with `dry_run: true`. It changes nothing and writes no file. A grouping the server\n   can\'t use comes back at once as `error: "bad_args"` with `problems` (a name that is not an\n   Expression Control on the layer, a name listed twice, a value outside a range, a dropdown with\n   unreadable items). Otherwise read:\n   - `ok` and `refusals`: what the host refuses (a locked layer, an effect of that name already on\n     the layer, an expression that reads another effect of the layer by number when that number\n     would change, a project too big to search). Fix these first.\n   - `expressions_to_rewrite`: how many expressions will change.\n   - `unresolved`: references it could not rewrite (see below).\n   - `index_refs`: references by number (`effect(9)`) that point at nothing, or that it can\'t place.\n   - `left_loose`: Expression Controls on the layer that are in no section and stay.\n4. Fix what needs fixing, then run again without `dry_run`, with `expect`.\n5. Read the result and fix by hand what it lists.\n\nThe spec is only:\n\n```json\n{ "action": "convert", "comp_id": 12, "layer": { "name": "CTRL" }, "name": "Rig Controls",\n  "sections": [ { "controls": ["Master Scale"] },\n                { "name": "Shape", "controls": ["Width", "Height", "Roundness"] },\n                { "name": "Timing", "controls": ["Delay", "Speed"] } ],\n  "overrides": [ { "control": "Roundness", "valid_min": 0, "valid_max": 100, "percent": true, "precision": 0 } ] }\n```\n\n`sections[].name` is the group; leave it out for top-level controls. `controls` are the **old**\nnames in order. `overrides` (optional, per control): `name` (rename), `valid_min`, `valid_max`,\n`slider_min`, `slider_max`, `precision`, `percent`, `pixel`, `items`. Types, values, keyframes and\nexpressions are read by the host from the controls. Do not type them.\n\nA dropdown\'s items cannot be read on older After Effects: give `items` for it in `overrides`.\nA control whose old name breaks the naming rules needs a new `name` in overrides.\n\n**Scope.** `scope: "project"` (default) rewrites expressions in every comp. `scope: "comp"` rewrites\nonly the layer\'s comp: use it when other comps use a different layer with the same names.\n\n**What gets rewritten** (to the by-name form, `effect("Rig Controls")("Width")`): `effect("Name")(1)`,\n`effect("Name")("Slider")`, `.param(1)`, `thisComp.layer("X").effect("Name")(1)`,\n`comp("C").layer("X").effect(...)`, a variable assigned once and used as the effect, and a\nby-index `effect(3)(1)` on the same layer.\n\n**What is left and listed** under `unresolved`: names built at run time (computed), a variable\nassigned more than once, a layer or comp name that is ambiguous, lookups other than `effect()`, and\ncontrols read inside a template string. Fix these by hand.\n\n**Refused until fixed:** an expression that reads one of the layer\'s other effects by number, as in\n`effect(4)("Blurriness")`, when removing the old controls would change that number. It would read a\ndifferent effect afterwards with no error. Change it to read by name (`effect("Gaussian Blur")`), then\nconvert.\n\n**Undo.** The whole convert is one undo step: Ctrl+Z reverts it. If something fails before the old\ncontrols are removed, the host puts everything back itself ("rolled back"); after that point it\nsays "partly applied; use Undo".\n\n## Reading the results\n\nResults are short by default. Fields you may see:\n\n- `controls`, `sections` (one line per section: its name and a count), `read_with` (how an expression\n  reads a control). `controls` counts only controls with a value, never groups or labels. A section\n  is a top-level group, or a run of top-level controls (name null); a group inside a group counts\n  toward its top-level section, so a Shape group holding 2 controls and a Corner Detail group of 2\n  reads as Shape: 4. With `detail`, each section lists its control names instead of a count.\n- `read` on an applied effect takes the layout from the spec when this server built the effect\n  (`built_here: true`), and otherwise from After Effects\' parameter list; `layout_note` says when\n  that list\'s groups don\'t pair up and the sections are a guess. In that list an empty group looks\n  like a label, so it is not shown as a section.\n- `converted`, `keys_copied`, `expressions_moved`, `expressions_rewritten`, `removed` (convert).\n- `failures` (only things that went wrong), `expression_errors` (expressions that now error),\n  `still_naming_old_controls` (expressions that still name a removed control: fix by hand).\n- `unresolved`, `index_refs`, `left_loose`, `warnings`, `notes`.\n- Every list shows at most 10 entries. When there are more, a field of the same name with `_total` on the end (`failures_total`) has the count.\n- `param_mismatches` (build): a control After Effects lists under another name or index.\n- `selection_restored`, `layers_added`, `ffx_path`. `stray_layers_removed` comes with `detail`.\n\nPass `detail: true` to get everything: every control, every reference, the full read-back. Use it\nwhen a short result does not explain a failure. Do not use it by default.\n\n## Saving and reusing\n\n- `save_as: "Hex Rig"` on a build or a (non-dry) convert saves the effect. `save_scope: "project"`\n  (default) saves in the project\'s Chroma folder: for `D:/Jobs/Show.aep` the folder is\n  `D:/Jobs/Chroma/MCP/Show effects/`. `"global"` saves for every project, in the data folder. An\n  unsaved project cannot save with project scope.\n- Effects saved by earlier versions, in `D:/Jobs/Show chroma effects/` beside the .aep, are still\n  listed, read and applied, with `old_folder: true`. Nothing is written there, and their names stay\n  taken for the project.\n- **Names are never overwritten.** A taken name is refused: choose another.\n- `build { saved: "Hex Rig" }` applies a saved effect to another layer. The project\'s saved effect is\n  found first (its Chroma folder, then the old folder), then the global one.\n- `convert { saved: "Hex Rig" }` applies the same grouping to another layer that has loose controls\n  with the same names. It refuses if values do not fit the saved ranges, or a name is missing.\n  Give `saved` alone, with no `name`, `sections` or `overrides`.\n- `read { list_saved: true }` lists saved effects. `read { saved: "Hex Rig" }` shows one.\n- A saved effect keeps its **match name**, so every layer it goes on carries the same effect.\n\n## Expressions\n\n- Read controls by name, effect name first: `effect("Rig Controls")("Width")`. `read_with` in the result shows the\n  form.\n- **Never by index.** A group takes two indexes (start and end), a label takes two, so index N is\n  not the Nth control.\n- **Renaming the effect breaks expressions** that name it. Choose the name once.\n\n## Limits and caveats\n\n- After Effects cannot create a pseudo effect by script. The server writes a preset (.ffx) and the\n  host applies it. Every build gets a **new match name**, so an effect built twice is two different\n  effects. To get the same effect on several layers, save it and re-apply the saved one.\n- Applying selects the layer for a moment and restores the selection. A stray solid that a preset\n  can leave is removed (`layers_added` shows it).\n- A converted control that cannot take keyframes (for example a layer picker) reports dropped keys\n  under `failures`.\n- Convert looks through every expression in the project (the layer\'s own comp first). If that search\n  stops early (a very big project, or 45 seconds), convert refuses rather than remove controls that\n  unseen expressions may read. `scope: "comp"` gets through when no other comp reads the controls.\n- The .ffx writer was worked out from Adobe\'s own presets. If a build fails with `apply_failed` or\n  After Effects says the preset is damaged, keep the `ffx_path` from the error and report it.\n- Always run a dry run before a real convert on a production project, and read `failures`,\n  `expression_errors` and `still_naming_old_controls` afterwards.\n'
       },
       "ae-segmentation": {
-        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.0.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 2.1 on this machine (nothing is uploaded). From a box or a few clicks on one\n  frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n0. Installing is a setting only the user can switch on: `segment.allow_install`, off by default,\n   shown as `settings.allow_install` in `status`. While it is off, `install` refuses\n   (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`, and no MCP\n   tool can change it (the panel\'s route for it sits behind the same Bearer token as the MCP, so a shell\n   could reach it; the chat confirmation, `user_confirmed`, is the guard for that). If the user agrees to the install, tell them to tick "Allow segmentation\n   install" in the settings (gear) menu of the Chroma AE MCP panel (or set\n   `"segment": { "allow_install": true }` in `settings.json`; the refusal names the file), then\n   call install. Never edit `settings.json` yourself.\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 2. Prompts: say which thing\n\nA prompt marks the object on one frame. SAM follows it through the range, forwards and backwards,\nand finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
+        "SKILL.md": '---\nname: ae-segmentation\ndescription: "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface\'s track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user\'s own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer."\nmetadata:\n  version: "1.1.0"\n---\n\n# Segmentation: a matte of what passes in front\n\nA hand crosses a replaced screen. A person walks past a sign, a wall or a truck side that gets a new\npicture. What is in front needs a matte, and you make it: do not ask the user for a roto layer.\n\n- `ae_segment` runs SAM 3 or SAM 2.1 on this machine (nothing is uploaded). From a name, a box or a\n  few clicks on one frame it follows each object through the range and adds one matte layer per object, named\n  `<name> SEG <object>`: run `screen`, object `hand` gives `screen SEG hand`.\n- `ae_track_multi` takes that layer as `holdout_layers`, so what is in front does not pull the\n  surface\'s track.\n- `ae_occluder_matte` takes it as `seg_layer` and makes the final soft edge against the surface\'s\n  clean look.\n\nA raw SEG layer is not a final edge (section 7). After Effects\' own Object Matte and Roto Brush cannot\nbe scripted, so you cannot run them. A roto layer the user made is still accepted wherever it was\n(section 8).\n\nSome tool notes still say a hand or a person needs a roto layer of the user\'s own\n(`ae_screen_replace`, `ae_screen_foreground`\'s `not_a_key_screen`, `ae_garbage_matte`). Read them as\nthis workflow: make the matte with `ae_segment`, and ask for the user\'s roto only in the cases of\nsection 8.\n\n## Reaching the tools\n\nNone of these is a core tool. `ae_segment`, `ae_occluder_matte`, `ae_track_multi` and\n`ae_screen_foreground` are in the `tracking_patching` group, `ae_annotate_frame` in `review`. On the\ndefault (core) toolset find them with `ae_search_tools { pattern: "^ae_segment" }` (or a `query` such\nas "keep in front"), read a tool\'s schema with `ae_get_tool_schema { names: [...] }` before its first\nuse (the schema has the last word on field names), and call it with\n`ae_invoke_tool { name, arguments }`. On the full toolset call them directly: there\n`ae_track_multi` is listed as `ae_track { action: "multi" }` and `ae_screen_foreground` as\n`ae_screen { action: "foreground" }` (the old names still work). `ae_segment_setup` is in the same group as `ae_segment`.\n\n`ae_segment`, `ae_occluder_matte` and a track with `holdout_layers` take\n`expect: { project_path, comp_id }` (the path from `ae_status`) and a new `idempotency_key` on every\ncall. The `ae-live-session` skill has the rules for writes.\n\n## Which tool for which shot\n\n| The shot | Do |\n|---|---|\n| Something crosses a green or blue screen | `ae_screen_foreground`: a key gives the edge. No segmentation. |\n| Something crosses a tracked surface that shows a picture or print: a screen with content, a sign, a wall, a truck side (`ae_screen_foreground` answers `not_a_key_screen`) | `ae_segment`, a track with the SEG layer as `holdout_layers`, then `ae_occluder_matte` with `seg_layer`: sections 1 to 6. |\n| The user already has a roto layer of it | Use theirs: section 8. |\n| No tracked surface behind the object (a title behind a person, a new sky behind hair) | A SEG layer is a holdout or garbage matte there, not a final edge. Say so before you start: sections 7 and 8. |\n\n## 1. The runtime, and the one-time install\n\nSegmentation needs a local runtime: Python, PyTorch and the SAM 2.1 weights. Without it `ae_segment`\nanswers `segment_runtime_missing` (with `message` and `missing`) before it renders or changes\nanything. Then:\n\n0. The user installs it themselves, with the panel\'s own button: tell them to open the Chroma AE MCP\n   panel\'s settings (gear) menu, open SAM and press Install (it says the size and the folder first; ticking\n   SAM 3\'s licence there adds text prompts). That is all it needs. `ae_segment_setup`\'s `install` works\n   only where the user set `"segment": { "allow_install": true }` in `settings.json` by hand, for a machine\n   nobody opens the panel on (shown as `settings.allow_install` in `status`; off by default). While it is off,\n   `install` refuses (`state: "refused"`, `error: "install_not_allowed"`) even with `user_confirmed: true`,\n   and no MCP tool or panel button changes it. Never edit `settings.json` yourself.\n1. `ae_segment_setup { action: "status" }` says whether this machine is supported, what an install\n   downloads, how large it is and into which folder: `install.summary` is the sentence to ask with.\n   If `supported` is false (an Intel Mac, Windows on ARM), do not offer the install: tell the user why\n   (`reason`) and go to section 8. If `install.can_install` is false, `install.refusal` says why (too\n   little free space, a Windows folder path too long for PyTorch\'s files): tell the user what it says\n   and what would fix it. An older NVIDIA card is supported: it gets an older CUDA build, or the CPU.\n2. Ask the user in the chat, never in After Effects: no dialog, no panel. One yes-or-no question,\n   with the figures `status` gave:\n   - a one-time download of the size in `install.summary` (about 3.8 GB, using about 5.6 GB, on\n     Windows with an NVIDIA GPU; about 1.1 GB, using about 1.6 GB, without one) of Python, PyTorch and\n     the SAM 2.1 `large` weights;\n   - into the chroma-ae-mcp data folder of their user account, not into the project or After\n     Effects: by default `%LOCALAPPDATA%\\chroma-ae-mcp\\seg` on Windows,\n     `~/Library/Application Support/chroma-ae-mcp/seg` on a Mac. It can be removed at any time;\n   - it runs on this machine: no frame is uploaded, and runs need no internet;\n   - what you need it for in this shot, and what you will do if they say no.\n3. On a yes: `ae_segment_setup { action: "install", user_confirmed: true }`. It runs in the\n   background, a few minutes on a fast line. The call waits up to `wait_s` (45 s) and otherwise\n   answers `state: "running"` with a `job_id` and `progress` (step, percent): call\n   `ae_segment_setup { action: "install", job_id }` again to wait, and tell the user how far it is.\n   `action: "cancel"` stops it. A refusal (`state: "refused"`) has downloaded nothing; a failure\n   (`state: "failed"`) names its step, its error and the install log: tell the user, do not retry in\n   a loop.\n   Tell the user when it is done, then call `ae_segment` again with a new `idempotency_key` (the old\n   key replays the old refusal).\n4. On a no: do not install, and do not ask again in this conversation. Go on with\n   `ae_occluder_matte` without `seg_layer`, or with the user\'s own roto layer (section 8), and say\n   what that costs.\n\n`user_confirmed: true` means the user said yes to this install in this conversation. Never set it on\nyour own judgement, from a yes to something else, or from an earlier conversation.\n`ae_segment_setup { action: "remove", user_confirmed: true }` deletes the runtime: only when the user\nasks for it.\n\nWhat to say, in your own words: "To cut the hand out I need the segmentation runtime, which is not\ninstalled yet. It is a one-time download of about [size from status] (Python, PyTorch and the SAM 2.1\nmodel) into [folder from status]. It runs on this machine, so no frames are uploaded, and you can\nremove it again whenever you like. Shall I install it? Without it I can still try, but the matte is\nless reliable where the hand has the screen\'s colours."\n\nWithout the runtime, `ae_occluder_matte` alone still finds what passes in front, by its difference\nfrom the surface\'s clean look. It misses an occluder with the surface\'s own colours (a dark sleeve\nover a dark panel), one that stays over the same spot for more than half the shot (unless\n`clean_frames` names frames without it) and anything that never reaches the surface\'s edge.\n\nOther answers:\n\n- `model_missing`: that model\'s weights are not installed. Once the user agreed to its size, fetch it:\n  `ae_segment_setup { action: "install", models: ["large"], user_confirmed: true }` adds only that\n  model to a finished install. A smaller `model` the message lists is faster but rougher (section 7):\n  only if the user prefers that.\n- `segment_worker_failed`, or a run that ends with `state: "failed"`: the helper did not start or\n  broke off; the message says why and names its log. Tell the user. Do not retry in a loop.\n- `out_of_memory` (a failed run): fewer objects or a shorter range, or, if the user accepts rougher\n  edges, a smaller `model` (`base-plus`, `small`, `tiny`). Other programs on the GPU (a renderer, a\n  game) leave SAM less: `ae_status { detail: true }` shows the GPU\'s memory.\n- A studio that runs its own Python sets `"segment": { "python": "<absolute path>" }` in\n  `settings.json` in the same data folder. That file is theirs to edit, not yours.\n\n## 1a. SAM 3: only the person installs it\n\nSAM 3 is optional. SAM 2.1 (section 1) stays the fallback and runs without it. `ae_segment` picks SAM 3\non its own when it is installed and runs on this computer\'s GPU; otherwise SAM 2.1 large. `model: "sam3"`\nasks for it (also on a CPU, where it is slow: about 6 to 9 s a frame); `model: "large"` forces SAM 2.1.\n\n**Never try to install or remove SAM 3.** `ae_segment_setup` refuses both (`sam3_install_in_panel`,\n`sam3_remove_in_panel`), and there is no other way for you: do not download the weights yourself, do not run\nthe helper\'s fetch, do not edit `settings.json`, do not press the panel\'s button for them. Accepting Meta\'s\nlicence is the person\'s act. When they want SAM 3, tell them where the button is:\n\n> Open the Chroma AE MCP panel\'s settings (gear) menu, open SAM, read the licence, tick "Include SAM 3 (text\n> prompts): I accept Meta\'s SAM License" and press Install (3.44 GB for SAM 3; with SAM 2.1 already installed\n> the button says Add SAM 3). No Hugging Face account is needed.\n\nSAM 3 is Meta\'s, under the SAM License (a custom licence, not Apache-2.0 like SAM 2.1). Its files come from\na public, unmodified copy of Meta\'s files. Only if that copy is gone does the panel need the person\'s own\nHugging Face access to `facebook/sam3` and `hf auth login`; the panel\'s message then says so. You never ask\nfor, see or handle a token. The panel downloads it only where an NVIDIA GPU is found (Apple GPUs are refused\nhere because it was never tried there; a GPU too small is refused at run time with `sam3_gpu_too_small`).\nSAM 3.1 is not used: its repository holds Meta\'s own checkpoint format, not the transformers format this\nruntime loads.\n\n`ae_segment_setup { action: "status" }` shows `sam3`: whether it is installed, the revision, size, source\nand licence. To remove the whole runtime while SAM 3 is installed, the person removes SAM 3 in the panel\nfirst.\n\n## 2. Prompts: say which thing\n\nFirst choose the kind of prompt:\n\n- **A thing that has a name** ("the hand", "phone screen", "the person in the red coat"): a **text\n  prompt**, `{ name, text: "the hand" }`, section 2a. SAM 3 finds every instance of it and tracks each.\n  Prefer it: you do not have to read coordinates off a half-size picture, and a wrong coordinate is how\n  the wrong thing gets cut out.\n- **A thing that has no name** (a shadow, a patch of surface, one of ten identical cups, a part of an\n  object): a **box** or **clicks**, below. They work with SAM 3 and SAM 2.1.\n\nA box or click prompt marks the object on one frame. SAM follows it through the range, forwards and\nbackwards, and finds where it enters and leaves.\n\n- **The frame** (`time`, comp seconds): one where the object is whole, sharp and clear of its\n  surroundings. Not the frame it enters on, not its fastest motion. It must lie between `start` and\n  `end`.\n- **Look first.** `ae_annotate_frame { comp_id, time, grid: 100 }` draws the frame under a grid ruled\n  in comp pixels, and `zoom` (a region in comp px) enlarges a part of it: read the box off the\n  rulers. `ae_snapshot_frame`\'s picture at `path` is half size by default: double what you read off\n  it. Prompts are comp pixels at full size. A box off the comp is refused; a box in the wrong place\n  is not.\n- **A box** `{ left, top, right, bottom }` round the whole object on that frame, a few pixels loose.\n  Prefer it: a box says how much of the thing you mean.\n- **Points** `[{ x, y, label }]`, up to 10: `object` on it, `background` on what is not it. With a\n  box they refine it: a `background` click on the piece of surface or the neighbour inside the box.\n  Without a box give at least one `object` click, and expect SAM to guess the extent (the finger, the\n  hand or the arm).\n- **One object for what moves as one**: a hand with its sleeve and the phone it holds, a person with\n  their bag. Two objects that touch leave 2 to 5 px between them that belong to neither.\n- **Separate things are separate objects** (two passers-by): 1 to 8 a call, each with its own `name`\n  and its own `time`.\n- **`from_occluders: { track, region }`** in place of `prompts`: the tool finds what stands in front\n  of the tracked surface (the surface\'s `track` and `region`, as for `ae_occluder_matte`, with its\n  `ref_time` and `clean_frames`) and prompts SAM itself: `max_objects` (default 6, up to 8), the\n  largest first, each on the sampled frame where it shows best. It reads every `sample_every`-th frame\n  (default 4, at most 64 frames), checks SAM\'s mattes against what it detected and runs SAM once more\n  with prompts where SAM missed a part. Besides `<name> SEG occluder 1` and so on it adds\n  `<name> SEG all`, every object in one matte: that is the layer for `seg_layer`. Use it when several\n  things cross, or when you cannot tell from one frame what will. Give your own `prompts` for one\n  particular thing, or before there is a track. Its result\'s `auto` says what it found (`objects`,\n  `prompt_times`), left out (`dropped`), added (`coverage.added`) and still missed\n  (`coverage.uncovered`), and gives the prompts it made as `as_prompts`.\n\n## 2a. Text prompts (SAM 3)\n\n`prompts: [{ name: "hand", text: "the hand" }]`. No `time`, no box. The whole range is searched: SAM 3\nfinds every instance of the phrase on every frame and follows each, with a stable instance id, a score\nand the frames it is on. Short noun phrases work best ("hand", "phone screen", "red car"); one phrase,\none kind of thing. A phrase for something not in the shot finds nothing (`no_instances`): try another\nword, or use a box.\n\nWhich instances to keep, per prompt:\n\n- `select: { mode: "best", n: 1 }`: the highest scores. `{ mode: "nearest", point: {x, y}, time }`: the one\n  nearest a point you read off the frame (`ae_annotate_frame` grid, comp px, full size): this is how\n  "the hand over the screen" is told from another hand. `{ mode: "inside", box, time }`: the one in a\n  box. `{ mode: "ids", ids: [..] }`: instance ids from an earlier run (same model and frames give the\n  same ids). `{ mode: "all" }`: every instance.\n- `box` (with `time`) on a text prompt only limits where instances are accepted: those whose centre is\n  inside it on that frame. `min_score` drops weak ones.\n- `layers: "separate"` (default): one layer per kept instance, `<name> SEG <object> <id>`, so each can be\n  used or left out; `"combined"`: one layer per phrase, the union of its kept instances.\n- `max_instances` (default 8) bounds the instances tracked at once.\n\n**When several instances come back and you gave no `select`, nothing is written.** The answer is\n`state: "needs_choice"`, with the message first, `instances[]` (id, score, `first_time`, `last_time`,\n`box` in comp px) and `review_path`. Do not pick one yourself without looking: open the sheet, which\nshows each instance outlined in its own colour and labelled `#id score` on several frames, decide which\none the shot means (ask the user when the sheet does not make it clear), and run again with that\n`select`. The second run costs the same time as the first. One instance found needs no choice.\n\nAfter a written run, `instances[]` lists every candidate, kept or not (`dropped_because`), and the review\nsheet shows the kept ones with a solid outline and the others dotted and marked `(not kept)`. **Look at\nit every time**: a text prompt can name the right kind of thing and still pick the wrong one of them.\nThe flags and `islands` of sections 4 and 5 still apply to each kept instance\'s matte; `faint` is not\nraised for text instances. A score is the detection score on the frame the instance was first found and\ndoes not change after. Clear objects scored 0.85 to 0.97 in the tests; a find near 0.5 can be a stray\nsliver of a mask, so when the shot has one obvious thing of that name, `min_score: 0.7` keeps such finds\nout of the choice (they are still listed, as dropped). An instance hidden for a few frames (behind\nsomething) keeps its id when it comes back: its ranges have a gap there.\n\nText prompts need SAM 3 (section 1a). Without it `ae_segment` answers `text_needs_sam3` and says what\nis missing; then use a box or clicks (SAM 2.1), or tell the person where the panel\'s SAM 3 Download button is (section 1a).\n\n## 3. The run\n\n```\nae_segment {\n  "comp_id": 12,\n  "name": "screen",\n  "prompts": [{ "name": "hand", "time": 3.2,\n                "box": { "left": 812, "top": 440, "right": 1105, "bottom": 790 } }],\n  "start": 2.0, "end": 6.5,\n  "hide_layers": [{ "name": "screen INSERT" }],\n  "expect": { "project_path": "D:/jobs/promo/promo.aep", "comp_id": 12 },\n  "idempotency_key": "seg-screen-hand-1"\n}\n```\n\n- **Range.** `start` and `end` default to the work area; at most 3000 frames a run. Cover every frame\n  on which the object is over the surface: a frame outside the range has no matte, so nothing is\n  held out or kept in front there. Do not cover more: every frame is rendered and segmented.\n- **`hide_layers`.** SAM sees the comp as it renders. Switch off what covers the object: the insert\n  already on the screen, a grade that hides it. Earlier SEG layers and the layers of\n  `ae_occluder_matte` are switched off for you.\n- **A saved project.** The mattes are PNG sequences in the project\'s `Chroma/MCP` folder. An unsaved\n  project is refused: ask the user to save.\n- **Two phases.** After Effects first renders every frame of the range. That holds the queue: no\n  other tool call runs meanwhile, for at most `max_seconds` (540). Then SAM runs in the background and\n  After Effects is free.\n- **Speed.** Measured on HCW\'s U-Haul Walk plate on an RTX 3080 Ti: the render about 2 frames a\n  second, SAM (`large`) about 6. So 540 s renders about 1000 frames of a light comp. A machine\n  without a GPU runs `large` on the CPU, about 9 s a frame: the answer\'s `estimate` (`seconds`, and\n  `up_to_seconds` with `from_occluders`) says how long. Tell the user before you wait on it, and keep\n  the range short. A `running` answer\'s `progress` (`phase`, `done`, `total`, `seconds`) shows the\n  pace. `from_occluders` first spends a few seconds of CPU on each sampled frame (`phase` "clean look"\n  and "detect").\n- **`render_budget`**: the range did not render in time, and the message says how many frames fit.\n  Split the range into runs, each with its own `name` and a prompt on one of its own frames.\n- **Waiting.** A call waits up to `wait_s` seconds (default 45, at most 60). If SAM is not done it\n  returns `state: "running"` with a `job_id`: call again with `{ job_id, expect }` until `state` is\n  `"written"`. Do not start a second run of the same thing meanwhile.\n  `{ job_id, cancel: true, expect }` stops a run and writes nothing; a run that had already finished\n  stays unwritten until a call without `cancel`.\n- **A new `idempotency_key` on every call**, the `job_id` calls included. The same key with the same\n  arguments returns the first answer again (`idempotent_replay: true`), and a replayed `running`\n  never finishes.\n- `unknown_job`: runs live in memory until the panel restarts. Start again without `job_id`.\n- A run that finished but whose layers were not written says so: call again with its `job_id`. A\n  `job_id` already written returns its result again with `already_written: true` and writes nothing.\n\nThe write adds one layer per object at the top of the comp, switched off, starting exactly on the\nrun\'s first frame, in one undo step (all or nothing). With `replace_existing` an object\'s earlier\nlayer gets the new sequence in place: its effects and the layers that use it as a track matte stay.\nEarlier sequence folders are never deleted (undo and saved versions may read them); the result\'s\n`notes` name them for the user. Leave the layers as they are: off, not moved, scaled, rotated,\nparented, time-stretched, time-remapped or made 3D. `seg_layer` reads their files frame by frame from\nthe layer\'s start and refuses (`bad_args`, naming what to undo) a layer changed in any of those ways.\n\n## 4. Read the result, then look at it\n\n`state: "written"` gives the run\'s `range` (comp seconds) and, per object in `objects[]`:\n\n- `layer`: the layer\'s name. Copy it from here for the next tools.\n- `first_time`, `last_time`, `frames_present`: where SAM found it. Compare with the shot: does it\n  enter and leave where you see it enter and leave? Null times mean it was never found: the prompt\n  missed.\n- `flagged[]`: stretches `{ from, to, worst, flags }`, in comp seconds; `flag_counts` counts the\n  frames per flag.\n- `at_frame_edge`: where it touches the frame\'s edge. Not a fault.\n- `islands_removed`: parts SAM was unsure of that the run took out (`clean`, on by default).\n- `corrections`: each `more` prompt and how it was applied (`refined`, or `memory` on an older\n  transformers, where a background click alone does less).\n\n| Flag | It means | Usual cause |\n|---|---|---|\n| `gap` | Absent between frames where it is present. | It went behind something (fine), or SAM lost it. |\n| `jump` | Its area changed by over 35% while it hardly moved. | It took in a neighbour or a piece of the surface, or dropped a part. |\n| `pop_spike` | Its outline flickered by more than a pixel for one frame. | Fast blurred motion, or a leak that comes and goes. |\n| `faint` | SAM barely sees it. | Nearly out of frame or nearly hidden, or it is no longer the object. |\n| `islands` | Parts SAM was unsure of were removed (the sheet boxes the largest in yellow). | Background beside the object (fine), or a real part SAM doubted: add an `object` click there with `more`, or run with `clean: false`. |\n\nFlags only say where the matte changed oddly from frame to frame. A matte that steadily follows the\nwrong thing has none. So, flagged or not:\n\n**Open the PNG at `review_path` and look at it** before you say anything about the matte or pass the\nlayer on. It holds up to 6 close crops: the worst frame of each flagged stretch first, then frames\nspread over the object\'s time in the shot. Magenta is the matte\'s 50% edge. The cyan band is its\nsoft fringe: how sure SAM is, not how soft the edge is. A tile\'s label is `f<i> <object> <flags>`,\nwhere `i` counts frames from the run\'s first frame: its comp time is `range[0] + i / fps`.\n\nOn every tile:\n\n1. Is the whole object inside the magenta line: fingertips, the sleeve, what it holds?\n2. Is anything else inside it: a piece of the surface, the bezel, a neighbour?\n3. Is the line on the object\'s edge? About 2 px inside a blurred edge is expected (section 7). A line\n   that cuts across the object is not.\n\nIf `review_path` is null the sheet could not be made: say so, and judge the matte in the comp after\n`ae_occluder_matte` instead. `stats_path` holds every frame\'s numbers.\n\n## 5. Corrective prompts\n\nFix a stretch the sheet shows to be wrong, flagged or not, by running again with one more prompt on\nits worst frame.\n\n- The same call, without `job_id`: the same `name` and `prompts`, `replace_existing: true`, and on\n  that object `more: [{ time, box?, points? }]` with `time` set to the stretch\'s `worst` (or the\n  tile\'s frame). Up to 8 `more` entries per object.\n- Look at that frame first, as in section 2: the object has moved since the first prompt.\n- Every `more` entry needs a box or at least one point, of either label. It refines the mask the\n  track already has on that frame (SAM 2\'s own correction), and the run tracks again from it.\n  - A leak: a `background` click on the leak is enough.\n  - A lost part: an `object` click on the part; a box round the whole thing if more is wrong.\n  - A `gap` while it is in view: a box round it.\n- Put all corrections into one rerun: the whole range is rendered and segmented again each time.\n- After a `from_occluders` run, take its `auto.as_prompts`: the prompts it made, in `prompts` form\n  (named `occluder 1` and so on). Add your `more` entry to the wrong object and run again with them\n  as `prompts`. Under the same `name` with `replace_existing: true` the object layers get the new\n  sequences in place, but `<name> SEG all` goes (a run with `prompts` writes no union): pass the\n  object layers to `seg_layer` instead (up to 4).\n- Not every flag is a fault. Leave a `gap` while it is behind something, `faint` on its last frames\n  in view, and a `pop_spike` on a fast move whose outline is still on the object.\n- Do not chase the edge with prompts. They settle which thing is the object; the inset on blurred\n  edges and the filled thin gaps are the model\'s limits (section 7).\n- Read the new result and look at the new sheet. After two rounds that did not fix a stretch, stop:\n  show the user the tile and offer the choices in section 8.\n\n## 6. Use the layer\n\n**Order of work.**\n\n1. Segment with your own `prompts`. They need no track.\n2. Track the surface with the SEG layer as a holdout: `ae_track_multi` with `region` (or `screen` or\n   `outline`; a points track takes no holdout), `expect` and\n   `holdout_layers: [{ "name": "screen SEG hand" }]`.\n   The plate is rendered without the SEG layer, and the surface under its matte, with a few pixels\n   round it, is left out of every frame\'s fit. Every frame costs two renders. On HCW\'s U-Haul Walk the\n   truck side tracked this way solved all 189 frames, `expected_error_px` 0.14 px mean and 0.31 px at\n   its worst.\n3. `ae_occluder_matte` with that track\'s `track_id` and the SEG layer as `seg_layer`.\n\nA track made before you segmented, or the one `from_occluders` needs first, may be pulled while the\nobject is in front. Judge it by its worst frame, not its mean: `frames_not_ok` inside the object\'s\ntime, or `expected_error_px.worst_time` there with a `max` well above the `mean`. Then track again\nwith the holdout and use the new `track_id`. After a `from_occluders` run, hold out its\n`<name> SEG all` layer.\n\n**In front of the new picture.**\n`ae_occluder_matte { comp_id, insert, plate, track, region, seg_layer, expect }`, up to 4 SEG\nlayers in `seg_layer` (their union is used). SAM\'s object then\ndecides what is in front, and the tool makes the edge: a soft alpha against the surface\'s clean look,\nwith the old surface\'s colour taken out. No `clean_frames` is needed: the SEG matte keeps the object\nout of the clean look even where it stands over one spot all shot. `edge_out_px` stays 4 with\n`seg_layer` (wider measured no better and added a faint halo); raise it only for a strongly\nmotion-blurred occluder, and look at the EDGE layer for a halo.\n\n- Its result\'s `seg.check` lists the frames where the segmentation and its own colour check\n  disagree: `leak_frames` and `worst_leak` (`{ time, px }`: SEG says in front, the pixels match the\n  clean surface) and `missed_frames` and `worst_missed` (something large in front that SEG lacks).\n  Look at those frames. A leak that is a real sleeve of the surface\'s colour stays; fix any other\n  with a corrective prompt. A miss is another object (prompt it, or pass its SEG layer too), a part\n  SEG lost, or print or light the clean look does not match, which SEG rightly leaves out.\n- Then look at the comp, not only at the numbers: its `preview_path`, then `ae_snapshot_frame` at\n  `scale: 1` on 6 to 9 frames spread over the shot (first and last included), the flagged times, the\n  fastest motion and where the object enters and leaves, with `ae_annotate_frame`\'s `zoom` on the\n  edges. Look for an inside that is not solid, a rim or fringe of the old surface, old surface between\n  the fingers, a hard or stepped edge on motion blur, and parts cut off.\n\n**Elsewhere.** A SEG layer is a matte layer like any other: `matte_layer` of `ae_garbage_matte`\n(`matte_type: "alpha_inverted"` cuts the object out of the targets), `holdout` of\n`ae_cleanplate_setup`. Its edge is raw there (section 7).\n\n## 7. What SAM does not give\n\nMeasured against an independent green-screen key (a hand over a laptop screen, 148 frames):\n\n- **Motion blur.** The matte\'s edge sits 2 to 2.5 px inside a motion-blurred edge.\n- **Thin gaps.** Background gaps narrower than about 4 px are filled: between fingers, through loose\n  hair.\n- **No soft edge.** The soft band is 2 to 4 px wide whatever the blur: it is confidence, not\n  coverage. Nothing see-through (glass, smoke, a veil) comes out see-through.\n- **Neighbours.** Objects that touch leave 2 to 5 px between them.\n- **Smaller models are rougher.** Frames with a local error over 8 px: `large` 4, `base-plus` 13,\n  `tiny` 26. `large` runs on every device unless the user asks for a smaller one.\n\nOn clips never used for tuning, also:\n\n- **Frame edges.** Where the object runs off the top or bottom of the frame, the matte often stops\n  2 to 6 px short of the edge: a strip of the plate shows under an arm. Look at that edge.\n- **Fast motion blur.** On a fast move the edge sat 5 to 7 px inside the blur.\n- **Holes** in dark creases where two hands touch, and parts dropped where they match what is behind\n  them (a dark object in front of a dark coat).\n- **The wrong thing, confidently.** Prompted on a shadow, SAM moved to a lit patch of the wall and held\n  it with no flag. Only looking at the sheet, and `ae_occluder_matte`\'s `seg.check`, catch that.\n\nSAM decides which pixels are the object. It does not make the final edge. So a raw SEG layer is a\nholdout or a garbage matte. On a tracked surface `ae_occluder_matte` makes the edge, because the\nsurface\'s clean look says what is behind the object. Where the background is not known, no tool here\nmakes that edge.\n\n## 8. When the user\'s own roto layer is the better answer\n\n- **They already have one** (a layer with masks round the object, a Roto Brush layer, one they\n  mention). Use it; do not segment again what a person has drawn. A live roto layer goes to\n  `ae_track_multi` as `holdout_layers`, to `ae_garbage_matte` as `matte_layer` and to\n  `ae_cleanplate_setup` as `holdout`. `seg_layer` reads PNG files: it takes a roto only as a\n  comp-size PNG sequence with the matte in its alpha, one file per frame, on an untransformed layer.\n- **The edge matters and no tracked surface is behind it**: hair against a new sky, a title behind a\n  person in motion blur.\n- **Detail under the limits**: gaps under 4 px that must stay open (spread fingers over a bright\n  screen, spokes, a net), or anything see-through.\n- **Two corrective rounds did not fix a stretch.**\n- **No runtime**: the user declined the install or the machine is not supported, and\n  `ae_occluder_matte` alone misses the object.\n\nThen tell the user what you found, show the tile or the frame, and offer the choice in the chat: a\nroto layer of theirs for that object or stretch (Object Matte and Roto Brush are theirs to run in\nAfter Effects), or the result as it is, with what is wrong with it named.\n\n## Short rules\n\n0. A thing with a name: a text prompt (SAM 3). A thing with none: a box or clicks. Several instances\n   and no `select`: `needs_choice`, nothing written: look at the sheet, choose, run again.\n1. Something passes in front of a tracked surface: make the matte with `ae_segment`. Do not ask for a\n   roto layer first.\n2. Runtime missing: ask in the chat, with the size, the folder, "one time" and "removable". Install\n   only on a yes. Never ask in After Effects.\n3. Prompts are comp pixels at full size, on a frame where the object is whole. A box first.\n4. A new `idempotency_key` on every call. Continue a `running` run with its `job_id`.\n5. Look at `review_path` before you say anything about the matte, flagged or not.\n6. A wrong stretch: a `more` prompt at its `worst` time (a `background` click alone cuts a leak off),\n   `replace_existing: true`, every correction in one rerun, at most two rounds.\n7. A SEG layer is not a final edge. It goes to the track as `holdout_layers` and to\n   `ae_occluder_matte` as `seg_layer`.\n8. Judge the track and the comp by their worst frames. Look at the comp at full size, at its fastest\n   motion.\n9. Tell the user what you made, what you looked at and what is still not right.\n'
       },
       "captions": {
         "NOTICE.md": "# Sources and licences\n\nThis skill is Chroma's own synthesis, written in its own words. Standards are cited by number\nand link; no style guide is quoted at length. Researched 2026-11-06.\n\n## Standards and guides (facts and numbers, linked)\n\n| Source | Used for |\n|---|---|\n| [Netflix English (USA) Timed Text Style Guide](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide) | 20 / 17 cps, 42 characters, 2 lines, duration limits, SDH conventions |\n| [Netflix Subtitle Timing Guidelines](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines) | minimum gap, closing gaps, shot-change rules |\n| [BBC Subtitle Guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) | words per minute, line length, gaps, synchronisation, speaker colours |\n| [DCMP Captioning Key](https://dcmp.org/learn/597-captioning-key---text) | 32 characters, minimum and maximum duration, presentation rates |\n| [Ofcom TV access services](https://www.ofcom.org.uk/tv-radio-and-on-demand/information-for-industry/guidance/tv-access-services) | UK broadcast subtitling duties and quality expectations |\n| [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) (1.2.2, 1.2.4, 1.4.3) | caption requirements and the 4.5:1 text contrast |\n| ITU-R BT.1359-1 | audio/video sync tolerances |\n\n## Skills and projects whose ideas were adapted\n\n| Source | Licence | Used for |\n|---|---|---|\n| [github/awesome-copilot: caption-qa](https://github.com/github/awesome-copilot) | MIT | the idea of a per-standard lint (cps, line length, duration, gaps), \"retime before rewording\", default-standard rule |\n| [vargHQ/skills: caption-styles](https://github.com/vargHQ/skills) | MIT | caption style families for social, and how they differ in chunk size |\n| [clueso-ai/skills: add-ai-captions, add-animated-captions](https://github.com/clueso-ai/skills) | Apache-2.0 | workflow order (transcribe, review, style, burn in) and animated word-highlight options |\n| [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (captions references and rules) | Apache-2.0, (c) HeyGen | Whisper failure modes (invented text over silence, `.en` models translating, over 20% music-note tokens), word grouping by energy, the plain-sidecar habit |\n| [Remotion captions](https://www.remotion.dev/docs/captions) | documentation, linked only | what `createTikTokStyleCaptions` does |\n\n## Ideas only (no licence stated in the downloaded copy; nothing copied)\n\n45ck/content-machine karaoke-ass-captions, AI-Builder-Club karaoke-captions, HUSS41N\nshorts-text-safe-zones, JosiahSiegel viral-video-animated-captions, appariciojunior captions,\nbrowser-use video-use, calesthio captions-media-accessibility, damionrashford ffmpeg-captions,\nkatareayush video-captions, lattifai omnicaptions, social-media-skills captions-and-clipping,\nvideo-db video-subtitles. Read for the shape of the problem (karaoke timing, safe zones, ffmpeg\nburn-in); every rule here was re-derived from the published standards above.\n\nA commercial caption product's marketing page was read for feature ideas only (word-level\nediting, per-standard checks). Nothing copied.\n\n## Numbers computed here\n\nContrast figures for a black box behind white text were computed with the WCAG relative\nluminance formula (`references/sdh-and-speakers.md` states the background they assume).\nPlatform UI zones are approximate, from ad specs and third-party templates.\n",
@@ -34413,9 +34424,9 @@ on the component itself (a dot, an edge highlight, a progress strip).
       {
         dir: "ae-segmentation",
         name: "ae-segmentation",
-        frontmatter: { "name": "ae-segmentation", "description": "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 2.1, run on this machine) makes a matte layer per object from a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the one-time runtime install and what to tell the user (segment_runtime_missing, ae_segment_setup), prompts in comp pixels, background runs (job_id), the flags and the review sheet, corrective prompts (more), the measured limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte of something that moves, or when a tool says it needs a roto layer.", "metadata": { "version": "1.0.0" } },
+        frontmatter: { "name": "ae-segmentation", "description": "Keep a hand, a person or an object in front of a replaced screen, sign, wall or truck side with the chroma-ae MCP, without asking the user for a roto layer: ae_segment (SAM 3 or SAM 2.1, run on this machine) makes a matte layer per object from a short name such as the hand (SAM 3), a box or a few clicks, or with from_occluders from no clicks at all, ae_track_multi keeps it out of the surface's track (holdout_layers) and ae_occluder_matte makes the final edge from it (seg_layer). Covers the install, SAM 3 (the person installs it in the panel), text prompts and several instances (needs_choice), prompts in comp pixels, background runs, the flags and the review sheet, corrective prompts (more), the limits of a raw SEG matte, and when the user's own roto layer is still the better answer. Load when something passes in front of a tracked surface, for roto, rotoscoping, Roto Brush, Object Matte, cutting out or isolating a person or an object, a holdout or garbage matte, or when a tool says it needs a roto layer.", "metadata": { "version": "1.1.0" } },
         files: [
-          { "path": "SKILL.md", "sha256": "ff7ccb229f4f072be18a502685d470d87e1178dd094b29e4f5d26ff72dc59bff", "size": 27597 }
+          { "path": "SKILL.md", "sha256": "c97197f9661b652098bf6d9cdfb8f58af98e790f013a4a26df1993c9353cd00e", "size": 33366 }
         ]
       },
       {
@@ -34677,20 +34688,20 @@ function addNote(st, msg) {
 function isEnumValue(v) {
   return typeof v === "string" || typeof v === "boolean" || v === null || typeof v === "number" && Number.isFinite(v);
 }
-function checkNode(node2, path82, depth, st) {
+function checkNode(node2, path83, depth, st) {
   if (st.stopped) return;
   if (depth > SCHEMA_MAX_DEPTH) {
-    addProblem(st, `${path82}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
+    addProblem(st, `${path83}: is nested deeper than ${SCHEMA_MAX_DEPTH} levels`);
     return;
   }
   st.nodes += 1;
   if (st.nodes > SCHEMA_MAX_NODES) {
     st.stopped = true;
-    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path82}`);
+    addProblem(st, `input schema has more than ${SCHEMA_MAX_NODES} nodes; stopped checking at ${path83}`);
     return;
   }
   if (!isPlainObject3(node2)) {
-    addProblem(st, `${path82}: must be an object (a JSON schema)`);
+    addProblem(st, `${path83}: must be an object (a JSON schema)`);
     return;
   }
   for (const key of Object.keys(node2)) {
@@ -34698,21 +34709,21 @@ function checkNode(node2, path82, depth, st) {
     switch (key) {
       case "type": {
         if (typeof val === "string") {
-          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path82}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
+          if (!TYPE_NAMES.includes(val)) addProblem(st, `${path83}.type: "${safeText(val)}" is not one of ${TYPE_NAMES.join(", ")}`);
         } else if (Array.isArray(val)) {
-          if (val.length === 0) addProblem(st, `${path82}.type: must not be an empty array`);
+          if (val.length === 0) addProblem(st, `${path83}.type: must not be an empty array`);
           else if (val.length > TYPE_NAMES.length || val.some((t) => typeof t !== "string" || !TYPE_NAMES.includes(t))) {
-            addProblem(st, `${path82}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
+            addProblem(st, `${path83}.type: must be a list of ${TYPE_NAMES.join(", ")}`);
           }
         } else {
-          addProblem(st, `${path82}.type: must be a string or a list of strings`);
+          addProblem(st, `${path83}.type: must be a string or a list of strings`);
         }
         break;
       }
       case "enum": {
-        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path82}.enum: must be a non-empty array`);
-        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path82}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
-        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path82}.enum: every value must be a string, number, boolean or null`);
+        if (!Array.isArray(val) || val.length === 0) addProblem(st, `${path83}.enum: must be a non-empty array`);
+        else if (val.length > SCHEMA_ENUM_MAX) addProblem(st, `${path83}.enum: has ${val.length} values (max ${SCHEMA_ENUM_MAX})`);
+        else if (val.some((e) => !isEnumValue(e))) addProblem(st, `${path83}.enum: every value must be a string, number, boolean or null`);
         break;
       }
       case "minimum":
@@ -34722,66 +34733,66 @@ function checkNode(node2, path82, depth, st) {
         if (typeof val !== "number" || !Number.isFinite(val)) {
           addProblem(
             st,
-            typeof val === "boolean" ? `${path82}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path82}.${key}: must be a finite number`
+            typeof val === "boolean" ? `${path83}.${key}: must be a finite number (the JSON Schema 2020-12 form); a boolean is the old draft-4 form` : `${path83}.${key}: must be a finite number`
           );
         }
         break;
       }
       case "items": {
-        if (Array.isArray(val)) addProblem(st, `${path82}.items: must be one schema object, not an array`);
-        else checkNode(val, `${path82}.items`, depth + 1, st);
+        if (Array.isArray(val)) addProblem(st, `${path83}.items: must be one schema object, not an array`);
+        else checkNode(val, `${path83}.items`, depth + 1, st);
         break;
       }
       case "properties": {
         if (!isPlainObject3(val)) {
-          addProblem(st, `${path82}.properties: must be an object of schemas`);
+          addProblem(st, `${path83}.properties: must be an object of schemas`);
           break;
         }
         for (const pk of Object.keys(val)) {
           if (pk === "__proto__") {
-            addProblem(st, `${path82}.properties: the key "__proto__" is not allowed`);
+            addProblem(st, `${path83}.properties: the key "__proto__" is not allowed`);
             continue;
           }
-          checkNode(val[pk], `${path82}.properties.${safeText(pk)}`, depth + 1, st);
+          checkNode(val[pk], `${path83}.properties.${safeText(pk)}`, depth + 1, st);
           if (st.stopped) break;
         }
         break;
       }
       case "required": {
         if (!Array.isArray(val) || val.some((r) => typeof r !== "string")) {
-          addProblem(st, `${path82}.required: must be an array of strings`);
+          addProblem(st, `${path83}.required: must be an array of strings`);
         } else if (new Set(val).size !== val.length) {
-          addProblem(st, `${path82}.required: names must be unique`);
+          addProblem(st, `${path83}.required: names must be unique`);
         }
         break;
       }
       case "additionalProperties": {
-        if (typeof val !== "boolean") checkNode(val, `${path82}.additionalProperties`, depth + 1, st);
+        if (typeof val !== "boolean") checkNode(val, `${path83}.additionalProperties`, depth + 1, st);
         break;
       }
       case "description":
       case "title": {
-        if (typeof val !== "string") addProblem(st, `${path82}.${key}: must be a string`);
+        if (typeof val !== "string") addProblem(st, `${path83}.${key}: must be a string`);
         break;
       }
       default: {
         if (SUPPORTED_KEYWORDS.has(key) || ANNOTATION_KEYWORDS.has(key)) break;
-        addNote(st, `${path82}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
+        addNote(st, `${path83}: "${safeText(key)}" is not checked by chroma-ae; the product checks it`);
       }
     }
   }
 }
-function checkInputSchema(schema, path82 = "input_schema") {
+function checkInputSchema(schema, path83 = "input_schema") {
   const st = { problems: [], notes: [], nodes: 0, stopped: false };
   try {
     if (!isPlainObject3(schema)) {
-      addProblem(st, `${path82}: must be an object (a JSON schema)`);
+      addProblem(st, `${path83}: must be an object (a JSON schema)`);
     } else {
-      if (schema.type !== "object") addProblem(st, `${path82}.type: the root must have type "object"`);
-      checkNode(schema, path82, 0, st);
+      if (schema.type !== "object") addProblem(st, `${path83}.type: the root must have type "object"`);
+      checkNode(schema, path83, 0, st);
     }
   } catch {
-    addProblem(st, `${path82}: could not be checked`);
+    addProblem(st, `${path83}: could not be checked`);
   }
   return { problems: st.problems, notes: st.notes };
 }
@@ -37033,12 +37044,12 @@ function keyExtrasMismatches(extras, keys, afterSnapshot) {
   const kfs = afterSnapshot?.keyframes ?? [];
   const truncated = afterSnapshot?.truncated === true;
   const compare = (key, field, want, got, same) => {
-    const path82 = `keyframes[${key}].${field}`;
+    const path83 = `keyframes[${key}].${field}`;
     if (same === void 0 || got === void 0) {
-      unverified.push(path82);
+      unverified.push(path83);
       return;
     }
-    if (!same) mismatches.push({ path: path82, expected: want, actual: got, message: `Expected ${path82} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
+    if (!same) mismatches.push({ path: path83, expected: want, actual: got, message: `Expected ${path83} to be ${JSON.stringify(want)}, got ${JSON.stringify(got)}` });
   };
   const flags = [
     ["spatial_continuous", "spatialContinuous"],
@@ -37201,14 +37212,14 @@ function curveEaseMismatches(sides, afterSnapshot) {
       if (!expected) continue;
       const actualList = which === "in" ? kf?.easeIn : kf?.easeOut;
       const interp = which === "in" ? kf?.inInterp : kf?.outInterp;
-      const path82 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
+      const path83 = `keyframes[${side2.key}].${which === "in" ? "easeIn" : "easeOut"}`;
       const ok = interp === "bezier" && expected.every((e, d) => easeMatches(e, actualList?.[d]));
       if (!ok) {
         mismatches.push({
-          path: path82,
+          path: path83,
           expected: { interp: "bezier", ease: expected },
           actual: { interp, ease: actualList },
-          message: `Expected ${path82} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
+          message: `Expected ${path83} to be bezier ${JSON.stringify(expected)}, got ${interp} ${JSON.stringify(actualList)}`
         });
       }
     }
@@ -37239,13 +37250,13 @@ function typedTextChecks(set3, justify, afterObj, coveredPaths = []) {
   for (const group of ["typography", "paragraph", "box"]) {
     const got = afterObj[group] ?? {};
     for (const [key, value] of Object.entries(want[group])) {
-      const path82 = `${group}.${key}`;
-      if (coveredPaths.includes(path82) || mixed.includes(path82) || got[key] === void 0) {
-        unverified.push(path82);
+      const path83 = `${group}.${key}`;
+      if (coveredPaths.includes(path83) || mixed.includes(path83) || got[key] === void 0) {
+        unverified.push(path83);
         continue;
       }
-      expected[path82] = value;
-      actual[path82] = got[key];
+      expected[path83] = value;
+      actual[path83] = got[key];
     }
   }
   return { expected, actual, unverified };
@@ -44265,14 +44276,14 @@ function paramMatchName(effectMatchName, index2) {
 }
 function planParams(effect) {
   const out = [];
-  const walk = (list3, path82) => {
+  const walk = (list3, path83) => {
     for (const c of list3) {
       if (c.type === "group" || c.type === "label") {
-        out.push({ index: out.length + 1, role: "group_start", control: c, path: path82 });
-        if (c.type === "group") walk(c.controls, [...path82, c.name]);
-        out.push({ index: out.length + 1, role: "group_end", control: c, path: path82 });
+        out.push({ index: out.length + 1, role: "group_start", control: c, path: path83 });
+        if (c.type === "group") walk(c.controls, [...path83, c.name]);
+        out.push({ index: out.length + 1, role: "group_end", control: c, path: path83 });
       } else {
-        out.push({ index: out.length + 1, role: "value", control: c, path: path82 });
+        out.push({ index: out.length + 1, role: "value", control: c, path: path83 });
       }
     }
   };
@@ -52980,14 +52991,14 @@ function snapshotOutput(fullPath, check2, scale, maxSize, hostResult) {
   };
 }
 async function saveChosenFrames(args, ctx, framesDir, opId) {
-  const refuse2 = (error62, message) => ({ ok: false, error: error62, message });
-  if (!args.save_to) return refuse2("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
-  if (args.frames === void 0 === (args.times === void 0)) return refuse2("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
-  if (args.time !== void 0) return refuse2("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
+  const refuse4 = (error62, message) => ({ ok: false, error: error62, message });
+  if (!args.save_to) return refuse4("save_to_required", "`frames` and `times` are for `save_to: { folder }`. Nothing was rendered.");
+  if (args.frames === void 0 === (args.times === void 0)) return refuse4("frames_or_times", "Pass either `frames` or `times` with `save_to`, not both and not neither. Nothing was rendered.");
+  if (args.time !== void 0) return refuse4("time_with_save_to", "`time` is for one snapshot; with `save_to` pass `frames` or `times`. Nothing was rendered.");
   const { folder } = args.save_to;
   const overwrite = args.save_to.overwrite === true;
   const folderProblem = checkSaveFolder(folder);
-  if (folderProblem) return refuse2(folderProblem.code, folderProblem.message);
+  if (folderProblem) return refuse4(folderProblem.code, folderProblem.message);
   fs35.mkdirSync(framesDir, { recursive: true });
   try {
     return await ctx.queue.run(`ae_snapshot_frame(${args.comp_id} save_to)`, async () => {
@@ -53001,17 +53012,17 @@ async function saveChosenFrames(args, ctx, framesDir, opId) {
       const comp = info.result ?? {};
       const fps = typeof comp.fps === "number" && comp.fps > 0 ? comp.fps : 0;
       const duration3 = typeof comp.duration === "number" ? comp.duration : 0;
-      if (fps === 0 || duration3 <= 0) return refuse2("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
+      if (fps === 0 || duration3 <= 0) return refuse4("comp_unreadable", `Could not read the frame rate and duration of comp ${args.comp_id}. Nothing was rendered.`);
       const compName = typeof comp.name === "string" ? comp.name : `comp${args.comp_id}`;
       const plan2 = planFrames({ frames: args.frames, times: args.times }, fps, duration3);
-      if (plan2.problem) return refuse2(plan2.problem.code, plan2.problem.message);
+      if (plan2.problem) return refuse4(plan2.problem.code, plan2.problem.message);
       const lastFrame = Math.max(0, Math.round(duration3 * fps) - 1);
       const targets = plan2.picks.map((p) => ({ ...p, dest: path36.join(folder, savedFrameName(compName, p.frame, lastFrame)) }));
       if (!overwrite) {
         const taken = targets.filter((t) => fs35.existsSync(t.dest)).map((t) => t.dest);
         if (taken.length > 0) {
           return {
-            ...refuse2("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
+            ...refuse4("file_exists", `${taken.length} file(s) already exist and overwrite is not set; nothing was rendered or written: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}.`),
             existing: taken.slice(0, 50)
           };
         }
@@ -54104,10 +54115,10 @@ function zoomFromLens(compWidth, lens) {
 function angleOfViewFromZoom(compWidth, zoom) {
   return 2 * Math.atan(compWidth / 2 / zoom) * 180 / Math.PI;
 }
-function expectSpan(m, path82, l, duration3) {
-  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path82}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
+function expectSpan(m, path83, l, duration3) {
+  if (typeof l.in_point === "number") expectThat(m, l.in_point <= 0.05, `${path83}.in_point`, 0, l.in_point, "Layer starts after the comp's start, so the move partly plays without it");
   if (typeof l.out_point === "number" && typeof duration3 === "number") {
-    expectThat(m, l.out_point >= duration3 - 0.05, `${path82}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
+    expectThat(m, l.out_point >= duration3 - 0.05, `${path83}.out_point`, duration3, l.out_point, "Layer ends before the comp's end");
   }
 }
 function cameraRigMismatches(args, beforeRaw, afterRaw, w) {
@@ -54202,28 +54213,28 @@ function cameraRetuneMismatches(beforeRaw, afterRaw, w) {
     return typeof want === "number" && close3(got, want);
   };
   for (const c of w.changes) {
-    const path82 = `camera.${c.key}`;
+    const path83 = `camera.${c.key}`;
     if (c.key === "depth_of_field") {
-      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path82, c.value === 1, cam.dof, "Depth of field is not as asked");
+      expectThat(m, cam.dof === (c.value === 1 || c.value === true), path83, c.value === 1, cam.dof, "Depth of field is not as asked");
     } else if (c.key === "focus_expression") {
-      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path82, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
+      expectThat(m, typeof cam.expressions.focus_distance === "string" && cam.expressions.focus_distance === c.value, path83, c.value, cam.expressions.focus_distance, "Focus Distance does not hold the focus expression");
     } else if (c.key === "nodes") {
-      expectThat(m, cam.two_node === (c.value === "two"), path82, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
+      expectThat(m, cam.two_node === (c.value === "two"), path83, c.value, cam.two_node ? "two" : "one", "Camera has the wrong number of nodes");
     } else if (c.keyed) {
       const field = keyField[c.key];
       const nowKeys = field ? cam.num_keys?.[field] : void 0;
       const wasKeys = field && was ? was.num_keys?.[field] : void 0;
       if (typeof nowKeys === "number" && typeof wasKeys === "number") {
         const want = wasKeys + (c.replaced_key ? 0 : 1);
-        expectThat(m, nowKeys === want, `${path82}.num_keys`, want, nowKeys, "The new keyframe is not there");
+        expectThat(m, nowKeys === want, `${path83}.num_keys`, want, nowKeys, "The new keyframe is not there");
       }
       const keyedV = field ? cam.values_at?.[field] : void 0;
       if (typeof c.value === "number" || Array.isArray(c.value)) {
-        expectThat(m, sameValue2(keyedV, c.value), `${path82}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
+        expectThat(m, sameValue2(keyedV, c.value), `${path83}.value_at_key`, c.value, keyedV, `${c.key} at the keyed time differs from what was asked`);
       }
     } else {
       const got = valueOf[c.key];
-      expectThat(m, sameValue2(got, c.value), path82, c.value, got, `${c.key} differs from what was asked`);
+      expectThat(m, sameValue2(got, c.value), path83, c.value, got, `${c.key} differs from what was asked`);
     }
     if (c.key === "focus_distance" && !c.keyed) {
       expectThat(m, cam.expressions.focus_distance === void 0, "camera.expressions.focus_distance", "no expression", cam.expressions.focus_distance, "Focus Distance still has an expression");
@@ -56060,14 +56071,14 @@ function fixEase(taste) {
     name: "Your preferred ease"
   };
 }
-function reviewProperty(s, analysis, speeds, path82, target, taste, choreo) {
+function reviewProperty(s, analysis, speeds, path83, target, taste, choreo) {
   const findings = [];
   const motion = MOTION_MATCH_NAMES.has(s.property.matchName);
   const timingOk = !motion && taste?.allow_linear_non_motion === true;
   const unit = s.property.spatial ? "px/s" : "/s";
   const base = {
     layer: s.layer,
-    property: { name: s.property.name, path: path82 }
+    property: { name: s.property.name, path: path83 }
   };
   const { ease: easeArg, name: easeName } = fixEase(taste);
   const fix2 = (keys, extra2 = {}) => ({
@@ -56075,7 +56086,7 @@ function reviewProperty(s, analysis, speeds, path82, target, taste, choreo) {
     args: {
       comp_id: target.comp_id,
       layer: { id: s.layer.id },
-      path: path82,
+      path: path83,
       keys,
       ease: easeArg,
       ...extra2,
@@ -58601,12 +58612,12 @@ function pathChecksum(p) {
   }
   return Math.round(sum * 1e3) / 1e3;
 }
-function comparePoints(expected, actual, path82, m) {
+function comparePoints(expected, actual, path83, m) {
   for (let i = 0; i < expected.length; i++) {
     const a = actual[i];
     const e = expected[i];
     if (!a || Math.abs(a[0] - e[0]) > PATH_TOLERANCE || Math.abs(a[1] - e[1]) > PATH_TOLERANCE) {
-      m.push({ path: `${path82}[${i}]`, expected: e, actual: a, message: `${path82} differs from what was written at vertex ${i + 1}` });
+      m.push({ path: `${path83}[${i}]`, expected: e, actual: a, message: `${path83} differs from what was written at vertex ${i + 1}` });
       return;
     }
   }
@@ -59081,14 +59092,14 @@ var init_paths = __esm({
         description: "Read one path as JSON: a mask path or a free path ('ADBE Vector Shape - Group') in a shape layer's top-level group, with vertices, inTangents, outTangents and closed (up to 500 vertices, `truncated` says if more), its keyframe times, expression state, feather-point count (masks) and path direction (shapes). include_operators also lists the group's Trim Paths, Offset Paths and Repeater values and keys. Rectangles, ellipses and stars have no vertices and are refused. Read-only: never changes the time, selection or anything else in the project. " + AGENT_SAFETY_GUIDANCE,
         schema: AePathReadSchema,
         handler: async (args, ctx) => {
-          const path82 = await readPath(ctx, "ae_path_read", args);
-          if (!args.include_operators || !args.target.shape || !path82) return path82;
+          const path83 = await readPath(ctx, "ae_path_read", args);
+          if (!args.include_operators || !args.target.shape || !path83) return path83;
           const ops = await ctx.bridge.callHost(
             "pathsOperators",
-            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path82.group?.index } },
+            { comp_id: args.comp_id, layer: args.target.layer, group: args.target.shape.group ?? { index: path83.group?.index } },
             readOpts("ae_path_read", `ae_path_read(${args.comp_id}) operators`)
           );
-          return { ...path82, operators: ops.result };
+          return { ...path83, operators: ops.result };
         }
       },
       {
@@ -59097,24 +59108,24 @@ var init_paths = __esm({
         schema: AePathWriteSchema,
         handler: async (args, ctx) => {
           let current = null;
-          let path82;
+          let path83;
           try {
             if (args.operation === "set") {
-              path82 = toPathData(args.path);
+              path83 = toPathData(args.path);
             } else {
               current = await readPath(ctx, "ae_path_write", args);
               if (!current) return badArgs2("The path could not be read.");
               if (current.path.truncated) return badArgs2(`The path has ${current.path.vertexCount} vertices; only paths of up to ${MAX_PATH_VERTICES2} can be changed here.`);
               if (current.numKeys > 0 && args.time === void 0) return badArgs2(`The path is keyframed (${current.numKeys} keys); give \`time\` to write a key at that time.`);
               if (current.expression.enabled) return badArgs2("The path has an expression, which overrides any value written here; remove it first (ae_path_link with unlink).");
-              path82 = applyPathOperation(args, toData(current));
+              path83 = applyPathOperation(args, toData(current));
             }
           } catch (err) {
             if (err instanceof PathMathError) return badArgs2(err.message);
             throw err;
           }
           if (args.dry_run) {
-            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path82.vertices.length, path: path82, source: current?.path };
+            return { ok: true, dry_run: true, operation: args.operation, vertex_count: path83.vertices.length, path: path83, source: current?.path };
           }
           const base = current && { count: current.path.vertexCount, checksum: pathChecksum(current.path) };
           return runGuardedWrite(ctx, {
@@ -59128,7 +59139,7 @@ var init_paths = __esm({
               args: {
                 comp_id: args.comp_id,
                 target: args.target,
-                path: path82,
+                path: path83,
                 time: args.time,
                 base,
                 allow_vertex_count_change: args.allow_vertex_count_change,
@@ -59138,7 +59149,7 @@ var init_paths = __esm({
                 label: `Path ${args.operation}`
               }
             },
-            check: (_before, after, w) => pathWriteMismatches(path82, after, args, w),
+            check: (_before, after, w) => pathWriteMismatches(path83, after, args, w),
             present: (_before, after, w) => ({ ...w, path: asReadout(after)?.path, numKeys: asReadout(after)?.numKeys })
           });
         }
@@ -72234,10 +72245,10 @@ function cornerJitter(track, quad) {
   if (frames.length < 8) return null;
   let worst = 0;
   for (const corner of quad) {
-    const path82 = frames.map((f) => applyH(f.H, corner));
+    const path83 = frames.map((f) => applyH(f.H, corner));
     const d3 = [];
-    for (let i = 3; i < path82.length; i++) {
-      const [a, b, c, d] = [path82[i - 3], path82[i - 2], path82[i - 1], path82[i]];
+    for (let i = 3; i < path83.length; i++) {
+      const [a, b, c, d] = [path83[i - 3], path83[i - 2], path83[i - 1], path83[i]];
       if (!a || !b || !c || !d) continue;
       d3.push(Math.hypot(d[0] - 3 * c[0] + 3 * b[0] - a[0], d[1] - 3 * c[1] + 3 * b[1] - a[1]));
     }
@@ -88564,7 +88575,7 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const q0 = applyH(toUnit, [x + 0.5 - sx, y + 0.5 - sy]);
         if (!q0) continue;
         let q = q0;
-        let path82 = null;
+        let path83 = null;
         if (openUnit && closeUnit) {
           const qa = applyH(openUnit, [x + 0.5 - sx, y + 0.5 - sy]);
           const qb = applyH(closeUnit, [x + 0.5 - sx, y + 0.5 - sy]);
@@ -88572,11 +88583,11 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
             const pa = unitToPatch(m, qa);
             const pb = unitToPatch(m, qb);
             if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) >= PLAIN_SMEAR_MIN) {
-              path82 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
+              path83 = Array.from({ length: PLAIN_SMEAR_SAMPLES }, (_, k) => {
                 const s = k / (PLAIN_SMEAR_SAMPLES - 1);
                 return [qa[0] + (qb[0] - qa[0]) * s, qa[1] + (qb[1] - qa[1]) * s];
               });
-              q = path82.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path82[0]);
+              q = path83.reduce((bq, pq) => discDist(m, pq) < discDist(m, bq) ? pq : bq, path83[0]);
             }
           }
         }
@@ -88585,8 +88596,8 @@ function plainMarkerHoldout(img, toFrame, markers, key, shutter) {
         const [pu, pv] = unitToPatch(m, q);
         const i = y * w + x;
         let best = Infinity;
-        if (path82) {
-          const pp = path82.map((pq) => unitToPatch(m, pq));
+        if (path83) {
+          const pp = path83.map((pq) => unitToPatch(m, pq));
           for (const ou of PLAIN_SLACK) {
             for (const ov of PLAIN_SLACK) {
               let worst = 0;
@@ -94154,15 +94165,2350 @@ var init_occluder = __esm({
   }
 });
 
+// src/segment/manifest.ts
+function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
+  const suffix = localVersion ? `+${localVersion}` : "";
+  return {
+    key,
+    file: `req-${key}.txt`,
+    platform,
+    backend,
+    device: backend === "cpu" ? "cpu" : backend === "mps" ? "mps" : "cuda",
+    python_platform: pythonPlatform,
+    torch: `${PACKAGE_VERSIONS.torch}${suffix}`,
+    torchvision: `${PACKAGE_VERSIONS.torchvision}${suffix}`,
+    index_url: PYPI_INDEX,
+    extra_index_urls: localVersion ? [`${TORCH_INDEX}/${localVersion}`] : [],
+    index_strategy: localVersion ? "unsafe-best-match" : "first-index",
+    packages,
+    download_bytes: downloadBytes,
+    disk_bytes: diskBytes,
+    deepest_path_chars: deepest
+  };
+}
+function model(name, revision, config2, weights2) {
+  const files = [config2, weights2, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR];
+  return {
+    name,
+    repo: `facebook/sam2.1-hiera-${name}`,
+    revision,
+    license: "apache-2.0",
+    files,
+    bytes: files.reduce((s, f) => s + f.bytes, 0)
+  };
+}
+function unsupportedReason(platform, arch) {
+  if (platform === "darwin" && arch === "x64") {
+    return "Intel Macs are not supported: PyTorch stopped publishing macOS x86_64 builds after torch 2.2, and this runtime needs torch 2.11 (Apple silicon is supported).";
+  }
+  if (platform === "darwin" && arch === "arm64") return null;
+  if (platform === "win32" && arch === "x64") return null;
+  if (platform === "linux" && arch === "x64") return null;
+  if (platform === "win32" && arch === "arm64") {
+    return "Windows on ARM is not supported yet: there is no lock file for it (PyTorch's Windows ARM64 builds are CPU-only and untested here).";
+  }
+  return `This platform (${platform} ${arch}) is not supported: the runtime is built for Windows x64, macOS on Apple silicon and Linux x64.`;
+}
+function platformKey(platform, arch) {
+  if (unsupportedReason(platform, arch) !== null) return null;
+  if (platform === "win32") return "win-x64";
+  if (platform === "darwin") return "mac-arm64";
+  return "linux-x64";
+}
+function lockFor(platform, backend) {
+  if (platform === "mac-arm64") return backend === "mps" ? LOCKS["mac-arm64"] : null;
+  if (backend === "mps") return null;
+  return LOCKS[`${platform === "win-x64" ? "win" : "linux"}-${backend}`];
+}
+function estimateSizes(lockSpec, models) {
+  const p = lockSpec.platform;
+  const modelBytes = models.reduce((s, m) => s + (m === "sam3" ? SAM3_BYTES : MODELS[m].bytes), 0);
+  const parts = {
+    uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
+    python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
+    packages: { download_bytes: lockSpec.download_bytes, disk_bytes: lockSpec.disk_bytes, lock: lockSpec.file },
+    models: { download_bytes: modelBytes, disk_bytes: modelBytes, names: models }
+  };
+  return {
+    download_bytes: parts.uv.download_bytes + parts.python.download_bytes + parts.packages.download_bytes + parts.models.download_bytes,
+    disk_bytes: parts.uv.disk_bytes + parts.python.disk_bytes + parts.packages.disk_bytes + parts.models.disk_bytes,
+    parts
+  };
+}
+function requiredFreeBytes(estimate) {
+  return Math.max(MIN_FREE_BYTES, Math.ceil(estimate.disk_bytes * 1.25));
+}
+var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, SAM3_REPO, SAM3_PAGE_URL, SAM3_REVISION, SAM3_MIRROR_REPO, SAM3_MIRROR_REVISION, SAM3_LICENSE_LIMITS, SAM3_PANEL_STEPS, SAM3_LICENSE, SAM3_FILES, SAM3_BYTES, SAM3_ACCESS_STEPS, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
+var init_manifest2 = __esm({
+  "src/segment/manifest.ts"() {
+    "use strict";
+    UV_VERSION = "0.13.12";
+    UV_RELEASE = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}`;
+    UV_ASSETS = {
+      "win-x64": {
+        target: "x86_64-pc-windows-msvc",
+        url: `${UV_RELEASE}/uv-x86_64-pc-windows-msvc.zip`,
+        sha256: "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d",
+        bytes: 15723714,
+        archive: "zip",
+        strip: 0,
+        exe: "uv.exe",
+        disk_bytes: 33649552
+      },
+      "mac-arm64": {
+        target: "aarch64-apple-darwin",
+        url: `${UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz`,
+        sha256: "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
+        bytes: 14648604,
+        archive: "tar.gz",
+        strip: 1,
+        exe: "uv",
+        disk_bytes: 28857200
+      },
+      "linux-x64": {
+        target: "x86_64-unknown-linux-gnu",
+        url: `${UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz`,
+        sha256: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
+        bytes: 17324785,
+        archive: "tar.gz",
+        strip: 1,
+        exe: "uv",
+        disk_bytes: 39339848
+      }
+    };
+    PYTHON_VERSION = "3.12.16";
+    PYTHON_DOWNLOAD_BYTES = {
+      "win-x64": 22379892,
+      "mac-arm64": 25272624,
+      "linux-x64": 34760539
+    };
+    PYTHON_DISK_BYTES = {
+      "win-x64": 66033736,
+      "mac-arm64": 76e6,
+      "linux-x64": 105e6
+    };
+    PACKAGE_VERSIONS = {
+      torch: "2.11.0",
+      torchvision: "0.26.0",
+      transformers: "5.25.0",
+      accelerate: "1.16.0",
+      "huggingface-hub": "2.5.0",
+      numpy: "2.5.5",
+      pillow: "13.0.0"
+    };
+    PYPI_INDEX = "https://pypi.org/simple";
+    TORCH_INDEX = "https://download.pytorch.org/whl";
+    LOCKS = {
+      "win-cu128": lock("win-cu128", "win-x64", "cu128", "x86_64-pc-windows-msvc", "cu128", 45, 2823997707, 4603516223, 119),
+      "win-cu126": lock("win-cu126", "win-x64", "cu126", "x86_64-pc-windows-msvc", "cu126", 45, 2666423217, 4358839603, 119),
+      "win-cpu": lock("win-cpu", "win-x64", "cpu", "x86_64-pc-windows-msvc", "", 45, 180169579, 644745340, 119),
+      "mac-arm64": lock("mac-arm64", "mac-arm64", "mps", "aarch64-apple-darwin", "", 44, 139355e3, 545852810, 137),
+      "linux-cu128": lock("linux-cu128", "linux-x64", "cu128", "x86_64-unknown-linux-gnu", "cu128", 63, 4016967239, 7078772e3, 119),
+      "linux-cu126": lock("linux-cu126", "linux-x64", "cu126", "x86_64-unknown-linux-gnu", "cu126", 63, 3607544622, 6395659604, 119),
+      "linux-cpu": lock("linux-cpu", "linux-x64", "cpu", "x86_64-unknown-linux-gnu", "cpu", 44, 258827801, 940157917, 119)
+    };
+    CUDA_BUILDS = {
+      cu128: {
+        backend: "cu128",
+        min_compute_capability: 7.5,
+        max_compute_capability: 12.9,
+        archs: { win32: "7.5;8.0;8.6;9.0;10.0;12.0", linux: "7.5;8.0;8.6;9.0;10.0;12.0" },
+        toolkit_driver: { win32: "570.65", linux: "570.26" }
+      },
+      cu126: {
+        backend: "cu126",
+        min_compute_capability: 5,
+        max_compute_capability: 9,
+        archs: { win32: "5.0;6.0;6.1;7.0;7.5;8.0;8.6;9.0", linux: "5.0;6.0;7.0;7.5;8.0;8.6;9.0" },
+        toolkit_driver: { win32: "560.76", linux: "560.28.03" }
+      }
+    };
+    CUDA12_MIN_DRIVER_MAJOR = 525;
+    PREPROCESSOR = { path: "preprocessor_config.json", bytes: 683, git_oid: "8499e53cb79bf1786a890021550e6994b9808f39" };
+    PROCESSOR = { path: "processor_config.json", bytes: 95, git_oid: "7556f607c3581a19f545de09d8b3fc98502b9f36" };
+    VIDEO_PREPROCESSOR = { path: "video_preprocessor_config.json", bytes: 705, git_oid: "aceb9b5b612e726cea11ae4db21c0964629aac3a" };
+    MODELS = {
+      tiny: model(
+        "tiny",
+        "de431c4043854a71d8101e17995dfe596bf101a5",
+        { path: "config.json", bytes: 5695, git_oid: "e8fa1e6d6d31299bba32d2f5759c2d156c8a6bd1" },
+        { path: "model.safetensors", bytes: 155908064, sha256: "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7" }
+      ),
+      small: model(
+        "small",
+        "ee5bba1d82bb8749febdf90f45e84b687142ba03",
+        { path: "config.json", bytes: 5698, git_oid: "be32655f86eff2add48c6f0b234187ca83df32bd" },
+        { path: "model.safetensors", bytes: 184305280, sha256: "0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60" }
+      ),
+      "base-plus": model(
+        "base-plus",
+        "b7320756a13354e7530a63935656d35b2f91a290",
+        { path: "config.json", bytes: 5705, git_oid: "d533fd56f99f6111e55b12b430d73bf5717ba5d0" },
+        { path: "model.safetensors", bytes: 323476296, sha256: "2012733a0de5d03efd1bba550a2847c4551be9ef2e0d497c83074df66189f780" }
+      ),
+      large: model(
+        "large",
+        "665f8e2ad61cf5f53d65644ff27c8ee525124610",
+        { path: "config.json", bytes: 5705, git_oid: "62a1dd93657b383ec1e9bad75699747951d307c7" },
+        { path: "model.safetensors", bytes: 897897416, sha256: "dc407dce21301fd94abb395c5099b4f2c455fdc8a8f261ac3d0ea6d4cd197230" }
+      )
+    };
+    MODEL_NAMES = Object.keys(MODELS);
+    SAM3_REPO = "facebook/sam3";
+    SAM3_PAGE_URL = "https://huggingface.co/facebook/sam3";
+    SAM3_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7";
+    SAM3_MIRROR_REPO = "Madbadx/sam3-mirror";
+    SAM3_MIRROR_REVISION = "75a86d9aefe72dde06902f745ee90884ef5796ce";
+    SAM3_LICENSE_LIMITS = [
+      "You may use, change and share it under the terms of the licence.",
+      "Not for anyone under trade sanctions.",
+      "Not for military, warfare, nuclear, espionage or weapons purposes.",
+      "It comes with no warranty."
+    ];
+    SAM3_PANEL_STEPS = `In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open SAM, tick "Include SAM 3 (text prompts): I accept Meta's SAM License" and press Install (with SAM 2.1 already installed, tick it and press Add SAM 3). No Hugging Face account is needed.`;
+    SAM3_LICENSE = { name: "SAM License", url: "https://github.com/facebookresearch/sam3/blob/main/LICENSE" };
+    SAM3_FILES = [
+      { path: "config.json", bytes: 25843, git_oid: "3e600e765b0f1b4c52680aed9ad242c9a90f7ed1" },
+      { path: "model.safetensors", bytes: 3439938512, sha256: "6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a" },
+      { path: "processor_config.json", bytes: 1712, git_oid: "9d3bd6df8a54852cd56087a3ae019cce051de2b2" },
+      { path: "tokenizer.json", bytes: 3642073, git_oid: "bd1e367764006ad6a2249b1dcc0b20879c7c211f" },
+      { path: "tokenizer_config.json", bytes: 799, git_oid: "1f20c0274c5d4581b5ccdcbdddd7a22729b5c57b" },
+      { path: "special_tokens_map.json", bytes: 588, git_oid: "cf0682d6de72c1547f41b4f6d7c59f62deffef94" },
+      { path: "vocab.json", bytes: 862328, git_oid: "182766ce89b439768edadda342519f33802f5364" },
+      { path: "merges.txt", bytes: 524619, git_oid: "76e821f1b6f0a9709293c3b6b51ed90980b3166b" }
+    ];
+    SAM3_BYTES = SAM3_FILES.reduce((s, f) => s + f.bytes, 0);
+    SAM3_ACCESS_STEPS = "Make a Hugging Face account (huggingface.co), open " + SAM3_PAGE_URL + " and request access (it asks for contact details and agreement to the SAM License); Meta approves each request by hand, which can take time. Then log in on this computer once with `hf auth login` in a terminal.";
+    DEFAULT_MODEL = { cuda: "large", mps: "large", cpu: "large" };
+    MIN_FREE_BYTES = 8e9;
+    WIN_MAX_PATH_CHARS = 259;
+    UV_CACHE_ARCHIVE_PREFIX_CHARS = "\\archive-v0\\0123456789abcdef\\".length;
+  }
+});
+
+// src/segment/paths.ts
+function segRoot(settings, dataDir = defaultDataDir()) {
+  return settings?.root ? settings.root : path63.join(dataDir, "seg");
+}
+function managedPython(root, platform = process.platform) {
+  const p = pathFor(platform);
+  return platform === "win32" ? p.join(root, "venv", "Scripts", "python.exe") : p.join(root, "venv", "bin", "python");
+}
+function locateHelper(startDir) {
+  return locateToolScript(HELPER_SCRIPT, startDir);
+}
+function helperDirs(root, platform = process.platform, hfHome) {
+  const p = pathFor(platform);
+  const hf = hfHome ?? p.join(root, "hf");
+  return { hfHome: hf, hubCache: p.join(hf, "hub"), torchHome: p.join(root, "torch"), cudaCache: p.join(root, "cuda") };
+}
+function helperEnv(root, o = {}) {
+  const dirs = helperDirs(root, o.platform, o.hfHome);
+  const env = {
+    HF_HOME: dirs.hfHome,
+    HF_HUB_CACHE: dirs.hubCache,
+    TORCH_HOME: dirs.torchHome,
+    CUDA_CACHE_PATH: dirs.cudaCache,
+    // -I ignores PYTHON* variables; the helper sets UTF-8 and line buffering itself. Kept for a Python run without -I.
+    PYTHONUNBUFFERED: "1",
+    PYTHONIOENCODING: "utf-8",
+    PYTHONNOUSERSITE: "1",
+    HF_HUB_DISABLE_TELEMETRY: "1",
+    HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+    PYTORCH_ENABLE_MPS_FALLBACK: "1"
+  };
+  if (!o.online) env.HF_HUB_OFFLINE = "1";
+  return env;
+}
+function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
+  const own2 = helperEnv(root, { platform });
+  const drop = new Set([...HELPER_ENV_DROP, ...Object.keys(own2)].map((k) => platform === "win32" ? k.toUpperCase() : k));
+  const env = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!drop.has(platform === "win32" ? k.toUpperCase() : k)) env[k] = v;
+  }
+  return { ...env, ...own2, ...extra2 };
+}
+function gpuPinEnv(uuid3, base = {}, platform = process.platform) {
+  if (!uuid3 || !GPU_UUID.test(uuid3)) return {};
+  const own2 = Object.keys(base).some((k) => (platform === "win32" ? k.toUpperCase() : k) === "CUDA_VISIBLE_DEVICES" && (base[k] ?? "") !== "");
+  return own2 ? {} : { CUDA_DEVICE_ORDER: "PCI_BUS_ID", CUDA_VISIBLE_DEVICES: uuid3 };
+}
+function resolveRuntime(o = {}) {
+  const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
+  const root = segRoot(o.settings, o.dataDir);
+  const helper = o.helper !== void 0 ? o.helper : locateHelper();
+  const missing = [];
+  let python = null;
+  let source = "managed";
+  const setPy = o.settings?.python ?? null;
+  if (setPy) {
+    if (exists2(setPy)) {
+      python = setPy;
+      source = "setting";
+    } else missing.push(`the Python in the segment.python setting (${setPy}) does not exist`);
+  } else {
+    const managed = managedPython(root, o.platform);
+    if (exists2(managed)) python = managed;
+    else missing.push(`no segment.python setting and no managed Python at ${managed}`);
+  }
+  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path63.sep).join("/")} is not in this install`);
+  if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
+  const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
+  const unreadable3 = o.settingsError ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). ` : "";
+  return {
+    ok: false,
+    error: "segment_runtime_missing",
+    missing,
+    root,
+    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path63.join(root, "hf")} (or a segment.root whose hf/ holds them).`
+  };
+}
+function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs68.rmSync(dir, { recursive: true, force: true })) {
+  const dir = jobsDir(root);
+  const swept = [];
+  let names = [];
+  try {
+    names = fs68.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
+  } catch {
+    return swept;
+  }
+  for (const name of names) {
+    const frames = path63.join(dir, name, "frames");
+    try {
+      const st = fs68.lstatSync(frames);
+      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
+      remove(frames);
+      swept.push(name);
+    } catch {
+    }
+  }
+  return swept;
+}
+function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Date.now()) {
+  const dir = jobsDir(root);
+  const removed = [];
+  try {
+    const entries2 = fs68.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs68.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of entries2.slice(keep)) {
+      if (instanceId() === null && now - newestChange(path63.join(dir, old.name), old.t) < staleMs) continue;
+      fs68.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
+      removed.push(old.name);
+    }
+  } catch {
+  }
+  sweepJobFrames(root, except, staleMs, now);
+  return removed;
+}
+function newestChange(folder, own2) {
+  let newest = own2;
+  const look = (p) => {
+    try {
+      newest = Math.max(newest, fs68.lstatSync(p).mtimeMs);
+    } catch {
+    }
+  };
+  for (const dir of [folder, path63.join(folder, "frames")]) {
+    look(dir);
+    try {
+      for (const n of fs68.readdirSync(dir)) look(path63.join(dir, n));
+    } catch {
+    }
+  }
+  return newest;
+}
+var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, GPU_UUID, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
+var init_paths2 = __esm({
+  "src/segment/paths.ts"() {
+    "use strict";
+    fs68 = __toESM(require("node:fs"), 1);
+    path63 = __toESM(require("node:path"), 1);
+    init_quarantine();
+    init_instance();
+    init_dialogs();
+    HELPER_SCRIPT = path63.join("segment", "chroma_segment.py");
+    HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
+    pathFor = (platform) => platform === "win32" ? path63.win32 : path63.posix;
+    jobsDir = (root, env = process.env) => {
+      const id = instanceId(env);
+      return id ? path63.join(root, "jobs", `inst-${id}`) : path63.join(root, "jobs");
+    };
+    jobDir = (root, jobId, env = process.env) => path63.join(jobsDir(root, env), jobId);
+    logsDir = (root) => path63.join(root, "logs");
+    workerLogPath = (root, env = process.env) => {
+      const id = instanceId(env);
+      return path63.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
+    };
+    HELPER_ENV_DROP = [
+      "HUGGINGFACE_HUB_CACHE",
+      "HF_ASSETS_CACHE",
+      "HF_XET_CACHE",
+      "TRANSFORMERS_CACHE",
+      "PYTORCH_TRANSFORMERS_CACHE",
+      "PYTORCH_PRETRAINED_BERT_CACHE"
+    ];
+    GPU_UUID = /^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
+    frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
+    JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
+    STALE_FRAMES_MS = 60 * 6e4;
+  }
+});
+
+// src/segment/install.ts
+function defaultDeps() {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    env: process.env,
+    spawn: childProcess4.spawn,
+    spawnSync: childProcess4.spawnSync,
+    download: (req) => httpsDownload(req),
+    fs: nodeFs,
+    kill: (pid, signal) => process.kill(pid, signal),
+    now: () => Date.now(),
+    homedir: () => os6.homedir(),
+    checkModel: (hfHome, name, hash2) => checkModel(hfHome, name, nodeFs, process.platform, hash2)
+  };
+}
+function withDeps(partial2) {
+  const d = { ...defaultDeps(), ...partial2 ?? {} };
+  if (!partial2?.checkModel) d.checkModel = (hfHome, name, hash2) => checkModel(hfHome, name, d.fs, d.platform, hash2);
+  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
+  return d;
+}
+function rootLayout(root, platform, overrides = {}) {
+  const p = platform === "win32" ? path64.win32 : path64.posix;
+  const venv = p.join(root, "venv");
+  const helper = helperDirs(root, platform, overrides.hfHome);
+  return {
+    root,
+    uvDir: p.join(root, "uv"),
+    uvExe: p.join(root, "uv", platform === "win32" ? "uv.exe" : "uv"),
+    pyDir: p.join(root, "py"),
+    venv,
+    venvPython: managedPython(root, platform),
+    sitePackages: platform === "win32" ? p.join(venv, "Lib", "site-packages") : p.join(venv, "lib", "python3.12", "site-packages"),
+    cacheDir: overrides.cacheDir ?? p.join(root, "cache"),
+    hfHome: helper.hfHome,
+    torchHome: helper.torchHome,
+    cudaCache: helper.cudaCache,
+    tmp: p.join(root, "tmp"),
+    binDir: p.join(root, "bin"),
+    logs: p.join(root, "logs"),
+    log: p.join(root, "logs", "install.log"),
+    state: p.join(root, "state.json"),
+    marker: p.join(root, ".chroma-seg")
+  };
+}
+function pathApi(platform) {
+  return platform === "win32" ? path64.win32 : path64.posix;
+}
+function isInside3(child, parent, platform) {
+  const p = pathApi(platform);
+  const rel = p.relative(p.resolve(parent), p.resolve(child));
+  return rel !== "" && !rel.startsWith("..") && !p.isAbsolute(rel);
+}
+function envGet(env, name, platform) {
+  if (env[name] !== void 0) return env[name];
+  if (platform !== "win32") return void 0;
+  const lower2 = name.toLowerCase();
+  for (const k of Object.keys(env)) if (k.toLowerCase() === lower2) return env[k];
+  return void 0;
+}
+function systemRoot(deps) {
+  return envGet(deps.env, "SystemRoot", deps.platform) || envGet(deps.env, "windir", deps.platform) || "C:\\Windows";
+}
+function firstExisting(deps, candidates) {
+  for (const c of candidates) {
+    try {
+      if (deps.fs.existsSync(c)) return c;
+    } catch {
+    }
+  }
+  return null;
+}
+function systemTool(deps, name) {
+  if (deps.platform === "win32") {
+    const sys32 = path64.win32.join(systemRoot(deps), "System32");
+    if (name === "tar") return firstExisting(deps, [path64.win32.join(sys32, "tar.exe")]);
+    if (name === "taskkill") return firstExisting(deps, [path64.win32.join(sys32, "taskkill.exe")]);
+    if (name === "reg") return firstExisting(deps, [path64.win32.join(sys32, "reg.exe")]);
+    if (name === "powershell") return firstExisting(deps, [path64.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
+    return null;
+  }
+  if (name === "tar") return firstExisting(deps, ["/usr/bin/tar", "/bin/tar"]);
+  if (name === "df") return firstExisting(deps, ["/bin/df", "/usr/bin/df"]);
+  return null;
+}
+function nvidiaSmiCandidates(deps) {
+  if (deps.platform === "win32") {
+    const programFiles = envGet(deps.env, "ProgramW6432", deps.platform) || envGet(deps.env, "ProgramFiles", deps.platform) || "C:\\Program Files";
+    return [
+      path64.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
+      path64.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+    ];
+  }
+  if (deps.platform === "linux") return ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"];
+  return [];
+}
+function iso(ms) {
+  return new Date(ms).toISOString();
+}
+function gb2(bytes) {
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
+  const pid = child.pid;
+  if (pid === void 0) return;
+  if (deps.platform === "win32") {
+    const taskkill = systemTool(deps, "taskkill");
+    if (taskkill) {
+      await new Promise((resolve15) => {
+        let done = false;
+        const finish2 = () => {
+          if (!done) {
+            done = true;
+            resolve15();
+          }
+        };
+        try {
+          const k = deps.spawn(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
+          k.on("error", finish2);
+          k.on("exit", finish2);
+          setTimeout(finish2, Math.max(graceMs, 1e3) * 3);
+        } catch {
+          finish2();
+        }
+      });
+      return;
+    }
+    try {
+      child.kill();
+    } catch {
+    }
+    return;
+  }
+  try {
+    deps.kill(-pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  await new Promise((resolve15) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve15();
+    const t = setTimeout(() => {
+      try {
+        deps.kill(-pid, "SIGKILL");
+      } catch {
+      }
+      resolve15();
+    }, graceMs);
+    child.once("exit", () => {
+      clearTimeout(t);
+      resolve15();
+    });
+  });
+}
+function killTreeSync(pid, deps) {
+  if (deps.platform === "win32") {
+    const taskkill = systemTool(deps, "taskkill");
+    if (!taskkill || !deps.spawnSync) return;
+    try {
+      deps.spawnSync(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout: 1e4 });
+    } catch {
+    }
+    return;
+  }
+  try {
+    deps.kill(-pid, "SIGKILL");
+  } catch {
+  }
+}
+function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
+  const keep = opts.keepLines ?? 200;
+  return new Promise((resolve15, reject) => {
+    if (opts.cancel?.cancelled) {
+      resolve15({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
+      return;
+    }
+    let child;
+    try {
+      child = deps.spawn(file2, args, {
+        cwd: opts.cwd,
+        env: opts.env,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        // POSIX: its own process group, so a cancel reaches everything it starts.
+        detached: deps.platform !== "win32"
+      });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    const tracked = opts.cancel?.children;
+    tracked?.add(child);
+    const out = { stdout: [], stderr: [] };
+    const partial2 = { stdout: "", stderr: "" };
+    let timedOut = false;
+    let cancelled = false;
+    let settled = false;
+    let exited = null;
+    const pushLine = (stream, line) => {
+      const list3 = out[stream];
+      list3.push(line);
+      if (list3.length > keep) list3.shift();
+      try {
+        opts.onLine?.(line, stream);
+      } catch {
+      }
+    };
+    const decoders = { stdout: new import_node_string_decoder.StringDecoder("utf8"), stderr: new import_node_string_decoder.StringDecoder("utf8") };
+    const onData = (stream) => (chunk2) => {
+      const text = partial2[stream] + (Buffer.isBuffer(chunk2) ? decoders[stream].write(chunk2) : chunk2);
+      const lines = text.split(/\r\n|\n|\r/);
+      partial2[stream] = lines.pop() ?? "";
+      for (const l of lines) if (l.length > 0) pushLine(stream, l);
+    };
+    child.stdout?.on("data", onData("stdout"));
+    child.stderr?.on("data", onData("stderr"));
+    const finish2 = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unCancel();
+      tracked?.delete(child);
+      for (const s of ["stdout", "stderr"]) {
+        if (partial2[s].length > 0) pushLine(s, partial2[s]);
+        partial2[s] = "";
+      }
+      resolve15({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
+    };
+    const killAndSettle = () => {
+      void killTree(child, deps, graceMs);
+      setTimeout(finish2, graceMs * 4);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killAndSettle();
+    }, opts.timeoutMs);
+    const unCancel = opts.cancel ? opts.cancel.onCancel(() => {
+      cancelled = true;
+      killAndSettle();
+    }) : () => void 0;
+    child.on("error", (e) => {
+      tracked?.delete(child);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unCancel();
+      reject(e);
+    });
+    child.on("exit", (code, signal) => {
+      exited = { code, signal };
+      tracked?.delete(child);
+      setTimeout(finish2, graceMs);
+    });
+    child.on("close", (code, signal) => {
+      if (!exited) exited = { code, signal };
+      finish2();
+    });
+  });
+}
+function httpsDownload(req, deps = {}) {
+  const request3 = deps.request ?? https2.request;
+  const fsx = deps.fs ?? nodeFs;
+  const t = {
+    connectMs: req.timeouts?.connectMs ?? DEFAULT_TIMEOUTS.downloadConnectMs,
+    idleMs: req.timeouts?.idleMs ?? DEFAULT_TIMEOUTS.downloadIdleMs,
+    totalMs: req.timeouts?.totalMs ?? DEFAULT_TIMEOUTS.downloadTotalMs
+  };
+  const part2 = `${req.dest}.part`;
+  const expected = req.sha256.toLowerCase();
+  return new Promise((resolve15, reject) => {
+    let settled = false;
+    let current = null;
+    let sink = null;
+    const totalTimer = setTimeout(() => fail7(new InstallError("timeout", `Download of ${req.url} took longer than ${Math.round(t.totalMs / 1e3)} s`)), t.totalMs);
+    const unCancel = req.cancel ? req.cancel.onCancel(() => fail7(new InstallError("cancelled", "Cancelled during the download"))) : () => void 0;
+    const cleanup = async () => {
+      clearTimeout(totalTimer);
+      unCancel();
+      if (sink) {
+        const s = sink;
+        sink = null;
+        await new Promise((r) => {
+          if (s.destroyed || s.writableFinished) return r();
+          s.once("close", () => r());
+          s.destroy();
+        });
+      }
+      try {
+        await fsx.unlink(part2);
+      } catch {
+      }
+    };
+    function fail7(e) {
+      if (settled) return;
+      settled = true;
+      try {
+        current?.destroy(e);
+      } catch {
+      }
+      void cleanup().then(() => reject(e));
+    }
+    const get2 = (url3, redirects) => {
+      let parsed;
+      try {
+        parsed = new URL(url3);
+      } catch {
+        fail7(new InstallError("download_failed", `Not a URL: ${url3}`));
+        return;
+      }
+      if (parsed.protocol !== "https:") {
+        fail7(new InstallError("download_failed", `Refused a download over ${parsed.protocol.replace(":", "")}: ${url3} (https only)`));
+        return;
+      }
+      let connectTimer = null;
+      let idleTimer = null;
+      const clearTimers = () => {
+        if (connectTimer) clearTimeout(connectTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        connectTimer = idleTimer = null;
+      };
+      const armIdle = (r5) => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => r5.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1e3)} s`)), t.idleMs);
+      };
+      const r = request3(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
+        clearTimers();
+        const status = res.statusCode ?? 0;
+        if (REDIRECTS.has(status)) {
+          res.resume();
+          const loc = res.headers.location;
+          if (!loc) return fail7(new InstallError("download_failed", `HTTP ${status} without a Location from ${parsed.host}`));
+          if (redirects >= MAX_REDIRECTS) return fail7(new InstallError("download_failed", `More than ${MAX_REDIRECTS} redirects from ${req.url}`));
+          return get2(new URL(loc, parsed).toString(), redirects + 1);
+        }
+        if (status !== 200) {
+          res.resume();
+          return fail7(new InstallError("download_failed", `HTTP ${status} from ${parsed.host} for ${req.url}`));
+        }
+        const announced = Number(res.headers["content-length"]);
+        const total2 = Number.isFinite(announced) && announced > 0 ? announced : null;
+        if (req.bytes !== void 0 && total2 !== null && total2 !== req.bytes) {
+          res.resume();
+          return fail7(new InstallError("size_mismatch", `${req.url} is ${total2} bytes, the manifest says ${req.bytes}`));
+        }
+        const hash2 = crypto21.createHash("sha256");
+        let done = 0;
+        let lastReport = 0;
+        sink = fsx.createWriteStream(part2);
+        sink.on("error", (e) => fail7(new InstallError("download_failed", `Cannot write ${part2}: ${e.message}`)));
+        armIdle(r);
+        res.on("data", (chunk2) => {
+          if (settled) return;
+          armIdle(r);
+          hash2.update(chunk2);
+          done += chunk2.length;
+          if (sink && !sink.write(chunk2)) {
+            res.pause();
+            sink.once("drain", () => res.resume());
+          }
+          const now = Date.now();
+          if (req.onProgress && now - lastReport >= 250) {
+            lastReport = now;
+            req.onProgress(done, total2 ?? req.bytes ?? null);
+          }
+        });
+        res.on("error", (e) => fail7(new InstallError("download_failed", `Download of ${req.url} broke off: ${e.message}`)));
+        res.on("end", () => {
+          clearTimers();
+          if (settled) return;
+          const s = sink;
+          if (!s) return;
+          s.end(() => {
+            if (settled) return;
+            const got = hash2.digest("hex");
+            if (total2 !== null && done !== total2) return fail7(new InstallError("download_failed", `${req.url} ended after ${done} of ${total2} bytes`));
+            if (got !== expected) return fail7(new InstallError("sha_mismatch", `sha256 of ${req.url} is ${got}, the manifest says ${expected}: the file was deleted`));
+            sink = null;
+            fsx.rename(part2, req.dest).then(
+              () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(totalTimer);
+                unCancel();
+                req.onProgress?.(done, done);
+                resolve15({ bytes: done, sha256: got, url: url3 });
+              },
+              (e) => fail7(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
+            );
+          });
+        });
+      });
+      current = r;
+      connectTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No answer from ${parsed.host} in ${Math.round(t.connectMs / 1e3)} s`)), t.connectMs);
+      r.on("error", (e) => {
+        clearTimers();
+        fail7(e instanceof InstallError ? e : new InstallError("download_failed", `Download of ${url3} failed: ${e.message}`));
+      });
+      r.end();
+    };
+    get2(req.url, 0);
+  });
+}
+function parseNvidiaSmi(text, withComputeCap = true) {
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(",").map((s) => s.trim());
+    const uuid3 = parts.length > 1 && GPU_UUID.test(parts[parts.length - 1]) ? parts.pop() : void 0;
+    const tail = withComputeCap ? 3 : 2;
+    if (parts.length < tail + 1) continue;
+    const fields = parts.slice(-tail);
+    const name = parts.slice(0, parts.length - tail).join(", ");
+    const mem = Number(fields[0]);
+    const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
+    const driver = fields[tail - 1];
+    const gpu = { name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null };
+    if (uuid3) gpu.uuid = uuid3;
+    out.push(gpu);
+  }
+  return out;
+}
+async function probeGpus(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  const smi = firstExisting(deps, nvidiaSmiCandidates(deps));
+  if (!smi) return { nvidia_smi: null, gpus: [] };
+  const env = baseEnv(deps, null);
+  try {
+    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
+    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version,uuid", "--format=csv,noheader,nounits"], { env, timeoutMs });
+    if (r219.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r219.stdout.join("\n"), false) };
+    return { nvidia_smi: smi, gpus: [], error: (r219.stderr.concat(r219.stdout).join(" ") || `exit ${r219.code}`).slice(0, 300) };
+  } catch (e) {
+    return { nvidia_smi: smi, gpus: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+function parseDfAvailableBytes2(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%/.exec(lines[i]);
+    if (m) return parseInt(m[3], 10) * 1024;
+  }
+  return null;
+}
+async function freeBytes(dir, deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  try {
+    if (deps.platform === "win32") {
+      const m = /^([A-Za-z]):[\\/]/.exec(dir);
+      const ps = systemTool(deps, "powershell");
+      if (!m || !ps) return null;
+      const r5 = await runProgram(deps, ps, ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${m[1].toUpperCase()}).Free`], { env: baseEnv(deps, null), timeoutMs });
+      const text = r5.stdout.join("").trim();
+      return r5.code === 0 && /^\d+$/.test(text) ? Number(text) : null;
+    }
+    const df = systemTool(deps, "df");
+    if (!df) return null;
+    let probe = dir;
+    while (probe && !deps.fs.existsSync(probe) && path64.posix.dirname(probe) !== probe) probe = path64.posix.dirname(probe);
+    const r = await runProgram(deps, df, ["-Pk", probe], { env: baseEnv(deps, null), timeoutMs });
+    return r.code === 0 ? parseDfAvailableBytes2(r.stdout.join("\n")) : null;
+  } catch {
+    return null;
+  }
+}
+async function longPathsEnabled(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
+  if (deps.platform !== "win32") return true;
+  const reg = systemTool(deps, "reg");
+  if (!reg) return null;
+  try {
+    const r = await runProgram(deps, reg, ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "/v", "LongPathsEnabled"], { env: baseEnv(deps, null), timeoutMs });
+    const m = /LongPathsEnabled\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(r.stdout.join("\n"));
+    if (m) return parseInt(m[1], 16) === 1;
+    return r.code === 1 ? false : null;
+  } catch {
+    return null;
+  }
+}
+function longPathNeed(layout, lockSpec) {
+  const venvDepth = layout.sitePackages.length + 1;
+  const cacheDepth = layout.cacheDir.length + UV_CACHE_ARCHIVE_PREFIX_CHARS;
+  const deepest = Math.max(venvDepth, cacheDepth) + lockSpec.deepest_path_chars;
+  return { deepest, needed: deepest > WIN_MAX_PATH_CHARS };
+}
+function driverMajor(driver) {
+  if (!driver) return null;
+  const m = /^(\d+)/.exec(driver);
+  return m ? Number(m[1]) : null;
+}
+function compareDriver(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+function rankGpus(gpus) {
+  return gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
+}
+async function helperGpu(planned, deps = defaultDeps()) {
+  const ranked = rankGpus((await probeGpus(deps)).gpus).filter((g) => g.uuid);
+  if (planned?.uuid && ranked.some((g) => g.uuid === planned.uuid)) return planned.uuid;
+  return (planned ? ranked.find((g) => g.name === planned.name) : void 0)?.uuid ?? ranked[0]?.uuid ?? null;
+}
+function chooseBuild(input2) {
+  const reason = unsupportedReason(input2.platform, input2.arch);
+  const key = platformKey(input2.platform, input2.arch);
+  if (reason || !key) return { supported: false, reason: reason ?? "unsupported platform", platform_key: null, device: "cpu", backend: "cpu", lock: null, gpu: null, notes: [] };
+  if (key === "mac-arm64") return { supported: true, platform_key: key, device: "mps", backend: "mps", lock: lockFor(key, "mps"), gpu: null, notes: [] };
+  const notes = [];
+  const cpu = (note, gpu2) => {
+    notes.push(note);
+    return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu: gpu2, notes };
+  };
+  const gpu = rankGpus(input2.gpus)[0] ?? null;
+  if (input2.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
+  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
+  const major = driverMajor(gpu.driver);
+  if (major === null || major < CUDA12_MIN_DRIVER_MAJOR) {
+    return cpu(
+      `NVIDIA driver ${gpu.driver ?? "unknown"} on ${gpu.name} is older than ${CUDA12_MIN_DRIVER_MAJOR}, which PyTorch's CUDA 12 builds need: the CPU build. Update the NVIDIA driver and install again to use the GPU.`,
+      gpu
+    );
+  }
+  const cc = gpu.compute_capability === null ? null : Number(gpu.compute_capability);
+  let backend;
+  if (cc === null) {
+    backend = "cu126";
+    notes.push(`nvidia-smi does not report ${gpu.name}'s compute capability: the CUDA 12.6 build, which has the widest range of GPUs.`);
+  } else if (cc >= CUDA_BUILDS.cu128.min_compute_capability) {
+    backend = "cu128";
+    if (cc > CUDA_BUILDS.cu128.max_compute_capability) notes.push(`${gpu.name} (compute capability ${gpu.compute_capability}) is newer than the build's kernels: the self-test will tell whether it runs.`);
+  } else if (cc >= CUDA_BUILDS.cu126.min_compute_capability) {
+    backend = "cu126";
+    notes.push(
+      `${gpu.name} has compute capability ${gpu.compute_capability}; PyTorch's CUDA 12.8 build starts at 7.5, so this installs the CUDA 12.6 build of the same torch 2.11.0, which still has kernels for it.`
+    );
+  } else {
+    return cpu(`${gpu.name} has compute capability ${gpu.compute_capability}, older than any PyTorch CUDA build supports (5.0): the CPU build.`, gpu);
+  }
+  const ga = CUDA_BUILDS[backend].toolkit_driver[input2.platform === "win32" ? "win32" : "linux"];
+  if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
+    notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
+  }
+  if (input2.gpus.length > 1) notes.push(`${input2.gpus.length} NVIDIA GPUs; chose ${gpu.name}, and segmentation runs on it.`);
+  return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
+}
+async function readState2(file2, fsx = nodeFs) {
+  try {
+    const j = JSON.parse((await fsx.readFile(file2)).toString("utf8"));
+    return j && j.schema === 1 ? j : null;
+  } catch {
+    return null;
+  }
+}
+async function writeState(file2, state, fsx) {
+  const tmp = `${file2}.tmp`;
+  await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
+  await renameRetry(fsx, tmp, file2, 8, 50);
+}
+function baseEnv(deps, layout) {
+  const env = {};
+  const names = deps.platform === "win32" ? PASS_WIN.concat(PASS_NET) : PASS_POSIX.concat(PASS_NET);
+  for (const n of names) {
+    const v = envGet(deps.env, n, deps.platform);
+    if (v !== void 0 && v !== "") env[n] = v;
+  }
+  if (deps.platform === "win32") {
+    const sr = systemRoot(deps);
+    env.SystemRoot = sr;
+    env.PATH = [path64.win32.join(sr, "System32"), sr, path64.win32.join(sr, "System32", "Wbem")].join(";");
+  } else {
+    env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  }
+  env.NO_COLOR = "1";
+  if (layout) {
+    const p = pathApi(deps.platform);
+    if (deps.platform === "win32") {
+      env.TEMP = layout.tmp;
+      env.TMP = layout.tmp;
+    } else {
+      env.TMPDIR = layout.tmp;
+      env.HOME = p.join(layout.tmp, "home");
+      env.XDG_CACHE_HOME = p.join(layout.tmp, "xdg", "cache");
+      env.XDG_DATA_HOME = p.join(layout.tmp, "xdg", "data");
+      env.XDG_CONFIG_HOME = p.join(layout.tmp, "xdg", "config");
+      env.XDG_STATE_HOME = p.join(layout.tmp, "xdg", "state");
+      env.XDG_BIN_HOME = layout.binDir;
+    }
+  }
+  return env;
+}
+function uvEnv(deps, layout) {
+  const p = pathApi(deps.platform);
+  const env = baseEnv(deps, layout);
+  env.UV_CACHE_DIR = layout.cacheDir;
+  env.UV_PYTHON_INSTALL_DIR = layout.pyDir;
+  env.UV_PYTHON_BIN_DIR = layout.binDir;
+  env.UV_TOOL_DIR = p.join(layout.tmp, "uv-tools");
+  env.UV_TOOL_BIN_DIR = layout.binDir;
+  env.UV_CREDENTIALS_DIR = p.join(layout.tmp, "uv-credentials");
+  env.UV_NO_CONFIG = "1";
+  env.UV_PYTHON_PREFERENCE = "only-managed";
+  env.UV_PYTHON_DOWNLOADS = "manual";
+  env.UV_NO_MODIFY_PATH = "1";
+  env.UV_PYTHON_INSTALL_BIN = "0";
+  env.UV_PYTHON_INSTALL_REGISTRY = "0";
+  env.UV_NO_ENV_FILE = "1";
+  if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
+  return env;
+}
+function helperRunEnv(deps, layout, online, login = false, gpuUuid = null) {
+  const env = { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
+  const own2 = envGet(deps.env, "CUDA_VISIBLE_DEVICES", deps.platform);
+  if (own2) {
+    env.CUDA_VISIBLE_DEVICES = own2;
+    const order = envGet(deps.env, "CUDA_DEVICE_ORDER", deps.platform);
+    if (order) env.CUDA_DEVICE_ORDER = order;
+  } else Object.assign(env, gpuPinEnv(gpuUuid, {}, deps.platform));
+  if (online && login) env.HF_TOKEN_PATH = hfTokenPath(deps);
+  return env;
+}
+function hfTokenPath(deps) {
+  const p = pathApi(deps.platform);
+  const own2 = envGet(deps.env, "HF_TOKEN_PATH", deps.platform);
+  if (own2) return own2;
+  const home = envGet(deps.env, "HF_HOME", deps.platform);
+  return p.join(home || p.join(deps.homedir(), ".cache", "huggingface"), "token");
+}
+async function realHfAccess(deps, layout, helperScript) {
+  if (!helperScript || !deps.fs.existsSync(helperScript) || !deps.fs.existsSync(layout.venvPython)) return { checked: false, logged_in: null, access: null, note: "The runtime is not installed yet, so the Hugging Face login is checked just before SAM 3 is downloaded." };
+  try {
+    const r = await runProgram(deps, layout.venvPython, ["-I", "-u", helperScript, "hf_access"], { env: helperRunEnv(deps, layout, true, true), timeoutMs: 3e4 });
+    const j = lastJson(r.stdout);
+    if (!j || j.ok !== true) return { checked: false, logged_in: null, access: null, note: "The Hugging Face check did not answer." };
+    const b = (v) => typeof v === "boolean" ? v : null;
+    return { checked: true, logged_in: b(j.logged_in), access: b(j.access), ...typeof j.error === "string" ? { note: String(j.message ?? j.error).slice(0, 200) } : {} };
+  } catch (e) {
+    return { checked: false, logged_in: null, access: null, note: `The Hugging Face check failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+  }
+}
+async function sam3Refusal(deps, layout, helperScript, notes) {
+  const hf = await (deps.hfAccess ?? realHfAccess)(deps, layout, helperScript);
+  if (hf.note) notes.push(hf.note);
+  if (hf.checked && hf.logged_in === false) return { code: "hf_login_missing", message: HF_LOGIN_MESSAGE };
+  if (hf.checked && hf.access === false) return { code: "hf_access_missing", message: HF_ACCESS_MESSAGE };
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  if (!revision) return { code: "sam3_revision_unset", message: SAM3_REVISION_MESSAGE };
+  return null;
+}
+function sam3Pin(deps) {
+  const revision = deps.sam3Revision !== void 0 ? deps.sam3Revision : SAM3_REVISION;
+  if (deps.sam3Files !== void 0) return { revision, files: deps.sam3Files };
+  return { revision, files: revision !== null && revision === SAM3_REVISION ? SAM3_FILES : null };
+}
+async function checkSam3(hfHome, fsx, platform, revision, files = null, hash2 = false, repo = SAM3_REPO) {
+  const p = pathApi(platform);
+  const root = p.join(hfHome, "hub", `models--${repo.replace("/", "--")}`, "snapshots");
+  if (revision && files) {
+    const r = await checkFiles(p.join(root, revision), files, fsx, platform, hash2);
+    let bytes = 0;
+    for (const f of files) {
+      try {
+        bytes += (await fsx.stat(p.join(root, revision, f.path))).size;
+      } catch {
+      }
+    }
+    const present2 = files.some((f) => !r.problems.includes(`${f.path} missing`));
+    return { present: present2, ok: r.ok, revision, bytes, problems: r.problems };
+  }
+  let revs = [];
+  if (revision) revs = [revision];
+  else {
+    try {
+      revs = await fsx.readdir(root);
+    } catch {
+      revs = [];
+    }
+  }
+  let best = { present: false, ok: false, revision, bytes: 0, problems: ["config.json missing"] };
+  for (const r of revs) {
+    const dir = p.join(root, r);
+    const problems = [];
+    let bytes = 0;
+    let present2 = false;
+    const size = async (f) => {
+      try {
+        return (await fsx.stat(p.join(dir, f))).size;
+      } catch {
+        return null;
+      }
+    };
+    for (const f of ["config.json", "model.safetensors"]) {
+      const sz = await size(f);
+      if (sz === null || sz === 0) problems.push(`${f} missing`);
+      else {
+        present2 = true;
+        bytes += sz;
+      }
+    }
+    for (const group of SAM3_ONE_OF) {
+      let any2 = false;
+      for (const f of group) if (await size(f) !== null) any2 = true;
+      if (!any2) problems.push(`one of ${group.join(", ")} missing`);
+    }
+    const c = { present: present2, ok: present2 && problems.length === 0, revision: r, bytes, problems };
+    if (c.ok) return c;
+    if (!best.present || c.present) best = c;
+  }
+  return best;
+}
+function sam3Mirror(deps) {
+  return deps.sam3Mirror ?? { repo: SAM3_MIRROR_REPO, revision: SAM3_MIRROR_REVISION };
+}
+async function findSam3(hfHome, deps, hash2 = false) {
+  const pin = sam3Pin(deps);
+  const mirror = sam3Mirror(deps);
+  const sources = [
+    { source: "mirror", repo: mirror.repo, revision: mirror.revision },
+    { source: "meta", repo: SAM3_REPO, revision: pin.revision }
+  ];
+  let partial2 = null;
+  let last = null;
+  for (const s of sources) {
+    last = await checkSam3(hfHome, deps.fs, deps.platform, s.revision, pin.files, hash2, s.repo);
+    if (last.ok) return { ...last, source: s.source, repo: s.repo };
+    if (last.present && !partial2) partial2 = { ...last, source: s.source, repo: s.repo };
+  }
+  return partial2 ?? { ...last, source: null, repo: null };
+}
+function snapshotDir(hfHome, spec, platform) {
+  const p = pathApi(platform);
+  return p.join(hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "snapshots", spec.revision);
+}
+async function hashFile(file2, fsx, kind, size) {
+  const h = crypto21.createHash(kind === "sha256" ? "sha256" : "sha1");
+  if (kind === "git") h.update(`blob ${size}\0`);
+  await new Promise((resolve15, reject) => {
+    const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
+    s.on("data", (c) => h.update(c));
+    s.on("error", reject);
+    s.on("end", () => resolve15());
+  });
+  return h.digest("hex");
+}
+async function checkModel(hfHome, name, fsx, platform, hash2) {
+  const spec = MODELS[name];
+  const r = await checkFiles(snapshotDir(hfHome, spec, platform), spec.files, fsx, platform, hash2);
+  return { model: name, ...r };
+}
+async function checkFiles(dir, files, fsx, platform, hash2) {
+  const problems = [];
+  let present2 = true;
+  for (const f of files) {
+    const file2 = pathApi(platform).join(dir, f.path);
+    let size;
+    try {
+      size = (await fsx.stat(file2)).size;
+    } catch {
+      present2 = false;
+      problems.push(`${f.path} missing`);
+      continue;
+    }
+    if (size !== f.bytes) {
+      problems.push(`${f.path} is ${size} bytes, expected ${f.bytes}`);
+      continue;
+    }
+    if (hash2) {
+      if (f.sha256) {
+        const got = await hashFile(file2, fsx, "sha256", size);
+        if (got !== f.sha256) problems.push(`${f.path} sha256 ${got}, expected ${f.sha256}`);
+      } else if (f.git_oid) {
+        const got = await hashFile(file2, fsx, "git", size);
+        if (got !== f.git_oid) problems.push(`${f.path} git blob ${got}, expected ${f.git_oid}`);
+      }
+    }
+  }
+  return { present: present2, ok: present2 && problems.length === 0, problems };
+}
+async function pinMainRef(layout, spec, deps) {
+  const p = pathApi(deps.platform);
+  const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
+  const main = p.join(refs, "main");
+  let current = null;
+  try {
+    current = (await deps.fs.readFile(main)).toString("utf8").trim();
+  } catch {
+    current = null;
+  }
+  if (current === spec.revision) return;
+  if (current !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
+  await deps.fs.mkdir(refs);
+  await deps.fs.writeFile(main, spec.revision);
+}
+async function removeTree(target, root, deps, counts = { files: 0, dirs: 0, links: 0 }, limiter = new Limiter(WALK_CONCURRENCY)) {
+  if (!isInside3(target, root, deps.platform)) throw new InstallError("root_invalid", `Refused to delete ${target}: it is not inside ${root}`);
+  const fsx = deps.fs;
+  let st;
+  try {
+    st = await limiter.run(() => fsx.lstat(target));
+  } catch (e) {
+    if (e.code === "ENOENT") return counts;
+    throw e;
+  }
+  if (st.isSymbolicLink()) {
+    try {
+      await limiter.run(() => fsx.unlink(target));
+    } catch {
+      await limiter.run(() => fsx.rmdir(target));
+    }
+    counts.links++;
+    return counts;
+  }
+  if (st.isDirectory()) {
+    const names = await limiter.run(() => fsx.readdir(target));
+    await Promise.all(names.map((name) => removeTree(pathApi(deps.platform).join(target, name), root, deps, counts, limiter)));
+    await limiter.run(() => fsx.rmdir(target));
+    counts.dirs++;
+    return counts;
+  }
+  try {
+    await limiter.run(() => fsx.unlink(target));
+  } catch (e) {
+    const code = e.code;
+    if (code !== "EPERM" && code !== "EACCES") throw e;
+    await limiter.run(async () => {
+      await fsx.chmod(target, 438);
+      await fsx.unlink(target);
+    });
+  }
+  counts.files++;
+  return counts;
+}
+function rootProblem(root, deps) {
+  const p = pathApi(deps.platform);
+  if (!root || !p.isAbsolute(root)) return `The segmentation folder must be an absolute path, not "${root}".`;
+  const resolved = p.resolve(root);
+  if (p.parse(resolved).root === resolved) return `The segmentation folder cannot be a drive's top folder (${resolved}).`;
+  if (deps.platform === "win32" && /^\\\\/.test(resolved)) return `The segmentation folder must be on a local drive, not a network share (${resolved}).`;
+  const home = deps.homedir();
+  if (home && (p.resolve(home) === resolved || isInside3(home, resolved, deps.platform))) return `The segmentation folder cannot be the home folder or a folder above it (${resolved}).`;
+  return null;
+}
+async function unknownEntries(root, fsx) {
+  let names;
+  try {
+    names = await fsx.readdir(root);
+  } catch {
+    return [];
+  }
+  const known = new Set(KNOWN_ENTRIES);
+  return names.filter((n) => !known.has(n));
+}
+function lockDirOf(helperScript, opts, platform) {
+  if (opts.lockDir) return opts.lockDir;
+  return helperScript ? pathApi(platform).dirname(helperScript) : null;
+}
+async function planInstall(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const p = pathApi(deps.platform);
+  const notes = [];
+  const base = (choice2) => ({
+    ok: false,
+    root,
+    supported: choice2?.supported ?? false,
+    platform_key: choice2?.platform_key ?? null,
+    device: choice2?.device ?? "cpu",
+    backend: choice2?.backend ?? "cpu",
+    lock: null,
+    models: [],
+    gpu: choice2?.gpu ?? null,
+    gpus: [],
+    sizes: null,
+    free_bytes: null,
+    required_free_bytes: null,
+    long_paths: null,
+    notes,
+    summary: ""
+  });
+  const refuse4 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
+  const unsupported = unsupportedReason(deps.platform, deps.arch);
+  if (unsupported) return refuse4(base(null), "unsupported_platform", unsupported);
+  const rp = rootProblem(root, deps);
+  if (rp) return refuse4(base(null), "root_invalid", rp);
+  const probe = await probeGpus(deps, t.probeMs);
+  if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
+  const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
+  notes.push(...choice.notes);
+  const plan2 = base(choice);
+  plan2.gpus = probe.gpus;
+  if (!choice.lock) return refuse4(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
+  const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
+  const bad4 = models.filter((m) => m !== "sam3" && !MODEL_NAMES.includes(m));
+  if (bad4.length) return refuse4(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}, sam3.`);
+  const wantsSam3 = models.includes("sam3");
+  if (wantsSam3 && !models.some((m) => m !== "sam3")) {
+    models.unshift(DEFAULT_MODEL[choice.device]);
+    notes.push(`SAM 2.1 ${DEFAULT_MODEL[choice.device]} is installed with SAM 3: it is the fallback for machines and jobs SAM 3 cannot run, and the install's self-test runs on it.`);
+  }
+  plan2.models = models;
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  if (wantsSam3) {
+    plan2.sam3 = { license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url }, page: SAM3_PAGE_URL, bytes: SAM3_BYTES, steps: SAM3_PANEL_STEPS };
+    const alreadyHere = (await findSam3(layout.hfHome, deps)).ok;
+    if (!alreadyHere && choice.device !== "cuda") return refuse4(plan2, "sam3_device_unsupported", choice.device === "mps" ? SAM3_APPLE_MESSAGE : SAM3_NO_GPU_MESSAGE);
+  }
+  const lockDir = lockDirOf(helperScript, opts, deps.platform);
+  const lockPath = lockDir ? opts.lockDir ? path64.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
+  plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
+  plan2.sizes = estimateSizes(choice.lock, models);
+  plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
+  if (deps.platform === "win32") {
+    const need = longPathNeed(layout, choice.lock);
+    const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
+    plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
+    if (need.needed && enabled !== true) {
+      return refuse4(
+        plan2,
+        "long_paths",
+        `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
+      );
+    }
+    const venvDrive = /^([A-Za-z]):/.exec(layout.venv)?.[1]?.toUpperCase();
+    const cacheDrive = /^([A-Za-z]):/.exec(layout.cacheDir)?.[1]?.toUpperCase();
+    if (venvDrive && cacheDrive && venvDrive !== cacheDrive) notes.push(`The uv cache (${layout.cacheDir}) is on another drive than the venv: uv copies instead of hardlinking, so the packages take their space twice.`);
+  }
+  plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
+  if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
+  else if (plan2.free_bytes < plan2.required_free_bytes) {
+    return refuse4(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
+  }
+  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse4(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
+  const unknown2 = await unknownEntries(root, deps.fs);
+  if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
+    return refuse4(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
+  }
+  if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
+    return refuse4(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
+  }
+  const s = plan2.sizes;
+  const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
+  plan2.ok = true;
+  const sam2 = models.filter((m) => m !== "sam3");
+  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${sam2.join(", ")} weights${wantsSam3 ? ` and SAM 3 (about ${gb2(SAM3_BYTES)})` : ""}) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.` + (wantsSam3 ? ` SAM 3 is Meta's, under the ${SAM3_LICENSE.name} (${SAM3_LICENSE.url}), not Apache-2.0 like SAM 2.1: use and distribution are allowed under its own terms, with trade-control restrictions. Its weights come from a public, unmodified copy of Meta's files (${sam3Mirror(deps).repo} on Hugging Face), and from ${SAM3_REPO} only if that copy is gone.` : "");
+  return plan2;
+}
+function rootKey(root, platform) {
+  const r = pathApi(platform).resolve(root);
+  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
+}
+function runningInstall(root, platform = process.platform) {
+  const j = jobs.get(rootKey(root, platform));
+  return j ? j.progress() : null;
+}
+function startInstall(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const key = rootKey(root, deps.platform);
+  const existing = jobs.get(key);
+  if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
+  const id = `seg-install-${deps.now().toString(36)}-${crypto21.randomBytes(3).toString("hex")}`;
+  const cancel = new CancelSignal();
+  const startedMs = deps.now();
+  const progress = {
+    id,
+    root,
+    state: "running",
+    step: "preflight",
+    step_index: 1,
+    steps_total: STEPS.length,
+    percent: 0,
+    message: "Checking this machine",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs)
+  };
+  const report2 = (patch) => {
+    Object.assign(progress, patch, { updated_at: iso(deps.now()) });
+    try {
+      opts.onProgress?.({ ...progress });
+    } catch {
+    }
+  };
+  const job = {
+    id,
+    root,
+    promise: Promise.resolve(null),
+    progress: () => ({ ...progress }),
+    cancel: () => cancel.cancel(),
+    killNow: () => {
+      for (const child of Array.from(cancel.children)) {
+        if (child.pid !== void 0) killTreeSync(child.pid, deps);
+      }
+      cancel.cancel();
+    }
+  };
+  jobs.set(key, job);
+  const failed = (e) => ({
+    ok: false,
+    root,
+    status: "partial",
+    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
+    notes: [],
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log
+  });
+  job.promise = runInstall(root, helperScript, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
+    report2({
+      state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
+      percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
+      message: outcome.ok ? outcome.stopped_after ? `Stopped after ${outcome.stopped_after}` : "Installed" : outcome.error?.message ?? "Failed",
+      error: outcome.error ? { code: outcome.error.code, message: outcome.error.message } : void 0
+    });
+    return outcome;
+  });
+  return job;
+}
+function killInstallsSync() {
+  let n = 0;
+  for (const job of Array.from(jobs.values())) {
+    if (job.progress().state !== "running") continue;
+    job.killNow();
+    n++;
+  }
+  return n;
+}
+async function cancelInstall(root, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const job = jobs.get(rootKey(root, platform));
+  if (!job || job.progress().state !== "running") return { cancelled: false, progress: job ? job.progress() : null };
+  job.cancel();
+  await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
+  return { cancelled: true, progress: job.progress() };
+}
+function stepBase(step3) {
+  let s = 0;
+  for (const n of STEPS) {
+    if (n === step3) break;
+    s += STEP_WEIGHT[n];
+  }
+  return s;
+}
+function stepProgress(ctx, step3, fraction, message) {
+  const f = Math.min(1, Math.max(0, fraction));
+  const patch = { step: step3, step_index: STEPS.indexOf(step3) + 1, percent: Math.round((stepBase(step3) + STEP_WEIGHT[step3] * f) * 10) / 10 };
+  if (message) patch.message = message;
+  if (step3 !== "weights") patch.download_percent = void 0;
+  ctx.report(patch);
+}
+async function saveState2(ctx) {
+  ctx.state.updated_at = iso(ctx.deps.now());
+  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
+}
+function exitError(step3, code, r) {
+  const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
+  return new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
+}
+async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine, returnOnExit = false) {
+  ctx.log(`$ ${[file2, ...args].map((a) => /\s/.test(a) ? `"${a}"` : a).join(" ")}
+`);
+  ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}
+`);
+  const r = await runProgram(ctx.deps, file2, args, {
+    env,
+    cwd: ctx.layout.root,
+    timeoutMs,
+    cancel: ctx.cancel,
+    onLine: (line, stream) => {
+      ctx.log(`  ${stream === "stderr" ? "!" : ">"} ${line}
+`);
+      onLine?.(line, stream);
+    }
+  }, ctx.t.killGraceMs);
+  ctx.log(`  exit ${r.code}${r.signal ? ` (${r.signal})` : ""}${r.timedOut ? " (timed out)" : ""}${r.cancelled ? " (cancelled)" : ""}
+`);
+  if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step3}`, step3);
+  if (r.timedOut) throw new InstallError("timeout", `${step3} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`, step3);
+  if (r.code !== 0 && !returnOnExit) throw exitError(step3, code, r);
+  return r;
+}
+async function renameRetry(fsx, from, to, tries = 5, delayMs = 400) {
+  for (let i = 1; ; i++) {
+    try {
+      await fsx.rename(from, to);
+      return;
+    } catch (e) {
+      const code = e.code;
+      if (i >= tries || code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
+      await new Promise((r) => setTimeout(r, delayMs * i));
+    }
+  }
+}
+async function lexists(fsx, p) {
+  try {
+    await fsx.lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function lastJson(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i].trim();
+    if (!l.startsWith("{")) continue;
+    try {
+      const j = JSON.parse(l);
+      if (j && typeof j === "object" && "ok" in j) return j;
+    } catch {
+    }
+  }
+  return null;
+}
+async function cleanStart(ctx) {
+  const removed = [];
+  for (const name of INSTALL_ENTRIES) {
+    const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
+    if (!await lexists(ctx.deps.fs, target)) continue;
+    await removeTree(target, ctx.layout.root, ctx.deps);
+    removed.push(name);
+  }
+  return removed;
+}
+async function stepUv(ctx, platform) {
+  const { deps, layout } = ctx;
+  const p = pathApi(deps.platform);
+  const asset = UV_ASSETS[platform];
+  const dlDir = p.join(layout.tmp, "downloads");
+  await deps.fs.mkdir(dlDir);
+  const archive = p.join(dlDir, p.basename(new URL(asset.url).pathname));
+  stepProgress(ctx, "uv", 0, `Downloading uv ${UV_VERSION} (${(asset.bytes / 1e6).toFixed(0)} MB)`);
+  ctx.log(`download ${asset.url} -> ${archive} (sha256 ${asset.sha256})
+`);
+  const res = await deps.download({
+    url: asset.url,
+    dest: archive,
+    sha256: asset.sha256,
+    bytes: asset.bytes,
+    cancel: ctx.cancel,
+    timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: ctx.t.downloadTotalMs },
+    onProgress: (done, total2) => stepProgress(ctx, "uv", total2 ? 0.7 * done / total2 : 0)
+  });
+  ctx.log(`  ${res.bytes} bytes from ${res.url}, sha256 ok
+`);
+  const tar = systemTool(deps, "tar");
+  if (!tar) throw new InstallError("extract_failed", "No system tar (Windows: %SystemRoot%\\System32\\tar.exe; macOS and Linux: /usr/bin/tar).", "uv");
+  const partial2 = p.join(layout.root, "uv.partial");
+  if (deps.fs.existsSync(partial2)) await removeTree(partial2, layout.root, deps);
+  await deps.fs.mkdir(partial2);
+  const args = asset.archive === "zip" ? ["-x", "-f", archive, "-C", partial2] : ["-x", "-z", "-f", archive, "-C", partial2, "--strip-components", String(asset.strip)];
+  await runStep(ctx, "uv", "extract_failed", tar, args, baseEnv(deps, layout), ctx.t.extractMs);
+  const exe = p.join(partial2, asset.exe);
+  if (!deps.fs.existsSync(exe)) throw new InstallError("extract_failed", `uv's archive did not hold ${asset.exe}`, "uv");
+  if (deps.platform !== "win32") await deps.fs.chmod(exe, 493);
+  await renameRetry(deps.fs, partial2, layout.uvDir);
+  await deps.fs.unlink(archive).catch(() => void 0);
+  const v = await runStep(ctx, "uv", "uv_failed", layout.uvExe, ["--version"], uvEnv(deps, layout), ctx.t.uvMs);
+  const line = v.stdout.join(" ").trim();
+  if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
+}
+async function stepPackages(ctx, lockSpec, lockPath) {
+  const { deps, layout } = ctx;
+  const args = [
+    "pip",
+    "install",
+    "--python",
+    layout.venvPython,
+    "--require-hashes",
+    "--no-build",
+    "--strict",
+    "-r",
+    lockPath,
+    "--index-url",
+    lockSpec.index_url,
+    ...lockSpec.extra_index_urls.flatMap((u) => ["--extra-index-url", u]),
+    "--index-strategy",
+    lockSpec.index_strategy
+  ];
+  let announced = 0;
+  let downloaded = 0;
+  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb2(lockSpec.download_bytes)} to download)`);
+  await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
+    const l = line.trim();
+    if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
+    else if (/^Downloading \S+/.test(l)) {
+      announced++;
+      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
+    } else if (/^Downloaded \S+/.test(l)) {
+      downloaded++;
+      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
+    } else if (/^Prepared \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.9, l);
+    else if (/^Installed \d+ packages?/.test(l)) stepProgress(ctx, "packages", 1, l);
+  });
+}
+async function discardWeights(ctx, spec) {
+  const { deps, layout } = ctx;
+  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
+  if (!isInside3(dir, layout.root, deps.platform)) {
+    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
+`);
+    return;
+  }
+  try {
+    await removeTree(dir, layout.root, deps);
+    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
+`);
+  } catch (e) {
+    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
+`);
+  }
+}
+async function fetchSam3(ctx, helperScript, source, revision, before, total2) {
+  const { deps, layout } = ctx;
+  const env = helperRunEnv(deps, layout, true, source === "meta");
+  const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", "sam3", "--source", source, "--revision", revision], env, ctx.t.fetchMs, (line, stream) => {
+    if (stream !== "stdout" || !line.startsWith("{")) return;
+    try {
+      const j = JSON.parse(line);
+      if (j.event !== "progress" || typeof j.done !== "number" || j.unit !== void 0 && j.unit !== "B") return;
+      const of = j.unit === "B" ? SAM3_BYTES : j.total;
+      if (typeof of !== "number" || of <= 0) return;
+      const fraction = Math.min(1, j.done / of);
+      ctx.report({ download_percent: Math.floor(fraction * 100) });
+      stepProgress(ctx, "weights", (before + SAM3_BYTES * fraction) / total2);
+    } catch {
+    }
+  }, true);
+  const answer = lastJson(r.stdout);
+  if (r.code !== 0 && !(answer && answer.ok === false && typeof answer.error === "string")) throw exitError("weights", "fetch_failed", r);
+  return answer;
+}
+async function stepSam3Weights(ctx, helperScript, before, total2) {
+  const { deps, layout } = ctx;
+  const { revision: metaRevision, files } = sam3Pin(deps);
+  let check2 = await findSam3(layout.hfHome, deps, true);
+  if (check2.ok) {
+    ctx.log(`weights sam3: already in ${layout.hfHome} from ${check2.repo} at ${check2.revision}${files ? ", sizes and hashes ok" : ""}
+`);
+  } else {
+    const mirror = sam3Mirror(deps);
+    let source = "mirror";
+    let repo2 = mirror.repo;
+    let revision2 = mirror.revision;
+    stepProgress(ctx, "weights", before / total2, `Downloading SAM 3 (about ${(SAM3_BYTES / 1e6).toFixed(0)} MB)`);
+    ctx.log(`weights sam3: from the public copy ${repo2} at ${revision2}, without a login
+`);
+    let final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
+    if (final && final.ok === false && final.error === "mirror_gone") {
+      ctx.log(`weights sam3: the public copy is gone (${String(final.message ?? "")}); trying ${SAM3_REPO}
+`);
+      const why = await sam3Refusal(deps, layout, helperScript, ctx.notes);
+      if (why || !metaRevision) throw new InstallError(why?.code ?? "sam3_revision_unset", `The public copy of SAM 3 (${mirror.repo}) is gone. ${why?.message ?? SAM3_REVISION_MESSAGE}`, "weights");
+      source = "meta";
+      repo2 = SAM3_REPO;
+      revision2 = metaRevision;
+      final = await fetchSam3(ctx, helperScript, source, revision2, before, total2);
+    }
+    if (final && final.ok === false) {
+      const code = String(final.error ?? "");
+      if (code === "hf_login_missing" || code === "hf_access_missing" || code === "sam3_revision_unset") {
+        throw new InstallError(code, code === "hf_login_missing" ? HF_LOGIN_MESSAGE : code === "hf_access_missing" ? HF_ACCESS_MESSAGE : SAM3_REVISION_MESSAGE, "weights");
+      }
+      throw new InstallError("fetch_failed", `The download of SAM 3 from ${repo2} failed: ${code} ${String(final.message ?? "")}`.trim(), "weights");
+    }
+    const problems = Array.isArray(final?.problems) ? final.problems.map(String) : [];
+    const hubUnasked = !!final && final.verified === null && problems.length === 0;
+    if (hubUnasked && files) {
+      ctx.log(`weights sam3: Hugging Face could not be asked for its sizes and hashes (${String(final.hub_error ?? "no reason given")}); checking against the manifest's instead
+`);
+    } else if (!final || final.verified !== true || problems.length > 0) {
+      await discardWeights(ctx, { repo: repo2 });
+      const why = hubUnasked ? `Hugging Face could not be asked (${String(final.hub_error ?? "no reason given")}) and this build pins no hashes to check against` : problems.join("; ") || "no verification came back";
+      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} could not be checked against Hugging Face's sizes and hashes: ${why}`, "weights");
+    }
+    const got = await checkSam3(layout.hfHome, deps.fs, deps.platform, revision2, files, true, repo2);
+    if (!got.ok) {
+      await discardWeights(ctx, { repo: repo2 });
+      throw new InstallError("weights_mismatch", `SAM 3 from ${repo2} at ${revision2} ${files ? "does not match the manifest" : "is not complete"} in ${layout.hfHome}: ${got.problems.join("; ")}`, "weights");
+    }
+    check2 = { ...got, source, repo: repo2 };
+  }
+  const repo = check2.repo;
+  const revision = check2.revision;
+  await pinMainRef(layout, { repo, revision }, deps);
+  ctx.state.sam3 = { repo, revision, source: check2.source, bytes: check2.bytes, verified_at: iso(deps.now()), ...ctx.state.sam3?.selftest ? { selftest: ctx.state.sam3.selftest } : {} };
+  await saveState2(ctx);
+  stepProgress(ctx, "weights", (before + SAM3_BYTES) / total2, "SAM 3 checked");
+}
+async function stepWeights(ctx, helperScript, models) {
+  const { deps, layout } = ctx;
+  const bytesOf = (m) => m === "sam3" ? SAM3_BYTES : MODELS[m].bytes;
+  const total2 = models.reduce((s, m) => s + bytesOf(m), 0);
+  let before = 0;
+  for (const m of models) {
+    if (m === "sam3") {
+      await stepSam3Weights(ctx, helperScript, before, total2);
+      before += SAM3_BYTES;
+      continue;
+    }
+    const spec = MODELS[m];
+    const existing = await deps.checkModel(layout.hfHome, m, true);
+    if (!existing.ok) {
+      stepProgress(ctx, "weights", before / total2, `Downloading SAM 2.1 ${m} (${(spec.bytes / 1e6).toFixed(0)} MB)`);
+      const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", m, "--revision", spec.revision], helperRunEnv(deps, layout, true), ctx.t.fetchMs, (line, stream) => {
+        if (stream !== "stdout" || !line.startsWith("{")) return;
+        try {
+          const j = JSON.parse(line);
+          if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
+            stepProgress(ctx, "weights", (before + spec.bytes * Math.min(j.done, j.total) / j.total) / total2);
+          }
+        } catch {
+        }
+      });
+      const final = lastJson(r.stdout);
+      if (final && final.ok === false) throw new InstallError("fetch_failed", `fetch ${m}: ${String(final.error ?? "")} ${String(final.message ?? "")}`.trim(), "weights");
+    } else {
+      ctx.log(`weights ${m}: already in ${layout.hfHome} at ${spec.revision}, hashes ok
+`);
+    }
+    const check2 = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
+    if (!check2.ok) {
+      await discardWeights(ctx, spec);
+      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
+    }
+    await pinMainRef(layout, spec, deps);
+    ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
+    await saveState2(ctx);
+    before += spec.bytes;
+    stepProgress(ctx, "weights", before / total2, `SAM 2.1 ${m} checked`);
+  }
+}
+async function stepSelftest(ctx, helperScript, model2, device) {
+  const { deps, layout } = ctx;
+  stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model2} on ${device} (a cold start can take a minute)`);
+  let r;
+  try {
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
+  } catch (e) {
+    if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
+      e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
+    }
+    throw e;
+  }
+  const j = lastJson(r.stdout);
+  const res = {
+    ok: j?.ok === true,
+    iou: typeof j?.iou === "number" ? j.iou : null,
+    model: typeof j?.model === "string" ? j.model : null,
+    device: typeof j?.device === "string" ? j.device : null,
+    dtype: typeof j?.dtype === "string" ? j.dtype : null,
+    seconds: typeof j?.seconds === "number" ? j.seconds : null,
+    at: iso(deps.now())
+  };
+  if (!res.ok || res.iou === null || res.iou < 0.9) throw new InstallError("selftest_failed", `Self-test failed: ${j ? JSON.stringify(j).slice(0, 400) : "no result line"}`, "selftest");
+  if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
+  stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
+  return res;
+}
+async function stepSam3Selftest(ctx, helperScript, device) {
+  const { deps, layout } = ctx;
+  if (!ctx.state.sam3) return;
+  stepProgress(ctx, "selftest", 0.5, `Self-test: SAM 3 on ${device}`);
+  let message = null;
+  let ok = false;
+  let iou = null;
+  try {
+    const gpu = device === "cuda" ? await helperGpu(ctx.state.gpu ?? null, deps) : null;
+    const r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", "sam3", "--device", device], helperRunEnv(deps, layout, false, false, gpu), ctx.t.selftestMs);
+    const j = lastJson(r.stdout);
+    ok = j?.ok === true;
+    iou = typeof j?.iou === "number" ? j.iou : null;
+    if (!ok) message = j ? JSON.stringify(j).slice(0, 300) : "no result line";
+  } catch (e) {
+    if (e instanceof InstallError && e.code === "cancelled" || ctx.cancel.cancelled) throw e;
+    message = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+  }
+  ctx.state.sam3.selftest = { ok, iou, message, at: iso(deps.now()) };
+  if (!ok) ctx.notes.push(`SAM 3 was downloaded but its self-test failed (${message}); ae_segment will not pick it on its own until a self-test passes. SAM 2.1 is unaffected.`);
+  await saveState2(ctx);
+}
+async function openLog(deps, layout) {
+  await deps.fs.mkdir(layout.logs);
+  const old = `${layout.log}.1`;
+  if (deps.fs.existsSync(layout.log)) {
+    await deps.fs.unlink(old).catch(() => void 0);
+    await deps.fs.rename(layout.log, old).catch(() => void 0);
+  }
+  await deps.fs.writeFile(layout.log, "");
+  let buffer = "";
+  let chain = Promise.resolve();
+  const flush = () => {
+    if (!buffer) return chain;
+    const text = buffer;
+    buffer = "";
+    chain = chain.then(() => deps.fs.appendFile(layout.log, text)).catch(() => void 0);
+    return chain;
+  };
+  const timer = setInterval(() => void flush(), 1e3);
+  timer.unref?.();
+  return {
+    log: (s) => {
+      buffer += s;
+      if (buffer.length > 64 * 1024) void flush();
+    },
+    flush: async () => {
+      await flush();
+      clearInterval(timer);
+    }
+  };
+}
+function versionsFor(lockSpec) {
+  return {
+    uv: UV_VERSION,
+    python: PYTHON_VERSION,
+    torch: lockSpec.torch,
+    torchvision: lockSpec.torchvision,
+    transformers: PACKAGE_VERSIONS.transformers,
+    accelerate: PACKAGE_VERSIONS.accelerate,
+    huggingface_hub: PACKAGE_VERSIONS["huggingface-hub"],
+    numpy: PACKAGE_VERSIONS.numpy,
+    pillow: PACKAGE_VERSIONS.pillow
+  };
+}
+async function runInstall(root, helperScript, opts, deps, cancel, report2, startedMs) {
+  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  const notes = [];
+  const outcome = (o) => ({
+    root,
+    notes,
+    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
+    log: layout.log,
+    ...o
+  });
+  report2({ step: "preflight", step_index: 1, message: "Checking this machine" });
+  const lateStepsNeeded = !opts.stopAfter || STEPS.indexOf(opts.stopAfter) >= STEPS.indexOf("weights");
+  const plan2 = await planInstall(root, helperScript, { ...opts, deps, requireHelper: lateStepsNeeded });
+  notes.push(...plan2.notes);
+  const lockSpec = plan2.platform_key ? lockFor(plan2.platform_key, plan2.backend) : null;
+  if (plan2.refusal || !plan2.lock || !lockSpec) {
+    const r = plan2.refusal ?? { code: "internal", message: "No plan" };
+    return outcome({ ok: false, status: "partial", error: { code: r.code, step: "preflight", message: r.message } });
+  }
+  if (cancel.cancelled) return outcome({ ok: false, status: "partial", error: { code: "cancelled", step: "preflight", message: "Cancelled before the install started" } });
+  const lockText = (await deps.fs.readFile(plan2.lock.path)).toString("utf8");
+  if (!new RegExp(`^torch==${lockSpec.torch.replace(/[.+]/g, "\\$&")} `, "m").test(lockText)) {
+    return outcome({ ok: false, status: "partial", error: { code: "lock_mismatch", step: "preflight", message: `${plan2.lock.file} does not pin torch ${lockSpec.torch} as the manifest says: regenerate it (scripts/compile-segment-locks.sh).` } });
+  }
+  const lockSha = crypto21.createHash("sha256").update(lockText).digest("hex");
+  const prior = await readState2(layout.state, deps.fs);
+  const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
+  const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan2.lock.file;
+  const missingOf = async (list3) => {
+    const out = [];
+    for (const m of list3) {
+      const ok = m === "sam3" ? (await findSam3(layout.hfHome, deps)).ok : (await deps.checkModel(layout.hfHome, m, false)).ok;
+      if (!ok) out.push(m);
+    }
+    return out;
+  };
+  if (addOnly && prior) {
+    const missing = await missingOf(plan2.models);
+    if (missing.length === 0) {
+      return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? void 0, backend: prior.backend ?? void 0, lock: prior.lock?.file, versions: prior.versions, models: plan2.models, selftest: prior.selftest });
+    }
+  }
+  await deps.fs.mkdir(layout.root);
+  if (!deps.fs.existsSync(layout.marker)) await deps.fs.writeFile(layout.marker, JSON.stringify({ made_by: "chroma-ae-mcp segmentation installer", at: iso(deps.now()) }) + "\n");
+  const { log, flush } = await openLog(deps, layout);
+  log(`chroma-ae-mcp segmentation runtime install ${iso(startedMs)}
+root ${root}
+plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, models: plan2.models, gpu: plan2.gpu, notes: plan2.notes })}
+`);
+  const state = addOnly && prior ? { ...prior, phase: "running", updated_at: iso(deps.now()), error: null } : {
+    schema: 1,
+    status: "partial",
+    phase: "running",
+    started_at: iso(startedMs),
+    updated_at: iso(startedMs),
+    platform: plan2.platform_key,
+    device: plan2.device,
+    backend: plan2.backend,
+    gpu: plan2.gpu,
+    lock: { file: plan2.lock.file, sha256: lockSha },
+    versions: null,
+    models: {},
+    selftest: null,
+    steps: {},
+    error: null,
+    paths: { python: layout.venvPython, uv: layout.uvExe, cache: layout.cacheDir, hf_home: layout.hfHome }
+  };
+  const ctx = { deps, layout, t, cancel, state, log, flushLog: flush, report: report2, notes };
+  let current = "preflight";
+  const begin = async (step3) => {
+    if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
+    current = step3;
+    state.steps[step3] = { state: "running", started_at: iso(deps.now()) };
+    await saveState2(ctx);
+    stepProgress(ctx, step3, 0);
+    log(`
+== ${step3} ${iso(deps.now())}
+`);
+  };
+  const end = async (step3, how = "done") => {
+    const rec = state.steps[step3];
+    if (rec) {
+      rec.state = how;
+      rec.ended_at = iso(deps.now());
+      rec.seconds = Math.round((Date.parse(rec.ended_at) - Date.parse(rec.started_at)) / 100) / 10;
+    }
+    await saveState2(ctx);
+    stepProgress(ctx, step3, 1);
+  };
+  const stopHere = async (step3) => {
+    if (opts.stopAfter !== step3) return null;
+    state.phase = "stopped";
+    await saveState2(ctx);
+    log(`stopped after ${step3} as asked
+`);
+    await flush();
+    return outcome({ ok: true, status: "partial", stopped_after: step3, device: plan2.device, backend: plan2.backend, lock: plan2.lock?.file, versions: state.versions, models: plan2.models });
+  };
+  try {
+    if (addOnly) {
+      if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
+      const missing = await missingOf(plan2.models);
+      await begin("weights");
+      await stepWeights(ctx, helperScript, missing);
+      await end("weights");
+      if (missing.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
+      state.phase = "complete";
+      state.status = "complete";
+      await saveState2(ctx);
+      await flush();
+      return outcome({ ok: true, status: "complete", device: state.device ?? void 0, backend: state.backend ?? void 0, lock: state.lock?.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
+    }
+    const removed = await cleanStart(ctx);
+    if (removed.length) log(`clean start: removed ${removed.join(", ")} (kept cache/ and hf/: both are checked by hash)
+`);
+    await deps.fs.mkdir(layout.tmp);
+    if (deps.platform !== "win32") await deps.fs.mkdir(pathApi(deps.platform).join(layout.tmp, "home"));
+    state.steps.preflight = { state: "done", started_at: iso(startedMs), ended_at: iso(deps.now()) };
+    await saveState2(ctx);
+    stepProgress(ctx, "preflight", 1, plan2.summary);
+    let stop = await stopHere("preflight");
+    if (stop) return stop;
+    await begin("uv");
+    await stepUv(ctx, lockSpec.platform);
+    await end("uv");
+    if (stop = await stopHere("uv")) return stop;
+    await begin("python");
+    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
+    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
+    await end("python");
+    if (stop = await stopHere("python")) return stop;
+    await begin("venv");
+    await runStep(ctx, "venv", "venv_failed", layout.uvExe, ["venv", layout.venv, "--python", PYTHON_VERSION, "--no-project"], uvEnv(deps, layout), t.venvMs);
+    if (!deps.fs.existsSync(layout.venvPython)) throw new InstallError("venv_failed", `uv venv did not make ${layout.venvPython}`, "venv");
+    await end("venv");
+    if (stop = await stopHere("venv")) return stop;
+    await begin("packages");
+    await stepPackages(ctx, lockSpec, plan2.lock.path);
+    state.versions = versionsFor(lockSpec);
+    await end("packages");
+    if (stop = await stopHere("packages")) return stop;
+    if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
+    await begin("weights");
+    await stepWeights(ctx, helperScript, plan2.models);
+    await end("weights");
+    if (stop = await stopHere("weights")) return stop;
+    await begin("selftest");
+    const sam2Models = plan2.models.filter((m) => m !== "sam3");
+    const testModel = sam2Models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : sam2Models[0];
+    state.selftest = await stepSelftest(ctx, helperScript, testModel, plan2.device);
+    if (plan2.models.includes("sam3")) await stepSam3Selftest(ctx, helperScript, plan2.device);
+    await end("selftest");
+    if (stop = await stopHere("selftest")) return stop;
+    await begin("prune");
+    await runStep(ctx, "prune", "uv_failed", layout.uvExe, ["cache", "prune"], uvEnv(deps, layout), t.pruneMs);
+    await removeTree(layout.tmp, layout.root, deps).catch((e) => log(`could not delete tmp: ${e.message}
+`));
+    await end("prune");
+    state.status = "complete";
+    state.phase = "complete";
+    state.completed_at = iso(deps.now());
+    await saveState2(ctx);
+    log(`complete ${state.completed_at}
+`);
+    await flush();
+    return outcome({ ok: true, status: "complete", device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
+  } catch (e) {
+    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current);
+    if (!err.step) err.step = current;
+    const cancelled = err.code === "cancelled" || cancel.cancelled;
+    const rec = state.steps[current];
+    if (rec && rec.state === "running") {
+      rec.state = cancelled ? "cancelled" : "failed";
+      rec.ended_at = iso(deps.now());
+    }
+    state.status = addOnly ? "complete" : "partial";
+    state.phase = addOnly ? "complete" : cancelled ? "cancelled" : "failed";
+    state.error = { code: cancelled ? "cancelled" : err.code, step: err.step, message: err.message };
+    try {
+      await saveState2(ctx);
+    } catch {
+    }
+    log(`
+${cancelled ? "CANCELLED" : "FAILED"} in ${err.step}: ${err.code}: ${err.message}
+`);
+    await flush();
+    return outcome({ ok: false, status: state.status, error: state.error, device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models });
+  } finally {
+    await flush();
+  }
+}
+async function diskUsage(dir, fsx = nodeFs) {
+  const seen = /* @__PURE__ */ new Set();
+  const limiter = new Limiter(WALK_CONCURRENCY);
+  let total2 = 0;
+  const walk = async (p) => {
+    let st;
+    try {
+      st = await limiter.run(() => fsx.lstat(p));
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      let names = [];
+      try {
+        names = await limiter.run(() => fsx.readdir(p));
+      } catch {
+        return;
+      }
+      await Promise.all(names.map((n) => walk(path64.join(p, n))));
+      return;
+    }
+    if (st.nlink > 1 && st.ino) {
+      const k = `${st.dev}:${st.ino}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+    }
+    total2 += st.size;
+  };
+  await walk(dir);
+  return total2;
+}
+async function installStatus(root, helperScript, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
+  const state = await readState2(layout.state, deps.fs);
+  const job = runningInstall(root, deps.platform);
+  const running2 = job?.state === "running";
+  const venvExists = deps.fs.existsSync(layout.venvPython);
+  const complete = state?.status === "complete" && venvExists;
+  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
+  const models = {};
+  for (const m of MODEL_NAMES) {
+    const c = await deps.checkModel(layout.hfHome, m, false);
+    models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
+  }
+  const { revision: pinned } = sam3Pin(deps);
+  const s3 = await findSam3(layout.hfHome, deps);
+  const sam3 = {
+    repo: SAM3_REPO,
+    license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url },
+    page: SAM3_PAGE_URL,
+    present: s3.ok,
+    usable: s3.ok && state?.sam3?.selftest?.ok !== false,
+    bytes: s3.bytes,
+    revision: s3.ok ? s3.revision : null,
+    pinned_revision: pinned,
+    source: s3.ok && s3.source ? { kind: s3.source, repo: s3.repo, revision: s3.revision } : null,
+    selftest: state?.sam3?.selftest ?? null,
+    steps: SAM3_PANEL_STEPS
+  };
+  const setting = opts.segmentPython || null;
+  const python = setting ? { source: "setting", path: setting, exists: deps.fs.existsSync(setting) } : venvExists ? { source: "managed", path: layout.venvPython, exists: true } : { source: null, path: null, exists: false };
+  const unsupported = unsupportedReason(deps.platform, deps.arch);
+  const status = {
+    root,
+    state: running2 ? "installing" : complete ? "complete" : state || anyEntry ? "partial" : "not_installed",
+    installed: complete && !running2,
+    python,
+    helper: { path: helperScript, exists: !!helperScript && deps.fs.existsSync(helperScript) },
+    versions: state?.versions ?? null,
+    device: state?.device ?? null,
+    backend: state?.backend ?? null,
+    gpu: state?.gpu ?? null,
+    models,
+    sam3,
+    selftest: state?.selftest ?? null,
+    last_error: state?.error ?? null,
+    interrupted: !running2 && state?.phase === "running",
+    disk_bytes: opts.measureDisk && deps.fs.existsSync(root) ? await diskUsage(root, deps.fs) : null,
+    supported: unsupported === null,
+    reason: unsupported ?? void 0,
+    plan: null,
+    job,
+    state_file: layout.state,
+    log: layout.log
+  };
+  if (opts.probe !== false && !complete && !running2 && unsupported === null) {
+    status.plan = await planInstall(root, helperScript, { ...opts, deps });
+    status.gpu = status.gpu ?? status.plan.gpu;
+  }
+  return status;
+}
+async function removeRuntime(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const counts = { files: 0, dirs: 0, links: 0 };
+  const result = { ok: false, root, removed: [], kept: [], root_removed: false, counts };
+  const problem = rootProblem(root, deps);
+  if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
+  const job = runningInstall(root, deps.platform);
+  if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
+  let st;
+  try {
+    st = await deps.fs.lstat(root);
+  } catch {
+    return { ...result, ok: true };
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return { ...result, error: { code: "root_invalid", message: `${root} is a link or a file, not the segmentation folder: nothing deleted.` } };
+  const p = pathApi(deps.platform);
+  if (!await lexists(deps.fs, p.join(root, ".chroma-seg"))) {
+    const present2 = await deps.fs.readdir(root).catch(() => []);
+    return { ...result, kept: present2, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
+  }
+  const scope = opts.scope ?? "all";
+  const names = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
+  for (const name of names) {
+    if (name === ".chroma-seg") continue;
+    const target = p.join(root, name);
+    if (!await lexists(deps.fs, target)) continue;
+    await removeTree(target, root, deps, counts);
+    result.removed.push(name);
+  }
+  if (scope === "all") {
+    const marker = p.join(root, ".chroma-seg");
+    if (deps.fs.existsSync(marker)) {
+      await removeTree(marker, root, deps, counts);
+      result.removed.push(".chroma-seg");
+    }
+  }
+  result.kept = await deps.fs.readdir(root).catch(() => []);
+  if (scope === "all" && result.kept.length === 0) {
+    await deps.fs.rmdir(root);
+    result.root_removed = true;
+  }
+  result.ok = true;
+  return result;
+}
+async function removeSam3(root, opts = {}) {
+  const deps = withDeps(opts.deps);
+  const fail7 = (code, message) => ({ ok: false, removed: [], error: { code, message } });
+  const problem = rootProblem(root, deps);
+  if (problem) return fail7("root_invalid", problem);
+  if (runningInstall(root, deps.platform)?.state === "running") return fail7("install_running", "A segmentation install is running: cancel it first.");
+  const layout = rootLayout(root, deps.platform);
+  if (!await lexists(deps.fs, layout.marker)) return fail7("root_not_ours", `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.`);
+  const p = pathApi(deps.platform);
+  const hub = p.join(layout.hfHome, "hub");
+  const removed = [];
+  for (const repo of [sam3Mirror(deps).repo, SAM3_REPO]) {
+    const name = `models--${repo.replace("/", "--")}`;
+    for (const target of [p.join(hub, name), p.join(hub, ".locks", name)]) {
+      if (!await lexists(deps.fs, target)) continue;
+      await removeTree(target, root, deps);
+      removed.push(p.relative(root, target));
+    }
+  }
+  const state = await readState2(layout.state, deps.fs);
+  if (state?.sam3) {
+    delete state.sam3;
+    state.updated_at = iso(deps.now());
+    await writeState(layout.state, state, deps.fs);
+  }
+  return { ok: true, removed };
+}
+var childProcess4, crypto21, fs69, https2, os6, path64, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, HF_LOGIN_MESSAGE, HF_ACCESS_MESSAGE, SAM3_NO_GPU_MESSAGE, SAM3_APPLE_MESSAGE, SAM3_REVISION_MESSAGE, SAM3_ONE_OF, Limiter, WALK_CONCURRENCY, jobs;
+var init_install = __esm({
+  "src/segment/install.ts"() {
+    "use strict";
+    childProcess4 = __toESM(require("node:child_process"), 1);
+    crypto21 = __toESM(require("node:crypto"), 1);
+    fs69 = __toESM(require("node:fs"), 1);
+    https2 = __toESM(require("node:https"), 1);
+    os6 = __toESM(require("node:os"), 1);
+    path64 = __toESM(require("node:path"), 1);
+    import_node_string_decoder = require("node:string_decoder");
+    init_manifest2();
+    init_paths2();
+    STEPS = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
+    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
+    InstallError = class extends Error {
+      code;
+      step;
+      constructor(code, message, step3 = null) {
+        super(message);
+        this.name = "InstallError";
+        this.code = code;
+        this.step = step3;
+      }
+    };
+    CancelSignal = class {
+      flag = false;
+      handlers = /* @__PURE__ */ new Set();
+      /** The programs running under this signal now (runProgram adds and removes them): the shutdown kills them at once. */
+      children = /* @__PURE__ */ new Set();
+      get cancelled() {
+        return this.flag;
+      }
+      onCancel(fn) {
+        if (this.flag) {
+          fn();
+          return () => void 0;
+        }
+        this.handlers.add(fn);
+        return () => this.handlers.delete(fn);
+      }
+      cancel() {
+        if (this.flag) return;
+        this.flag = true;
+        for (const fn of Array.from(this.handlers)) {
+          try {
+            fn();
+          } catch {
+          }
+        }
+        this.handlers.clear();
+      }
+    };
+    nodeFs = {
+      existsSync: (p) => fs69.existsSync(p),
+      mkdir: async (p) => {
+        await fs69.promises.mkdir(p, { recursive: true });
+      },
+      readFile: (p) => fs69.promises.readFile(p),
+      writeFile: (p, d) => fs69.promises.writeFile(p, d),
+      appendFile: (p, d) => fs69.promises.appendFile(p, d),
+      rename: (a, b) => fs69.promises.rename(a, b),
+      lstat: (p) => fs69.promises.lstat(p),
+      stat: (p) => fs69.promises.stat(p),
+      readdir: (p) => fs69.promises.readdir(p),
+      unlink: (p) => fs69.promises.unlink(p),
+      rmdir: (p) => fs69.promises.rmdir(p),
+      chmod: (p, m) => fs69.promises.chmod(p, m),
+      createReadStream: (p, opts) => fs69.createReadStream(p, opts),
+      createWriteStream: (p) => fs69.createWriteStream(p)
+    };
+    DEFAULT_TIMEOUTS = {
+      probeMs: 2e4,
+      downloadConnectMs: 3e4,
+      downloadIdleMs: 6e4,
+      downloadTotalMs: 15 * 6e4,
+      extractMs: 2 * 6e4,
+      uvMs: 6e4,
+      pythonMs: 15 * 6e4,
+      venvMs: 5 * 6e4,
+      // 2.6 to 4 GB of wheels on a slow line; uv's own HTTP timeouts catch a stalled transfer long before this.
+      packagesMs: 3 * 60 * 6e4,
+      fetchMs: 2 * 60 * 6e4,
+      // Cold CUDA start took 31 s on the spike; the CPU is slower still.
+      selftestMs: 20 * 6e4,
+      pruneMs: 10 * 6e4,
+      killGraceMs: 3e3
+    };
+    INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"];
+    MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"];
+    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"];
+    REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+    MAX_REDIRECTS = 5;
+    PASS_WIN = [
+      "SystemRoot",
+      "windir",
+      "SystemDrive",
+      "ComSpec",
+      "PATHEXT",
+      "NUMBER_OF_PROCESSORS",
+      "PROCESSOR_ARCHITECTURE",
+      "PROCESSOR_ARCHITEW6432",
+      "PROCESSOR_IDENTIFIER",
+      "OS",
+      "USERPROFILE",
+      "USERNAME",
+      "USERDOMAIN",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "ProgramData",
+      "ProgramFiles",
+      "ProgramFiles(x86)",
+      "ProgramW6432",
+      "CommonProgramFiles",
+      "ALLUSERSPROFILE",
+      "PUBLIC",
+      "HOMEDRIVE",
+      "HOMEPATH",
+      "COMPUTERNAME"
+    ];
+    PASS_POSIX = ["USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"];
+    PASS_NET = [
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+      "no_proxy",
+      "SSL_CERT_FILE",
+      "SSL_CERT_DIR",
+      "REQUESTS_CA_BUNDLE",
+      "CURL_CA_BUNDLE",
+      "UV_NATIVE_TLS",
+      "UV_SYSTEM_CERTS",
+      "UV_HTTP_TIMEOUT"
+    ];
+    HF_LOGIN_MESSAGE = "SAM 3 needs a Hugging Face login on this computer, and there is none. Tell the person to log in once with `hf auth login` in a terminal (Hugging Face's own tool asks for a token from huggingface.co/settings/tokens and keeps it itself). This tool never asks for, takes, prints or stores a token. Nothing was downloaded.";
+    HF_ACCESS_MESSAGE = `The Hugging Face account that is logged in has no access to ${SAM3_REPO} yet. The person requests access on the model page, ${SAM3_PAGE_URL} (it asks for contact details and agreement to the ${SAM3_LICENSE.name}), and Meta approves each request by hand, which can take time. Nothing was downloaded.`;
+    SAM3_NO_GPU_MESSAGE = "SAM 3 is not downloaded here: it needs an NVIDIA GPU, and none that this runtime can use was found (nvidia-smi, the driver). SAM 2.1 still works. Nothing was downloaded.";
+    SAM3_APPLE_MESSAGE = "SAM 3 is not downloaded here: it is not run on Apple GPUs (it was never tried there). SAM 2.1 still works. Nothing was downloaded.";
+    SAM3_REVISION_MESSAGE = `SAM 3 cannot be installed by this build: it pins no commit of ${SAM3_REPO} to download. Nothing was downloaded. SAM 2.1 still works.`;
+    SAM3_ONE_OF = [["tokenizer.json", "vocab.json"], ["processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json"]];
+    Limiter = class {
+      constructor(max) {
+        this.max = max;
+      }
+      max;
+      active = 0;
+      waiting = [];
+      async run(fn) {
+        if (this.active >= this.max) await new Promise((r) => this.waiting.push(r));
+        this.active++;
+        try {
+          return await fn();
+        } finally {
+          this.active--;
+          this.waiting.shift()?.();
+        }
+      }
+    };
+    WALK_CONCURRENCY = 32;
+    jobs = /* @__PURE__ */ new Map();
+  }
+});
+
 // src/segment/jobs.ts
 function newSegJobId() {
-  return `seg_${Date.now().toString(36)}_${crypto21.randomBytes(3).toString("hex")}`;
+  return `seg_${Date.now().toString(36)}_${crypto22.randomBytes(3).toString("hex")}`;
 }
-var crypto21, MAX_JOB_WAIT_S, KEEP_FINISHED, HOLD_MAX_MS, SegmentJobs;
+var crypto22, MAX_JOB_WAIT_S, KEEP_FINISHED, HOLD_MAX_MS, SegmentJobs;
 var init_jobs = __esm({
   "src/segment/jobs.ts"() {
     "use strict";
-    crypto21 = __toESM(require("node:crypto"), 1);
+    crypto22 = __toESM(require("node:crypto"), 1);
     init_wait_for_change();
     MAX_JOB_WAIT_S = 60;
     KEEP_FINISHED = 20;
@@ -94260,168 +96606,6 @@ var init_jobs = __esm({
   }
 });
 
-// src/segment/paths.ts
-function segRoot(settings, dataDir = defaultDataDir()) {
-  return settings?.root ? settings.root : path63.join(dataDir, "seg");
-}
-function managedPython(root, platform = process.platform) {
-  const p = pathFor(platform);
-  return platform === "win32" ? p.join(root, "venv", "Scripts", "python.exe") : p.join(root, "venv", "bin", "python");
-}
-function locateHelper(startDir) {
-  return locateToolScript(HELPER_SCRIPT, startDir);
-}
-function helperDirs(root, platform = process.platform, hfHome) {
-  const p = pathFor(platform);
-  const hf = hfHome ?? p.join(root, "hf");
-  return { hfHome: hf, hubCache: p.join(hf, "hub"), torchHome: p.join(root, "torch"), cudaCache: p.join(root, "cuda") };
-}
-function helperEnv(root, o = {}) {
-  const dirs = helperDirs(root, o.platform, o.hfHome);
-  const env = {
-    HF_HOME: dirs.hfHome,
-    HF_HUB_CACHE: dirs.hubCache,
-    TORCH_HOME: dirs.torchHome,
-    CUDA_CACHE_PATH: dirs.cudaCache,
-    // -I ignores PYTHON* variables; the helper sets UTF-8 and line buffering itself. Kept for a Python run without -I.
-    PYTHONUNBUFFERED: "1",
-    PYTHONIOENCODING: "utf-8",
-    PYTHONNOUSERSITE: "1",
-    HF_HUB_DISABLE_TELEMETRY: "1",
-    HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
-    PYTORCH_ENABLE_MPS_FALLBACK: "1"
-  };
-  if (!o.online) env.HF_HUB_OFFLINE = "1";
-  return env;
-}
-function helperSpawnEnv(base, root, extra2 = {}, platform = process.platform) {
-  const own2 = helperEnv(root, { platform });
-  const drop = new Set([...HELPER_ENV_DROP, ...Object.keys(own2)].map((k) => platform === "win32" ? k.toUpperCase() : k));
-  const env = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (!drop.has(platform === "win32" ? k.toUpperCase() : k)) env[k] = v;
-  }
-  return { ...env, ...own2, ...extra2 };
-}
-function resolveRuntime(o = {}) {
-  const exists2 = o.exists ?? ((p) => fs68.existsSync(p));
-  const root = segRoot(o.settings, o.dataDir);
-  const helper = o.helper !== void 0 ? o.helper : locateHelper();
-  const missing = [];
-  let python = null;
-  let source = "managed";
-  const setPy = o.settings?.python ?? null;
-  if (setPy) {
-    if (exists2(setPy)) {
-      python = setPy;
-      source = "setting";
-    } else missing.push(`the Python in the segment.python setting (${setPy}) does not exist`);
-  } else {
-    const managed = managedPython(root, o.platform);
-    if (exists2(managed)) python = managed;
-    else missing.push(`no segment.python setting and no managed Python at ${managed}`);
-  }
-  if (!helper || !exists2(helper)) missing.push(`the helper panel/tools/${HELPER_SCRIPT.split(path63.sep).join("/")} is not in this install`);
-  if (python && helper && missing.length === 0) return { ok: true, runtime: { python, helper, root, source } };
-  const where = o.settingsPath ? ` in ${o.settingsPath}` : " in the server's settings.json";
-  const unreadable3 = o.settingsError ? `The settings file${o.settingsPath ? ` ${o.settingsPath}` : ""} could not be read (${o.settingsError}), so the segment settings from before that edit apply: fix the file (a Windows path needs / or \\\\ in JSON). ` : "";
-  return {
-    ok: false,
-    error: "segment_runtime_missing",
-    missing,
-    root,
-    message: `${unreadable3}Segmentation needs a local Python with ${HELPER_DEPS} (SAM 2.1 runs on this machine; nothing is uploaded): ${missing.join("; ")}. ae_segment_setup installs one into ${root} (action "status" says what it downloads, how much and where; ask the user in the chat before action "install" with user_confirmed: true). Or point the setting "segment": { "python": "<absolute path to python.exe or bin/python>" }${where} at a Python of the user's that has them (a venv works; ae_segment reads the file again on its next call), with the weights in ${path63.join(root, "hf")} (or a segment.root whose hf/ holds them).`
-  };
-}
-function sweepJobFrames(root, except = [], staleMs = STALE_FRAMES_MS, now = Date.now(), remove = (dir) => fs68.rmSync(dir, { recursive: true, force: true })) {
-  const dir = jobsDir(root);
-  const swept = [];
-  let names = [];
-  try {
-    names = fs68.readdirSync(dir).filter((n) => JOB_FOLDER.test(n) && !except.includes(n));
-  } catch {
-    return swept;
-  }
-  for (const name of names) {
-    const frames = path63.join(dir, name, "frames");
-    try {
-      const st = fs68.lstatSync(frames);
-      if (!st.isDirectory() || now - st.mtimeMs < staleMs) continue;
-      remove(frames);
-      swept.push(name);
-    } catch {
-    }
-  }
-  return swept;
-}
-function pruneJobs(root, keep, except = [], staleMs = STALE_FRAMES_MS, now = Date.now()) {
-  const dir = jobsDir(root);
-  const removed = [];
-  try {
-    const entries2 = fs68.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && JOB_FOLDER.test(e.name) && !except.includes(e.name)).map((e) => ({ name: e.name, t: fs68.statSync(path63.join(dir, e.name)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of entries2.slice(keep)) {
-      if (instanceId() === null && now - newestChange(path63.join(dir, old.name), old.t) < staleMs) continue;
-      fs68.rmSync(path63.join(dir, old.name), { recursive: true, force: true });
-      removed.push(old.name);
-    }
-  } catch {
-  }
-  sweepJobFrames(root, except, staleMs, now);
-  return removed;
-}
-function newestChange(folder, own2) {
-  let newest = own2;
-  const look = (p) => {
-    try {
-      newest = Math.max(newest, fs68.lstatSync(p).mtimeMs);
-    } catch {
-    }
-  };
-  for (const dir of [folder, path63.join(folder, "frames")]) {
-    look(dir);
-    try {
-      for (const n of fs68.readdirSync(dir)) look(path63.join(dir, n));
-    } catch {
-    }
-  }
-  return newest;
-}
-var fs68, path63, HELPER_SCRIPT, HELPER_DEPS, pathFor, jobsDir, jobDir, logsDir, workerLogPath, HELPER_ENV_DROP, frameName2, JOB_FOLDER, STALE_FRAMES_MS;
-var init_paths2 = __esm({
-  "src/segment/paths.ts"() {
-    "use strict";
-    fs68 = __toESM(require("node:fs"), 1);
-    path63 = __toESM(require("node:path"), 1);
-    init_quarantine();
-    init_instance();
-    init_dialogs();
-    HELPER_SCRIPT = path63.join("segment", "chroma_segment.py");
-    HELPER_DEPS = "torch, transformers>=5.25,<6, numpy and pillow";
-    pathFor = (platform) => platform === "win32" ? path63.win32 : path63.posix;
-    jobsDir = (root, env = process.env) => {
-      const id = instanceId(env);
-      return id ? path63.join(root, "jobs", `inst-${id}`) : path63.join(root, "jobs");
-    };
-    jobDir = (root, jobId, env = process.env) => path63.join(jobsDir(root, env), jobId);
-    logsDir = (root) => path63.join(root, "logs");
-    workerLogPath = (root, env = process.env) => {
-      const id = instanceId(env);
-      return path63.join(logsDir(root), id ? `worker-${id}.log` : "worker.log");
-    };
-    HELPER_ENV_DROP = [
-      "HUGGINGFACE_HUB_CACHE",
-      "HF_ASSETS_CACHE",
-      "HF_XET_CACHE",
-      "TRANSFORMERS_CACHE",
-      "PYTORCH_TRANSFORMERS_CACHE",
-      "PYTORCH_PRETRAINED_BERT_CACHE"
-    ];
-    frameName2 = (i) => `f_${String(i).padStart(5, "0")}.png`;
-    JOB_FOLDER = /^seg_[A-Za-z0-9_-]{1,80}$/;
-    STALE_FRAMES_MS = 60 * 6e4;
-  }
-});
-
 // src/segment/worker.ts
 function installExitHook() {
   if (exitHookInstalled) return;
@@ -94456,26 +96640,26 @@ function segmentWorkers() {
 function modelCacheStamp(hubCache) {
   let repos;
   try {
-    repos = fs69.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
+    repos = fs70.readdirSync(hubCache).filter((n) => n.startsWith("models--")).sort();
   } catch {
     return "";
   }
   const parts = [];
   for (const repo of repos.slice(0, 50)) {
-    const dir = path64.join(hubCache, repo);
+    const dir = path65.join(hubCache, repo);
     let ref3 = "";
     try {
-      ref3 = fs69.readFileSync(path64.join(dir, "refs", "main"), "utf8").trim();
+      ref3 = fs70.readFileSync(path65.join(dir, "refs", "main"), "utf8").trim();
     } catch {
     }
     let snaps = [];
     try {
-      snaps = fs69.readdirSync(path64.join(dir, "snapshots")).sort();
+      snaps = fs70.readdirSync(path65.join(dir, "snapshots")).sort();
     } catch {
     }
     const files = snaps.slice(0, 20).map((s) => {
       try {
-        return `${s}:${fs69.readdirSync(path64.join(dir, "snapshots", s)).sort().join(",")}`;
+        return `${s}:${fs70.readdirSync(path65.join(dir, "snapshots", s)).sort().join(",")}`;
       } catch {
         return s;
       }
@@ -94484,13 +96668,13 @@ function modelCacheStamp(hubCache) {
   }
   return parts.join("|");
 }
-var childProcess4, fs69, path64, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
+var childProcess5, fs70, path65, SegmentWorkerError, STDERR_TAIL, FIRST_START_TIMEOUT_MS, LOG_MAX_BYTES, live, liveWorkers, shutdownHooks, exitHookInstalled, SegmentWorker;
 var init_worker = __esm({
   "src/segment/worker.ts"() {
     "use strict";
-    childProcess4 = __toESM(require("node:child_process"), 1);
-    fs69 = __toESM(require("node:fs"), 1);
-    path64 = __toESM(require("node:path"), 1);
+    childProcess5 = __toESM(require("node:child_process"), 1);
+    fs70 = __toESM(require("node:fs"), 1);
+    path65 = __toESM(require("node:path"), 1);
     init_paths2();
     SegmentWorkerError = class extends Error {
       constructor(code, message) {
@@ -94661,27 +96845,37 @@ var init_worker = __esm({
       }
       /** Frames of runs cut short earlier go, in the background; the job folders of requests in flight stay. */
       sweepFrames() {
-        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path64.basename(path64.dirname(p.framesDir)));
+        const own2 = [...this.pending.values(), ...this.resending.values()].filter((p) => p.framesDir).map((p) => path65.basename(path65.dirname(p.framesDir)));
         try {
           sweepJobFrames(this.root, own2, void 0, Date.now(), (dir) => {
-            fs69.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
+            fs70.promises.rm(dir, { recursive: true, force: true }).catch(() => void 0);
           });
         } catch {
         }
       }
       async launch() {
-        const spawnFn = this.o.spawn ?? childProcess4.spawn;
+        const spawnFn = this.o.spawn ?? childProcess5.spawn;
         const args = [...this.o.pythonArgs ?? ["-I"], this.helper, "serve", "--idle", String(this.o.idleSeconds ?? 600)];
         const cold = !this.answeredOnce || this.invalidated;
         const startMs = cold ? this.o.firstStartTimeoutMs ?? this.o.startTimeoutMs ?? FIRST_START_TIMEOUT_MS : this.o.startTimeoutMs ?? 12e4;
-        const env = helperSpawnEnv(this.o.baseEnv ?? process.env, this.root, this.o.env ?? {});
+        const base = this.o.baseEnv ?? process.env;
+        let pin = {};
+        if (this.o.pickGpu) {
+          try {
+            pin = gpuPinEnv(await this.o.pickGpu(), base);
+          } catch {
+            pin = {};
+          }
+          if (this.stopping) throw new SegmentWorkerError("stopped", "The segmentation helper was stopped.");
+        }
+        const env = helperSpawnEnv(base, this.root, { ...pin, ...this.o.env ?? {} });
         this.announcedExit = null;
         this.buf = "";
         this.probeStamp = modelCacheStamp(helperDirs(this.root).hubCache);
         this.invalidated = false;
         let cwd;
         try {
-          fs69.mkdirSync(this.root, { recursive: true });
+          fs70.mkdirSync(this.root, { recursive: true });
           cwd = this.root;
         } catch {
           cwd = void 0;
@@ -94834,7 +97028,7 @@ var init_worker = __esm({
         this.probe = null;
         const announced = this.announcedExit;
         const why = announced ? `exited (${announced})` : `exited with ${signal ?? `code ${code}`}`;
-        this.o.log?.(announced ? "info" : "warn", `segment helper ${why}`);
+        this.o.log?.(announced || this.stopping ? "info" : "warn", `segment helper ${this.stopping && !announced ? `stopped (${signal ?? `code ${code}`})` : why}`);
         const left = [...this.pending.values()];
         if (!left.length) return;
         for (const p of left) {
@@ -94881,19 +97075,19 @@ var init_worker = __esm({
         if (!file2) return;
         try {
           if (this.logBytes < 0) {
-            fs69.mkdirSync(path64.dirname(file2), { recursive: true });
+            fs70.mkdirSync(path65.dirname(file2), { recursive: true });
             try {
-              this.logBytes = fs69.statSync(file2).size;
+              this.logBytes = fs70.statSync(file2).size;
             } catch {
               this.logBytes = 0;
             }
           }
           const max = this.o.logMaxBytes ?? LOG_MAX_BYTES;
           if (this.logBytes + text.length > max && this.logBytes > 0) {
-            fs69.renameSync(file2, `${file2}.1`);
+            fs70.renameSync(file2, `${file2}.1`);
             this.logBytes = 0;
           }
-          fs69.appendFileSync(file2, text);
+          fs70.appendFileSync(file2, text);
           this.logBytes += Buffer.byteLength(text);
         } catch {
         }
@@ -95601,7 +97795,7 @@ async function detectOccluders(o) {
   for (let k = 0; k < n; k++) {
     const i = prep.at[k];
     const H = hAt(prep.track, o.times[i]);
-    const s = H ? sampleOf(decodePngFile(path65.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
+    const s = H ? sampleOf(decodePngFile(path66.join(o.framesDir, frameName2(i))), H, rb, prep.polyRef, W, Hc) : null;
     if (s) {
       sampled.push(s);
       frames.push(i);
@@ -95650,7 +97844,7 @@ function matteSources(result, objects, segDir, fileBase) {
     const h = helperObjs.find((x) => x.id === o.id) ?? {};
     const m = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
     const num5 = (v) => typeof v === "number" ? v : v === null ? null : void 0;
-    out.set(o.id, { dir: m?.dir ?? path65.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
+    out.set(o.id, { dir: m?.dir ?? path66.join(segDir, o.name), base: m?.base ?? `${fileBase}_${o.name}`, first: num5(h.first), last: num5(h.last) });
   }
   return out;
 }
@@ -95658,9 +97852,9 @@ function samMaskReader(sources, W, Hc) {
   return (id, frame) => {
     const s = sources.get(id);
     if (!s || outside(s, frame)) return null;
-    const file2 = path65.join(s.dir, `${s.base}_${pad5(frame)}.png`);
-    if (!fs70.existsSync(file2)) return null;
-    const png = import_pngjs11.PNG.sync.read(fs70.readFileSync(file2));
+    const file2 = path66.join(s.dir, `${s.base}_${pad5(frame)}.png`);
+    if (!fs71.existsSync(file2)) return null;
+    const png = import_pngjs11.PNG.sync.read(fs71.readFileSync(file2));
     const m = new Uint8Array(W * Hc);
     if (png.width === W && png.height === Hc) {
       for (let i = 0; i < m.length; i++) m[i] = png.data[i * 4 + 3] >= 128 ? 1 : 0;
@@ -95676,14 +97870,14 @@ function samMaskReader(sources, W, Hc) {
   };
 }
 async function writeUnionSequence(o) {
-  fs70.mkdirSync(o.dir, { recursive: true });
-  const fileOf2 = (s, i) => path65.join(s.dir, `${s.base}_${pad5(i)}.png`);
+  fs71.mkdirSync(o.dir, { recursive: true });
+  const fileOf2 = (s, i) => path66.join(s.dir, `${s.base}_${pad5(i)}.png`);
   let size = null;
   for (const s of o.sources) {
     for (let i = 0; i < o.frames && !size; i++) {
       const f = fileOf2(s, i);
-      if (fs70.existsSync(f)) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(f));
+      if (fs71.existsSync(f)) {
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(f));
         size = { width: p.width, height: p.height };
       }
     }
@@ -95704,27 +97898,27 @@ async function writeUnionSequence(o) {
   let decoded = 0;
   for (let i = 0; i < o.frames; i++) {
     if (o.isCancelled?.()) throw new Cancelled();
-    const dest = path65.join(o.dir, `${o.base}_${pad5(i)}.png`);
-    const on = o.sources.filter((s) => !outside(s, i) && fs70.existsSync(fileOf2(s, i)));
+    const dest = path66.join(o.dir, `${o.base}_${pad5(i)}.png`);
+    const on = o.sources.filter((s) => !outside(s, i) && fs71.existsSync(fileOf2(s, i)));
     if (on.length) {
       first = first ?? i;
       last = i;
       present2++;
     }
-    if (!on.length) fs70.writeFileSync(dest, blank);
-    else if (on.length === 1) fs70.copyFileSync(fileOf2(on[0], i), dest);
+    if (!on.length) fs71.writeFileSync(dest, blank);
+    else if (on.length === 1) fs71.copyFileSync(fileOf2(on[0], i), dest);
     else {
       const png = new import_pngjs11.PNG({ width: size.width, height: size.height });
       const out = png.data;
       for (let k = 0; k < out.length; k += 4) out[k] = out[k + 1] = out[k + 2] = 255;
       for (const s of on) {
-        const p = import_pngjs11.PNG.sync.read(fs70.readFileSync(fileOf2(s, i)));
+        const p = import_pngjs11.PNG.sync.read(fs71.readFileSync(fileOf2(s, i)));
         decoded++;
         if (p.width !== size.width || p.height !== size.height) throw new Error(`${fileOf2(s, i)} is ${p.width}x${p.height}, the other mattes ${size.width}x${size.height}`);
         const a = p.data;
         for (let k = 3; k < out.length; k += 4) if (a[k] > out[k]) out[k] = a[k];
       }
-      fs70.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
+      fs71.writeFileSync(dest, import_pngjs11.PNG.sync.write(png, { deflateLevel: 6, filterType: 1 }));
       await (o.tick ?? yieldLoop10)();
     }
     if (i % 50 === 49) await (o.tick ?? yieldLoop10)();
@@ -95755,7 +97949,7 @@ async function runAuto(job, base, deps) {
   const { jobs: jobs2 } = deps;
   const dropFrames = () => {
     try {
-      fs70.rmSync(d.framesDir, { recursive: true, force: true });
+      fs71.rmSync(d.framesDir, { recursive: true, force: true });
     } catch {
     }
   };
@@ -95811,7 +98005,7 @@ async function runAuto(job, base, deps) {
     }
     jobs2.progress(job.id, { phase: "union", done: 0, total: d.frames });
     const sources = matteSources(final, d.objects, d.segDir, d.fileBase);
-    const dir = path65.join(d.segDir, UNION_OBJ);
+    const dir = path66.join(d.segDir, UNION_OBJ);
     const base2 = `${d.fileBase}_${UNION_OBJ}`;
     const u = await writeUnionSequence({ sources: [...sources.values()], frames: d.frames, dir, base: base2, isCancelled: () => d.cancelRequested });
     a.union = { dir, base: base2, first: u.first, last: u.last, frames: u.frames };
@@ -95883,12 +98077,12 @@ function autoResult(d) {
     notes
   };
 }
-var fs70, path65, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
+var fs71, path66, import_pngjs11, MAX_AUTO_SAMPLES, MAX_LISTED, UNION_OBJ, AUTO_NAME, r415, yieldLoop10, errMessage15, pad5, occ, FromOccludersSchema, Cancelled, outside, payloadFor;
 var init_segment_auto = __esm({
   "src/tools/ext/segment-auto.ts"() {
     "use strict";
-    fs70 = __toESM(require("node:fs"), 1);
-    path65 = __toESM(require("node:path"), 1);
+    fs71 = __toESM(require("node:fs"), 1);
+    path66 = __toESM(require("node:path"), 1);
     import_pngjs11 = __toESM(require_png(), 1);
     init_zod();
     init_paths2();
@@ -95960,7 +98154,7 @@ function requestTimeoutMs(frames, again, auto, device) {
 function correctionPassFrames(objects) {
   const fixes = objects.flatMap((o) => o.prompts.slice(1).map((p) => p.frame));
   if (!fixes.length) return 0;
-  const first = Math.min(...objects.map((o) => o.prompts[0].frame));
+  const first = Math.min(...objects.filter((o) => o.prompts.length).map((o) => o.prompts[0].frame));
   const after = fixes.filter((f) => f >= first);
   const before = fixes.filter((f) => f < first);
   return (after.length ? Math.max(...after) - first + 1 : 0) + (before.length ? first - Math.min(...before) + 1 : 0);
@@ -95993,7 +98187,37 @@ function helperObjects(prompts, o) {
     }
     return out;
   };
+  const inComp = (what, b) => {
+    if (!(b.right > b.left && b.bottom > b.top)) throw new PlanarError("bad_args", `${what} needs right > left and bottom > top.`);
+    if (b.right <= 0 || b.bottom <= 0 || b.left >= o.width || b.top >= o.height) throw new PlanarError("bad_args", `${what} is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+    return [b.left, b.top, b.right, b.bottom];
+  };
+  const frameAt2 = (what, t) => {
+    const frame = Math.round(t * o.fps) - o.f0;
+    if (frame < 0 || frame >= o.n) throw new PlanarError("bad_args", `${what} at ${t} s is outside the frames this run renders (${first} s to ${last} s). Move start / end, or the time.`);
+    return frame;
+  };
   return prompts.map((p, k) => {
+    if (p.text !== void 0) {
+      const text = { text: p.text.trim().replace(/\s+/g, " ") };
+      if (p.box) text.region = { box: inComp(`"${p.name}"'s box`, p.box), ...p.time !== void 0 ? { frame: frameAt2(`"${p.name}"`, p.time) } : {} };
+      if (p.min_score !== void 0) text.min_score = p.min_score;
+      const s = p.select;
+      if (s) {
+        const sel2 = { mode: s.mode };
+        if (s.n !== void 0) sel2.n = s.n;
+        if (s.point) {
+          if (s.point.x < 0 || s.point.y < 0 || s.point.x > o.width || s.point.y > o.height) throw new PlanarError("bad_args", `"${p.name}"'s select point (${s.point.x}, ${s.point.y}) is outside the ${o.width}x${o.height} comp (comp px are wanted).`);
+          sel2.point = [s.point.x, s.point.y];
+        }
+        if (s.box) sel2.box = inComp(`"${p.name}"'s select box`, s.box);
+        if (s.ids) sel2.ids = s.ids;
+        const at = s.time ?? p.time;
+        if (at !== void 0) sel2.frame = frameAt2(`"${p.name}"'s select`, at);
+        text.select = sel2;
+      }
+      return { id: k + 1, name: fileSafe2(p.name), display: p.name, prompts: [], text };
+    }
     const byFrame = /* @__PURE__ */ new Map();
     for (const q of [{ time: p.time, box: p.box, points: p.points }, ...p.more ?? []]) {
       const h = one(p.name, q);
@@ -96015,43 +98239,43 @@ function helperObjects(prompts, o) {
 function pngSize(file2) {
   let fd = null;
   try {
-    fd = fs71.openSync(file2, "r");
+    fd = fs72.openSync(file2, "r");
     const b = Buffer.alloc(24);
-    if (fs71.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
+    if (fs72.readSync(fd, b, 0, 24, 0) < 24 || b.toString("latin1", 12, 16) !== "IHDR") return null;
     return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
   } catch {
     return null;
   } finally {
-    if (fd !== null) fs71.closeSync(fd);
+    if (fd !== null) fs72.closeSync(fd);
   }
 }
 function moveFile(from, to) {
   try {
-    fs71.renameSync(from, to);
+    fs72.renameSync(from, to);
   } catch (err) {
     if (err.code !== "EXDEV") throw err;
-    fs71.copyFileSync(from, to);
-    fs71.rmSync(from, { force: true });
+    fs72.copyFileSync(from, to);
+    fs72.rmSync(from, { force: true });
   }
 }
 function isOurs2(dir) {
-  return fs71.existsSync(path66.join(dir, MARKER));
+  return fs72.existsSync(path67.join(dir, MARKER));
 }
 function ourSegFolders(plates, base) {
   let names = [];
   try {
-    names = fs71.readdirSync(plates);
+    names = fs72.readdirSync(plates);
   } catch {
     return [];
   }
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} seg( \\d+)?$`, "i");
-  return names.filter((n) => re.test(n)).map((n) => path66.join(plates, n)).filter(isOurs2);
+  return names.filter((n) => re.test(n)).map((n) => path67.join(plates, n)).filter(isOurs2);
 }
 function earlierRunFolders(plates, base, run2, current) {
   return ourSegFolders(plates, base).filter((dir) => {
     if (normPath4(dir) === normPath4(current)) return false;
     try {
-      const m = JSON.parse(fs71.readFileSync(path66.join(dir, MARKER), "utf8"));
+      const m = JSON.parse(fs72.readFileSync(path67.join(dir, MARKER), "utf8"));
       return m.name === run2.name && m.comp_id === run2.comp_id;
     } catch {
       return false;
@@ -96060,16 +98284,16 @@ function earlierRunFolders(plates, base, run2, current) {
 }
 function freshSegFolder(plates, base, jobId, run2) {
   for (let k = 1; k < 1e3; k++) {
-    const dir = path66.join(plates, segFolderName(base, k));
-    if (fs71.existsSync(dir)) continue;
-    fs71.mkdirSync(dir, { recursive: true });
-    fs71.writeFileSync(path66.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
+    const dir = path67.join(plates, segFolderName(base, k));
+    if (fs72.existsSync(dir)) continue;
+    fs72.mkdirSync(dir, { recursive: true });
+    fs72.writeFileSync(path67.join(dir, MARKER), JSON.stringify({ tool: TOOL5, job_id: jobId, created: (/* @__PURE__ */ new Date()).toISOString(), ...run2 ? { name: run2.name, comp_id: run2.comp_id } : {} }));
     return dir;
   }
   throw new PlanarError("refused", `Every folder name from '${segFolderName(base, 1)}' to '${segFolderName(base, 999)}' is taken in ${plates}.`);
 }
 function removeOurs(dir) {
-  if (dir && isOurs2(dir)) fs71.rmSync(dir, { recursive: true, force: true });
+  if (dir && isOurs2(dir)) fs72.rmSync(dir, { recursive: true, force: true });
 }
 function segmentMismatches(after, want) {
   const m = [];
@@ -96095,10 +98319,39 @@ async function readHost8(ctx, opId, tag, host, args) {
   const res = await ctx.bridge.evalRaw({ id: `${opId}_${tag}`, script: buildJsxCall(host, args), label: `${TOOL5} ${tag}`, mutates: false, toolName: TOOL5 });
   return res.result;
 }
+function chooseModel(asked, probe, hasText, sam3Selftest) {
+  const s3 = probe.sam3;
+  const failed = sam3Selftest && sam3Selftest.ok === false ? sam3Selftest : null;
+  let model2;
+  let by;
+  if (asked) {
+    model2 = asked;
+    by = "asked";
+  } else if (s3?.usable && !s3.slow && !failed) {
+    model2 = "sam3";
+    by = "default: SAM 3 is installed and runs on this machine's GPU";
+  } else {
+    model2 = DEFAULT_SEGMENT_MODEL;
+    by = failed && s3?.usable ? "default: SAM 2.1 large (SAM 3's self-test failed on this machine, so it is used only when asked for)" : "default: SAM 2.1 large (SAM 3 is not installed, or not usable on a GPU here)";
+  }
+  if (hasText && model2 !== "sam3") {
+    const selftestWhy = failed && s3?.usable ? `SAM 3's self-test failed on this machine (${failed.message ?? "no message"}), so it is not picked on its own` : null;
+    const why = asked ? `you asked for the model ${asked}` : selftestWhy ?? (s3 && !s3.present ? SAM3_MISSING : s3?.reason ? `SAM 3 cannot run here: ${s3.reason}` : SAM3_MISSING);
+    const tail = asked ? ". Leave model out, or pass sam3." : selftestWhy ? ". Pass model sam3 to use it anyway." : "";
+    return { ok: false, error: "text_needs_sam3", message: `A text prompt needs SAM 3 and cannot run: ${why}${tail} Boxes and clicks work with SAM 2.1 without it.` };
+  }
+  if (model2 === "sam3") {
+    if (!s3) return { ok: false, error: "sam3_unavailable", message: `This segmentation helper does not know SAM 3: ae_segment_setup { action: "install", reinstall: true } updates the runtime (with the user's yes), or the segment.python setting points at an older one.` };
+    if (!s3.present) return { ok: false, error: "model_missing", message: SAM3_MISSING };
+    if (s3.device_ok === false) return { ok: false, error: s3.device_code ?? "sam3_unavailable", message: `${s3.reason ?? "SAM 3 cannot run on this machine."} SAM 2.1 (boxes and clicks) still works: pass model large.` };
+  }
+  return { ok: true, model: model2, chosen_by: by };
+}
 function defaultWorkerFor(rt, ctx) {
   if (sharedWorker && sharedWorker.matches(rt)) return sharedWorker;
   if (sharedWorker) void sharedWorker.stop();
-  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log });
+  const pickGpu = async () => helperGpu((await readState2(path67.join(rt.root, "state.json")))?.gpu ?? null);
+  sharedWorker = new SegmentWorker({ python: rt.python, helper: rt.helper, root: rt.root, log: ctx.log, pickGpu });
   return sharedWorker;
 }
 function defaultRuntime(ctx) {
@@ -96115,22 +98368,78 @@ function createSegmentTools(options = {}) {
     return {
       ok: false,
       error: broken ? "segment_runtime_missing" : "segment_worker_failed",
-      message: `${errMessage16(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path66.join(rt.root, "logs", "worker.log")}.`}`,
+      message: `${errMessage16(err)} ${broken ? `The Python at ${rt.python} needs torch, transformers>=5.25,<6, numpy and pillow: ae_segment_setup status says what is wrong with the managed runtime (install with reinstall repairs it, with the user's agreement), or fix the Python the segment.python setting names.` : `The helper's log: ${path67.join(rt.root, "logs", "worker.log")}.`}`,
       python: rt.python
     };
   }
   function discard(job) {
     try {
-      fs71.rmSync(job.data.framesDir, { recursive: true, force: true });
+      fs72.rmSync(job.data.framesDir, { recursive: true, force: true });
       removeOurs(job.data.segDir);
     } catch {
     }
+  }
+  async function finishText(job, m) {
+    const d = job.data;
+    const t = d.text;
+    const raw = Array.isArray(m.instances) ? m.instances : [];
+    const displayOf = (obj) => t.texts.find((x) => x.name === obj)?.display ?? obj;
+    t.found = m.text?.found ?? {};
+    t.needsChoice = Array.isArray(m.needs_choice) ? m.needs_choice : [];
+    t.instances = raw.map((i) => {
+      const display = displayOf(String(i.object));
+      return {
+        object: display,
+        instance: Number(i.instance),
+        layer: i.kept ? t.layers === "combined" ? `${d.name} SEG ${display}` : `${d.name} SEG ${display} ${i.instance}` : null,
+        kept: i.kept === true,
+        score: Number(i.score),
+        first_time: timeOf(d, i.first),
+        last_time: timeOf(d, i.last),
+        frames: Number(i.frames) || 0,
+        box: Array.isArray(i.box_first) ? i.box_first : null,
+        ...i.dropped_because ? { dropped_because: String(i.dropped_because) } : {}
+      };
+    });
+    const kept = raw.filter((i) => i.kept === true);
+    if (t.needsChoice.length) t.outcome = "needs_choice";
+    else if (!raw.length) t.outcome = "none_found";
+    else if (!kept.length) t.outcome = "none_kept";
+    if (t.outcome) return m;
+    const helperObjs = Array.isArray(m.objects) ? m.objects : [];
+    if (t.layers === "separate") {
+      d.objects = helperObjs.map((h) => {
+        const inst = kept.find((i) => i.layer_name === h.name);
+        const base = String(inst?.object ?? h.name);
+        return { id: Number(h.id), name: String(h.name), display: `${displayOf(base)} ${inst?.instance ?? h.id}`, prompts: [] };
+      });
+      return m;
+    }
+    const unions = [];
+    const layerObjs = [];
+    for (const x of t.texts) {
+      const mine = kept.filter((i) => i.object === x.name);
+      if (!mine.length) continue;
+      const sources = mine.map((i) => {
+        const h = helperObjs.find((o) => o.name === i.layer_name) ?? {};
+        const out = (Array.isArray(h.outputs) ? h.outputs : []).find((q) => q.kind === "matte_rgba");
+        return { dir: out?.dir ?? path67.join(d.segDir, String(i.layer_name)), base: out?.base ?? `${d.fileBase}_${i.layer_name}`, first: typeof h.first === "number" ? h.first : null, last: typeof h.last === "number" ? h.last : null };
+      });
+      const dir = path67.join(d.segDir, x.name);
+      const base = `${d.fileBase}_${x.name}`;
+      const u = await writeUnionSequence({ sources, frames: d.frames, dir, base, isCancelled: () => d.cancelRequested });
+      const id = d.objects.find((o) => o.name === x.name)?.id ?? unions.length + 1;
+      unions.push({ id, name: x.name, first: u.first, last: u.last, frames: u.frames, flag_counts: null, stretches: [], outputs: [{ kind: "matte_rgba", dir, base, files: d.frames }] });
+      layerObjs.push({ id, name: x.name, display: x.display, prompts: [] });
+    }
+    d.objects = layerObjs;
+    return { ...m, objects: [...helperObjs, ...unions] };
   }
   function launch(job, payload) {
     const d = job.data;
     const dropFrames = () => {
       try {
-        fs71.rmSync(d.framesDir, { recursive: true, force: true });
+        fs72.rmSync(d.framesDir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96145,8 +98454,18 @@ function createSegmentTools(options = {}) {
       },
       { timeoutMs: d.timeoutMs }
     ).then(
-      (m) => {
+      async (m0) => {
         dropFrames();
+        let m = m0;
+        if (m.ok === true && d.text) {
+          try {
+            m = await finishText(job, m);
+          } catch (err) {
+            discard(job);
+            jobs2.finish(job.id, "failed", { error: { code: "failed", message: `The instances were found but their layers could not be prepared: ${errMessage16(err)}` } });
+            return;
+          }
+        }
         if (m.ok === true) {
           jobs2.finish(job.id, "done", { result: m, hold: true });
           return;
@@ -96200,11 +98519,11 @@ function createSegmentTools(options = {}) {
     const objects = layerObjs.map((o) => {
       const h = helperObjs.find((x) => x.id === o.id) ?? {};
       const out = (Array.isArray(h.outputs) ? h.outputs : []).find((x) => x.kind === "matte_rgba");
-      const dir = out?.dir ?? path66.join(d.segDir, o.name);
+      const dir = out?.dir ?? path67.join(d.segDir, o.name);
       const base = out?.base ?? `${d.fileBase}_${o.name}`;
-      return { o, h, dir, first: path66.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
+      return { o, h, dir, first: path67.join(dir, `${base}_${String(0).padStart(5, "0")}.png`) };
     });
-    const missing = objects.filter((x) => !fs71.existsSync(x.first));
+    const missing = objects.filter((x) => !fs72.existsSync(x.first));
     if (missing.length) {
       return { ok: false, state: "done", job_id: job.id, error: "write_failed", message: `The matte sequence of ${missing.map((x) => `'${x.o.display}'`).join(", ")} is not on disk (${missing[0].first}). Run again.` };
     }
@@ -96268,6 +98587,7 @@ function createSegmentTools(options = {}) {
     });
     const layerNames = (d.auto ? outObjects.filter((o) => o.name === UNION_OBJ) : outObjects).map((o) => `'${o.layer}'`).join(", ");
     const notes = [
+      ...d.text ? [`SAM 3 (the ${SAM3_LICENSE.name}, ${SAM3_LICENSE.url}) found the instances; the score is its detection score on the frame each was first found (it does not change after; on clear objects 0.85-0.97 was measured, and a find near 0.5 may be a stray mask). faint is not raised for text instances; the other flags work as for a box.`] : [],
       "SAM decides which pixels are the object; its edge sits about 2 px inside a motion-blurred edge and gaps narrower than about 4 px are filled, so the SEG layer is not a final soft edge: ae_occluder_matte makes that edge against the clean surface from it.",
       "Flags: gap (absent between frames where it is present, unless it left and came back through the frame's edge), jump (the area changes by over 35% while it hardly moves), pop_spike (the outline flickers by more than its motion explains), faint (barely seen), islands (parts SAM was unsure of were removed from the matte, as much as a jump would be: the review sheet boxes the largest in yellow; if it was really part of the object, add an object point there with a `more` prompt, or run with clean false). at_frame_edge lists where it touches the frame's edge (not a fault); islands_removed counts the removed parts over the run."
     ];
@@ -96281,7 +98601,9 @@ function createSegmentTools(options = {}) {
       job_id: job.id,
       name: d.name,
       model: r.model ?? d.model,
+      model_chosen: d.modelChosenBy,
       device: r.device ?? null,
+      ...typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {},
       frames: d.frames,
       range: [r416(d.f0 / d.fps), r416((d.f0 + d.frames - 1) / d.fps)],
       objects: outObjects,
@@ -96293,14 +98615,48 @@ function createSegmentTools(options = {}) {
       ...d.estimate ? { estimate: d.estimate } : {},
       write: written,
       ...d.auto ? { auto: autoResult(d) } : {},
+      ...d.text ? { instances: d.text.instances, found: d.text.found, layers_mode: d.text.layers } : {},
       next: [
-        `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
+        d.text ? `Look at review_path: every instance the text found outlined in its own colour and labelled #id and score (kept ones solid, the others dotted and marked "(not kept)"), on frames spread over the shot. Check it is the right thing before using the layers; if not, run again with another select.` : `Look at review_path: the worst flagged frames (or frames spread over the shot), the matte's 50% edge in magenta and its soft band in cyan.`,
         `Keep what passes in front of a tracked surface in front of its new picture: ae_occluder_matte with seg_layer ${layerNames}${d.auto ? " (the union of every object), the same track and region" : ""}. As a holdout for tracking: ae_track_multi holdout_layers.`,
         flaggedAny ? "For a flagged stretch that is wrong, run again without job_id, replace_existing true, the same prompts plus a `more` prompt at its worst time." : "Nothing was flagged; still check the review sheet at the object's fastest motion."
       ],
       notes
     };
     return result;
+  }
+  function textOutcome(job, t) {
+    const d = job.data;
+    const r = job.result;
+    const phrases = t.texts.map((x) => `"${x.text}"`).join(", ");
+    const base = { tool: TOOL5, job_id: job.id, name: d.name, model: "sam3", device: r.device ?? null, ...typeof r.vram_peak_gb === "number" ? { vram_peak_gb: r.vram_peak_gb } : {}, frames: d.frames, instances: t.instances, found: t.found, review_path: r.review_path ?? null, timing: { render: d.render, helper: r.timing ?? null } };
+    if (t.outcome === "needs_choice") {
+      const n = t.instances.filter((i) => i.kept).length;
+      return {
+        ok: true,
+        state: "needs_choice",
+        needs_choice: true,
+        ...base,
+        message: `NEEDS A CHOICE: SAM 3 found ${n} instances of ${phrases} and no select was given, so nothing was written (no layers; the sequences were deleted). Look at review_path: every instance is outlined and labelled #id and score on several frames. Decide which one the shot needs, then run again (it renders and segments again, the same time) with select on that prompt: { mode: "best", n: 1 } for the highest score, { mode: "nearest", point: {x, y}, time } for the one at a spot (comp px), { mode: "inside", box, time } for the one in a box, { mode: "ids", ids: [..] } for these instances (ids repeat on the same model and frames), or { mode: "all" } to keep every one (one layer each, or layers: "combined").`,
+        next: ["Show or describe the review sheet to the user if the choice is not obvious from it: the wrong pick is the usual way a text prompt goes wrong."]
+      };
+    }
+    if (t.outcome === "none_found") {
+      return {
+        ok: false,
+        state: "done",
+        error: "no_instances",
+        ...base,
+        message: `SAM 3 found nothing for ${phrases} in these frames. A text prompt works for things with a common name that are in view: try another word ("hand", "person", "screen"), a frame range where it shows, or draw a box or clicks for it (SAM 3 or SAM 2.1). Nothing was written.`
+      };
+    }
+    return {
+      ok: false,
+      state: "done",
+      error: "no_instances_kept",
+      ...base,
+      message: `SAM 3 found instances of ${phrases}, but min_score, the box or select kept none of them (see instances: dropped_because, and review_path, which outlines every candidate). Nothing was written. Loosen the choice and run again.`
+    };
   }
   async function respond2(job, args, ctx, extra2 = {}) {
     const d = job.data;
@@ -96319,11 +98675,17 @@ function createSegmentTools(options = {}) {
     if (job.state !== "done") {
       const err = job.error ?? { code: "failed", message: "the run failed" };
       let hint = "";
-      if (err.code === "model_missing") hint = ' ae_segment_setup { action: "install", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size).';
+      if (err.code === "model_missing") hint = ` ae_segment_setup { action: "install", models: [...] } fetches weights into the managed runtime (with user_confirmed, after the user agreed in the chat; status gives the size). SAM 3 is the exception: the person installs it in the panel's settings (SAM 3), no tool does.`;
       if (err.code === "cancelled") hint = " Its partial sequences were deleted.";
       return { ok: false, state: job.state, job_id: job.id, error: err.code, message: `${err.message}${hint}`, ...extra2 };
     }
     if (d.final) return { ...d.final, already_written: true };
+    if (d.text?.outcome) {
+      const res = textOutcome(job, d.text);
+      discard(job);
+      jobs2.release(job.id);
+      return { ...res, ...extra2 };
+    }
     if (!d.writing) {
       if (d.cancelRequested) {
         discard(job);
@@ -96360,8 +98722,12 @@ function createSegmentTools(options = {}) {
     } catch (err) {
       return startFailure(err, rt.runtime);
     }
-    const model2 = args.model ?? ctx.settings?.get().segment.model ?? DEFAULT_SEGMENT_MODEL;
-    if (SEGMENT_MODEL_NAMES.includes(model2) && probe.models && probe.models[model2] === false) {
+    const hasText = (prompts ?? []).some((p) => p.text !== void 0);
+    const installed = await readState2(path67.join(rt.runtime.root, "state.json"));
+    const chosen = chooseModel(args.model ?? ctx.settings?.get().segment.model, probe, hasText, installed?.sam3?.selftest ?? null);
+    if (!chosen.ok) return { ok: false, error: chosen.error, message: chosen.message };
+    const model2 = chosen.model;
+    if (model2 !== "sam3" && SEGMENT_MODEL_NAMES.includes(model2) && probe.models && probe.models[model2] === false) {
       const have = Object.entries(probe.models).filter(([, v]) => v).map(([k]) => k);
       return {
         ok: false,
@@ -96371,12 +98737,12 @@ function createSegmentTools(options = {}) {
     }
     const jobId = newSegJobId();
     const dir = jobDir(rt.runtime.root, jobId);
-    const framesDir = path66.join(dir, "frames");
+    const framesDir = path67.join(dir, "frames");
     const name = args.name ?? (prompts ? prompts[0].name : AUTO_NAME);
     const label2 = `${TOOL5}(${compId})`;
     const dropRender = () => {
       try {
-        fs71.rmSync(dir, { recursive: true, force: true });
+        fs72.rmSync(dir, { recursive: true, force: true });
       } catch {
       }
     };
@@ -96424,7 +98790,7 @@ function createSegmentTools(options = {}) {
         }
       },
       body: async (env, prep2) => {
-        fs71.mkdirSync(framesDir, { recursive: true });
+        fs72.mkdirSync(framesDir, { recursive: true });
         const t0 = Date.now();
         let size = null;
         for (let i = 0; i < prep2.times.length; i++) {
@@ -96432,7 +98798,7 @@ function createSegmentTools(options = {}) {
           const shot = await captureCompFrame({ ctx: env.ctx, opId: env.opId, compId: env.plateId, time: prep2.times[i], frameIndex: i, framesDir: env.framesDir, toolName: TOOL5 });
           env.budget.spend();
           if (!size) size = pngSize(shot.path);
-          moveFile(shot.path, path66.join(framesDir, frameName2(i)));
+          moveFile(shot.path, path67.join(framesDir, frameName2(i)));
           await yieldLoop11();
         }
         return { rendered: prep2.times.length, budget: false, seconds: (Date.now() - t0) / 1e3, size };
@@ -96478,12 +98844,13 @@ function createSegmentTools(options = {}) {
       model: model2,
       // Prompts are comp px; the helper scales them to the frames when AE rendered another size.
       size: [prep.width, prep.height],
-      objects: prep.objects.map((o) => ({ id: o.id, name: o.name, prompts: o.prompts })),
-      outputs: [{ kind: "matte_rgba", dir: path66.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
+      objects: prep.objects.map((o) => o.text ? { id: o.id, name: o.name, text: o.text.text, ...o.text.region ? { region: o.text.region } : {}, ...o.text.select ? { select: o.text.select } : {}, ...o.text.min_score !== void 0 ? { min_score: o.text.min_score } : {} } : { id: o.id, name: o.name, prompts: o.prompts }),
+      ...hasText ? { max_instances: args.max_instances ?? 8 } : {},
+      outputs: [{ kind: "matte_rgba", dir: path67.join(segDir, "{obj}"), base: `${prep.fileBase}_{obj}`, lo: MATTE_LO, hi: MATTE_HI }],
       // the helper cleans by default
       ...args.clean === false ? { clean: false } : {},
-      review: { path: path66.join(dir, "review.png"), tiles: 6 },
-      stats_path: path66.join(dir, "stats.json")
+      review: { path: path67.join(dir, "review.png"), tiles: 6 },
+      stats_path: path67.join(dir, "stats.json")
     };
     const renderInfo = { frames: n, seconds: Math.round(body.seconds * 10) / 10, size: body.size ?? null, hidden_layers: prep.hidden, ...w !== prep.width ? { scaled_prompts: true } : {} };
     const job = jobs2.create(
@@ -96505,6 +98872,7 @@ function createSegmentTools(options = {}) {
         segDir,
         plates: prep.plates,
         model: model2,
+        modelChosenBy: chosen.chosen_by,
         estimate: probe.device === "cpu" ? cpuEstimate(model2, n, correctionPassFrames(prep.objects), prep.auto !== null) : null,
         render: renderInfo,
         worker,
@@ -96514,7 +98882,8 @@ function createSegmentTools(options = {}) {
         final: null,
         timeoutMs: requestTimeoutMs(n, correctionPassFrames(prep.objects), prep.auto !== null, probe.device),
         writeMaybeApplied: false,
-        auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null
+        auto: prep.auto ? newAutoRun(prep.auto, prep.times, prep.width, prep.height) : null,
+        text: hasText ? { layers: args.layers ?? "separate", texts: prep.objects.map((o) => ({ name: o.name, display: o.display, text: o.text?.text ?? "" })), outcome: null, instances: [], found: {}, needsChoice: [] } : null
       },
       jobId
     );
@@ -96526,7 +98895,7 @@ function createSegmentTools(options = {}) {
   return [
     {
       name: TOOL5,
-      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. The model is SAM 2.1 large on every device unless `model` or the segment.model setting names a smaller one. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. " + AGENT_SAFETY_GUIDANCE,
+      description: "Segment objects in a shot (a hand, a person, a pole, a car) with SAM 3 or SAM 2.1, run on this machine: nothing is uploaded. Give each object a box or a few clicks on one frame (comp px, `time` in comp seconds); SAM follows it through the range, forwards and backwards, and finds where it enters and leaves. A thing that has a name is better prompted by name: `text` (\"the hand\", \"phone screen\"; SAM 3 only) finds EVERY instance of it in the shot, tracks each and writes one SEG layer per kept instance ('<name> SEG <object> <id>'; layers: 'combined' for one union layer per phrase). The result lists every instance found with its score and the frames it is on, and review_path outlines and labels each (#id score) on several frames: look at it, the wrong pick is the usual mistake. A `box` on a text prompt only limits where instances are accepted. `select` says which to keep (all, best n by score, nearest a point, inside a box, ids). When several instances come back and you gave no select, nothing is written: the answer is needs_choice, first thing, with the instances listed and what to pass; the call costs the same again. Nothing found: no_instances. A box or clicks are for a thing that has no name. Which model: `model`, else the segment.model setting, else SAM 3 when it is installed and runs on this machine's GPU, else SAM 2.1 large. SAM 3 is installed only by the person, in the panel (settings \u2192 SAM \u2192 tick Meta's licence for SAM 3 \u2192 Install, or Add SAM 3; no Hugging Face account): tell them that and never try to install it. Its download needs an NVIDIA GPU (Apple GPUs are refused, the CPU is slow); a text prompt without it is refused (text_needs_sam3) saying what is missing. No clicks for what passes in front of a tracked surface (a person past a truck's side, a hand over a screen): `from_occluders` {track, region} instead of prompts runs ae_occluder_matte's detection on the rendered frames (every sample_every-th, at most 64), prompts each object it finds on the frame where it shows best, checks SAM's result against the detection and runs once more with prompts where SAM missed something; switch the new picture over the surface off with hide_layers. Its result's `auto` says what was found, left out and added, and it adds '<name> SEG all' (every object in one matte) for ae_occluder_matte's seg_layer. The detection takes seconds per sampled frame, so expect to call again with job_id. The comp is rendered (from a temporary copy with earlier SEG layers, ae_occluder_matte's layers and `hide_layers` off), then segmented in the background: the call waits up to wait_s (default 45) and otherwise returns state 'running' and a job_id; call again with job_id (and expect) to wait and write. The write imports one PNG sequence per object (white, the matte as straight alpha) from 'Chroma/MCP/<project> plates/<name> seg/<obj>/' into the project folder 'Chroma MCP' and adds '<name> SEG <obj>' layers at the top of the comp, switched off, in one undo step with a read-back. A run again writes a fresh folder; with replace_existing the earlier layers and their sequences go. The result gives per object where it is (first_time, last_time), the flagged stretches (gap, jump, pop_spike, faint, islands) and review_path, a sheet of the worst frames to look at. A flagged stretch is fixed by running again with a `more` prompt at its worst time: it refines the mask the track already has there, so a single background click cuts a leak off. Parts of a matte SAM is unsure of (stray bits of background) are removed unless clean is false. SAM's edge is not a final soft edge (it sits about 2 px inside motion blur): pass the layer to ae_occluder_matte as seg_layer, which makes the edge against the clean surface, or use it as a holdout. Needs the local segmentation runtime: ae_segment_setup installs it (status first, then install only with user_confirmed after the user agreed in the chat), or the segment.python setting in the server's settings.json points at a Python of the user's with torch, transformers>=5.25,<6, numpy and pillow; plus the SAM 2.1 weights. Without it the answer is segment_runtime_missing with what to do, without the weights model_missing. A saved project is needed. At most 3000 frames a run; the render holds the AE queue up to max_seconds. Without a supported GPU it runs on the CPU, about 9 s a frame: the answer then carries `estimate` (the run's time), to tell the user before waiting on it. A smaller SAM 2.1 model (tiny, small, base-plus) is faster with rougher edges: only when the user asks for it. " + AGENT_SAFETY_GUIDANCE,
       schema: AeSegmentSchema,
       handler: async (args, ctx) => {
         try {
@@ -96564,18 +98933,20 @@ function createSegmentTools(options = {}) {
     }
   ];
 }
-var fs71, path66, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, sharedWorker, segmentTools;
+var fs72, path67, TOOL5, MAX_FRAMES3, SEG_FOLDER_NAME, MARKER, KEEP_JOBS, MATTE_LO, MATTE_HI, CPU_S_PER_FRAME, GPU_DEADLINE_S_PER_FRAME, MIN_REQUEST_MS, MAX_REQUEST_MS, MAX_CPU_REQUEST_MS, r416, yieldLoop11, errMessage16, BoxSchema2, PointSchema, MoreSchema, SelectSchema, PromptSchema, AeSegmentSchema, segFolderName, normPath4, SAM3_MISSING, sharedWorker, segmentTools;
 var init_segment = __esm({
   "src/tools/ext/segment.ts"() {
     "use strict";
-    fs71 = __toESM(require("node:fs"), 1);
-    path66 = __toESM(require("node:path"), 1);
+    fs72 = __toESM(require("node:fs"), 1);
+    path67 = __toESM(require("node:path"), 1);
     init_zod();
     init_host();
     init_jsx();
     init_receipts();
+    init_install();
     init_jobs();
     init_paths2();
+    init_manifest2();
     init_worker();
     init_settings();
     init_common();
@@ -96591,7 +98962,7 @@ var init_segment = __esm({
     KEEP_JOBS = 5;
     MATTE_LO = 0.05;
     MATTE_HI = 0.35;
-    CPU_S_PER_FRAME = { large: 8.9, tiny: 3.4 };
+    CPU_S_PER_FRAME = { large: 8.9, tiny: 3.4, sam3: 8.9 };
     GPU_DEADLINE_S_PER_FRAME = 3;
     MIN_REQUEST_MS = 15 * 6e4;
     MAX_REQUEST_MS = 6 * 36e5;
@@ -96610,9 +98981,20 @@ var init_segment = __esm({
       box: BoxSchema2.optional(),
       points: external_exports.array(PointSchema).max(10).optional().describe("Clicks that refine the mask the track has on that frame: one background click alone cuts a leak off.")
     });
+    SelectSchema = external_exports.object({
+      mode: external_exports.enum(["all", "best", "nearest", "inside", "ids"]).describe("all: every instance. best: the n with the highest scores. nearest: the n whose mask is nearest `point` at `time`. inside: the n most inside `box` at `time` (only instances whose centre is in it). ids: the instances with these ids (ids of an earlier run of the same call: the same model and frames give the same ids)."),
+      n: external_exports.number().int().min(1).max(16).optional().describe("best, nearest, inside: how many to keep. Default 1."),
+      point: external_exports.object({ x: external_exports.number(), y: external_exports.number() }).optional().describe("nearest: a point on the thing wanted (comp px)."),
+      box: BoxSchema2.optional().describe("inside: a box round the thing wanted (comp px)."),
+      time: external_exports.number().min(0).optional().describe("The frame point or box are drawn on, comp seconds. Default: the prompt's time, else the run's first frame."),
+      ids: external_exports.array(external_exports.number().int().min(0)).min(1).max(16).optional().describe("ids: the instance ids to keep.")
+    }).describe("Which of the instances a text prompt finds to keep. Leave it out when you do not know: with several instances found the result is needs_choice and nothing is written.");
     PromptSchema = external_exports.object({
       name: external_exports.string().min(1).max(40).describe("The object's name: its layer is '<name> SEG <this>'. Unique in the call."),
-      time: external_exports.number().min(0).describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen."),
+      text: external_exports.string().min(1).max(120).optional().describe('SAM 3 only: a short noun phrase for a thing that has a name ("the hand", "phone screen"). SAM 3 finds every instance of it in the shot and tracks each, forwards and backwards from the frame it is first found on: one matte per instance you keep. Instead of a box or clicks (a `box` here only limits where instances are accepted: those whose centre is inside it at `time`).'),
+      select: SelectSchema.optional(),
+      min_score: external_exports.number().min(0).max(1).optional().describe("text: drop instances scored below this (0 to 1)."),
+      time: external_exports.number().min(0).optional().describe("The frame the box and points are drawn on, comp seconds: one where the object is clearly seen. Needed unless this is a text prompt."),
       box: BoxSchema2.optional(),
       points: external_exports.array(PointSchema).max(10).optional().describe("Up to 10 clicks; with a box they refine it (a background click inside the box cuts out what is not the object)."),
       more: external_exports.array(MoreSchema).max(8).optional().describe(
@@ -96626,7 +99008,9 @@ var init_segment = __esm({
       start: external_exports.number().min(0).optional().describe("First frame, comp seconds. Default: the work area's start."),
       end: external_exports.number().min(0).optional().describe("Last frame, comp seconds. Default: the work area's end. At most 3000 frames."),
       hide_layers: external_exports.array(LayerSelectorSchema).max(50).optional().describe("Layers to switch off in the render (an insert over the object, a grade that hides it). Earlier SEG layers and ae_occluder_matte's FG, MATTE, EDGE and REFLECTIONS are always off."),
-      model: external_exports.string().min(1).max(100).optional().describe("tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting, else large on every device. A smaller model is faster with rougher edges: only when the user asks for it."),
+      model: external_exports.string().min(1).max(100).optional().describe("sam3 (Meta's SAM 3: boxes, clicks and text prompts), tiny, small, base-plus or large (SAM 2.1), or a Hugging Face repo id. Default: the segment.model setting; else sam3 when it is installed and runs on this machine's GPU; else SAM 2.1 large. A smaller SAM 2.1 model is faster with rougher edges: only when the user asks for it. A text prompt needs sam3."),
+      layers: external_exports.enum(["separate", "combined"]).optional().describe("Text prompts: 'separate' (default): one SEG layer per kept instance, '<name> SEG <object> <instance id>', so each can be used or left out on its own; 'combined': one layer per text object, the union of its kept instances."),
+      max_instances: external_exports.number().int().min(1).max(16).optional().describe("Text prompts: the most instances tracked at once, all phrases together. Default 8."),
       name: external_exports.string().min(1).max(40).optional().describe("The run's name: layers '<name> SEG <obj>', folder '<name> seg'. Default: the first object's name."),
       replace_existing: external_exports.boolean().optional().describe("Replace this name's earlier SEG layers (and their sequences when nothing else uses them). Default false. With job_id it overrides the run's own setting for the write (a write that failed because layers of that name are in the comp is retried with it true)."),
       wait_s: external_exports.number().min(0).max(60).default(45).describe("Seconds this call waits for the run before returning its job_id. Default 45."),
@@ -96649,11 +99033,30 @@ var init_segment = __esm({
       }
       if (v.start !== void 0 && v.end !== void 0 && v.end < v.start) issue2("end is before start.", ["end"]);
       const seen = /* @__PURE__ */ new Set();
+      const texts = (v.prompts ?? []).filter((p) => p.text !== void 0).length;
+      if (texts > 0 && texts !== (v.prompts ?? []).length) issue2("Text prompts and box or click prompts go in separate calls: SAM 3 runs them as different jobs.", ["prompts"]);
+      if (texts > 0 && v.from_occluders !== void 0) issue2("from_occluders prompts the objects itself: give it no text prompts.", ["from_occluders"]);
+      if (texts === 0 && (v.layers !== void 0 || v.max_instances !== void 0)) issue2("layers and max_instances belong to text prompts.", ["layers"]);
+      const seenText = /* @__PURE__ */ new Set();
       (v.prompts ?? []).forEach((p, k) => {
         const key = fileSafe2(p.name).toLowerCase();
         if (seen.has(key)) issue2(`Two objects are named "${p.name}" (or the same once made safe for a file name).`, ["prompts", k, "name"]);
         seen.add(key);
-        if (!hasPrompt(p)) issue2(`"${p.name}" needs a box or at least one point labelled 'object'.`, ["prompts", k]);
+        if (p.text !== void 0) {
+          const t = p.text.trim().replace(/\s+/g, " ").toLowerCase();
+          if (!t) issue2(`"${p.name}": text is empty.`, ["prompts", k, "text"]);
+          if (seenText.has(t)) issue2(`Two objects have the text "${p.text}".`, ["prompts", k, "text"]);
+          seenText.add(t);
+          if ((p.points ?? []).length || (p.more ?? []).length) issue2(`"${p.name}" is a text prompt: points and more belong to box and click prompts. A box only limits where instances are accepted; select chooses among them.`, ["prompts", k]);
+          const s = p.select;
+          if (s?.mode === "nearest" && !s.point) issue2(`"${p.name}": select mode nearest needs select.point.`, ["prompts", k, "select"]);
+          if (s?.mode === "inside" && !s.box) issue2(`"${p.name}": select mode inside needs select.box.`, ["prompts", k, "select"]);
+          if (s?.mode === "ids" && !s.ids) issue2(`"${p.name}": select mode ids needs select.ids.`, ["prompts", k, "select"]);
+          return;
+        }
+        if (p.select !== void 0 || p.min_score !== void 0) issue2(`"${p.name}": select and min_score belong to text prompts.`, ["prompts", k]);
+        if (p.time === void 0) issue2(`"${p.name}" needs time: the frame its box and points are drawn on.`, ["prompts", k, "time"]);
+        if (!hasPrompt(p)) issue2(`"${p.name}" needs a box or at least one point labelled 'object', or a text (SAM 3).`, ["prompts", k]);
         (p.more ?? []).forEach((m, j) => {
           if (m.box === void 0 && !(m.points ?? []).length) issue2(`"${p.name}" more[${j}] needs a box or at least one point.`, ["prompts", k, "more", j]);
         });
@@ -96665,1854 +99068,16 @@ var init_segment = __esm({
       const s = p.replace(/\\/g, "/");
       return process.platform === "win32" ? s.toLowerCase() : s;
     };
+    SAM3_MISSING = `SAM 3 is not installed (its weights are not in the model cache). Only the person can install it, in the panel: ${SAM3_PANEL_STEPS} Tell them that; no tool installs SAM 3.`;
     sharedWorker = null;
     segmentTools = createSegmentTools();
-  }
-});
-
-// src/segment/manifest.ts
-function lock(key, platform, backend, pythonPlatform, localVersion, packages, downloadBytes, diskBytes, deepest) {
-  const suffix = localVersion ? `+${localVersion}` : "";
-  return {
-    key,
-    file: `req-${key}.txt`,
-    platform,
-    backend,
-    device: backend === "cpu" ? "cpu" : backend === "mps" ? "mps" : "cuda",
-    python_platform: pythonPlatform,
-    torch: `${PACKAGE_VERSIONS.torch}${suffix}`,
-    torchvision: `${PACKAGE_VERSIONS.torchvision}${suffix}`,
-    index_url: PYPI_INDEX,
-    extra_index_urls: localVersion ? [`${TORCH_INDEX}/${localVersion}`] : [],
-    index_strategy: localVersion ? "unsafe-best-match" : "first-index",
-    packages,
-    download_bytes: downloadBytes,
-    disk_bytes: diskBytes,
-    deepest_path_chars: deepest
-  };
-}
-function model(name, revision, config2, weights2) {
-  const files = [config2, weights2, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR];
-  return {
-    name,
-    repo: `facebook/sam2.1-hiera-${name}`,
-    revision,
-    license: "apache-2.0",
-    files,
-    bytes: files.reduce((s, f) => s + f.bytes, 0)
-  };
-}
-function unsupportedReason(platform, arch) {
-  if (platform === "darwin" && arch === "x64") {
-    return "Intel Macs are not supported: PyTorch stopped publishing macOS x86_64 builds after torch 2.2, and this runtime needs torch 2.11 (Apple silicon is supported).";
-  }
-  if (platform === "darwin" && arch === "arm64") return null;
-  if (platform === "win32" && arch === "x64") return null;
-  if (platform === "linux" && arch === "x64") return null;
-  if (platform === "win32" && arch === "arm64") {
-    return "Windows on ARM is not supported yet: there is no lock file for it (PyTorch's Windows ARM64 builds are CPU-only and untested here).";
-  }
-  return `This platform (${platform} ${arch}) is not supported: the runtime is built for Windows x64, macOS on Apple silicon and Linux x64.`;
-}
-function platformKey(platform, arch) {
-  if (unsupportedReason(platform, arch) !== null) return null;
-  if (platform === "win32") return "win-x64";
-  if (platform === "darwin") return "mac-arm64";
-  return "linux-x64";
-}
-function lockFor(platform, backend) {
-  if (platform === "mac-arm64") return backend === "mps" ? LOCKS["mac-arm64"] : null;
-  if (backend === "mps") return null;
-  return LOCKS[`${platform === "win-x64" ? "win" : "linux"}-${backend}`];
-}
-function estimateSizes(lockSpec, models) {
-  const p = lockSpec.platform;
-  const modelBytes = models.reduce((s, m) => s + MODELS[m].bytes, 0);
-  const parts = {
-    uv: { download_bytes: UV_ASSETS[p].bytes, disk_bytes: UV_ASSETS[p].disk_bytes },
-    python: { download_bytes: PYTHON_DOWNLOAD_BYTES[p], disk_bytes: PYTHON_DISK_BYTES[p] },
-    packages: { download_bytes: lockSpec.download_bytes, disk_bytes: lockSpec.disk_bytes, lock: lockSpec.file },
-    models: { download_bytes: modelBytes, disk_bytes: modelBytes, names: models }
-  };
-  return {
-    download_bytes: parts.uv.download_bytes + parts.python.download_bytes + parts.packages.download_bytes + parts.models.download_bytes,
-    disk_bytes: parts.uv.disk_bytes + parts.python.disk_bytes + parts.packages.disk_bytes + parts.models.disk_bytes,
-    parts
-  };
-}
-function requiredFreeBytes(estimate) {
-  return Math.max(MIN_FREE_BYTES, Math.ceil(estimate.disk_bytes * 1.25));
-}
-var UV_VERSION, UV_RELEASE, UV_ASSETS, PYTHON_VERSION, PYTHON_DOWNLOAD_BYTES, PYTHON_DISK_BYTES, PACKAGE_VERSIONS, PYPI_INDEX, TORCH_INDEX, LOCKS, CUDA_BUILDS, CUDA12_MIN_DRIVER_MAJOR, PREPROCESSOR, PROCESSOR, VIDEO_PREPROCESSOR, MODELS, MODEL_NAMES, DEFAULT_MODEL, MIN_FREE_BYTES, WIN_MAX_PATH_CHARS, UV_CACHE_ARCHIVE_PREFIX_CHARS;
-var init_manifest2 = __esm({
-  "src/segment/manifest.ts"() {
-    "use strict";
-    UV_VERSION = "0.13.12";
-    UV_RELEASE = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}`;
-    UV_ASSETS = {
-      "win-x64": {
-        target: "x86_64-pc-windows-msvc",
-        url: `${UV_RELEASE}/uv-x86_64-pc-windows-msvc.zip`,
-        sha256: "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d",
-        bytes: 15723714,
-        archive: "zip",
-        strip: 0,
-        exe: "uv.exe",
-        disk_bytes: 33649552
-      },
-      "mac-arm64": {
-        target: "aarch64-apple-darwin",
-        url: `${UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz`,
-        sha256: "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
-        bytes: 14648604,
-        archive: "tar.gz",
-        strip: 1,
-        exe: "uv",
-        disk_bytes: 28857200
-      },
-      "linux-x64": {
-        target: "x86_64-unknown-linux-gnu",
-        url: `${UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz`,
-        sha256: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
-        bytes: 17324785,
-        archive: "tar.gz",
-        strip: 1,
-        exe: "uv",
-        disk_bytes: 39339848
-      }
-    };
-    PYTHON_VERSION = "3.12.16";
-    PYTHON_DOWNLOAD_BYTES = {
-      "win-x64": 22379892,
-      "mac-arm64": 25272624,
-      "linux-x64": 34760539
-    };
-    PYTHON_DISK_BYTES = {
-      "win-x64": 66033736,
-      "mac-arm64": 76e6,
-      "linux-x64": 105e6
-    };
-    PACKAGE_VERSIONS = {
-      torch: "2.11.0",
-      torchvision: "0.26.0",
-      transformers: "5.25.0",
-      accelerate: "1.16.0",
-      "huggingface-hub": "2.5.0",
-      numpy: "2.5.5",
-      pillow: "13.0.0"
-    };
-    PYPI_INDEX = "https://pypi.org/simple";
-    TORCH_INDEX = "https://download.pytorch.org/whl";
-    LOCKS = {
-      "win-cu128": lock("win-cu128", "win-x64", "cu128", "x86_64-pc-windows-msvc", "cu128", 45, 2823997707, 4603516223, 119),
-      "win-cu126": lock("win-cu126", "win-x64", "cu126", "x86_64-pc-windows-msvc", "cu126", 45, 2666423217, 4358839603, 119),
-      "win-cpu": lock("win-cpu", "win-x64", "cpu", "x86_64-pc-windows-msvc", "", 45, 180169579, 644745340, 119),
-      "mac-arm64": lock("mac-arm64", "mac-arm64", "mps", "aarch64-apple-darwin", "", 44, 139355e3, 545852810, 137),
-      "linux-cu128": lock("linux-cu128", "linux-x64", "cu128", "x86_64-unknown-linux-gnu", "cu128", 63, 4016967239, 7078772e3, 119),
-      "linux-cu126": lock("linux-cu126", "linux-x64", "cu126", "x86_64-unknown-linux-gnu", "cu126", 63, 3607544622, 6395659604, 119),
-      "linux-cpu": lock("linux-cpu", "linux-x64", "cpu", "x86_64-unknown-linux-gnu", "cpu", 44, 258827801, 940157917, 119)
-    };
-    CUDA_BUILDS = {
-      cu128: {
-        backend: "cu128",
-        min_compute_capability: 7.5,
-        max_compute_capability: 12.9,
-        archs: { win32: "7.5;8.0;8.6;9.0;10.0;12.0", linux: "7.5;8.0;8.6;9.0;10.0;12.0" },
-        toolkit_driver: { win32: "570.65", linux: "570.26" }
-      },
-      cu126: {
-        backend: "cu126",
-        min_compute_capability: 5,
-        max_compute_capability: 9,
-        archs: { win32: "5.0;6.0;6.1;7.0;7.5;8.0;8.6;9.0", linux: "5.0;6.0;7.0;7.5;8.0;8.6;9.0" },
-        toolkit_driver: { win32: "560.76", linux: "560.28.03" }
-      }
-    };
-    CUDA12_MIN_DRIVER_MAJOR = 525;
-    PREPROCESSOR = { path: "preprocessor_config.json", bytes: 683, git_oid: "8499e53cb79bf1786a890021550e6994b9808f39" };
-    PROCESSOR = { path: "processor_config.json", bytes: 95, git_oid: "7556f607c3581a19f545de09d8b3fc98502b9f36" };
-    VIDEO_PREPROCESSOR = { path: "video_preprocessor_config.json", bytes: 705, git_oid: "aceb9b5b612e726cea11ae4db21c0964629aac3a" };
-    MODELS = {
-      tiny: model(
-        "tiny",
-        "de431c4043854a71d8101e17995dfe596bf101a5",
-        { path: "config.json", bytes: 5695, git_oid: "e8fa1e6d6d31299bba32d2f5759c2d156c8a6bd1" },
-        { path: "model.safetensors", bytes: 155908064, sha256: "48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7" }
-      ),
-      small: model(
-        "small",
-        "ee5bba1d82bb8749febdf90f45e84b687142ba03",
-        { path: "config.json", bytes: 5698, git_oid: "be32655f86eff2add48c6f0b234187ca83df32bd" },
-        { path: "model.safetensors", bytes: 184305280, sha256: "0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60" }
-      ),
-      "base-plus": model(
-        "base-plus",
-        "b7320756a13354e7530a63935656d35b2f91a290",
-        { path: "config.json", bytes: 5705, git_oid: "d533fd56f99f6111e55b12b430d73bf5717ba5d0" },
-        { path: "model.safetensors", bytes: 323476296, sha256: "2012733a0de5d03efd1bba550a2847c4551be9ef2e0d497c83074df66189f780" }
-      ),
-      large: model(
-        "large",
-        "665f8e2ad61cf5f53d65644ff27c8ee525124610",
-        { path: "config.json", bytes: 5705, git_oid: "62a1dd93657b383ec1e9bad75699747951d307c7" },
-        { path: "model.safetensors", bytes: 897897416, sha256: "dc407dce21301fd94abb395c5099b4f2c455fdc8a8f261ac3d0ea6d4cd197230" }
-      )
-    };
-    MODEL_NAMES = Object.keys(MODELS);
-    DEFAULT_MODEL = { cuda: "large", mps: "large", cpu: "large" };
-    MIN_FREE_BYTES = 8e9;
-    WIN_MAX_PATH_CHARS = 259;
-    UV_CACHE_ARCHIVE_PREFIX_CHARS = "\\archive-v0\\0123456789abcdef\\".length;
-  }
-});
-
-// src/segment/install.ts
-function defaultDeps() {
-  return {
-    platform: process.platform,
-    arch: process.arch,
-    env: process.env,
-    spawn: childProcess5.spawn,
-    spawnSync: childProcess5.spawnSync,
-    download: (req) => httpsDownload(req),
-    fs: nodeFs,
-    kill: (pid, signal) => process.kill(pid, signal),
-    now: () => Date.now(),
-    homedir: () => os6.homedir(),
-    checkModel: (hfHome, name, hash2) => checkModel(hfHome, name, nodeFs, process.platform, hash2)
-  };
-}
-function withDeps(partial2) {
-  const d = { ...defaultDeps(), ...partial2 ?? {} };
-  if (!partial2?.checkModel) d.checkModel = (hfHome, name, hash2) => checkModel(hfHome, name, d.fs, d.platform, hash2);
-  if (partial2?.spawn && !partial2.spawnSync) d.spawnSync = void 0;
-  return d;
-}
-function rootLayout(root, platform, overrides = {}) {
-  const p = platform === "win32" ? path67.win32 : path67.posix;
-  const venv = p.join(root, "venv");
-  const helper = helperDirs(root, platform, overrides.hfHome);
-  return {
-    root,
-    uvDir: p.join(root, "uv"),
-    uvExe: p.join(root, "uv", platform === "win32" ? "uv.exe" : "uv"),
-    pyDir: p.join(root, "py"),
-    venv,
-    venvPython: managedPython(root, platform),
-    sitePackages: platform === "win32" ? p.join(venv, "Lib", "site-packages") : p.join(venv, "lib", "python3.12", "site-packages"),
-    cacheDir: overrides.cacheDir ?? p.join(root, "cache"),
-    hfHome: helper.hfHome,
-    torchHome: helper.torchHome,
-    cudaCache: helper.cudaCache,
-    tmp: p.join(root, "tmp"),
-    binDir: p.join(root, "bin"),
-    logs: p.join(root, "logs"),
-    log: p.join(root, "logs", "install.log"),
-    state: p.join(root, "state.json"),
-    marker: p.join(root, ".chroma-seg")
-  };
-}
-function pathApi(platform) {
-  return platform === "win32" ? path67.win32 : path67.posix;
-}
-function isInside3(child, parent, platform) {
-  const p = pathApi(platform);
-  const rel = p.relative(p.resolve(parent), p.resolve(child));
-  return rel !== "" && !rel.startsWith("..") && !p.isAbsolute(rel);
-}
-function envGet(env, name, platform) {
-  if (env[name] !== void 0) return env[name];
-  if (platform !== "win32") return void 0;
-  const lower2 = name.toLowerCase();
-  for (const k of Object.keys(env)) if (k.toLowerCase() === lower2) return env[k];
-  return void 0;
-}
-function systemRoot(deps) {
-  return envGet(deps.env, "SystemRoot", deps.platform) || envGet(deps.env, "windir", deps.platform) || "C:\\Windows";
-}
-function firstExisting(deps, candidates) {
-  for (const c of candidates) {
-    try {
-      if (deps.fs.existsSync(c)) return c;
-    } catch {
-    }
-  }
-  return null;
-}
-function systemTool(deps, name) {
-  if (deps.platform === "win32") {
-    const sys32 = path67.win32.join(systemRoot(deps), "System32");
-    if (name === "tar") return firstExisting(deps, [path67.win32.join(sys32, "tar.exe")]);
-    if (name === "taskkill") return firstExisting(deps, [path67.win32.join(sys32, "taskkill.exe")]);
-    if (name === "reg") return firstExisting(deps, [path67.win32.join(sys32, "reg.exe")]);
-    if (name === "powershell") return firstExisting(deps, [path67.win32.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")]);
-    return null;
-  }
-  if (name === "tar") return firstExisting(deps, ["/usr/bin/tar", "/bin/tar"]);
-  if (name === "df") return firstExisting(deps, ["/bin/df", "/usr/bin/df"]);
-  return null;
-}
-function nvidiaSmiCandidates(deps) {
-  if (deps.platform === "win32") {
-    const programFiles = envGet(deps.env, "ProgramW6432", deps.platform) || envGet(deps.env, "ProgramFiles", deps.platform) || "C:\\Program Files";
-    return [
-      path67.win32.join(systemRoot(deps), "System32", "nvidia-smi.exe"),
-      path67.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
-    ];
-  }
-  if (deps.platform === "linux") return ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi"];
-  return [];
-}
-function iso(ms) {
-  return new Date(ms).toISOString();
-}
-function gb2(bytes) {
-  return `${(bytes / 1e9).toFixed(1)} GB`;
-}
-async function killTree(child, deps, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
-  const pid = child.pid;
-  if (pid === void 0) return;
-  if (deps.platform === "win32") {
-    const taskkill = systemTool(deps, "taskkill");
-    if (taskkill) {
-      await new Promise((resolve15) => {
-        let done = false;
-        const finish2 = () => {
-          if (!done) {
-            done = true;
-            resolve15();
-          }
-        };
-        try {
-          const k = deps.spawn(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
-          k.on("error", finish2);
-          k.on("exit", finish2);
-          setTimeout(finish2, Math.max(graceMs, 1e3) * 3);
-        } catch {
-          finish2();
-        }
-      });
-      return;
-    }
-    try {
-      child.kill();
-    } catch {
-    }
-    return;
-  }
-  try {
-    deps.kill(-pid, "SIGTERM");
-  } catch {
-    return;
-  }
-  await new Promise((resolve15) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve15();
-    const t = setTimeout(() => {
-      try {
-        deps.kill(-pid, "SIGKILL");
-      } catch {
-      }
-      resolve15();
-    }, graceMs);
-    child.once("exit", () => {
-      clearTimeout(t);
-      resolve15();
-    });
-  });
-}
-function killTreeSync(pid, deps) {
-  if (deps.platform === "win32") {
-    const taskkill = systemTool(deps, "taskkill");
-    if (!taskkill || !deps.spawnSync) return;
-    try {
-      deps.spawnSync(taskkill, ["/T", "/F", "/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout: 1e4 });
-    } catch {
-    }
-    return;
-  }
-  try {
-    deps.kill(-pid, "SIGKILL");
-  } catch {
-  }
-}
-function runProgram(deps, file2, args, opts, graceMs = DEFAULT_TIMEOUTS.killGraceMs) {
-  const keep = opts.keepLines ?? 200;
-  return new Promise((resolve15, reject) => {
-    if (opts.cancel?.cancelled) {
-      resolve15({ code: null, signal: null, stdout: [], stderr: [], timedOut: false, cancelled: true });
-      return;
-    }
-    let child;
-    try {
-      child = deps.spawn(file2, args, {
-        cwd: opts.cwd,
-        env: opts.env,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        // POSIX: its own process group, so a cancel reaches everything it starts.
-        detached: deps.platform !== "win32"
-      });
-    } catch (e) {
-      reject(e);
-      return;
-    }
-    const tracked = opts.cancel?.children;
-    tracked?.add(child);
-    const out = { stdout: [], stderr: [] };
-    const partial2 = { stdout: "", stderr: "" };
-    let timedOut = false;
-    let cancelled = false;
-    let settled = false;
-    let exited = null;
-    const pushLine = (stream, line) => {
-      const list3 = out[stream];
-      list3.push(line);
-      if (list3.length > keep) list3.shift();
-      try {
-        opts.onLine?.(line, stream);
-      } catch {
-      }
-    };
-    const decoders = { stdout: new import_node_string_decoder.StringDecoder("utf8"), stderr: new import_node_string_decoder.StringDecoder("utf8") };
-    const onData = (stream) => (chunk2) => {
-      const text = partial2[stream] + (Buffer.isBuffer(chunk2) ? decoders[stream].write(chunk2) : chunk2);
-      const lines = text.split(/\r\n|\n|\r/);
-      partial2[stream] = lines.pop() ?? "";
-      for (const l of lines) if (l.length > 0) pushLine(stream, l);
-    };
-    child.stdout?.on("data", onData("stdout"));
-    child.stderr?.on("data", onData("stderr"));
-    const finish2 = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unCancel();
-      tracked?.delete(child);
-      for (const s of ["stdout", "stderr"]) {
-        if (partial2[s].length > 0) pushLine(s, partial2[s]);
-        partial2[s] = "";
-      }
-      resolve15({ code: exited?.code ?? null, signal: exited?.signal ?? null, stdout: out.stdout, stderr: out.stderr, timedOut, cancelled });
-    };
-    const killAndSettle = () => {
-      void killTree(child, deps, graceMs);
-      setTimeout(finish2, graceMs * 4);
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killAndSettle();
-    }, opts.timeoutMs);
-    const unCancel = opts.cancel ? opts.cancel.onCancel(() => {
-      cancelled = true;
-      killAndSettle();
-    }) : () => void 0;
-    child.on("error", (e) => {
-      tracked?.delete(child);
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unCancel();
-      reject(e);
-    });
-    child.on("exit", (code, signal) => {
-      exited = { code, signal };
-      tracked?.delete(child);
-      setTimeout(finish2, graceMs);
-    });
-    child.on("close", (code, signal) => {
-      if (!exited) exited = { code, signal };
-      finish2();
-    });
-  });
-}
-function httpsDownload(req, deps = {}) {
-  const request3 = deps.request ?? https2.request;
-  const fsx = deps.fs ?? nodeFs;
-  const t = {
-    connectMs: req.timeouts?.connectMs ?? DEFAULT_TIMEOUTS.downloadConnectMs,
-    idleMs: req.timeouts?.idleMs ?? DEFAULT_TIMEOUTS.downloadIdleMs,
-    totalMs: req.timeouts?.totalMs ?? DEFAULT_TIMEOUTS.downloadTotalMs
-  };
-  const part2 = `${req.dest}.part`;
-  const expected = req.sha256.toLowerCase();
-  return new Promise((resolve15, reject) => {
-    let settled = false;
-    let current = null;
-    let sink = null;
-    const totalTimer = setTimeout(() => fail7(new InstallError("timeout", `Download of ${req.url} took longer than ${Math.round(t.totalMs / 1e3)} s`)), t.totalMs);
-    const unCancel = req.cancel ? req.cancel.onCancel(() => fail7(new InstallError("cancelled", "Cancelled during the download"))) : () => void 0;
-    const cleanup = async () => {
-      clearTimeout(totalTimer);
-      unCancel();
-      if (sink) {
-        const s = sink;
-        sink = null;
-        await new Promise((r) => {
-          if (s.destroyed || s.writableFinished) return r();
-          s.once("close", () => r());
-          s.destroy();
-        });
-      }
-      try {
-        await fsx.unlink(part2);
-      } catch {
-      }
-    };
-    function fail7(e) {
-      if (settled) return;
-      settled = true;
-      try {
-        current?.destroy(e);
-      } catch {
-      }
-      void cleanup().then(() => reject(e));
-    }
-    const get2 = (url3, redirects) => {
-      let parsed;
-      try {
-        parsed = new URL(url3);
-      } catch {
-        fail7(new InstallError("download_failed", `Not a URL: ${url3}`));
-        return;
-      }
-      if (parsed.protocol !== "https:") {
-        fail7(new InstallError("download_failed", `Refused a download over ${parsed.protocol.replace(":", "")}: ${url3} (https only)`));
-        return;
-      }
-      let connectTimer = null;
-      let idleTimer = null;
-      const clearTimers = () => {
-        if (connectTimer) clearTimeout(connectTimer);
-        if (idleTimer) clearTimeout(idleTimer);
-        connectTimer = idleTimer = null;
-      };
-      const armIdle = (r5) => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => r5.destroy(new InstallError("timeout", `No data from ${parsed.host} for ${Math.round(t.idleMs / 1e3)} s`)), t.idleMs);
-      };
-      const r = request3(parsed.toString(), { method: "GET", headers: { "User-Agent": "chroma-ae-mcp-installer", Accept: "*/*" } }, (res) => {
-        clearTimers();
-        const status = res.statusCode ?? 0;
-        if (REDIRECTS.has(status)) {
-          res.resume();
-          const loc = res.headers.location;
-          if (!loc) return fail7(new InstallError("download_failed", `HTTP ${status} without a Location from ${parsed.host}`));
-          if (redirects >= MAX_REDIRECTS) return fail7(new InstallError("download_failed", `More than ${MAX_REDIRECTS} redirects from ${req.url}`));
-          return get2(new URL(loc, parsed).toString(), redirects + 1);
-        }
-        if (status !== 200) {
-          res.resume();
-          return fail7(new InstallError("download_failed", `HTTP ${status} from ${parsed.host} for ${req.url}`));
-        }
-        const announced = Number(res.headers["content-length"]);
-        const total2 = Number.isFinite(announced) && announced > 0 ? announced : null;
-        if (req.bytes !== void 0 && total2 !== null && total2 !== req.bytes) {
-          res.resume();
-          return fail7(new InstallError("size_mismatch", `${req.url} is ${total2} bytes, the manifest says ${req.bytes}`));
-        }
-        const hash2 = crypto22.createHash("sha256");
-        let done = 0;
-        let lastReport = 0;
-        sink = fsx.createWriteStream(part2);
-        sink.on("error", (e) => fail7(new InstallError("download_failed", `Cannot write ${part2}: ${e.message}`)));
-        armIdle(r);
-        res.on("data", (chunk2) => {
-          if (settled) return;
-          armIdle(r);
-          hash2.update(chunk2);
-          done += chunk2.length;
-          if (sink && !sink.write(chunk2)) {
-            res.pause();
-            sink.once("drain", () => res.resume());
-          }
-          const now = Date.now();
-          if (req.onProgress && now - lastReport >= 250) {
-            lastReport = now;
-            req.onProgress(done, total2 ?? req.bytes ?? null);
-          }
-        });
-        res.on("error", (e) => fail7(new InstallError("download_failed", `Download of ${req.url} broke off: ${e.message}`)));
-        res.on("end", () => {
-          clearTimers();
-          if (settled) return;
-          const s = sink;
-          if (!s) return;
-          s.end(() => {
-            if (settled) return;
-            const got = hash2.digest("hex");
-            if (total2 !== null && done !== total2) return fail7(new InstallError("download_failed", `${req.url} ended after ${done} of ${total2} bytes`));
-            if (got !== expected) return fail7(new InstallError("sha_mismatch", `sha256 of ${req.url} is ${got}, the manifest says ${expected}: the file was deleted`));
-            sink = null;
-            fsx.rename(part2, req.dest).then(
-              () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(totalTimer);
-                unCancel();
-                req.onProgress?.(done, done);
-                resolve15({ bytes: done, sha256: got, url: url3 });
-              },
-              (e) => fail7(new InstallError("download_failed", `Cannot rename ${part2}: ${e.message}`))
-            );
-          });
-        });
-      });
-      current = r;
-      connectTimer = setTimeout(() => r.destroy(new InstallError("timeout", `No answer from ${parsed.host} in ${Math.round(t.connectMs / 1e3)} s`)), t.connectMs);
-      r.on("error", (e) => {
-        clearTimers();
-        fail7(e instanceof InstallError ? e : new InstallError("download_failed", `Download of ${url3} failed: ${e.message}`));
-      });
-      r.end();
-    };
-    get2(req.url, 0);
-  });
-}
-function parseNvidiaSmi(text, withComputeCap = true) {
-  const out = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const parts = line.split(",").map((s) => s.trim());
-    const tail = withComputeCap ? 3 : 2;
-    if (parts.length < tail + 1) continue;
-    const fields = parts.slice(-tail);
-    const name = parts.slice(0, parts.length - tail).join(", ");
-    const mem = Number(fields[0]);
-    const cc = withComputeCap && /^\d+\.\d+$/.test(fields[1]) ? fields[1] : null;
-    const driver = fields[tail - 1];
-    out.push({ name, memory_mb: Number.isFinite(mem) ? mem : null, compute_capability: cc, driver: /^\d+(\.\d+)*$/.test(driver) ? driver : null });
-  }
-  return out;
-}
-async function probeGpus(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  const smi = firstExisting(deps, nvidiaSmiCandidates(deps));
-  if (!smi) return { nvidia_smi: null, gpus: [] };
-  const env = baseEnv(deps, null);
-  try {
-    const r = await runProgram(deps, smi, ["--query-gpu=name,memory.total,compute_cap,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
-    if (r.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r.stdout.join("\n")) };
-    const r219 = await runProgram(deps, smi, ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], { env, timeoutMs });
-    if (r219.code === 0) return { nvidia_smi: smi, gpus: parseNvidiaSmi(r219.stdout.join("\n"), false) };
-    return { nvidia_smi: smi, gpus: [], error: (r219.stderr.concat(r219.stdout).join(" ") || `exit ${r219.code}`).slice(0, 300) };
-  } catch (e) {
-    return { nvidia_smi: smi, gpus: [], error: e instanceof Error ? e.message : String(e) };
-  }
-}
-function parseDfAvailableBytes2(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = /\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%/.exec(lines[i]);
-    if (m) return parseInt(m[3], 10) * 1024;
-  }
-  return null;
-}
-async function freeBytes(dir, deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  try {
-    if (deps.platform === "win32") {
-      const m = /^([A-Za-z]):[\\/]/.exec(dir);
-      const ps = systemTool(deps, "powershell");
-      if (!m || !ps) return null;
-      const r5 = await runProgram(deps, ps, ["-NoProfile", "-NonInteractive", "-Command", `(Get-PSDrive -Name ${m[1].toUpperCase()}).Free`], { env: baseEnv(deps, null), timeoutMs });
-      const text = r5.stdout.join("").trim();
-      return r5.code === 0 && /^\d+$/.test(text) ? Number(text) : null;
-    }
-    const df = systemTool(deps, "df");
-    if (!df) return null;
-    let probe = dir;
-    while (probe && !deps.fs.existsSync(probe) && path67.posix.dirname(probe) !== probe) probe = path67.posix.dirname(probe);
-    const r = await runProgram(deps, df, ["-Pk", probe], { env: baseEnv(deps, null), timeoutMs });
-    return r.code === 0 ? parseDfAvailableBytes2(r.stdout.join("\n")) : null;
-  } catch {
-    return null;
-  }
-}
-async function longPathsEnabled(deps, timeoutMs = DEFAULT_TIMEOUTS.probeMs) {
-  if (deps.platform !== "win32") return true;
-  const reg = systemTool(deps, "reg");
-  if (!reg) return null;
-  try {
-    const r = await runProgram(deps, reg, ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "/v", "LongPathsEnabled"], { env: baseEnv(deps, null), timeoutMs });
-    const m = /LongPathsEnabled\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(r.stdout.join("\n"));
-    if (m) return parseInt(m[1], 16) === 1;
-    return r.code === 1 ? false : null;
-  } catch {
-    return null;
-  }
-}
-function longPathNeed(layout, lockSpec) {
-  const venvDepth = layout.sitePackages.length + 1;
-  const cacheDepth = layout.cacheDir.length + UV_CACHE_ARCHIVE_PREFIX_CHARS;
-  const deepest = Math.max(venvDepth, cacheDepth) + lockSpec.deepest_path_chars;
-  return { deepest, needed: deepest > WIN_MAX_PATH_CHARS };
-}
-function driverMajor(driver) {
-  if (!driver) return null;
-  const m = /^(\d+)/.exec(driver);
-  return m ? Number(m[1]) : null;
-}
-function compareDriver(a, b) {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
-function chooseBuild(input2) {
-  const reason = unsupportedReason(input2.platform, input2.arch);
-  const key = platformKey(input2.platform, input2.arch);
-  if (reason || !key) return { supported: false, reason: reason ?? "unsupported platform", platform_key: null, device: "cpu", backend: "cpu", lock: null, gpu: null, notes: [] };
-  if (key === "mac-arm64") return { supported: true, platform_key: key, device: "mps", backend: "mps", lock: lockFor(key, "mps"), gpu: null, notes: [] };
-  const notes = [];
-  const cpu = (note, gpu2) => {
-    notes.push(note);
-    return { supported: true, platform_key: key, device: "cpu", backend: "cpu", lock: lockFor(key, "cpu"), gpu: gpu2, notes };
-  };
-  const ranked = input2.gpus.slice().sort((a, b) => Number(b.compute_capability ?? 0) - Number(a.compute_capability ?? 0) || (b.memory_mb ?? 0) - (a.memory_mb ?? 0));
-  const gpu = ranked[0] ?? null;
-  if (input2.device === "cpu") return cpu("CPU build as asked (no CUDA download); segmentation runs on the processor, slower.", gpu);
-  if (!gpu) return cpu("No NVIDIA GPU found (nvidia-smi): the CPU build; segmentation runs on the processor, about 9 s a frame with large.", null);
-  const major = driverMajor(gpu.driver);
-  if (major === null || major < CUDA12_MIN_DRIVER_MAJOR) {
-    return cpu(
-      `NVIDIA driver ${gpu.driver ?? "unknown"} on ${gpu.name} is older than ${CUDA12_MIN_DRIVER_MAJOR}, which PyTorch's CUDA 12 builds need: the CPU build. Update the NVIDIA driver and install again to use the GPU.`,
-      gpu
-    );
-  }
-  const cc = gpu.compute_capability === null ? null : Number(gpu.compute_capability);
-  let backend;
-  if (cc === null) {
-    backend = "cu126";
-    notes.push(`nvidia-smi does not report ${gpu.name}'s compute capability: the CUDA 12.6 build, which has the widest range of GPUs.`);
-  } else if (cc >= CUDA_BUILDS.cu128.min_compute_capability) {
-    backend = "cu128";
-    if (cc > CUDA_BUILDS.cu128.max_compute_capability) notes.push(`${gpu.name} (compute capability ${gpu.compute_capability}) is newer than the build's kernels: the self-test will tell whether it runs.`);
-  } else if (cc >= CUDA_BUILDS.cu126.min_compute_capability) {
-    backend = "cu126";
-    notes.push(
-      `${gpu.name} has compute capability ${gpu.compute_capability}; PyTorch's CUDA 12.8 build starts at 7.5, so this installs the CUDA 12.6 build of the same torch 2.11.0, which still has kernels for it.`
-    );
-  } else {
-    return cpu(`${gpu.name} has compute capability ${gpu.compute_capability}, older than any PyTorch CUDA build supports (5.0): the CPU build.`, gpu);
-  }
-  const ga = CUDA_BUILDS[backend].toolkit_driver[input2.platform === "win32" ? "win32" : "linux"];
-  if (gpu.driver && compareDriver(gpu.driver, ga) < 0) {
-    notes.push(`Driver ${gpu.driver} is older than ${ga}, the one CUDA ${backend === "cu128" ? "12.8" : "12.6"} shipped with; it runs through CUDA's minor-version compatibility. If the self-test fails, update the NVIDIA driver.`);
-  }
-  if (ranked.length > 1) notes.push(`${ranked.length} NVIDIA GPUs; chose for ${gpu.name}.`);
-  return { supported: true, platform_key: key, device: "cuda", backend, lock: lockFor(key, backend), gpu, notes };
-}
-async function readState2(file2, fsx = nodeFs) {
-  try {
-    const j = JSON.parse((await fsx.readFile(file2)).toString("utf8"));
-    return j && j.schema === 1 ? j : null;
-  } catch {
-    return null;
-  }
-}
-async function writeState(file2, state, fsx) {
-  const tmp = `${file2}.tmp`;
-  await fsx.writeFile(tmp, JSON.stringify(state, null, 1));
-  await fsx.rename(tmp, file2);
-}
-function baseEnv(deps, layout) {
-  const env = {};
-  const names = deps.platform === "win32" ? PASS_WIN.concat(PASS_NET) : PASS_POSIX.concat(PASS_NET);
-  for (const n of names) {
-    const v = envGet(deps.env, n, deps.platform);
-    if (v !== void 0 && v !== "") env[n] = v;
-  }
-  if (deps.platform === "win32") {
-    const sr = systemRoot(deps);
-    env.SystemRoot = sr;
-    env.PATH = [path67.win32.join(sr, "System32"), sr, path67.win32.join(sr, "System32", "Wbem")].join(";");
-  } else {
-    env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-  }
-  env.NO_COLOR = "1";
-  if (layout) {
-    const p = pathApi(deps.platform);
-    if (deps.platform === "win32") {
-      env.TEMP = layout.tmp;
-      env.TMP = layout.tmp;
-    } else {
-      env.TMPDIR = layout.tmp;
-      env.HOME = p.join(layout.tmp, "home");
-      env.XDG_CACHE_HOME = p.join(layout.tmp, "xdg", "cache");
-      env.XDG_DATA_HOME = p.join(layout.tmp, "xdg", "data");
-      env.XDG_CONFIG_HOME = p.join(layout.tmp, "xdg", "config");
-      env.XDG_STATE_HOME = p.join(layout.tmp, "xdg", "state");
-      env.XDG_BIN_HOME = layout.binDir;
-    }
-  }
-  return env;
-}
-function uvEnv(deps, layout) {
-  const p = pathApi(deps.platform);
-  const env = baseEnv(deps, layout);
-  env.UV_CACHE_DIR = layout.cacheDir;
-  env.UV_PYTHON_INSTALL_DIR = layout.pyDir;
-  env.UV_PYTHON_BIN_DIR = layout.binDir;
-  env.UV_TOOL_DIR = p.join(layout.tmp, "uv-tools");
-  env.UV_TOOL_BIN_DIR = layout.binDir;
-  env.UV_CREDENTIALS_DIR = p.join(layout.tmp, "uv-credentials");
-  env.UV_NO_CONFIG = "1";
-  env.UV_PYTHON_PREFERENCE = "only-managed";
-  env.UV_PYTHON_DOWNLOADS = "manual";
-  env.UV_NO_MODIFY_PATH = "1";
-  env.UV_PYTHON_INSTALL_BIN = "0";
-  env.UV_PYTHON_INSTALL_REGISTRY = "0";
-  env.UV_NO_ENV_FILE = "1";
-  if (deps.platform !== "darwin") env.UV_LINK_MODE = "hardlink";
-  return env;
-}
-function helperRunEnv(deps, layout, online) {
-  return { ...baseEnv(deps, layout), ...helperEnv(layout.root, { platform: deps.platform, hfHome: layout.hfHome, online }) };
-}
-function snapshotDir(hfHome, spec, platform) {
-  const p = pathApi(platform);
-  return p.join(hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "snapshots", spec.revision);
-}
-async function hashFile(file2, fsx, kind, size) {
-  const h = crypto22.createHash(kind === "sha256" ? "sha256" : "sha1");
-  if (kind === "git") h.update(`blob ${size}\0`);
-  await new Promise((resolve15, reject) => {
-    const s = fsx.createReadStream(file2, { highWaterMark: 4 << 20 });
-    s.on("data", (c) => h.update(c));
-    s.on("error", reject);
-    s.on("end", () => resolve15());
-  });
-  return h.digest("hex");
-}
-async function checkModel(hfHome, name, fsx, platform, hash2) {
-  const spec = MODELS[name];
-  const r = await checkFiles(snapshotDir(hfHome, spec, platform), spec.files, fsx, platform, hash2);
-  return { model: name, ...r };
-}
-async function checkFiles(dir, files, fsx, platform, hash2) {
-  const problems = [];
-  let present2 = true;
-  for (const f of files) {
-    const file2 = pathApi(platform).join(dir, f.path);
-    let size;
-    try {
-      size = (await fsx.stat(file2)).size;
-    } catch {
-      present2 = false;
-      problems.push(`${f.path} missing`);
-      continue;
-    }
-    if (size !== f.bytes) {
-      problems.push(`${f.path} is ${size} bytes, expected ${f.bytes}`);
-      continue;
-    }
-    if (hash2) {
-      if (f.sha256) {
-        const got = await hashFile(file2, fsx, "sha256", size);
-        if (got !== f.sha256) problems.push(`${f.path} sha256 ${got}, expected ${f.sha256}`);
-      } else if (f.git_oid) {
-        const got = await hashFile(file2, fsx, "git", size);
-        if (got !== f.git_oid) problems.push(`${f.path} git blob ${got}, expected ${f.git_oid}`);
-      }
-    }
-  }
-  return { present: present2, ok: present2 && problems.length === 0, problems };
-}
-async function pinMainRef(layout, spec, deps) {
-  const p = pathApi(deps.platform);
-  const refs = p.join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`, "refs");
-  const main = p.join(refs, "main");
-  let current = null;
-  try {
-    current = (await deps.fs.readFile(main)).toString("utf8").trim();
-  } catch {
-    current = null;
-  }
-  if (current === spec.revision) return;
-  if (current !== null && !isInside3(layout.hfHome, layout.root, deps.platform)) return;
-  await deps.fs.mkdir(refs);
-  await deps.fs.writeFile(main, spec.revision);
-}
-async function removeTree(target, root, deps, counts = { files: 0, dirs: 0, links: 0 }, limiter = new Limiter(WALK_CONCURRENCY)) {
-  if (!isInside3(target, root, deps.platform)) throw new InstallError("root_invalid", `Refused to delete ${target}: it is not inside ${root}`);
-  const fsx = deps.fs;
-  let st;
-  try {
-    st = await limiter.run(() => fsx.lstat(target));
-  } catch (e) {
-    if (e.code === "ENOENT") return counts;
-    throw e;
-  }
-  if (st.isSymbolicLink()) {
-    try {
-      await limiter.run(() => fsx.unlink(target));
-    } catch {
-      await limiter.run(() => fsx.rmdir(target));
-    }
-    counts.links++;
-    return counts;
-  }
-  if (st.isDirectory()) {
-    const names = await limiter.run(() => fsx.readdir(target));
-    await Promise.all(names.map((name) => removeTree(pathApi(deps.platform).join(target, name), root, deps, counts, limiter)));
-    await limiter.run(() => fsx.rmdir(target));
-    counts.dirs++;
-    return counts;
-  }
-  try {
-    await limiter.run(() => fsx.unlink(target));
-  } catch (e) {
-    const code = e.code;
-    if (code !== "EPERM" && code !== "EACCES") throw e;
-    await limiter.run(async () => {
-      await fsx.chmod(target, 438);
-      await fsx.unlink(target);
-    });
-  }
-  counts.files++;
-  return counts;
-}
-function rootProblem(root, deps) {
-  const p = pathApi(deps.platform);
-  if (!root || !p.isAbsolute(root)) return `The segmentation folder must be an absolute path, not "${root}".`;
-  const resolved = p.resolve(root);
-  if (p.parse(resolved).root === resolved) return `The segmentation folder cannot be a drive's top folder (${resolved}).`;
-  if (deps.platform === "win32" && /^\\\\/.test(resolved)) return `The segmentation folder must be on a local drive, not a network share (${resolved}).`;
-  const home = deps.homedir();
-  if (home && (p.resolve(home) === resolved || isInside3(home, resolved, deps.platform))) return `The segmentation folder cannot be the home folder or a folder above it (${resolved}).`;
-  return null;
-}
-async function unknownEntries(root, fsx) {
-  let names;
-  try {
-    names = await fsx.readdir(root);
-  } catch {
-    return [];
-  }
-  const known = new Set(KNOWN_ENTRIES);
-  return names.filter((n) => !known.has(n));
-}
-function lockDirOf(helperScript, opts, platform) {
-  if (opts.lockDir) return opts.lockDir;
-  return helperScript ? pathApi(platform).dirname(helperScript) : null;
-}
-async function planInstall(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
-  const p = pathApi(deps.platform);
-  const notes = [];
-  const base = (choice2) => ({
-    ok: false,
-    root,
-    supported: choice2?.supported ?? false,
-    platform_key: choice2?.platform_key ?? null,
-    device: choice2?.device ?? "cpu",
-    backend: choice2?.backend ?? "cpu",
-    lock: null,
-    models: [],
-    gpu: choice2?.gpu ?? null,
-    gpus: [],
-    sizes: null,
-    free_bytes: null,
-    required_free_bytes: null,
-    long_paths: null,
-    notes,
-    summary: ""
-  });
-  const refuse2 = (plan3, code, message) => ({ ...plan3, ok: false, refusal: { code, message }, summary: message });
-  const unsupported = unsupportedReason(deps.platform, deps.arch);
-  if (unsupported) return refuse2(base(null), "unsupported_platform", unsupported);
-  const rp = rootProblem(root, deps);
-  if (rp) return refuse2(base(null), "root_invalid", rp);
-  const probe = await probeGpus(deps, t.probeMs);
-  if (probe.error) notes.push(`nvidia-smi failed: ${probe.error}`);
-  const choice = chooseBuild({ platform: deps.platform, arch: deps.arch, gpus: probe.gpus, device: opts.device });
-  notes.push(...choice.notes);
-  const plan2 = base(choice);
-  plan2.gpus = probe.gpus;
-  if (!choice.lock) return refuse2(plan2, "unsupported_platform", choice.reason ?? "No lock file for this platform.");
-  const models = (opts.models && opts.models.length ? opts.models : [DEFAULT_MODEL[choice.device]]).filter((m, i, a) => a.indexOf(m) === i);
-  const bad4 = models.filter((m) => !MODEL_NAMES.includes(m));
-  if (bad4.length) return refuse2(plan2, "bad_request", `Unknown model(s) ${bad4.join(", ")}: one of ${MODEL_NAMES.join(", ")}.`);
-  plan2.models = models;
-  const lockDir = lockDirOf(helperScript, opts, deps.platform);
-  const lockPath = lockDir ? opts.lockDir ? path67.join(opts.lockDir, choice.lock.file) : p.join(lockDir, choice.lock.file) : null;
-  plan2.lock = lockPath ? { file: choice.lock.file, path: lockPath } : null;
-  plan2.sizes = estimateSizes(choice.lock, models);
-  plan2.required_free_bytes = requiredFreeBytes(plan2.sizes);
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  if (deps.platform === "win32") {
-    const need = longPathNeed(layout, choice.lock);
-    const enabled = need.needed ? await longPathsEnabled(deps, t.probeMs) : null;
-    plan2.long_paths = { deepest_chars: need.deepest, limit_chars: WIN_MAX_PATH_CHARS, needed: need.needed, enabled };
-    if (need.needed && enabled !== true) {
-      return refuse2(
-        plan2,
-        "long_paths",
-        `The segmentation folder ${root} is too deep for Windows' path limit: torch's deepest file would be ${need.deepest} characters there, over ${WIN_MAX_PATH_CHARS}, and long paths are ${enabled === false ? "off" : "not known to be on"} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled). Set the segment root setting to a short folder such as C:\\chroma-seg, or have an administrator set LongPathsEnabled to 1, then install again.`
-      );
-    }
-    const venvDrive = /^([A-Za-z]):/.exec(layout.venv)?.[1]?.toUpperCase();
-    const cacheDrive = /^([A-Za-z]):/.exec(layout.cacheDir)?.[1]?.toUpperCase();
-    if (venvDrive && cacheDrive && venvDrive !== cacheDrive) notes.push(`The uv cache (${layout.cacheDir}) is on another drive than the venv: uv copies instead of hardlinking, so the packages take their space twice.`);
-  }
-  plan2.free_bytes = await freeBytes(root, deps, t.probeMs);
-  if (plan2.free_bytes === null) notes.push(`Free space on ${root}'s drive could not be read; the install needs about ${gb2(plan2.required_free_bytes)}.`);
-  else if (plan2.free_bytes < plan2.required_free_bytes) {
-    return refuse2(plan2, "disk_space", `The install needs ${gb2(plan2.required_free_bytes)} free on ${root}'s drive and ${gb2(plan2.free_bytes)} is free. Free some space, or set the segment root setting to a folder on another drive.`);
-  }
-  if (!lockPath || !deps.fs.existsSync(lockPath)) return refuse2(plan2, "lock_missing", `The lock file ${choice.lock.file} is not in ${lockDir ?? "panel/tools/segment"}: this install of the extension is incomplete.`);
-  const unknown2 = await unknownEntries(root, deps.fs);
-  if (unknown2.length > 0 && !deps.fs.existsSync(layout.marker)) {
-    return refuse2(plan2, "root_not_empty", `${root} already holds files this installer did not make (${unknown2.slice(0, 5).join(", ")}${unknown2.length > 5 ? ", ..." : ""}). Point the segment root setting at an empty or new folder.`);
-  }
-  if (opts.requireHelper !== false && (!helperScript || !deps.fs.existsSync(helperScript))) {
-    return refuse2(plan2, "helper_missing", `The segmentation helper (panel/tools/segment/chroma_segment.py) is not in this install of the extension.`);
-  }
-  const s = plan2.sizes;
-  const what = choice.device === "cuda" ? `PyTorch ${choice.lock.torch} for ${choice.gpu?.name ?? "the NVIDIA GPU"}` : choice.device === "mps" ? `PyTorch ${choice.lock.torch} (Apple GPU through Metal)` : `PyTorch ${choice.lock.torch} (CPU only)`;
-  plan2.ok = true;
-  plan2.summary = `Downloads about ${gb2(s.download_bytes)} (uv ${UV_VERSION}, Python ${PYTHON_VERSION}, ${what}, transformers ${PACKAGE_VERSIONS.transformers}, SAM 2.1 ${models.join(", ")} weights) and uses about ${gb2(s.disk_bytes)} in ${root}. Every file is pinned and hash-checked; nothing is uploaded; remove deletes the folder.`;
-  return plan2;
-}
-function rootKey(root, platform) {
-  const r = pathApi(platform).resolve(root);
-  return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
-}
-function runningInstall(root, platform = process.platform) {
-  const j = jobs.get(rootKey(root, platform));
-  return j ? j.progress() : null;
-}
-function startInstall(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const key = rootKey(root, deps.platform);
-  const existing = jobs.get(key);
-  if (existing && existing.progress().state === "running") throw new InstallError("install_running", `An install into ${root} is already running (job ${existing.id}).`);
-  const id = `seg-install-${deps.now().toString(36)}-${crypto22.randomBytes(3).toString("hex")}`;
-  const cancel = new CancelSignal();
-  const startedMs = deps.now();
-  const progress = {
-    id,
-    root,
-    state: "running",
-    step: "preflight",
-    step_index: 1,
-    steps_total: STEPS.length,
-    percent: 0,
-    message: "Checking this machine",
-    started_at: iso(startedMs),
-    updated_at: iso(startedMs)
-  };
-  const report2 = (patch) => {
-    Object.assign(progress, patch, { updated_at: iso(deps.now()) });
-    try {
-      opts.onProgress?.({ ...progress });
-    } catch {
-    }
-  };
-  const job = {
-    id,
-    root,
-    promise: Promise.resolve(null),
-    progress: () => ({ ...progress }),
-    cancel: () => cancel.cancel(),
-    killNow: () => {
-      for (const child of Array.from(cancel.children)) {
-        if (child.pid !== void 0) killTreeSync(child.pid, deps);
-      }
-      cancel.cancel();
-    }
-  };
-  jobs.set(key, job);
-  const failed = (e) => ({
-    ok: false,
-    root,
-    status: "partial",
-    error: { code: e instanceof InstallError ? e.code : "internal", step: e instanceof InstallError ? e.step : progress.step, message: e instanceof Error ? e.message : String(e) },
-    notes: [],
-    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
-    log: rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome }).log
-  });
-  job.promise = runInstall(root, helperScript, opts, deps, cancel, report2, startedMs).catch(failed).then((outcome) => {
-    report2({
-      state: outcome.ok ? "done" : outcome.error?.code === "cancelled" ? "cancelled" : "failed",
-      percent: outcome.ok && !outcome.stopped_after ? 100 : progress.percent,
-      message: outcome.ok ? outcome.stopped_after ? `Stopped after ${outcome.stopped_after}` : "Installed" : outcome.error?.message ?? "Failed",
-      error: outcome.error ? { code: outcome.error.code, message: outcome.error.message } : void 0
-    });
-    return outcome;
-  });
-  return job;
-}
-function killInstallsSync() {
-  let n = 0;
-  for (const job of Array.from(jobs.values())) {
-    if (job.progress().state !== "running") continue;
-    job.killNow();
-    n++;
-  }
-  return n;
-}
-async function cancelInstall(root, opts = {}) {
-  const platform = opts.platform ?? process.platform;
-  const job = jobs.get(rootKey(root, platform));
-  if (!job || job.progress().state !== "running") return { cancelled: false, progress: job ? job.progress() : null };
-  job.cancel();
-  await Promise.race([job.promise, new Promise((r) => setTimeout(r, opts.waitMs ?? 3e4).unref?.())]);
-  return { cancelled: true, progress: job.progress() };
-}
-function stepBase(step3) {
-  let s = 0;
-  for (const n of STEPS) {
-    if (n === step3) break;
-    s += STEP_WEIGHT[n];
-  }
-  return s;
-}
-function stepProgress(ctx, step3, fraction, message) {
-  const f = Math.min(1, Math.max(0, fraction));
-  const patch = { step: step3, step_index: STEPS.indexOf(step3) + 1, percent: Math.round((stepBase(step3) + STEP_WEIGHT[step3] * f) * 10) / 10 };
-  if (message) patch.message = message;
-  ctx.report(patch);
-}
-async function saveState2(ctx) {
-  ctx.state.updated_at = iso(ctx.deps.now());
-  await writeState(ctx.layout.state, ctx.state, ctx.deps.fs);
-}
-async function runStep(ctx, step3, code, file2, args, env, timeoutMs, onLine) {
-  ctx.log(`$ ${[file2, ...args].map((a) => /\s/.test(a) ? `"${a}"` : a).join(" ")}
-`);
-  ctx.log(`  env: ${Object.keys(env).filter((k) => /^(UV_|HF_|TORCH_|CUDA_|PYTORCH_|TEMP|TMP|HOME|XDG_|PATH$)/.test(k)).map((k) => `${k}=${env[k]}`).join(" ")}
-`);
-  const r = await runProgram(ctx.deps, file2, args, {
-    env,
-    cwd: ctx.layout.root,
-    timeoutMs,
-    cancel: ctx.cancel,
-    onLine: (line, stream) => {
-      ctx.log(`  ${stream === "stderr" ? "!" : ">"} ${line}
-`);
-      onLine?.(line, stream);
-    }
-  }, ctx.t.killGraceMs);
-  ctx.log(`  exit ${r.code}${r.signal ? ` (${r.signal})` : ""}${r.timedOut ? " (timed out)" : ""}${r.cancelled ? " (cancelled)" : ""}
-`);
-  if (r.cancelled || ctx.cancel.cancelled) throw new InstallError("cancelled", `Cancelled during ${step3}`, step3);
-  if (r.timedOut) throw new InstallError("timeout", `${step3} took longer than ${Math.round(timeoutMs / 1e3)} s and was stopped`, step3);
-  if (r.code !== 0) {
-    const tail = r.stderr.concat(r.stdout).slice(-6).join(" | ").slice(0, 900);
-    throw new InstallError(code, `${step3} failed (exit ${r.code}): ${tail || "no output"}`, step3);
-  }
-  return r;
-}
-async function renameRetry(fsx, from, to, tries = 5, delayMs = 400) {
-  for (let i = 1; ; i++) {
-    try {
-      await fsx.rename(from, to);
-      return;
-    } catch (e) {
-      const code = e.code;
-      if (i >= tries || code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
-      await new Promise((r) => setTimeout(r, delayMs * i));
-    }
-  }
-}
-async function lexists(fsx, p) {
-  try {
-    await fsx.lstat(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function lastJson(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const l = lines[i].trim();
-    if (!l.startsWith("{")) continue;
-    try {
-      const j = JSON.parse(l);
-      if (j && typeof j === "object" && "ok" in j) return j;
-    } catch {
-    }
-  }
-  return null;
-}
-async function cleanStart(ctx) {
-  const removed = [];
-  for (const name of INSTALL_ENTRIES) {
-    const target = pathApi(ctx.deps.platform).join(ctx.layout.root, name);
-    if (!await lexists(ctx.deps.fs, target)) continue;
-    await removeTree(target, ctx.layout.root, ctx.deps);
-    removed.push(name);
-  }
-  return removed;
-}
-async function stepUv(ctx, platform) {
-  const { deps, layout } = ctx;
-  const p = pathApi(deps.platform);
-  const asset = UV_ASSETS[platform];
-  const dlDir = p.join(layout.tmp, "downloads");
-  await deps.fs.mkdir(dlDir);
-  const archive = p.join(dlDir, p.basename(new URL(asset.url).pathname));
-  stepProgress(ctx, "uv", 0, `Downloading uv ${UV_VERSION} (${(asset.bytes / 1e6).toFixed(0)} MB)`);
-  ctx.log(`download ${asset.url} -> ${archive} (sha256 ${asset.sha256})
-`);
-  const res = await deps.download({
-    url: asset.url,
-    dest: archive,
-    sha256: asset.sha256,
-    bytes: asset.bytes,
-    cancel: ctx.cancel,
-    timeouts: { connectMs: ctx.t.downloadConnectMs, idleMs: ctx.t.downloadIdleMs, totalMs: ctx.t.downloadTotalMs },
-    onProgress: (done, total2) => stepProgress(ctx, "uv", total2 ? 0.7 * done / total2 : 0)
-  });
-  ctx.log(`  ${res.bytes} bytes from ${res.url}, sha256 ok
-`);
-  const tar = systemTool(deps, "tar");
-  if (!tar) throw new InstallError("extract_failed", "No system tar (Windows: %SystemRoot%\\System32\\tar.exe; macOS and Linux: /usr/bin/tar).", "uv");
-  const partial2 = p.join(layout.root, "uv.partial");
-  if (deps.fs.existsSync(partial2)) await removeTree(partial2, layout.root, deps);
-  await deps.fs.mkdir(partial2);
-  const args = asset.archive === "zip" ? ["-x", "-f", archive, "-C", partial2] : ["-x", "-z", "-f", archive, "-C", partial2, "--strip-components", String(asset.strip)];
-  await runStep(ctx, "uv", "extract_failed", tar, args, baseEnv(deps, layout), ctx.t.extractMs);
-  const exe = p.join(partial2, asset.exe);
-  if (!deps.fs.existsSync(exe)) throw new InstallError("extract_failed", `uv's archive did not hold ${asset.exe}`, "uv");
-  if (deps.platform !== "win32") await deps.fs.chmod(exe, 493);
-  await renameRetry(deps.fs, partial2, layout.uvDir);
-  await deps.fs.unlink(archive).catch(() => void 0);
-  const v = await runStep(ctx, "uv", "uv_failed", layout.uvExe, ["--version"], uvEnv(deps, layout), ctx.t.uvMs);
-  const line = v.stdout.join(" ").trim();
-  if (!new RegExp(`^uv ${UV_VERSION.replace(/\./g, "\\.")}\\b`).test(line)) throw new InstallError("uv_failed", `uv says "${line}", expected uv ${UV_VERSION}`, "uv");
-}
-async function stepPackages(ctx, lockSpec, lockPath) {
-  const { deps, layout } = ctx;
-  const args = [
-    "pip",
-    "install",
-    "--python",
-    layout.venvPython,
-    "--require-hashes",
-    "--no-build",
-    "--strict",
-    "-r",
-    lockPath,
-    "--index-url",
-    lockSpec.index_url,
-    ...lockSpec.extra_index_urls.flatMap((u) => ["--extra-index-url", u]),
-    "--index-strategy",
-    lockSpec.index_strategy
-  ];
-  let announced = 0;
-  let downloaded = 0;
-  stepProgress(ctx, "packages", 0, `Installing PyTorch ${lockSpec.torch} and transformers (${gb2(lockSpec.download_bytes)} to download)`);
-  await runStep(ctx, "packages", "packages_failed", layout.uvExe, args, uvEnv(deps, layout), ctx.t.packagesMs, (line) => {
-    const l = line.trim();
-    if (/^Resolved \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.03, l);
-    else if (/^Downloading \S+/.test(l)) {
-      announced++;
-      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
-    } else if (/^Downloaded \S+/.test(l)) {
-      downloaded++;
-      stepProgress(ctx, "packages", 0.03 + 0.87 * downloaded / Math.max(announced, 1), l);
-    } else if (/^Prepared \d+ packages?/.test(l)) stepProgress(ctx, "packages", 0.9, l);
-    else if (/^Installed \d+ packages?/.test(l)) stepProgress(ctx, "packages", 1, l);
-  });
-}
-async function discardWeights(ctx, spec) {
-  const { deps, layout } = ctx;
-  const dir = pathApi(deps.platform).join(layout.hfHome, "hub", `models--${spec.repo.replace("/", "--")}`);
-  if (!isInside3(dir, layout.root, deps.platform)) {
-    ctx.log(`weights ${spec.repo}: failed its hashes but lives outside ${layout.root} (${dir}); left in place, delete it by hand
-`);
-    return;
-  }
-  try {
-    await removeTree(dir, layout.root, deps);
-    ctx.log(`weights ${spec.repo}: failed its hashes, deleted ${dir}
-`);
-  } catch (e) {
-    ctx.log(`weights ${spec.repo}: failed its hashes and could not be deleted (${e instanceof Error ? e.message : String(e)}): delete ${dir} by hand
-`);
-  }
-}
-async function stepWeights(ctx, helperScript, models) {
-  const { deps, layout } = ctx;
-  const total2 = models.reduce((s, m) => s + MODELS[m].bytes, 0);
-  let before = 0;
-  for (const m of models) {
-    const spec = MODELS[m];
-    const existing = await deps.checkModel(layout.hfHome, m, true);
-    if (!existing.ok) {
-      stepProgress(ctx, "weights", before / total2, `Downloading SAM 2.1 ${m} (${(spec.bytes / 1e6).toFixed(0)} MB)`);
-      const r = await runStep(ctx, "weights", "fetch_failed", layout.venvPython, ["-I", "-u", helperScript, "fetch", "--model", m, "--revision", spec.revision], helperRunEnv(deps, layout, true), ctx.t.fetchMs, (line, stream) => {
-        if (stream !== "stdout" || !line.startsWith("{")) return;
-        try {
-          const j = JSON.parse(line);
-          if (j.event === "progress" && typeof j.done === "number" && typeof j.total === "number" && j.total > 0) {
-            stepProgress(ctx, "weights", (before + spec.bytes * Math.min(j.done, j.total) / j.total) / total2);
-          }
-        } catch {
-        }
-      });
-      const final = lastJson(r.stdout);
-      if (final && final.ok === false) throw new InstallError("fetch_failed", `fetch ${m}: ${String(final.error ?? "")} ${String(final.message ?? "")}`.trim(), "weights");
-    } else {
-      ctx.log(`weights ${m}: already in ${layout.hfHome} at ${spec.revision}, hashes ok
-`);
-    }
-    const check2 = existing.ok ? existing : await deps.checkModel(layout.hfHome, m, true);
-    if (!check2.ok) {
-      await discardWeights(ctx, spec);
-      throw new InstallError("weights_mismatch", `SAM 2.1 ${m} at ${spec.revision} does not match the manifest: ${check2.problems.join("; ")}`, "weights");
-    }
-    await pinMainRef(layout, spec, deps);
-    ctx.state.models[m] = { repo: spec.repo, revision: spec.revision, bytes: spec.bytes, verified_at: iso(deps.now()) };
-    await saveState2(ctx);
-    before += spec.bytes;
-    stepProgress(ctx, "weights", before / total2, `SAM 2.1 ${m} checked`);
-  }
-}
-async function stepSelftest(ctx, helperScript, model2, device) {
-  const { deps, layout } = ctx;
-  stepProgress(ctx, "selftest", 0, `Self-test: SAM 2.1 ${model2} on ${device} (a cold start can take a minute)`);
-  let r;
-  try {
-    r = await runStep(ctx, "selftest", "selftest_failed", layout.venvPython, ["-I", "-u", helperScript, "selftest", "--model", model2, "--device", device], helperRunEnv(deps, layout, false), ctx.t.selftestMs);
-  } catch (e) {
-    if (e instanceof InstallError && e.code === "selftest_failed" && device === "cuda") {
-      e.message += ". If this is a CUDA error, update the NVIDIA driver, or install the CPU build (device cpu).";
-    }
-    throw e;
-  }
-  const j = lastJson(r.stdout);
-  const res = {
-    ok: j?.ok === true,
-    iou: typeof j?.iou === "number" ? j.iou : null,
-    model: typeof j?.model === "string" ? j.model : null,
-    device: typeof j?.device === "string" ? j.device : null,
-    dtype: typeof j?.dtype === "string" ? j.dtype : null,
-    seconds: typeof j?.seconds === "number" ? j.seconds : null,
-    at: iso(deps.now())
-  };
-  if (!res.ok || res.iou === null || res.iou < 0.9) throw new InstallError("selftest_failed", `Self-test failed: ${j ? JSON.stringify(j).slice(0, 400) : "no result line"}`, "selftest");
-  if (res.device && res.device !== device) throw new InstallError("selftest_failed", `Self-test ran on ${res.device}, not ${device}: the ${device} build cannot use this machine's GPU.`, "selftest");
-  stepProgress(ctx, "selftest", 1, `Self-test passed (IoU ${res.iou})`);
-  return res;
-}
-async function openLog(deps, layout) {
-  await deps.fs.mkdir(layout.logs);
-  const old = `${layout.log}.1`;
-  if (deps.fs.existsSync(layout.log)) {
-    await deps.fs.unlink(old).catch(() => void 0);
-    await deps.fs.rename(layout.log, old).catch(() => void 0);
-  }
-  await deps.fs.writeFile(layout.log, "");
-  let buffer = "";
-  let chain = Promise.resolve();
-  const flush = () => {
-    if (!buffer) return chain;
-    const text = buffer;
-    buffer = "";
-    chain = chain.then(() => deps.fs.appendFile(layout.log, text)).catch(() => void 0);
-    return chain;
-  };
-  const timer = setInterval(() => void flush(), 1e3);
-  timer.unref?.();
-  return {
-    log: (s) => {
-      buffer += s;
-      if (buffer.length > 64 * 1024) void flush();
-    },
-    flush: async () => {
-      await flush();
-      clearInterval(timer);
-    }
-  };
-}
-function versionsFor(lockSpec) {
-  return {
-    uv: UV_VERSION,
-    python: PYTHON_VERSION,
-    torch: lockSpec.torch,
-    torchvision: lockSpec.torchvision,
-    transformers: PACKAGE_VERSIONS.transformers,
-    accelerate: PACKAGE_VERSIONS.accelerate,
-    huggingface_hub: PACKAGE_VERSIONS["huggingface-hub"],
-    numpy: PACKAGE_VERSIONS.numpy,
-    pillow: PACKAGE_VERSIONS.pillow
-  };
-}
-async function runInstall(root, helperScript, opts, deps, cancel, report2, startedMs) {
-  const t = { ...DEFAULT_TIMEOUTS, ...opts.timeouts ?? {} };
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  const notes = [];
-  const outcome = (o) => ({
-    root,
-    notes,
-    seconds: Math.round((deps.now() - startedMs) / 100) / 10,
-    log: layout.log,
-    ...o
-  });
-  report2({ step: "preflight", step_index: 1, message: "Checking this machine" });
-  const lateStepsNeeded = !opts.stopAfter || STEPS.indexOf(opts.stopAfter) >= STEPS.indexOf("weights");
-  const plan2 = await planInstall(root, helperScript, { ...opts, deps, requireHelper: lateStepsNeeded });
-  notes.push(...plan2.notes);
-  const lockSpec = plan2.platform_key ? lockFor(plan2.platform_key, plan2.backend) : null;
-  if (plan2.refusal || !plan2.lock || !lockSpec) {
-    const r = plan2.refusal ?? { code: "internal", message: "No plan" };
-    return outcome({ ok: false, status: "partial", error: { code: r.code, step: "preflight", message: r.message } });
-  }
-  if (cancel.cancelled) return outcome({ ok: false, status: "partial", error: { code: "cancelled", step: "preflight", message: "Cancelled before the install started" } });
-  const lockText = (await deps.fs.readFile(plan2.lock.path)).toString("utf8");
-  if (!new RegExp(`^torch==${lockSpec.torch.replace(/[.+]/g, "\\$&")} `, "m").test(lockText)) {
-    return outcome({ ok: false, status: "partial", error: { code: "lock_mismatch", step: "preflight", message: `${plan2.lock.file} does not pin torch ${lockSpec.torch} as the manifest says: regenerate it (scripts/compile-segment-locks.sh).` } });
-  }
-  const lockSha = crypto22.createHash("sha256").update(lockText).digest("hex");
-  const prior = await readState2(layout.state, deps.fs);
-  const priorComplete = prior?.status === "complete" && deps.fs.existsSync(layout.venvPython) && deps.fs.existsSync(layout.uvExe);
-  const addOnly = !!prior && priorComplete && !opts.reinstall && prior.lock?.file === plan2.lock.file;
-  if (addOnly && prior) {
-    const missing = [];
-    for (const m of plan2.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
-    if (missing.length === 0) {
-      return outcome({ ok: true, status: "complete", already_installed: true, device: prior.device ?? void 0, backend: prior.backend ?? void 0, lock: prior.lock?.file, versions: prior.versions, models: plan2.models, selftest: prior.selftest });
-    }
-  }
-  await deps.fs.mkdir(layout.root);
-  if (!deps.fs.existsSync(layout.marker)) await deps.fs.writeFile(layout.marker, JSON.stringify({ made_by: "chroma-ae-mcp segmentation installer", at: iso(deps.now()) }) + "\n");
-  const { log, flush } = await openLog(deps, layout);
-  log(`chroma-ae-mcp segmentation runtime install ${iso(startedMs)}
-root ${root}
-plan ${JSON.stringify({ device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, models: plan2.models, gpu: plan2.gpu, notes: plan2.notes })}
-`);
-  const state = addOnly && prior ? { ...prior, phase: "running", updated_at: iso(deps.now()), error: null } : {
-    schema: 1,
-    status: "partial",
-    phase: "running",
-    started_at: iso(startedMs),
-    updated_at: iso(startedMs),
-    platform: plan2.platform_key,
-    device: plan2.device,
-    backend: plan2.backend,
-    gpu: plan2.gpu,
-    lock: { file: plan2.lock.file, sha256: lockSha },
-    versions: null,
-    models: {},
-    selftest: null,
-    steps: {},
-    error: null,
-    paths: { python: layout.venvPython, uv: layout.uvExe, cache: layout.cacheDir, hf_home: layout.hfHome }
-  };
-  const ctx = { deps, layout, t, cancel, state, log, flushLog: flush, report: report2, notes };
-  let current = "preflight";
-  const begin = async (step3) => {
-    if (cancel.cancelled) throw new InstallError("cancelled", `Cancelled before ${step3}`, step3);
-    current = step3;
-    state.steps[step3] = { state: "running", started_at: iso(deps.now()) };
-    await saveState2(ctx);
-    stepProgress(ctx, step3, 0);
-    log(`
-== ${step3} ${iso(deps.now())}
-`);
-  };
-  const end = async (step3, how = "done") => {
-    const rec = state.steps[step3];
-    if (rec) {
-      rec.state = how;
-      rec.ended_at = iso(deps.now());
-      rec.seconds = Math.round((Date.parse(rec.ended_at) - Date.parse(rec.started_at)) / 100) / 10;
-    }
-    await saveState2(ctx);
-    stepProgress(ctx, step3, 1);
-  };
-  const stopHere = async (step3) => {
-    if (opts.stopAfter !== step3) return null;
-    state.phase = "stopped";
-    await saveState2(ctx);
-    log(`stopped after ${step3} as asked
-`);
-    await flush();
-    return outcome({ ok: true, status: "partial", stopped_after: step3, device: plan2.device, backend: plan2.backend, lock: plan2.lock?.file, versions: state.versions, models: plan2.models });
-  };
-  try {
-    if (addOnly) {
-      if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-      const missing = [];
-      for (const m of plan2.models) if (!(await deps.checkModel(layout.hfHome, m, false)).ok) missing.push(m);
-      await begin("weights");
-      await stepWeights(ctx, helperScript, missing);
-      await end("weights");
-      state.phase = "complete";
-      state.status = "complete";
-      await saveState2(ctx);
-      await flush();
-      return outcome({ ok: true, status: "complete", device: state.device ?? void 0, backend: state.backend ?? void 0, lock: state.lock?.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
-    }
-    const removed = await cleanStart(ctx);
-    if (removed.length) log(`clean start: removed ${removed.join(", ")} (kept cache/ and hf/: both are checked by hash)
-`);
-    await deps.fs.mkdir(layout.tmp);
-    if (deps.platform !== "win32") await deps.fs.mkdir(pathApi(deps.platform).join(layout.tmp, "home"));
-    state.steps.preflight = { state: "done", started_at: iso(startedMs), ended_at: iso(deps.now()) };
-    await saveState2(ctx);
-    stepProgress(ctx, "preflight", 1, plan2.summary);
-    let stop = await stopHere("preflight");
-    if (stop) return stop;
-    await begin("uv");
-    await stepUv(ctx, lockSpec.platform);
-    await end("uv");
-    if (stop = await stopHere("uv")) return stop;
-    await begin("python");
-    stepProgress(ctx, "python", 0, `Installing Python ${PYTHON_VERSION}`);
-    await runStep(ctx, "python", "python_failed", layout.uvExe, ["python", "install", PYTHON_VERSION, "--no-bin", "--no-registry"], uvEnv(deps, layout), t.pythonMs);
-    await end("python");
-    if (stop = await stopHere("python")) return stop;
-    await begin("venv");
-    await runStep(ctx, "venv", "venv_failed", layout.uvExe, ["venv", layout.venv, "--python", PYTHON_VERSION, "--no-project"], uvEnv(deps, layout), t.venvMs);
-    if (!deps.fs.existsSync(layout.venvPython)) throw new InstallError("venv_failed", `uv venv did not make ${layout.venvPython}`, "venv");
-    await end("venv");
-    if (stop = await stopHere("venv")) return stop;
-    await begin("packages");
-    await stepPackages(ctx, lockSpec, plan2.lock.path);
-    state.versions = versionsFor(lockSpec);
-    await end("packages");
-    if (stop = await stopHere("packages")) return stop;
-    if (!helperScript) throw new InstallError("helper_missing", "The segmentation helper is not in this install of the extension.", "weights");
-    await begin("weights");
-    await stepWeights(ctx, helperScript, plan2.models);
-    await end("weights");
-    if (stop = await stopHere("weights")) return stop;
-    await begin("selftest");
-    const testModel = plan2.models.includes(DEFAULT_MODEL[plan2.device]) ? DEFAULT_MODEL[plan2.device] : plan2.models[0];
-    state.selftest = await stepSelftest(ctx, helperScript, testModel, plan2.device);
-    await end("selftest");
-    if (stop = await stopHere("selftest")) return stop;
-    await begin("prune");
-    await runStep(ctx, "prune", "uv_failed", layout.uvExe, ["cache", "prune"], uvEnv(deps, layout), t.pruneMs);
-    await removeTree(layout.tmp, layout.root, deps).catch((e) => log(`could not delete tmp: ${e.message}
-`));
-    await end("prune");
-    state.status = "complete";
-    state.phase = "complete";
-    state.completed_at = iso(deps.now());
-    await saveState2(ctx);
-    log(`complete ${state.completed_at}
-`);
-    await flush();
-    return outcome({ ok: true, status: "complete", device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models, selftest: state.selftest });
-  } catch (e) {
-    const err = e instanceof InstallError ? e : new InstallError("internal", e instanceof Error ? e.message : String(e), current);
-    if (!err.step) err.step = current;
-    const cancelled = err.code === "cancelled" || cancel.cancelled;
-    const rec = state.steps[current];
-    if (rec && rec.state === "running") {
-      rec.state = cancelled ? "cancelled" : "failed";
-      rec.ended_at = iso(deps.now());
-    }
-    state.status = addOnly ? "complete" : "partial";
-    state.phase = addOnly ? "complete" : cancelled ? "cancelled" : "failed";
-    state.error = { code: cancelled ? "cancelled" : err.code, step: err.step, message: err.message };
-    try {
-      await saveState2(ctx);
-    } catch {
-    }
-    log(`
-${cancelled ? "CANCELLED" : "FAILED"} in ${err.step}: ${err.code}: ${err.message}
-`);
-    await flush();
-    return outcome({ ok: false, status: state.status, error: state.error, device: plan2.device, backend: plan2.backend, lock: plan2.lock.file, versions: state.versions, models: plan2.models });
-  } finally {
-    await flush();
-  }
-}
-async function diskUsage(dir, fsx = nodeFs) {
-  const seen = /* @__PURE__ */ new Set();
-  const limiter = new Limiter(WALK_CONCURRENCY);
-  let total2 = 0;
-  const walk = async (p) => {
-    let st;
-    try {
-      st = await limiter.run(() => fsx.lstat(p));
-    } catch {
-      return;
-    }
-    if (st.isSymbolicLink()) return;
-    if (st.isDirectory()) {
-      let names = [];
-      try {
-        names = await limiter.run(() => fsx.readdir(p));
-      } catch {
-        return;
-      }
-      await Promise.all(names.map((n) => walk(path67.join(p, n))));
-      return;
-    }
-    if (st.nlink > 1 && st.ino) {
-      const k = `${st.dev}:${st.ino}`;
-      if (seen.has(k)) return;
-      seen.add(k);
-    }
-    total2 += st.size;
-  };
-  await walk(dir);
-  return total2;
-}
-async function installStatus(root, helperScript, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const layout = rootLayout(root, deps.platform, { cacheDir: opts.cacheDir, hfHome: opts.hfHome });
-  const state = await readState2(layout.state, deps.fs);
-  const job = runningInstall(root, deps.platform);
-  const running2 = job?.state === "running";
-  const venvExists = deps.fs.existsSync(layout.venvPython);
-  const complete = state?.status === "complete" && venvExists;
-  const anyEntry = INSTALL_ENTRIES.some((n) => deps.fs.existsSync(pathApi(deps.platform).join(root, n)));
-  const models = {};
-  for (const m of MODEL_NAMES) {
-    const c = await deps.checkModel(layout.hfHome, m, false);
-    models[m] = { present: c.ok, bytes: MODELS[m].bytes, revision: MODELS[m].revision };
-  }
-  const setting = opts.segmentPython || null;
-  const python = setting ? { source: "setting", path: setting, exists: deps.fs.existsSync(setting) } : venvExists ? { source: "managed", path: layout.venvPython, exists: true } : { source: null, path: null, exists: false };
-  const unsupported = unsupportedReason(deps.platform, deps.arch);
-  const status = {
-    root,
-    state: running2 ? "installing" : complete ? "complete" : state || anyEntry ? "partial" : "not_installed",
-    installed: complete && !running2,
-    python,
-    helper: { path: helperScript, exists: !!helperScript && deps.fs.existsSync(helperScript) },
-    versions: state?.versions ?? null,
-    device: state?.device ?? null,
-    backend: state?.backend ?? null,
-    gpu: state?.gpu ?? null,
-    models,
-    selftest: state?.selftest ?? null,
-    last_error: state?.error ?? null,
-    interrupted: !running2 && state?.phase === "running",
-    disk_bytes: opts.measureDisk && deps.fs.existsSync(root) ? await diskUsage(root, deps.fs) : null,
-    supported: unsupported === null,
-    reason: unsupported ?? void 0,
-    plan: null,
-    job,
-    state_file: layout.state,
-    log: layout.log
-  };
-  if (opts.probe !== false && !complete && !running2 && unsupported === null) {
-    status.plan = await planInstall(root, helperScript, { ...opts, deps });
-    status.gpu = status.gpu ?? status.plan.gpu;
-  }
-  return status;
-}
-async function removeRuntime(root, opts = {}) {
-  const deps = withDeps(opts.deps);
-  const counts = { files: 0, dirs: 0, links: 0 };
-  const result = { ok: false, root, removed: [], kept: [], root_removed: false, counts };
-  const problem = rootProblem(root, deps);
-  if (problem) return { ...result, error: { code: "root_invalid", message: problem } };
-  const job = runningInstall(root, deps.platform);
-  if (job?.state === "running") return { ...result, error: { code: "install_running", message: `An install into ${root} is running (job ${job.id}): cancel it first.` } };
-  let st;
-  try {
-    st = await deps.fs.lstat(root);
-  } catch {
-    return { ...result, ok: true };
-  }
-  if (st.isSymbolicLink() || !st.isDirectory()) return { ...result, error: { code: "root_invalid", message: `${root} is a link or a file, not the segmentation folder: nothing deleted.` } };
-  const p = pathApi(deps.platform);
-  if (!await lexists(deps.fs, p.join(root, ".chroma-seg"))) {
-    const present2 = await deps.fs.readdir(root).catch(() => []);
-    return { ...result, kept: present2, error: { code: "root_not_ours", message: `${root} was not made by the segmentation installer (no .chroma-seg in it): nothing deleted.` } };
-  }
-  const scope = opts.scope ?? "all";
-  const names = scope === "managed" ? MANAGED_ENTRIES : KNOWN_ENTRIES;
-  for (const name of names) {
-    if (name === ".chroma-seg") continue;
-    const target = p.join(root, name);
-    if (!await lexists(deps.fs, target)) continue;
-    await removeTree(target, root, deps, counts);
-    result.removed.push(name);
-  }
-  if (scope === "all") {
-    const marker = p.join(root, ".chroma-seg");
-    if (deps.fs.existsSync(marker)) {
-      await removeTree(marker, root, deps, counts);
-      result.removed.push(".chroma-seg");
-    }
-  }
-  result.kept = await deps.fs.readdir(root).catch(() => []);
-  if (scope === "all" && result.kept.length === 0) {
-    await deps.fs.rmdir(root);
-    result.root_removed = true;
-  }
-  result.ok = true;
-  return result;
-}
-var childProcess5, crypto22, fs72, https2, os6, path67, import_node_string_decoder, STEPS, STEP_WEIGHT, InstallError, CancelSignal, nodeFs, DEFAULT_TIMEOUTS, INSTALL_ENTRIES, MANAGED_ENTRIES, KNOWN_ENTRIES, REDIRECTS, MAX_REDIRECTS, PASS_WIN, PASS_POSIX, PASS_NET, Limiter, WALK_CONCURRENCY, jobs;
-var init_install = __esm({
-  "src/segment/install.ts"() {
-    "use strict";
-    childProcess5 = __toESM(require("node:child_process"), 1);
-    crypto22 = __toESM(require("node:crypto"), 1);
-    fs72 = __toESM(require("node:fs"), 1);
-    https2 = __toESM(require("node:https"), 1);
-    os6 = __toESM(require("node:os"), 1);
-    path67 = __toESM(require("node:path"), 1);
-    import_node_string_decoder = require("node:string_decoder");
-    init_manifest2();
-    init_paths2();
-    STEPS = ["preflight", "uv", "python", "venv", "packages", "weights", "selftest", "prune"];
-    STEP_WEIGHT = { preflight: 1, uv: 2, python: 3, venv: 1, packages: 60, weights: 23, selftest: 8, prune: 2 };
-    InstallError = class extends Error {
-      code;
-      step;
-      constructor(code, message, step3 = null) {
-        super(message);
-        this.name = "InstallError";
-        this.code = code;
-        this.step = step3;
-      }
-    };
-    CancelSignal = class {
-      flag = false;
-      handlers = /* @__PURE__ */ new Set();
-      /** The programs running under this signal now (runProgram adds and removes them): the shutdown kills them at once. */
-      children = /* @__PURE__ */ new Set();
-      get cancelled() {
-        return this.flag;
-      }
-      onCancel(fn) {
-        if (this.flag) {
-          fn();
-          return () => void 0;
-        }
-        this.handlers.add(fn);
-        return () => this.handlers.delete(fn);
-      }
-      cancel() {
-        if (this.flag) return;
-        this.flag = true;
-        for (const fn of Array.from(this.handlers)) {
-          try {
-            fn();
-          } catch {
-          }
-        }
-        this.handlers.clear();
-      }
-    };
-    nodeFs = {
-      existsSync: (p) => fs72.existsSync(p),
-      mkdir: async (p) => {
-        await fs72.promises.mkdir(p, { recursive: true });
-      },
-      readFile: (p) => fs72.promises.readFile(p),
-      writeFile: (p, d) => fs72.promises.writeFile(p, d),
-      appendFile: (p, d) => fs72.promises.appendFile(p, d),
-      rename: (a, b) => fs72.promises.rename(a, b),
-      lstat: (p) => fs72.promises.lstat(p),
-      stat: (p) => fs72.promises.stat(p),
-      readdir: (p) => fs72.promises.readdir(p),
-      unlink: (p) => fs72.promises.unlink(p),
-      rmdir: (p) => fs72.promises.rmdir(p),
-      chmod: (p, m) => fs72.promises.chmod(p, m),
-      createReadStream: (p, opts) => fs72.createReadStream(p, opts),
-      createWriteStream: (p) => fs72.createWriteStream(p)
-    };
-    DEFAULT_TIMEOUTS = {
-      probeMs: 2e4,
-      downloadConnectMs: 3e4,
-      downloadIdleMs: 6e4,
-      downloadTotalMs: 15 * 6e4,
-      extractMs: 2 * 6e4,
-      uvMs: 6e4,
-      pythonMs: 15 * 6e4,
-      venvMs: 5 * 6e4,
-      // 2.6 to 4 GB of wheels on a slow line; uv's own HTTP timeouts catch a stalled transfer long before this.
-      packagesMs: 3 * 60 * 6e4,
-      fetchMs: 2 * 60 * 6e4,
-      // Cold CUDA start took 31 s on the spike; the CPU is slower still.
-      selftestMs: 20 * 6e4,
-      pruneMs: 10 * 6e4,
-      killGraceMs: 3e3
-    };
-    INSTALL_ENTRIES = ["uv", "uv.partial", "py", "venv", "bin", "tmp", "state.json", "state.json.tmp"];
-    MANAGED_ENTRIES = [...INSTALL_ENTRIES, "cache"];
-    KNOWN_ENTRIES = [...MANAGED_ENTRIES, "hf", "torch", "cuda", "jobs", "logs", ".chroma-seg"];
-    REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
-    MAX_REDIRECTS = 5;
-    PASS_WIN = [
-      "SystemRoot",
-      "windir",
-      "SystemDrive",
-      "ComSpec",
-      "PATHEXT",
-      "NUMBER_OF_PROCESSORS",
-      "PROCESSOR_ARCHITECTURE",
-      "PROCESSOR_ARCHITEW6432",
-      "PROCESSOR_IDENTIFIER",
-      "OS",
-      "USERPROFILE",
-      "USERNAME",
-      "USERDOMAIN",
-      "APPDATA",
-      "LOCALAPPDATA",
-      "ProgramData",
-      "ProgramFiles",
-      "ProgramFiles(x86)",
-      "ProgramW6432",
-      "CommonProgramFiles",
-      "ALLUSERSPROFILE",
-      "PUBLIC",
-      "HOMEDRIVE",
-      "HOMEPATH",
-      "COMPUTERNAME"
-    ];
-    PASS_POSIX = ["USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"];
-    PASS_NET = [
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "ALL_PROXY",
-      "NO_PROXY",
-      "http_proxy",
-      "https_proxy",
-      "all_proxy",
-      "no_proxy",
-      "SSL_CERT_FILE",
-      "SSL_CERT_DIR",
-      "REQUESTS_CA_BUNDLE",
-      "CURL_CA_BUNDLE",
-      "UV_NATIVE_TLS",
-      "UV_SYSTEM_CERTS",
-      "UV_HTTP_TIMEOUT"
-    ];
-    Limiter = class {
-      constructor(max) {
-        this.max = max;
-      }
-      max;
-      active = 0;
-      waiting = [];
-      async run(fn) {
-        if (this.active >= this.max) await new Promise((r) => this.waiting.push(r));
-        this.active++;
-        try {
-          return await fn();
-        } finally {
-          this.active--;
-          this.waiting.shift()?.();
-        }
-      }
-    };
-    WALK_CONCURRENCY = 32;
-    jobs = /* @__PURE__ */ new Map();
   }
 });
 
 // src/tools/ext/segment-setup.ts
 function defaultInstallModels(seg) {
   const m = seg?.model ?? DEFAULT_SEGMENT_MODEL;
-  return [SETUP_MODELS.includes(m) ? m : DEFAULT_SEGMENT_MODEL];
+  return [m !== "sam3" && SETUP_MODELS.includes(m) ? m : DEFAULT_SEGMENT_MODEL];
 }
 function sameDir(a, b) {
   const norm5 = (p) => {
@@ -98524,7 +99089,7 @@ function sameDir(a, b) {
 function notAllowedMessage(settingsPath, plan2) {
   const file2 = settingsPath ?? "settings.json in the server's data folder";
   const what = plan2?.ok ? `An install would download: ${plan2.summary}` : "An install downloads a Python runtime, PyTorch and the SAM 2.1 weights (0.6 to about 5 GB, depending on the GPU and the model).";
-  return `Nothing was installed. Installing is switched off: the segment.allow_install setting is false, and only the person at the computer can switch it on. Tell them to tick "Allow segmentation install" in the settings (gear) menu of the Chroma AE MCP panel, or to set "segment": { "allow_install": true } in ${file2}. Do not edit that file yourself. ${what} Once they have done it, ask them in the chat, then call again with user_confirmed: true.`;
+  return `Nothing was installed: this tool installs only where the person has set segment.allow_install in settings.json, and it is false. Tell them to install it themselves in After Effects: the Chroma AE MCP panel's settings (gear) menu, SAM, Install (the button is their consent; nothing more is needed). Only on a machine where nobody opens the panel, they can instead set "segment": { "allow_install": true } in ${file2} by hand; then ask them in the chat and call again with user_confirmed: true. Do not edit that file yourself. ${what}`;
 }
 function progressView(p) {
   return {
@@ -98551,6 +99116,7 @@ function planView(plan2) {
     backend: plan2.backend,
     gpu: plan2.gpu,
     models: plan2.models,
+    ...plan2.sam3 ? { sam3: { license: plan2.sam3.license, model_page: plan2.sam3.page, about_gb: gb3(plan2.sam3.bytes), steps_for_the_person: plan2.sam3.steps } } : {},
     lock: plan2.lock?.file ?? null,
     download_gb: gb3(s?.download_bytes),
     disk_gb: gb3(s?.disk_bytes),
@@ -98568,8 +99134,12 @@ function planView(plan2) {
     ...plan2.notes.length ? { notes: plan2.notes } : {}
   };
 }
+async function sam3Installed(root, deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  return (await findSam3(rootLayout(root, platform).hfHome, { ...deps, fs: deps.fs ?? nodeFs, platform })).ok;
+}
 function createSegmentSetupTools(options = {}) {
-  const api = { installStatus, planInstall, startInstall, cancelInstall, runningInstall, removeRuntime, killInstallsSync, ...options.installer ?? {} };
+  const api = { installStatus, planInstall, startInstall, cancelInstall, runningInstall, removeRuntime, killInstallsSync, sam3Installed, ...options.installer ?? {} };
   const workers = options.workers ?? (() => segmentWorkers());
   const onShutdown = options.onShutdown ?? onSegmentShutdown;
   const records = /* @__PURE__ */ new Map();
@@ -98677,11 +99247,12 @@ function createSegmentSetupTools(options = {}) {
   async function status(args, ctx) {
     const w = where(ctx);
     const helper = helperPath();
-    const st = await api.installStatus(w.root, helper, { ...installOpts(), models: defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
+    const st = await api.installStatus(w.root, helper, { ...installOpts(), models: args.models ?? defaultInstallModels(w.seg), segmentPython: w.seg?.python ?? null, probe: args.probe, measureDisk: args.measure_disk });
     const rt = resolveRuntime({ settings: w.seg, settingsPath: w.settingsPath ?? void 0, settingsError: w.settingsError, dataDir: dataDirOf(ctx), helper });
     const plan2 = st.plan;
     const models = {};
     for (const [name, m] of Object.entries(st.models)) models[name] = { present: m.present, mb: mb(m.bytes) };
+    models.sam3 = { present: st.sam3.present, mb: mb(st.sam3.bytes) };
     const next = [];
     if (!st.supported) {
       next.push(`This machine cannot run the runtime: ${st.reason ?? "unsupported"} Do not offer the install; a roto layer of the user's own is the way (the ae-segmentation skill, section 8).`);
@@ -98704,6 +99275,9 @@ function createSegmentSetupTools(options = {}) {
       next.push(`An earlier install did not finish${st.last_error ? ` (${st.last_error.code} in ${st.last_error.step ?? "?"})` : st.interrupted ? " (it was interrupted)" : ""}: the next install starts clean and keeps the downloaded packages and the weights.`);
     }
     if (w.seg?.python && st.installed) next.push(`The segment.python setting is set: ae_segment runs ${w.seg.python}, not this install, until the user removes the setting.`);
+    if (st.supported && !st.sam3.present) {
+      next.push(`SAM 3 (text prompts: "the hand", "phone screen") is not installed; SAM 2.1 boxes and clicks work without it. It is optional, and only the person can install it: ${SAM3_PANEL_STEPS} Licence: ${st.sam3.license.name}, ${st.sam3.license.url}. Do not try to install it with this tool.`);
+    }
     if (w.settingsError) next.push(`settings.json could not be read (${w.settingsError}): the segment settings from before that edit apply. Tell the user; the file is theirs to fix.`);
     return {
       ok: true,
@@ -98723,6 +99297,18 @@ function createSegmentSetupTools(options = {}) {
       ...plan2 && plan2.gpus.length > 1 ? { gpus: plan2.gpus } : {},
       versions: st.versions,
       models,
+      sam3: {
+        installed: st.sam3.present,
+        usable: st.sam3.usable,
+        revision: st.sam3.revision,
+        bytes: st.sam3.bytes,
+        source: st.sam3.source,
+        license: st.sam3.license,
+        model_page: st.sam3.page,
+        pinned: st.sam3.pinned_revision !== null,
+        ...st.sam3.selftest ? { selftest: st.sam3.selftest } : {},
+        steps_for_the_person: st.sam3.steps
+      },
       selftest: st.selftest,
       disk_gb: gb3(st.disk_bytes),
       job: st.job ? progressView(st.job) : null,
@@ -98819,6 +99405,9 @@ function createSegmentSetupTools(options = {}) {
   async function remove(args, ctx) {
     const w = where(ctx);
     const scope = w.seg?.python ? "managed" : "all";
+    if (scope === "all" && await api.sam3Installed(w.root, options.installDeps)) {
+      return { ok: false, tool: TOOL6, action: "remove", error: "sam3_remove_in_panel", folder: w.root, message: `${SAM3_REMOVE_IN_PANEL_MESSAGE} SAM 3 is installed in ${w.root}, and removing the runtime would delete it too: ask the person to remove SAM 3 in the panel first, then call remove again.` };
+    }
     const what = scope === "managed" ? "the managed Python, packages and caches (the segment.python setting is set: the weights it uses stay)" : "the Python, the packages, the weights, the run files and the logs";
     if (args.user_confirmed !== true) {
       return {
@@ -98862,9 +99451,20 @@ function createSegmentSetupTools(options = {}) {
   return [
     {
       name: TOOL6,
-      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. `install` works only while the person has switched `segment.allow_install` on (\"Allow segmentation install\" in the Chroma AE MCP panel's settings menu, or settings.json; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do.",
+      description: "Install, check and remove the local runtime ae_segment runs SAM 2.1 with (a private Python 3.12, PyTorch, the model weights), in the segmentation folder (`seg` in the server's data folder, or the segment.root setting) and nowhere else; it never touches After Effects. `status` (the default): installed or not, which Python ae_segment would run (the segment.python setting or this install), versions, device and GPU, the models present, a running install and its progress, whether this machine is supported (`supported`, `reason`), and under `install` what an install would download here, how much and into which folder (`install.summary`), or why it would be refused (`install.refusal`); `probe: false` answers at once from the files only. The person installs SAM themselves with the panel's own button (settings (gear) menu \u2192 SAM \u2192 Install): tell them that first. `install` here works only where the person set `segment.allow_install` in settings.json by hand (a machine nobody opens the panel on; you cannot change it, and `status` shows it under `settings.allow_install`): with it off the call refuses with `install_not_allowed` and says what to tell them. Then ONLY with `user_confirmed: true`, after you asked the user in the chat (never in After Effects: no dialog, no panel) with `install.summary` from status: the download size, the folder, that nothing is uploaded and that remove deletes it again; and only once they said yes in this conversation. Without it the call installs nothing and returns that summary. It refuses before downloading anything on an unsupported machine, too little disk space, or (Windows) a folder path too long for torch. It runs in the background (steps preflight, uv, python, venv, packages, weights, selftest, prune, with a percentage): the call waits `wait_s` (default 45) and otherwise returns state 'running' and a `job_id`; call again with `job_id` to wait. Calling install while one runs returns that one. On a finished install, `models` fetches only the weights it lacks. `cancel` stops a running install (the next install starts clean). `remove`, only with `user_confirmed: true` when the user asked for it: stops the helper, then deletes what the install and the helper made in the folder (with the segment.python setting set, only the managed Python, packages and caches); mattes already in projects stay. The install reaches the internet (GitHub, PyPI, download.pytorch.org, huggingface.co) for pinned, hash-checked files only; segmentation runs never do. SAM 3 (Meta's model for text prompts; the SAM License, not Apache-2.0) is not installed or removed by this tool: `install` with `sam3` in `models` refuses with `sam3_install_in_panel` before anything is downloaded, `remove` refuses with `sam3_remove_in_panel` while SAM 3 is installed. Tell the user where the button is: panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install, or Add SAM 3 when SAM 2.1 is installed (no Hugging Face account needed; it downloads a public, unmodified copy of Meta's files). `status` shows under `sam3` whether it is installed, its revision, size, source and licence. SAM 3.1 is not used: its repository holds only Meta's own checkpoint format, not the transformers format this runtime loads.",
       schema: AeSegmentSetupSchema,
       handler: async (args, ctx) => {
+        if ((args.action === "install" || args.action === "remove") && args.models?.includes("sam3")) {
+          const install_ = args.action === "install";
+          return {
+            ok: false,
+            tool: TOOL6,
+            action: args.action,
+            state: "refused",
+            error: install_ ? "sam3_install_in_panel" : "sam3_remove_in_panel",
+            message: install_ ? SAM3_INSTALL_IN_PANEL_MESSAGE : SAM3_REMOVE_IN_PANEL_MESSAGE
+          };
+        }
         if ((args.action === "install" || args.action === "remove") && instanceId() !== null) {
           return {
             ok: false,
@@ -98882,7 +99482,7 @@ function createSegmentSetupTools(options = {}) {
     }
   ];
 }
-var path68, TOOL6, SETUP_MODELS, AeSegmentSetupSchema, gb3, mb, segmentSetupTools;
+var path68, TOOL6, SETUP_MODELS, SAM3_INSTALL_IN_PANEL_MESSAGE, SAM3_REMOVE_IN_PANEL_MESSAGE, AeSegmentSetupSchema, gb3, mb, segmentSetupTools;
 var init_segment_setup = __esm({
   "src/tools/ext/segment-setup.ts"() {
     "use strict";
@@ -98890,13 +99490,16 @@ var init_segment_setup = __esm({
     init_zod();
     init_install();
     init_jobs();
+    init_manifest2();
     init_paths2();
     init_instance();
     init_worker();
     init_settings();
     init_common();
     TOOL6 = "ae_segment_setup";
-    SETUP_MODELS = ["tiny", "small", "base-plus", "large"];
+    SETUP_MODELS = ["tiny", "small", "base-plus", "large", "sam3"];
+    SAM3_INSTALL_IN_PANEL_MESSAGE = `SAM 3 is not installed by this tool: the person installs it themselves in the panel, after accepting Meta's licence (panel settings \u2192 SAM \u2192 tick the SAM 3 licence \u2192 Install). ${SAM3_PANEL_STEPS} Tell them that, and do not try another way. Nothing was downloaded. SAM 2.1 installs through this tool as before (leave sam3 out of models).`;
+    SAM3_REMOVE_IN_PANEL_MESSAGE = "SAM 3 is removed in the panel only (panel settings \u2192 SAM \u2192 Remove SAM 3). Nothing was deleted.";
     AeSegmentSetupSchema = external_exports.object({
       action: external_exports.enum(["status", "install", "cancel", "remove"]).default("status").describe("status (default): what is installed and what an install would download. install, cancel, remove: see the tool's description."),
       user_confirmed: external_exports.literal(true).optional().describe(
@@ -98904,7 +99507,9 @@ var init_segment_setup = __esm({
       ),
       probe: external_exports.boolean().default(true).describe("status: check the GPU, the free space and the plan of an install (1-6 s). false answers from the files only, at once."),
       measure_disk: external_exports.boolean().default(false).describe("status: add up the folder's size on disk (a few seconds on a full install)."),
-      models: external_exports.array(external_exports.enum(SETUP_MODELS)).min(1).max(4).optional().describe("install: the SAM 2.1 weights to fetch. Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched."),
+      models: external_exports.array(external_exports.enum(SETUP_MODELS)).min(1).max(5).optional().describe(
+        "install: the weights to fetch: SAM 2.1 sizes (tiny, small, base-plus, large). Default: the model ae_segment runs, large on every device (or the segment.model setting's size); a smaller one only when the user asks for it. On a finished install only the missing ones are fetched. sam3 is refused here (sam3_install_in_panel; for remove, sam3_remove_in_panel): only the person installs or removes SAM 3, in the panel's settings."
+      ),
       device: external_exports.enum(["auto", "cpu"]).default("auto").describe("install: 'cpu' installs the CPU build even with an NVIDIA GPU (a far smaller download; runs are slower)."),
       reinstall: external_exports.boolean().default(false).describe("install: install again over a finished install (the weights and uv's cache are kept and checked)."),
       job_id: external_exports.string().min(1).max(100).optional().describe("install: wait for that install (from an earlier call) and report it."),
@@ -99183,7 +99788,7 @@ function pickOpFields(v) {
 }
 function opProblems(op) {
   const out = [];
-  const bad4 = (message, path82) => out.push({ message, path: path82 });
+  const bad4 = (message, path83) => out.push({ message, path: path83 });
   const allowed = new Set(ACTION_FIELDS[op.action]);
   for (const k of ALL_OP_FIELDS) {
     if (!allowed.has(k) && op[k] !== void 0) bad4(`${k} does not apply to the ${op.action} action.`, k);
@@ -99472,7 +100077,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("true: report what would be made and every refusal, change nothing. Default false, except deep duplicates (default true)."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path82] });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: [path83] });
       if (v.duration !== void 0 && v.duration_frames !== void 0) bad4("Give duration (seconds) or duration_frames, not both.", "duration_frames");
       if (v.bg_color !== void 0 && parseBgColor(v.bg_color) === null) bad4("bg_color must be [r, g, b] in 0..1 or '#rrggbb'.", "bg_color");
       if (v.mode === "new") {
@@ -99546,7 +100151,7 @@ var init_projectitems = __esm({
       dry_run: external_exports.boolean().optional().describe("Default TRUE: report the plan and every refusal and change nothing. Pass false to apply it."),
       expect: ExpectSchema
     }).superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path82 });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path83 });
       const flatKeys = ALL_OP_FIELDS.filter((k) => v[k] !== void 0);
       if (v.ops !== void 0) {
         if (v.action !== void 0 || flatKeys.length > 0) bad4("Give ops or a single action with its fields, not both.", ["ops"]);
@@ -99983,7 +100588,7 @@ async function runUiWrite(ctx, spec) {
     throw err;
   }
 }
-var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey4, labelOf, viewTools;
+var VIEW_CHANNELS, VIEW_FAST_PREVIEWS, ViewPathSchema, OpenSchema, TimeSchema, SelectSchema2, ViewerOptionsSchema, ViewStateSchema, AeViewSchema, VIEW_OPTION_KEYS, asState, sameSet, hasAll, pathKey4, labelOf, viewTools;
 var init_view = __esm({
   "src/tools/ext/view.ts"() {
     "use strict";
@@ -100026,7 +100631,7 @@ var init_view = __esm({
       time: external_exports.number().optional().describe("Comp time in seconds."),
       frame: external_exports.number().int().min(0).optional().describe("Frame number counted from the comp's start (frame 0 is time 0).")
     }).refine((t) => t.time === void 0 !== (t.frame === void 0), { message: "Give exactly one of time or frame." }).describe("Park the comp's current time. Snapped to a frame and clamped to the comp (the reply says when it was clamped).");
-    SelectSchema = external_exports.object({
+    SelectSchema2 = external_exports.object({
       layers: external_exports.array(LayerSelectorSchema).max(500).optional().describe("Layers of comp_id to select (id, index or name). An empty list with deselect_others clears the layer selection."),
       properties: external_exports.array(external_exports.object({ layer: LayerSelectorSchema, path: ViewPathSchema })).max(100).optional().describe("Properties or property groups to select."),
       keys: external_exports.array(
@@ -100081,7 +100686,7 @@ var init_view = __esm({
       comp_id: external_exports.number().int().optional().describe("The comp that time, layer / property / key selection and the state report apply to. Also the comp the target guard checks."),
       open: OpenSchema.optional().describe("Open an item. This takes focus (as clicking it would); without `open` and `focus` the tool never does."),
       time: TimeSchema.optional(),
-      select: SelectSchema.optional(),
+      select: SelectSchema2.optional(),
       viewer_options: ViewerOptionsSchema.optional().describe("Viewer settings on the active viewer. Needs a viewer: AE may report none while a panel has focus."),
       restore: ViewStateSchema.optional().describe(
         "The `previous_state` an earlier ae_view reply returned. Puts back the comp time, the layer / property / key / item selection and the view options, and reopens the previous active item in a viewer only if it is no longer the active one (that takes focus). Parts that no longer exist (a deleted comp, layer or item) are skipped and listed in `skipped`; the comp is not guarded unless expect.comp_id is given. Use it alone, with expect (and focus)."
@@ -100951,7 +101556,7 @@ var init_layerops = __esm({
       expect: ExpectSchema
     });
     AeLayerOpsSchema = BaseObject.superRefine((v, ctx) => {
-      const bad4 = (message, path82) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path82 ? [path82] : void 0 });
+      const bad4 = (message, path83) => ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message, path: path83 ? [path83] : void 0 });
       const allowed = new Set(ACTION_FIELDS2[v.action]);
       for (const key of ALL_ACTION_FIELDS) {
         if (!allowed.has(key) && v[key] !== void 0) bad4(`${key} does not apply to the ${v.action} action.`, key);
@@ -101185,8 +101790,8 @@ function transformMismatches(op, beforeRaw, afterRaw, written) {
   if (!before || !after || !Array.isArray(w.targets) || w.no_op) return m;
   const find = (r, t) => r.properties.find((p) => keyOf4(p.layer_id, p.path, p.follower) === keyOf4(t.layer_id, t.path, t.follower));
   const ctx = { snap: w.snap, frame_duration: w.frame_duration, span: w.span, pivot: w.pivot };
-  const push2 = (path82, expected, actual, message) => {
-    if (m.length < MAX_MISMATCHES2) m.push({ path: path82, expected, actual, message });
+  const push2 = (path83, expected, actual, message) => {
+    if (m.length < MAX_MISMATCHES2) m.push({ path: path83, expected, actual, message });
   };
   const source = w.targets.find((t) => t.role === "source");
   for (const t of w.targets) {
@@ -101365,7 +101970,7 @@ var init_timeline = __esm({
     });
     readOf5 = (v) => v && typeof v === "object" && Array.isArray(v.properties) ? v : null;
     closeNumber = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
-    keyOf4 = (layerId, path82, follower) => `${layerId}|${path82.join("")}|${follower ?? ""}`;
+    keyOf4 = (layerId, path83, follower) => `${layerId}|${path83.join("")}|${follower ?? ""}`;
     transformTool = {
       name: "ae_keyframes_transform",
       description: "Retime keyframes without losing anything: shift (seconds or frames), scale time around a pivot, reverse, move so the first key lands at a time, or copy to another property (optionally relative to its value). Targets are {layer, path} pairs, or keys: 'selected' for the keys selected in the timeline (resolved to explicit properties and indexes; check them in the dry run). A filter narrows to a time range or key indexes. All moved keys move together as one block (a reverse mirrors the whole span, move_to puts the earliest key at the time), across every target. AE has no move-key call, so each property's keys are rebuilt: value, in and out interpolation, ease per dimension, spatial tangents, continuity, auto-bezier, roving, label and selection are kept; a reverse swaps in and out (and flips the sign of ease speed on non-spatial one-, two- and three-dimensional properties; spatial, Color and Shape speeds have no sign and stay as they are), a scale divides ease speed by the factor and keeps influence. Moved keys snap to whole frames unless snap is false. Two keys landing on one frame, a locked layer, a keyframe-less target or a property with over 500 keys are refused before anything changes. A separated Position (X/Y/Z) moves per dimension. Warns about expressions that read key(n) / nearestKey, roving keys (AE retimes those), and keys landing outside the comp. dry_run returns the planned times per key. The read-back (a separate evalScript) compares each key's time (roving keys excepted: AE retimes those), value, interpolation, eases and tangents. expect is required unless dry_run. " + AGENT_SAFETY_GUIDANCE,
@@ -108745,16 +109350,16 @@ function sameFootage(a, b, sequence) {
   const ver = (p) => versionToken(p.split(/[\\/]/).pop() ?? "")?.number ?? null;
   return dir(a) === dir(b) && ver(a) === ver(b);
 }
-function shapeValueMismatches(want, got, path82) {
+function shapeValueMismatches(want, got, path83) {
   const m = [];
   if (!isObject2(got) || !Array.isArray(got.vertices)) {
-    m.push({ path: path82, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
+    m.push({ path: path83, expected: "a path", actual: got, message: "The path could not be read back as a shape" });
     return m;
   }
   const gotVerts = got.vertices;
   const total2 = typeof got.num_vertices === "number" ? got.num_vertices : gotVerts.length;
   if (total2 !== want.vertices.length) {
-    m.push({ path: `${path82}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
+    m.push({ path: `${path83}.vertices.length`, expected: want.vertices.length, actual: total2, message: "The path has a different number of vertices" });
     return m;
   }
   const lists = [["vertices", want.vertices], ["inTangents", want.inTangents], ["outTangents", want.outTangents]];
@@ -108764,27 +109369,27 @@ function shapeValueMismatches(want, got, path82) {
     if (!Array.isArray(gotList)) continue;
     for (let i = 0; i < wantList.length && i < gotList.length; i++) {
       if (!closeEnough2(wantList[i][0], gotList[i][0]) || !closeEnough2(wantList[i][1], gotList[i][1])) {
-        m.push({ path: `${path82}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
+        m.push({ path: `${path83}.${key}[${i}]`, expected: wantList[i], actual: gotList[i], message: `Path ${key} point ${i} differs` });
         break;
       }
     }
   }
   if (want.closed !== void 0 && typeof got.closed === "boolean") {
-    expectThat(m, got.closed === want.closed, `${path82}.closed`, want.closed, got.closed, "The path's closed flag differs");
+    expectThat(m, got.closed === want.closed, `${path83}.closed`, want.closed, got.closed, "The path's closed flag differs");
   }
   return m;
 }
-function markerValueMismatches(want, got, path82) {
+function markerValueMismatches(want, got, path83) {
   const m = [];
   if (!isObject2(got)) {
-    m.push({ path: path82, expected: "a marker", actual: got, message: "The marker could not be read back" });
+    m.push({ path: path83, expected: "a marker", actual: got, message: "The marker could not be read back" });
     return m;
   }
-  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path82}.comment`, want.comment, got.comment, "Marker comment differs");
-  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path82}.duration`, want.duration, got.duration, "Marker duration differs");
-  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path82}.label`, want.label, got.label, "Marker label differs");
+  if (want.comment !== void 0) expectThat(m, got.comment === want.comment, `${path83}.comment`, want.comment, got.comment, "Marker comment differs");
+  if (typeof want.duration === "number") expectThat(m, typeof got.duration === "number" && Math.abs(got.duration - want.duration) < 1e-3, `${path83}.duration`, want.duration, got.duration, "Marker duration differs");
+  if (typeof want.label === "number" && typeof got.label === "number") expectThat(m, got.label === want.label, `${path83}.label`, want.label, got.label, "Marker label differs");
   for (const f of ["chapter", "url", "cuePointName"]) {
-    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path82}.${f}`, want[f], got[f], `Marker ${f} differs`);
+    if (typeof want[f] === "string") expectThat(m, got[f] === want[f], `${path83}.${f}`, want[f], got[f], `Marker ${f} differs`);
   }
   return m;
 }
@@ -112777,7 +113382,7 @@ function popupSaid(title, text) {
 }
 
 // src/panel-entry.ts
-var path81 = __toESM(require("node:path"), 1);
+var path82 = __toESM(require("node:path"), 1);
 
 // src/tool-families.ts
 init_zod();
@@ -113971,9 +114576,9 @@ function fieldListOf(node2) {
   add(node2);
   return out;
 }
-function collapseLargeArgument(full, trimmed, path82) {
-  if (path82.split(".").length !== 2 || path82.endsWith(".expect")) return trimmed;
-  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path82 || k.startsWith(`${path82}.`) || k.startsWith(`${path82}[]`))) return trimmed;
+function collapseLargeArgument(full, trimmed, path83) {
+  if (path83.split(".").length !== 2 || path83.endsWith(".expect")) return trimmed;
+  if (Object.keys(CORE_PROPERTY_CAPS).some((k) => k === path83 || k.startsWith(`${path83}.`) || k.startsWith(`${path83}[]`))) return trimmed;
   if (!isJson(full) || !isJson(trimmed) || JSON.stringify(trimmed).length <= CORE_COLLAPSE_MIN_CHARS) return trimmed;
   const fields = fieldListOf(full);
   if (fields.length === 0) return trimmed;
@@ -113988,8 +114593,8 @@ function trimToolDescription(tool) {
   const body = override ?? firstSentences(stripSafety2(tool.description), TOOL_DESC_MAX);
   return `${body} ${SCHEMA_POINTER}`;
 }
-function trimSchema(node2, path82 = "") {
-  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path82));
+function trimSchema(node2, path83 = "") {
+  if (Array.isArray(node2)) return node2.map((n) => trimSchema(n, path83));
   if (node2 === null || typeof node2 !== "object") return node2;
   const src = node2;
   const out = {};
@@ -113997,23 +114602,23 @@ function trimSchema(node2, path82 = "") {
   const untyped = src.type === void 0 && src.enum === void 0 && src.properties === void 0 || itemsUntyped;
   for (const [key, value] of Object.entries(src)) {
     if (key === "description" && typeof value === "string") {
-      if (EXPECT_FIELD.test(path82)) continue;
-      const cap2 = CORE_PROPERTY_CAPS[path82];
+      if (EXPECT_FIELD.test(path83)) continue;
+      const cap2 = CORE_PROPERTY_CAPS[path83];
       const text = cap2 !== void 0 ? firstSentences(value, cap2, true) : untyped ? firstSentences(value, PROP_DESC_MAX_UNTYPED, true) : firstSentences(value, PROP_DESC_MAX);
       if (text) out.description = text;
     } else if (key === "properties" && value !== null && typeof value === "object" && !Array.isArray(value)) {
       const props = {};
       const required2 = Array.isArray(src.required) ? src.required.map(String) : [];
       for (const [name, sub] of Object.entries(value)) {
-        const subPath = path82 ? `${path82}.${name}` : name;
+        const subPath = path83 ? `${path83}.${name}` : name;
         const trimmed = trimSchema(sub, subPath);
         props[name] = required2.includes(name) ? trimmed : collapseLargeArgument(sub, trimmed, subPath);
       }
       out.properties = props;
     } else if (key === "items") {
-      out.items = trimSchema(value, `${path82}[]`);
+      out.items = trimSchema(value, `${path83}[]`);
     } else {
-      out[key] = trimSchema(value, path82);
+      out[key] = trimSchema(value, path83);
     }
   }
   return out;
@@ -115411,6 +116016,274 @@ var PanelHost = class {
 init_quarantine();
 init_queue();
 init_render_gate();
+
+// src/segment/sam2-panel.ts
+var os8 = __toESM(require("node:os"), 1);
+var path81 = __toESM(require("node:path"), 1);
+init_instance();
+init_settings();
+init_manifest2();
+init_install();
+init_paths2();
+init_worker();
+var SAM2_LICENSE = { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" };
+var refuse2 = (kind, message) => ({ ok: false, error: { kind, message } });
+var FLEET = "This is a hidden instance of a Chroma AE fleet. Install or remove SAM 2.1 from your own After Effects.";
+var SAM_SUBFOLDER = "chroma-ae-mcp-seg";
+function panelSam2Model(seg) {
+  const m = seg?.model;
+  return m && MODEL_NAMES.includes(m) ? m : DEFAULT_SEGMENT_MODEL;
+}
+function createSam2Panel(options) {
+  let job = null;
+  let shutdownHooked = false;
+  let disk = null;
+  const platform = () => options.installDeps?.platform ?? process.platform;
+  const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
+  const fsOps = () => options.installDeps?.fs;
+  function segment() {
+    options.settings.refreshIfChanged();
+    return options.settings.get().segment;
+  }
+  const rootNow = () => segRoot(segment(), options.dataDir);
+  const installing2 = () => job !== null && job.progress().state === "running";
+  const workersIn = (root) => segmentWorkers().filter((w) => w.root.toLowerCase() === root.toLowerCase());
+  const common = () => ({ deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts });
+  async function status() {
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const model2 = panelSam2Model(seg);
+    const p = job?.progress() ?? null;
+    const running2 = p?.state === "running";
+    const other = runningInstall(root, platform());
+    const st = await installStatus(root, helperPath(), { ...common(), models: [model2], probe: false, segmentPython: seg.python ?? void 0 });
+    const installed = st.installed && st.models[model2].present && !running2;
+    const plan2 = !installed && other?.state !== "running" && !st.installed && st.supported ? await planInstall(root, helperPath(), { ...common(), models: [model2] }) : null;
+    let size = null;
+    if (!installed) {
+      if (st.installed) size = { download_bytes: MODELS[model2].bytes, disk_bytes: MODELS[model2].bytes };
+      else if (plan2?.sizes) size = { download_bytes: plan2.sizes.download_bytes, disk_bytes: plan2.sizes.disk_bytes };
+    }
+    const diskKey = `${root}|${st.sam3.present ? st.sam3.revision : "-"}`;
+    if (installed && (!disk || disk.key !== diskKey)) disk = { key: diskKey, bytes: await diskUsage(root, fsOps()) };
+    let blocked = null;
+    if (instanceId() !== null) blocked = { code: "fleet_instance", message: FLEET };
+    else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
+    else if (!installed && other?.state === "running" && !running2) blocked = { code: "install_running", message: "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end." };
+    else if (!installed && plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
+    const gpu = st.gpu ?? plan2?.gpu ?? null;
+    return {
+      ok: true,
+      model: model2,
+      installed,
+      runtime: st.installed,
+      size,
+      disk_bytes: installed && disk ? disk.bytes : null,
+      folder: root,
+      device: st.device ?? plan2?.device ?? null,
+      gpu: gpu ? gpu.name : null,
+      blocked,
+      job: p ? { state: p.state, step: p.step, percent: p.percent, download_percent: p.download_percent ?? null, error: p.error?.message ?? null } : null,
+      sam3_installed: st.sam3.present,
+      python_setting: !!seg.python,
+      folder_default: !seg.root,
+      can_move: st.state === "not_installed" && !st.sam3.present && other?.state !== "running" && instanceId() === null,
+      license: { ...SAM2_LICENSE },
+      model_page: `https://huggingface.co/${MODELS[model2].repo}`
+    };
+  }
+  async function install() {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const model2 = panelSam2Model(seg);
+    if (installing2()) return status();
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "Another segmentation install is running (SAM 3's, or one the agent started). Wait for it to end.");
+    try {
+      job = startInstall(root, helperPath(), { ...common(), models: [model2] });
+    } catch (e) {
+      if (e instanceof InstallError) return refuse2(e.code, e.message);
+      throw e;
+    }
+    disk = null;
+    if (!shutdownHooked) {
+      shutdownHooked = true;
+      onSegmentShutdown(() => {
+        killInstallsSync();
+      });
+    }
+    options.log?.("ok", `SAM 2.1 install started (${model2})`);
+    void job.promise.then((o) => {
+      if (o.ok) for (const w of workersIn(root)) w.invalidate();
+      options.log?.(o.ok ? "ok" : "err", o.ok ? `SAM 2.1 installed (${model2})` : `SAM 2.1 not installed: ${o.error?.code}: ${o.error?.message}`);
+    });
+    return status();
+  }
+  async function cancel() {
+    if (job && installing2()) {
+      await cancelInstall(job.root, { platform: platform() });
+      options.log?.("warn", "SAM 2.1 install cancelled");
+    }
+    return status();
+  }
+  async function remove() {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const scope = seg.python ? "managed" : "all";
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running into the segmentation folder. Cancel it or wait for it to end.");
+    const st = await installStatus(root, helperPath(), { ...common(), probe: false });
+    if (scope === "all" && st.sam3.present) return refuse2("sam3_installed", "SAM 3 runs on this runtime, so removing it would delete SAM 3 too. Remove SAM 3 in its section first. Nothing was deleted.");
+    const helpers = workersIn(root);
+    if (helpers.some((h) => h.busy)) return refuse2("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
+    for (const h of helpers) await h.stop();
+    const out = await removeRuntime(root, { scope, deps: options.installDeps });
+    if (!out.ok) return refuse2(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
+    job = null;
+    disk = null;
+    options.log?.("ok", scope === "managed" ? "SAM 2.1's managed runtime removed (the segment.python setting's weights stay)" : "SAM 2.1 and the segmentation runtime removed");
+    return status();
+  }
+  async function setFolder(request3) {
+    if (instanceId() !== null) return refuse2("fleet_instance", FLEET);
+    const want = request3?.folder;
+    if (want !== null && (typeof want !== "string" || !want.trim())) return refuse2("invalid_request", "folder must be a folder's path, or null for the default.");
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    if (runningInstall(root, platform())?.state === "running") return refuse2("install_running", "An install is running. Cancel it or wait for it to end, then choose the folder.");
+    const st = await installStatus(root, helperPath(), { ...common(), probe: false });
+    if (st.state !== "not_installed" || st.sam3.present) return refuse2("installed_here", `SAM is installed in ${root}. Remove it first, then choose the new folder: nothing is moved.`);
+    let next = null;
+    if (typeof want === "string") {
+      const pp = platform() === "win32" ? path81.win32 : path81.posix;
+      const deps = { platform: platform(), homedir: options.installDeps?.homedir ?? (() => os8.homedir()) };
+      const fsx = options.installDeps?.fs ?? nodeFs;
+      if (!pp.isAbsolute(want.trim())) return refuse2("invalid_request", `Choose a folder by its full path, not "${want}". Nothing was changed.`);
+      const picked = pp.resolve(want.trim());
+      let names = null;
+      try {
+        names = await fsx.readdir(picked);
+      } catch {
+        names = null;
+      }
+      const usable = rootProblem(picked, deps) === null && (names === null || names.length === 0 || fsx.existsSync(pp.join(picked, ".chroma-seg")));
+      const chosen = usable ? picked : pp.join(picked, SAM_SUBFOLDER);
+      const problem = rootProblem(chosen, deps);
+      if (problem) return refuse2("root_invalid", `${problem} Nothing was changed.`);
+      next = pp.resolve(chosen) === pp.resolve(options.dataDir, "seg") ? null : chosen;
+    }
+    options.settings.updateSegment({ root: next });
+    disk = null;
+    options.log?.("ok", `SAM folder: ${segRoot(segment(), options.dataDir)}${next === null ? " (the default)" : ""}`);
+    return status();
+  }
+  return { status, install, cancel, remove, setFolder };
+}
+
+// src/segment/sam3-panel.ts
+init_instance();
+init_manifest2();
+init_install();
+init_paths2();
+init_worker();
+var refuse3 = (kind, message) => ({ ok: false, error: { kind, message } });
+function createSam3Panel(options) {
+  let job = null;
+  let shutdownHooked = false;
+  const platform = () => options.installDeps?.platform ?? process.platform;
+  const helperPath = () => options.helper !== void 0 ? options.helper : locateHelper();
+  function segment() {
+    options.settings.refreshIfChanged();
+    return options.settings.get().segment;
+  }
+  const rootNow = () => segRoot(segment(), options.dataDir);
+  const downloading = () => job !== null && job.progress().state === "running";
+  const workersIn = (root) => segmentWorkers().filter((w) => w.root.toLowerCase() === root.toLowerCase());
+  async function status() {
+    const seg = segment();
+    const root = segRoot(seg, options.dataDir);
+    const p = job?.progress() ?? null;
+    const running2 = p?.state === "running";
+    const probe = runningInstall(root, platform())?.state !== "running";
+    const st = await installStatus(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"], probe: false });
+    let plan2 = st.plan;
+    if (probe && !st.sam3.present) {
+      plan2 = await planInstall(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"] });
+    }
+    const large = DEFAULT_MODEL.cuda;
+    const extra2 = st.installed ? st.models[large].present ? 0 : MODELS[large].bytes : plan2?.sizes ? Math.max(0, plan2.sizes.download_bytes - SAM3_BYTES) : 0;
+    const other = runningInstall(root, platform());
+    let blocked = null;
+    if (instanceId() !== null) blocked = { code: "fleet_instance", message: "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects." };
+    else if (!st.supported) blocked = { code: "unsupported_platform", message: st.reason ?? "This computer cannot run the segmentation runtime." };
+    else if (!st.sam3.present && other?.state === "running" && !running2) blocked = { code: "install_running", message: "Another segmentation install is running. Wait for it to end." };
+    else if (!st.sam3.present && plan2?.refusal) blocked = { code: plan2.refusal.code, message: plan2.refusal.message };
+    return {
+      ok: true,
+      installed: st.sam3.present && !running2,
+      usable: st.sam3.usable,
+      bytes: st.sam3.bytes,
+      source: st.sam3.source,
+      selftest_message: st.sam3.selftest && !st.sam3.selftest.ok ? st.sam3.selftest.message ?? "the self-test failed" : null,
+      size: { sam3_bytes: SAM3_BYTES, extra_bytes: extra2 },
+      blocked,
+      job: p ? { state: p.state, step: p.step, percent: p.percent, download_percent: p.download_percent ?? null, error: p.error?.message ?? null } : null,
+      license: { name: SAM3_LICENSE.name, url: SAM3_LICENSE.url, limits: [...SAM3_LICENSE_LIMITS] },
+      model_page: SAM3_PAGE_URL,
+      copy: { repo: SAM3_MIRROR_REPO, url: `https://huggingface.co/${SAM3_MIRROR_REPO}` },
+      accepted_at: seg.sam3_license_accepted?.accepted_at ?? null
+    };
+  }
+  async function download(request3) {
+    if (request3?.accept_license !== true) return refuse3("license_not_accepted", `Download needs Meta's ${SAM3_LICENSE.name} accepted first: tick the box. Nothing was downloaded.`);
+    if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Install SAM 3 from your own After Effects.");
+    const root = rootNow();
+    if (downloading()) return status();
+    if (runningInstall(root, platform())?.state === "running") return refuse3("install_running", "Another segmentation install is running. Wait for it to end.");
+    const now = options.installDeps?.now?.() ?? Date.now();
+    options.settings.recordSam3LicenseAcceptance({ license: SAM3_LICENSE.name, url: SAM3_LICENSE.url, accepted_at: new Date(now).toISOString() });
+    try {
+      job = startInstall(root, helperPath(), { deps: options.installDeps, lockDir: options.lockDir, timeouts: options.timeouts, models: ["sam3"] });
+    } catch (e) {
+      if (e instanceof InstallError) return refuse3(e.code, e.message);
+      throw e;
+    }
+    if (!shutdownHooked) {
+      shutdownHooked = true;
+      onSegmentShutdown(() => {
+        killInstallsSync();
+      });
+    }
+    options.log?.("ok", `SAM 3 download started (${SAM3_LICENSE.name} accepted)`);
+    void job.promise.then((o) => {
+      if (o.ok) for (const w of workersIn(root)) w.invalidate();
+      options.log?.(o.ok ? "ok" : "err", o.ok ? "SAM 3 installed" : `SAM 3 not installed: ${o.error?.code}: ${o.error?.message}`);
+    });
+    return status();
+  }
+  async function cancel() {
+    if (job && downloading()) {
+      await cancelInstall(job.root, { platform: platform() });
+      options.log?.("warn", "SAM 3 download cancelled");
+    }
+    return status();
+  }
+  async function remove() {
+    if (instanceId() !== null) return refuse3("fleet_instance", "This is a hidden instance of a Chroma AE fleet. Remove SAM 3 from your own After Effects.");
+    const root = rootNow();
+    const helpers = workersIn(root);
+    if (helpers.some((h) => h.busy)) return refuse3("segment_running", "An ae_segment run is using the model now. Wait for it to end.");
+    for (const h of helpers) await h.stop();
+    const out = await removeSam3(root, { deps: options.installDeps });
+    if (!out.ok) return refuse3(out.error?.code ?? "failed", out.error?.message ?? "Nothing was deleted.");
+    job = null;
+    options.log?.("ok", "SAM 3 removed");
+    return status();
+  }
+  return { status, download, cancel, remove };
+}
+
+// src/panel-entry.ts
 init_worker();
 init_aerender();
 init_instances();
@@ -115455,9 +116328,9 @@ function createPanelMcp(opts) {
   const peers = instanceId() !== null ? void 0 : opts.peers;
   const queue2 = new SingleWriterQueue();
   const quarantine = new QuarantineStore(
-    path81.join(runtimeDir, "quarantine.json")
+    path82.join(runtimeDir, "quarantine.json")
   );
-  configureAerenderStore({ jobsFile: path81.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
+  configureAerenderStore({ jobsFile: path82.join(runtimeDir, "renders", "jobs.json"), peerJobs: peers ? peerJobsReader(peers, runtimeDir) : void 0 });
   if (opts.dataDir !== void 0) {
     removeIdleAerenderMirror(runtimeDir);
     getDefaultAerenderRegistry();
@@ -115480,8 +116353,8 @@ function createPanelMcp(opts) {
     cep: opts.cep,
     // settings.json is shared. asset_watch stays in memory in a fleet instance and in a service on another port (its own
     // runtime folder): watching that one After Effects' project folder must not switch the watcher on in the others.
-    settings: new SettingsStore(path81.join(resolvedDataDir, "settings.json"), {
-      assetWatchInMemory: instanceId() !== null || path81.resolve(runtimeDir) !== path81.resolve(resolvedDataDir)
+    settings: new SettingsStore(path82.join(resolvedDataDir, "settings.json"), {
+      assetWatchInMemory: instanceId() !== null || path82.resolve(runtimeDir) !== path82.resolve(resolvedDataDir)
     }),
     asks: new AskStore(),
     dataDir: resolvedDataDir,
@@ -115496,7 +116369,7 @@ function createPanelMcp(opts) {
   });
   if (opts.sessionTracking !== false) {
     try {
-      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path81.join(runtimeDir, "renders", "jobs.json") });
+      installSessionTracking({ dataDir: resolvedDataDir, runtimeDir, peers, quarantine, rendersJobsFile: path82.join(runtimeDir, "renders", "jobs.json") });
       installSessionBridgeHook(host);
     } catch (err) {
       opts.log?.("WARN", `Session tracking is off: ${err instanceof Error ? err.message : String(err)}`);
@@ -115710,12 +116583,8 @@ data: ${JSON.stringify(msg)}
     backgroundRenders: () => runningBackgroundRenders(),
     planSettings: () => ({ ask_first: ctx.settings.get().plan.ask_first }),
     setAskFirst: (on) => ({ ask_first: ctx.settings.updatePlan({ ask_first: on }).plan.ask_first }),
-    segmentSettings: () => {
-      const store = ctx.settings;
-      store.refreshIfChanged();
-      return { allow_install: store.get().segment.allow_install };
-    },
-    setAllowSegmentInstall: (on) => ({ allow_install: ctx.settings.setSegmentAllowInstall(on).segment.allow_install })
+    sam2: createSam2Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log }),
+    sam3: createSam3Panel({ settings: ctx.settings, dataDir: resolvedDataDir, log })
   };
 }
 // Annotate the CommonJS export names for ESM import in node:

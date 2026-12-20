@@ -657,7 +657,7 @@ input:focus-visible {
   top: calc(100% + 4px);
   right: 0;
   z-index: 50;
-  width: 230px;
+  width: 250px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 56px);
   overflow-y: auto;
@@ -731,6 +731,62 @@ input:focus-visible {
 
 .settings-status:empty { display: none; }
 .settings-status.err { color: var(--err-text); }
+
+/* SAM 3: a row that opens its state, licence and buttons. */
+.sam3 { border-top: 1px solid var(--border); }
+.sam3[hidden], .sam3 [hidden] { display: none; }
+.sam3-state { margin-left: 4px; color: var(--text-muted); font-size: 10.5px; }
+.sam3-body { padding: 2px 12px 8px; }
+.sam3-text { margin: 4px 0; color: var(--text); font-size: 10.5px; line-height: 1.4; word-break: break-word; }
+.sam3-text .btn-link, .sam3-license .btn-link { padding: 0; font-size: 10.5px; color: var(--blue-text); }
+.sam3-error { color: var(--err-text); }
+.sam3-bar { width: 100%; height: 8px; }
+.sam3-limits { margin: 4px 0; padding-left: 15px; color: var(--text); font-size: 10.5px; line-height: 1.4; }
+.sam3-accept { display: flex; align-items: center; gap: 6px; margin: 6px 0; color: var(--text-strong); font-size: 11px; }
+.sam3-accept input { margin: 0; }
+.sam3-actions { display: flex; flex-wrap: wrap; gap: var(--gap-in); }
+
+/* A section's row: its button, then an "i" that explains it (what it is, how big it is here) on hover or focus. */
+.seg-row { display: flex; align-items: center; }
+.sam-path { color: var(--text-muted); word-break: break-all; }
+.seg-row .menu-item { flex: 1 1 auto; min-width: 0; }
+.info-i {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0 10px 0 4px;
+  padding: 0;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  font: italic 600 10px/13px Georgia, "Times New Roman", serif;
+  text-align: center;
+  cursor: help;
+}
+.info-i:hover,
+.info-i:focus-visible,
+.info-i[aria-expanded="true"] { border-color: var(--blue-text); color: var(--blue-text); }
+
+/* The one tooltip: outside the menu (its scroll box would clip it), placed by panel.js beside the "i". */
+.info-tip {
+  position: fixed;
+  z-index: 100;
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  padding: 7px 9px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: var(--text-strong);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-line;
+  word-break: break-word;
+  pointer-events: none;
+}
+.info-tip[hidden] { display: none; }
 
 .settings-version {
   padding: 5px 12px 3px;

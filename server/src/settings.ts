@@ -116,25 +116,35 @@ export interface PlanSettings {
 /**
  * The segmentation helper (ae_segment, server/src/segment/): which Python runs it, where its files live, which model.
  * Null is the default for each. Set by hand in settings.json: ae_segment_setup installs into `root` and only reads
- * the others. `allow_install` is the person's consent to the download and no tool changes it: they set it in the
- * panel's settings menu ("Allow segmentation install") or by hand. ae_segment and ae_segment_setup read the file again when it changed.
+ * the others. `allow_install` is the person's consent to ae_segment_setup's download, for a machine nobody opens the
+ * panel on (there the panel's SAM section installs with the person's own button): set by hand only, never by a tool or
+ * the panel. ae_segment and ae_segment_setup read the file again when it changed.
  */
 export interface SegmentSettings {
   /** Absolute path of a Python that has torch, transformers>=5.25,<6, numpy and pillow. Null: the managed one. */
   python: string | null;
   /** Absolute folder for the helper's weights, job frames and logs. Null: `<data dir>/seg`. */
   root: string | null;
-  /** tiny, small, base-plus, large or a Hugging Face repo id. Null: DEFAULT_SEGMENT_MODEL (large, on every device). */
+  /** tiny, small, base-plus, large (SAM 2.1), sam3 or a Hugging Face repo id. Null: sam3 when it is installed and runs on a GPU here, else DEFAULT_SEGMENT_MODEL (large). */
   model: string | null;
   /** Whether ae_segment_setup may install (0.6 to about 5 GB). Off by default; only a person switches it on. */
   allow_install: boolean;
+  /** When the person accepted Meta's licence in the panel before a SAM 3 download. Only the panel writes it; no tool can. */
+  sam3_license_accepted?: Sam3LicenseAcceptance;
 }
 
-/** The SAM 2.1 sizes the helper knows by name; anything else must be a Hugging Face repo id ("owner/name"). */
-export const SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large"] as const;
+export interface Sam3LicenseAcceptance {
+  license: string;
+  url: string;
+  accepted_at: string;
+}
+
+/** The models the helper knows by name (SAM 2.1 sizes, and sam3); anything else must be a Hugging Face repo id ("owner/name"). */
+export const SEGMENT_MODEL_NAMES = ["tiny", "small", "base-plus", "large", "sam3"] as const;
 /**
- * The model of a run that names none (neither `model` nor the segment.model setting): SAM 2.1 large on every device,
- * a GPU's or a CPU's. A smaller one is faster with rougher edges, so only the caller or the setting picks it.
+ * The SAM 2.1 model of a run that names none (neither `model` nor the segment.model setting) and cannot use SAM 3: large
+ * on every device, a GPU's or a CPU's. A smaller one is faster with rougher edges, so only the caller or the setting
+ * picks it. (ae_segment picks sam3 first when it is installed and usable on a GPU here: segment.ts chooseModel.)
  */
 export const DEFAULT_SEGMENT_MODEL = "large";
 const SEGMENT_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;
@@ -262,8 +272,8 @@ export class SettingsStore {
   }
 
   /**
-   * The panel's "Allow segmentation install" menu item. Only the panel (panel-entry.ts setAllowSegmentInstall) calls
-   * this; no tool does, so an agent cannot give itself the consent.
+   * segment.allow_install, for tests and code that stands in for a person's hand edit. No tool and no panel route calls
+   * this, so an agent cannot give itself the consent.
    */
   setSegmentAllowInstall(on: boolean): Settings {
     this.refreshIfChanged();
@@ -272,8 +282,16 @@ export class SettingsStore {
     return this.get();
   }
 
+  /** The panel's SAM 3 licence checkbox (segment/sam3-panel.ts, on Download). No tool calls this. */
+  recordSam3LicenseAcceptance(acceptance: Sam3LicenseAcceptance): Settings {
+    this.refreshIfChanged();
+    this.settings = { ...this.settings, segment: { ...this.settings.segment, sam3_license_accepted: { ...acceptance } } };
+    this.saveToDisk();
+    return this.get();
+  }
+
   /** Null, or an absolute path for python / root and a model name or repo id for model; anything else is refused. */
-  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install">>): Settings {
+  updateSegment(patch: Partial<Omit<SegmentSettings, "allow_install" | "sam3_license_accepted">>): Settings {
     this.refreshIfChanged();
     const next = { ...this.settings.segment };
     if (patch.python !== undefined) {
@@ -403,6 +421,12 @@ export class SettingsStore {
       if (absolutePath(sg.root)) next.segment.root = sg.root;
       if (isSegmentModel(sg.model)) next.segment.model = sg.model;
       if (typeof sg.allow_install === "boolean") next.segment.allow_install = sg.allow_install;
+      // The panel's record of the person accepting Meta's licence: kept across restarts and later saves, and only
+      // when it has the shape the panel writes.
+      const lic = sg.sam3_license_accepted;
+      if (lic && typeof lic === "object" && typeof lic.license === "string" && typeof lic.url === "string" && typeof lic.accepted_at === "string" && !Number.isNaN(Date.parse(lic.accepted_at))) {
+        next.segment.sam3_license_accepted = { license: lic.license, url: lic.url, accepted_at: lic.accepted_at };
+      }
     }
     if (memoryAssetWatch) next.asset_watch = memoryAssetWatch;
     this.settings = next;
