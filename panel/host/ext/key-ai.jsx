@@ -13,8 +13,9 @@
 //   of the plate with the keyed sequence swapped in, so it has exactly the plate's transform (keys, parent, 3D, motion
 //   blur) without the plate's effects, masks or track matte. When the frames were rendered in comp space ("render"),
 //   the new layer is a plain comp-sized layer.
-// - keyMaskSolo (write, on the throwaway copy of the comp only): switches every mask of one layer off except the
-//   chosen ones, so the copy renders only those masks into its alpha (the mask hint).
+// - keyPrepareCopy (write, on the throwaway copy of the comp only): sets the copy to full resolution; for a mask hint
+//   also switches every mask of one layer off except the chosen ones, and the layer's effects off, so the copy renders
+//   only the chosen masks into its alpha.
 //
 // Rules:
 // - ES3 only: no let, const, class, arrow functions, template strings, or chained ternaries.
@@ -413,9 +414,13 @@
     return out;
   };
 
-  // args: { copy_id, layer_index, layer_name, keep: [mask index, ...], expect }. Only a plate copy (see planarIsolateBegin)
-  // is touched: every mask of that layer whose index is not in `keep` is switched off in the COPY.
-  A.keyMaskSolo = function (args) {
+  // args: { copy_id, layer_index, layer_name, keep: [mask index, ...] | null, effects_off: bool, expect }. Only a plate copy
+  // (see planarIsolateBegin) is touched, in one undo group, and only the copy: it is set to full resolution (a comp left
+  // at Half would render smaller frames than the comp's size, and CorridorKey's frames, the hint and the keyed layer must
+  // all be the comp's size); with `keep`, every mask of the layer whose index is not in it is switched off (the mask
+  // hint renders only the chosen masks into its alpha); with `effects_off`, the layer's effects are switched off (a
+  // mask hint must be the shape of the masks, not of an existing key or colour effect on the plate).
+  A.keyPrepareCopy = function (args) {
     assertGuard(args.expect);
     var item = null;
     try {
@@ -424,27 +429,43 @@
       item = null;
     }
     if (!item || !(item instanceof CompItem) || String(item.name).indexOf(ISOLATE_PREFIX) !== 0) {
-      fail("guard", "Refused: item " + args.copy_id + " is not a plate copy, so its masks were not changed.");
+      fail("guard", "Refused: item " + args.copy_id + " is not a plate copy, so it was not changed.");
     }
     if (!(args.layer_index >= 1 && args.layer_index <= item.numLayers)) fail("not_found", "The copy has no layer " + args.layer_index);
     var layer = item.layer(args.layer_index);
     if (String(layer.name) !== String(args.layer_name)) fail("not_found", "Layer " + args.layer_index + " of the copy is \"" + layer.name + "\", not \"" + args.layer_name + "\"");
     var keep = {};
     var i;
-    for (i = 0; i < args.keep.length; i++) keep[args.keep[i]] = true;
-    var masks = layer.property("ADBE Mask Parade");
-    var off = 0;
-    var on = 0;
-    for (i = 1; masks && i <= masks.numProperties; i++) {
-      var m = masks.property(i);
-      if (keep[i] === true) {
-        on++;
-        continue;
-      }
-      m.maskMode = MaskMode.NONE;
-      off++;
+    var wantKeep = args.keep && args.keep.length !== undefined;
+    if (wantKeep) {
+      for (i = 0; i < args.keep.length; i++) keep[args.keep[i]] = true;
     }
-    return { copy_id: item.id, layer: layer.name, masks_on: on, masks_off: off };
+    var out = { copy_id: item.id, layer: layer.name, full_res: false, effects_off: false, masks_on: 0, masks_off: 0 };
+    A.withUndo("Chroma AE MCP: key copy", function () {
+      try {
+        item.resolutionFactor = [1, 1];
+        out.full_res = true;
+      } catch (eRes) {}
+      if (args.effects_off === true) {
+        try {
+          layer.effectsActive = false;
+          out.effects_off = true;
+        } catch (eFx) {}
+      }
+      if (wantKeep) {
+        var masks = layer.property("ADBE Mask Parade");
+        for (i = 1; masks && i <= masks.numProperties; i++) {
+          var m = masks.property(i);
+          if (keep[i] === true) {
+            out.masks_on++;
+            continue;
+          }
+          m.maskMode = MaskMode.NONE;
+          out.masks_off++;
+        }
+      }
+    });
+    return out;
   };
 
   // A numbered sequence from its first frame: numbered order (placeholders for missing frames), the comp's frame rate

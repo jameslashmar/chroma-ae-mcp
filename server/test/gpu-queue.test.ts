@@ -211,6 +211,82 @@ describe("GpuQueue", () => {
     expect(fs.existsSync(lockFile(locks, U1))).toBe(false);
   });
 
+  it("takes over a lock whose pid is alive but whose `at` is old (a reused pid after a crash or reboot)", async () => {
+    const dir = tmp();
+    const locks = path.join(dir, "gpu-locks");
+    fs.mkdirSync(locks, { recursive: true });
+    fs.writeFileSync(lockFile(locks, U1), JSON.stringify({ pid: 4242, job: "crashed", at: new Date(Date.now() - 5 * 60_000).toISOString() }));
+    const { q } = queue([RTX5090], { pid: 1111, pidAlive: () => true }, dir);
+    const l = await q.request("fresh").promise;
+    expect(JSON.parse(fs.readFileSync(lockFile(locks, U1), "utf8"))).toMatchObject({ pid: 1111, job: "fresh" });
+    l.release();
+    // a recently refreshed lock of a live pid is still a lock
+    fs.writeFileSync(lockFile(locks, U1), JSON.stringify({ pid: 4242, job: "busy", at: new Date().toISOString() }));
+    const t = q.request("blocked");
+    expect(await peek(t.promise)).toBe("pending");
+    expect((await q.cards())[0]).toMatchObject({ state: "busy", holder: "other" });
+    t.cancel();
+  });
+
+  it("refreshes the `at` of a lock it holds, and only while the file is still its own", async () => {
+    const dir = tmp();
+    const locks = path.join(dir, "gpu-locks");
+    const { q } = queue([RTX5090], { pid: 1111, pidAlive: () => true, refreshMs: 15, verifyMs: 1 }, dir);
+    const l = await q.request("long").promise;
+    const first = JSON.parse(fs.readFileSync(lockFile(locks, U1), "utf8")).at as string;
+    await waitFor(() => JSON.parse(fs.readFileSync(lockFile(locks, U1), "utf8")).at !== first);
+    // another process took the card over: the refresh must not overwrite its lock
+    const theirs = JSON.stringify({ pid: 2222, job: "theirs", at: "2026-12-01T00:00:00.000Z" });
+    fs.writeFileSync(lockFile(locks, U1), theirs);
+    await settle(80);
+    expect(fs.readFileSync(lockFile(locks, U1), "utf8")).toBe(theirs);
+    l.release();
+    expect(fs.readFileSync(lockFile(locks, U1), "utf8")).toBe(theirs); // and releasing deletes only our own
+  });
+
+  it("backs off, deleting nothing, when another process took over the same stale lock at the same moment", async () => {
+    const dir = tmp();
+    const locks = path.join(dir, "gpu-locks");
+    fs.mkdirSync(locks, { recursive: true });
+    fs.writeFileSync(lockFile(locks, U1), JSON.stringify({ pid: 999999, job: "crashed", at: "2026-01-01T00:00:00Z" }));
+    const { q } = queue([RTX5090], { pid: 1111, pidAlive: (pid) => pid !== 999999, verifyMs: 120 }, dir);
+    const t = q.request("loser");
+    await waitFor(() => JSON.parse(fs.readFileSync(lockFile(locks, U1), "utf8")).pid === 1111);
+    // the other process overwrites it before our check
+    const theirs = JSON.stringify({ pid: 2222, job: "winner", at: new Date().toISOString() });
+    fs.writeFileSync(lockFile(locks, U1), theirs);
+    expect(await peek(t.promise)).toBe("pending");
+    await settle(200);
+    expect(fs.readFileSync(lockFile(locks, U1), "utf8")).toBe(theirs);
+    expect(await peek(t.promise)).toBe("pending");
+    t.cancel();
+  });
+
+  it("does not delete a lock that changed between judging it stale and deleting it", async () => {
+    const dir = tmp();
+    const locks = path.join(dir, "gpu-locks");
+    fs.mkdirSync(locks, { recursive: true });
+    fs.writeFileSync(lockFile(locks, U1), JSON.stringify({ pid: 999999, job: "crashed", at: "2026-01-01T00:00:00Z" }));
+    const theirs = JSON.stringify({ pid: 2222, job: "winner", at: new Date().toISOString() });
+    let swapped = false;
+    const pidAlive = (pid: number): boolean => {
+      if (pid === 999999) {
+        // judged stale; before we re-read it, another process replaces it with a live lock
+        if (!swapped) {
+          swapped = true;
+          fs.writeFileSync(lockFile(locks, U1), theirs);
+        }
+        return false;
+      }
+      return true;
+    };
+    const { q } = queue([RTX5090], { pid: 1111, pidAlive, verifyMs: 1 }, dir);
+    const t = q.request("careful");
+    expect(await peek(t.promise)).toBe("pending");
+    expect(fs.readFileSync(lockFile(locks, U1), "utf8")).toBe(theirs);
+    t.cancel();
+  });
+
   it("treats an old garbage lock file as no lock and a fresh one as a lock being written", async () => {
     const dir = tmp();
     const locks = path.join(dir, "gpu-locks");

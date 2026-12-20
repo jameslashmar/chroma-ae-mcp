@@ -9,7 +9,8 @@ import { SingleWriterQueue } from "../src/queue.js";
 import type { CkJob, CkKeyRequest, CkKeyResult } from "../src/segment/ck-run.js";
 import { SegmentJobs } from "../src/segment/jobs.js";
 import type { ToolContext } from "../src/tools/common.js";
-import { AeKeySchema, createKeyTools, decideInput, firstFileOf, keyMismatches, keyPictureChecks, newKeyJobId, planKeyFrames, readKeyStats, scanSequence, selectMasks, type KeyLayer, type KeyRead, type KeyWant } from "../src/tools/ext/key-ai.js";
+import { rootUses } from "../src/segment/activity.js";
+import { AeKeySchema, createKeyTools, decideInput, firstFileOf, keyMismatches, keyPictureChecks, newKeyJobId, planKeyFrames, readKeyStats, scanSequence, selectMasks, sizeRefusal, type KeyLayer, type KeyRead, type KeyWant } from "../src/tools/ext/key-ai.js";
 import { ALL_TOOLS } from "../src/tools/registry.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-key-tool-"));
@@ -283,6 +284,8 @@ interface FakeOpts {
   existing?: any[];
   readBack?: (applied: any, base: KeyRead) => KeyRead;
   failApply?: boolean;
+  /** The size of the PNGs snapshotFrame writes (default the comp's). */
+  renderSize?: { width: number; height: number };
 }
 
 function fakeAe(projPath: string, opts: FakeOpts = {}) {
@@ -312,10 +315,11 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
       if (fn === "patchfitInfo") return ok({ comp: { ...comp, frame_duration: 1 / FPS, time: 0, shutter_angle: 180, shutter_phase: -90, motion_blur: false, bits_per_channel: 8, linear_blending: false, working_space: null, linearize_working_space: null }, layer: null, hidden: [], show: [{ index: 3, id: 101 }, { index: 2, id: 202 }], total_layers: 4 });
       if (fn === "planarIsolateBegin") return ok({ copy_id: COPY_ID, copy_name: "_chroma_plate_Main", original_id: 1 });
       if (fn === "planarIsolateEnd") return ok({ removed: true, copy_id: COPY_ID });
-      if (fn === "keyMaskSolo") return ok({ masks_on: args.keep.length, masks_off: 1 });
+      if (fn === "keyPrepareCopy") return ok({ full_res: true, effects_off: args.effects_off, masks_on: args.keep ? args.keep.length : 0, masks_off: args.keep ? 1 : 0 });
       if (fn === "snapshotFrame") {
         fs.mkdirSync(path.dirname(args.output_path), { recursive: true });
-        fs.writeFileSync(args.output_path, PNG.sync.write(new PNG({ width: W, height: H })));
+        const rs = opts.renderSize ?? { width: W, height: H };
+        fs.writeFileSync(args.output_path, PNG.sync.write(new PNG(rs)));
         return ok({ path: args.output_path, time: args.time, width: W, height: H, bpc: 8 });
       }
       if (fn === "keyApply") {
@@ -340,7 +344,7 @@ function fakeAe(projPath: string, opts: FakeOpts = {}) {
 }
 
 /** A fake runner: records the request, writes the sequences the helper would, answers at once or when released. */
-function fakeRunner(o: { mode?: "instant" | "manual"; fail?: { error: string; message: string }; stats?: unknown } = {}) {
+function fakeRunner(o: { mode?: "instant" | "manual"; fail?: { error: string; message: string }; stats?: unknown; cancelEnds?: boolean } = {}) {
   const reqs: CkKeyRequest[] = [];
   const cancels: string[] = [];
   const pending: Array<() => void> = [];
@@ -362,8 +366,10 @@ function fakeRunner(o: { mode?: "instant" | "manual"; fail?: { error: string; me
       fs.writeFileSync(req.review as string, "png");
       return { ok: true, name: req.name ?? "", format: req.format, frames, width: W, height: H, outputs, chunk: 4, stride: 2, low_vram: false, budget_gb: 8, estimate_gb: 5, vram_peak_gb: 6.1, load_seconds: 1, seconds: 12, review_path: req.review ?? null, stats_path: req.stats ?? null, device: "cuda:0", notes: [], gpu: { uuid: "GPU-1", name: "RTX 4090" } };
     };
-    const promise = o.mode === "manual" ? new Promise<CkKeyResult>((res) => pending.push(() => res(finish()))) : Promise.resolve(finish());
-    return { promise, cancel: () => void cancels.push(req.jobId), gpu: () => ({ uuid: "GPU-1", name: "RTX 4090" }), position: () => 0 };
+    let endNow: (r: CkKeyResult) => void = () => undefined;
+    const promise = o.mode === "manual" ? new Promise<CkKeyResult>((res) => ((endNow = res), pending.push(() => res(finish())))) : Promise.resolve(finish());
+    // cancelEnds: a job waiting for a GPU leaves the line as soon as it is cancelled, like ck-run's
+    return { promise, cancel: () => { cancels.push(req.jobId); if (o.cancelEnds) endNow({ ok: false, error: "cancelled", message: "The key job was cancelled before it started.", gpu: null }); }, gpu: () => ({ uuid: "GPU-1", name: "RTX 4090" }), position: () => 0 };
   };
   return { start, reqs, cancels, release: () => pending.splice(0).forEach((f) => f()) };
 }
@@ -434,8 +440,9 @@ describe("ae_key", () => {
     const ae = fakeAe(p.aep, { layer: layer({ masks, source: { ...layer().source!, file: "C:/clip.mov" } }) });
     const out = (await tool.handler(args(p.aep, { hint: "mask", mask: "Head", range: { start: 0, end: 0.2 } }), ae.ctx)) as Out;
     expect(out.ok).toBe(true);
-    const solo = ae.calls.find((c) => c.fn === "keyMaskSolo")!;
-    expect(solo.args).toMatchObject({ copy_id: COPY_ID, keep: [2], layer_name: "Plate" });
+    const solo = ae.calls.filter((c) => c.fn === "keyPrepareCopy").pop()!; // the last: the hint render, after the plate render's
+    // the copy is set up for the mask hint: only mask 2 on, and the plate's own effects off
+    expect(solo.args).toMatchObject({ copy_id: COPY_ID, keep: [2], layer_name: "Plate", effects_off: true });
     expect(runner.reqs[0].hintFirst).toMatch(/hint_first\.png$/);
     expect(out.hint).toMatchObject({ hint: "mask", frames: 1, quality: 0.95 });
   });
@@ -456,7 +463,8 @@ describe("ae_key", () => {
     expect(runner.reqs[0].hintDir).toMatch(/hint$/);
     expect(runner.reqs[0].hintFirst).toBeNull();
     expect(out.hint).toMatchObject({ hint: "sam", frames: 4 });
-    expect(ae.fns()).not.toContain("keyMaskSolo");
+    // a first_frame/sam hint renders the layer as it is: its effects stay (documented), and no masks are soloed
+    expect(ae.calls.filter((c) => c.fn === "keyPrepareCopy").every((c) => c.args.effects_off === false && c.args.keep === null)).toBe(true);
 
     const p2 = project();
     const ae2 = fakeAe(p2.aep, { layer: exrLayer({ transform: { identity: false, reasons: ["scaled"], anchor_keyed: false } }), hintLayer: hint });
@@ -527,6 +535,104 @@ describe("ae_key", () => {
     await t2.tool.handler(args(p2.aep, { job_id: run2.job_id, action: "cancel", wait_s: 0 }), ae2.ctx);
     expect(r2.cancels).toEqual([run2.job_id]);
     expect(ae2.state.applied).toBeNull();
+  });
+
+  it("hint sam with hint_frames all runs when the subject is not in the first frame; first-frame mode refuses; no matte anywhere refuses", async () => {
+    const mk = () => {
+      const d = tmp("seg");
+      const segDir = path.join(d, "Walk seg");
+      fs.mkdirSync(path.join(segDir, "hand"), { recursive: true });
+      fs.writeFileSync(path.join(segDir, ".chroma-segment.json"), "{}");
+      const png = PNG.sync.write(new PNG({ width: W, height: H }));
+      for (let i = 0; i < 10; i++) fs.writeFileSync(path.join(segDir, "hand", `Walk_hand_${String(i).padStart(5, "0")}.png`), png);
+      const at = (start: number) => layer({ index: 2, id: 202, name: "Walk SEG hand", start_time: start, source: { id: 5, name: "s", kind: "file", file: path.join(segDir, "hand", "Walk_hand_00000.png"), width: W, height: H, frame_rate: FPS, frames: 10, is_still: false } });
+      return at;
+    };
+    const at = mk();
+    const plateLayer = layer({ source: { ...layer().source!, file: "C:/clip.mov" } });
+    // the matte starts 0.3 s in; the run starts at 0.1 s
+    const p = project();
+    const all = (await setup().tool.handler(args(p.aep, { hint: "sam", hint_layer: { id: 202 }, hint_frames: "all", range: { start: 0.1, end: 0.6 } }), fakeAe(p.aep, { layer: plateLayer, hintLayer: at(0.3) }).ctx)) as Out;
+    expect(all.ok).toBe(true);
+    expect(all.hint).toMatchObject({ hint: "sam", frames: 6 });
+    expect(String(all.hint.what)).toMatch(/empty hint/);
+    const p2 = project();
+    const first = (await setup().tool.handler(args(p2.aep, { hint: "sam", hint_layer: { id: 202 }, range: { start: 0.1, end: 0.6 } }), fakeAe(p2.aep, { layer: plateLayer, hintLayer: at(0.3) }).ctx)) as Out;
+    expect(first).toMatchObject({ ok: false, error: "bad_args", message: expect.stringMatching(/no matte on the run's first frame/) });
+    // a matte that ends before the run starts: nothing for "all" to use
+    const p3 = project();
+    const none = (await setup().tool.handler(args(p3.aep, { hint: "sam", hint_layer: { id: 202 }, hint_frames: "all", range: { start: 0, end: 0.4 } }), fakeAe(p3.aep, { layer: plateLayer, hintLayer: at(5) }).ctx)) as Out;
+    expect(none).toMatchObject({ ok: false, error: "bad_args", message: expect.stringMatching(/no matte on any frame of the run/) });
+  });
+
+  it("refuses frames that render at another size than the comp, and sets the copy to full resolution first", async () => {
+    const p = project();
+    const { tool, runner } = setup();
+    const ae = fakeAe(p.aep, { layer: layer({ source: { ...layer().source!, file: "C:/clip.mov" } }), renderSize: { width: W / 2, height: H / 2 } });
+    const out = (await tool.handler(args(p.aep, { range: { start: 0, end: 0.2 } }), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: false, error: "render_failed", message: expect.stringMatching(/rendered 32x18 but the comp is 64x36.*Full/) });
+    expect(runner.reqs.length).toBe(0);
+    expect(ae.fns()).toContain("keyPrepareCopy");
+    expect(ae.calls.find((c) => c.fn === "keyPrepareCopy")!.args.copy_id).toBe(COPY_ID);
+    expect(sizeRefusal({ width: W, height: H }, { width: W, height: H }, "The plate")).toBeNull();
+    expect(sizeRefusal(null, { width: W, height: H }, "The plate")).toBeNull();
+  });
+
+  it("holds the AI models folder from before the first await until the layers are written, and a Move is refused meanwhile", async () => {
+    const p = project();
+    const runner = fakeRunner({ mode: "manual" });
+    const { tool, root } = setup(runner);
+    const ae = fakeAe(p.aep, { layer: layer({ source: { ...layer().source!, file: "C:/clip.mov" } }) });
+    expect(rootUses(root)).toEqual([]);
+    const started = tool.handler(args(p.aep, { range: { start: 0, end: 0.2 }, wait_s: 0 }), ae.ctx);
+    // the handler has run up to its first await: the folder is already in use (the plate render takes minutes)
+    expect(rootUses(root)).toHaveLength(1);
+    expect(rootUses(root)[0]).toMatch(/ae_key job key_/);
+    const run = (await started) as Out;
+    expect(run.state).toBe("running");
+    // the helper ends: the result waits to be written, and the folder stays in use
+    runner.release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rootUses(root)).toHaveLength(1);
+    const done = (await tool.handler(args(p.aep, { job_id: run.job_id }), ae.ctx)) as Out;
+    expect(done.state).toBe("written");
+    expect(rootUses(root)).toEqual([]);
+  });
+
+  it("releases the folder when a run is refused early, fails, or is discarded", async () => {
+    const p = project();
+    const { tool, root } = setup();
+    const foreign = [{ kind: "cutout", id: 9, index: 1, name: "Plate KEY", enabled: true, locked: false, start_time: 0, in_point: 0, out_point: 1, ours: false, source: null }];
+    const refused = (await tool.handler(args(p.aep), fakeAe(p.aep, { existing: foreign }).ctx)) as Out;
+    expect(refused.ok).toBe(false);
+    expect(rootUses(root)).toEqual([]);
+    const f = setup(fakeRunner({ fail: { error: "out_of_memory", message: "x" } }));
+    const ae = fakeAe(p.aep, { layer: exrLayer() });
+    expect(((await f.tool.handler(args(p.aep, { range: { start: 0, end: 0.2 } }), ae.ctx)) as Out).ok).toBe(false);
+    expect(rootUses(f.root)).toEqual([]);
+    // finished, then cancelled before the write: discarded
+    const runner = fakeRunner({ mode: "manual" });
+    const d = setup(runner);
+    const run = (await d.tool.handler(args(p.aep, { range: { start: 0, end: 0.2 }, wait_s: 0 }), ae.ctx)) as Out;
+    await d.tool.handler(args(p.aep, { job_id: run.job_id, action: "cancel", wait_s: 0 }), ae.ctx);
+    runner.release();
+    await new Promise((r) => setTimeout(r, 20));
+    await d.tool.handler(args(p.aep, { job_id: run.job_id, action: "cancel", wait_s: 0 }), ae.ctx);
+    expect(rootUses(d.root)).toEqual([]);
+  });
+
+  it("answers a cancel of a run that waits for a GPU with ok:true, cancelled:true", async () => {
+    const p = project();
+    const runner = fakeRunner({ mode: "manual", cancelEnds: true });
+    const { tool, root } = setup(runner);
+    const ae = fakeAe(p.aep, { layer: exrLayer() });
+    const run = (await tool.handler(args(p.aep, { range: { start: 0, end: 0.2 }, wait_s: 0 }), ae.ctx)) as Out;
+    const out = (await tool.handler(args(p.aep, { job_id: run.job_id, action: "cancel", wait_s: 5 }), ae.ctx)) as Out;
+    expect(out).toMatchObject({ ok: true, cancelled: true, written: false, state: "cancelled" });
+    expect(ae.state.applied).toBeNull();
+    expect(rootUses(root)).toEqual([]);
+    // a status call still reports the cancelled run as such
+    expect(await tool.handler(args(p.aep, { job_id: run.job_id }), ae.ctx)).toMatchObject({ ok: false, error: "cancelled" });
   });
 
   it("an unknown job", async () => {

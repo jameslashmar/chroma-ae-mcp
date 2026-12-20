@@ -327,10 +327,11 @@ class StderrLog {
     }
   }
 
-  /** The last few lines, for a message. */
+  /** The last few lines, for a message, and where the whole log is (KEYING.md says a `failed` answer names it). */
   note(): string {
     const t = this.tail.trim().split(/\r?\n/).slice(-6).join(" | ").slice(-800);
-    return t ? ` Its last output: ${t}` : "";
+    if (!t) return "";
+    return ` Its last output: ${t}${this.file && this.bytes > 0 ? ` The full log is ${this.file}.` : ""}`;
   }
 }
 
@@ -388,6 +389,8 @@ export function startCkKey(req: CkKeyRequest, o: CkRunOptions): CkJob {
   let cancelled = false;
   let finished = false;
   let killing: Promise<void> | null = null;
+  /** Ends the job as cancelled once the helper's tree is killed, even if its `close` never fires. Set when the child is running. */
+  let settleCancelled: (() => void) | null = null;
   const emit = (e: CkEvent): void => {
     try {
       o.onEvent?.(e);
@@ -434,6 +437,9 @@ export function startCkKey(req: CkKeyRequest, o: CkRunOptions): CkJob {
       let settled = false;
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      settleCancelled = () => {
+        if (!settled) settle(fail("cancelled", "The key job was cancelled."));
+      };
       const stdoutDecoder = new StringDecoder("utf8");
       const stderrDecoder = new StringDecoder("utf8");
       let unhook: () => void = () => undefined;
@@ -528,6 +534,8 @@ export function startCkKey(req: CkKeyRequest, o: CkRunOptions): CkJob {
       cancelled = true;
       if (child && child.exitCode === null && child.signalCode === null) {
         killing = killTree(child, deps, o.killGraceMs ?? 5000);
+        // Like the timeout: if `close` never comes (a grandchild holds the pipes), the job must still end and give the card back.
+        void killing.then(() => settleCancelled?.());
       } else if (!child) {
         ticket?.cancel();
       }

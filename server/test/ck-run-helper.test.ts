@@ -47,7 +47,8 @@ describe("chroma_key.py without torch", () => {
     expect(r.status).toBe(0);
     const a = lastLine(r.stdout);
     expect(a.ok).toBe(true);
-    expect(a.checks).toBeGreaterThan(40);
+    // includes the auto reserve (a 6 GB card keeps 5 GB for torch, above the 2.7 GB of weights) and, where numpy and cv2 exist, the empty-hint refusals
+    expect(a.checks).toBeGreaterThan(50);
     // stdout is the answer and nothing else
     expect(r.stdout.trim().split("\n")).toHaveLength(1);
   });
@@ -57,6 +58,17 @@ describe("chroma_key.py without torch", () => {
     expect(r.status).toBe(1);
     expect(lastLine(r.stdout)).toMatchObject({ ok: false, error: "bad_input" });
     expect(String(lastLine(r.stdout).message)).toContain("--input");
+  });
+
+  it.skipIf(!python)("takes --reserve-gb as auto (the default) or a number of GB, nothing else", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chroma-ckpy-"));
+    tmpDirs.push(dir);
+    const base = ["key", "--ck", dir, "--input", path.join(dir, "nope"), "--output", path.join(dir, "out"), "--format", "png16", "--temp", path.join(dir, "tmp")];
+    // accepted: the run goes on to the missing frames folder
+    for (const v of ["auto", "AUTO", "2.5", "0"]) expect(lastLine(run([...base, "--reserve-gb", v]).stdout)).toMatchObject({ ok: false, error: "bad_input", message: expect.stringContaining("frames folder") });
+    expect(lastLine(run([...base, "--reserve-gb", "-1"]).stdout)).toMatchObject({ ok: false, error: "bad_input", message: expect.stringContaining("--reserve-gb") });
+    expect(lastLine(run([...base, "--reserve-gb", "lots"]).stdout)).toMatchObject({ ok: false, error: "bad_input" });
+    expect(run(["selftest", "--help"]).stdout).toContain("--reserve-gb");
   });
 
   it.skipIf(!python)("refuses a missing frames folder before it imports anything heavy", () => {

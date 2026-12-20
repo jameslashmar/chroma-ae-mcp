@@ -310,6 +310,32 @@ describe("startCkKey", () => {
     b.cancel();
   }, 20000);
 
+  it("ends a cancelled job and frees its card even if the helper's `close` never fires", async () => {
+    const r = rig([RTX5090]);
+    const real = r.deps.spawn as SpawnLike;
+    // the key helper's child never reports `close` (a grandchild holding the pipes open); other spawns (taskkill) are untouched
+    r.deps.spawn = (command, args, options) => {
+      const child = real(command, args, options);
+      if (command === process.execPath) {
+        const once = child.once.bind(child);
+        child.once = ((ev: string, fn: (...a: unknown[]) => void) => (ev === "close" ? child : once(ev, fn))) as typeof child.once;
+      }
+      return child;
+    };
+    const { job, logs } = start(r, r.req("stuck", r.frames("stuck", 200)), { FAKE_CK_FRAME_MS: "100" });
+    await waitFor(() => logs.some((l) => l.includes("started")));
+    job.cancel();
+    const res = await Promise.race([job.promise, settle(6000).then(() => "still running" as const)]);
+    expect(res).toMatchObject({ ok: false, error: "cancelled" });
+    expect((await r.queue.cards())[0].state).toBe("free");
+  }, 20000);
+
+  it("names the log file in a failure message that quotes the helper's last output", async () => {
+    const r = rig([RTX5090]);
+    const res = await start(r, r.req("crash2", r.frames("crash2", 6)), { FAKE_CK_CRASH: "1" }).job.promise;
+    expect(!res.ok && res.message).toContain(`The full log is ${path.join(r.root, "logs", "ck-crash2.log")}.`);
+  });
+
   it("maps the helper's error answers, with the out-of-memory advice", async () => {
     const r = rig();
     const oom = await start(r, r.req("oom", r.frames("oom", 3)), { FAKE_CK_OOM: "1" }).job.promise;

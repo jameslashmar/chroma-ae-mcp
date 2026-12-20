@@ -11,9 +11,13 @@
  * - FIFO: a waiting job is served as soon as a card it may use is free; a job that asked for a card that is busy
  *   (`prefer`: a UUID or part of the card's name) does not hold up the jobs behind it for the others.
  * - Across processes: every lease is a lock file `<data dir>/gpu-locks/<uuid>.json` ({pid, job, at}) created with the
- *   exclusive flag, so two After Effects (a fleet) never put two jobs on one card. A lock whose process is gone is
- *   stale and is taken over. Locks of other processes cannot call us back, so a queue with waiting jobs looks again
- *   every pollMs.
+ *   exclusive flag, so two After Effects (a fleet) never put two jobs on one card. The holder rewrites the lock's `at`
+ *   every refreshMs (30 s) while it holds it. A lock is stale, and is taken over, when its process is gone or its `at`
+ *   is older than staleAfterMs (2 min): a pid alone is not enough, because after a crash or a reboot another program can
+ *   have the same pid and would keep the card "busy" for ever. A takeover re-reads the lock first (it deletes only the
+ *   content it judged stale) and checks again after creating its own (a second process may have done the same at the
+ *   same moment; the loser backs off and deletes nothing). Locks of other processes cannot call us back, so a queue
+ *   with waiting jobs looks again every pollMs.
  * - Everything the tests need is injectable: the probe (default nvidia-smi through install.ts probeGpus), the liveness
  *   check, the clock, the pid and the poll interval.
  */
@@ -27,6 +31,13 @@ import { defaultDeps, probeGpus, rankGpus, type GpuInfo } from "./install.js";
 export const MIN_CARD_MEMORY_MIB = 4000;
 /** The oldest architecture it is run on: bf16 autocast in its second stage needs compute capability 8.0 (Ampere). */
 export const MIN_CARD_CC = 8.0;
+
+/** A lock not refreshed for this long is stale even when its pid is alive (a reused pid). */
+export const LOCK_STALE_AFTER_MS = 120_000;
+/** How often the holder of a lock rewrites its `at`. */
+export const LOCK_REFRESH_MS = 30_000;
+/** How long after creating a lock we wait before checking that it is still ours. */
+export const LOCK_VERIFY_MS = 50;
 
 export type GpuQueueErrorCode = "no_gpu" | "gpu_not_found" | "cancelled";
 
@@ -97,6 +108,12 @@ export interface GpuQueueOptions {
   pollMs?: number;
   /** How long a probe is trusted. Default 60 s. */
   probeTtlMs?: number;
+  /** A lock whose `at` is older than this is stale even if its pid is alive. Default LOCK_STALE_AFTER_MS. */
+  staleAfterMs?: number;
+  /** How often a held lock's `at` is refreshed. Default LOCK_REFRESH_MS. */
+  refreshMs?: number;
+  /** How long to wait before checking a new lock is still ours. Default LOCK_VERIFY_MS. */
+  verifyMs?: number;
 }
 
 interface Waiting {
@@ -160,7 +177,7 @@ export class GpuQueue {
   private readonly lockDir: string;
   private readonly pid: number;
   private readonly waiting: Waiting[] = [];
-  private readonly leases = new Map<string, { jobId: string; file: string }>();
+  private readonly leases = new Map<string, { jobId: string; file: string; refresh: ReturnType<typeof setInterval> | null }>();
   private inventory: { at: number; cards: Card[] } | null = null;
   private pumping = false;
   private again = false;
@@ -270,25 +287,40 @@ export class GpuQueue {
     return null;
   }
 
+  /** Live: its process exists and it was refreshed lately (a lock with no readable `at` is judged by its pid alone). */
   private lockLive(l: LockFile): boolean {
-    return (this.o.pidAlive ?? processAlive)(l.pid);
+    if (!(this.o.pidAlive ?? processAlive)(l.pid)) return false;
+    const at = Date.parse(l.at);
+    if (Number.isFinite(at) && (this.o.now ?? Date.now)() - at > (this.o.staleAfterMs ?? LOCK_STALE_AFTER_MS)) return false;
+    return true;
+  }
+
+  private sameLock(a: LockFile | null, b: LockFile | null): boolean {
+    return !!a && !!b && a.pid === b.pid && a.job === b.job && a.at === b.at;
   }
 
   /** Takes the card's lock file; false when a live process holds it. A stale lock is taken over. */
-  private tryLock(uuid: string, jobId: string): boolean {
+  private async tryLock(uuid: string, jobId: string): Promise<boolean> {
     const file = this.lockPath(uuid);
-    const body = JSON.stringify({ pid: this.pid, job: jobId, at: new Date((this.o.now ?? Date.now)()).toISOString() } satisfies LockFile);
+    const mine: LockFile = { pid: this.pid, job: jobId, at: new Date((this.o.now ?? Date.now)()).toISOString() };
+    const body = JSON.stringify(mine);
     fs.mkdirSync(this.lockDir, { recursive: true });
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         fs.writeFileSync(file, body, { flag: "wx" });
-        return true;
+        // Two processes may have judged the same lock stale and both created one in turn: look again once the dust settles,
+        // and if the file is not ours, someone else owns the card. Delete nothing; the owner's lock is theirs.
+        await new Promise((r) => setTimeout(r, this.o.verifyMs ?? LOCK_VERIFY_MS));
+        const now = this.readLock(uuid);
+        return !!now && now.pid === mine.pid && now.job === mine.job;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") return false;
       }
       const held = this.readLock(uuid);
       if (held) {
         if (this.lockLive(held)) return false;
+        // Delete only what we judged stale: if it changed since (another process took it over), that lock is live.
+        if (!this.sameLock(this.readLock(uuid), held)) return false;
         try {
           fs.unlinkSync(file);
         } catch {
@@ -305,6 +337,17 @@ export class GpuQueue {
       }
     }
     return false;
+  }
+
+  /** Rewrites `at`, only while the file still holds our own pid and job (never revives someone else's lock). */
+  private refreshLock(uuid: string, jobId: string): void {
+    const held = this.readLock(uuid);
+    if (!held || held.pid !== this.pid || held.job !== jobId) return;
+    try {
+      fs.writeFileSync(this.lockPath(uuid), JSON.stringify({ pid: this.pid, job: jobId, at: new Date((this.o.now ?? Date.now)()).toISOString() } satisfies LockFile));
+    } catch {
+      // the next refresh tries again
+    }
   }
 
   private unlock(uuid: string, jobId: string): void {
@@ -364,11 +407,16 @@ export class GpuQueue {
         if (this.leases.has(c.uuid)) continue;
         let locked = false;
         try {
-          locked = this.tryLock(c.uuid, w.jobId);
+          locked = await this.tryLock(c.uuid, w.jobId);
         } catch {
           // an unwritable lock folder: the card counts as busy, and the next poll tries again
         }
         if (!locked) continue;
+        // Cancelled while the lock was being checked: give the card back.
+        if (w.state !== "waiting") {
+          this.unlock(c.uuid, w.jobId);
+          break;
+        }
         this.grant(w, c);
         break;
       }
@@ -393,7 +441,10 @@ export class GpuQueue {
 
   private grant(w: Waiting, c: Card): void {
     const file = this.lockPath(c.uuid);
-    this.leases.set(c.uuid, { jobId: w.jobId, file });
+    // A lease of this process rewrites its lock's `at` so that other processes do not take it for a stale one.
+    const refresh = setInterval(() => this.refreshLock(c.uuid, w.jobId), this.o.refreshMs ?? LOCK_REFRESH_MS);
+    refresh.unref?.();
+    this.leases.set(c.uuid, { jobId: w.jobId, file, refresh });
     liveLockFiles.add(file);
     installExitHook();
     const i = this.waiting.indexOf(w);
@@ -408,6 +459,8 @@ export class GpuQueue {
         if (released) return;
         released = true;
         w.state = "over";
+        const held = this.leases.get(c.uuid);
+        if (held?.refresh) clearInterval(held.refresh);
         this.leases.delete(c.uuid);
         this.unlock(c.uuid, w.jobId);
         void this.pump();

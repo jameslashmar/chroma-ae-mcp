@@ -274,19 +274,37 @@ describe("key-ai.jsx keyApply", () => {
   });
 });
 
-describe("key-ai.jsx keyMaskSolo", () => {
-  it("switches off every mask of the layer in the plate copy except the chosen ones, and touches nothing else", () => {
+describe("key-ai.jsx keyPrepareCopy", () => {
+  function copyScene() {
     const s = scene();
     const copy = s.project.addComp("_chroma_plate_Main", W, H, 4) as FakeComp;
     const layer = copy.layers.add(s.plateItem) as FakeLayer;
     layer.name = "Plate";
+    (copy as any).resolutionFactor = [2, 2];
+    (layer as any).effectsActive = true;
     const mk = layer.group.property("ADBE Mask Parade") as FakeGroup;
     for (let i = 1; i <= 3; i++) mk.props.push(Object.assign(new FakeGroup(`Mask ${i}`, "ADBE Mask Atom", []), { maskMode: 6813, parentProperty: mk }));
-    const res = s.A.keyMaskSolo({ copy_id: copy.id, layer_index: 1, layer_name: "Plate", keep: [2], expect: GUARD });
-    expect(res).toMatchObject({ masks_on: 1, masks_off: 2 });
+    return { s, copy, layer, mk };
+  }
+
+  it("switches off every mask of the layer in the plate copy except the chosen ones, and the effects, and sets full resolution", () => {
+    const { s, copy, layer, mk } = copyScene();
+    const res = s.A.keyPrepareCopy({ copy_id: copy.id, layer_index: 1, layer_name: "Plate", keep: [2], effects_off: true, expect: GUARD });
+    expect(res).toMatchObject({ masks_on: 1, masks_off: 2, full_res: true, effects_off: true });
     expect(mk.props.map((m: any) => m.maskMode)).toEqual([6812, 6813, 6812]);
+    expect((copy as any).resolutionFactor).toEqual([1, 1]);
+    expect((layer as any).effectsActive).toBe(false);
     // not a plate copy: refused
-    expect(() => s.A.keyMaskSolo({ copy_id: s.comp.id, layer_index: 1, layer_name: "Other", keep: [], expect: GUARD })).toThrow(/not a plate copy/);
-    expect(() => s.A.keyMaskSolo({ copy_id: copy.id, layer_index: 1, layer_name: "Wrong", keep: [], expect: GUARD })).toThrow(/not "Wrong"|is "Plate"/);
+    expect(() => s.A.keyPrepareCopy({ copy_id: s.comp.id, layer_index: 1, layer_name: "Other", keep: [], effects_off: false, expect: GUARD })).toThrow(/not a plate copy/);
+    expect(() => s.A.keyPrepareCopy({ copy_id: copy.id, layer_index: 1, layer_name: "Wrong", keep: [], effects_off: false, expect: GUARD })).toThrow(/not "Wrong"|is "Plate"/);
+  });
+
+  it("without keep or effects_off it only sets full resolution (a plate render)", () => {
+    const { s, copy, layer, mk } = copyScene();
+    const res = s.A.keyPrepareCopy({ copy_id: copy.id, layer_index: 1, layer_name: "Plate", keep: null, effects_off: false, expect: GUARD });
+    expect(res).toMatchObject({ masks_on: 0, masks_off: 0, full_res: true, effects_off: false });
+    expect((copy as any).resolutionFactor).toEqual([1, 1]);
+    expect((layer as any).effectsActive).toBe(true);
+    expect(mk.props.map((m: any) => m.maskMode)).toEqual([6813, 6813, 6813]);
   });
 });

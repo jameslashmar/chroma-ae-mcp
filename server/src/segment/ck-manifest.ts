@@ -136,7 +136,11 @@ export function ckPendingPins(m: CkManifest = CK_MANIFEST): string[] {
 
 // ---------- requirements ----------
 
-/** The GPU CorridorKey needs: NVIDIA, compute capability 8.0 or newer (bf16), 4000 MiB or more. */
+/**
+ * The GPU CorridorKey is offered on: NVIDIA, compute capability 8.0 or newer (bf16), 4000 MiB or more. The memory figure is the
+ * floor of the offer, not a promise: the weights alone are 2.7 GB and the smallest window needs more, so a card under about
+ * 8 GB is untested and may fail with out_of_memory.
+ */
 export const CK_GPU_REQUIREMENTS = { min_compute_capability: 8.0, min_memory_mib: 4000 } as const;
 
 /** Why CorridorKey cannot be installed on this platform, or null. Windows x64 and Linux x64 only: it needs CUDA. */
@@ -333,4 +337,4 @@ export const CK_ACCEPT_TEXT = "I accept CorridorKey's licence and the model lice
 /** Where the person installs CorridorKey. No tool can: the licence is theirs to accept. */
 export const CK_PANEL_STEPS =
   `In After Effects, open the Chroma AE MCP panel's settings (gear) menu, open AI models, find the CorridorKey row, tick "${CK_ACCEPT_TEXT.replace(/\.$/, "")}" and press Install. ` +
-  "It needs an NVIDIA RTX 30-series or newer with 4 GB or more, and downloads about 8 GB.";
+  "It needs an NVIDIA RTX 30-series or newer and downloads about 8 GB. It is offered from 4 GB of card memory, but the model files alone take 2.7 GB of it and the smallest window more, so cards under about 8 GB are untested and may fail with out_of_memory (the install's self-test then fails and says so).";

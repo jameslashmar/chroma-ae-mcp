@@ -5,11 +5,11 @@ for one shot at a time. The MCP server (server/src/segment/ck-run.ts) starts it 
 and reads JSON lines from it; the installer (ck-install.ts) runs `probe` and `selftest` with it.
 
     python -I -u chroma_key.py probe    --ck DIR
-    python -I -u chroma_key.py selftest --ck DIR [--seconds-limit 600] [--reserve-gb 2] [--overshoot 1.3]
+    python -I -u chroma_key.py selftest --ck DIR [--seconds-limit 600] [--reserve-gb auto|N] [--overshoot 1.3]
     python -I -u chroma_key.py key      --ck DIR --input FRAMES --output DIR --format exr|png16 --temp DIR
                                         [--linear] [--outputs cutout,matte] [--despill 0.5]
                                         [--hint-first FILE] [--hint-dir DIR] [--hint-quality 0.95] [--fps 24]
-                                        [--reserve-gb 4] [--overshoot 1.3] [--low-vram auto|on|off]
+                                        [--reserve-gb auto|N] [--overshoot 1.3] [--low-vram auto|on|off]
                                         [--review PNG] [--stats JSON] [--name NAME]
     python -I -u chroma_key.py contract            the checks that need neither torch nor a GPU (JSON, for the tests)
 
@@ -42,7 +42,9 @@ Colour (what the person gets):
 VRAM: the card is shared with After Effects. The profile is chosen here, not by upstream's auto mode (which
 under-estimated a 1920x1012 shot: estimate 22.5 GB, real peak 28.5 GB): budget = (free memory - reserve) / overshoot,
 corridorkey.runtime.select_vram_profile picks the biggest Hann window that fits it, and torch's per-process cap is
-set to (total - reserve) / total so a mistake ends in out_of_memory here and not in After Effects.
+set to (total - reserve) / total so a mistake ends in out_of_memory here and not in After Effects. The reserve
+defaults to "auto" (15% of the card, 1 to 4 GB; --reserve-gb N overrides it) so that a small card still has room for
+the 2.7 GB of weights.
 """
 
 import argparse
@@ -67,7 +69,11 @@ MIN_MEMORY_MIB = 4000
 FRAME_EXTENSIONS = (".exr", ".png", ".jpg", ".jpeg")
 REVIEW_FRAMES = 4
 REVIEW_TILE_WIDTH = 480
-DEFAULT_RESERVE_GB = 4.0
+# The memory left for other programs (After Effects shares the card). "auto" scales with the card: 15% of its memory, never
+# below 1 GB or above 4 GB. A fixed 4 GB left a 6 GB card with about 2 GB for torch, less than CorridorKey's 2.7 GB of weights.
+RESERVE_AUTO_SHARE = 0.15
+RESERVE_AUTO_MIN_GB = 1.0
+RESERVE_AUTO_MAX_GB = 4.0
 DEFAULT_OVERSHOOT = 1.3
 
 # What the install must hold under <ck>/models: (key, path under models, "file" | "dir", the files a dir must hold).
@@ -201,6 +207,24 @@ def budget_gb(free_gb, reserve_gb, overshoot):
     """The memory a run may plan for: what is free, less what stays for other programs, divided by how much more the real
     peak was than the estimate (1.3 in the trial). Never negative."""
     return max(0.0, (float(free_gb) - float(reserve_gb)) / max(1.0, float(overshoot)))
+
+
+def auto_reserve_gb(total_gb):
+    """The default reserve: RESERVE_AUTO_SHARE of the card, clamped to 1..4 GB (a 4 GB card keeps 1, a 12 GB card 1.8, a
+    24 GB card or more 3.6 to 4)."""
+    return max(RESERVE_AUTO_MIN_GB, min(RESERVE_AUTO_MAX_GB, RESERVE_AUTO_SHARE * float(total_gb)))
+
+
+def resolve_reserve(value, total_gb):
+    """The reserve in GB: an explicit --reserve-gb wins; None (the default, "auto") scales with the card."""
+    return auto_reserve_gb(total_gb) if value is None else float(value)
+
+
+def reserve_arg(text):
+    """argparse type for --reserve-gb: "auto" is None, anything else a number of GB."""
+    if str(text).strip().lower() == "auto":
+        return None
+    return float(text)
 
 
 def memory_fraction(total_gb, reserve_gb):
@@ -547,6 +571,7 @@ def to_grey(img):
 
 
 def convert_hint(src, dst, native_hw):
+    """Converts one hint to a grey PNG. Returns True when it marks anything (some pixel above zero)."""
     img = imread_unchanged(src)
     if img is None:
         raise CkError("bad_input", "The hint image cannot be read: %s" % src)
@@ -556,12 +581,18 @@ def convert_hint(src, dst, native_hw):
             "The hint %s is %dx%d but the shot is %dx%d: a hint must have the shot's size."
             % (os.path.basename(src), img.shape[1], img.shape[0], native_hw[1], native_hw[0]),
         )
-    imwrite(dst, to_grey(img), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    grey = to_grey(img)
+    imwrite(dst, grey, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    return bool(grey.any())
 
 
 def convert_hints(first, hint_dir, count, native_hw, work):
     """Single-channel grey PNGs of the hints in <work>/hint, for upstream, which would read a colour matte through BGR2GRAY
-    and so ignore its alpha. Returns (first_path, dir_path), each None when not asked for."""
+    and so ignore its alpha. Returns (first_path, dir_path), each None when not asked for.
+
+    An empty hint is refused (bad_input) before the GPU is used: a first-frame hint with no alpha at all, or a hint folder
+    in which every frame is empty, tells the model nothing and would give a minutes-long run with a meaningless matte.
+    A folder with some empty frames is fine (the subject may be out of shot for a while)."""
     base = os.path.join(work, "hint")
     first_out = None
     dir_out = None
@@ -570,16 +601,29 @@ def convert_hints(first, hint_dir, count, native_hw, work):
             raise CkError("bad_input", "The first-frame hint is not a file: %s" % first)
         os.makedirs(base, exist_ok=True)
         first_out = os.path.join(base, "first.png")
-        convert_hint(first, first_out, native_hw)
+        if not convert_hint(first, first_out, native_hw):
+            raise CkError(
+                "bad_input",
+                "The hint is empty: the hint layer has no alpha at the first frame, so it marks no subject. "
+                "Check that the hint layer is visible at the start of the run and has something in it.",
+            )
     if hint_dir:
         files = list_frames(hint_dir)
         if len(files) < count:
             raise CkError("bad_input", "The hint folder has %d frames for a shot of %d." % (len(files), count))
         dir_out = os.path.join(base, "frames")
         os.makedirs(dir_out, exist_ok=True)
+        marked = 0
         for i in range(count):
             check_cancel()
-            convert_hint(files[i], os.path.join(dir_out, "h_%05d.png" % i), native_hw)
+            if convert_hint(files[i], os.path.join(dir_out, "h_%05d.png" % i), native_hw):
+                marked += 1
+        if count > 0 and marked == 0:
+            raise CkError(
+                "bad_input",
+                "The hint is empty: none of the %d hint frames has any alpha, so no frame marks a subject. "
+                "Check that the hint layer is visible and has something in it during the run." % count,
+            )
     return first_out, dir_out
 
 
@@ -944,7 +988,7 @@ def run_key(o):
         device = torch.cuda.get_device_name(0)
         free_b, total_b = torch.cuda.mem_get_info()
         gib = float(2 ** 30)
-        reserve = float(o["reserve_gb"])
+        reserve = resolve_reserve(o["reserve_gb"], total_b / gib)
         torch.cuda.set_per_process_memory_fraction(memory_fraction(total_b / gib, reserve), 0)
         torch.cuda.reset_peak_memory_stats()
 
@@ -1278,7 +1322,7 @@ def cmd_key(a):
         raise CkError("bad_input", "--despill must be between 0 and 1.")
     if not 0.0 <= o["hint_quality"] <= 1.0:
         raise CkError("bad_input", "--hint-quality must be between 0 and 1.")
-    if o["fps"] <= 0 or o["reserve_gb"] < 0 or o["overshoot"] < 1.0:
+    if o["fps"] <= 0 or (o["reserve_gb"] is not None and o["reserve_gb"] < 0) or o["overshoot"] < 1.0:
         raise CkError("bad_input", "--fps must be above 0, --reserve-gb at least 0 and --overshoot at least 1.")
     if not os.path.isdir(o["input"]):
         raise CkError("bad_input", "The frames folder does not exist: %s" % o["input"])
@@ -1298,6 +1342,15 @@ def cmd_contract(a):
     eq("fraction", round(memory_fraction(32.0, 4.0), 4), 0.875)
     eq("fraction small card", memory_fraction(4.0, 4.0), 0.25)
     eq("fraction unknown", memory_fraction(0.0, 4.0), 1.0)
+    eq("auto reserve 4 GB card", auto_reserve_gb(4.0), 1.0)
+    eq("auto reserve 6 GB card", auto_reserve_gb(6.0), 1.0)
+    eq("auto reserve 12 GB card", round(auto_reserve_gb(12.0), 2), 1.8)
+    eq("auto reserve 32 GB card", auto_reserve_gb(32.0), 4.0)
+    eq("auto reserve explicit wins", resolve_reserve(2.0, 32.0), 2.0)
+    eq("auto reserve default", resolve_reserve(None, 32.0), 4.0)
+    eq("reserve arg", (reserve_arg("auto"), reserve_arg("2.5")), (None, 2.5))
+    # a 6 GB card keeps 5 GB for torch under auto, above CorridorKey's 2.7 GB of weights (the old fixed 4 GB gave 2)
+    eq("fraction 6 GB card auto", round(memory_fraction(6.0, auto_reserve_gb(6.0)) * 6.0, 2), 5.0)
 
     table = {False: 2.0, True: 1.0}
 
@@ -1319,6 +1372,45 @@ def cmd_contract(a):
     eq("pick short shot", pick_profile((1024, 1024), 5, 8.0, "off", sel, est, (8, 24, 80), 1.1, 0.3)[:3], (80, 40, False))
     eq("pick nothing fits", pick_profile((1024, 1024), 96, 0.1, "off", sel, est, (8, 24, 80), 1.1, 0.3)[0:3], (8, 4, False))
     eq("pick nothing fits flag", pick_profile((1024, 1024), 96, 0.1, "off", sel, est, (8, 24, 80), 1.1, 0.3)[4], False)
+
+    # An empty hint is refused before the GPU is used (needs numpy and cv2: skipped on a bare Python).
+    try:
+        load_numeric()
+        have_numeric = True
+    except Exception:
+        have_numeric = False
+    if have_numeric:
+        import tempfile
+
+        hint_work = tempfile.mkdtemp(prefix="ck_contract_")
+        try:
+            hd = os.path.join(hint_work, "h")
+            os.makedirs(hd)
+            blank = np.zeros((8, 8, 4), np.uint8)
+            some = blank.copy()
+            some[2:6, 2:6, 3] = 255
+            imwrite(os.path.join(hd, "a_0.png"), blank)
+            imwrite(os.path.join(hd, "a_1.png"), some)
+            imwrite(os.path.join(hd, "e_0.png"), blank)
+            imwrite(os.path.join(hd, "e_1.png"), blank)
+
+            def hint_error(first, folder, count):
+                try:
+                    convert_hints(first, folder, count, (8, 8), os.path.join(hint_work, "w"))
+                    return "no error"
+                except CkError as e:
+                    return e.code + ": " + e.message[:24]
+
+            eq("hint first empty", hint_error(os.path.join(hd, "a_0.png"), None, 0), "bad_input: The hint is empty: the h")
+            eq("hint first fine", hint_error(os.path.join(hd, "a_1.png"), None, 0), "no error")
+            only_blank = os.path.join(hint_work, "blank")
+            os.makedirs(only_blank)
+            imwrite(os.path.join(only_blank, "b_0.png"), blank)
+            imwrite(os.path.join(only_blank, "b_1.png"), blank)
+            eq("hint folder all empty", hint_error(None, only_blank, 2), "bad_input: The hint is empty: none ")
+            eq("hint folder some empty", hint_error(None, hd, 2), "no error")
+        finally:
+            shutil.rmtree(hint_work, ignore_errors=True)
 
     eq("sanitize", sanitize_name('a:b*c?"d<e>f|g'), "a_b_c_d_e_f_g")
     eq("sanitize empty", sanitize_name("  .. "), "clip")
@@ -1394,7 +1486,7 @@ def build_parser():
     s = sub.add_parser("selftest", help="keys a synthetic clip and checks the matte")
     s.add_argument("--ck", required=True)
     s.add_argument("--seconds-limit", type=float, default=600.0, dest="seconds_limit")
-    s.add_argument("--reserve-gb", type=float, default=2.0, dest="reserve_gb")
+    s.add_argument("--reserve-gb", type=reserve_arg, default=None, dest="reserve_gb", help="GB left for other programs; default auto (15%% of the card, 1 to 4 GB)")
     s.add_argument("--overshoot", type=float, default=DEFAULT_OVERSHOOT)
     s = sub.add_parser("key", help="key one shot")
     s.add_argument("--ck", required=True)
@@ -1409,7 +1501,7 @@ def build_parser():
     s.add_argument("--hint-quality", dest="hint_quality", type=float, default=0.95)
     s.add_argument("--fps", type=float, default=24.0)
     s.add_argument("--temp", required=True, help="a folder for scratch files; the helper deletes only what it made in it")
-    s.add_argument("--reserve-gb", type=float, default=DEFAULT_RESERVE_GB, dest="reserve_gb")
+    s.add_argument("--reserve-gb", type=reserve_arg, default=None, dest="reserve_gb", help="GB left for other programs; default auto (15%% of the card, 1 to 4 GB)")
     s.add_argument("--overshoot", type=float, default=DEFAULT_OVERSHOOT)
     s.add_argument("--low-vram", dest="low_vram", choices=("auto", "on", "off"), default="auto")
     s.add_argument("--review", default=None, help="a PNG sheet of frames spread over the shot")

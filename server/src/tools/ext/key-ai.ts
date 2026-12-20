@@ -33,7 +33,7 @@ import { beginRootUse, moveRefusal } from "../../segment/activity.js";
 import { CK_PANEL_STEPS, ckLayout } from "../../segment/ck-manifest.js";
 import { startCkKey, ckRuntime, type CkEvent, type CkJob, type CkKeyOk, type CkKeyRequest, type CkKeyResult, type CkOutput } from "../../segment/ck-run.js";
 import { gpuQueue } from "../../segment/gpu-queue.js";
-import { SegmentJobs, type SegJob } from "../../segment/jobs.js";
+import { HOLD_MAX_MS, SegmentJobs, type SegJob } from "../../segment/jobs.js";
 import { jobDir, pruneJobs, segRoot } from "../../segment/paths.js";
 import { AGENT_SAFETY_GUIDANCE, dataDirOf, ExpectSchema, LayerSelectorSchema, type ExpectGuard, type LayerSelector, type ToolContext, type ToolDefinition } from "../common.js";
 import { beginInflight, endInflight } from "./session.js";
@@ -76,7 +76,7 @@ export const AeKeySchema = z
     comp_id: z.number().int().optional().describe("The comp the plate is in. Needed to start."),
     layer: LayerSelectorSchema.optional().describe("The green or blue screen plate layer (id, index or name). Needed to start."),
     job_id: z.string().min(1).max(100).optional().describe("status or cancel: the run's job_id (from start)."),
-    hint: z.enum(["none", "first_frame", "sam", "mask"]).default("none").describe("Where the subject is, roughly, for CorridorKey (most plates need none; use one when the subject is small, there are other people or props in front of the screen, or the first try keyed the wrong thing). first_frame: `hint_layer`'s picture alpha at the first frame (any layer that shows a white shape or matte, e.g. a shape layer you drew round the subject). sam: `hint_layer` is an ae_segment SEG layer, whose matte on disk is read on the first frame or, with hint_frames 'all', on every frame. mask: the plate's own masks, rendered as alpha (`mask` picks some), first frame or every frame."),
+    hint: z.enum(["none", "first_frame", "sam", "mask"]).default("none").describe("Where the subject is, roughly, for CorridorKey (most plates need none; use one when the subject is small, there are other people or props in front of the screen, or the first try keyed the wrong thing). first_frame: `hint_layer`'s picture alpha at the first frame, as the layer renders, its own effects included (any layer that shows a white shape or matte, e.g. a shape layer you drew round the subject). sam: `hint_layer` is an ae_segment SEG layer, whose matte on disk is read on the first frame or, with hint_frames 'all', on every frame. mask: the plate's own masks, rendered as alpha with the plate's effects switched off in the temporary copy (`mask` picks some), first frame or every frame."),
     hint_layer: LayerSelectorSchema.optional().describe("hint first_frame: the layer whose alpha is the hint. hint sam: the '<name> SEG <obj>' layer ae_segment made."),
     hint_frames: z.enum(["first", "all"]).optional().describe("hint sam or mask: 'first' (default) gives CorridorKey the first frame's matte, which it carries through the shot; 'all' gives it a matte on every frame (a subject that moves a lot, or is not in the first frame)."),
     mask: z.union([z.number().int().min(1), z.string().min(1)]).optional().describe("hint mask: the plate's mask, by 1-based index or name. Default: all of the plate's masks."),
@@ -421,8 +421,14 @@ export function prepareSamHint(read: KeyRead, frames: KeyFramePlan, all: boolean
     if (idx < 0 || idx >= total) return null;
     return seq.files.get(seq.firstNumber + idx) ?? null;
   };
-  const firstFile = fileAt(frames.f0);
-  if (!firstFile) throw new PlanarError("bad_args", `hint sam: ${what} has no matte on the run's first frame (${r4(frames.f0 / frames.fps)} s): it runs from ${r4(hl.start_time)} s. Start the range where the matte starts, or use hint_frames "all".`);
+  // First frame only: the matte must be on the first frame. With `all` the subject may come in later, so the run needs
+  // a matte on some frame of the range, and the size check reads the first one it finds.
+  let firstFile = fileAt(frames.f0);
+  if (!firstFile && !all) throw new PlanarError("bad_args", `hint sam: ${what} has no matte on the run's first frame (${r4(frames.f0 / frames.fps)} s): it runs from ${r4(hl.start_time)} s. Start the range where the matte starts, or use hint_frames "all".`);
+  if (!firstFile) {
+    for (let k = 1; k < frames.n && !firstFile; k++) firstFile = fileAt(frames.f0 + k);
+    if (!firstFile) throw new PlanarError("bad_args", `hint sam: ${what} has no matte on any frame of the run (${r4(frames.f0 / frames.fps)} s to ${r4((frames.f0 + frames.n) / frames.fps)} s): it runs from ${r4(hl.start_time)} s. Move the range onto the layer.`);
+  }
   const size = pngSize(firstFile);
   if (!size || size.width !== read.comp.width || size.height !== read.comp.height) {
     throw new PlanarError("bad_args", `hint sam: ${what}'s matte is ${size ? `${size.width}x${size.height}` : "not a readable PNG"} and the comp is ${read.comp.width}x${read.comp.height}: CorridorKey needs the hint the size of the frames.`);
@@ -755,6 +761,16 @@ function failureMessage(code: string, message: string): string {
   return known ? `${known} (${message})` : message;
 }
 
+/**
+ * A refusal when the frames came back another size than the comp (a comp at Half resolution, or a render that was scaled):
+ * CorridorKey, the hint and the keyed layer must all be the comp's size, or the layer lands mis-sized. null when they match
+ * or the size could not be read.
+ */
+export function sizeRefusal(size: { width: number; height: number } | null, comp: { width: number; height: number }, what: string): string | null {
+  if (!size || (size.width === comp.width && size.height === comp.height)) return null;
+  return `${what} rendered ${size.width}x${size.height} but the comp is ${comp.width}x${comp.height}: the frames must be the comp's size, or the keyed layer would be mis-sized. Set the comp's resolution to Full (the Resolution menu in the Composition panel) and run again. Nothing was changed.`;
+}
+
 // ---------- the tool ----------
 
 interface RenderTail {
@@ -802,11 +818,13 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
   /**
    * One render of the plate or a hint layer alone, in comp space, from a temporary copy of the comp (the same lease,
    * guard, checkpoint and removal as ae_segment's): `times` rendered into `dir` as `nameOf(i)`. The layer is shown even
-   * when it is switched off. `solo`: only those of its masks stay on in the copy.
+   * when it is switched off. The copy is set to full resolution first (a comp left at Half would give smaller frames; the
+   * caller checks the size it got). `solo`: only those of its masks stay on in the copy, and `effectsOff` switches the
+   * layer's effects off in the copy (a mask hint is the masks' shape, not an existing key's).
    */
   async function renderAlone(
     ctx: ToolContext,
-    o: { label: string; compId: number; expect: ExpectGuard; layerId: number; times: number[]; dir: string; nameOf: (i: number) => string; maxSeconds: number; solo?: number[] | null }
+    o: { label: string; compId: number; expect: ExpectGuard; layerId: number; times: number[]; dir: string; nameOf: (i: number) => string; maxSeconds: number; solo?: number[] | null; effectsOff?: boolean }
   ): Promise<{ refused: Record<string, unknown> } | (RenderTail & { budget: boolean; bodyError: string | null })> {
     const run = await compPlateRun<{ layer: KeyLayer }, { rendered: number; budget: boolean; seconds: number; size: { width: number; height: number } | null }>(ctx, {
       toolName: TOOL,
@@ -826,15 +844,16 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       },
       body: async (env, prep) => {
         fs.mkdirSync(o.dir, { recursive: true });
-        if (o.solo && o.solo.length) {
-          // the copy's own masks, switched off but the chosen ones: registered like the isolate calls, so the session tracker leaves it alone
-          const id = `${env.opId}_masksolo`;
+        {
+          // The copy at full resolution; for a mask hint also its masks switched off but the chosen ones and its effects off.
+          // Registered like the isolate calls, so the session tracker leaves it alone.
+          const id = `${env.opId}_copyprep`;
           beginInflight({ ...env.note, opId: id });
           try {
             await env.ctx.bridge.evalRaw({
               id,
-              script: buildJsxCall("keyMaskSolo", { copy_id: env.plateId, layer_index: prep.layer.index, layer_name: prep.layer.name, keep: o.solo, expect: env.expect }),
-              label: `${TOOL} masks`,
+              script: buildJsxCall("keyPrepareCopy", { copy_id: env.plateId, layer_index: prep.layer.index, layer_name: prep.layer.name, keep: o.solo && o.solo.length ? o.solo : null, effects_off: o.effectsOff === true, expect: env.expect }),
+              label: `${TOOL} copy`,
               mutates: true,
               toolName: TOOL,
             });
@@ -1056,6 +1075,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
           if (res.ok === true || res.applied === true) {
             d.final = res;
             jobs.release(job.id);
+            d.endUse(); // written: the folder may be moved now
           }
           d.writing = null;
           return res;
@@ -1099,13 +1119,22 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
     handle.promise.then(
       (m: CkKeyResult) => {
         clearInterval(beat);
-        d.endUse();
         dropWork(d);
         if (m.ok) {
-          // held: not evicted before its layers are written (a call without job_id would find unknown_job)
+          // Held: not evicted before its layers are written (a call without job_id would find unknown_job). The folder stays
+          // in use too, so a Move cannot start between the end of the run and the write (which reads the output from it):
+          // the use ends when the layers are written, or on a discard, or when the hold would expire.
+          const end = d.endUse;
+          const expiry = setTimeout(end, HOLD_MAX_MS);
+          expiry.unref?.();
+          d.endUse = () => {
+            clearTimeout(expiry);
+            end();
+          };
           jobs.finish(job.id, "done", { result: m, hold: true });
           return;
         }
+        d.endUse();
         removeOurs(d.runDir);
         jobs.finish(job.id, m.error === "cancelled" ? "cancelled" : "failed", { error: { code: m.error, message: m.message } });
       },
@@ -1120,12 +1149,29 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
     );
   }
 
+  /**
+   * A new run. The AI models folder cannot be moved while it runs: refused while a move is under way (folder_moving), and
+   * the folder is held (activity.ts beginRootUse) from the same synchronous step, before the first await, because the plate
+   * and hint renders write into jobs/<id>/ under it for minutes. The hold lasts until the job is written, cancelled,
+   * discarded or its hold expires (see launch), or until this call returns without starting a job.
+   */
   async function newRun(args: AeKeyArgs, ctx: ToolContext): Promise<Record<string, unknown>> {
-    const compId = args.comp_id as number;
-    const layerSel = args.layer as LayerSelector;
     const root = ck.root(ctx);
     const moving = moveRefusal(root);
     if (moving) return { ok: false, error: "folder_moving", message: `${moving} Nothing was changed.` };
+    const jobId = newKeyJobId();
+    const endUse = beginRootUse(root, `ae_key job ${jobId}`);
+    const held = { job: false };
+    try {
+      return await startRun(args, ctx, root, jobId, endUse, held);
+    } finally {
+      if (!held.job) endUse();
+    }
+  }
+
+  async function startRun(args: AeKeyArgs, ctx: ToolContext, root: string, jobId: string, endUse: () => void, held: { job: boolean }): Promise<Record<string, unknown>> {
+    const compId = args.comp_id as number;
+    const layerSel = args.layer as LayerSelector;
     const inst = ck.installed(root);
     if (!inst.ok) {
       return { ok: false, error: "corridorkey_missing", message: `CorridorKey is not available: ${inst.why} Only the person can install it, in the panel: ${CK_PANEL_STEPS} Tell them that; no tool installs CorridorKey. ae_key_greenscreen (After Effects' own Keylight) works without it. Nothing was changed.`, panel_steps: CK_PANEL_STEPS };
@@ -1156,7 +1202,6 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
     if (again.existing.some((e) => e.locked)) return { ok: false, error: "bad_args", message: `An earlier key layer is locked (${again.existing.filter((e) => e.locked).map((e) => `'${e.name}'`).join(", ")}): unlock it first. Nothing was changed.` };
     if (plate.locked) return { ok: false, error: "bad_args", message: `The plate layer "${plate.name}" is locked: the write switches it and sets its track matte, so unlock it first. Nothing was changed.` };
 
-    const jobId = newKeyJobId();
     const dir = jobDir(root, jobId);
     const inputDir = path.join(dir, "input");
     const hintDir = path.join(dir, "hint");
@@ -1194,6 +1239,11 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
         return rendered.refused;
       }
       tail = rendered.tail;
+      const wrongSize = sizeRefusal(rendered.size, first.comp, "The plate");
+      if (wrongSize) {
+        cleanup();
+        return { ok: false, error: "render_failed", message: wrongSize, ...tail };
+      }
       if (rendered.bodyError || rendered.budget) {
         cleanup();
         const fit = Math.max(1, Math.floor(rendered.rendered * 0.9));
@@ -1214,12 +1264,17 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
         const solo = args.hint === "mask" ? selectMasks(plate, args.mask) : null;
         const all = args.hint === "mask" && args.hint_frames === "all";
         const hintTimes = all ? times : [times[0]];
-        const rendered = await renderAlone(ctx, { label: `${TOOL}(${compId}) hint`, compId, expect: args.expect, layerId: id, times: hintTimes, dir: hintDir, nameOf: (i) => (all ? hintName(i) : "hint_first.png"), maxSeconds: args.max_seconds, solo: solo && solo.length < plate.masks.length ? solo : null });
+        const rendered = await renderAlone(ctx, { label: `${TOOL}(${compId}) hint`, compId, expect: args.expect, layerId: id, times: hintTimes, dir: hintDir, nameOf: (i) => (all ? hintName(i) : "hint_first.png"), maxSeconds: args.max_seconds, solo: solo && solo.length < plate.masks.length ? solo : null, effectsOff: args.hint === "mask" });
         if ("refused" in rendered) {
           cleanup();
           return rendered.refused;
         }
         tail = { ...tail, hint_render: rendered.tail };
+        const wrongSize = sizeRefusal(rendered.size, first.comp, "The hint");
+        if (wrongSize) {
+          cleanup();
+          return { ok: false, error: "render_failed", message: wrongSize, ...tail };
+        }
         if (rendered.bodyError || rendered.budget) {
           cleanup();
           return { ok: false, error: rendered.budget ? "render_budget" : "render_failed", message: rendered.bodyError ?? `The hint frames were not all rendered in ${args.max_seconds} s: use hint_frames first, or narrow range.`, ...tail };
@@ -1278,7 +1333,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       hint: hintInfo,
       render: renderInfo,
       run: null,
-      endUse: beginRootUse(root, `ae_key job ${jobId}`),
+      endUse,
       cancelRequested: false,
       writing: null,
       final: null,
@@ -1286,6 +1341,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       notes,
     };
     const job: KeyJob = jobs.create<KeyData, CkKeyOk>("key", data, jobId);
+    held.job = true; // the job ends the use from here (launch, discard, a written result)
     launch(job, {
       root,
       jobId,
@@ -1333,6 +1389,8 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
           ? { ok: true, state: "written", job_id: job.id, cancelled: false, message: "The run had already been written; cancel changes nothing (its layers are in the comp: undo that step in After Effects to remove them)." }
           : { ok: true, state: "done", job_id: job.id, cancelled: false, written: false, message: "The run had already finished; nothing was written. Call again with action status and this job_id to write its layers, or leave it." };
       }
+      // The caller asked for the cancel and got it: a success, like the branches above (a status call still says "cancelled").
+      if (job.state === "cancelled") return { ok: true, state: "cancelled", job_id: job.id, cancelled: true, written: false, message: "The run was cancelled: nothing was written, and its frames and output were deleted." };
       return respond(job, args, ctx);
     }
     await jobs.wait(job.id, args.wait_s);
@@ -1345,7 +1403,7 @@ export function createKeyTools(options: KeyToolsOptions = {}): ToolDefinition<an
       description:
         "Key a green or blue screen plate with CorridorKey 2.0 (Corridor Digital's AI keyer), run on this machine's NVIDIA GPU: nothing is uploaded. It keeps hair, motion blur and semi-transparent edges that a chroma key loses, and despills the subject. " +
         "Use ae_key when the key matters and a few minutes of GPU time a hundred frames are fine: hair, smoke, glass, a screen that is uneven or has wrinkles, a subject in a green costume detail. Use ae_key_greenscreen (After Effects' own Keylight, seconds, no GPU, works on any machine, with a measured check) for a quick key, a preview, an even well-lit screen, or when CorridorKey is not installed. " +
-        "CorridorKey is installed only by the person, in the panel (settings gear menu > AI models > CorridorKey: tick its licence and press Install; it needs an NVIDIA RTX 30-series or newer with 4 GB or more, and downloads about 8 GB). Without it the answer is corridorkey_missing with those steps: tell them, and never try to install it; use ae_key_greenscreen meanwhile. " +
+        "CorridorKey is installed only by the person, in the panel (settings gear menu > AI models > CorridorKey: tick its licence and press Install; it needs an NVIDIA RTX 30-series or newer, offered from 4 GB of card memory but untested under about 8 GB, and downloads about 8 GB). Without it the answer is corridorkey_missing with those steps: tell them, and never try to install it; use ae_key_greenscreen meanwhile. " +
         "start (comp_id, layer): the plate's frames go straight to CorridorKey when the layer is an EXR / PNG / JPG file sequence with no time remap or stretch (an EXR plate is keyed scene-linear and comes back as EXR); otherwise (a movie, a precomp, a retimed or stretched layer, or a hint on a layer that is moved or scaled) the plate is rendered alone in comp space from a temporary copy of the comp and keyed as 16-bit PNG. The result's `input` says which and why. " +
         "The job runs in the background, one to a GPU (a second job waits its turn, also across After Effects windows): the call waits up to wait_s (default 45), then returns state 'running' and a job_id; call again with action 'status' and that job_id (and expect) to wait and write the layers; action 'cancel' stops it. A long run is minutes to an hour: tell the user before waiting. " +
         "outputs: cutout (default) adds '<plate> KEY', the keyed subject with straight alpha, above the plate, and switches the plate off (plate 'keep' leaves it on); matte adds '<plate> KEY MATTE', switched off, as the plate's ALPHA track matte, so the plate keeps its own picture and effects; both makes both. The layers go in one guarded write with a read-back and the sequences into 'Chroma/MCP/<project> plates/<plate> key/'; a run again writes a new folder and, with replace_existing, replaces the layers. " +
