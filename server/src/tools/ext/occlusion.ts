@@ -17,7 +17,8 @@
  *      outside the clean look's 3x3 envelope by more than a few levels (so a track that is a fraction of a cell off does
  *      not read as a difference). The result is opened (thin lines go) and cut into blobs.
  *   4. A blob is something in FRONT of the surface when it reaches across the quad's edge: it has cells inside the quad and
- *      cells in the ring just outside it (or leaves the frame there). A change that stays inside the quad (a reflection
+ *      cells in the ring just outside it (or leaves the frame there: where the frame cuts the screen, a blob cell next to an off-frame cell
+ *      counts as a crossing as well). A change that stays inside the quad (a reflection
  *      on glass, a light, the screen's own moving picture) is not counted: a thing standing in front comes from outside.
  *   5. The composite gets its own clean look the same way (per-cell median over the judged frames, after the same gain and
  *      offset fit). In a blob, the plate's change from its clean look is set against the composite's change from its own: a
@@ -581,7 +582,7 @@ function open4(m: Uint8Array, nx: number, ny: number): Uint8Array {
  * The 4-connected blobs of `m` (cells inside the quad that differ from the clean look) that stand in front of the surface: they
  * run on past the quad's edge. From each blob cell on the quad's edge a walk goes outward through the ring while the plate keeps
  * the colour of that cell (within OCCLUSION_CONTINUE_LEVELS); a walk that gets OCCLUSION_RING_DEPTH cells out (or meets the
- * frame's edge) is a crossing, and a blob with OCCLUSION_MIN_CROSSINGS of them, and `minInside` cells, is in front. A reflection
+ * frame's edge, at once or later) is a crossing, and so is a blob cell inside the quad that lies next to an off-frame cell (towards it, once per direction), and a blob with OCCLUSION_MIN_CROSSINGS of them, and `minInside` cells, is in front. A reflection
  * on glass or a highlight stops at the rim: that has another colour, or does not change from its own clean look. Returns the mask of the cells of those blobs.
  */
 function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: number, minInside: number, ringPred: Float32Array, ringValid: Uint8Array): Uint8Array {
@@ -597,7 +598,7 @@ function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: n
     let kk = k;
     for (let step = 1; step <= need; step++) {
       kk += di + dj * NX;
-      if (!g.valid[kk]) return step > 1;
+      if (!g.valid[kk]) return true;
       for (let c = 0; c < 3; c++) if (Math.abs(g.plate[kk * 3 + c] - c0[c]) > OCCLUSION_CONTINUE_LEVELS) return false;
       // It must also differ from the ring cell's own clean look: the thing goes on over the rim, it is not a reflection that stops at it.
       if (ringValid[kk]) {
@@ -623,6 +624,12 @@ function frontBlobs(m: Uint8Array, g: FrameGrid, NX: number, NY: number, ring: n
       if (i === iLast && walk(k, 1, 0)) crossings++;
       if (j === ring && walk(k, 0, -1)) crossings++;
       if (j === jLast && walk(k, 0, 1)) crossings++;
+      // Where the frame cuts the screen, the blob's cells beside the off-frame cells are not on the grid's edge: each such cell walks towards them
+      // (the first step leaves the image, so it counts), once per direction.
+      if (i !== ring && i > 0 && !g.valid[k - 1]) crossings++;
+      if (i !== iLast && i < NX - 1 && !g.valid[k + 1]) crossings++;
+      if (j !== ring && j > 0 && !g.valid[k - NX]) crossings++;
+      if (j !== jLast && j < NY - 1 && !g.valid[k + NX]) crossings++;
       const nb = [i > 0 ? k - 1 : -1, i < NX - 1 ? k + 1 : -1, j > 0 ? k - NX : -1, j < NY - 1 ? k + NX : -1];
       for (const q of nb) {
         if (q >= 0 && m[q] && !seen[q]) {
